@@ -17,3 +17,13 @@
 shaders/dev/.godot/
 *.gen.glsl
 *.gen.h
+
+# ZCode
+.zcode/
+
+# Rust build artifacts
+rust/target/
+
+# Keep local presentation captures and private checkpoints out of Git.
+*.mp4
+/.local-checkpoints/
