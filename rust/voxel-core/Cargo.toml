@@ -79,3 +79,9 @@ harness = false
 [[bench]]
 name = "block_task_bench"
 harness = false
+
+# Graph generator: how fast a terrain graph fills blocks, on one thread and
+# on as many as a terrain's pool has.
+[[bench]]
+name = "graph_bench"
+harness = false
