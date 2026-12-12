@@ -23,8 +23,10 @@
 use crate::math::{Box3i, Vector3i};
 use crate::storage::{Allocator, VoxelBuffer};
 use crate::streams::block_serializer;
+use crate::streams::instance_data::InstanceBlockData;
 use crate::streams::{
-    LoadResult, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream, VoxelStreamError,
+    FullLoadBlock, LoadResult, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
+    VoxelStreamError,
 };
 use crate::terrain::area_finder::{box_subtraction, AreaError, AreaId, VoxelAreaFinder};
 use crate::terrain::voxel_terrain_core::VoxelTerrainCore;
@@ -347,6 +349,67 @@ impl VoxelStream for RemoteBlockStream {
 
     fn save_voxel_blocks(&self, queries: &[VoxelSaveQuery<'_>]) -> Vec<StreamResult<()>> {
         self.inner.save_voxel_blocks(queries)
+    }
+
+    fn supports_loading_all_blocks(&self) -> bool {
+        self.inner.supports_loading_all_blocks()
+    }
+
+    fn load_all_blocks(&self) -> StreamResult<Vec<FullLoadBlock>> {
+        let mut blocks = self.inner.load_all_blocks()?;
+        // A server snapshot wins at LOD0 just as for paged loads. Capture
+        // the bounded cache once, then decode outside its lock.
+        let mut cached: HashMap<_, _> = self
+            .cache
+            .lock()
+            .blocks
+            .iter()
+            .map(|(&position, block)| (position, block.payload.clone()))
+            .collect();
+        if cached.is_empty() {
+            return Ok(blocks);
+        }
+        for block in blocks.iter_mut().filter(|block| block.lod == 0) {
+            if let Some(payload) = cached.remove(&block.position) {
+                let out = block
+                    .voxels
+                    .get_or_insert_with(|| VoxelBuffer::new(Allocator::Default));
+                self.decode(&payload, out)?;
+            }
+        }
+        for (position, payload) in cached {
+            let mut out = VoxelBuffer::new(Allocator::Default);
+            self.decode(&payload, &mut out)?;
+            blocks.push(FullLoadBlock {
+                position,
+                lod: 0,
+                voxels: Some(out),
+                instances: None,
+            });
+        }
+        Ok(blocks)
+    }
+
+    // Replication overlays voxel loads only. Instance edits remain local.
+    fn supports_instance_blocks(&self) -> bool {
+        self.inner.supports_instance_blocks()
+    }
+
+    fn load_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+    ) -> StreamResult<Option<InstanceBlockData>> {
+        self.inner.load_instance_block(position, lod)
+    }
+
+    fn update_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+        data: InstanceBlockData,
+    ) -> StreamResult<()> {
+        self.inner.update_instance_block(position, lod, data)
     }
 
     fn get_used_channels_mask(&self) -> u8 {
@@ -840,7 +903,7 @@ impl ReplicationClient {
             cache: self.cache.clone(),
             block_size: i32::try_from(terrain.data().block_size()).unwrap_or(0),
         });
-        terrain.set_stream(stream.clone());
+        terrain.install_load_overlay(stream.clone());
         self.stream = Some(stream);
     }
 }
@@ -1730,9 +1793,45 @@ mod tests {
         );
         stream.flush().unwrap();
 
+        // A full load also includes cache-only blocks, preserves local
+        // instance layers, and leaves higher levels at the same address alone.
+        assert!(stream.supports_loading_all_blocks());
+        let overlap = Vector3i::new(3, 0, 0);
+        inner.save_block(overlap, 1, &block(13));
+        let instances = InstanceBlockData {
+            position_range: 16.0,
+            layers: vec![crate::streams::instance_data::LayerData::default()],
+        };
+        inner
+            .update_instance_block(overlap, 0, instances.clone())
+            .unwrap();
+        assert!(cache.insert(overlap, 5, &payload(&block(17))));
+        let all = stream.load_all_blocks().unwrap();
+        assert_eq!(all.len(), 4);
+        let at = |position, lod| {
+            all.iter()
+                .find(|b| b.position == position && b.lod == lod)
+                .unwrap()
+        };
+        let value = |b: &FullLoadBlock| {
+            b.voxels
+                .as_ref()
+                .unwrap()
+                .get_voxel(1, 2, 3, ChannelId::Sdf.index())
+        };
+        assert_eq!(value(at(overlap, 0)), 17);
+        assert_eq!(at(overlap, 0).instances.as_ref(), Some(&instances));
+        assert_eq!(value(at(overlap, 1)), 13);
+        assert_eq!(value(at(cached, 0)), 9);
+        assert_eq!(value(at(Vector3i::new(4, 0, 0), 0)), 11);
+
         // A kept snapshot that does not decode is an error, not a block
         // quietly missing. So is one of another block size than the terrain's.
         assert!(cache.insert(Vector3i::new(6, 0, 0), 1, &[1, 2, 3]));
+        assert!(matches!(
+            stream.load_all_blocks(),
+            Err(VoxelStreamError::CorruptData(_))
+        ));
         let mut buffer = VoxelBuffer::with_size(Vector3i::splat(16));
         assert!(matches!(
             stream.load_voxel_block(VoxelLoadQuery::new(&mut buffer, Vector3i::new(6, 0, 0), 0)),
@@ -1838,8 +1937,9 @@ mod tests {
             demand,
             ..viewer_at(1)
         };
+        let expected = if demand.any() { 64 } else { 8 };
         page_until(&mut terrain, &[viewer], |terrain| {
-            terrain.data().block_positions(0).len() >= 32
+            terrain.data().block_positions(0).len() == expected
         });
         for _ in 0..40 {
             let _ = terrain.try_process(&[viewer]).unwrap();
@@ -1893,8 +1993,9 @@ mod tests {
             ..viewer_at(1)
         };
         page_until(&mut terrain, &[silent], |terrain| {
-            terrain.data().block_positions(0).len() >= 32
+            terrain.data().block_positions(0).len() == 8
         });
+        assert!(terrain.mesh_blocks().is_empty());
         for _ in 0..10 {
             let _ = terrain.try_process(&[silent]).unwrap();
             terrain.wait_for_pending_tasks();

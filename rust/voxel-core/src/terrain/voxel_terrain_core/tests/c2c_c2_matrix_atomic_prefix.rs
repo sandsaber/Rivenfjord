@@ -719,8 +719,17 @@ fn unique_positions(values: &[Vector3i]) -> bool {
 #[test]
 fn fixed_mixed_enter_exit_load_generation_overflow_rolls_back_then_retries_once() {
     let mut core = build_core();
-    let old = fixed_zero_distance_viewer(101, Vector3i::zero(), MeshDemand::default());
-    let new = fixed_zero_distance_viewer(102, Vector3i::new(16, 0, 0), MeshDemand::default());
+    // Keep 64 load requests in each disjoint box without requesting meshes.
+    let old = ViewerUpdate {
+        horizontal_view_distance_voxels: 32,
+        vertical_view_distance_voxels: 32,
+        ..fixed_zero_distance_viewer(101, Vector3i::zero(), MeshDemand::default())
+    };
+    let new = ViewerUpdate {
+        id: 102,
+        world_position_voxels: Vector3i::new(256, 0, 0),
+        ..old
+    };
     let old_state = viewer_state(&core, old);
     let new_state = viewer_state(&core, new);
     assert!(!old_state.data_box.intersects(&new_state.data_box));
@@ -1132,7 +1141,10 @@ fn set_mesh_feature_count(entry: &mut MeshBlockEntry, feature: MeshRefField, val
 
 fn mesh_demand_for(feature: MeshRefField) -> MeshDemand {
     MeshDemand {
-        visuals: feature == MeshRefField::VisualViewers,
+        visuals: matches!(
+            feature,
+            MeshRefField::VisualViewers | MeshRefField::ResidentViewers
+        ),
         collisions: feature == MeshRefField::CollisionViewers,
     }
 }
@@ -3292,7 +3304,7 @@ fn checked_variable_lod_constructor_preserves_maps_and_builds_runtime_state() {
 #[test]
 fn checked_variable_lod_constructor_reports_validation_and_mesher_errors() {
     let mismatched = crate::terrain::lod_clipbox::LodClipboxSettings {
-        mesh_block_size: 32,
+        mesh_block_size: 48,
         ..dormant_variable_lod_settings(3)
     };
     let mesher: Arc<dyn VoxelMesher> = Arc::new(AlwaysOneTriangleMesher);

@@ -7,7 +7,7 @@
 //! Existing records always replay their saved target resolution, even if
 //! bounds change later.
 
-use super::lod_clipbox::{clipped_meshing_data_box, LodClipboxSettings};
+use super::lod_clipbox::{clipped_meshing_data_box_for_sizes, LodClipboxSettings};
 use super::variable_lod_coverage::{
     CoverageFeature, CoverageHoldId, CoverageHoldIntentManifest, CoverageHoldOwnerDelta,
 };
@@ -707,16 +707,19 @@ fn resolve_target_data_halo(
     bounds_voxels: Box3i,
     work: &mut CoverageHoldLedgerWorkCounters,
 ) -> Result<Vec<CoverageDataResource>, CoverageHoldLedgerError> {
-    if settings.lod_count == 0
-        || location.lod_index >= settings.lod_count
-        || settings.mesh_block_size <= 0
-    {
+    if location.lod_index >= settings.lod_count {
         return Err(CoverageHoldLedgerError::CoordinateOverflow { location });
     }
-    let clipped = clipped_meshing_data_box(location, settings.mesh_block_size, 1, bounds_voxels)
-        .map_err(|_| CoverageHoldLedgerError::CoordinateOverflow { location })?;
+    let clipped = clipped_meshing_data_box_for_sizes(
+        location,
+        settings.data_block_size,
+        settings.mesh_block_size,
+        1,
+        bounds_voxels,
+    )
+    .map_err(|_| CoverageHoldLedgerError::CoordinateOverflow { location })?;
     work.mesh_resources_resolved += 1;
-    let mut halo = Vec::new();
+    let mut halo = Vec::with_capacity(clipped.size.volume_u64() as usize);
     for position in clipped.iter_cells_zxy() {
         work.data_cells_resolved += 1;
         halo.push(CoverageDataResource::new(position, location.lod_index));
@@ -1350,6 +1353,65 @@ mod tests {
             phases.work_counters().data_cells_resolved,
             expected_halo.len()
         );
+    }
+
+    #[test]
+    fn double_size_join_holds_index_every_data_cell_and_wait_for_the_last() {
+        let settings = LodClipboxSettings {
+            mesh_block_size: 32,
+            ..settings()
+        };
+        for (parent, halo) in [
+            (
+                location(-2, 1, -1, 1),
+                Box3i::new(Vector3i::new(-5, 1, -3), Vector3i::splat(4)),
+            ),
+            (
+                location(-8, 7, -8, 1),
+                Box3i::new(Vector3i::new(-16, 13, -16), Vector3i::splat(3)),
+            ),
+        ] {
+            let visual = manifest(parent, CoverageFeature::Visual, 1, Vec::new());
+            let collision = manifest(parent, CoverageFeature::Collision, 2, Vec::new());
+            let owners = [
+                delta(None, Some(visual.clone()), Some(visual.clone())),
+                delta(None, Some(collision.clone()), Some(collision.clone())),
+            ];
+            let expected = halo
+                .iter_cells_zxy()
+                .map(|pos| CoverageDataResource::new(pos, 1))
+                .collect::<Vec<_>>();
+            let mut snapshot = CoverageHoldResourceSnapshot::default();
+            for &resource in &expected {
+                snapshot.set_data_resource(resource, 0, true);
+            }
+            for ready in [false, true] {
+                snapshot.set_data_resource(*expected.last().unwrap(), 0, ready);
+                let phases = CoverageHoldLedger::default()
+                    .prepare_phases(&owners, settings, bounds(), &snapshot)
+                    .unwrap();
+                let phase = phases.before_topology();
+                assert_eq!(phase.all_required_data_ready(), ready);
+                assert_eq!(phase.data_refcount_updates().len(), expected.len());
+                assert!(phase
+                    .data_refcount_updates()
+                    .iter()
+                    .all(|update| update.next() == 2));
+                for id in [visual.id, collision.id] {
+                    assert_eq!(phase.ledger().record(id).unwrap().data_halo(), expected);
+                }
+                for position in halo.iter_cells_zxy() {
+                    let location = BlockLocation {
+                        position,
+                        lod_index: 1,
+                    };
+                    assert_eq!(
+                        phase.ledger().data_owner_ids(location).collect::<Vec<_>>(),
+                        [visual.id, collision.id],
+                    );
+                }
+            }
+        }
     }
 
     #[test]

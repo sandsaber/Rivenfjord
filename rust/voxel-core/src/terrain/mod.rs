@@ -31,13 +31,14 @@ pub use variable_lod_coverage::{
     RenderTopologyBatch, TopologyOperation, TransitionFace, TransitionMask, VariableLodCoverage,
 };
 pub use voxel_terrain_core::{
-    AreaEditOutcome, DataRefField, DebugEditedBlock, DebugMeshBlock, IndeterminateIoResolution,
-    JournalPersistenceState, MeshBlockEntry, MeshLifecycleEventDescriptor, MeshLifecycleEventKind,
-    MeshOutputApplyError, MeshRefField, PairedViewer, PersistenceOperation,
-    PreparedPublicationConflict, SaveFlushError, TerrainDebugSnapshot, UnsavedBlockSave,
-    UnsavedBlockSaveDetails, VariableLodConstructionError, VariableLodCoverageHoldError, ViewerId,
-    ViewerInputError, ViewerState, ViewerUpdate, VoxelEditOutcome, VoxelTerrainCore,
-    VoxelTerrainDataView, VoxelTerrainEvent, VoxelTerrainRuntimeError, VoxelTerrainStats,
+    AreaEditOutcome, DataRefField, DebugEditedBlock, DebugMeshBlock, FullLoadTask,
+    IndeterminateIoResolution, JournalPersistenceState, MeshBlockEntry,
+    MeshLifecycleEventDescriptor, MeshLifecycleEventKind, MeshOutputApplyError, MeshRefField,
+    PairedViewer, PersistenceOperation, PreparedPublicationConflict, SaveFlushError, SaveProgress,
+    TerrainDebugSnapshot, UnsavedBlockSave, UnsavedBlockSaveDetails, VariableLodConstructionError,
+    VariableLodCoverageHoldError, ViewerId, ViewerInputError, ViewerState, ViewerUpdate,
+    VoxelEditOutcome, VoxelTerrainCore, VoxelTerrainDataView, VoxelTerrainEvent,
+    VoxelTerrainRuntimeError, VoxelTerrainStats,
 };
 
 // Task 4/6 integration seam. These zero-runtime function-pointer contracts
