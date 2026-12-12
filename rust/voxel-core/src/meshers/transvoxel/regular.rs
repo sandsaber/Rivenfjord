@@ -4,9 +4,7 @@
 //! (lines ~186-610). Produces a smooth surface mesh from an SDF voxel volume
 //! using the regular-cell portion of Eric Lengyel's Transvoxel algorithm.
 //!
-//! Phase 0 implements `TEXTURES_NONE` mode only (no mixel4 / single_s4 material
-//! blending). The kernel is generic over `RegularMesherInput + ?Sized`: the
-//! regular path is monomorphized per SDF width (8/16/32-bit typed inputs,
+//! The regular path is monomorphized per SDF width (8/16/32-bit typed inputs,
 //! mirroring the C++ template dispatch); `&dyn` remains only where callers
 //! pass the enum-dispatched adapter (transition passes, Bit64 fallback).
 
@@ -16,6 +14,7 @@
 
 use super::regular_tables;
 use super::structures::{Cache, MeshArrays};
+use super::texturing::{NoTextures, TextureSampler};
 use crate::math::funcs;
 use crate::math::{Vector3f, Vector3i};
 
@@ -141,6 +140,20 @@ fn scale_for_lod(v: Vector3i, lod_index: u32) -> Vector3i {
 // Core algorithm
 // ---------------------------------------------------------------------------
 
+#[inline]
+fn sample_column<S: RegularMesherInput + ?Sized>(
+    input: &S,
+    index: usize,
+    z_stride: usize,
+) -> ([f32; 4], u8) {
+    let a = input.sample_f32(index);
+    let b = input.sample_f32(index + 1);
+    let c = input.sample_f32(index + z_stride);
+    let d = input.sample_f32(index + z_stride + 1);
+    let case_bits = sign_f(a) | (sign_f(b) << 2) | (sign_f(c) << 4) | (sign_f(d) << 6);
+    ([a, b, c, d], case_bits)
+}
+
 /// Extract a regular-cell surface mesh from an SDF voxel block.
 ///
 /// Port of `build_regular_mesh` (transvoxel.cpp:186). Writes vertices, normals,
@@ -152,6 +165,19 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
     params: &BuildRegularMeshParams,
     cache: &mut Cache,
     output: &mut MeshArrays,
+) {
+    build_regular_mesh_with_textures(input, params, cache, output, &NoTextures);
+}
+
+pub(crate) fn build_regular_mesh_with_textures<
+    S: RegularMesherInput + ?Sized,
+    T: TextureSampler,
+>(
+    input: &S,
+    params: &BuildRegularMeshParams,
+    cache: &mut Cache,
+    output: &mut MeshArrays,
+    textures: &T,
 ) {
     let lod_index = params.lod_index;
     let edge_clamp_margin = params.edge_clamp_margin;
@@ -165,6 +191,9 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
         block_size_with_padding.y - (MIN_PADDING + MAX_PADDING),
         block_size_with_padding.z - (MIN_PADDING + MAX_PADDING),
     );
+    if block_size.x <= 0 || block_size.y <= 0 || block_size.z <= 0 {
+        return;
+    }
     let block_size_scaled = scale_for_lod(block_size, lod_index);
 
     cache.reset_reuse_cells(block_size_with_padding);
@@ -190,8 +219,6 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
     let n011 = n010 + n001;
     let n111 = n100 + n010 + n001;
 
-    let isolevel: f32 = 0.0;
-
     let mut pos = Vector3i::zero();
     pos.z = min_pos.z;
     while pos.z < max_pos.z {
@@ -201,22 +228,16 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
             let mut data_index =
                 (pos.y as usize) + sy * ((min_pos.x as usize) + sx * (pos.z as usize));
 
+            // Consecutive cells along X share the four samples in a YZ
+            // column. Read each column's distances and signs once.
+            let (mut previous_samples, mut previous_bits) = sample_column(input, data_index, n001);
             pos.x = min_pos.x;
             while pos.x < max_pos.x {
-                // ---- Early-out: skip cells that don't cross the isolevel ----
-                // C++ performs this fast path on the raw SDF (`sdf_data >
-                // isolevel`) before converting through `sdf_as_float`, which
-                // negates float samples. Because `sample_f32()` is the converted
-                // value, the faithful equivalent is `< isolevel` here.
-                let s = input.sample_f32(data_index) < isolevel;
-                let all_same = (input.sample_f32(data_index + n010) < isolevel) == s
-                    && (input.sample_f32(data_index + n100) < isolevel) == s
-                    && (input.sample_f32(data_index + n110) < isolevel) == s
-                    && (input.sample_f32(data_index + n001) < isolevel) == s
-                    && (input.sample_f32(data_index + n011) < isolevel) == s
-                    && (input.sample_f32(data_index + n101) < isolevel) == s
-                    && (input.sample_f32(data_index + n111) < isolevel) == s;
-                if all_same {
+                let (right, right_bits) = sample_column(input, data_index + n100, n001);
+                let left = std::mem::replace(&mut previous_samples, right);
+                let case_code =
+                    std::mem::replace(&mut previous_bits, right_bits) | (right_bits << 1);
+                if case_code == 0 || case_code == 255 {
                     data_index += sy;
                     pos.x += 1;
                     continue;
@@ -240,22 +261,15 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
                     data_index + n111, // 7
                 ];
 
-                let mut cell_samples = [0.0f32; 8];
-                for i in 0..8 {
-                    cell_samples[i] = input.sample_f32(corner_data_indices[i]);
-                }
+                let cell_samples = [
+                    left[0], right[0], left[1], right[1], left[2], right[2], left[3], right[3],
+                ];
 
-                // Concatenate sign bits → case code (bit 0 = corner 0 ... bit 7 = corner 7).
-                let mut case_code: u8 = 0;
-                for i in 0..8 {
-                    case_code |= sign_f(cell_samples[i]) << i;
-                }
-
-                if case_code == 0 || case_code == 255 {
-                    data_index += sy;
-                    pos.x += 1;
-                    continue;
-                }
+                let cell_textures = T::ENABLED.then(|| {
+                    let cell = textures.select(corner_data_indices, u16::from(case_code));
+                    cache.get_reuse_cell_mut(pos).packed_texture_indices = cell.packed_indices;
+                    cell
+                });
 
                 // ---- Per-cell geometry lookup ----
                 let direction_validity_mask: u8 = {
@@ -361,9 +375,9 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
                         if present {
                             let cache_pos = pos + dir_to_prev_vec(reuse_dir);
                             let prev_cell = cache.get_reuse_cell(cache_pos);
-                            if prev_cell.packed_texture_indices
-                                == cache.get_reuse_cell(pos).packed_texture_indices
-                            {
+                            if cell_textures.as_ref().is_none_or(|cell| {
+                                prev_cell.packed_texture_indices == cell.packed_indices
+                            }) {
                                 cell_vertex_indices[vertex_index as usize] =
                                     prev_cell.vertices[reuse_vertex_index];
                             }
@@ -400,6 +414,9 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
                                 secondary,
                             );
                             cell_vertex_indices[vertex_index as usize] = vi;
+                            if let Some(cell) = &cell_textures {
+                                output.texture_data.push(cell.vertex(v0, v1, t1));
+                            }
 
                             if (reuse_dir & 8) != 0 {
                                 let cell = cache.get_reuse_cell_mut(pos);
@@ -429,6 +446,9 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
                             secondary,
                         );
                         cell_vertex_indices[vertex_index as usize] = vi;
+                        if let Some(cell) = &cell_textures {
+                            output.texture_data.push(cell.vertex(v0, v1, 1.0));
+                        }
                         let cell = cache.get_reuse_cell_mut(pos);
                         cell.vertices[0] = vi;
                     } else {
@@ -457,6 +477,9 @@ pub fn build_regular_mesh<S: RegularMesherInput + ?Sized>(
                             secondary,
                         );
                         cell_vertex_indices[vertex_index as usize] = vi;
+                        if let Some(cell) = &cell_textures {
+                            output.texture_data.push(cell.vertex(v0, v1, 1.0 - t));
+                        }
                     }
                 } // for each cell vertex
 

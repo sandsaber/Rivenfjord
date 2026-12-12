@@ -699,26 +699,25 @@ pub fn generate_side_culling_matrix(baked_data: &mut BakedLibrary) {
 
     // Gather patterns for each model.
     for model_data in baked_data.models.iter_mut() {
-        model_data.contributes_to_ao = true;
+        let is_fluid = model_data.fluid_index != baked_library::NULL_FLUID_INDEX;
+        model_data.contributes_to_ao = !is_fluid;
         model_data.model.full_sides_mask = 0;
         model_data.model.empty_sides_mask = 0;
 
         for side in 0..Side::COUNT as u8 {
             let mut bitmap = SideBitmap::zero();
 
-            if model_data.fluid_index != baked_library::NULL_FLUID_INDEX {
+            if is_fluid {
                 // Fluids don't have per-model static geometry, but their culling
                 // rules are still similar to a cube. Fill all bits so the bottom
                 // of stacked water voxels still gets culled.
                 bitmap = SideBitmap::full();
-                // Fluids don't contribute to AO.
-                model_data.contributes_to_ao = false;
             } else {
                 rasterize_side_all_surfaces(model_data, side, &mut bitmap);
             }
 
-            // Track empty sides.
-            if !bitmap.any() {
+            // The fluid's top is emitted separately at its computed height.
+            if !bitmap.any() || (is_fluid && side == Side::Top as u8) {
                 model_data.model.empty_sides_mask |= 1 << side;
             }
 
@@ -799,10 +798,67 @@ pub fn generate_side_culling_matrix(baked_data: &mut BakedLibrary) {
     generate_library_cutout_sides(baked_data);
 }
 
-/// Public entry point: bake the whole library (side-culling matrix + cutouts).
+/// Public entry point: bake fluid templates, side-culling patterns and cutouts.
 /// Equivalent to the bake-related portion of `VoxelBlockyLibraryBase::bake()`.
 pub fn bake_library(lib: &mut BakedLibrary) {
+    if !lib.fluids.is_empty() {
+        bake_fluids(lib);
+    }
     generate_side_culling_matrix(lib);
+}
+
+fn bake_fluids(lib: &mut BakedLibrary) {
+    for fluid in &mut lib.fluids {
+        fluid.max_level = 1;
+    }
+    let mut materials_with_tangents = vec![false; lib.indexed_materials_count as usize];
+    for model in lib.models.iter().skip(1) {
+        if model.fluid_index != baked_library::NULL_FLUID_INDEX {
+            if let Some(fluid) = lib.fluids.get_mut(model.fluid_index as usize) {
+                fluid.max_level = fluid.max_level.max(model.fluid_level);
+            }
+            continue;
+        }
+        for (index, surface) in model
+            .model
+            .surfaces
+            .iter()
+            .take(model.model.surface_count as usize)
+            .enumerate()
+        {
+            if let Some(has_tangents) =
+                materials_with_tangents.get_mut(surface.material_id as usize)
+            {
+                *has_tangents |= !surface.tangents.is_empty()
+                    || model
+                        .model
+                        .sides_surfaces
+                        .iter()
+                        .any(|side| !side[index].tangents.is_empty());
+            }
+        }
+    }
+
+    for fluid in &mut lib.fluids {
+        // A material shared with solid models needs a tangent for every
+        // vertex. Fluid-only surfaces use the shader's flow UVs directly.
+        let with_tangents = materials_with_tangents
+            .get(fluid.material_id as usize)
+            .copied()
+            .unwrap_or(false);
+        for (side, surface) in fluid.side_surfaces.iter_mut().enumerate() {
+            surface.clear();
+            surface
+                .positions
+                .extend(SIDE_CORNERS[side].map(|corner| CORNER_POSITION[corner]));
+            surface.indices.extend(SIDE_QUAD_TRIANGLES[side]);
+            if with_tangents {
+                for _ in 0..4 {
+                    surface.tangents.extend(SIDE_TANGENTS[side]);
+                }
+            }
+        }
+    }
 }
 
 /// Geometry of a cube model as upstream `VoxelBlockyModelCube` bakes it:

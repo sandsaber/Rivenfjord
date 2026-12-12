@@ -11,22 +11,24 @@
 //!   structs (no Godot dependency).
 //! - [`bake`] — side-culling matrix generation + cutout-surface baking
 //!   ([`bake::bake_library`]).
+//! - `fluid` — fluid corner heights and flow from neighboring levels.
 //! - [`mesher`] — [`mesher::generate_mesh`] core algorithm (face culling + AO).
 //! - [`lod_skirts`] — [`lod_skirts::append_skirts`] LOD seam-skirt appending.
 //! - [`shadow_occluders`] — [`shadow_occluders::generate_shadow_occluders`]
 //!   shadow occluder geometry generation.
+//! - [`tint`] — [`tint::TintSampler`], the color channel multiplying the
+//!   colors of the models.
 //!
-//! ## Deferred (Phase 5)
-//! - The Godot `Resource` / `Ref<Material>` / editor layer (`VoxelMesherBlocky`,
-//!   `VoxelBlockyLibraryBase`, `VoxelBlockyModel*`).
-//! - `TintSampler` integration for `lod_skirts` (needs `VoxelBuffer` channels).
+//! The Godot resources and editor integration live in `voxel-gdext`.
 
 pub mod bake;
 pub mod baked_library;
+mod fluid;
 pub mod lod_skirts;
 pub mod mesh_geometry;
 pub mod mesher;
 pub mod shadow_occluders;
+pub mod tint;
 pub mod types;
 
 pub use bake::{bake_library, make_cube_model};
@@ -41,10 +43,11 @@ pub use mesh_geometry::{
     apply_ortho_rotation, bake_mesh_model, bake_mesh_surfaces, rotate_baked_model,
     rotate_model_ortho, MeshGeometry, DEFAULT_SIDE_VERTEX_TOLERANCE,
 };
-pub use mesher::{generate_mesh, BlockyArrays};
+pub use mesher::{generate_mesh, generate_mesh_tinted, BlockyArrays};
 pub use shadow_occluders::{
     generate_occluders_geometry, generate_shadow_occluders, ShadowOccluderArrays,
 };
+pub use tint::{TintMode, TintSampler};
 pub use types::{
     gather_attributes, generate_keys, longest_axis, parse_attribute_value, place_variants,
     take_slot, Attribute, AttributeValue, TypeError, VariantKey, VariantSource, VoxelId,
