@@ -16,9 +16,11 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::sync::Arc;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
-use voxel_core::generators::graph::{Graph, GraphGenerator, GraphPort, NodeKind};
+use voxel_core::generators::graph::{
+    CompiledGraph, CompiledScratch, Graph, GraphGenerator, GraphInputs, GraphPort, NodeKind,
+};
 use voxel_core::generators::simple::NoiseConfig;
-use voxel_core::math::Vector3i;
+use voxel_core::math::{Interval, Vector3i};
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelBuffer, VoxelFormat};
 
 /// `sdf = y - 40 * noise2d(x, z) + 2 * noise3d(x, y, z)`: ground with a
@@ -94,6 +96,50 @@ fn fill_blocks(generator: &GraphGenerator, size: i32, first: Vector3i, count: i3
     last
 }
 
+/// The parts of a block's generation apart: what the graph costs a row, what
+/// its analysis costs a section, and the writing of a block as a whole.
+fn bench_parts(c: &mut Criterion) {
+    let compiled = CompiledGraph::compile(&terrain_graph()).expect("the graph compiles");
+    let size = 16;
+    let side = size as usize;
+    let xs: Vec<f32> = (0..side * side)
+        .map(|i| 1000.0 + (i % side) as f32)
+        .collect();
+    let zs: Vec<f32> = (0..side * side)
+        .map(|i| 1000.0 + (i / side) as f32)
+        .collect();
+    let inputs = GraphInputs {
+        x: &xs,
+        y: -8.0,
+        z: &zs,
+    };
+    let mut scratch = CompiledScratch::new();
+    let mut outputs = Vec::new();
+
+    let mut group = c.benchmark_group("graph/parts");
+    group.bench_function("row_16", |b| {
+        b.iter(|| {
+            // Two rows of a section: the first runs the whole graph, the next
+            // keeps what reads only X and Z.
+            for cached in [false, true] {
+                compiled.generate_slice(&inputs, side * side, &mut scratch, &mut outputs, cached);
+                std::hint::black_box(&outputs);
+            }
+        });
+    });
+    group.bench_function("analysis_16", |b| {
+        let (x, y, z) = (
+            Interval::new(1000.0, 1016.0),
+            Interval::new(-8.0, 8.0),
+            Interval::new(1000.0, 1016.0),
+        );
+        b.iter(|| {
+            std::hint::black_box(compiled.analyze_outputs(x, y, z));
+        });
+    });
+    group.finish();
+}
+
 fn bench_single(c: &mut Criterion) {
     let generator = Arc::new(GraphGenerator::new(terrain_graph()));
     let size = 16;
@@ -156,5 +202,5 @@ fn bench_threads(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_single, bench_threads);
+criterion_group!(benches, bench_single, bench_threads, bench_parts);
 criterion_main!(benches);

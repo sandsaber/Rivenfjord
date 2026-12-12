@@ -10,8 +10,7 @@
 
 use crate::generators::base::{GenResult, VoxelGenerator, VoxelQueryData};
 use crate::generators::graph::{
-    CompiledGraph, CompiledScratch, Graph, GraphInputs, GraphNodeId, GraphOutput, GraphScratch,
-    NodeKind,
+    CompiledGraph, CompiledScratch, Graph, GraphInputs, GraphNodeId, GraphOutput, NodeKind,
 };
 use crate::math::{Interval, Vector3i};
 use crate::storage::mixel4::{
@@ -183,7 +182,8 @@ impl GraphGeneratorSettings {
 /// Wraps a [`Graph`] in a [`VoxelGenerator`] that fills a `VoxelBuffer` block
 /// by executing the graph a Y-slice of a section at a time. The graph must
 /// contain at least one `OutputSdf` node; otherwise `generate_block` is a
-/// no-op.
+/// no-op. A graph that does not compile, for a cycle or a port wired to no
+/// node, writes nothing either, as upstream leaves the block it was given.
 ///
 /// The graph is compiled once (lazily on first `generate_block`) into a
 /// [`CompiledGraph`], which caches the topological order, classifies
@@ -197,8 +197,6 @@ impl GraphGeneratorSettings {
 /// `use_subdivision` and `subdivision_size`, in [`GraphGeneratorSettings`].
 pub struct GraphGenerator {
     graph: Graph,
-    /// Per-instance scratch for the legacy free-function path.
-    scratch: Mutex<GraphScratch>,
     /// Lazily-compiled analysis of `graph` (built on first `generate_block`).
     /// Shared via `Arc` so `generate_block` hands out cheap references
     /// instead of deep-cloning the compiled node vector per block.
@@ -213,7 +211,6 @@ impl GraphGenerator {
     pub fn new(graph: Graph) -> Self {
         Self {
             graph,
-            scratch: Mutex::new(GraphScratch::new()),
             compiled: Mutex::new(None),
             coordinate_scale: 1.0,
             settings: Arc::new(GraphGeneratorSettings::new()),
@@ -275,8 +272,6 @@ impl GraphGenerator {
 
 impl VoxelGenerator for GraphGenerator {
     fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
-        // Prefer the compiled path. Fall back to the legacy path if the
-        // graph failed to compile (cycle / dangling port).
         if let Some(compiled) = self.ensure_compiled() {
             with_block_scratch(|scratch| {
                 #[cfg(test)]
@@ -290,8 +285,7 @@ impl VoxelGenerator for GraphGenerator {
                 )
             })
         } else {
-            let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-            generate_block_with_graph(&self.graph, input, &mut scratch, self.coordinate_scale);
+            // The interpreter would refuse the same graph.
             GenResult::default()
         }
     }
@@ -317,67 +311,6 @@ impl VoxelGenerator for GraphGenerator {
         }
         mask
     }
-}
-
-/// Free-function form of [`GraphGenerator::generate_block`] on the interpreter,
-/// for a graph that did not compile. The C++ side has the same split (the
-/// runtime is independent of the `VoxelGenerator` wrapper).
-pub fn generate_block_with_graph(
-    graph: &Graph,
-    input: VoxelQueryData<'_>,
-    scratch: &mut GraphScratch,
-    coordinate_scale: f32,
-) {
-    let size = input.buffer.size();
-    let sdf_channel = ChannelId::Sdf.index();
-    let lod = input.lod;
-    let lod_stride = (1u32 << lod) as f32;
-
-    // Pre-allocated scratch buffers for the per-slice X/Z world coordinates.
-    // Reused across Y-slices to avoid reallocation. The slice has
-    // `size.x * size.z` voxels (ZXY layout — Y innermost).
-    let slice_size = (size.x as usize) * (size.z as usize);
-    let mut xs: Vec<f32> = vec![0.0; slice_size];
-    let mut zs: Vec<f32> = vec![0.0; slice_size];
-    let mut outputs: Vec<(GraphOutput, Vec<f32>)> = Vec::new();
-
-    // Build the X and Z coordinate slices once: they are independent of y
-    // (ZXY layout — only `world_y` changes per slice).
-    for z in 0..size.z {
-        for x in 0..size.x {
-            let i = (x as usize) + (z as usize) * (size.x as usize);
-            xs[i] = (input.origin_in_voxels.x as f32 + x as f32 * lod_stride) * coordinate_scale;
-            zs[i] = (input.origin_in_voxels.z as f32 + z as f32 * lod_stride) * coordinate_scale;
-        }
-    }
-
-    for y in 0..size.y {
-        let world_y = (input.origin_in_voxels.y as f32 + y as f32 * lod_stride) * coordinate_scale;
-        let inputs = GraphInputs {
-            x: &xs,
-            y: world_y,
-            z: &zs,
-        };
-        if graph
-            .generate(&inputs, slice_size, scratch, &mut outputs)
-            .is_err()
-        {
-            // Topology error: bail out (matches the C++ behaviour of
-            // printing an error and leaving the block at its default).
-            return;
-        }
-
-        // Copy the SDF output into the VoxelBuffer's SDF channel for this
-        // slice. This path is for a graph that did not compile: it writes
-        // the SDF and nothing else.
-        if let Some((GraphOutput::Sdf, slice)) =
-            outputs.iter().find(|(kind, _)| *kind == GraphOutput::Sdf)
-        {
-            write_sdf_slice(input.buffer, sdf_channel, size, y, slice);
-        }
-    }
-
-    input.buffer.compress_uniform_channels();
 }
 
 /// The world coordinates a block's section spans: from its first voxel to
@@ -999,26 +932,10 @@ fn write_weight_section_slice_single(
     }
 }
 
-/// Writes one Y-slice of the whole block.
-fn write_sdf_slice(
-    buffer: &mut VoxelBuffer,
-    channel: usize,
-    size: Vector3i,
-    y: i32,
-    slice: &[f32],
-) {
-    for z in 0..size.z {
-        for x in 0..size.x {
-            let i = (x as usize) + (z as usize) * (size.x as usize);
-            buffer.set_voxel_f(slice[i], x, y, z, channel);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generators::graph::GraphPort;
+    use crate::generators::graph::{GraphNode, GraphPort};
     use crate::math::Vector3i;
     use crate::storage::{ChannelDepth, Compression, VoxelFormat};
     use std::sync::mpsc;
@@ -1096,6 +1013,35 @@ mod tests {
                 "a thread did not generate: {a:?} {b:?}"
             );
         });
+    }
+
+    /// A graph with a cycle does not compile. Nothing is written to the
+    /// block, which keeps what it had.
+    #[test]
+    fn generate_block_writes_nothing_for_a_graph_that_does_not_compile() {
+        let mut graph = Graph::new();
+        graph.add_node(GraphNode::new(
+            10,
+            NodeKind::Add {
+                a: Some(GraphPort::new(11)),
+                b: None,
+            },
+        ));
+        graph.add_node(GraphNode::new(
+            11,
+            NodeKind::OutputSdf {
+                a: Some(GraphPort::new(10)),
+            },
+        ));
+        let generator = GraphGenerator::new(graph);
+        let mut buffer = block(Vector3i::new(4, 4, 4));
+        let channel = ChannelId::Sdf.index();
+        buffer.set_voxel_f(3.0, 0, 0, 0, channel);
+
+        let _ = generate(&generator, &mut buffer, Vector3i::new(1000, -8, 1000), 0);
+
+        assert_eq!(sdf(&buffer, 0, 0, 0), 3.0);
+        assert_eq!(sdf(&buffer, 1, 0, 0), SDF_FAR_OUTSIDE);
     }
 
     /// `sdf = y - height`: ground with nothing on it.
