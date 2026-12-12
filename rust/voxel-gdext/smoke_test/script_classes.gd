@@ -12,6 +12,7 @@ const WAIT_MSEC := 20_000
 const SDF := VoxelBuffer.CHANNEL_SDF
 
 var failures := 0
+var has_zstd := OS.get_environment("VOXEL_TEST_ZSTD") == "1"
 
 
 func _ok(condition: bool, message: String) -> void:
@@ -115,6 +116,10 @@ func generator_through_terrain() -> void:
 		"called from GDScript, _generate_block writes what the script says (%f)" % buffer.get_voxel_f(3, 5, 7, SDF)
 	)
 	_ok(int(generator._get_used_channels_mask()) == 2, "_get_used_channels_mask answers the script")
+	generator.generate_block(buffer, Vector3(0, -16, 0), 2)
+	_ok(generator.lods.has(2) and generator.non_empty_starts == 0
+		and absf(buffer.get_voxel_f(3, 5, 7, SDF) + 15.0) < 0.05,
+		"generate_block passes a fresh buffer, the origin and LOD to the virtual")
 	generator.reset()
 
 	var terrain := new_terrain(generator, null)
@@ -198,22 +203,29 @@ func stream_surface() -> void:
 	var saved := VoxelBuffer.new()
 	saved.create(16, 16, 16)
 	saved.set_voxel_f(-3.0, 2, 1, 0, SDF)
-	stream._save_voxel_block(saved, Vector3i(2, 0, 0), 0)
+	stream.save_voxel_block(saved, Vector3i(2, 0, 0), 0)
+	saved.set_voxel_f(10.0, 2, 1, 0, SDF)
+	_ok(int(stream.load_voxel_block(saved, Vector3i.ZERO, 0)) == VoxelStreamScript.RESULT_BLOCK_NOT_FOUND
+		and absf(saved.get_voxel_f(2, 1, 0, SDF) - 10.0) < 0.01,
+		"load_voxel_block leaves the destination untouched on a miss")
+	_ok(int(stream.load_voxel_block(saved, Vector3i.ZERO, -1)) == VoxelStreamScript.RESULT_ERROR,
+		"load_voxel_block rejects an invalid LOD")
+	_ok(stream.get_used_channels_mask() == 3, "the inherited channel query calls the script")
 	var loaded := VoxelBuffer.new()
 	loaded.create(16, 16, 16)
 	_ok(
-		int(stream._load_voxel_block(loaded, Vector3i(2, 0, 0), 0)) == VoxelStreamScript.RESULT_BLOCK_FOUND,
+		int(stream.load_voxel_block(loaded, Vector3i(2, 0, 0), 0)) == VoxelStreamScript.RESULT_BLOCK_FOUND,
 		"a saved block is found"
 	)
 	_ok(absf(loaded.get_voxel_f(2, 1, 0, SDF) + 3.0) < 0.01, "the loaded block keeps its voxels")
 	_ok(int(stream._get_used_channels_mask()) == 3, "_get_used_channels_mask answers the script")
 	_ok(stream.get_block_size() == Vector3(16, 16, 16), "get_block_size answers 16³")
-	# The values are upstream's enum: 1 is LZ4 and 2 ZSTD, which this build does not have.
+	# The values are upstream's enum: 1 is LZ4 and 2 ZSTD, which is optional.
 	_ok(int(stream.get_compression_mode()) == 1 and stream.compression_mode == 1, "compression_mode defaults to LZ4")
 	stream.set_compression_mode(2)
-	_ok(int(stream.get_compression_mode()) == 1, "ZSTD is refused, since this build has no zstd")
+	_ok(int(stream.get_compression_mode()) == (2 if has_zstd else 1), "ZSTD requires the optional codec")
 	stream.set_compression_mode(5)
-	_ok(int(stream.get_compression_mode()) == 1, "an unknown compression mode is refused")
+	_ok(int(stream.get_compression_mode()) == (2 if has_zstd else 1), "an unknown compression mode is refused")
 	stream.set_compression_mode(0)
 	_ok(stream.compression_mode == 0, "compression_mode follows the setter")
 	stream.save_generator_output = true
@@ -236,7 +248,7 @@ func streams_built_in() -> void:
 		var label: String = stream.get_class()
 		_ok(int(stream.get_compression_mode()) == 1, "%s defaults to LZ4, as upstream" % label)
 		stream.set_compression_mode(2)
-		_ok(int(stream.get_compression_mode()) == 1, "%s refuses ZSTD" % label)
+		_ok(int(stream.get_compression_mode()) == (2 if has_zstd else 1), "%s follows the ZSTD feature" % label)
 	_ok(String(files.get_directory()).is_empty(), "a region files stream starts without a directory, as upstream")
 	# A memory stream keeps its blocks compressed with the mode it has.
 	var block := VoxelBuffer.new()
@@ -244,7 +256,7 @@ func streams_built_in() -> void:
 	block.set_voxel_f(-3.0, 2, 1, 0, SDF)
 	block.set_voxel(5, 4, 4, 4, VoxelBuffer.CHANNEL_TYPE)
 	var position := Vector3i(3, -2, 5)
-	for mode: int in [0, 1]:
+	for mode: int in range(3 if has_zstd else 2):
 		memory.set_compression_mode(mode)
 		memory.save_voxel_block(block, position, 0)
 		var loaded := VoxelBuffer.new()
@@ -266,8 +278,10 @@ func streams_built_in() -> void:
 	_ok(envelope.decompress_bytes(packed) == plain, "and reads the bytes back")
 	envelope.set_compression_mode(2)
 	_ok(
-		int(envelope.get_compression_mode()) == 1 and envelope.decompress_bytes(envelope.compress_bytes(plain)) == plain,
-		"VoxelCompressedData refuses ZSTD too, and keeps compressing"
+		int(envelope.get_compression_mode()) == (2 if has_zstd else 1)
+		and envelope.compress_bytes(plain)[0] == (3 if has_zstd else 2)
+		and envelope.decompress_bytes(envelope.compress_bytes(plain)) == plain,
+		"VoxelCompressedData writes the selected wire tag and round-trips the payload"
 	)
 	_ok(int(VoxelStream.new().get_used_channels_mask()) == 0, "the abstract VoxelStream stores no channel")
 	_ok(VoxelStream.new().get_block_size() == Vector3(16, 16, 16), "the abstract VoxelStream answers 16³")
@@ -288,8 +302,11 @@ func stream_through_terrains() -> void:
 	await settle(10)
 	var edit := -1.25
 	_ok(bool(terrain.set_voxel_sdf(20, 12, 20, edit)), "an edit is accepted")
-	terrain.save_modified_blocks()
-	await settle(10)
+	var tracker: RefCounted = terrain.save_modified_blocks()
+	var deadline := Time.get_ticks_msec() + WAIT_MSEC
+	while not tracker.is_complete() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_ok(tracker.is_complete() and not tracker.is_aborted(), "the script stream acknowledged the save")
 	_ok(stream.saves >= 1, "the terrain handed the edited block to the script (%d saves)" % stream.saves)
 	var kept: VoxelBuffer = stream.kept(Vector3i(1, 0, 1))
 	_ok(

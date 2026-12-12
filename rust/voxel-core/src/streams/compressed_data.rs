@@ -50,6 +50,10 @@ pub enum Compression {
     Zstd = 3,
 }
 
+/// Whether the linked codec supports Zstandard, including when Cargo unifies
+/// features across multiple dependents.
+pub const ZSTD_AVAILABLE: bool = cfg!(feature = "zstd");
+
 impl Compression {
     /// Number of valid tags. Matches `COMPRESSION_COUNT`.
     pub const COUNT: u8 = 4;

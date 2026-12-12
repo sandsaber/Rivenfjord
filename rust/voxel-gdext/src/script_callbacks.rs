@@ -247,6 +247,23 @@ impl VoxelGeneratorScript {
         0
     }
 
+    // A bare identifier renames the public wrapper without changing the
+    // virtual's underscore prefix. Hold no Godot borrows across user code.
+    #[func(gd_self, rename = generate_block)]
+    fn generate_into(
+        this: Gd<Self>,
+        mut out_buffer: Gd<VoxelBufferGD>,
+        origin_in_voxels: Vector3,
+        lod: i32,
+    ) {
+        if crate::streams::checked_lod(lod).is_none() {
+            return;
+        }
+        let mut wrapper = fresh_wrapper(out_buffer.bind().core_buffer());
+        Self::generate_block(this, wrapper.clone(), origin_in_voxels.cast_int(), lod);
+        *out_buffer.bind_mut().core_buffer_mut() = take_buffer(&mut wrapper);
+    }
+
     /// The generator the paging threads go through, keeping this resource alive meanwhile.
     /// Main thread.
     pub(crate) fn create_core_generator(&self, this: &Gd<Self>) -> SharedVoxelGenerator {
@@ -411,6 +428,48 @@ impl VoxelStreamScript {
 
     // ----- The surface upstream gives VoxelStream -----
 
+    #[func(gd_self, rename = load_voxel_block)]
+    fn load_into(
+        this: Gd<Self>,
+        mut out_buffer: Gd<VoxelBufferGD>,
+        block_position: Vector3i,
+        lod_index: i32,
+    ) -> i32 {
+        let Some(lod_index) = crate::streams::checked_lod(lod_index) else {
+            return RESULT_ERROR;
+        };
+        let mut wrapper = fresh_wrapper(out_buffer.bind().core_buffer());
+        match load_wrapper(&this, &wrapper, block_position, lod_index) {
+            Ok(LoadResult::Found) => {
+                *out_buffer.bind_mut().core_buffer_mut() = take_buffer(&mut wrapper);
+                RESULT_BLOCK_FOUND
+            }
+            Ok(LoadResult::NotFound) => RESULT_BLOCK_NOT_FOUND,
+            Err(error) => {
+                godot_error!("VoxelStreamScript.load_voxel_block: {error}");
+                RESULT_ERROR
+            }
+        }
+    }
+
+    #[func(gd_self, rename = save_voxel_block)]
+    fn save_copy(
+        this: Gd<Self>,
+        buffer: Gd<VoxelBufferGD>,
+        block_position: Vector3i,
+        lod_index: i32,
+    ) {
+        if crate::streams::checked_lod(lod_index).is_some() {
+            let copy = copied_wrapper(buffer.bind().core_buffer());
+            Self::save_voxel_block(this, copy, block_position, lod_index);
+        }
+    }
+
+    #[func(gd_self, rename = get_used_channels_mask)]
+    fn channel_mask(this: Gd<Self>) -> i64 {
+        Self::get_used_channels_mask(this)
+    }
+
     /// Does nothing: the script has no cache of the engine's to flush.
     #[func]
     fn flush(&self) {}
@@ -478,6 +537,19 @@ fn load_script_block(
     lod_index: u8,
 ) -> StreamResult<LoadResult> {
     let mut wrapper = fresh_wrapper(out);
+    let result = load_wrapper(script, &wrapper, position, lod_index)?;
+    if result == LoadResult::Found {
+        *out = take_buffer(&mut wrapper);
+    }
+    Ok(result)
+}
+
+fn load_wrapper(
+    script: &Gd<VoxelStreamScript>,
+    wrapper: &Gd<VoxelBufferGD>,
+    position: Vector3i,
+    lod_index: u8,
+) -> StreamResult<LoadResult> {
     let code = VoxelStreamScript::load_voxel_block(
         script.clone(),
         wrapper.clone(),
@@ -486,10 +558,7 @@ fn load_script_block(
     );
     let code = i32::try_from(code).unwrap_or(i32::MAX);
     match code {
-        RESULT_BLOCK_FOUND => {
-            *out = take_buffer(&mut wrapper);
-            Ok(LoadResult::Found)
-        }
+        RESULT_BLOCK_FOUND => Ok(LoadResult::Found),
         RESULT_BLOCK_NOT_FOUND => Ok(LoadResult::NotFound),
         RESULT_ERROR => Err(VoxelStreamError::Callback(
             "_load_voxel_block answered RESULT_ERROR".to_string(),

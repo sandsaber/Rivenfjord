@@ -8,19 +8,19 @@ pub(crate) const COMPRESSION_MODE_NONE: i32 = 0;
 pub(crate) const COMPRESSION_MODE_LZ4: i32 = 1;
 pub(crate) const COMPRESSION_MODE_ZSTD: i32 = 2;
 
-use voxel_core::streams::compressed_data::Compression;
+use voxel_core::constants::voxel_constants::MAX_LOD;
+use voxel_core::streams::compressed_data::{Compression, ZSTD_AVAILABLE};
 use voxel_core::streams::{
     LoadResult, MemoryStream, RegionFilesStream, SaveLatencyStream, VoxelLoadQuery, VoxelSaveQuery,
     VoxelStream,
 };
 
-/// The compression a `compression_mode` has blocks written with. Zstandard is
-/// not built into voxel-core, so that mode is refused rather than written as
-/// LZ4 under another name.
+/// Resolve Godot compression IDs to wire tags supported by the linked core.
 pub(crate) fn compression_from_mode(mode: i32) -> Result<Compression, &'static str> {
     match mode {
         COMPRESSION_MODE_NONE => Ok(Compression::None),
         COMPRESSION_MODE_LZ4 => Ok(Compression::Lz4),
+        COMPRESSION_MODE_ZSTD if ZSTD_AVAILABLE => Ok(Compression::Zstd),
         COMPRESSION_MODE_ZSTD => {
             Err("ZSTD (2) is not available in this build, which has no zstd; use LZ4 (1)")
         }
@@ -35,6 +35,15 @@ pub(crate) const RESULT_ERROR: i32 = 0;
 pub(crate) const RESULT_BLOCK_FOUND: i32 = 2;
 pub(crate) const RESULT_BLOCK_NOT_FOUND: i32 = 1;
 
+pub(crate) fn checked_lod(lod: i32) -> Option<u8> {
+    if (0..MAX_LOD as i32).contains(&lod) {
+        Some(lod as u8)
+    } else {
+        godot_error!("LOD {lod} must be in 0..{MAX_LOD}");
+        None
+    }
+}
+
 /// Load one block through `stream` into `out_buffer`, which must already have
 /// the terrain's format. See `VoxelStream.load_voxel_block`.
 fn load_voxel_block_from(
@@ -44,8 +53,7 @@ fn load_voxel_block_from(
     lod_index: i32,
     caller: &str,
 ) -> i32 {
-    let Ok(lod_index) = u8::try_from(lod_index) else {
-        godot_error!("{caller}: lod_index must be in 0..=255");
+    let Some(lod_index) = checked_lod(lod_index) else {
         return RESULT_ERROR;
     };
     let position =
@@ -73,8 +81,7 @@ fn save_voxel_block_to(
     lod_index: i32,
     caller: &str,
 ) {
-    let Ok(lod_index) = u8::try_from(lod_index) else {
-        godot_error!("{caller}: lod_index must be in 0..=255");
+    let Some(lod_index) = checked_lod(lod_index) else {
         return;
     };
     let position =
@@ -96,47 +103,6 @@ fn flush_stream(stream: &dyn VoxelStream, caller: &str) {
     }
 }
 
-fn replace_region_directory(
-    source: &std::path::Path,
-    converted: &std::path::Path,
-) -> Result<(), String> {
-    // Move the OLD region trees aside first (rename, not delete): a crash
-    // mid-swap leaves the backup recoverable. Delete only after every
-    // converted entry has landed.
-    let backup = source.with_extension("vxr-backup");
-    let _ = std::fs::remove_dir_all(&backup);
-    std::fs::create_dir_all(&backup).map_err(|e| format!("create {}: {e}", backup.display()))?;
-
-    let entries =
-        std::fs::read_dir(source).map_err(|e| format!("read {}: {e}", source.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read entry: {e}"))?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let is_region =
-            name.starts_with("lod") || (name.starts_with("r.") && name.ends_with(".vxr"));
-        if is_region {
-            let to = backup.join(entry.file_name());
-            std::fs::rename(&path, &to)
-                .map_err(|e| format!("move {} -> {}: {e}", path.display(), to.display()))?;
-        }
-    }
-
-    let converted_entries =
-        std::fs::read_dir(converted).map_err(|e| format!("read {}: {e}", converted.display()))?;
-    for entry in converted_entries {
-        let entry = entry.map_err(|e| format!("read converted entry: {e}"))?;
-        let from = entry.path();
-        let to = source.join(entry.file_name());
-        std::fs::rename(&from, &to)
-            .map_err(|e| format!("move {} -> {}: {e}", from.display(), to.display()))?;
-    }
-
-    // Only now is the old data safe to discard.
-    let _ = std::fs::remove_dir_all(&backup);
-    Ok(())
-}
-
 #[derive(Clone)]
 pub(crate) struct MemoryStreamHandle {
     stream: Arc<MemoryStream>,
@@ -148,6 +114,7 @@ pub(crate) struct MemoryStreamHandle {
 impl Default for MemoryStreamHandle {
     fn default() -> Self {
         let stream = Arc::new(MemoryStream::new());
+        stream.set_compression(Some(Compression::Lz4));
         Self {
             paged: Arc::new(SaveLatencyStream::new(stream.clone())),
             stream,
@@ -234,9 +201,12 @@ impl VoxelStreamMemory {
 
     #[func]
     fn set_compression_mode(&mut self, mode: i32) {
-        if let Err(reason) = compression_from_mode(mode) {
-            godot_error!("VoxelStreamMemory.set_compression_mode: {reason}");
-            return;
+        match compression_from_mode(mode) {
+            Ok(codec) => self.handle.stream.set_compression(Some(codec)),
+            Err(reason) => {
+                godot_error!("VoxelStreamMemory.set_compression_mode: {reason}");
+                return;
+            }
         }
         self.compression_mode_value = mode;
     }
@@ -448,10 +418,10 @@ impl std::fmt::Display for RegionFilesSettingsError {
         match self {
             Self::BlockSizePo2(po2) => write!(f, "block_size_po2 must be in 1..=8, got {po2}"),
             Self::RegionSizePo2(po2) => {
-                write!(f, "region_size_po2 must be in 0..=8, got {po2}")
+                write!(f, "region_size_po2 must be in 0..=7, got {po2}")
             }
             Self::SectorSize(size) => {
-                write!(f, "sector_size must be in 1..=65536, got {size}")
+                write!(f, "sector_size must be in 1..=65535, got {size}")
             }
             Self::EmptyDirectory => write!(f, "directory is empty"),
         }
@@ -471,10 +441,10 @@ fn validate_settings(
     if !(1..=8).contains(&block_size_po2) {
         return Err(RegionFilesSettingsError::BlockSizePo2(block_size_po2));
     }
-    if !(0..=8).contains(&region_size_po2) {
+    if !(0..=7).contains(&region_size_po2) {
         return Err(RegionFilesSettingsError::RegionSizePo2(region_size_po2));
     }
-    if !(1..=65536).contains(&sector_size) {
+    if !(1..=65535).contains(&sector_size) {
         return Err(RegionFilesSettingsError::SectorSize(sector_size));
     }
     Ok(())
@@ -538,11 +508,18 @@ impl RegionFilesHandle {
     /// Give `enabled` to the stream built for the current settings, if there
     /// is one: a terrain paging through it keeps the same stream.
     fn set_save_generator_output(&self, enabled: bool) {
-        let cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
-        if let Some((settings, Some(stream))) = cache.as_ref() {
-            if settings.validity.is_ok() {
-                stream.set_save_generator_output(enabled);
-            }
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((settings, Some(stream))) = cache.as_mut() {
+            settings.save_generator_output = enabled;
+            stream.set_save_generator_output(enabled);
+        }
+    }
+
+    fn set_compression(&self, mode: i32, codec: Compression) {
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((settings, Some(stream))) = cache.as_mut() {
+            settings.compression_mode = mode;
+            stream.set_compression(codec);
         }
     }
 }
@@ -552,6 +529,28 @@ mod tests {
     use super::*;
     use voxel_core::math::Vector3i;
     use voxel_core::storage::VoxelBuffer;
+
+    #[test]
+    fn live_region_settings_reach_the_existing_paging_handle() {
+        let handle = RegionFilesHandle::default();
+        let mut settings = RegionFilesSettings {
+            directory: std::env::temp_dir().join("voxel-gdext-unused"),
+            block_size_po2: 4,
+            region_size_po2: 5,
+            sector_size: 512,
+            compression_mode: COMPRESSION_MODE_LZ4,
+            save_generator_output: false,
+            validity: Ok(()),
+        };
+        let paged = handle.stream(&settings).unwrap();
+        handle.set_compression(COMPRESSION_MODE_NONE, Compression::None);
+        handle.set_save_generator_output(true);
+        assert!(paged.get_save_generator_output());
+        assert_eq!(paged.compression(), Compression::None);
+        settings.compression_mode = COMPRESSION_MODE_NONE;
+        settings.save_generator_output = true;
+        assert!(Arc::ptr_eq(&paged, &handle.stream(&settings).unwrap()));
+    }
 
     #[test]
     fn memory_handle_exposes_one_shared_stream() {
@@ -564,6 +563,11 @@ mod tests {
         );
 
         assert_eq!(handle.block_count(), 1);
+        assert_eq!(
+            core.compressed_block_count(),
+            1,
+            "the default must reach the backing store"
+        );
         handle.clear();
         assert_eq!(core.len(), 0);
     }
@@ -659,9 +663,12 @@ impl VoxelStreamRegionFiles {
 
     #[func]
     fn set_compression_mode(&mut self, mode: i32) {
-        if let Err(reason) = compression_from_mode(mode) {
-            godot_error!("VoxelStreamRegionFiles.set_compression_mode: {reason}");
-            return;
+        match compression_from_mode(mode) {
+            Ok(codec) => self.handle.set_compression(mode, codec),
+            Err(reason) => {
+                godot_error!("VoxelStreamRegionFiles.set_compression_mode: {reason}");
+                return;
+            }
         }
         self.compression_mode_value = mode;
     }
@@ -768,76 +775,51 @@ impl VoxelStreamRegionFiles {
     // -----------------------------------------------------------------
 
     /// Rewrite on-disk `.vxr` files to a new region/sector size. Keys:
-    /// `region_size_po2`, `sector_size`. Writes into a sibling temp folder,
-    /// then replaces `lod*` trees on success.
+    /// `region_size_po2`, `sector_size`. Requires the terrain to be closed.
     #[func]
     fn convert_files(&mut self, new_settings: VarDictionary) {
         let region_po2 = new_settings
             .get("region_size_po2")
             .and_then(|value| value.try_to::<i32>().ok())
-            .unwrap_or(self.region_size_po2_value)
-            .clamp(0, 8);
+            .unwrap_or(self.region_size_po2_value);
         let sector_size = new_settings
             .get("sector_size")
             .and_then(|value| value.try_to::<i32>().ok())
-            .unwrap_or(self.sector_size_value)
-            .max(1);
-        let requested_block_po2 = new_settings
+            .unwrap_or(self.sector_size_value);
+        let block_po2 = new_settings
             .get("block_size_po2")
             .and_then(|value| value.try_to::<i32>().ok())
-            .unwrap_or(self.block_size_po2_value)
-            .clamp(1, 8);
-        // Block-size conversion is NOT supported: loaded VoxelBuffers keep
-        // their original dimensions, so a destination stream with a
-        // different block size rejects every save (BlockFormatMismatch).
-        if requested_block_po2 != self.block_size_po2_value {
-            godot_error!(
-                "VoxelStreamRegionFiles.convert_files: block_size_po2 cannot be changed (source={}, requested={}); use the current value",
-                self.block_size_po2_value,
-                requested_block_po2
-            );
-        }
-        let block_po2 = self.block_size_po2_value;
-        let globalized = ProjectSettings::singleton().globalize_path(&self.directory);
-        let source = PathBuf::from(globalized.to_string());
-        if !source.is_dir() {
-            godot_error!(
-                "VoxelStreamRegionFiles.convert_files: directory {} does not exist",
-                source.display()
-            );
+            .unwrap_or(self.block_size_po2_value);
+        if let Err(error) = validate_settings(
+            !self.directory.to_string().trim().is_empty(),
+            block_po2,
+            region_po2,
+            sector_size,
+        ) {
+            godot_error!("VoxelStreamRegionFiles.convert_files: {error}");
             return;
         }
-        let dest = source.with_file_name(format!(
-            "{}.convert-{}",
-            source
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("voxel_data"),
-            std::process::id()
-        ));
-        let region_blocks = 1i32 << region_po2;
-        match RegionFilesStream::convert_directory_ex(
-            source.clone(),
-            dest.clone(),
-            region_blocks,
-            u32::try_from(sector_size).unwrap_or(512),
-            u8::try_from(block_po2).unwrap_or(4),
+        let directory = self.settings().directory;
+        // Drop the resource's cached handles. Other active stream owners
+        // will prevent the core from changing the layout under their feet.
+        self.handle
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        match RegionFilesStream::convert_in_place(
+            &directory,
+            1 << region_po2,
+            sector_size as u32,
+            block_po2 as u8,
         ) {
             Ok(copied) => {
-                if let Err(error) = replace_region_directory(&source, &dest) {
-                    godot_error!("VoxelStreamRegionFiles.convert_files: {error}");
-                    let _ = std::fs::remove_dir_all(&dest);
-                    return;
-                }
+                self.block_size_po2_value = block_po2;
                 self.region_size_po2_value = region_po2;
                 self.sector_size_value = sector_size;
-                self.block_size_po2_value = block_po2;
                 godot_print!("VoxelStreamRegionFiles.convert_files: rewrote {copied} blocks");
             }
-            Err(error) => {
-                godot_error!("VoxelStreamRegionFiles.convert_files: {error}");
-                let _ = std::fs::remove_dir_all(&dest);
-            }
+            Err(error) => godot_error!("VoxelStreamRegionFiles.convert_files: {error}"),
         }
     }
 
