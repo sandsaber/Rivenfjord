@@ -11,6 +11,8 @@
 //! - `mesh_block_bench` — all-resident data dispatched through the real
 //!   `ThreadedTaskRunner`: paging throughput including task scheduling.
 //! - this bench — raw worker scaling with generator gap-fill in the loop.
+//! - `graph_bench` — the generator alone, on a graph that costs what one of
+//!   a terrain's does; the generator of this bench costs nothing.
 //!
 //! Two groups:
 //! - `block_task/single` — single-threaded gather+mesh of one block.

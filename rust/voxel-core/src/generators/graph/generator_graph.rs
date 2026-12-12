@@ -20,8 +20,48 @@ use crate::storage::mixel4::{
 };
 use crate::storage::voxel_buffer::{real_to_raw_voxel, SDF_FAR_INSIDE, SDF_FAR_OUTSIDE};
 use crate::storage::{ChannelId, VoxelBuffer};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+
+thread_local! {
+    /// The scratch of the compiled path. A thread has one of its own, so the
+    /// threads of a terrain each generate a block at the same time.
+    static BLOCK_SCRATCH: RefCell<CompiledScratch> = RefCell::new(CompiledScratch::new());
+}
+
+/// Generates a block with the scratch of the calling thread. A generation
+/// that is part of another on the same thread, or that runs while its thread
+/// is ending, takes a scratch of its own.
+fn with_block_scratch<R>(generate: impl FnOnce(&mut CompiledScratch) -> R) -> R {
+    let mut generate = Some(generate);
+    let mut run = |scratch: &mut CompiledScratch| generate.take().expect("runs once")(scratch);
+    let on_thread = BLOCK_SCRATCH.try_with(|scratch| {
+        scratch
+            .try_borrow_mut()
+            .map(|mut scratch| run(&mut scratch))
+    });
+    match on_thread {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) | Err(_) => run(&mut CompiledScratch::new()),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    // What a test does where the generation of a block begins, once the thread
+    // generates with a scratch: set on the thread it is for.
+    static ON_GENERATION: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn tell_generation_started() {
+    ON_GENERATION.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+}
 
 /// Beyond this distance from the iso-surface, in voxels at LOD 0, a section
 /// of a block whose whole range lies is air or matter. Upstream's default.
@@ -148,8 +188,9 @@ impl GraphGeneratorSettings {
 /// The graph is compiled once (lazily on first `generate_block`) into a
 /// [`CompiledGraph`], which caches the topological order, classifies
 /// Y-independent nodes (XZ-outer-group prefix), and uses dense scratch
-/// buffers. Y-independent subgraphs are evaluated once per section and kept
-/// across its Y-slices instead of recomputed every slice.
+/// buffers, one set per thread: the threads of a terrain each generate a
+/// block at the same time. Y-independent subgraphs are evaluated once per
+/// section and kept across its Y-slices instead of recomputed every slice.
 ///
 /// A section whose SDF the analysis shows to lie entirely on one side of the
 /// iso-surface is filled without sampling: upstream's `sdf_clip_threshold`,
@@ -162,8 +203,6 @@ pub struct GraphGenerator {
     /// Shared via `Arc` so `generate_block` hands out cheap references
     /// instead of deep-cloning the compiled node vector per block.
     compiled: Mutex<Option<Arc<CompiledGraph>>>,
-    /// Dense scratch for the compiled path.
-    compiled_scratch: Mutex<CompiledScratch>,
     /// Optional scaling applied to world coordinates before they're fed into
     /// the graph (mirrors C++ `lod` stride handling). `1.0` is the identity.
     coordinate_scale: f32,
@@ -176,7 +215,6 @@ impl GraphGenerator {
             graph,
             scratch: Mutex::new(GraphScratch::new()),
             compiled: Mutex::new(None),
-            compiled_scratch: Mutex::new(CompiledScratch::new()),
             coordinate_scale: 1.0,
             settings: Arc::new(GraphGeneratorSettings::new()),
         }
@@ -240,17 +278,17 @@ impl VoxelGenerator for GraphGenerator {
         // Prefer the compiled path. Fall back to the legacy path if the
         // graph failed to compile (cycle / dangling port).
         if let Some(compiled) = self.ensure_compiled() {
-            let mut cscratch = self
-                .compiled_scratch
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            generate_block_with_compiled_graph(
-                &compiled,
-                input,
-                &mut cscratch,
-                self.coordinate_scale,
-                &self.settings,
-            )
+            with_block_scratch(|scratch| {
+                #[cfg(test)]
+                tell_generation_started();
+                generate_block_with_compiled_graph(
+                    &compiled,
+                    input,
+                    scratch,
+                    self.coordinate_scale,
+                    &self.settings,
+                )
+            })
         } else {
             let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
             generate_block_with_graph(&self.graph, input, &mut scratch, self.coordinate_scale);
@@ -983,6 +1021,8 @@ mod tests {
     use crate::generators::graph::GraphPort;
     use crate::math::Vector3i;
     use crate::storage::{ChannelDepth, Compression, VoxelFormat};
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     /// A threshold no SDF of these tests reaches: nothing is clipped.
     const NO_CLIPPING: f32 = 1.0e30;
@@ -1018,6 +1058,44 @@ mod tests {
             origin_in_voxels: origin,
             lod,
         })
+    }
+
+    /// Generates a block on this thread, telling the other thread so and
+    /// waiting until it generates too.
+    fn generate_telling_the_other(
+        generator: &GraphGenerator,
+        tell: mpsc::Sender<()>,
+        told: mpsc::Receiver<()>,
+    ) {
+        ON_GENERATION.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                tell.send(()).unwrap();
+                told.recv_timeout(Duration::from_secs(20))
+                    .expect("the other thread generates while this one does");
+            }));
+        });
+        let mut buffer = block(Vector3i::new(8, 8, 8));
+        let _ = generate(generator, &mut buffer, Vector3i::new(1000, -8, 1000), 0);
+        ON_GENERATION.with(|hook| *hook.borrow_mut() = None);
+    }
+
+    /// Two threads generate at once. One scratch for all of them, held for a
+    /// whole block, had them wait for each other: a terrain generated a block
+    /// at a time on any number of threads.
+    #[test]
+    fn two_threads_generate_blocks_at_once() {
+        let generator = Arc::new(unclipped(plane_graph(10.0)));
+        let (tell_a, told_b) = mpsc::channel();
+        let (tell_b, told_a) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let a = scope.spawn(|| generate_telling_the_other(&generator, tell_a, told_a));
+            let b = scope.spawn(|| generate_telling_the_other(&generator, tell_b, told_b));
+            let (a, b) = (a.join(), b.join());
+            assert!(
+                a.is_ok() && b.is_ok(),
+                "a thread did not generate: {a:?} {b:?}"
+            );
+        });
     }
 
     /// `sdf = y - height`: ground with nothing on it.
