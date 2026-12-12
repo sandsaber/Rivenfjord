@@ -1,7 +1,8 @@
 extends Node
 ## Blocky parity check: cube tiles through the terrain mesh, the library's
 ## conventions, the surface materials of models, the raycasts of blocky
-## terrain and the box mover — the parts upstream's blocky mesher exposes.
+## terrain and the box mover, fluid surfaces, shadow occluders and
+## tint by the color channel — the parts upstream's blocky mesher exposes.
 ## Exits with code 0 on success, 1 on any failure.
 
 var failures := 0
@@ -22,6 +23,8 @@ func _ready() -> void:
 	await model_round_trip()
 	await raycasts()
 	await surface_materials()
+	fluid_surfaces()
+	await shadow_occluders_and_tint()
 	await box_mover()
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
@@ -330,6 +333,277 @@ func surface_materials() -> void:
 	_ok(moss_surfaces >= 1, "the surfaces of a model with a material get it (%d)" % moss_surfaces)
 	_ok(moss_vertices_green, "and its color reaches its vertices")
 	terrain.free()
+
+
+# --- Fluid surfaces ---------------------------------------------------------------
+func fluid_surfaces() -> void:
+	print("[fluid surfaces]")
+	var water := VoxelBlockyFluid.new()
+	var water_material := StandardMaterial3D.new()
+	water.material = water_material
+	var low := VoxelBlockyModelFluid.new()
+	low.fluid = water
+	low.level = 2
+	low.transparency_index = 1
+	low.color = Color8(64, 128, 255)
+	var full := VoxelBlockyModelFluid.new()
+	full.fluid = water
+	full.level = 8
+	full.transparency_index = 1
+	var library := VoxelBlockyLibrary.new()
+	library.models = [VoxelBlockyModelEmpty.new(), low, full]
+	var mesher := VoxelMesherBlocky.new()
+	mesher.library = library
+	mesher.set_occlusion_enabled(false)
+	_ok(not mesher.get_bake_occlusion() and not mesher.is_baking_occlusion(),
+		"both legacy occlusion getters follow the canonical setting")
+	var buffer := VoxelBuffer.new()
+	buffer.create(1, 3, 3)
+	_ok(mesher.build_vertex_count(buffer) == 0 and mesher.build_mesh(buffer, [], {}) == null,
+		"a buffer smaller than the blocky padding has no surface")
+	buffer.create(3, 3, 3)
+	var channel := VoxelBuffer.CHANNEL_TYPE
+	buffer.set_voxel(1, 1, 1, 1, channel)
+	buffer.set_voxel(2, 0, 1, 1, channel)
+	buffer.set_voxel(2, 1, 1, 0, channel)
+	var mesh: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(mesh != null and mesh.get_surface_count() == 1, "fluid levels bake into one rendered surface")
+	if mesh == null or mesh.get_surface_count() == 0:
+		return
+	var surface := mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = surface[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = surface[Mesh.ARRAY_NORMAL]
+	var uvs: PackedVector2Array = surface[Mesh.ARRAY_TEX_UV]
+	var colors: PackedColorArray = surface[Mesh.ARRAY_COLOR]
+	var top_heights: Array[float] = []
+	var diagonal_flow := true
+	for index in vertices.size():
+		if normals[index].y > 0.999:
+			top_heights.append(vertices[index].y)
+			diagonal_flow = diagonal_flow and uvs[index].is_equal_approx(Vector2(1, 7))
+	top_heights.sort()
+	_ok(
+		vertices.size() == 16 and top_heights == [0.28125, 0.9375, 0.9375, 0.9375] and diagonal_flow,
+		"padding shapes the exposed water quad and gives it diagonal flow (%s)" % [top_heights]
+	)
+	_ok(
+		mesh.surface_get_material(0) == water_material and every_color(colors, low.color),
+		"the surface carries the fluid's shared material and the voxel's color"
+	)
+
+	var override := StandardMaterial3D.new()
+	var overridden := mesher.build_mesh(buffer, [override], {})
+	_ok(overridden != null and overridden.surface_get_material(0) == override,
+		"an explicit material wins over the baked fluid material")
+	buffer.set_voxel(0, 0, 1, 1, channel)
+	buffer.set_voxel(0, 1, 1, 0, channel)
+	mesh = mesher.build_mesh(buffer, [], {})
+	_ok(mesh != null and is_equal_approx(mesh.get_aabb().size.y, 0.28125), "an isolated voxel follows its level")
+	water.dip_when_flowing_down = true
+	var replacement := StandardMaterial3D.new()
+	water.material = replacement
+	mesh = mesher.build_mesh(buffer, [], {})
+	_ok(
+		mesh != null and is_equal_approx(mesh.get_aabb().size.y, 0.0625)
+		and mesh.surface_get_material(0) == replacement,
+		"changing the fluid rebakes its material and dips unsupported low water"
+	)
+	buffer.set_voxel(2, 1, 2, 1, channel)
+	mesh = mesher.build_mesh(buffer, [], {})
+	_ok(
+		mesh != null and mesh.get_aabb().size.y == 1.0
+		and mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 20,
+		"same fluid in the block above fills the column and hides the top"
+	)
+
+	var rock := VoxelBlockyModelCube.new()
+	rock.set_material_override(0, replacement)
+	library.models = [VoxelBlockyModelEmpty.new(), low, full, rock]
+	buffer.create(5, 3, 3)
+	buffer.set_voxel(1, 1, 1, 1, channel)
+	buffer.set_voxel(3, 3, 1, 1, channel)
+	mesh = mesher.build_mesh(buffer, [], {})
+	_ok(
+		mesh != null and mesh.get_surface_count() == 1
+		and mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 48
+		and mesh.surface_get_arrays(0)[Mesh.ARRAY_TANGENT].size() == 48 * 4,
+		"fluid and cube vertices can share a material's tangent array"
+	)
+
+	var deep_type := VoxelBlockyType.new()
+	deep_type.unique_name = &"deep_water"
+	deep_type.base_model = full
+	var shallow_type := VoxelBlockyType.new()
+	shallow_type.unique_name = &"shallow_water"
+	shallow_type.base_model = low
+	var typed_library := VoxelBlockyTypeLibrary.new()
+	typed_library.types = [deep_type, shallow_type]
+	mesher.library = typed_library
+	buffer.create(3, 3, 3)
+	buffer.set_voxel(typed_library.get_model_index_default("deep_water"), 1, 1, 1, channel)
+	mesh = mesher.build_mesh(buffer, [], {})
+	_ok(
+		mesh != null and is_equal_approx(mesh.get_aabb().size.y, 0.9375)
+		and mesh.surface_get_material(0) == replacement,
+		"the type library bakes the same fluid levels and shared material"
+	)
+
+
+# --- Shadow occluders and the tint ------------------------------------------------
+## Whether every color of `colors` is `wanted`.
+func every_color(colors: PackedColorArray, wanted: Color) -> bool:
+	for c in colors:
+		if not c.is_equal_approx(wanted):
+			return false
+	return true
+
+
+## The shadow occluder of each block of `terrain` that has one: how many
+## vertices its mesh has and how it casts, by the name of its block.
+func occluders_of(terrain: Node3D) -> Dictionary:
+	var found: Dictionary = {}
+	for block in terrain.get_children():
+		if not block is MeshInstance3D:
+			continue
+		for child in block.get_children():
+			if child.name == "shadow_occluder":
+				var count: int = child.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
+				found[block.name] = [count, child.cast_shadow]
+	return found
+
+
+func shadow_occluders_and_tint() -> void:
+	print("[shadow occluders]")
+	var library: Resource = VoxelBlockyLibrary.new()
+	library.models = [VoxelBlockyModelEmpty.new(), VoxelBlockyModelCube.new()]
+	library.bake()
+	var mesher: Resource = VoxelMesherBlocky.new()
+	mesher.library = library
+	_ok(not mesher.shadow_occluder_positive_y, "no side gets an occluder by default, as upstream")
+	for side in 6:
+		mesher.set_shadow_occluder_side(side, true)
+	_ok(
+		mesher.get_shadow_occluder_side(0) and mesher.shadow_occluder_positive_x
+		and mesher.shadow_occluder_negative_y and mesher.shadow_occluder_positive_y
+		and mesher.shadow_occluder_negative_z and mesher.shadow_occluder_positive_z,
+		"the six sides read back from the mesher"
+	)
+	mesher.set_shadow_occluder_side(VoxelMesherBlocky.SIDE_NEGATIVE_Z, false)
+	_ok(not mesher.shadow_occluder_negative_z and mesher.shadow_occluder_positive_z, "and one of them alone turns off")
+	mesher.set_shadow_occluder_side(VoxelMesherBlocky.SIDE_NEGATIVE_Z, true)
+
+	# A ground flat at y = 24: each block of its surface has the ground under
+	# it whole, and air over the rest of its sides.
+	var terrain: Node3D = VoxelTerrain.new()
+	terrain.mesher = mesher
+	terrain.generator = flat_terrain(24.0)
+	var viewer: Node3D = VoxelViewer.new()
+	viewer.view_distance = 32
+	terrain.add_child(viewer)
+	add_child(terrain)
+	await settle()
+	var occluders: Dictionary = occluders_of(terrain)
+	var surface_blocks := 0
+	var one_quad := true
+	for child in terrain.get_children():
+		if child is MeshInstance3D and child.name.begins_with("mesh_lod0_") and int(child.name.split("_")[3]) == 1:
+			surface_blocks += 1
+	one_quad = not occluders.is_empty()
+	for block in occluders:
+		if occluders[block][0] != 4:
+			one_quad = false
+	_ok(
+		surface_blocks == occluders.size() and one_quad,
+		"every block of the surface has one occluder under it (%d of %d blocks)" % [occluders.size(), surface_blocks]
+	)
+
+	# A room in the block under the origin: its block shows walls again, and
+	# the ground is whole over every one of its sides.
+	var tool: RefCounted = terrain.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_TYPE
+	tool.mode = VoxelTool.MODE_REMOVE
+	tool.do_box(Vector3i(4, 2, 4), Vector3i(11, 9, 11))
+	await settle()
+	occluders = occluders_of(terrain)
+	var buried: Node3D = terrain.get_node_or_null("mesh_lod0_0_0_0")
+	_ok(
+		occluders.has("mesh_lod0_0_0_0") and int(occluders["mesh_lod0_0_0_0"][0]) == 24,
+		"a room dug in a block gives it an occluder over each of its six sides (%s)" % [occluders.get("mesh_lod0_0_0_0", [])]
+	)
+	if buried != null:
+		var quad: Node3D = buried.get_node_or_null("shadow_occluder")
+		var vertices: PackedVector3Array = quad.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var on_the_sides := true
+		for v in vertices:
+			on_the_sides = on_the_sides and (v.x == 0.0 or v.x == 16.0 or v.y == 0.0 or v.y == 16.0 or v.z == 0.0 or v.z == 16.0)
+			on_the_sides = on_the_sides and v.x >= 0.0 and v.x <= 16.0 and v.y >= 0.0 and v.y <= 16.0 and v.z >= 0.0 and v.z <= 16.0
+		_ok(
+			quad.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() == 36 and on_the_sides,
+			"six quads over the sides of the block's interior"
+		)
+		_ok(
+			quad.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			and quad.gi_mode == GeometryInstance3D.GI_MODE_DISABLED
+			and quad.position == Vector3.ZERO and quad.layers == 1 and quad.visible,
+			"the occluder casts shadows and shows nothing else, at the block's origin on its layer"
+		)
+	terrain.debug_draw_shadow_occluders = true
+	var drawn := not occluders.is_empty()
+	for block in occluders:
+		drawn = drawn and occluders_of(terrain)[block][1] == GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_ok(
+		drawn and terrain.debug_get_draw_shadow_occluders(),
+		"debug_draw_shadow_occluders makes every occluder a plain mesh (%d blocks)" % occluders.size()
+	)
+	terrain.debug_draw_shadow_occluders = false
+	_ok(
+		occluders_of(terrain)["mesh_lod0_0_0_0"][1] == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY,
+		"and off again, it casts shadows only"
+	)
+
+	# The room breaks through the +X side of the block: the ground no longer
+	# covers that side, and the occluder follows the edit.
+	tool.do_box(Vector3i(4, 2, 4), Vector3i(15, 9, 11))
+	await settle()
+	occluders = occluders_of(terrain)
+	_ok(
+		int(occluders["mesh_lod0_0_0_0"][0]) == 20,
+		"a side the room breaks through loses its quad (%s)" % [occluders["mesh_lod0_0_0_0"]]
+	)
+	terrain.free()
+
+	print("[tint]")
+	var tint: Resource = VoxelMesherBlocky.new()
+	tint.library = library
+	_ok(tint.tint_mode == VoxelMesherBlocky.TINT_NONE, "a mesher tints nothing by default")
+	tint.tint_mode = VoxelMesherBlocky.TINT_RAW_COLOR
+	_ok(tint.get_tint_mode() == VoxelMesherBlocky.TINT_RAW_COLOR, "and takes the raw color mode")
+	var buffer := VoxelBuffer.new()
+	buffer.create(18, 18, 18)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_COLOR, VoxelBuffer.DEPTH_32_BIT)
+	buffer.set_voxel(1, 9, 9, 9, VoxelBuffer.CHANNEL_TYPE)
+	buffer.set_voxel(0x804020ff, 9, 9, 9, VoxelBuffer.CHANNEL_COLOR)
+	var mesh: Mesh = tint.build_mesh(buffer, [], {})
+	var colors: PackedColorArray = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	_ok(
+		colors.size() == 24 and every_color(colors, Color8(128, 64, 32, 255)),
+		"the color channel multiplies the model's color into every vertex (%s)" % [colors[0]]
+	)
+	var plain: Resource = VoxelMesherBlocky.new()
+	plain.library = library
+	var untinted: PackedColorArray = plain.build_mesh(buffer, [], {}).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	_ok(
+		untinted.size() == 24 and every_color(untinted, Color.WHITE),
+		"and without the tint the vertices keep the model's white (%s)" % [untinted[0]]
+	)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_COLOR, VoxelBuffer.DEPTH_16_BIT)
+	buffer.set_voxel(1, 9, 9, 9, VoxelBuffer.CHANNEL_TYPE)
+	buffer.set_voxel(0xf840, 9, 9, 9, VoxelBuffer.CHANNEL_COLOR)
+	colors = tint.build_mesh(buffer, [], {}).surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	_ok(
+		colors.size() == 24 and every_color(colors, Color8(255, 136, 68, 0)),
+		"a 16-bit color channel holds four components of four bits (%s)" % [colors[0]]
+	)
 
 
 # --- The box mover slides against the same boxes ------------------------------------

@@ -8,6 +8,9 @@
 # With no argument the JSON is printed to stdout.
 extends SceneTree
 
+# The editor has not created extension_list.cfg in a clean checkout.
+const EXTENSION := preload("res://voxel_gdext.gdextension")
+
 var out := {}
 
 
@@ -43,10 +46,11 @@ func describe_method(method: Dictionary) -> Dictionary:
 
 
 func dump_class(type: StringName) -> void:
-	var object: Object = ClassDB.instantiate(type)
+	var instantiable := ClassDB.can_instantiate(type)
+	var object: Object = ClassDB.instantiate(type) if instantiable else null
 	var entry := {
 		"parent": ClassDB.get_parent_class(type),
-		"abstract": not ClassDB.can_instantiate(type),
+		"abstract": not instantiable,
 		"methods": {},
 		"properties": {},
 		"constants": {},

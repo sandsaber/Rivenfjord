@@ -494,10 +494,11 @@ pub(crate) struct FluidIndexer {
 impl FluidIndexer {
     /// The index of `fluid`, or `None` when the library is full.
     pub(crate) fn get_or_create_index(&mut self, fluid: &Gd<VoxelBlockyFluidGD>) -> Option<u8> {
+        let id = fluid.instance_id();
         if let Some(index) = self
             .fluids
             .iter()
-            .position(|known| known.instance_id() == fluid.instance_id())
+            .position(|known| known.instance_id() == id)
         {
             return Some(index as u8);
         }
@@ -1132,8 +1133,8 @@ impl VoxelBlockyModelMeshGD {
 // VoxelBlockyModelFluidGD
 // ---------------------------------------------------------------------------
 
-/// One state of a fluid: a `VoxelBlockyFluid` at a level. Fluids are not
-/// meshed in this port yet, so the model bakes its data without geometry.
+/// One state of a fluid: a `VoxelBlockyFluid` at a level. The blocky mesher
+/// shapes its surface from neighboring fluid states.
 ///
 /// It carries the whole `VoxelBlockyModel` surface upstream's classes inherit
 /// (see the module docs).
@@ -1229,7 +1230,19 @@ blocky_model_items!(
     }
     #[func]
     fn set_fluid(&mut self, fluid: Option<Gd<VoxelBlockyFluidGD>>) {
+        if self.fluid_resource == fluid {
+            return;
+        }
+        let changed = self.to_gd().callable("emit_changed");
+        if let Some(previous) = &mut self.fluid_resource {
+            if previous.is_connected("changed", &changed) {
+                previous.disconnect("changed", &changed);
+            }
+        }
         self.fluid_resource = fluid;
+        if let Some(current) = &mut self.fluid_resource {
+            let _ = current.connect("changed", &changed);
+        }
         self.base_mut().emit_changed();
     }
     /// How much of the voxel the fluid fills: usually how much fluid it
@@ -1240,14 +1253,17 @@ blocky_model_items!(
     }
     #[func]
     fn set_level(&mut self, level: i32) {
-        self.level_value = level.clamp(0, MAX_FLUID_LEVELS as i32 - 1);
-        self.base_mut().emit_changed();
+        let level = level.clamp(0, MAX_FLUID_LEVELS as i32 - 1);
+        if self.level_value != level {
+            self.level_value = level;
+            self.base_mut().emit_changed();
+        }
     }
 );
 
 impl VoxelBlockyModelFluidGD {
-    /// Bake the fluid model. Matches upstream `bake_fluid_model`, without
-    /// the geometry: the top side stays open for the fluid's surface.
+    /// Bake the model's metadata. The fluid mesh uses the shared material
+    /// and has no mesh collision.
     fn bake(&self, materials: &mut MaterialIndexer, fluids: &mut FluidIndexer) -> BakedModel {
         let mut baked = BakedModel::default();
         let Some(fluid) = self.fluid_resource.clone() else {
@@ -1258,17 +1274,17 @@ impl VoxelBlockyModelFluidGD {
             godot_error!("VoxelBlockyLibrary: it cannot hold more fluids");
             return baked;
         };
+        self.common.bake_into(&mut baked, materials);
         baked.fluid_index = index;
         baked.empty = false;
-        baked.fluid_level = self.level_value.clamp(0, MAX_FLUID_LEVELS as i32 - 1) as u8;
+        baked.fluid_level = self.level_value as u8;
         // The top side is decided at meshing time.
-        baked.model.empty_sides_mask = 1 << 3;
+        baked.model.empty_sides_mask = 1 << voxel_core::constants::cube_tables::Side::Top as u8;
         baked.model.surface_count = 1;
         baked.model.surfaces[0].material_id =
             materials.get_or_create_index(fluid.bind().material_resource.clone());
         // Mesh colliders are for solid stuff.
         baked.model.surfaces[0].collision_enabled = false;
-        self.common.bake_into(&mut baked, materials);
         baked
     }
 }
@@ -1319,8 +1335,10 @@ impl VoxelBlockyFluidGD {
 
     #[func]
     fn set_dip_when_flowing_down(&mut self, enabled: bool) {
-        self.dip_when_flowing_down_value = enabled;
-        self.base_mut().emit_changed();
+        if self.dip_when_flowing_down_value != enabled {
+            self.dip_when_flowing_down_value = enabled;
+            self.base_mut().emit_changed();
+        }
     }
 
     /// The material of every state of the fluid, or `None`.
@@ -1331,14 +1349,16 @@ impl VoxelBlockyFluidGD {
 
     #[func]
     fn set_material(&mut self, material: Option<Gd<Material>>) {
-        self.material_resource = material;
-        self.base_mut().emit_changed();
+        if self.material_resource != material {
+            self.material_resource = material;
+            self.base_mut().emit_changed();
+        }
     }
 }
 
 impl VoxelBlockyFluidGD {
-    /// Bake the fluid's own settings. Matches upstream `VoxelBlockyFluid::bake`,
-    /// without the geometry.
+    /// Bake the fluid's settings. The core library adds the shared face
+    /// templates and the maximum level from its fluid models.
     pub(crate) fn bake(
         &self,
         materials: &mut MaterialIndexer,

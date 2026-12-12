@@ -6,6 +6,9 @@
 # With no argument the JSON is printed to stdout.
 extends SceneTree
 
+# The editor has not created extension_list.cfg in a clean checkout.
+const EXTENSION := preload("res://voxel_gdext.gdextension")
+
 const CLASSES: Array[String] = [
 	"FastNoise2",
 	"VoxelAStarGrid3D",
