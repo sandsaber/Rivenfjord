@@ -1,8 +1,9 @@
-//! What the port's `FastNoise2` resource computes. Upstream's is the C++
-//! FastNoise2 library, which the port replaces with the same FastNoiseLite
-//! engine its other noise resources use. What it adds on top are the two
-//! transforms the resource may apply to what it samples, a terrace and a
-//! remap, and its own way of counting kinds of noise and cellular settings.
+//! FastNoise2 built-in scalar sources and output transforms.
+mod scalar;
+mod tree;
+pub use scalar::Source;
+pub(crate) use scalar::{tile_axis, tile_position};
+pub use tree::Tree;
 
 use crate::math::interval::Interval;
 use fastnoise_lite::{CellularDistanceFunction, CellularReturnType, FractalType, NoiseType};
@@ -34,11 +35,8 @@ impl Remap {
     }
 }
 
-/// Stepped terraces: the value is snapped to a level `1 / multiplier` apart,
-/// and a band around each step is smoothed, by `smoothness` in `[0, 1]`: 0 is
-/// a hard stair, 1 the value itself. The construction is upstream's
-/// `Terrace::GenT`, whose raw smoothness `s / (1 - s)` reaches the identity
-/// only in the limit.
+/// FastNoise2 steps the input at intervals of `1 / multiplier`.
+/// The transition width is `smoothness / (1 + smoothness)` of a step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Terrace {
     pub multiplier: f32,
@@ -52,23 +50,20 @@ impl Terrace {
         if !multiplier.is_finite() || multiplier == 0.0 {
             return value;
         }
-        let smoothness = if self.smoothness.is_finite() {
-            self.smoothness.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let scaled = value * multiplier;
-        let rounded = scaled.round();
-        if smoothness == 0.0 {
-            return rounded / multiplier;
+        let smoothness = self.smoothness;
+        if !smoothness.is_finite() {
+            return value;
         }
-        // The distance from the step the value rounds to, and how much of the
-        // band around that step is left once it is widened by `1 / smoothness`.
+        let scaled = value * multiplier;
+        let rounded = scaled.round_ties_even();
+        if smoothness <= 0.0 {
+            return rounded * multiplier.recip();
+        }
         let diff = rounded - scaled;
-        let band = (0.5 - diff.abs()) / smoothness;
+        let band = (0.5 - diff.abs()) * (1.0 + smoothness.recip());
         let band = if band > 0.5 { 0.5 } else { band };
         let adjusted = if diff < 0.0 { 0.5 - band } else { band - 0.5 };
-        (rounded + adjusted) / multiplier
+        (rounded + adjusted) * multiplier.recip()
     }
 
     /// The terrace of every value of a range. The terrace only ever rises with
@@ -79,19 +74,17 @@ impl Terrace {
     }
 }
 
-/// The kind of noise a `FastNoise2.NoiseType` stands for in the engine.
-/// `TYPE_SIMPLEX` is the smooth simplex, `TYPE_PERLIN`, `TYPE_VALUE` and
-/// `TYPE_CELLULAR` keep their meaning, and `TYPE_OPEN_SIMPLEX_2`,
-/// `TYPE_ENCODED_NODE_TREE` and `TYPE_CELLULAR_VALUE` are sampled as
-/// OpenSimplex2, the library having no node tree to decode.
+/// Corresponding FastNoiseLite settings for clients reading the shared
+/// configuration. Sampling uses `Source` to retain the exact FastNoise2 kind.
 pub fn noise_type_from_fastnoise2(value: i32) -> Option<NoiseType> {
-    (0..=6).contains(&value).then_some(match value {
-        1 => NoiseType::OpenSimplex2S,
-        2 => NoiseType::Perlin,
-        3 => NoiseType::Value,
-        4 => NoiseType::Cellular,
-        _ => NoiseType::OpenSimplex2,
-    })
+    match value {
+        0 => Some(NoiseType::OpenSimplex2),
+        1 => Some(NoiseType::OpenSimplex2S),
+        2 => Some(NoiseType::Perlin),
+        3 => Some(NoiseType::Value),
+        4 | 6 => Some(NoiseType::Cellular),
+        _ => None,
+    }
 }
 
 /// The distance a `FastNoise2.CellularDistanceFunction` measures. The library
@@ -186,15 +179,14 @@ mod tests {
     #[test]
     fn a_terrace_steps_its_input_as_its_smoothness_says() {
         let multiplier = 4.0;
-        // A smoothness of 1 is the input itself.
+        // A smoothness of 1 leaves the middle half of each step flat.
         let smooth = Terrace {
             multiplier,
             smoothness: 1.0,
         };
-        for step in 0..=40 {
-            let value = -1.0 + step as f32 * 0.05;
-            assert!((smooth.apply(value) - value).abs() < 1e-6);
-        }
+        assert_eq!(smooth.apply(0.0625), 0.0);
+        assert_eq!(smooth.apply(0.09375), 0.0625);
+        assert_eq!(smooth.apply(0.125), 0.125);
         // A smoothness of 0 is a hard stair a step apart.
         let hard = Terrace {
             multiplier,
@@ -203,12 +195,12 @@ mod tests {
         for step in 0..=40 {
             let value = -1.0 + step as f32 * 0.05;
             let stepped = hard.apply(value);
-            assert_eq!(stepped, (value * multiplier).round() / multiplier);
+            assert_eq!(stepped, (value * multiplier).round_ties_even() / multiplier);
         }
         assert_eq!(hard.range(Interval::new(0.1, 0.6)), Interval::new(0.0, 0.5));
         assert_eq!(
-            smooth.range(Interval::new(0.1, 0.6)),
-            Interval::new(0.1, 0.6)
+            smooth.range(Interval::new(0.09375, 0.625)),
+            Interval::new(0.0625, 0.625)
         );
     }
 
@@ -281,8 +273,8 @@ mod tests {
         assert_eq!(noise_type_from_fastnoise2(2), Some(NoiseType::Perlin));
         assert_eq!(noise_type_from_fastnoise2(3), Some(NoiseType::Value));
         assert_eq!(noise_type_from_fastnoise2(4), Some(NoiseType::Cellular));
-        assert_eq!(noise_type_from_fastnoise2(5), Some(NoiseType::OpenSimplex2));
-        assert_eq!(noise_type_from_fastnoise2(6), Some(NoiseType::OpenSimplex2));
+        assert_eq!(noise_type_from_fastnoise2(5), None);
+        assert_eq!(noise_type_from_fastnoise2(6), Some(NoiseType::Cellular));
         assert_eq!(noise_type_from_fastnoise2(7), None);
         assert_eq!(
             cellular_distance_from_fastnoise2(0),

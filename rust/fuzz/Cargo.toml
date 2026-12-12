@@ -14,6 +14,7 @@ cargo-fuzz = true
 #   cargo +nightly fuzz run vox_parser
 #   cargo +nightly fuzz run block_serializer
 #   cargo +nightly fuzz run region_file
+#   cargo +nightly fuzz run fastnoise2_tree
 # Each target feeds the fuzzer-supplied byte slice into a parser entry point
 # and asserts no panic / UB (errors are expected and ignored).
 [dependencies]
@@ -31,6 +32,12 @@ path = "fuzz_targets/block_serializer.rs"
 [[bin]]
 name = "region_file"
 path = "fuzz_targets/region_file.rs"
+
+[[bin]]
+name = "fastnoise2_tree"
+path = "fuzz_targets/fastnoise2_tree.rs"
+test = false
+doc = false
 
 # Separate workspace so cargo-fuzz controls the full dependency tree (it sets
 # RUSTFLAGS for sancov/ASan instrumentation that must apply to voxel-core too).

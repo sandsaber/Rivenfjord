@@ -462,6 +462,8 @@ impl Default for Curve {
 /// keeps the library's own default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NoiseConfig {
+    /// Select a FastNoise2 source instead of the FastNoiseLite kernel.
+    pub fast_noise2: Option<crate::generators::fast_noise2::Source>,
     pub seed: Option<i32>,
     pub frequency: Option<f32>,
     pub noise_type: Option<fastnoise_lite::NoiseType>,

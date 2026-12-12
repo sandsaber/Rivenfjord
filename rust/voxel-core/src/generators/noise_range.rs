@@ -315,7 +315,7 @@ impl PositionBox {
 
 /// By how much the octaves of a fractal are scaled for their sum to stay
 /// within the range of one: the library's `calculate_fractal_bounding`.
-fn fractal_bounding(gain: f32, octaves: i32) -> f32 {
+pub(super) fn fractal_bounding(gain: f32, octaves: i32) -> f32 {
     let gain = gain.abs();
     let mut amp = gain;
     let mut amp_fractal = 1.0;
@@ -354,6 +354,11 @@ impl NoiseConfig {
     /// The noise over a box the offset and the warp already took care of,
     /// then the terrace and the remap of a `FastNoise2` resource.
     fn range_of(&self, area: &PositionBox) -> Interval {
+        // FastNoiseLite slope and cellular tables do not bound FastNoise2.
+        // In particular, ratios of two cellular distances can be unbounded.
+        if self.fast_noise2.is_some() {
+            return Interval::infinity();
+        }
         let library = FastNoiseLite::default();
         let fractal_type = self.fractal_type.unwrap_or(library.fractal_type);
         let octaves = self.fractal_octaves.unwrap_or(library.octaves).max(1);

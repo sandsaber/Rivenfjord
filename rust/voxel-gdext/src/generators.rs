@@ -28,7 +28,6 @@ use voxel_core::fastnoise_lite::{
 use voxel_core::generators::base::{
     HeightmapParams, VoxelGenerator as CoreVoxelGenerator, VoxelQueryData,
 };
-use voxel_core::generators::fast_noise2::{self as fast_noise2, Remap, Terrace};
 use voxel_core::generators::noise::WarpConfig;
 use voxel_core::generators::simple::{
     Curve, Flat, HeightmapNoise, Image, ImageWrapMode, Noise, NoiseConfig, Waves,
@@ -730,19 +729,6 @@ pub(crate) fn noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
     }
 }
 
-/// Map a pinned `FastNoise2.NoiseType` enum value (0..=6) onto the engine's
-/// kind of noise: `TYPE_SIMPLEX`(1) is OpenSimplex2S, `TYPE_PERLIN`(2) Perlin,
-/// `TYPE_VALUE`(3) Value and `TYPE_CELLULAR`(4) Cellular, and the
-/// `TYPE_ENCODED_NODE_TREE`(5) and `TYPE_CELLULAR_VALUE`(6) sentinels, which
-/// the engine has no equivalent of, OpenSimplex2. The engine counts them in
-/// `voxel_core::generators::fast_noise2`, where a `FastNoise2` resource is
-/// read the same way. NOTE: this encoding differs from `ZN_FastNoiseLite`'s
-/// for the same integers (e.g. 2 means Cellular there, Perlin here). Free
-/// function so the mapping is pinnable in tests.
-fn fastnoise2_noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
-    voxel_core::generators::fast_noise2::noise_type_from_fastnoise2(value)
-}
-
 /// Decode a resource's `get_noise_type` integer according to the resource's
 /// class: the two supported noise resources use different `NoiseType` enum
 /// encodings (see the two mapping functions). Any other class has no known
@@ -752,7 +738,6 @@ fn noise_type_from_resource_enum(class_name: &str, value: i32) -> Option<NoiseTy
     match class_name {
         "ZN_FastNoiseLite" => noise_type_from_godot_enum(value),
         "FastNoiseLite" => builtin_fast_noise_lite_type(value),
-        "FastNoise2" => fastnoise2_noise_type_from_godot_enum(value),
         _ => None,
     }
 }
@@ -864,10 +849,6 @@ struct NoiseConfigParts {
     cellular_jitter: Option<f32>,
     offset: [f32; 3],
     warp: Option<WarpConfig>,
-    /// The remap of a `FastNoise2` resource, when it enables one.
-    remap: Option<Remap>,
-    /// The terrace of a `FastNoise2` resource, when it enables one.
-    terrace: Option<Terrace>,
 }
 
 impl From<NoiseConfigParts> for NoiseConfig {
@@ -888,8 +869,7 @@ impl From<NoiseConfigParts> for NoiseConfig {
             cellular_jitter: parts.cellular_jitter,
             offset: parts.offset,
             warp: parts.warp.map(Box::new),
-            remap: parts.remap,
-            terrace: parts.terrace,
+            ..NoiseConfig::default()
         }
     }
 }
@@ -923,6 +903,12 @@ pub(crate) fn is_gradient_resource(resource: &Gd<Resource>) -> bool {
 }
 
 pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
+    if let Ok(noise) = resource
+        .clone()
+        .try_cast::<crate::resources3::FastNoise2GD>()
+    {
+        return noise.bind().core_config();
+    }
     let seed: i32 = call_resource_get(resource, "get_seed")?.try_to().ok()?;
     let frequency: f32 = call_resource_get(resource, "get_frequency")?
         .try_to()
@@ -951,9 +937,6 @@ pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<Nois
     });
     // The two classes whose enums are the library's own have every setting.
     let library_enums = matches!(class_name.as_str(), "ZN_FastNoiseLite" | "FastNoiseLite");
-    // `FastNoise2` counts its kinds of noise and its cellular settings its own
-    // way, and has the two output transforms.
-    let fastnoise2 = class_name == "FastNoise2";
     let warp = if library_enums {
         warp_of_resource(resource, &class_name, seed, &read_i32, &read_f32)
     } else {
@@ -976,21 +959,15 @@ pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<Nois
         },
         cellular_distance_function: if library_enums {
             read_i32("get_cellular_distance_function").and_then(cellular_distance_from_godot_enum)
-        } else if fastnoise2 {
-            read_i32("get_cellular_distance_function")
-                .and_then(fast_noise2::cellular_distance_from_fastnoise2)
         } else {
             None
         },
         cellular_return_type: if library_enums {
             read_i32("get_cellular_return_type").and_then(cellular_return_from_godot_enum)
-        } else if fastnoise2 {
-            read_i32("get_cellular_return_type")
-                .and_then(fast_noise2::cellular_return_from_fastnoise2)
         } else {
             None
         },
-        cellular_jitter: if library_enums || fastnoise2 {
+        cellular_jitter: if library_enums {
             read_f32("get_cellular_jitter")
         } else {
             None
@@ -1005,26 +982,8 @@ pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<Nois
             [0.0; 3]
         },
         warp,
-        remap: (fastnoise2 && resource_flag(resource, "is_remap_enabled")).then(|| Remap {
-            in_min: read_f32("get_remap_input_min").unwrap_or(-1.0),
-            in_max: read_f32("get_remap_input_max").unwrap_or(1.0),
-            out_min: read_f32("get_remap_output_min").unwrap_or(-1.0),
-            out_max: read_f32("get_remap_output_max").unwrap_or(1.0),
-        }),
-        terrace: (fastnoise2 && resource_flag(resource, "is_terrace_enabled")).then(|| Terrace {
-            multiplier: read_f32("get_terrace_multiplier").unwrap_or(1.0),
-            smoothness: read_f32("get_terrace_smoothness").unwrap_or(0.0),
-        }),
     };
     Some(parts.into())
-}
-
-/// Whether a resource answers a pinned yes-or-no getter with yes. `false`
-/// when the method is missing or the call fails.
-fn resource_flag(resource: &Gd<Resource>, method: &str) -> bool {
-    call_resource_get(resource, method)
-        .and_then(|variant| variant.try_to::<bool>().ok())
-        .unwrap_or(false)
 }
 
 /// The domain warp of a noise resource, when it has one. `ZN_FastNoiseLite`
@@ -2266,29 +2225,28 @@ mod generator_contract_tests {
 
     #[test]
     fn noise_type_decoding_is_per_resource_class() {
-        // ZN_FastNoiseLite and FastNoise2 use DIFFERENT NoiseType encodings:
-        // the same integer must decode to different fastnoise-lite types
-        // depending on the assigned resource's class.
-        for (value, lite, fastnoise2) in [
-            (2, NoiseType::Cellular, NoiseType::Perlin),
-            (3, NoiseType::Perlin, NoiseType::Value),
+        // FastNoise2 uses its own scalar kernel and enum decoder.
+        for (value, lite, source) in [
+            (
+                2,
+                NoiseType::Cellular,
+                voxel_core::generators::fast_noise2::Source::Perlin,
+            ),
+            (
+                3,
+                NoiseType::Perlin,
+                voxel_core::generators::fast_noise2::Source::Value,
+            ),
         ] {
             assert_eq!(
                 noise_type_from_resource_enum("ZN_FastNoiseLite", value),
                 Some(lite)
             );
             assert_eq!(
-                noise_type_from_resource_enum("FastNoise2", value),
-                Some(fastnoise2),
-                "same int {value} must decode differently per class"
+                voxel_core::generators::fast_noise2::Source::from_resource(value, 0, 0, [0, 1]),
+                Some(source)
             );
         }
-        // FastNoise2's sentinels mirror build_sampler's OpenSimplex2 fallback;
-        // ZN_FastNoiseLite rejects out-of-range encodings.
-        assert_eq!(
-            noise_type_from_resource_enum("FastNoise2", 5),
-            Some(NoiseType::OpenSimplex2)
-        );
         assert_eq!(
             noise_type_from_resource_enum("ZN_FastNoiseLite", 5),
             Some(NoiseType::Value)

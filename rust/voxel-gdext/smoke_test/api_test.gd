@@ -238,6 +238,7 @@ func _ready() -> void:
 	# 11. FastNoise2.generate_image fills an uncompressed Image with
 	#     grayscale noise pixels (R9 smoke coverage).
 	fastnoise2_generate_image_writes_pixels()
+	fastnoise2_encoded_node_tree()
 
 	# 12. VoxelBlockSerializer round-trips a VoxelBuffer through an
 	#     LZ4-compressed PackedByteArray (R9 smoke coverage: pinned static API).
@@ -293,6 +294,89 @@ func fastnoise2_generate_image_writes_pixels() -> void:
 	var c: Color = img.get_pixel(0, 0)
 	_ok(c != sentinel, "generate_image wrote pixel (0,0) (got %s)" % str(c))
 	_ok(c.r == c.g and c.g == c.b, "written pixel is grayscale (r==g==b)")
+
+	# FastNoise2 scalar samples from the pinned 44ef4bf1 C++ build.
+	noise.seed = 1337
+	noise.period = 8.0
+	var floats := Image.create_empty(12, 8, false, Image.FORMAT_RF)
+	noise.generate_image(floats, false)
+	_ok(is_equal_approx(floats.get_pixel(5, 1).r, noise.sample_2d(5, 1) * 0.5 + 0.5),
+		"ordinary pixels use a fixed intensity scale")
+	noise.generate_image(floats, true)
+	_ok(is_equal_approx(floats.get_pixel(5, 1).r, 0.078129977),
+		"tileable images sample the same circular domain as GenTileable2D")
+	noise.noise_type = FastNoise2.TYPE_CELLULAR
+	noise.cellular_distance_function = FastNoise2.CELLULAR_DISTANCE_EUCLIDEAN_SQ
+	noise.cellular_return_type = FastNoise2.CELLULAR_RETURN_INDEX_0_ADD_1
+	noise.cellular_jitter = 0.63
+	noise.cellular_index0 = 2
+	noise.cellular_index1 = 3
+	_ok(is_equal_approx(noise.get_noise_2d_single(Vector2(3.125, -11.75)), 1.76975083)
+		and is_equal_approx(noise.get_noise_3d_single(Vector3(3.125, -11.75, 5.25)), 1.47340894),
+		"cellular distance adds the third and fourth nearest distances")
+	noise.noise_type = FastNoise2.TYPE_CELLULAR_VALUE
+	noise.cellular_distance_function = FastNoise2.CELLULAR_DISTANCE_MAX_AXIS
+	noise.cellular_jitter = 2.0
+	noise.cellular_index0 = 1
+	_ok(is_equal_approx(noise.sample_2d(3.125, -11.75), 0.5161832),
+		"cellular value selects the second nearest cell by maximum axis")
+	for format in [Image.FORMAT_R8, Image.FORMAT_RG8, Image.FORMAT_RGB8, Image.FORMAT_RGBA8, Image.FORMAT_RF]:
+		var expected := Image.create_empty(13, 9, false, format)
+		var actual := Image.create_empty(13, 9, false, format)
+		for y in 9:
+			for x in 13:
+				var intensity: float = 0.5 * noise.sample_2d(x, y) + 0.5
+				expected.set_pixel(x, y, Color(intensity, intensity, intensity, 1.0))
+		noise.generate_image(actual, false)
+		_ok(actual.get_data() == expected.get_data(),
+			"bulk upload matches Godot pixel conversion for format %d" % format)
+	noise.fractal_octaves = 500
+	noise.cellular_index1 = 50
+	_ok(noise.fractal_octaves == 32 and noise.cellular_index1 == 3 and noise.cellular_jitter == 1.0,
+		"FastNoise2 limits octaves, cell indices and jitter")
+	noise.remap_enabled = true
+	noise.remap_output_min = 3.0
+	noise.remap_output_max = 3.0
+	noise.generate_image(floats, true)
+	_ok(floats.get_pixel(5, 1).r == 2.0, "a constant remap keeps its HDR intensity")
+
+## The scalar 44ef4bf1 fixture uses a scaled fractal and a multiply.
+## Its Perlin and Add nodes are shared through back-references.
+func fastnoise2_encoded_node_tree() -> void:
+	var noise := FastNoise2.new()
+	noise.noise_type = FastNoise2.TYPE_ENCODED_NODE_TREE
+	noise.seed = 1337
+	noise.period = 95.0
+	noise.fractal_type = FastNoise2.FRACTAL_PING_PONG
+	noise.terrace_enabled = true
+	noise.remap_enabled = true
+	noise.remap_output_max = 70.0
+	noise.encoded_node_tree = "EwAAAAA+GwANAAMAAAAAAABAGQAIAAEHAAH//wEAAAAAAAAB//8CAA=="
+	noise.update_generator()
+	_ok(noise.get_simd_level() == FastNoise2.SIMD_SCALAR,
+		"a valid serialized generator selects the scalar backend")
+	_ok(absf(noise.sample_2d(3.125, -11.75) - 0.025348941) < 1e-7
+		and absf(noise.sample_3d(3.125, -11.75, 5.25) - 0.013441853) < 1e-7,
+		"an encoded tree owns its own scale and transforms")
+	var image := Image.create_empty(12, 8, false, Image.FORMAT_RF)
+	noise.generate_image(image, true)
+	_ok(absf(image.get_pixel(5, 1).r - 0.510166942) < 1e-7,
+		"encoded generators also drive tileable images")
+	var graph := VoxelGeneratorGraph.new()
+	var function: VoxelGraphFunction = graph.get_main_function()
+	var output := function.create_node(function.NODE_OUTPUT_SDF, Vector2.ZERO, 0)
+	var node := function.create_node(function.NODE_FAST_NOISE_2_3D, Vector2.ZERO, 0)
+	function.set_node_param(node, 0, noise)
+	function.add_connection(node, 0, output, 0)
+	_ok(absf(graph.compile_and_sample(3.125, -11.75, 5.25) - 0.013441853) < 1e-7,
+		"a graph uses the decoded tree of its FastNoise2 resource")
+	for invalid in ["", "AA", "KgA=", "//8AAA=="]:
+		noise.encoded_node_tree = invalid
+		_ok(noise.get_simd_level() == FastNoise2.SIMD_NULL,
+			"an invalid encoded tree invalidates the previous generator")
+	noise.encoded_node_tree = "AAAAAIA/"
+	_ok(noise.sample_2d(3.125, -11.75) == 1.0,
+		"a replacement tree restores sampling without a stale cached value")
 
 ## VoxelBlockSerializer's pinned static API must round-trip a buffer through
 ## an LZ4-compressed PackedByteArray: serialize produces non-empty bytes and

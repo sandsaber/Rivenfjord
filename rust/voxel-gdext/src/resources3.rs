@@ -8,10 +8,10 @@ use godot::classes::{
     CollisionShape3D, FileAccess, Material, Mesh, MeshInstance3D, PhysicsBody3D, Shape3D,
 };
 use godot::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use voxel_core::fastnoise_lite::FastNoiseLite as NoiseSampler;
 use voxel_core::format::vox::{VoxError, VoxelValues, WriteModelError};
+use voxel_core::generators::fast_noise2::{Source as FastNoise2Source, Tree as FastNoise2Tree};
 use voxel_core::generators::noise::NoiseSampler as CoreNoiseSampler;
 use voxel_core::generators::noise::WarpConfig;
 use voxel_core::generators::simple::NoiseConfig;
@@ -29,18 +29,6 @@ const MAX_CURVE_POINTS: usize = 65_536;
 /// (`voxel_buffer.rs`) so both image-writing entry points enforce the same
 /// script workload budget.
 pub(crate) const MAX_GENERATED_IMAGE_PIXELS: i64 = 65_536;
-
-/// Whether the `generate_image` tiling warning has been emitted already.
-static TILING_WARNING_EMITTED: AtomicBool = AtomicBool::new(false);
-
-/// Emit the "tileable is unsupported" warning once per process.
-fn warn_tiling_unsupported_once() {
-    if !TILING_WARNING_EMITTED.swap(true, Ordering::Relaxed) {
-        godot_warn!(
-            "FastNoise2.generate_image: tileable noise is not supported by the pure-Rust backend; the generated image will not tile"
-        );
-    }
-}
 
 fn validate_finite_float(value: f32) -> Result<f32, &'static str> {
     if !value.is_finite() {
@@ -210,19 +198,6 @@ impl FastNoiseLiteConfig {
             ..NoiseConfig::default()
         }
     }
-}
-
-/// Normalize a sampled batch value to a `[0, 1]` grayscale level using the
-/// batch's *observed* minimum and maximum, rather than an assumed `[-1, 1]`
-/// range (the terrace/remap output transforms may move the range). A
-/// degenerate batch (`min == max`, or non-finite bounds) maps to mid-gray
-/// 0.5. Free function so the normalization is pinnable in plain `cargo test`.
-fn normalize_gray(value: f32, min: f32, max: f32) -> f32 {
-    if min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
-        // Covers min == max and non-finite bounds: mid-gray, never NaN.
-        return 0.5;
-    }
-    ((value - min) / (max - min)).clamp(0.0, 1.0)
 }
 
 // === Noise Resources (5) ===
@@ -1056,16 +1031,7 @@ impl FastNoiseLiteGradientGD {
     }
 }
 
-/// FastNoise2 noise resource. The upstream FastNoise2 is a C++ library (not
-/// ported to Rust); this binding delegates to the same `fastnoise-lite`
-/// sampler used by voxel-core's `Noise` generator so noise sampling is
-/// functional through the binding. `sample_3d` returns the 3D noise value at a
-/// world point, configured from the resource's seed/frequency, with the
-/// terrace and remap output transforms applied when enabled.
-///
-/// The pinned GDScript-facing properties mirror upstream `FastNoise2`. They are
-/// stored faithfully so GDScript reads round-trip and applied to a
-/// freshly-built sampler in `sample_*`/`get_noise_*_single`.
+/// FastNoise2 built-in sources and encoded trees shared with the generators and graph.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = FastNoise2)]
 pub struct FastNoise2GD {
@@ -1074,9 +1040,7 @@ pub struct FastNoise2GD {
     seed_value: i32,
     /// Frequency (backing field; strictly positive finite).
     frequency_value: f32,
-    /// Noise type (0..=6). FastNoise2 maps onto fastnoise-lite's 0..=5 plus
-    /// sentinel values 5 (encoded node tree) and 6 (cellular value) that fall
-    /// back to OpenSimplex2 here.
+    /// FastNoise2.NoiseType (0..=6).
     noise_type_value: i32,
     /// Fractal type (0..=3).
     fractal_type_value: i32,
@@ -1101,9 +1065,9 @@ pub struct FastNoise2GD {
     /// Period (`1/frequency`; strictly positive finite). Upstream exposes
     /// `period` instead of `frequency`.
     period_value: f32,
-    /// Encoded FastNoise2 node-tree (base64). Stored but not applied (the
-    /// Rust binding does not decode node trees — documented partial).
+    /// Preserve the source text independently from its decoded, immutable graph.
     encoded_node_tree_value: GString,
+    decoded_tree: Result<Arc<FastNoise2Tree>, &'static str>,
     /// Remap toggle (gates the linear output remap in `sample_*`).
     remap_enabled_value: bool,
     /// Remap input minimum (finite).
@@ -1237,10 +1201,11 @@ impl IResource for FastNoise2GD {
             cellular_distance_function_value: config.cellular_distance_function,
             cellular_jitter_value: config.cellular_jitter,
             cellular_return_type_value: config.cellular_return_type,
-            cellular_index0_value: 0,
-            cellular_index1_value: 1,
+            cellular_index0_value: config.cellular_indices[0],
+            cellular_index1_value: config.cellular_indices[1],
             period_value: 1.0 / config.frequency,
             encoded_node_tree_value: GString::new(),
+            decoded_tree: Err("empty encoded tree"),
             remap_enabled_value: false,
             remap_input_min_value: -1.0,
             remap_input_max_value: 1.0,
@@ -1276,10 +1241,7 @@ impl IResource for FastNoise2GD {
     }
 }
 
-/// The settings of a `FastNoise2` resource, as the pinned properties hold
-/// them. `to_core` turns them into what the engine samples: the port stands
-/// the FastNoiseLite engine in for the FastNoise2 library upstream uses, and
-/// counts its kinds of noise and cellular settings the closest way.
+/// The settings of a FastNoise2 resource, in its own enum order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FastNoise2Config {
     pub seed: i32,
@@ -1297,6 +1259,7 @@ pub(crate) struct FastNoise2Config {
     pub cellular_jitter: f32,
     /// `FastNoise2.CellularReturnType`, `0..=4`.
     pub cellular_return_type: i32,
+    pub cellular_indices: [i32; 2],
     /// The remap, when enabled: input minimum and maximum, output minimum and
     /// maximum.
     pub remap: Option<[f32; 4]>,
@@ -1319,19 +1282,24 @@ impl FastNoise2Config {
             cellular_distance_function: 0,
             cellular_jitter: 1.0,
             cellular_return_type: 0,
+            cellular_indices: [0, 1],
             remap: None,
             terrace: None,
         }
     }
 
-    /// The same noise for the engine: every setting carried over, a kind the
-    /// engine has no equivalent of left to its own default.
-    pub(crate) fn to_core(self) -> NoiseConfig {
+    fn to_core(self) -> Option<NoiseConfig> {
         use voxel_core::generators::fast_noise2::{
             cellular_distance_from_fastnoise2, cellular_return_from_fastnoise2,
             fractal_type_from_fastnoise2, noise_type_from_fastnoise2, Remap, Terrace,
         };
-        NoiseConfig {
+        Some(NoiseConfig {
+            fast_noise2: Some(FastNoise2Source::from_resource(
+                self.noise_type,
+                self.cellular_distance_function,
+                self.cellular_return_type,
+                self.cellular_indices,
+            )?),
             seed: Some(self.seed),
             frequency: Some(self.frequency),
             noise_type: noise_type_from_fastnoise2(self.noise_type),
@@ -1359,7 +1327,7 @@ impl FastNoise2Config {
                 out_min,
                 out_max,
             }),
-        }
+        })
     }
 }
 
@@ -1378,6 +1346,7 @@ impl FastNoise2GD {
             cellular_distance_function: self.cellular_distance_function_value,
             cellular_jitter: self.cellular_jitter_value,
             cellular_return_type: self.cellular_return_type_value,
+            cellular_indices: [self.cellular_index0_value, self.cellular_index1_value],
             remap: self.remap_enabled_value.then_some([
                 self.remap_input_min_value,
                 self.remap_input_max_value,
@@ -1390,10 +1359,38 @@ impl FastNoise2GD {
         }
     }
 
-    /// The sampler the generators give this resource: the same noise through
-    /// the same code, terrace and remap included.
-    fn sampler(&self) -> CoreNoiseSampler {
-        self.config().to_core().sampler()
+    pub(crate) fn core_config(&self) -> Option<NoiseConfig> {
+        if i64::from(self.noise_type_value) != Self::TYPE_ENCODED_NODE_TREE {
+            return self.config().to_core();
+        }
+        let tree = match &self.decoded_tree {
+            Ok(tree) => Arc::clone(tree),
+            Err(error) => {
+                godot_error!("FastNoise2: {error}");
+                return None;
+            }
+        };
+        // Encoded graphs specify their own domain scale and transforms.
+        // Keep the period available to the terrain SDF height conversion.
+        Some(NoiseConfig {
+            fast_noise2: Some(FastNoise2Source::Encoded(tree)),
+            seed: Some(self.seed_value),
+            frequency: Some(self.frequency_value),
+            ..Default::default()
+        })
+    }
+
+    fn decode_tree(&mut self) {
+        self.decoded_tree = if self.encoded_node_tree_value.len() > FastNoise2Tree::MAX_ENCODED_LEN
+        {
+            Err("invalid encoded tree length")
+        } else {
+            FastNoise2Tree::decode(&self.encoded_node_tree_value.to_string()).map(Arc::new)
+        };
+    }
+
+    fn sampler(&self) -> Option<CoreNoiseSampler> {
+        Some(self.core_config()?.sampler())
     }
 }
 
@@ -1483,7 +1480,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.sample_3d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        self.sampler().get_noise_3d(x, y, z)
+        self.sampler().map_or(0.0, |s| s.get_noise_3d(x, y, z))
     }
 
     /// Sample the 2D noise at `(x, y)`: the 2D noise of the resource's
@@ -1497,7 +1494,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.sample_2d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        self.sampler().get_noise_2d(x, y)
+        self.sampler().map_or(0.0, |s| s.get_noise_2d(x, y))
     }
 
     /// Frequency (strictly positive finite). Updating `frequency` keeps
@@ -1535,18 +1532,28 @@ impl FastNoise2GD {
         self.sample_2d(pos.x, pos.y)
     }
 
-    /// Rebuild the internal noise generator after property changes. The Rust
-    /// binding rebuilds the sampler on every `sample_*` call, so this is a
-    /// no-op kept for API compatibility.
+    /// Property setters already update the scalar sources. Recompile a
+    /// selected encoded tree and report invalid input immediately.
     #[func]
-    fn update_generator(&mut self) {}
+    fn update_generator(&mut self) {
+        if i64::from(self.noise_type_value) == Self::TYPE_ENCODED_NODE_TREE {
+            self.decode_tree();
+            if let Err(error) = &self.decoded_tree {
+                godot_error!("FastNoise2.update_generator: {error}");
+            }
+        }
+    }
 
-    /// Which SIMD level the library detected. The Rust binding does not use
-    /// SIMD (it delegates to the scalar `fastnoise-lite` crate); always reports
-    /// `SIMD_SCALAR` (1).
+    /// This backend implements the scalar kernels.
     #[func]
     fn get_simd_level(&self) -> i64 {
-        Self::SIMD_SCALAR
+        if i64::from(self.noise_type_value) == Self::TYPE_ENCODED_NODE_TREE
+            && self.decoded_tree.is_err()
+        {
+            Self::SIMD_NULL
+        } else {
+            Self::SIMD_SCALAR
+        }
     }
 
     /// Human-readable name of a SIMD level. Matches upstream's pinned static
@@ -1554,8 +1561,8 @@ impl FastNoise2GD {
     #[func]
     fn get_simd_level_name(level: i64) -> GString {
         match level {
-            x if x == Self::SIMD_NULL => "null",
-            x if x == Self::SIMD_SCALAR => "scalar",
+            x if x == Self::SIMD_NULL => "Null",
+            x if x == Self::SIMD_SCALAR => "Scalar",
             x if x == Self::SIMD_SSE => "SSE",
             x if x == Self::SIMD_SSE2 => "SSE2",
             x if x == Self::SIMD_SSE3 => "SSE3",
@@ -1566,20 +1573,13 @@ impl FastNoise2GD {
             x if x == Self::SIMD_AVX2 => "AVX2",
             x if x == Self::SIMD_AVX512 => "AVX512",
             x if x == Self::SIMD_NEON => "NEON",
-            _ => "unknown",
+            _ => "Error",
         }
         .to_godot()
     }
 
-    /// Fill a greyscale `image` with noise values, sized to the image's
-    /// current dimensions. Samples the resource's configured sampler (with the
-    /// terrace/remap output transforms applied) at integer pixel coordinates,
-    /// mirroring `voxel_core`'s row-major `generate_image_2d` layout. Pixels
-    /// are normalized from the batch's *observed* minimum/maximum to
-    /// `[0, 1]` (the remap transform may move the raw `[-1, 1]` range); a
-    /// constant batch writes mid-gray. The image must not be compressed.
-    /// `tileable = true` is not supported by the pure-Rust backend: a one-time
-    /// warning is emitted and the non-tileable image is still produced.
+    /// Sample the image with the same fixed intensity conversion as upstream.
+    /// Tileable images use two circular axes in a four-dimensional domain.
     #[func]
     fn generate_image(&self, image: Gd<godot::classes::Image>, tileable: bool) {
         let mut image = image;
@@ -1602,32 +1602,56 @@ impl FastNoise2GD {
             );
             return;
         }
-        if tileable {
-            warn_tiling_unsupported_once();
-        }
-        // Sample the whole batch first so normalization can use the observed
-        // min/max (a plain [-1, 1] assumption breaks when remap is enabled).
-        let sampler = self.sampler();
-        let mut samples = Vec::with_capacity(pixel_count as usize);
-        for y in 0..height {
-            for x in 0..width {
-                samples.push(sampler.get_noise_2d(x as f32, y as f32));
+        let Some(sampler) = self.sampler() else {
+            return;
+        };
+        // A single upload replaces up to 65,536 Godot calls. Keep the
+        // engine conversion for packed/half formats and existing mip chains.
+        use godot::classes::image::Format;
+        let format = image.get_format();
+        let stride = match format {
+            Format::R8 => 1,
+            Format::RG8 => 2,
+            Format::RGB8 => 3,
+            Format::RGBA8 | Format::RF => 4,
+            _ => 0,
+        };
+        let (w, h) = (width as u32, height as u32);
+        if stride != 0 && !image.has_mipmaps() {
+            let mut bytes = PackedByteArray::new();
+            bytes.resize(pixel_count as usize * stride);
+            let dst = bytes.as_mut_slice();
+            let mut at = 0;
+            let ok = sampler.sample_image(w, h, tileable, |gray| {
+                let pixel = &mut dst[at..at + stride];
+                if format == Format::RF {
+                    pixel.copy_from_slice(&gray.to_ne_bytes());
+                } else {
+                    pixel.fill((gray * 255.0) as u8);
+                    if stride == 4 {
+                        pixel[3] = 255;
+                    }
+                }
+                at += stride;
+            });
+            if ok {
+                image.set_data(width, height, false, format, &bytes);
+                return;
             }
-        }
-        let mut min = f32::INFINITY;
-        let mut max = f32::NEG_INFINITY;
-        for &sample in &samples {
-            min = min.min(sample);
-            max = max.max(sample);
-        }
-        let mut index = 0;
-        for y in 0..height {
-            for x in 0..width {
-                let gray = normalize_gray(samples[index], min, max);
+        } else {
+            let mut index = 0;
+            if sampler.sample_image(w, h, tileable, |gray| {
+                image.set_pixel(
+                    index % width,
+                    index / width,
+                    Color::from_rgba(gray, gray, gray, 1.0),
+                );
                 index += 1;
-                image.set_pixel(x, y, Color::from_rgba(gray, gray, gray, 1.0));
+            }) {
+                return;
             }
         }
+        godot_error!("FastNoise2.generate_image: could not sample the image");
     }
 
     // -----------------------------------------------------------------
@@ -1675,7 +1699,11 @@ impl FastNoise2GD {
 
     #[func]
     fn set_fractal_octaves(&mut self, value: i32) {
-        self.fractal_octaves_value = value.max(1);
+        if value <= 0 {
+            godot_error!("FastNoise2.set_fractal_octaves: value must be positive");
+            return;
+        }
+        self.fractal_octaves_value = value.min(32);
     }
 
     /// Fractal lacunarity (finite).
@@ -1746,7 +1774,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_cellular_jitter: value must be finite");
             return;
         }
-        self.cellular_jitter_value = value;
+        self.cellular_jitter_value = value.clamp(0.0, 1.0);
     }
 
     /// Cellular return type enum value (0..=4).
@@ -1768,7 +1796,7 @@ impl FastNoise2GD {
 
     #[func]
     fn set_cellular_index0(&mut self, value: i32) {
-        self.cellular_index0_value = value.max(0);
+        self.cellular_index0_value = value.clamp(0, 3);
     }
 
     /// Second N-th closest cell index used in some cellular calculations.
@@ -1779,7 +1807,7 @@ impl FastNoise2GD {
 
     #[func]
     fn set_cellular_index1(&mut self, value: i32) {
-        self.cellular_index1_value = value.max(0);
+        self.cellular_index1_value = value.clamp(0, 3);
     }
 
     /// Period (`1/frequency`; strictly positive finite). Updating `period`
@@ -1791,16 +1819,16 @@ impl FastNoise2GD {
 
     #[func]
     fn set_period(&mut self, value: f32) {
-        if validate_positive_finite_float(value).is_err() {
-            godot_error!("FastNoise2.set_period: value must be finite and positive");
+        if !value.is_finite() {
+            godot_error!("FastNoise2.set_period: value must be finite");
             return;
         }
+        let value = value.max(0.0001);
         self.period_value = value;
         self.frequency_value = 1.0 / value;
     }
 
-    /// Encoded FastNoise2 node-tree string. Stored faithfully; the Rust
-    /// binding does not yet decode node trees.
+    /// Encoded FastNoise2 node tree in the pinned base64 wire format.
     #[func]
     fn get_encoded_node_tree(&self) -> GString {
         self.encoded_node_tree_value.clone()
@@ -1809,6 +1837,7 @@ impl FastNoise2GD {
     #[func]
     fn set_encoded_node_tree(&mut self, value: GString) {
         self.encoded_node_tree_value = value;
+        self.decode_tree();
     }
 
     /// Whether remapping of output values is enabled.
@@ -1905,7 +1934,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_terrace_multiplier: value must be finite");
             return;
         }
-        self.terrace_multiplier_value = value;
+        self.terrace_multiplier_value = value.max(0.0);
     }
 
     /// Terrace smoothness (finite).
@@ -1920,7 +1949,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_terrace_smoothness: value must be finite");
             return;
         }
-        self.terrace_smoothness_value = value;
+        self.terrace_smoothness_value = value.max(0.0);
     }
 }
 
@@ -4648,25 +4677,6 @@ mod noise_behavioral_tests {
     }
 
     #[test]
-    fn fastnoise2_generate_image_normalization_uses_observed_range() {
-        // generate_image normalizes pixels with the batch's observed min/max
-        // instead of assuming [-1, 1]: the batch extremes map to 0 and 1 no
-        // matter where the raw range sits (remap may move it).
-        assert_eq!(normalize_gray(0.25, 0.25, 0.75), 0.0);
-        assert_eq!(normalize_gray(0.75, 0.25, 0.75), 1.0);
-        assert_eq!(normalize_gray(0.5, 0.25, 0.75), 0.5);
-        // A remap-moved range like [0.2, 0.6] still spans the full grayscale.
-        assert_eq!(normalize_gray(0.2, 0.2, 0.6), 0.0);
-        assert_eq!(normalize_gray(0.6, 0.2, 0.6), 1.0);
-        // Degenerate (constant) batch writes mid-gray, never NaN.
-        assert_eq!(normalize_gray(0.3, 0.3, 0.3), 0.5);
-        assert_eq!(normalize_gray(f32::NAN, f32::NAN, f32::NAN), 0.5);
-        // Clamped so any input yields a valid color component.
-        assert_eq!(normalize_gray(2.0, 0.0, 1.0), 1.0);
-        assert_eq!(normalize_gray(-1.0, 0.0, 1.0), 0.0);
-    }
-
-    #[test]
     fn fastnoise2_config_carries_every_setting_to_the_engine() {
         use voxel_core::fastnoise_lite::{
             CellularDistanceFunction, CellularReturnType, FractalType, NoiseType,
@@ -4674,7 +4684,7 @@ mod noise_behavioral_tests {
         use voxel_core::generators::fast_noise2::{Remap, Terrace};
         let mut config = FastNoise2Config::pinned_defaults();
         // Created as upstream creates it: a period of 64 and nothing else.
-        let core = config.to_core();
+        let core = config.to_core().unwrap();
         assert_eq!(core.seed, Some(1337));
         assert!((core.frequency.unwrap() * 64.0 - 1.0).abs() < 1.0e-4);
         assert_eq!(core.noise_type, Some(NoiseType::OpenSimplex2));
@@ -4698,12 +4708,14 @@ mod noise_behavioral_tests {
             (2, NoiseType::Perlin),
             (3, NoiseType::Value),
             (4, NoiseType::Cellular),
-            (5, NoiseType::OpenSimplex2),
-            (6, NoiseType::OpenSimplex2),
+            (6, NoiseType::Cellular),
         ] {
             config.noise_type = of_resource;
-            assert_eq!(config.to_core().noise_type, Some(of_engine));
+            assert_eq!(config.to_core().unwrap().noise_type, Some(of_engine));
         }
+        config.noise_type = 5;
+        assert!(config.to_core().is_none());
+        config.noise_type = 0;
         for (of_resource, of_engine) in [
             (0, FractalType::None),
             (1, FractalType::FBm),
@@ -4711,7 +4723,7 @@ mod noise_behavioral_tests {
             (3, FractalType::PingPong),
         ] {
             config.fractal_type = of_resource;
-            assert_eq!(config.to_core().fractal_type, Some(of_engine));
+            assert_eq!(config.to_core().unwrap().fractal_type, Some(of_engine));
         }
         for (of_resource, of_engine) in [
             (0, CellularDistanceFunction::Euclidean),
@@ -4721,7 +4733,10 @@ mod noise_behavioral_tests {
             (4, CellularDistanceFunction::Euclidean),
         ] {
             config.cellular_distance_function = of_resource;
-            assert_eq!(config.to_core().cellular_distance_function, Some(of_engine));
+            assert_eq!(
+                config.to_core().unwrap().cellular_distance_function,
+                Some(of_engine)
+            );
         }
         for (of_resource, of_engine) in [
             (0, CellularReturnType::CellValue),
@@ -4731,13 +4746,16 @@ mod noise_behavioral_tests {
             (4, CellularReturnType::Distance2Div),
         ] {
             config.cellular_return_type = of_resource;
-            assert_eq!(config.to_core().cellular_return_type, Some(of_engine));
+            assert_eq!(
+                config.to_core().unwrap().cellular_return_type,
+                Some(of_engine)
+            );
         }
         // The two transforms, once the resource enables them, and applied by
         // what samples the engine: a remap onto 0..100 lands every value there.
         config.remap = Some([-1.0, 1.0, 0.0, 100.0]);
         config.terrace = Some([6.0, 0.25]);
-        let core = config.to_core();
+        let core = config.to_core().unwrap();
         assert_eq!(
             core.remap,
             Some(Remap {
@@ -4755,7 +4773,10 @@ mod noise_behavioral_tests {
             })
         );
         let sampler = core.sampler();
-        let plain = FastNoise2Config::pinned_defaults().to_core().sampler();
+        let plain = FastNoise2Config::pinned_defaults()
+            .to_core()
+            .unwrap()
+            .sampler();
         let mut differed = false;
         for index in 0..400 {
             let (x, y) = (index as f32 * 3.7 - 700.0, index as f32 * 1.9);
@@ -4766,7 +4787,11 @@ mod noise_behavioral_tests {
         assert!(differed, "the terrace never changed a value");
         // The sampler a generator builds from the resource is the same one.
         assert_eq!(
-            config.to_core().sampler().get_noise_3d(1.5, -2.25, 3.0),
+            config
+                .to_core()
+                .unwrap()
+                .sampler()
+                .get_noise_3d(1.5, -2.25, 3.0),
             sampler.get_noise_3d(1.5, -2.25, 3.0)
         );
     }
