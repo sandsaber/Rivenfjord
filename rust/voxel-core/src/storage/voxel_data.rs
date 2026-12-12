@@ -3245,6 +3245,20 @@ impl SharedVoxelDataTransactionBlockSnapshot {
 }
 
 impl PreparedSharedVoxelDataBoxEdit {
+    /// Full-load worlds retain authored parents after a checkpoint has
+    /// cleared the transient modified bits. Ordinary edits only mark LOD0.
+    pub(crate) fn retain_modified_parents(&mut self) {
+        for operation in &mut self.transaction.operations {
+            if let SharedVoxelDataTransactionOperation::Insert { block, .. }
+            | SharedVoxelDataTransactionOperation::Replace { block, .. } = operation
+            {
+                if block.lod_index() > 0 && block.is_modified() {
+                    block.set_edited(true);
+                }
+            }
+        }
+    }
+
     /// Inclusive range of the level-0 voxels whose value the edit changed:
     /// what an edit of a few voxels changes is far less than the blocks it
     /// touches. `None` when no value changed, and for a refresh.
@@ -3819,9 +3833,21 @@ impl PreparedSharedVoxelDataTransaction {
                     });
                 }
             }
-            state
-                .map
-                .commit_key_revision(expectation.location.position, expectation.next_revision);
+            match operation {
+                SharedVoxelDataTransactionOperation::SetViewersExact { .. }
+                | SharedVoxelDataTransactionOperation::SetViewersExactAndClearModified { .. }
+                | SharedVoxelDataTransactionOperation::ClearModified { .. } => {
+                    state.map.commit_bookkeeping_revision(
+                        expectation.location.position,
+                        expectation.next_revision,
+                    )
+                }
+                SharedVoxelDataTransactionOperation::Insert { .. }
+                | SharedVoxelDataTransactionOperation::Replace { .. }
+                | SharedVoxelDataTransactionOperation::Remove { .. } => state
+                    .map
+                    .commit_key_revision(expectation.location.position, expectation.next_revision),
+            }
         }
 
         *committed = true;
@@ -4395,7 +4421,7 @@ impl VoxelDataMutation<'_> {
                     .set_modified(false);
                 state
                     .map
-                    .commit_key_revision(change.position, change.next_revision);
+                    .commit_bookkeeping_revision(change.position, change.next_revision);
             }
         }
         drop(map_guards);
@@ -4494,7 +4520,9 @@ impl VoxelDataMutation<'_> {
                 .expect("prepared viewed block remains present")
                 .viewers
                 .set_exact(next_viewers);
-            state.map.commit_key_revision(position, next_revision);
+            state
+                .map
+                .commit_bookkeeping_revision(position, next_revision);
         }
         if let Some(out) = missing_blocks {
             out.extend(missing_local);
@@ -4620,7 +4648,9 @@ impl VoxelDataMutation<'_> {
                     .viewers
                     .set_exact(next_viewers);
             }
-            state.map.commit_key_revision(position, next_revision);
+            state
+                .map
+                .commit_bookkeeping_revision(position, next_revision);
         }
         if let Some(out) = removed_blocks {
             out.extend(removed_local);

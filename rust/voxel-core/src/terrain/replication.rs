@@ -969,6 +969,33 @@ mod tests {
     }
 
     #[test]
+    fn viewer_churn_and_save_bookkeeping_do_not_resend_payloads() {
+        let mut server = make_terrain(true);
+        let mut protocol = ReplicationServer::new(8);
+        let area = Box3i::new(Vector3i::zero(), Vector3i::splat(1));
+        protocol.set_peer_area(1, area).unwrap();
+        let initial = protocol.poll_outbound_for_peer(&server, 1);
+        assert_eq!(initial.len(), 1);
+        let mut other = viewer_at(2);
+        other.demand = Default::default();
+        server.try_process(&[viewer_at(1), other]).unwrap();
+        assert!(protocol.poll_outbound_for_peer(&server, 1).is_empty());
+        protocol.set_peer_area(2, area).unwrap();
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 2), initial);
+        server.try_process(&[viewer_at(1)]).unwrap();
+        server.flush_pending_saves().unwrap();
+        assert!(protocol.poll_outbound(&server).is_empty());
+        server
+            .try_edit_voxel_metadata(Vector3i::new(2, 2, 2), None)
+            .unwrap();
+        for peer in [1, 2] {
+            let update = protocol.poll_outbound_for_peer(&server, peer);
+            assert_eq!(update.len(), 1);
+            assert!(update[0].block_revision > initial[0].block_revision);
+        }
+    }
+
+    #[test]
     fn per_peer_poll_does_not_starve_other_peers() {
         // Regression: the all-peers poll marked every peer's frames sent on
         // the first call, so the second peer's poll came back empty.
