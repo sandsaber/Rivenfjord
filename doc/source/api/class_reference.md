@@ -2,8 +2,8 @@
 
 Every class the extension registers (81), with the members Godot
 sees. This page is rendered from the registered API, so it cannot drift from the
-code. Against upstream `44ef4bf1`: 46 classes are complete,
-20 partial, 1 deferred, and 14 exist
+code. Against upstream `44ef4bf1`: 47 classes are complete,
+19 partial, 1 deferred, and 14 exist
 only in this port.
 
 Classes have the names upstream gives them. Classes of the port cannot inherit
@@ -1044,7 +1044,7 @@ A terrain from a heightmap a script provides.
 
 ### VoxelGeneratorGraph
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 A terrain from a graph of nodes: the main function `get_main_function` hands out, built node by node, or with the port's first model of a graph (`add_node`, `get_graph_json`).
 
