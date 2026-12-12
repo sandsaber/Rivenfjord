@@ -274,6 +274,14 @@ impl VoxelDataMap {
     }
 
     pub(crate) fn commit_key_revision(&mut self, block_pos: Vector3i, revision: u64) {
+        self.commit_bookkeeping_revision(block_pos, revision);
+        if let Some(block) = self.blocks.get_mut(&block_pos) {
+            block.payload_revision = revision;
+        }
+    }
+
+    /// Keep stale transaction detection independent from network snapshots.
+    pub(crate) fn commit_bookkeeping_revision(&mut self, block_pos: Vector3i, revision: u64) {
         self.note_change();
         debug_assert_eq!(
             self.key_revision(block_pos).checked_add(1),
@@ -285,6 +293,9 @@ impl VoxelDataMap {
 
     #[cfg(test)]
     pub(crate) fn set_key_revision_for_test(&mut self, block_pos: Vector3i, revision: u64) {
+        if let Some(block) = self.blocks.get_mut(&block_pos) {
+            block.payload_revision = revision;
+        }
         self.note_change();
         self.key_revisions.insert(block_pos, revision);
     }
@@ -294,14 +305,13 @@ impl VoxelDataMap {
     }
 
     /// Visits every block of the map that is edited and holds voxels, with
-    /// its revision, in one pass over the map.
+    /// its payload revision, in one pass over the map.
     pub fn for_each_edited_block(&self, mut visit: impl FnMut(Vector3i, u64, &VoxelBuffer)) {
         for (position, block) in &self.blocks {
             if !block.is_edited() || !block.has_voxels() {
                 continue;
             }
-            let revision = self.key_revision(*position);
-            visit(*position, revision, block.voxels());
+            visit(*position, block.payload_revision, block.voxels());
         }
     }
 
