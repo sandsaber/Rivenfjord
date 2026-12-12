@@ -12,8 +12,8 @@
   "deferred": "The canonical feature is intentionally unavailable or has no functional binding yet."
  },
  "status_counts": {
-  "complete": 47,
-  "partial": 19,
+  "complete": 50,
+  "partial": 16,
   "deferred": 7
  },
  "classes": [
@@ -153,7 +153,7 @@
   },
   {
    "name": "VoxelBlockyLibrary",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelBlockyLibrary",
    "evidence": "Pinned surface complete: add_model, get_model, get_model_index_from_resource_name and models, plus what upstream's base gives it (bake, bake_tangents, get_materials, MAX_MODELS, MAX_MATERIALS). The models are VoxelBlockyModel resources baked into the model table on first use and after a change; a null entry keeps its slot, and a model is found by its resource name at its index. The materials of its surfaces are indexed and listed by get_materials. Deviations: models is an untyped Array whose entries are validated, where upstream has VoxelBlockyModel[]; add_solid_model, get_model_count, is_empty and clear are this port's own.",
@@ -305,16 +305,19 @@
   },
   {
    "name": "VoxelBuffer",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelBuffer",
-   "evidence": "46 canonical #[func] methods (43 real: create/set/get/fill/fill_area/clear/is_uniform/compress/decompress/copy_channel/downscale/byte_array/mirror/rotate_90/remap/op_add/sub/min/max/paste/get_size/get_voxel_f/set_voxel_f/get_voxel_v/set_voxel_v/get_channel_depth/set_channel_depth/get_channel_compression/get_allocator plus in-memory block/voxel metadata). Remaining stubs: get_voxel_tool, 2 texture methods, 1 debug method. Variant serializer codec is still deferred. + 29 #[constant] declarations + behavioral tests (api_test.gd, parity_suite). Status partial because a few methods lack matching observable behavior.",
+   "evidence": "Registered under its canonical name. Every method upstream binds is real and delegates to `voxel-core`: the voxel get/set in raw and float form, the fills, `create` and `clear` as upstream's (a clear leaves no size and keeps the channel depths and the block value, and a create clears that way before the size is set), uniformity and compression, channel depths, the byte arrays (a channel kept as one value is read as its volume of bytes without being decompressed, and goes in only from an array of exactly its size), a channel and voxel values copied by area, `downscale_to`, `mirror`, `rotate_90`, `remap_values`, the float operations between two buffers, block and voxel metadata, `get_voxel_tool`, and the SDF as an `ImageTexture3D` and as debug images. A raw value a script gives as a negative integer is stored as the bits of the unsigned one, as the engine converts it for upstream. Two differences are on purpose: the texture of a buffer that is not square in X and Y is built, as wide as Y and as high as X, where upstream hands the engine a size its layers do not have; and a `scale` that is not a number gives no image. A headless engine keeps no texel of a 3D texture to read back, so the scene checks what the texture says of itself and the core's unit tests check the bytes. The port also registers methods of its own, `clear_channel`, `fill_channel`, `get_size_x`, `get_size_y`, `get_size_z`, `op_difference`, `op_intersection`, `op_union` and `paste`, which upstream does not have.",
    "source_paths": [
     "upstream:doc/classes/VoxelBuffer.xml",
     "rust/voxel-gdext/src/voxel_buffer.rs"
    ],
    "behavioral_tests": [
-    "rust/voxel-gdext/smoke_test/api_test.gd#_ready"
+    "rust/voxel-gdext/smoke_test/api_test.gd#_ready",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_buffer_method_checks",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_buffer_image_checks",
+    "rust/voxel-gdext/smoke_test/voxel_tool.gd#_exercise_buffer_tool"
    ]
   },
   {
@@ -334,16 +337,17 @@
   },
   {
    "name": "VoxelDataBlockEnterInfo",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelDataBlockEnterInfo",
-   "evidence": "What `_on_data_block_entered` receives: the position and LOD of the block, whether its voxels were edited, the voxels, and the network peer of the viewer that asked for the notification (0 when the terrain asks for every block). A block a generator filled does not count as edited.",
+   "evidence": "What `_on_data_block_entered` receives, with the five methods upstream binds: `get_position` in data block coordinates, `get_lod_index`, `get_voxels`, `get_network_peer_id` and `are_voxels_edited`. A block a generator filled does not count as edited, and one a stream loads after an edit does: runtime_correctness.tscn edits a block, saves it, has a viewer leave so it unloads and return so it loads again, and reads both answers off the infos, with their positions and their voxels of 16³. The network peer is the one the viewer that asked was given. Upstream's description says an instance must not be stored, since its voxels are the block's: this port hands out a copy of the voxels taken when the notification was built, so an instance kept stays valid.",
    "source_paths": [
     "upstream:doc/classes/VoxelDataBlockEnterInfo.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
    "behavioral_tests": [
-    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_viewer_notification_checks"
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_viewer_notification_checks",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_terrain_api_checks"
    ]
   },
   {
@@ -908,7 +912,7 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelStreamMemory",
-   "evidence": "Keeps blocks in memory by position and LOD. `artificial_save_latency_usec` makes every save take that long, to fake a slow drive (voxel-core `SaveLatencyStream`). `save_generator_output` makes a terrain keep in the stream the blocks a generator fills as it loads them, so they are loaded, not generated again; off by default, when only edits are saved. It carries the surface of the base: `get_block_size` (16³), `get_used_channels_mask` (every channel), `flush`, the result codes and both properties. `compression_mode` is upstream's, `COMPRESSION_LZ4` by default: the blocks saved from then on are kept serialized and compressed with it, as upstream keeps them, and still load back with their metadata.",
+   "evidence": "Keeps blocks in memory by position and LOD. `artificial_save_latency_usec` makes every save take that long, to fake a slow drive (voxel-core `SaveLatencyStream`). `save_generator_output` makes a terrain keep in the stream the blocks a generator fills as it loads them, so they are loaded, not generated again; off by default, when only edits are saved. It carries the surface of the base: `get_block_size` (16³), `get_used_channels_mask` (every channel), `flush`, the result codes and both properties. `compression_mode` is upstream's, `COMPRESSION_LZ4` by default: the blocks saved from then on are kept serialized and compressed with it, as upstream keeps them, and still load back with their metadata. Partial: upstream's stream also keeps the instances of each block, for the instancer, and answers a terrain in full-load mode with every block it holds; neither is ported, so this one keeps voxels only and has no caller for all of them.",
    "source_paths": [
     "upstream:doc/classes/VoxelStreamMemory.xml",
     "rust/voxel-gdext/src/streams.rs"

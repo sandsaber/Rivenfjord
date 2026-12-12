@@ -791,6 +791,19 @@ func _run_terrain_api_checks() -> void:
 			and entered_voxels != null and entered_voxels.get_size() == Vector3i(16, 16, 16),
 			"the enter info carries the block position and a copy of its voxels"
 		)
+	# None of them was ever edited: the generator filled them. Each names
+	# its block.
+	var unedited := true
+	var placed := true
+	for entered_info: RefCounted in terrain.entered:
+		if entered_info.are_voxels_edited():
+			unedited = false
+		if not loaded.has(entered_info.get_position()):
+			placed = false
+	_ok(
+		unedited and placed,
+		"none of the blocks the generator filled has edited voxels, and each info names its block"
+	)
 
 	var statistics: Dictionary = terrain.get_statistics()
 	_ok(
@@ -894,6 +907,40 @@ func _run_terrain_api_checks() -> void:
 	_ok(
 		is_equal_approx(float(saved_block.get_voxel_f(3, 4, 5, sdf_channel)), edited_sdf),
 		"the saved block holds the edit"
+	)
+	# Out of every viewer's reach the edited block unloads, and it loads back
+	# from the stream when the viewer returns: it says then that its voxels
+	# were edited, where the blocks the generator fills again say not.
+	var entered_before: int = terrain.entered.size()
+	viewer.position = Vector3(5000.0, 0.0, 0.0)
+	var gone := false
+	var wait_deadline: int = Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while Time.get_ticks_msec() < wait_deadline:
+		await get_tree().process_frame
+		if not terrain.has_data_block(block_position):
+			gone = true
+			break
+	_ok(gone, "the edited block unloads once no viewer reaches it")
+	viewer.position = Vector3.ZERO
+	var back := false
+	wait_deadline = Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while Time.get_ticks_msec() < wait_deadline:
+		await get_tree().process_frame
+		if terrain.has_data_block(block_position):
+			back = true
+			break
+	_ok(back, "and loads again when the viewer returns")
+	var reloaded_edited := false
+	var others_unedited := true
+	for index in range(entered_before, terrain.entered.size()):
+		var reloaded_info: RefCounted = terrain.entered[index]
+		if reloaded_info.get_position() == block_position:
+			reloaded_edited = reloaded_info.are_voxels_edited()
+		elif reloaded_info.are_voxels_edited():
+			others_unedited = false
+	_ok(
+		back and reloaded_edited and others_unedited,
+		"the reloaded block says its voxels were edited, and the generated ones say not"
 	)
 	# A node is not reference-counted: free it once checked.
 	var abstract_node: Node = ClassDB.instantiate("VoxelNode")
@@ -1732,6 +1779,341 @@ func _run_engine_checks() -> void:
 	VoxelEngine.set_thread_count(previous)
 
 
+## The methods of a buffer which no other scene calls, against what the C++
+## module does with them: a clear that leaves no size, a create that keeps the
+## depths, and the rest over 4³ buffers.
+func _run_buffer_method_checks() -> void:
+	print("=== runtime correctness: the methods of a buffer ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	var kind := int(VoxelBuffer.CHANNEL_TYPE)
+	var color := int(VoxelBuffer.CHANNEL_COLOR)
+	var uniform := int(VoxelBuffer.COMPRESSION_UNIFORM)
+	var stored := int(VoxelBuffer.COMPRESSION_NONE)
+
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(4, 4, 4)
+	_ok(
+		buffer.get_size() == Vector3i(4, 4, 4)
+			and buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_16_BIT)
+			and buffer.get_voxel(0, 0, 0, sdf) == 32767,
+		"a new buffer has a 16-bit SDF, uniform, at 32767"
+	)
+	_ok(
+		buffer.get_channel_depth(kind) == int(VoxelBuffer.DEPTH_16_BIT)
+			and buffer.get_channel_depth(color) == int(VoxelBuffer.DEPTH_8_BIT),
+		"its type channel is 16 bits deep and its color channel 8"
+	)
+	_ok(
+		buffer.get_allocator() == int(VoxelBuffer.ALLOCATOR_DEFAULT),
+		"get_allocator gives the default allocator (%d)" % buffer.get_allocator()
+	)
+	buffer.set_voxel_v(7, Vector3i(1, 2, 3))
+	buffer.set_voxel_v(9, Vector3i(0, 1, 0), kind)
+	_ok(
+		buffer.get_voxel_v(Vector3i(1, 2, 3)) == 7 and buffer.get_voxel(0, 1, 0, kind) == 9,
+		"set_voxel_v and get_voxel_v take a position, and the type channel by default"
+	)
+	# A raw value goes in and comes out by its bits: a negative one is the
+	# signed value of a 16-bit channel, as with the C++ module. A channel kept
+	# as one value keeps all 64 bits of it until it is stored in full.
+	buffer.set_voxel_v(-33, Vector3i(3, 3, 3), sdf)
+	buffer.fill(-1, kind)
+	var kept: int = buffer.get_voxel(0, 0, 0, kind)
+	buffer.decompress_channel(kind)
+	_ok(
+		buffer.get_voxel(3, 3, 3, sdf) == 65503
+			and absf(buffer.get_voxel_f(3, 3, 3, sdf) + 33.0 / 65.534) < 1e-4
+			and kept == -1 and buffer.get_voxel(2, 2, 2, kind) == 65535,
+		"a negative raw value is stored as the bits of an unsigned one (%d, %d, %d)"
+		% [buffer.get_voxel(3, 3, 3, sdf), kept, buffer.get_voxel(2, 2, 2, kind)]
+	)
+
+	# `clear` leaves no size and keeps the depths; `create` clears the same
+	# way and keeps the block value too, as the C++ module does.
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	buffer.set_block_metadata("kept")
+	buffer.set_voxel_metadata(Vector3i(1, 1, 1), "voxel")
+	buffer.fill_f(1.5, sdf)
+	buffer.clear()
+	_ok(
+		buffer.get_size() == Vector3i.ZERO
+			and buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_32_BIT)
+			and buffer.get_block_metadata() == "kept"
+			and buffer.get_voxel_metadata(Vector3i(1, 1, 1)) == null,
+		"clear leaves no size, keeps the depths and the block value, and drops the voxel values"
+	)
+	buffer.create(4, 4, 4)
+	_ok(
+		buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_32_BIT)
+			and buffer.get_block_metadata() == "kept",
+		"create clears the same way: the depths and the block value stay"
+	)
+	buffer.set_voxel_f(0.12345, 0, 0, 0, sdf)
+	_ok(
+		is_equal_approx(buffer.get_voxel_f(0, 0, 0, sdf), 0.12345),
+		"which a 32-bit channel holds exactly (%f)" % buffer.get_voxel_f(0, 0, 0, sdf)
+	)
+
+	# A channel kept as one value, back at 16 bits.
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_16_BIT))
+	_ok(buffer.is_uniform(sdf), "a channel nothing was written to is uniform")
+	buffer.set_voxel_f(-1.0, 0, 0, 0, sdf)
+	_ok(
+		buffer.get_channel_compression(sdf) == stored and not buffer.is_uniform(sdf),
+		"writing one voxel stores the channel in full"
+	)
+	buffer.set_voxel_f(500.0, 0, 0, 0, sdf)
+	_ok(
+		buffer.is_uniform(sdf) and buffer.get_channel_compression(sdf) == stored,
+		"equal voxels again, still stored in full"
+	)
+	buffer.compress_uniform_channels()
+	_ok(
+		buffer.get_channel_compression(sdf) == uniform and buffer.get_voxel(3, 3, 3, sdf) == 32767,
+		"compress_uniform_channels keeps one value"
+	)
+	buffer.decompress_channel(sdf)
+	_ok(
+		buffer.get_channel_compression(sdf) == stored and buffer.get_voxel(3, 3, 3, sdf) == 32767,
+		"decompress_channel stores every voxel"
+	)
+
+	# Fills.
+	buffer.fill_area(5, Vector3i(1, 1, 1), Vector3i(3, 3, 3))
+	var area_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var inside := x > 0 and x < 3 and y > 0 and y < 3 and z > 0 and z < 3
+				area_ok = area_ok and buffer.get_voxel(x, y, z, kind) == (5 if inside else 0)
+	_ok(area_ok, "fill_area fills min inclusive and max exclusive")
+	buffer.fill_f(-2.0, sdf)
+	_ok(
+		absf(buffer.get_voxel_f(2, 2, 2, sdf) + 2.0) < 0.02
+			and buffer.get_channel_compression(sdf) == uniform,
+		"fill_f keeps the channel as one value (%f)" % buffer.get_voxel_f(2, 2, 2, sdf)
+	)
+	buffer.fill_area_f(1.0, Vector3i(0, 0, 0), Vector3i(2, 4, 4), sdf)
+	area_ok = true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var want: float = 1.0 if x < 2 else -2.0
+				area_ok = area_ok and absf(buffer.get_voxel_f(x, y, z, sdf) - want) < 0.02
+	_ok(area_ok, "fill_area_f fills a box with one value")
+
+	# Raw bytes: Y fastest, then X, then Z, least significant byte first.
+	var pattern: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	pattern.create(4, 4, 4)
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				pattern.set_voxel(x + 4 * y + 16 * z, x, y, z, color)
+	var bytes: PackedByteArray = pattern.get_channel_as_byte_array(color)
+	var layout_ok := bytes.size() == 64
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				layout_ok = layout_ok and bytes[z * 16 + x * 4 + y] == x + 4 * y + 16 * z
+	_ok(layout_ok, "get_channel_as_byte_array gives a channel as bytes, Y fastest")
+	# -2.0 is -131 in 16 bits: 0xff7d, least significant byte first.
+	var plain: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	plain.create(4, 4, 4)
+	plain.fill_f(-2.0, sdf)
+	bytes = plain.get_channel_as_byte_array(sdf)
+	var pairs_ok := bytes.size() == 128
+	for i in 64:
+		pairs_ok = pairs_ok and bytes.slice(2 * i, 2 * i + 2) == PackedByteArray([0x7d, 0xff])
+	_ok(
+		pairs_ok and plain.get_channel_compression(sdf) == uniform,
+		"a channel kept as one value gives its volume of bytes and stays so"
+	)
+
+	# Copies of one channel.
+	var copy: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	copy.create(4, 4, 4)
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(1, 1, 1), Vector3i(3, 3, 3), Vector3i(2, 0, 0), color)
+	var copy_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var moved := x > 1 and y < 2 and z < 2
+				var moved_value: int = (x - 1) + 4 * (y + 1) + 16 * (z + 1) if moved else 9
+				copy_ok = copy_ok and copy.get_voxel(x, y, z, color) == moved_value
+	_ok(copy_ok, "copy_channel_from_area moves a box of one channel")
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(3, 3, 3), Vector3i(1, 1, 1), Vector3i(0, 0, 0), color)
+	_ok(
+		copy.get_voxel(1, 1, 1, color) == 42 and copy.get_voxel(2, 2, 2, color) == 9,
+		"with its corners swapped it sorts them (%d %d)"
+		% [copy.get_voxel(1, 1, 1, color), copy.get_voxel(2, 2, 2, color)]
+	)
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(2, 2, 2), Vector3i(10, 10, 10), Vector3i(3, 3, 3), color)
+	_ok(
+		copy.get_voxel(3, 3, 3, color) == 42 and copy.get_voxel(2, 3, 3, color) == 9,
+		"and clips a box that leaves the buffer"
+	)
+	copy.fill(9, color)
+	var one: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	one.create(4, 4, 4)
+	one.fill(77, color)
+	copy.copy_channel_from_area(one, Vector3i.ZERO, Vector3i(2, 2, 2), Vector3i(1, 1, 1), color)
+	_ok(
+		copy.get_voxel(1, 1, 1, color) == 77 and copy.get_voxel(2, 2, 1, color) == 77
+			and copy.get_voxel(0, 0, 0, color) == 9 and copy.get_voxel(3, 0, 0, color) == 9,
+		"a source kept as one value paints it over the box"
+	)
+	one.copy_channel_from(pattern, color)
+	var whole_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				whole_ok = whole_ok and one.get_voxel(x, y, z, color) == pattern.get_voxel(x, y, z, color)
+	_ok(whole_ok, "copy_channel_from takes the whole channel")
+	var small: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	small.create(2, 2, 2)
+	pattern.downscale_to(small, Vector3i.ZERO, Vector3i(4, 4, 4), Vector3i.ZERO)
+	var down_ok := true
+	for z in 2:
+		for y in 2:
+			for x in 2:
+				down_ok = down_ok and small.get_voxel(x, y, z, color) == 2 * x + 8 * y + 32 * z
+	_ok(down_ok, "downscale_to takes every other voxel")
+
+	# Raw bytes in.
+	var data := PackedByteArray()
+	data.resize(64)
+	data.fill(4)
+	pattern.set_channel_from_byte_array(color, data)
+	_ok(pattern.get_voxel(3, 2, 1, color) == 4, "set_channel_from_byte_array overwrites a channel")
+	data.resize(63)
+	pattern.set_channel_from_byte_array(color, data)
+	data.resize(65)
+	pattern.set_channel_from_byte_array(color, data)
+	_ok(
+		pattern.get_voxel(0, 0, 0, color) == 4 and pattern.get_voxel(3, 3, 3, color) == 4,
+		"and an array of another size changes nothing"
+	)
+
+	# The four operations between two buffers, exact at 32 bits.
+	buffer.create(4, 4, 4)
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	one.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	one.fill_f(0.25, sdf)
+	var results: Array = []
+	for operation in ["op_add_buffer_f", "op_sub_buffer_f", "op_min_buffer_f", "op_max_buffer_f"]:
+		buffer.fill_f(1.0, sdf)
+		buffer.call(operation, one, sdf)
+		results.append(buffer.get_voxel_f(1, 1, 1, sdf))
+	_ok(results == [1.25, 0.75, 0.25, 1.0], "they give %s" % [results])
+
+	buffer.create(4, 4, 4)
+	for i in 4:
+		buffer.set_voxel(i, i, 0, 0, kind)
+	buffer.remap_values(kind, PackedInt32Array([10, 11, 12, 13]))
+	_ok(
+		buffer.get_voxel(0, 0, 0, kind) == 10 and buffer.get_voxel(3, 0, 0, kind) == 13,
+		"remap_values replaces each value through a table"
+	)
+
+	# Voxel values moved by a box.
+	one.create(4, 4, 4)
+	buffer.set_voxel_metadata(Vector3i(1, 1, 1), "one")
+	buffer.set_voxel_metadata(Vector3i(2, 1, 1), "two")
+	one.copy_voxel_metadata_in_area(buffer, Vector3i.ZERO, Vector3i(4, 2, 4), Vector3i(1, 0, 0))
+	_ok(
+		one.get_voxel_metadata(Vector3i(2, 1, 1)) == "one"
+			and one.get_voxel_metadata(Vector3i(3, 1, 1)) == "two",
+		"copy_voxel_metadata_in_area moves a box of voxel values"
+	)
+
+
+## The SDF of a buffer as images: one per height, blue under the surface and
+## orange over it, and a 3D texture with one layer per depth.
+func _run_buffer_image_checks() -> void:
+	print("=== runtime correctness: the images of a buffer ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(4, 4, 2)
+	buffer.fill_f(100.0, sdf)
+	buffer.set_voxel_f(0.0, 2, 1, 1, sdf)
+	buffer.set_voxel_f(-100.0, 0, 1, 0, sdf)
+	# A third of the way under the surface, in the 16-bit steps of the channel.
+	buffer.set_voxel_v(-33, Vector3i(1, 2, 0), sdf)
+
+	var slices: Array = buffer.debug_print_sdf_y_slices()
+	_ok(
+		slices.size() == 4,
+		"debug_print_sdf_y_slices gives one image per height (%d)" % slices.size()
+	)
+	if slices.size() != 4:
+		return
+	var middle: Image = slices[1]
+	_ok(
+		middle.get_size() == Vector2i(4, 2) and middle.get_format() == Image.FORMAT_RGB8,
+		"each X by Z in RGB8"
+	)
+	_ok(
+		middle.get_pixel(2, 1).is_equal_approx(Color(0.0, 0.0, 0.0))
+			and middle.get_pixel(0, 0).is_equal_approx(Color8(128, 128, 255))
+			and middle.get_pixel(1, 0).is_equal_approx(Color8(255, 153, 26)),
+		"black at the isosurface, blue under it and orange over it"
+	)
+	var under: Image = slices[2]
+	_ok(
+		under.get_pixel(1, 0).is_equal_approx(Color8(64, 64, 128)),
+		"half under the surface is half blue (%s)" % under.get_pixel(1, 0)
+	)
+	var halved: Image = buffer.debug_print_sdf_y_slices(0.5)[2]
+	var doubled: Image = buffer.debug_print_sdf_y_slices(2.0)[2]
+	_ok(
+		halved.get_pixel(1, 0).is_equal_approx(Color8(32, 32, 64))
+			and doubled.get_pixel(1, 0).is_equal_approx(Color8(128, 128, 255)),
+		"and `scale` sets the contrast (%s, %s)" % [halved.get_pixel(1, 0), doubled.get_pixel(1, 0)]
+	)
+	_ok(
+		buffer.debug_print_sdf_y_slices(NAN).is_empty(),
+		"a scale that is not a number gives no image"
+	)
+
+	# X and Y differ, to tell the width of the texture from its height.
+	var wide: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	wide.create(2, 3, 4)
+	var texture: ImageTexture3D = wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_R8)
+	_ok(
+		texture != null and texture.get_format() == Image.FORMAT_R8,
+		"create_3d_texture_from_sdf_zxy gives an R8 ImageTexture3D"
+	)
+	if texture == null:
+		return
+	_ok(
+		texture.get_width() == 3 and texture.get_height() == 2 and texture.get_depth() == 4
+			and not texture.has_mipmaps(),
+		"one layer per depth, as wide as the buffer's Y and as high as its X"
+	)
+	wide.update_3d_texture_from_sdf_zxy(texture)
+	_ok(
+		texture.get_format() == Image.FORMAT_R8 and texture.get_depth() == 4,
+		"update_3d_texture_from_sdf_zxy takes the layers of the same buffer again"
+	)
+	var gray: ImageTexture3D = wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_L8)
+	_ok(
+		gray != null and gray.get_format() == Image.FORMAT_L8,
+		"and L8 is the other format it takes"
+	)
+	_ok(
+		wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_RGB8) == null,
+		"a format of another width is refused"
+	)
+	wide.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	_ok(
+		wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_R8) == null,
+		"and a channel that is not 16 bits"
+	)
+
+
 func _run() -> void:
 	await _run_lifecycle_checks()
 	await _run_collision_only_checks()
@@ -1741,6 +2123,8 @@ func _run() -> void:
 	_run_stream_block_checks()
 	_run_mesher_checks()
 	_run_format_checks()
+	_run_buffer_method_checks()
+	_run_buffer_image_checks()
 	await _run_save_tracker_checks()
 	await _run_engine_checks()
 	await _run_terrain_api_checks()

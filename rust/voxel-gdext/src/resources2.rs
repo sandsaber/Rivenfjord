@@ -3473,12 +3473,13 @@ impl VoxelBlockSerializerGD {
             godot_error!("VoxelBlockSerializer.set_voxel: position is outside the buffer");
             return;
         };
-        let Ok(value) = crate::voxel_buffer::validate_voxel_value(value) else {
-            godot_error!("VoxelBlockSerializer.set_voxel: invalid voxel value");
-            return;
-        };
-        self.buffer
-            .set_voxel(value, position.x, position.y, position.z, channel);
+        self.buffer.set_voxel(
+            crate::voxel_buffer::raw_voxel_value(value),
+            position.x,
+            position.y,
+            position.z,
+            channel,
+        );
     }
 
     /// Get a voxel from the internal buffer.
@@ -3495,18 +3496,9 @@ impl VoxelBlockSerializerGD {
             godot_error!("VoxelBlockSerializer.get_voxel: position is outside the buffer");
             return 0;
         };
-        match i64::try_from(
-            self.buffer
-                .get_voxel(position.x, position.y, position.z, channel),
-        ) {
-            Ok(value) => value,
-            Err(_) => {
-                godot_error!(
-                    "VoxelBlockSerializer.get_voxel: voxel value exceeds GDScript integer range"
-                );
-                0
-            }
-        }
+        // By the bits, as the value was given: one with its top bit is negative.
+        self.buffer
+            .get_voxel(position.x, position.y, position.z, channel) as i64
     }
 
     /// Serialize the internal buffer into a PackedByteArray (block format v4).
