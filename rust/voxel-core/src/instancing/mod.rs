@@ -10,9 +10,11 @@
 pub mod block;
 pub mod collision;
 pub mod library;
+pub mod persistence;
 pub mod scatter;
 
 pub use block::{
+    extract_blocky_mesh_block_surface_points, extract_sdf_mesh_block_surface_points,
     extract_sdf_surface_points, extract_surface_points, scatter_block_instances, InstanceBlock,
     InstanceBlockMap,
 };

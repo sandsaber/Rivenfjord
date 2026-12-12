@@ -89,6 +89,10 @@ impl InstanceBlockMap {
         self.blocks.get(&block_key(position, lod_index))
     }
 
+    pub fn get_mut(&mut self, position: Vector3i, lod_index: u8) -> Option<&mut InstanceBlock> {
+        self.blocks.get_mut(&block_key(position, lod_index))
+    }
+
     pub fn contains(&self, position: Vector3i, lod_index: u8) -> bool {
         self.blocks.contains_key(&block_key(position, lod_index))
     }
@@ -184,6 +188,41 @@ pub fn extract_surface_points(
     (positions, normals)
 }
 
+/// A top face belongs to the data block containing its solid voxel. The
+/// upper block can be all air and have no mesh of its own. Its bottom row
+/// supplies occupancy in z-major order. Missing samples cannot prove air.
+pub fn extract_blocky_mesh_block_surface_points(
+    buffer: &VoxelBuffer,
+    origin: Vector3f,
+    channel: usize,
+    occupied_above: Option<&[bool]>,
+) -> (Vec<Vector3f>, Vec<Vector3f>) {
+    let (mut positions, mut normals) = extract_surface_points(buffer, origin, channel);
+    let size = buffer.size();
+    let columns = (size.x as usize).checked_mul(size.z as usize);
+    let Some(row) = occupied_above.filter(|row| columns == Some(row.len()) && size.y > 0) else {
+        return (positions, normals);
+    };
+    let channel = if channel < crate::storage::voxel_buffer::MAX_CHANNELS {
+        channel
+    } else {
+        ChannelId::Type.index()
+    };
+    for z in 0..size.z {
+        for x in 0..size.x {
+            if !row[(z * size.x + x) as usize] && buffer.get_voxel(x, size.y - 1, z, channel) != 0 {
+                positions.push(Vector3f::new(
+                    origin.x + x as f32 + 0.5,
+                    origin.y + size.y as f32,
+                    origin.z + z as f32 + 0.5,
+                ));
+                normals.push(Vector3f::new(0.0, 1.0, 0.0));
+            }
+        }
+    }
+    (positions, normals)
+}
+
 /// Surface points of a signed-distance volume, in world space. Along every
 /// column of cells, each place where the distance goes from below zero to
 /// zero or more between a voxel and the one above it gives a point on the
@@ -198,33 +237,71 @@ pub fn extract_sdf_surface_points(
     channel: usize,
     row_below: Option<&[f32]>,
 ) -> (Vec<Vector3f>, Vec<Vector3f>) {
+    extract_sdf_surface_points_impl(buffer, origin, channel, row_below, None, false)
+}
+
+/// Surface points in the bounds of a paged mesh block. The top SDF row of
+/// the lower neighbor supplies exact crossings on the bottom boundary.
+/// The bottom SDF row of the upper neighbor supplies fractional crossings
+/// inside the last cell of this block. An exact crossing on the upper
+/// boundary belongs to that neighbor.
+pub fn extract_sdf_mesh_block_surface_points(
+    buffer: &VoxelBuffer,
+    origin: Vector3f,
+    channel: usize,
+    row_below: Option<&[f32]>,
+    row_above: Option<&[f32]>,
+) -> (Vec<Vector3f>, Vec<Vector3f>) {
+    extract_sdf_surface_points_impl(buffer, origin, channel, row_below, row_above, true)
+}
+
+fn extract_sdf_surface_points_impl(
+    buffer: &VoxelBuffer,
+    origin: Vector3f,
+    channel: usize,
+    row_below: Option<&[f32]>,
+    row_above: Option<&[f32]>,
+    mesh_bounds: bool,
+) -> (Vec<Vector3f>, Vec<Vector3f>) {
     let size = buffer.size();
     let (mut positions, mut normals) = (Vec::new(), Vec::new());
     if size.y <= 1 {
         return (positions, normals);
     }
-    let distance = |x: i32, y: i32, z: i32| {
-        (x >= 0 && x < size.x && y >= 0 && y < size.y && z >= 0 && z < size.z)
-            .then(|| buffer.get_voxel_f(x, y, z, channel))
-    };
     let columns = (size.x as usize).checked_mul(size.z as usize);
     let row_below = row_below.filter(|row| columns == Some(row.len()));
-    let first = if row_below.is_some() { 0 } else { 1 };
+    let row_above = row_above.filter(|row| columns == Some(row.len()));
+    let distance = |x: i32, y: i32, z: i32| {
+        if x < 0 || x >= size.x || z < 0 || z >= size.z {
+            return None;
+        }
+        match y {
+            y if y == size.y => row_above.map(|row| row[(z * size.x + x) as usize]),
+            y if (0..size.y).contains(&y) => Some(buffer.get_voxel_f(x, y, z, channel)),
+            _ => None,
+        }
+    };
+    let first = i32::from(row_below.is_none());
+    let end = size.y + i32::from(row_above.is_some());
     for z in 0..size.z {
         for x in 0..size.x {
-            let under = (z * size.x + x) as usize;
-            for y in first..size.y {
-                let below = match (y == 0, row_below) {
-                    (true, Some(row)) => Some(row[under]),
-                    _ => distance(x, y - 1, z),
-                };
-                let Some(below) = below else {
-                    continue;
-                };
+            // The row below locates a crossing on the bottom face. Keep
+            // gradients local to this block as before: a change underneath
+            // flat ground must not tilt the instances still standing on it.
+            let mut previous = row_below.map_or_else(
+                || buffer.get_voxel_f(x, 0, z, channel),
+                |row| row[(z * size.x + x) as usize],
+            );
+            for y in first..end {
                 let Some(above) = distance(x, y, z) else {
                     continue;
                 };
+                let below = previous;
+                previous = above;
                 if !(below < 0.0 && above >= 0.0) {
+                    continue;
+                }
+                if mesh_bounds && ((y == 0 && above > 0.0) || (y == size.y && above == 0.0)) {
                     continue;
                 }
                 // Distances are sampled on whole coordinates: the crossing
@@ -272,11 +349,33 @@ pub fn scatter_block_instances(
     positions: &[Vector3f],
     normals: &[Vector3f],
 ) -> Vec<BlockInstanceData> {
+    scatter_selected_block_instances(
+        library,
+        config,
+        density_multiplier,
+        positions,
+        normals,
+        |_| true,
+    )
+}
+
+/// Scatter the selected layers, skipping layers supplied by the stream.
+pub fn scatter_selected_block_instances(
+    library: &InstanceLibrary,
+    config: &ScatterConfig,
+    density_multiplier: f32,
+    positions: &[Vector3f],
+    normals: &[Vector3f],
+    mut include_item: impl FnMut(usize) -> bool,
+) -> Vec<BlockInstanceData> {
     if positions.is_empty() || library.is_empty() || !density_multiplier.is_finite() {
         return Vec::new();
     }
     let mut out = Vec::new();
     for (idx, item) in library.items.iter().enumerate() {
+        if !include_item(idx) {
+            continue;
+        }
         let Ok(item_index) = u32::try_from(idx) else {
             break;
         };
@@ -323,6 +422,40 @@ mod tests {
             positions.iter().all(|p| p.y == 3.0),
             "points must sit on top of the floating pair, got {positions:?}"
         );
+    }
+
+    #[test]
+    fn blocky_mesh_owns_only_exposed_tops_in_its_last_row() {
+        let channel = ChannelId::Type.index();
+        let size = Vector3i::new(2, 16, 3);
+        let mut ground = VoxelBuffer::with_size(size);
+        ground.clear_channel(channel, 1);
+        let origin = Vector3f::new(-16.0, 0.0, 0.0);
+        let scan = |row: Option<&[bool]>| {
+            extract_blocky_mesh_block_surface_points(&ground, origin, channel, row)
+        };
+        assert!(scan(None).0.is_empty());
+        assert!(scan(Some(&[false; 5])).0.is_empty());
+        assert!(scan(Some(&[true; 6])).0.is_empty());
+        let (points, normals) = scan(Some(&[true, false, true, true, false, true]));
+        assert_eq!(
+            points,
+            [
+                Vector3f::new(-14.5, 16.0, 0.5),
+                Vector3f::new(-15.5, 16.0, 2.5),
+            ]
+        );
+        assert_eq!(normals, [Vector3f::new(0.0, 1.0, 0.0); 2]);
+        assert_eq!(scan(Some(&[false; 6])).0.len(), 6);
+        let air = VoxelBuffer::with_size(size);
+        assert!(extract_blocky_mesh_block_surface_points(
+            &air,
+            origin + Vector3f::new(0.0, 16.0, 0.0),
+            channel,
+            Some(&[false; 6])
+        )
+        .0
+        .is_empty());
     }
 
     fn distance_buffer(size: Vector3i, distance: impl Fn(i32, i32, i32) -> f32) -> VoxelBuffer {
@@ -425,6 +558,50 @@ mod tests {
             Some(&short),
         );
         assert!(positions.is_empty());
+    }
+
+    #[test]
+    fn a_flat_lower_boundary_does_not_inherit_the_gradient_underneath() {
+        let block = distance_buffer(Vector3i::new(3, 4, 1), |_, y, _| y as f32);
+        let (points, normals) = extract_sdf_mesh_block_surface_points(
+            &block,
+            Vector3f::zero(),
+            ChannelId::Sdf.index(),
+            Some(&[-1.0, -0.5, 1.0]),
+            None,
+        );
+        assert_eq!(points.len(), 2);
+        assert_eq!(normals, [Vector3f::new(0.0, 1.0, 0.0); 2]);
+    }
+
+    #[test]
+    fn paged_sdf_points_belong_to_only_one_block_across_negative_boundaries() {
+        let size = Vector3i::new(1, 4, 1);
+        for height in [-0.5, 0.0] {
+            let below = distance_buffer(size, |_, y, _| (y - 4) as f32 - height);
+            let above = distance_buffer(size, |_, y, _| y as f32 - height);
+            let lower = extract_sdf_mesh_block_surface_points(
+                &below,
+                Vector3f::new(0.0, -4.0, 0.0),
+                ChannelId::Sdf.index(),
+                None,
+                Some(&[-height]),
+            );
+            let upper = extract_sdf_mesh_block_surface_points(
+                &above,
+                Vector3f::zero(),
+                ChannelId::Sdf.index(),
+                Some(&[-1.0 - height]),
+                None,
+            );
+            let (occupied, empty) = if height < 0.0 {
+                (lower, upper)
+            } else {
+                (upper, lower)
+            };
+            assert_eq!(occupied.0, [Vector3f::new(0.0, height, 0.0)]);
+            assert!(empty.0.is_empty());
+        }
     }
 
     #[test]
