@@ -50,8 +50,7 @@ pub const SDF_FAR_INSIDE: f32 = -100.0;
 /// `f64`, `Text` UTF-8, `Bytes` arbitrary binary. Entries live with the
 /// buffer: one buffer-wide value plus a sparse map keyed by local voxel
 /// position; both survive copy/paste/edit transactions and persist through
-/// the v4 block serializer. C++ saves carrying Godot `Variant` payloads
-/// (Dictionary/Object) cannot be represented until the wide codec lands.
+/// the v4 block serializer, Godot `Variant` payloads included.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum MetadataValue {
     /// Empty / cleared entry. Matches a Godot `nil` Variant.
@@ -536,13 +535,27 @@ impl VoxelBuffer {
                 && (size.z as u32) <= MAX_SIZE
         );
         self.size = size;
+        self.reset_channels();
+        self.block_metadata = MetadataValue::Nil;
+        self.voxel_metadata.clear();
+    }
+
+    /// Erase every voxel and leave no size, as upstream's `clear` does: each
+    /// channel goes back to its uniform default at the depth it has, and the
+    /// voxel metadata goes. The channel depths and the block metadata stay.
+    pub fn clear(&mut self) {
+        self.size = Vector3i::zero();
+        self.reset_channels();
+        self.voxel_metadata.clear();
+    }
+
+    /// Free what the channels hold and set each to its default value.
+    fn reset_channels(&mut self) {
         for (i, ch) in self.channels.iter_mut().enumerate() {
             free_channel_data(self.allocator, self.pool.as_ref(), ch);
             ch.compression = Compression::Uniform;
             ch.defval = get_default_raw_value(channel_id_from_index(i).unwrap(), ch.depth);
         }
-        self.block_metadata = MetadataValue::Nil;
-        self.voxel_metadata.clear();
     }
 
     /// Size in voxels.
@@ -1401,6 +1414,24 @@ impl VoxelBuffer {
         self.channels[channel_index].data.as_bytes()
     }
 
+    /// The channel as the bytes it would hold stored in full, in the layout
+    /// of [`channel_bytes`](Self::channel_bytes). A channel kept as one value
+    /// gives that value at every voxel and stays as it is: upstream's
+    /// `get_channel_as_byte_array` reads such a channel without decompressing
+    /// the buffer.
+    pub fn channel_bytes_in_full(&self, channel_index: usize) -> std::borrow::Cow<'_, [u8]> {
+        let ch = &self.channels[channel_index];
+        if ch.compression != Compression::Uniform {
+            return std::borrow::Cow::Borrowed(ch.data.as_bytes());
+        }
+        let item = ch.depth.byte_count() as usize;
+        let mut bytes = vec![0u8; self.size.volume_u64() as usize * item];
+        for voxel in bytes.chunks_exact_mut(item) {
+            voxel.copy_from_slice(&ch.defval.to_le_bytes()[..item]);
+        }
+        std::borrow::Cow::Owned(bytes)
+    }
+
     /// Typed voxel data of a channel (read-only). For a `Compression::Uniform`
     /// channel the returned [`ChannelData`] is empty — callers should use
     /// [`channel_default`](Self::channel_default) in that case. For a
@@ -2230,6 +2261,48 @@ mod tests {
             0x000f,
             "C++ mixel4 default weights encode full weight in slot 0"
         );
+    }
+
+    #[test]
+    fn clear_leaves_no_size_and_keeps_the_depths_and_the_block_metadata() {
+        let sdf = ChannelId::Sdf.index();
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(4, 4, 4));
+        vb.set_channel_depth(sdf, ChannelDepth::Bit32);
+        vb.set_block_metadata(MetadataValue::Int(7));
+        vb.set_voxel_metadata(Vector3i::new(1, 1, 1), MetadataValue::Int(3));
+        vb.clear_channel_f(sdf, 1.5);
+        vb.clear();
+        assert_eq!(vb.size(), Vector3i::zero());
+        assert_eq!(vb.channel_depth(sdf), ChannelDepth::Bit32);
+        assert_eq!(*vb.block_metadata(), MetadataValue::Int(7));
+        assert!(vb.voxel_metadata(Vector3i::new(1, 1, 1)).is_none());
+        assert_eq!(vb.channel_compression(sdf), Compression::Uniform);
+        assert_eq!(vb.get_voxel_f(0, 0, 0, sdf), SDF_FAR_OUTSIDE);
+        // A `create` after it starts from the depth the channel kept.
+        vb.create(Vector3i::splat(2));
+        assert_eq!(vb.channel_depth(sdf), ChannelDepth::Bit32);
+        assert!(vb.block_metadata().is_nil());
+    }
+
+    #[test]
+    fn channel_bytes_in_full_reads_a_uniform_channel_and_leaves_it_so() {
+        let (kind, sdf) = (ChannelId::Type.index(), ChannelId::Sdf.index());
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
+        let pair = |value: u16| Vec::from(value.to_le_bytes()).repeat(8);
+        assert_eq!(vb.channel_bytes_in_full(sdf).as_ref(), pair(32767));
+        vb.fill(0x0102, kind);
+        assert_eq!(vb.channel_bytes_in_full(kind).as_ref(), pair(0x0102));
+        for ci in [kind, sdf] {
+            assert_eq!(vb.channel_compression(ci), Compression::Uniform);
+        }
+        vb.set_voxel(5, 0, 0, 0, kind);
+        assert!(matches!(
+            vb.channel_bytes_in_full(kind),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(&vb.channel_bytes_in_full(kind).as_ref()[..2], &[5, 0]);
+        vb.clear();
+        assert!(vb.channel_bytes_in_full(sdf).is_empty());
     }
 
     #[test]

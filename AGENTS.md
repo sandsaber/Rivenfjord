@@ -147,8 +147,9 @@ It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),
 `runtime_scene.tscn` (terrain + generator + viewer paging), `smoke_test.tscn`,
 `runtime_correctness.tscn` (remesh, unload, invalid-input safety and
-persistence, a format's depths and saved form, the tracker of a save and the
-engine's threads and stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
+persistence, a format's depths and saved form, the methods of a buffer and
+its SDF as images, the tracker of a save and the engine's threads and
+stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
 thread and A*), `graph_function.tscn` (a graph built as upstream's editor
 builds one, through `VoxelGeneratorGraph.get_main_function()`: the node types
 and their ids, nodes, wires and the rules of wires, parameters and the

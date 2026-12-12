@@ -2,8 +2,8 @@
 
 Every class the extension registers (81), with the members Godot
 sees. This page is rendered from the registered API, so it cannot drift from the
-code. Against upstream `44ef4bf1`: 47 classes are complete,
-19 partial, 1 deferred, and 14 exist
+code. Against upstream `44ef4bf1`: 50 classes are complete,
+16 partial, 1 deferred, and 14 exist
 only in this port.
 
 Classes have the names upstream gives them. Classes of the port cannot inherit
@@ -23,7 +23,7 @@ renders this page; its docstring has the commands.
 
 ### VoxelBuffer
 
-Inherits `RefCounted`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
 
 A cube of voxels in up to eight channels: what a generator fills, a mesher reads and a tool edits.
 
@@ -250,7 +250,7 @@ A raycast hit that also keeps the id of the voxel. No tool answers it yet.
 
 ### VoxelDataBlockEnterInfo
 
-Inherits `RefCounted`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
 
 What `_on_data_block_entered` gives: the position and level of the block, whether its voxels were edited, the voxels, and the peer of the viewer that asked.
 
@@ -1658,7 +1658,7 @@ The mesher of blocky terrain: the model of a library for each voxel value.
 
 ### VoxelBlockyLibrary
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 A library of blocky models, one per voxel value: the first should be empty, so that 0 is air.
 

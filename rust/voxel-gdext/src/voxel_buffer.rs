@@ -85,8 +85,11 @@ pub(crate) fn validate_position(
     Ok(position)
 }
 
-pub(crate) fn validate_voxel_value(value: i64) -> Result<u64, &'static str> {
-    u64::try_from(value).map_err(|_| "voxel value must be non-negative")
+/// A raw voxel value a script gives as an `i64`. The engine hands a script
+/// integer to an unsigned parameter by its bits, so a negative value is the
+/// two's complement, with which a signed channel takes a value below zero.
+pub(crate) fn raw_voxel_value(value: i64) -> u64 {
+    value as u64
 }
 
 /// The script values a metadata entry may hold.
@@ -610,14 +613,18 @@ impl VoxelBufferGD {
     #[constant]
     const MAX_SIZE: i64 = 65535;
 
+    /// Clears the buffer and gives it the specified size. As upstream's
+    /// `create`, which clears before the size is set: every channel goes back
+    /// to its default value at the depth it has, and the block metadata stays.
     #[func]
     fn create(&mut self, sx: i32, sy: i32, sz: i32) {
         let Ok(size) = validate_buffer_size(sx, sy, sz) else {
             godot_error!("VoxelBuffer.create: invalid buffer size");
             return;
         };
-        self.buffer = VoxelBuffer::with_size(size);
-        VoxelFormat::new().configure_buffer(&mut self.buffer);
+        let block_metadata = self.buffer.block_metadata().clone();
+        self.buffer.create(size);
+        self.buffer.set_block_metadata(block_metadata);
     }
 
     #[func]
@@ -630,12 +637,13 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.set_voxel: position is outside the buffer");
             return;
         };
-        let Ok(value) = validate_voxel_value(value) else {
-            godot_error!("VoxelBuffer.set_voxel: invalid voxel value");
-            return;
-        };
-        self.buffer
-            .set_voxel(value, position.x, position.y, position.z, channel);
+        self.buffer.set_voxel(
+            raw_voxel_value(value),
+            position.x,
+            position.y,
+            position.z,
+            channel,
+        );
     }
 
     #[func]
@@ -648,16 +656,9 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.get_voxel: position is outside the buffer");
             return 0;
         };
-        match i64::try_from(
-            self.buffer
-                .get_voxel(position.x, position.y, position.z, channel),
-        ) {
-            Ok(value) => value,
-            Err(_) => {
-                godot_error!("VoxelBuffer.get_voxel: voxel value exceeds GDScript integer range");
-                0
-            }
-        }
+        // Read back the same way: a value with its top bit is negative.
+        self.buffer
+            .get_voxel(position.x, position.y, position.z, channel) as i64
     }
 
     #[func]
@@ -681,11 +682,7 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.fill_channel: invalid channel");
             return;
         };
-        let Ok(value) = validate_voxel_value(value) else {
-            godot_error!("VoxelBuffer.fill_channel: invalid voxel value");
-            return;
-        };
-        self.buffer.fill(value, channel);
+        self.buffer.fill(raw_voxel_value(value), channel);
     }
 
     #[func]
@@ -694,18 +691,14 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.clear_channel: invalid channel");
             return;
         };
-        let Ok(value) = validate_voxel_value(value) else {
-            godot_error!("VoxelBuffer.clear_channel: invalid voxel value");
-            return;
-        };
-        self.buffer.clear_channel(channel, value);
+        self.buffer.clear_channel(channel, raw_voxel_value(value));
     }
 
     // -----------------------------------------------------------------
     // Canonical pinned VoxelBuffer methods (upstream 5828cbeb).
     // These expose the same names + parameter order as the C++ binding.
-    // Voxel-buffer-facing wrappers delegate to voxel-core's VoxelBuffer
-    // wherever a native implementation exists, and stub the rest.
+    // Every one delegates to voxel-core: its VoxelBuffer, its image exports,
+    // or the buffer tool.
     // -----------------------------------------------------------------
 
     /// Returns the size of the buffer as a `Vector3i`.
@@ -784,11 +777,7 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.fill: invalid channel");
             return;
         };
-        let Ok(value) = validate_voxel_value(value) else {
-            godot_error!("VoxelBuffer.fill: invalid voxel value");
-            return;
-        };
-        self.buffer.fill(value, channel);
+        self.buffer.fill(raw_voxel_value(value), channel);
     }
 
     /// Fill a rectangular area with a raw integer value.
@@ -805,12 +794,8 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.fill_area: invalid channel");
             return;
         };
-        let Ok(value) = validate_voxel_value(value) else {
-            godot_error!("VoxelBuffer.fill_area: invalid voxel value");
-            return;
-        };
         self.buffer.fill_area(
-            value,
+            raw_voxel_value(value),
             Vector3i::new(min.x, min.y, min.z),
             Vector3i::new(max.x, max.y, max.z),
             channel,
@@ -864,15 +849,11 @@ impl VoxelBufferGD {
         );
     }
 
-    /// Reset every channel to its uniform default and free all allocations.
-    /// Matches the C++ `clear()` overload that takes no arguments.
+    /// Erases all contents of the buffer and resets its size to zero.
+    /// Channel depths and default values are preserved.
     #[func]
     fn clear(&mut self) {
-        let size = self.buffer.size();
-        // Re-creating the buffer at the same size resets every channel to its
-        // uniform default value and drops existing allocations, matching the
-        // C++ behavior of `clear()` (which iterates channels and clears them).
-        self.buffer.create(size);
+        self.buffer.clear();
     }
 
     /// Returns true if every voxel in the channel is equal.
@@ -1011,25 +992,21 @@ impl VoxelBufferGD {
         );
     }
 
-    /// Returns the raw bytes of a channel (decompressed) as a `PackedByteArray`.
-    /// Matches the C++ `get_channel_as_byte_array(channel)` overload.
+    /// Gets voxel data from a channel as uncompressed raw bytes. A channel
+    /// kept as one value gives that value at every voxel, and is left as it
+    /// is. Matches the C++ `get_channel_as_byte_array(channel)` overload.
     #[func]
-    fn get_channel_as_byte_array(&mut self, channel_index: i32) -> PackedByteArray {
+    fn get_channel_as_byte_array(&self, channel_index: i32) -> PackedByteArray {
         let Ok(channel_index) = validate_channel(channel_index) else {
             godot_error!("VoxelBuffer.get_channel_as_byte_array: invalid channel_index");
             return PackedByteArray::new();
         };
-        // Materialize the channel_index first so uniform channels return their full
-        // volume of bytes rather than an empty compressed view.
-        self.buffer.decompress_channel(channel_index);
-        let bytes: &[u8] = self.buffer.channel_bytes(channel_index);
-        PackedByteArray::from(bytes)
+        PackedByteArray::from(self.buffer.channel_bytes_in_full(channel_index).as_ref())
     }
 
-    /// Replaces the raw bytes of a channel from a `PackedByteArray`. The
-    /// channel is decompressed first; the byte slice must contain at least
-    /// `volume * depth.byte_count()` bytes. Returns `false` on a size
-    /// mismatch or invalid channel. Matches the C++
+    /// Replaces the raw bytes of a channel from a `PackedByteArray`, which
+    /// must hold exactly `volume * byte_count(depth)` bytes. Returns `false`
+    /// and changes nothing otherwise. Matches the C++
     /// `set_channel_from_byte_array(channel, source)` overload.
     #[func]
     fn set_channel_from_byte_array(&mut self, channel_index: i32, data: PackedByteArray) -> bool {
@@ -1042,9 +1019,9 @@ impl VoxelBufferGD {
         let depth = self.buffer.channel_depth(channel);
         let needed = volume * depth.byte_size();
         let src = data.as_slice();
-        if src.len() < needed {
+        if src.len() != needed {
             godot_error!(
-                "VoxelBuffer.set_channel_from_byte_array: source is too small ({} < {})",
+                "VoxelBuffer.set_channel_from_byte_array: source has {} bytes, where {} are needed",
                 src.len(),
                 needed
             );
