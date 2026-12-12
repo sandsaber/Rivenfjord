@@ -33,13 +33,13 @@ between two levels of detail.
 | `sdf_channel` | `1` | yes | Channel read as signed distance. |
 | `edge_clamp_margin` | `0.02` | yes | How far a vertex may move towards a voxel corner. |
 | `transitions_enabled` | `true` | yes | Build the transition cells between levels. |
-| `texturing_mode`, `textures_ignore_air_voxels` | `0`, `false` | stored only | `TEXTURES_NONE`, `TEXTURES_BLEND_4_OVER_16` and `TEXTURES_SINGLE_S4` are the modes; the texturing is not ported. |
-| `mesh_optimization_enabled`, `mesh_optimization_error_threshold`, `mesh_optimization_target_ratio` | `false`, `0.005`, `0.0` | stored only | There is no mesh optimizer in the port. |
+| `texturing_mode`, `textures_ignore_air_voxels` | `0`, `false` | yes | `TEXTURES_MIXEL4_S4` and `TEXTURES_SINGLE_S4` store packed indices and weights in CUSTOM1 (RG float). Ignore-air applies to Mixel4 and includes the ninth transition sample, whose flag was truncated in the pinned C++ code. Use 8-bit indices for Single S4. |
+| `mesh_optimization_enabled`, `mesh_optimization_error_threshold`, `mesh_optimization_target_ratio` | `false`, `0.005`, `0.0` | yes | Simplifies regular triangles toward the target ratio within the normalized error threshold. Borders and transition geometry are protected. The Rust simplifier can select different edges than C++ meshoptimizer. |
 
 | Method | Notes |
 |---|---|
 | `build_mesh(voxel_buffer, materials, additional_data)` | Meshes a `VoxelBuffer` on its own and returns an `ArrayMesh`, or `null` when nothing is triangulated. The buffer must include the mesher's padding for a seamless terrain: one voxel before the block and two after it. `materials` is an `Array` with a `Material` per surface, which wins over the mesher's own. `additional_data` may hold `origin_in_voxels`, the block's position in the terrain. |
-| `build_transition_mesh(voxel_buffer, direction)` | The transition mesh of one side of a block, or `null` when that face has no transition cell or `direction` is not 0 to 5. The buffer must include two voxels of padding on every side. The directions are the `SIDE_*` constants of `VoxelMesherBlocky`: -X, +X, -Y, +Y, -Z, +Z. |
+| `build_transition_mesh(voxel_buffer, direction)` | The transition mesh of one side of a block, or `null` when that face has no transition cell or `direction` is not 0 to 5. Use the same padding as for regular cells. This diagnostic uses upstream Cube::SideAxis order (+X, -X, -Y, +Y, -Z, +Z). Its first two directions are reversed relative to the blocky API. |
 | `build_vertex_count(buffer, lod_hint)`, `build_triangle_count(buffer, lod_hint)` | Count what the mesher would build over a `VoxelBuffer`. `lod_hint` adds the transition cells of all six faces. |
 | `get_minimum_padding()`, `get_maximum_padding()` | 1 and 2: a block is meshed with one voxel before it and two after it. |
 
@@ -69,8 +69,8 @@ empty one, nothing is built.
 | `type_channel` | `0` | yes | Channel read as voxel ids in the library. |
 | `bake_occlusion`, `occlusion_enabled` | `true` | yes | Whether ambient occlusion is baked in the vertices. |
 | `occlusion_darkness` | `0.8` | yes | How dark the darkest corner is. |
-| `tint_mode` | `0` | stored only | `TINT_NONE` or `TINT_RAW_COLOR`; the color channel is not ported. |
-| `shadow_occluder_positive_x` and the five other sides | `false` | stored only | Which sides cast a shadow on the neighbour; `get_shadow_occluder_side(side)` and `set_shadow_occluder_side(side, enabled)` reach them by `SIDE_*`. Not used by a build. |
+| `tint_mode` | `0` | yes | `TINT_RAW_COLOR` multiplies model colors by the color channel. |
+| `shadow_occluder_positive_x` and the five other sides | `false` | yes | Select covered sides that emit shadow occluders. `get_shadow_occluder_side(side)` and `set_shadow_occluder_side(side, enabled)` reach them by `SIDE_*`. Use `debug_draw_shadow_occluders` on a terrain to inspect them. |
 
 | Method | Notes |
 |---|---|
@@ -181,7 +181,10 @@ var standing := library.get_model_index_with_attributes("log", {"axis": "y"})
   dictionary of them; a value is a number, a boolean or the name of a value.
 - The id map loads from a string array or from JSON while it is empty, and
   is refreshed when read, so a library saves with its ids.
-- Fluids (`VoxelBlockyModelFluid`, `VoxelBlockyFluid`) are not meshed yet.
+- Each `VoxelBlockyModelFluid` represents one level of a shared `VoxelBlockyFluid`.
+  Neighboring levels shape the surface, and the UVs encode flow. Fluid faces
+  do not generate mesh collisions. Direct builds use the baked materials
+  unless the caller supplies an override for the surface.
 
 A terrain reads its mesher, and through it the library, when it becomes
 ready: assign them before it enters the tree. A model edited afterwards

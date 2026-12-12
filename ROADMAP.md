@@ -25,14 +25,9 @@ Baked cube/mesh library + `VoxelMesherBlocky` reach `VoxelTerrain`.
 - [x] Side-cutout / ortho-rotation on mesh bake (`side_vertex_tolerance`,
       24 ortho bases, `side_cutout_enabled` → `bake_library`)
 
-Leftover (deliberate skip, revisit with a material-library slice): the
-blocky mesher, surface buckets, and the ArrayMesh upload already carry a
-per-material index end-to-end (`material_{index}` surface names), but no bake
-assigns material_id > 0 today — everything renders under the single terrain
-`material_override`, which matches upstream's own VoxelLodTerrain ("No
-multi-material supported yet"). MAX_SURFACES = 2 truncates richer meshes
-anyway; a real slice needs the upstream material indexer + library resource
-surface. Richer inspector peers remain open with it.
+The blocky parity scene also checks surface materials, fluid levels,
+tint and the six shadow-occluder flags. A terrain takes its library snapshot
+when it enters the tree.
 
 ## R2 — VoxelLodTerrain paging & rendering ✅
 
@@ -47,8 +42,9 @@ Production clipbox planner is live (`VoxelTerrainCore::new_variable_lod` +
 - [x] Collision surfaces + inspector layer/mask/margin on both terrain nodes
 - [x] `block_loaded` / `mesh_block_entered` signals on `VoxelLodTerrain`
 - [x] Debug-draw overlay (clipbox leaves, volume bounds, viewer clipboxes,
-      edited/metadata boxes). There is no legacy octree; "octree nodes" are
-      resident mesh-block leaves.
+      edited/metadata boxes). Legacy mode also exposes the tree structure
+      through `debug_get_octrees_detailed()`.
+- [x] Single-viewer legacy octree and live switches to and from clipboxes.
 
 Leftover: GPU/normalmap inspector fields are stored stubs (deferred by
 design with the GPU path).
@@ -127,9 +123,9 @@ Persistence of that metadata is R7, not a hole in the tool.
       instances upright or away from the origin; the debug draw shows the
       blocks and `debug_dump_as_scene` saves what it shows.
 
-Leftover (deferred with the C++ richness gap): per-instance persistence,
-instance generators, `VoxelInstanceComponent` bookkeeping, async generation
-tasks.
+Persistent LOD0 layers survive unloading and save to an explicit memory stream.
+Instance generators, direct scene transform tracking and asynchronous generation
+remain open.
 
 ## R6 — Graph editor parity ✅
 
@@ -231,8 +227,7 @@ raise every non-deferred upstream class from `partial` to `complete`, where
 `complete` = the pinned upstream API surface is exposed **and** its runtime
 behavior is proven by an executable behavioral test. Kickoff state: 3/73
 `complete`, 56 `partial`, 14 `deferred` (deferred stays deferred — out of R9
-without an explicit go-ahead). State on 2026-12-12: 41 `complete`, 25
-`partial`, 7 `deferred`; the manifest is the source, not this line.
+without an explicit go-ahead). Read the current counts and remaining gaps from the manifest.
 
 **Process — every stage passes multi-role review before it is pushed** to
 the working branch of `origin` (commits only; the project makes no pull
@@ -254,47 +249,40 @@ the plan):
       generator, the execution map last, and it writes every output of a
       graph: it is `complete` now), VoxelGraphFunction (node types were not
       computed; its typed node model, its noise nodes, the sphere heightmap
-      and the other outputs came since, and it is `complete` now), FastNoise2 (the FastNoiseLite engine stands in for the C++
-      FastNoise2, and encoded node trees are stored), ZN_FastNoiseLite
+      and the other outputs came since, and it is `complete` now), FastNoise2 (built-in sources and all encoded node kinds
+      now use the scalar backend), ZN_FastNoiseLite
       (`warp_noise` needed ZN_FastNoiseLiteGradient; both came `complete`
       since, with VoxelGeneratorNoise2D, their engine giving the bits of the
       C++). Two multi-role review rounds preceded the merge.)
-- [x] **Stage 2 — Meshers & serialization** ✅ (5 of 7 flipped `complete`:
-      VoxelMesher, VoxelMesherCubes, VoxelColorPalette, VoxelRaycastResult,
-      VoxelBlockSerializer — ZSTD round-trips behind the optional feature,
-      loudly rejected in the default pure-Rust build. Transvoxel and Blocky
-      stay strong partial: 100% pinned surface + honored knobs
-      (edge_clamp_margin, transitions_enabled, materials fallback), with
-      texturing modes / mesh optimizer / tint / shadow occluders recorded as
-      deferred core fronts. Two multi-role review rounds preceded the merge.
-      Follow-up found by round 2 for Stages 4/5: pre-existing PhantomVars
-      registered under suffixed names (`*_var`/`*_prop`) mask the pinned
-      properties on VoxelTerrain (9 fields) and VoxelBlockyTypeLibrary
-      (`_id_map_data`) — fix with those cohorts.)
-- [ ] **Stage 3 — Streams**: `VoxelStream`, `VoxelStreamMemory`,
-      `VoxelStreamRegionFiles` and `VoxelStreamScript` are `partial`: ZSTD
-      is refused in the pure-Rust build, and the script class cannot register
-      the methods it inherits.
-- [ ] **Stage 4 — Terrain nodes & engine**: `VoxelViewer` is `complete`.
-      `VoxelTerrain` and `VoxelLodTerrain` are `partial` over what needs the
-      GPU or the legacy streaming system, which they refuse or keep stored
-      only; `VoxelEngine` is `complete` (the singleton, the thread count and
-      the stats of every terrain); `VoxelNode` and `VoxelDataBlockEnterInfo`
-      are `partial`.
-- [x] **Stage 5 — Blocky library surface** (complete: the models except the
-      fluid one, the five attributes, `VoxelBlockyType` and
-      `VoxelBlockyTypeLibrary`. Recorded: fluids are not meshed, and
-      `VoxelMesherBlocky` keeps `tint_mode` and its shadow occluders stored
-      only.)
+- [x] **Stage 2 — Meshers & serialization**. Regular and transition
+      cells carry Mixel4 or Single S4 texture data. The optional pure-Rust
+      simplifier protects borders. Blocky models support fluids, tint and
+      shadow occluders. ZSTD is available through the optional `zstd` feature.
+- [x] **Stage 3 — Streams**. Script resources expose their inherited methods
+      and virtuals. Region files support offline layout conversion and a
+      bounded LRU. The memory stream keeps persistent instance layers.
+      A full-load LOD terrain imports the memory stream asynchronously.
+      Both terrain nodes return save trackers tied to exact block generations.
+- [x] **Stage 4 — Terrain nodes & engine**. Both terrain nodes can change
+      mesh size live without discarding edited voxels. `VoxelLodTerrain`
+      supports clipboxes and legacy octrees, threaded planning, transition
+      masks and camera-dependent fades. The abstract `VoxelNode` contract
+      is declared directly on both concrete types under gdext. The two
+      terrains remain `partial` for the deferred GPU backend. To complete
+      that path, connect GPU block generation and detail normal maps to
+      their inspector settings and compare their output in Godot. Level
+      count, bounds and resource selection are set before initialization.
+- [x] **Stage 5 — Blocky library surface**. The models include fluids.
+      Both library types bake materials and levels for the blocky mesher.
 - [x] **Stage 6 — Tools** (`VoxelTool`, `VoxelToolBuffer`, `VoxelToolTerrain`
       and `VoxelToolLodTerrain` complete)
 - [x] **Stage 7 — Instancing**: `VoxelInstancer`, `VoxelInstanceLibrary`,
       `VoxelInstanceComponent`, `VoxelInstancerRigidBody` and `VoxelMeshSDF`
       are `complete`, with colliders, fading and `up_mode`. The three library
-      items stay `partial`: `generator` and `persistent` are kept but not
-      acted on, as there are no instance generators and no instances in a
-      stream.
-- [ ] **Stage 8 — Aux**: `VoxelBoxMover`, `VoxelAStarGrid3D` and the two
+      items stay `partial` because `VoxelInstanceGenerator` remains deferred.
+      `persistent` saves managed LOD0 layers to `VoxelStreamMemory`, including
+      scene transforms and removals in the original block.
+- [x] **Stage 8 — Aux**: `VoxelBoxMover`, `VoxelAStarGrid3D` and the two
       modifiers, `VoxelVoxLoader` and `VoxelSaveCompletionTracker` are
       `complete`. `VoxelFormat` is `complete` too: it saves the form a scene
       of the original module holds.

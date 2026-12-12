@@ -13,10 +13,23 @@ The instancer scatters items (trees, rocks, grass) over voxel surfaces.
     blocky terrain. An item with collision shapes gives each of its
     instances a collider, everywhere or only near a viewer. Its debug draw
     shows the blocks as boxes, and `debug_dump_as_scene` saves what it shows
-    as a scene. What the upstream class has and this port does not: instance
-    generators (the `VoxelInstanceGenerator` class is not registered, and an
-    item's `generator` is kept without being used) and the saving of
-    instances in the stream (`persistent`).
+    as a scene. The canonical `VoxelInstanceGenerator` remains deferred.
+
+### Persistence
+
+Assign a `VoxelStreamMemory` to the terrain and enable `persistent` on the
+library item. Edited LOD0 layers survive unloading and recreation while
+the same stream resource lives. Keep library IDs stable across loads.
+An empty saved layer suppresses respawn. Saved layers use the same 16³ data
+blocks for either mesh size. You can reopen them with a different mesh size. Region files and script streams
+store voxel data only.
+
+For scene items, the stream records the local position, rotation and uniform
+scale of the scene root, including changes made by scripts. The instance
+remains in its original block for streaming. A skewed or nonuniform transform
+produces a warning and leaves the previous saved transform intact. Removing
+the root or its component, or reparenting the root, removes the instance
+from the layer.
 
 ## VoxelInstancer
 
@@ -77,10 +90,10 @@ each column of cells: the point sits on the crossing and its normal comes
 from the slope of the distance, so instances follow the shape of the ground
 and lean on slopes. Each block also gets the last row of the block below it,
 so a surface lying exactly on the boundary between two blocks leaves no gap.
-On blocky terrain, a surface point is an air cell resting directly on solid
-ground, on the ground plane with a +Y normal. In both cases a wall facing
-sideways gives no point, as the scan only looks up; upstream samples mesh
-triangles instead.
+On blocky terrain, each exposed top face gives a point with a +Y normal.
+The block containing the solid voxel owns that point. The instancer checks
+the bottom row of its upper neighbor so that a flat surface at Y = 16 still
+gets its instances. Both scans look up and skip vertical walls.
 
 What an instance gets — whether it exists, its scale, its yaw — is drawn
 from its point's position, not from its place in a list. An edit of the
@@ -216,7 +229,7 @@ a MultiMesh of boxes.
 | `lod_index` | `0` | The level of terrain blocks the item spawns in. The instancer spawns in the finest ones only, so an item of another level gets none. |
 | `floating_sdf_offset_along_normal`, `floating_sdf_threshold` | `-0.1`, `0` | See [removed instances](#removed-instances). |
 | `generator` | | Kept, but this port has no instance generators: the item goes on scattering at random, and assigning one prints a warning. |
-| `persistent` | `false` | Kept, but instances are not saved in the stream yet; turning it on prints a warning. |
+| `persistent` | `false` | Save edited LOD0 layers to the assigned memory stream. |
 
 `get_average_scale()` is the midpoint of the scale range,
 `get_scale_range()` its width, and `is_disabled()` is `true` when the density
@@ -266,8 +279,10 @@ Its root must be a `Node3D`.
 
 ## Related classes
 
-`VoxelInstanceComponent` is the upstream attachment of an instance to a node;
-here it has `is_visible()` and `set_visible(v)` and nothing uses it yet.
+`VoxelInstanceComponent` links the scene root to the instancer. Put it
+directly under the root or let the instancer add it automatically. It now
+extends `Node`. Scenes using the earlier standalone resource should replace
+that resource with a child node.
 
 The editor plugin `VoxelInstancerEditorPlugin` adds an empty "Voxel Instancer"
 bottom panel and exposes `count_surface_points(buffer)`, which counts the same

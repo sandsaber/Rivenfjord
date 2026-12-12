@@ -24,7 +24,17 @@ The engine ships as a **native GDExtension**: a compiled shared library
 
 ## Desktop builds
 
-All commands run from the `rust/` directory.
+Run the desktop packager from `rust/` with Python 3 and Godot on PATH.
+It verifies the release ZIP in a fresh Godot project and writes it to
+`target/packages/`.
+
+```sh
+python3 scripts/package-desktop.py
+```
+
+Add `--script-callbacks` for script generators and streams, or `--zstd`
+for Zstandard support. The latter requires a C compiler. Both can be enabled
+together. For the shared library alone, run the following command.
 
 ```sh
 cargo build -p voxel-gdext --release
@@ -75,11 +85,11 @@ To verify the extension actually loads in Godot, run the shipped smoke tests
 (requires `godot` 4.7+ on `PATH`):
 
 ```sh
-cd rust
 ./voxel-gdext/smoke_test/run_smoke_test.sh
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
 ```
 
-This builds the library, then runs a real Godot project with nineteen checks:
+The second command includes the GDScript callback scene and runs all nineteen checks.
 class registration, terrain paging, editing, the LOD terrain, blocky terrain,
 the graph function, instancing with colliders, modifiers, replication and the
 persistence of every stored property. It needs Godot 4.7 or later.

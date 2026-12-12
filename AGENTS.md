@@ -28,7 +28,7 @@ A single Cargo workspace at `rust/`:
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox, block_serializer, region_file). Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox, block_serializer, region_file, fastnoise2_tree). Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`vendor/`](rust/vendor/) | Copies of crates the port needs to differ from what crates.io publishes, taken through `[patch.crates-io]`. Kept as published but for a listed patch. | — |
 
@@ -176,7 +176,8 @@ the terrain, fading, and the typed normalmap generator override),
 its region extent, debug draw and scene dump, and that nothing loads until a
 viewer is there), `blocky_parity.tscn` (cube
 tiles through the terrain, the blocky library, a model's save and load,
-rays against collision boxes, surface materials and the box mover),
+rays against collision boxes, surface materials and the box mover, the
+shadow occluders of the blocks and the tint by the color channel),
 `type_library.tscn` (blocky attributes, the ids and lookups of a
 `VoxelBlockyTypeLibrary`, the rotations of its types, a save and a load, the
 id map text and a terrain meshed with it), `script_classes.tscn` (a generator
@@ -231,20 +232,21 @@ driver runs.
   usage: no inspector shows it and no scene saves it. Every property also
   carries `#[export]`, and where upstream makes an exception,
   `#[var(usage_flags = [STORAGE])]` or `[EDITOR]` next to it.
-- **No `#[func(rename = "…")]`.** In gdext 0.5.4 the quotes end up in the
-  registered name, and on a virtual method also in the name it dispatches a
-  script override by. A method keeps its Rust name; what Godot sees is that
-  name without the `#[func(virtual)]` prefix `_`. So a virtual takes the Rust
-  name of the inherited method it answers for (`generate_block` is
-  `_generate_block`), and that inherited method cannot exist on the same
-  class.
-- **Both terrains stream.** `VoxelTerrain` and `VoxelLodTerrain` leave their
+- **Use a bare identifier for a method rename.** In gdext 0.5.4
+  `#[func(rename = "name")]` includes the quotes in the registered name.
+  Keep a virtual's Rust name unchanged so Godot adds the underscore.
+  A separate wrapper with `#[func(gd_self, rename = generate_block)]`
+  registers the inherited method alongside `_generate_block`. Release all
+  object borrows before calling into a script.
+- **Both terrains stream by default.** `VoxelTerrain` and `VoxelLodTerrain` leave their
   `VoxelData` in the streaming mode `VoxelData::new()` picks, which is
   upstream's default: an edit needs loaded blocks, and on a LOD terrain the
   parent blocks the edit is downscaled into (that is what
   `is_area_editable` reports). Do not switch a paging terrain to the
   non-streaming flags in the binding: they make every block in bounds
-  materializable, and the bounds are infinite by default.
+  materializable, and the bounds are infinite by default. The separate
+  resident-world constructor is only for explicit full-load requests and
+  publishes a validated sparse snapshot before allowing edits.
 - **The noise engine is vendored, and gives the bits of the C++.**
   `rust/vendor/fastnoise-lite` is the crates.io 1.1.1 with three sums of its
   3D OpenSimplex2 kernel as the C++ upstream and Godot wrap have them, taken

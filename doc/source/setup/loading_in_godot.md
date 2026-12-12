@@ -1,17 +1,20 @@
 # Loading the extension in Godot
 
-Godot discovers GDExtensions through `.gdextension` files. Copy the template
-from the repository into your project and point it at the library you built.
+If you used the [desktop packager](building.md), extract the ZIP at the
+project root beside `project.godot` and continue with step 2. It contains
+the native library, a matching descriptor and the optional graph editor.
+For a manual build, follow both steps.
 
 ## 1. Create the `.gdextension` file
 
 ```sh
+mkdir -p your_project/addons/voxel
 cp rust/voxel-gdext/voxel_gdext.gdextension.in \
    your_project/addons/voxel/voxel_gdext.gdextension
 ```
 
 Edit the `[libraries]` section so each platform key points at the artifact you
-built (paths are relative to the `.gdextension` file):
+built (`res://` paths start at the project root):
 
 ```ini
 [configuration]

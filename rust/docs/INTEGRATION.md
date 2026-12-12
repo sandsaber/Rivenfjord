@@ -12,19 +12,37 @@ mobile (Android), and iOS.
 
 ---
 
-## TL;DR (Linux desktop, 60 seconds)
+## Desktop quick start
+
+From the repository root, run the packager for the current desktop platform.
+It needs Python 3, Rust and Godot 4.7+.
 
 ```sh
 cd rust
-cargo build -p voxel-gdext --release          # → rust/target/release/libvoxel_gdext.so
-cp rust/voxel-gdext/voxel_gdext.gdextension.in ../your_godot_project/voxel_gdext.gdextension
-# edit the .gdextension: set linux.x86_64 path to the built .so
+python3 scripts/package-desktop.py
 ```
 
-Then open the Godot project — the editor loads the library on startup, and the
-`VoxelTerrain`, `VoxelBuffer`, `VoxelGeneratorWaves`, … classes appear.
+Extract the resulting ZIP under `target/packages/` at the root of your Godot
+project, preserving `addons/voxel/`. Open the project in the editor. The
+packager tests the archive in a fresh project, including editor discovery,
+terrain paging, mesh upload and a voxel edit. The ZIP also includes
+`addons/voxel_graph_editor/`. Enable **VoxelGraphEditor** in Project Settings
+under Plugins to edit graph resources visually.
 
----
+Use `--script-callbacks` for generators and streams implemented in GDScript.
+It adds synchronization to Godot calls. Use `--zstd` for worlds compressed
+with Zstandard. This optional codec requires a C compiler. Both flags can be
+combined. The default build uses LZ4 and has no native codec dependency.
+
+For a new headless checkout, allow the editor to finish discovering native
+classes before an import-only run. On the tested Arch Linux Godot 4.7.2
+build, `--import` alone could crash on first exit, even with a minimal
+extension registering a single class.
+
+```sh
+godot --headless --path /path/to/project --editor --quit-after 60
+godot --headless --path /path/to/project --import
+```
 
 ## Prerequisites
 
@@ -140,11 +158,12 @@ checks here, which run on Linux.
 Copy the template into your Godot project (under `res://`) and rename it:
 
 ```sh
-cp rust/voxel-gdext/voxel_gdext.gdextension.in  your_project/addons/voxel/voxel_gdext.gdextension
+mkdir -p your_project/addons/voxel
+cp rust/voxel-gdext/voxel_gdext.gdextension.in your_project/addons/voxel/voxel_gdext.gdextension
 ```
 
 Then edit it so the `[libraries]` paths point at your built artifact. Paths are
-**relative to the `.gdextension` file** (`res://`-prefixed):
+**relative to the project root** when prefixed with `res://`:
 
 ```ini
 [configuration]
@@ -201,15 +220,40 @@ terrain.add_child(viewer)   # viewer MUST be a child of the terrain
 
 ## Verifying it works
 
+### Comparing mesh sizes
+
+Run the release smoke driver first to put the optimized library in the
+test project. Then run the benchmark from the `rust/` directory.
+
+```sh
+./voxel-gdext/smoke_test/run_smoke_test.sh --release
+godot --headless --fixed-fps 120 --path voxel-gdext/smoke_test \
+  --script "$PWD/scripts/bench-mesh-grid.gd"
+```
+
+The benchmark alternates 16³ and 32³ meshes for a flat terrain with a
+64-voxel view distance and collisions. It reports the median time until
+all visible ground meshes arrive and the median time until a one-voxel
+edit replaces its mesh. It uses wall time over ten samples after two
+warm-ups. The fixed simulation step removes frame pacing from the test.
+
 ### Automated smoke tests (shipped)
 
 The repo includes a runnable Godot project that verifies the binding:
 
 ```sh
 cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh    # builds library + runs all 19 checks
+./voxel-gdext/smoke_test/run_smoke_test.sh    # 18 checks, skips script classes
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # with the two script classes
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd   # also exercise ZSTD
+./voxel-gdext/smoke_test/run_smoke_test.sh --release --render
 ```
+
+The optional `--render` check requires a display and Vulkan. It reads a
+320 × 240 Forward+ viewport after each of five camera positions on both
+flat and wavy ground at mesh sizes 16 and 32 with both streaming systems.
+Each step must show a fade and then cover the entire viewport. The test catches missing blocks and visible holes in those views.
+It does not measure FPS or validate custom shaders.
 
 It builds the library, copies it next to the `.gdextension`, and runs the
 nineteen checks: `api_test.gd` (class registration, the `#[func]` surface,
