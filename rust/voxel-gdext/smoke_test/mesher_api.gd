@@ -22,6 +22,8 @@ func _ready() -> void:
 	print("=== voxel-gdext mesher API test ===")
 	base_mesher_padding_defaults()
 	transvoxel_build_mesh_and_transition_mesh()
+	transvoxel_texturing()
+	transvoxel_mesh_optimization()
 	cubes_materials_and_generate_mesh_from_image()
 	cubes_palette_mode_build_mesh()
 	cubes_generate_mesh_from_image_orientation()
@@ -76,9 +78,106 @@ func transvoxel_build_mesh_and_transition_mesh() -> void:
 	if transition:
 		_ok(transition.get_surface_count() >= 1, "transition mesh has a surface")
 		_ok(transition.surface_get_array_len(0) > 0, "transition mesh surface has vertices")
+	buffer.create(7, 7, 7)
+	buffer.fill_f(-1.0, VoxelBuffer.CHANNEL_SDF)
+	buffer.set_voxel_f(1.0, 5, 2, 2, VoxelBuffer.CHANNEL_SDF)
+	_ok(mesher.build_transition_mesh(buffer, 0) != null and mesher.build_transition_mesh(buffer, 1) == null,
+		"the public transition helper uses upstream +X then -X order")
 	# Out-of-range directions are rejected with null.
 	_ok(mesher.build_transition_mesh(buffer, 6) == null, "transition direction 6 rejected")
 	_ok(mesher.build_transition_mesh(buffer, -1) == null, "transition direction -1 rejected")
+
+
+## CUSTOM1 stores two bit-packed words per vertex. Decode the backing bytes
+## so values with a NaN float representation are checked bit for bit.
+func _check_transvoxel_texture(mesh: ArrayMesh, indices: int, weights: int, label: String) -> void:
+	_ok(mesh != null and mesh.get_surface_count() == 1, label + " has one surface")
+	if mesh == null or mesh.get_surface_count() != 1:
+		return
+	var format: int = (mesh.surface_get_format(0) >> Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) & Mesh.ARRAY_FORMAT_CUSTOM_MASK
+	_ok(format == Mesh.ARRAY_CUSTOM_RG_FLOAT, label + " uses CUSTOM1 RG_FLOAT")
+	var texture_data = mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1]
+	_ok(texture_data is PackedFloat32Array, label + " provides packed floats")
+	if not texture_data is PackedFloat32Array:
+		return
+	var bytes: PackedByteArray = texture_data.to_byte_array()
+	var count: int = mesh.surface_get_array_len(0)
+	var matches: bool = count > 0 and bytes.size() == count * 8
+	if matches:
+		for i in count:
+			if bytes.decode_u32(8 * i) != indices or bytes.decode_u32(8 * i + 4) != weights:
+				matches = false
+				break
+	_ok(matches, label + " preserves the packed indices and weights of every vertex")
+
+
+func transvoxel_texturing() -> void:
+	var mesher: RefCounted = ClassDB.instantiate("VoxelMesherTransvoxel")
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(7, 7, 7)
+	var sdf := VoxelBuffer.CHANNEL_SDF
+	var indices := VoxelBuffer.CHANNEL_INDICES
+	var weights := VoxelBuffer.CHANNEL_WEIGHTS
+	buffer.set_channel_depth(sdf, VoxelBuffer.DEPTH_32_BIT)
+	for z in 7:
+		for x in 7:
+			for y in 7:
+				buffer.set_voxel_f(-1.0 if y < 3 else 1.0, x, y, z, sdf)
+	var plain: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(plain != null and plain.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1] == null,
+		"TEXTURES_NONE omits CUSTOM1")
+
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_MIXEL4_S4
+	buffer.fill(0x9876, indices) # per-voxel indices [6, 7, 8, 9]
+	buffer.fill(0x000f, weights) # per-voxel weights [240, 0, 0, 0]
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0x09080706, 240, "Mixel4 regular")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0x09080706, 240, "Mixel4 transition")
+
+	mesher.textures_ignore_air_voxels = true
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0x09080706, 120, "Mixel4 regular ignoring air")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0x09080706, 120, "Mixel4 transition ignoring air")
+
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_SINGLE_S4
+	buffer.set_channel_depth(indices, VoxelBuffer.DEPTH_8_BIT)
+	buffer.fill(252, indices)
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0xfffefdfc, 255, "Single S4 regular")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0xfffefdfc, 255, "Single S4 transition")
+
+	buffer.set_channel_depth(indices, VoxelBuffer.DEPTH_16_BIT)
+	var fallback: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(fallback != null and fallback.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1] == null,
+		"Single S4 falls back to geometry alone with an incompatible index depth")
+
+
+func transvoxel_mesh_optimization() -> void:
+	var mesher := VoxelMesherTransvoxel.new()
+	var buffer := VoxelBuffer.new()
+	buffer.create(19, 19, 19)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.DEPTH_8_BIT)
+	buffer.fill(252, VoxelBuffer.CHANNEL_INDICES)
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_SINGLE_S4
+	for z in 19:
+		for x in 19:
+			for y in 19:
+				buffer.set_voxel_f(float(y) - 7.5, x, y, z, VoxelBuffer.CHANNEL_SDF)
+
+	mesher.mesh_optimization_error_threshold = 0.0 # The plane has zero geometric error.
+	mesher.mesh_optimization_target_ratio = 0.45
+	_ok(not mesher.mesh_optimization_enabled, "Transvoxel optimization defaults to disabled")
+	var original: ArrayMesh = mesher.build_mesh(buffer, [], {})
+	mesher.mesh_optimization_enabled = true
+	var optimized: ArrayMesh = mesher.build_mesh(buffer, [], {})
+	_check_transvoxel_texture(optimized, 0xfffefdfc, 255, "Optimized Single S4")
+	if original != null and optimized != null:
+		_ok(optimized.surface_get_array_index_len(0) < original.surface_get_array_index_len(0),
+			"Transvoxel optimization reduces regular triangles")
+		_ok(optimized.get_aabb().is_equal_approx(original.get_aabb()),
+			"Transvoxel optimization preserves the plane boundary")
+	mesher.mesh_optimization_target_ratio = 2.0
+	_ok(mesher.mesh_optimization_target_ratio == 1.0, "Transvoxel target ratio clamps to one")
+	mesher.mesh_optimization_error_threshold = -0.5
+	_ok(mesher.mesh_optimization_error_threshold == 0.0, "Transvoxel error threshold clamps to zero")
 
 
 ## Shared setup for the cubes palette/material checks: a 6x6x6 buffer on

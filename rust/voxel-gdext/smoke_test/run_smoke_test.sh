@@ -6,7 +6,7 @@
 # This script does that, copies the artifact next to the .gdextension, then runs
 # all checks. Requires `cargo` and `godot` on PATH.
 #
-# Usage:  ./voxel-gdext/smoke_test/run_smoke_test.sh [--release] [--script-callbacks]
+# Usage:  ./voxel-gdext/smoke_test/run_smoke_test.sh [--release] [--script-callbacks] [--zstd] [--render]
 #
 # The two script classes of upstream, `VoxelGeneratorScript` and
 # `VoxelStreamScript`, are a cargo feature that costs every call from a script;
@@ -17,6 +17,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_RUST="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROFILE="debug"
+SCRIPT_CALLBACKS=
+ZSTD=
+RENDER=
 GODOT="${GODOT:-godot}"
 TIMEOUT_SECONDS="${GODOT_SMOKE_TIMEOUT_SECONDS:-180}"
 
@@ -133,6 +136,8 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--release) PROFILE="release"; shift;;
 		--script-callbacks) SCRIPT_CALLBACKS=1; shift;;
+		--zstd) ZSTD=1; shift;;
+		--render) RENDER=1; shift;;
 		*) echo "unknown arg: $1" >&2; exit 2;;
 	esac
 done
@@ -146,7 +151,11 @@ fi
 if [[ -n "${SCRIPT_CALLBACKS:-}" ]]; then
 	BUILD_ARGS+=(--features script-callbacks)
 fi
-cargo build "${BUILD_ARGS[@]}"
+if [[ -n "$ZSTD" ]]; then
+	BUILD_ARGS+=(--features zstd)
+fi
+export VOXEL_TEST_ZSTD="${ZSTD:-0}"
+cargo build --locked "${BUILD_ARGS[@]}"
 
 # Copy the artifact next to the .gdextension (which points at res://libvoxel_gdext.so).
 EXT="so"; [[ "$(uname -s)" == "Darwin" ]] && EXT="dylib"
@@ -155,6 +164,15 @@ DST="$SCRIPT_DIR/libvoxel_gdext.$EXT"
 cp -f "$SRC" "$DST"
 echo ">> copied $SRC -> $DST ($(wc -c < "$DST") bytes)"
 ls -l "$DST" "$SCRIPT_DIR/voxel_gdext.gdextension"
+
+# The parser resolves native superclasses before loading scene resources.
+# A clean checkout has no editor-generated extension list, so seed the
+# smoke project's descriptor before running a scene that extends VoxelTerrain.
+mkdir -p "$SCRIPT_DIR/.godot"
+extension_list="$SCRIPT_DIR/.godot/extension_list.cfg"
+if ! grep -Fxq 'res://voxel_gdext.gdextension' "$extension_list" 2>/dev/null; then
+	printf '%s\n' 'res://voxel_gdext.gdextension' >> "$extension_list"
+fi
 
 echo
 echo ">> [1/19] API test (class registration, func surface, property usage, hints)..."
@@ -238,7 +256,13 @@ run_godot_check "type library" \
 echo
 # A build without the feature `script-callbacks` has no script classes, and
 # that check cannot even parse: the driver skips it there.
-if "$GODOT" --headless --path "$SCRIPT_DIR" --script has_script_classes.gd 2>/dev/null | grep -q "script-classes: present"; then
+expected_classes=absent
+if [[ -n "${SCRIPT_CALLBACKS:-}" ]]; then
+	expected_classes=present
+fi
+run_godot_check "script class registration" \
+	"$GODOT" --headless --path "$SCRIPT_DIR" --script has_script_classes.gd -- "$expected_classes"
+if [[ "$expected_classes" == present ]]; then
 	echo ">> [17/19] script classes (a generator and a stream written in GDScript, called on the paging threads)..."
 	run_godot_check "script classes" \
 		"$GODOT" --headless --path "$SCRIPT_DIR" script_classes.tscn
@@ -254,6 +278,13 @@ run_godot_check "replication" \
 echo ">> [19/19] persistence (every stored property of every class survives a save and a load)..."
 run_godot_check "persistence" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" persistence.tscn
+
+if [[ -n "$RENDER" ]]; then
+	echo ">> Forward+ LOD framebuffers (requires a display and Vulkan)..."
+	run_godot_check "LOD rendering" \
+		"$GODOT" --path "$SCRIPT_DIR" --audio-driver Dummy --max-fps 60 \
+		--rendering-method forward_plus --rendering-driver vulkan --resolution 320x240 lod_render.tscn
+fi
 
 echo
 echo ">> all smoke tests complete"

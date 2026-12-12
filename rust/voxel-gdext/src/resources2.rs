@@ -19,7 +19,6 @@ use voxel_core::modifiers::{
 };
 
 pub(crate) const MAX_MULTIPASS_PASSES: i32 = 256;
-pub(crate) const MAX_EXHAUSTIVE_LOD_COUNT: i32 = 6;
 /// At most eight million full-buffer voxel visits may run synchronously from
 /// one `generate_layers` script call. This still permits 256 passes over a
 /// 32³ buffer or 32 passes over a 64³ buffer.
@@ -56,22 +55,13 @@ fn checked_nonnegative_volume(size: voxel_core::math::Vector3i) -> Result<u64, &
         .ok_or("buffer volume overflowed")
 }
 
-fn validate_exhaustive_lod_count(count: i32) -> Result<i32, &'static str> {
-    if !(1..=MAX_EXHAUSTIVE_LOD_COUNT).contains(&count) {
-        return Err("LOD count exceeds the exhaustive subdivision limit");
-    }
-    Ok(count)
-}
-
-/// The Variable LOD planner needs at least two LOD levels to be meaningful
-/// (LOD0 plus at least one coarser level) and is bounded above by the
-/// exhaustive subdivision limit. Convert the validated count to `u8` for
-/// `LodClipboxSettings`.
+/// The planners enumerate requested blocks, not the entire octree. The
+/// supported level count follows storage and the pinned Godot API.
 fn resolve_lod_count_u8(count: i32) -> Result<u8, &'static str> {
-    if !(2..=MAX_EXHAUSTIVE_LOD_COUNT).contains(&count) {
-        return Err("Variable LOD requires a LOD count between 2 and 6");
+    if !(1..voxel_core::constants::voxel_constants::MAX_LOD as i32).contains(&count) {
+        return Err("LOD count must be between 1 and 23");
     }
-    u8::try_from(count).map_err(|_| "LOD count must fit in a u8")
+    Ok(count as u8)
 }
 
 /// Clamp the configured LOD distance to a non-negative `i32` voxel count for
@@ -126,7 +116,22 @@ fn aabb_to_box3i(
     ))
 }
 
+fn voxel_to_lod_block(voxel_position: Vector3, lod_index: i32, block_size: i32) -> Vector3i {
+    let lod = lod_index.max(0);
+    let stride = block_size.checked_shl(lod as u32).unwrap_or(i32::MAX);
+    if stride <= 0 {
+        return Vector3i::ZERO;
+    }
+    let scale = stride as f32;
+    Vector3i::new(
+        (voxel_position.x / scale).floor() as i32,
+        (voxel_position.y / scale).floor() as i32,
+        (voxel_position.z / scale).floor() as i32,
+    )
+}
+
 fn resolve_variable_lod_volume(
+    mesh_block_size: i32,
     lod_count: u8,
     lod_distance: f32,
     secondary_lod_distance: f32,
@@ -140,7 +145,7 @@ fn resolve_variable_lod_volume(
 > {
     let settings = voxel_core::terrain::lod_clipbox::LodClipboxSettings {
         data_block_size: 16,
-        mesh_block_size: 16,
+        mesh_block_size,
         lod_count,
         lod0_distance_voxels: lod_distance_to_voxels(lod_distance),
         secondary_distance_voxels: lod_distance_to_voxels(secondary_lod_distance),
@@ -150,14 +155,6 @@ fn resolve_variable_lod_volume(
     data.set_bounds(bounds);
     settings.validate_for(&data)?;
     Ok((bounds, settings))
-}
-
-#[cfg(test)]
-fn exhaustive_leaf_upper_bound(lod_count: i32) -> Result<u32, &'static str> {
-    let lod_count = u32::try_from(validate_exhaustive_lod_count(lod_count)?)
-        .map_err(|_| "LOD count must be non-negative")?;
-    8u32.checked_pow(lod_count - 1)
-        .ok_or("exhaustive leaf count overflowed")
 }
 
 fn validate_finite_nonnegative_float(value: f32) -> Result<f32, &'static str> {
@@ -998,6 +995,7 @@ const DEBUG_LINGER_FRAMES: u8 = 10;
 pub struct VoxelLodTerrainGD {
     base: Base<Node3D>,
     core: Option<voxel_core::terrain::VoxelTerrainCore>,
+    full_load: Option<voxel_core::terrain::FullLoadTask>,
     mesh_instances: HashMap<crate::terrain::MeshBlockRenderId, crate::terrain::RenderedMeshBlock>,
     render_state: crate::terrain::RenderState,
     /// Blocks whose newest collider waits for `collision_update_delay`.
@@ -1022,7 +1020,7 @@ pub struct VoxelLodTerrainGD {
     /// Shapes of the `VoxelModifier` child nodes, blended into every block
     /// the terrain generates.
     modifiers: SharedModifierStack,
-    /// Number of LOD levels (default 4; clamped to 2..=6). Plain field exposed
+    /// Number of LOD levels (default 4, valid range 1..=23). Plain field exposed
     /// via the `get_lod_count`/`set_lod_count` #[func]s.
     lod_count_value: i32,
     /// Distance (voxels) at which LOD0 is kept resident around a viewer.
@@ -1042,6 +1040,7 @@ pub struct VoxelLodTerrainGD {
     mesh_block_size_value: i32,
     secondary_lod_distance_value: f32,
     lod_fade_duration_value: f32,
+    lod_fades: crate::terrain::lod_fade::LodFades,
     view_distance_value: i32,
     collision_layer_value: i32,
     collision_mask_value: i32,
@@ -1198,8 +1197,7 @@ pub struct VoxelLodTerrainGD {
     #[export]
     #[var(get = get_collision_margin, set = set_collision_margin)]
     collision_margin: PhantomVar<f32>,
-    /// The pinned GDScript-facing `mesh_block_size` property. Must match the
-    /// data block size (currently 16) and is locked after `_ready`.
+    /// Select a 16- or 32-voxel mesh grid independently of storage.
     #[export_group(name = "Advanced")]
     #[export]
     #[var(get = get_mesh_block_size, set = set_mesh_block_size)]
@@ -1328,6 +1326,7 @@ impl INode3D for VoxelLodTerrainGD {
         Self {
             base,
             core: None,
+            full_load: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
             render_state: crate::terrain::RenderState::default(),
@@ -1348,6 +1347,7 @@ impl INode3D for VoxelLodTerrainGD {
             mesh_block_size_value: 16,
             secondary_lod_distance_value: 48.0,
             lod_fade_duration_value: 0.0,
+            lod_fades: Default::default(),
             view_distance_value: 512,
             collision_layer_value: 1,
             collision_mask_value: 1,
@@ -1460,13 +1460,12 @@ impl INode3D for VoxelLodTerrainGD {
         ) {
             Ok(bounds) => bounds,
             Err(message) => {
-                godot_error!(
-                    "VoxelLodTerrain.ready: voxel_bounds rejected ({message}); using default aligned volume"
-                );
-                default_variable_lod_bounds()
+                godot_error!("VoxelLodTerrain.ready: voxel_bounds rejected ({message})");
+                return;
             }
         };
         let (bounds, settings) = match resolve_variable_lod_volume(
+            self.mesh_block_size_value,
             lod_count_u8,
             self.lod_distance_value,
             self.secondary_lod_distance_value,
@@ -1474,32 +1473,15 @@ impl INode3D for VoxelLodTerrainGD {
         ) {
             Ok(volume) => volume,
             Err(error) => {
-                godot_error!(
-                    "VoxelLodTerrain.ready: voxel_bounds rejected ({error:?}); using default aligned volume"
-                );
-                match resolve_variable_lod_volume(
-                    lod_count_u8,
-                    self.lod_distance_value,
-                    self.secondary_lod_distance_value,
-                    default_variable_lod_bounds(),
-                ) {
-                    Ok(volume) => volume,
-                    Err(fallback_error) => {
-                        godot_error!(
-                            "VoxelLodTerrain.ready: default volume rejected: {fallback_error:?}"
-                        );
-                        return;
-                    }
-                }
+                // Falling back to an infinite world would generate and save
+                // blocks outside the volume configured by the scene.
+                godot_error!("VoxelLodTerrain.ready: invalid volume ({error:?}). Align both ends of voxel_bounds to the coarsest mesh stride.");
+                return;
             }
         };
 
         let mut data = voxel_core::storage::VoxelData::new();
         data.set_bounds(bounds);
-        // Full load mode is not ported (see `set_full_load_mode_enabled`), so
-        // the terrain streams, as upstream's does by default: its data keeps
-        // the streaming mode `VoxelData::new()` picks, in which an edit needs
-        // loaded blocks.
         data.set_format(crate::terrain::resolve_core_format(
             self.format_resource.as_ref(),
         ));
@@ -1516,22 +1498,51 @@ impl INode3D for VoxelLodTerrainGD {
         let mesher = crate::terrain::resolve_core_mesher(self.mesher_resource.as_ref());
         let meshing_dep = voxel_core::engine::MeshingDependency::new(mesher, Some(generator));
 
-        let stream_was_assigned = self.stream_resource.is_some();
         let explicit_stream = self
             .stream_resource
             .clone()
             .and_then(crate::streams::resolve_core_stream);
-        if stream_was_assigned && explicit_stream.is_none() {
+        if self.full_load_mode_enabled_value && self.stream_resource.is_none() {
+            match voxel_core::terrain::VoxelTerrainCore::new_empty_resident_world(
+                data,
+                meshing_dep,
+                settings,
+            ) {
+                Ok(core) => self.install_core(core),
+                Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+            }
+            return;
+        }
+        if self.stream_resource.is_some() && explicit_stream.is_none() {
             godot_error!(
                 "VoxelLodTerrain.stream must be VoxelStreamMemory, VoxelStreamRegionFiles{}",
                 crate::streams::SUPPORTED_SCRIPT_STREAM
             );
         }
-        let selected_stream = explicit_stream.unwrap_or_else(|| {
-            // No explicit stream: pair the generator with an empty memory
-            // stream so the load task falls back to the VoxelData generator.
-            Arc::new(voxel_core::streams::MemoryStream::new())
-        });
+        if self.full_load_mode_enabled_value {
+            if let Some(stream) = explicit_stream
+                .as_ref()
+                .filter(|s| s.supports_loading_all_blocks())
+            {
+                match voxel_core::terrain::FullLoadTask::start(
+                    data,
+                    stream.clone(),
+                    meshing_dep,
+                    settings,
+                ) {
+                    Ok(task) => {
+                        self.full_load = Some(task);
+                        crate::terrain::watch_terrain_io(self.base().instance_id());
+                    }
+                    Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+                }
+                return;
+            }
+            self.full_load_mode_enabled_value = false;
+            godot_error!("VoxelLodTerrain full load needs a memory stream or no stream. Keeping streaming enabled.");
+        }
+        let selected_stream =
+            explicit_stream.unwrap_or_else(|| Arc::new(voxel_core::streams::MemoryStream::new()));
 
         match voxel_core::terrain::VoxelTerrainCore::new_variable_lod(
             data,
@@ -1539,9 +1550,7 @@ impl INode3D for VoxelLodTerrainGD {
             meshing_dep,
             settings,
         ) {
-            Ok(core) => {
-                self.core = Some(core);
-            }
+            Ok(core) => self.install_core(core),
             Err(error) => {
                 godot_error!(
                     "VoxelLodTerrain.ready: variable-LOD core construction failed: {error:?}"
@@ -1565,6 +1574,8 @@ impl INode3D for VoxelLodTerrainGD {
     }
 
     fn exit_tree(&mut self) {
+        // An unpublished snapshot has never accepted edits.
+        self.full_load = None;
         self.deferred_collision_updates.clear();
         self.debug_mesh_update_items.clear();
         self.debug_edit_items.clear();
@@ -1586,6 +1597,9 @@ impl INode3D for VoxelLodTerrainGD {
                 }
             }
         }
+        if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.clear(&mut self.mesh_instances);
+        }
         for (_, mut rendered) in self.mesh_instances.drain() {
             rendered.instance.queue_free();
         }
@@ -1603,11 +1617,57 @@ impl INode3D for VoxelLodTerrainGD {
 }
 
 impl VoxelLodTerrainGD {
+    fn install_core(&mut self, mut core: voxel_core::terrain::VoxelTerrainCore) {
+        // A full-load worker owns its original settings. Reconcile changes
+        // made in the inspector while the unpublished world was loading.
+        if let Err(error) = core.try_set_mesh_block_size(self.mesh_block_size_value) {
+            self.mesh_block_size_value = core.mesh_block_size();
+            godot_error!("VoxelLodTerrain: cannot switch mesh grids after load: {error}");
+        }
+        if let Err(error) = core.set_threaded_update_enabled(self.threaded_update_enabled_value) {
+            self.threaded_update_enabled_value = false;
+            godot_error!("VoxelLodTerrain: could not start the LOD planner: {error}");
+        }
+        self.core = Some(core);
+        if !self.apply_streaming_system(self.streaming_system_value, self.view_distance_value) {
+            self.streaming_system_value = Self::STREAMING_SYSTEM_CLIPBOX as i32;
+        }
+    }
+
+    /// Publish only a fully validated resident world. Never wait for the worker.
+    pub(crate) fn poll_full_load(&mut self) -> bool {
+        if self
+            .full_load
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return true;
+        }
+        if let Some(task) = self.full_load.take() {
+            match task.finish() {
+                Ok(core) => {
+                    self.install_core(core);
+                    self.apply_live_clipbox_distances();
+                }
+                Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+            }
+        }
+        false
+    }
+
     /// One step of streaming on the main thread, by the callback in use.
-    fn advance(&mut self, _delta: f64) {
+    fn advance(&mut self, delta: f64) {
+        if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.advance(
+                delta as f32,
+                self.lod_fade_duration_value,
+                &mut self.mesh_instances,
+            );
+        }
         let view_cap = self.view_distance_value;
+        let children = self.base().get_children();
         let viewers = crate::terrain::collect_child_viewers(
-            self.base().get_children().iter_shared(),
+            children.iter_shared(),
             self.base().get_global_transform(),
             "VoxelLodTerrain",
             |viewer_distance| paging_view_distance(viewer_distance, view_cap),
@@ -1618,6 +1678,12 @@ impl VoxelLodTerrainGD {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
+            crate::terrain::update_child_instance_saves(
+                core,
+                children,
+                crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
+                false,
+            );
             let events = match core.try_process(&viewers) {
                 Ok(events) => {
                     let data_block_size = core.data().block_size() as i32;
@@ -1662,9 +1728,7 @@ impl VoxelLodTerrainGD {
             crate::terrain::reduce_render_events(&mut self.render_state, events)
         };
         // Godot nodes are mutated only after the terrain core borrow ends.
-        for op in pending_ops {
-            self.apply_render_op(op);
-        }
+        self.apply_render_ops(pending_ops);
         let policy = self.collision_policy();
         policy.apply_due_colliders(
             &mut self.mesh_instances,
@@ -1783,15 +1847,14 @@ impl VoxelLodTerrainGD {
         }
     }
 
-    /// Save every modified block now and hand back a tracker of that save.
-    /// This port saves on the calling thread, before returning, where
-    /// upstream queues the saves: the tracker is complete when a script gets
-    /// it, `get_total_tasks` is the number of blocks the save had to deal
-    /// with, and `is_aborted` tells that the stream refused some, which the
-    /// terrain keeps for a later save.
+    /// Queue the current edits for persistence. The tracker covers only
+    /// these edits. Use flush_pending_saves for a synchronous barrier.
     #[func]
     fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
-        crate::terrain::save_tracker(self.flush_saves_counted())
+        let id = self.base().instance_id();
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        crate::terrain::save_tracker(self.core.as_mut(), id, children, smooth)
     }
 
     /// Persist dirty and retry-journaled terrain blocks without shutting down
@@ -1806,7 +1869,14 @@ impl VoxelLodTerrainGD {
     /// The flush, with how many blocks it had to save. `None` when the
     /// terrain is not ready, so that it has nothing to save.
     fn flush_saves_counted(&mut self) -> Option<crate::terrain::SaveFlushOutcome> {
-        let has_core = self.core.is_some();
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        let instances = crate::terrain::update_child_instance_saves(
+            self.core.as_mut()?,
+            children,
+            smooth,
+            true,
+        );
         let mut pending_ops = Vec::new();
         let mut total_tasks = 0;
         let result: Result<bool, voxel_core::terrain::SaveFlushError> = {
@@ -1823,9 +1893,7 @@ impl VoxelLodTerrainGD {
                 Ok(())
             })
         };
-        for op in pending_ops {
-            self.apply_render_op(op);
-        }
+        self.apply_render_ops(pending_ops);
         let succeeded = match result {
             Ok(succeeded) => succeeded,
             Err(error) => {
@@ -1836,9 +1904,9 @@ impl VoxelLodTerrainGD {
                 false
             }
         };
-        has_core.then_some(crate::terrain::SaveFlushOutcome {
-            total_tasks,
-            succeeded,
+        Some(crate::terrain::SaveFlushOutcome {
+            total_tasks: total_tasks + instances.total_tasks,
+            succeeded: succeeded && instances.succeeded,
         })
     }
 
@@ -1852,10 +1920,18 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_generator(&mut self, value: Option<Gd<Resource>>) {
-        if self.core.is_some() {
+        if self.core.is_some() || self.full_load.is_some() {
             godot_error!(
                 "VoxelLodTerrain.generator: the generator is resolved once in _ready; assign it before adding the terrain to the tree"
             );
+            return;
+        }
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_generator_resource(resource))
+        {
+            godot_error!("Unsupported voxel generator resource");
+            return;
         }
         self.generator_resource = value;
     }
@@ -1869,10 +1945,18 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_mesher(&mut self, value: Option<Gd<Resource>>) {
-        if self.core.is_some() {
+        if self.core.is_some() || self.full_load.is_some() {
             godot_error!(
                 "VoxelLodTerrain.mesher: the mesher is resolved once in _ready; assign it before adding the terrain to the tree"
             );
+            return;
+        }
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_mesher_resource(resource))
+        {
+            godot_error!("Unsupported voxel mesher resource");
+            return;
         }
         self.mesher_resource = value;
     }
@@ -1896,21 +1980,33 @@ impl VoxelLodTerrainGD {
                 return;
             }
         }
-        if self.core.is_some() {
+        if self.core.is_some() || self.full_load.is_some() {
             godot_error!(
                 "VoxelLodTerrain.format: the format is resolved once in _ready; assign it before adding the terrain to the tree"
             );
+            return;
         }
         self.format_resource = value;
     }
 
     #[func]
-    fn get_stream(&self) -> Option<Gd<Resource>> {
+    pub(crate) fn get_stream(&self) -> Option<Gd<Resource>> {
         self.stream_resource.clone()
     }
 
     #[func]
     fn set_stream(&mut self, value: Option<Gd<Resource>>) {
+        if self.core.is_some() || self.full_load.is_some() {
+            godot_error!("VoxelLodTerrain.stream must be assigned before entering the tree");
+            return;
+        }
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::streams::is_supported_stream(resource))
+        {
+            godot_error!("Unsupported voxel stream resource");
+            return;
+        }
         self.stream_resource = value;
     }
 
@@ -1920,24 +2016,21 @@ impl VoxelLodTerrainGD {
         self.lod_count_value
     }
 
-    /// Set the LOD level count (2..=6). Must be called before `_ready`; the
+    /// Set the LOD level count (1..=23). Must be called before `_ready`; the
     /// core is constructed with the chosen LOD count and cannot be resized
     /// afterwards.
     #[func]
     fn set_lod_count(&mut self, count: i32) {
-        if self.core.is_some() {
+        if self.core.is_some() || self.full_load.is_some() {
             godot_error!(
                 "VoxelLodTerrain.set_lod_count: cannot change LOD count after _ready (core already constructed)"
             );
             return;
         }
-        let Ok(lod_count) = validate_exhaustive_lod_count(count) else {
-            godot_error!(
-                "VoxelLodTerrain.set_lod_count: LOD count must be within the exhaustive subdivision limit"
-            );
-            return;
-        };
-        self.lod_count_value = lod_count;
+        match resolve_lod_count_u8(count) {
+            Ok(levels) => self.lod_count_value = i32::from(levels),
+            Err(error) => godot_error!("VoxelLodTerrain.set_lod_count: {error}"),
+        }
     }
 
     /// LOD split distance (voxels).
@@ -1954,8 +2047,10 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
-        self.lod_distance_value = distance;
-        self.apply_live_clipbox_distances();
+        let old = std::mem::replace(&mut self.lod_distance_value, distance);
+        if !self.apply_live_clipbox_distances() {
+            self.lod_distance_value = old;
+        }
     }
 
     /// Material override applied to all terrain mesh blocks.
@@ -2067,7 +2162,7 @@ impl VoxelLodTerrainGD {
     /// Returns the data block size in voxels (the side of one data block).
     #[func]
     fn get_data_block_size(&self) -> i32 {
-        self.mesh_block_size_value
+        voxel_core::storage::voxel_data_map::VoxelDataMap::BLOCK_SIZE as i32
     }
 
     /// How many voxel data chunks are currently loaded, over every LOD.
@@ -2076,16 +2171,16 @@ impl VoxelLodTerrainGD {
         let Some(core) = self.core.as_ref() else {
             return 0;
         };
-        i32::try_from(core.debug_snapshot().data_block_count).unwrap_or(i32::MAX)
+        i32::try_from(core.data_block_count()).unwrap_or(i32::MAX)
     }
 
-    /// Clipbox "leaf" count — resident mesh blocks across every LOD.
+    /// Requested octree nodes, or resident mesh blocks in clipbox mode.
     #[func]
     fn get_octree_node_count(&self) -> i32 {
         let Some(core) = self.core.as_ref() else {
             return 0;
         };
-        i32::try_from(core.debug_snapshot().mesh_blocks.len()).unwrap_or(i32::MAX)
+        i32::try_from(core.mesh_node_count()).unwrap_or(i32::MAX)
     }
 
     /// Gets how many meshes the terrain currently has (alias of
@@ -2100,25 +2195,14 @@ impl VoxelLodTerrainGD {
     /// geometrically contains them.
     #[func]
     fn voxel_to_data_block_position(&self, voxel_position: Vector3, lod_index: i32) -> Vector3i {
-        let block_size = self.mesh_block_size_value.max(1);
-        let lod = lod_index.max(0);
-        let stride = block_size.checked_shl(lod as u32).unwrap_or(i32::MAX);
-        if stride <= 0 {
-            return Vector3i::ZERO;
-        }
-        let scale = stride as f32;
-        Vector3i::new(
-            (voxel_position.x / scale).floor() as i32,
-            (voxel_position.y / scale).floor() as i32,
-            (voxel_position.z / scale).floor() as i32,
-        )
+        voxel_to_lod_block(voxel_position, lod_index, self.get_data_block_size())
     }
 
     /// Converts a voxel position into a mesh block position for a specific LOD
     /// index.
     #[func]
     fn voxel_to_mesh_block_position(&self, voxel_position: Vector3, lod_index: i32) -> Vector3i {
-        self.voxel_to_data_block_position(voxel_position, lod_index)
+        voxel_to_lod_block(voxel_position, lod_index, self.mesh_block_size_value)
     }
 
     /// Debug information about the data chunk at `block_pos` (in blocks of
@@ -2140,8 +2224,7 @@ impl VoxelLodTerrainGD {
     }
 
     /// Debug information about the mesh chunk at `block_pos` (in blocks of
-    /// `lod`, rounded down). Transition masks read as 0: the binding keeps
-    /// them per rendered node, not per block.
+    /// `lod`, rounded down), including the stored and current transition masks.
     #[func]
     fn debug_get_mesh_block_info(&self, block_pos: Vector3, lod: i32) -> VarDictionary {
         let Some(core) = self.core.as_ref() else {
@@ -2154,7 +2237,12 @@ impl VoxelLodTerrainGD {
             return VarDictionary::new();
         };
         crate::terrain::cells_from(block_pos).map_or_else(VarDictionary::new, |position| {
-            crate::terrain::mesh_block_info_dictionary(core, position, lod_index)
+            crate::terrain::mesh_block_info_dictionary(
+                core,
+                &self.render_state,
+                position,
+                lod_index,
+            )
         })
     }
 
@@ -2165,6 +2253,27 @@ impl VoxelLodTerrainGD {
         let Some(core) = self.core.as_ref() else {
             return VarArray::new();
         };
+        if core.uses_octrees() {
+            fn pack(node: voxel_core::terrain::voxel_terrain_core::OctreeDebugNode) -> VarArray {
+                let mut out = VarArray::new();
+                out.push(&i32::from(node.state).to_variant());
+                let children = node.children.map(|children| {
+                    let mut data = VarArray::new();
+                    for child in *children {
+                        data.push(&pack(child).to_variant());
+                    }
+                    data.to_variant()
+                });
+                out.push(&children.unwrap_or_else(Variant::nil));
+                out
+            }
+            let mut forest = VarArray::new();
+            for (p, root) in core.debug_octrees() {
+                forest.push(&Vector3i::new(p.x, p.y, p.z).to_variant());
+                forest.push(&pack(root).to_variant());
+            }
+            return forest;
+        }
         let snapshot = core.debug_snapshot();
         let mut out = VarArray::new();
         for block in snapshot.mesh_blocks {
@@ -2214,7 +2323,7 @@ impl VoxelLodTerrainGD {
         let world_to_local = self.base().get_global_transform().affine_inverse();
         crate::terrain::raycast_mesh_blocks(
             core,
-            core.data().block_size_po2(),
+            core.mesh_block_size().trailing_zeros() as u8,
             world_to_local * origin,
             world_to_local.basis * dir,
         )
@@ -2312,6 +2421,11 @@ impl VoxelLodTerrainGD {
         let Some(settings) = core.variable_lod_settings() else {
             return 0;
         };
+        if core.uses_octrees() {
+            let distance = i64::from(settings.lod0_distance_voxels);
+            let block = i64::from(settings.data_block_size);
+            return (2 * ((distance + block - 1) / block) + 2) as i32;
+        }
         let bounds = core.data().bounds();
         // A viewer the bounds do not hold back, as far as it can see.
         let center = bounds.position + bounds.size / 2;
@@ -2379,6 +2493,14 @@ impl VoxelLodTerrainGD {
         self.apply_process_callback();
     }
 
+    pub(crate) fn has_active_paging_callback(&self) -> bool {
+        match i64::from(self.process_callback_value) {
+            Self::PROCESS_CALLBACK_IDLE => self.base().is_processing(),
+            Self::PROCESS_CALLBACK_PHYSICS => self.base().is_physics_processing(),
+            _ => false,
+        }
+    }
+
     /// Tell Godot which of the two callbacks this node answers.
     fn apply_process_callback(&mut self) {
         let callback = self.process_callback_value;
@@ -2417,15 +2539,13 @@ impl VoxelLodTerrainGD {
         ) else {
             return false;
         };
-        let shift = u32::from(core.data().block_size_po2()) + lod_index as u32;
+        let shift = core.mesh_block_size().trailing_zeros() + lod_index as u32;
         if shift >= 31 {
             return false;
         }
         let mesh_blocks = core.mesh_blocks_at_lod(lod_index as u8);
-        crate::terrain::cells_are_meshed(minimum, maximum, 1, |cell| {
-            mesh_blocks
-                .get(&(cell >> shift))
-                .is_some_and(|entry| entry.is_loaded)
+        crate::terrain::cells_are_meshed(minimum, maximum, 1 << shift, |cell| {
+            mesh_blocks.get(&cell).is_some_and(|entry| entry.is_loaded)
         })
     }
 
@@ -2457,17 +2577,30 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_mesh_block_size(&mut self, size: i32) {
-        if self.core.is_some() {
-            godot_error!(
-                "VoxelLodTerrain.set_mesh_block_size: cannot change block size after _ready"
-            );
+        let size = crate::terrain::normalized_mesh_block_size(size);
+        if self.mesh_block_size_value == size {
             return;
         }
-        if size != 16 {
-            godot_error!(
-                "VoxelLodTerrain.set_mesh_block_size: only 16 is supported (must match VoxelData block size)"
+        if self.core.is_some() {
+            let children = self.base().get_children();
+            let smooth = crate::terrain::surface_is_smooth(self.mesher_resource.as_ref());
+            let settings = self.collision_policy().settings;
+            if let Some(core) = &mut self.core {
+                if !crate::terrain::change_mesh_grid(core, size, children, smooth) {
+                    return;
+                }
+            }
+            if self.lod_fade_duration_value > 0.0 {
+                self.lod_fades.clear(&mut self.mesh_instances);
+            }
+            self.deferred_collision_updates.clear();
+            self.debug_mesh_update_items.clear();
+            crate::terrain::clear_render_grid(
+                &mut self.mesh_instances,
+                &mut self.render_state,
+                settings,
             );
-            return;
+            self.mesh_revision = self.mesh_revision.wrapping_add(1);
         }
         self.mesh_block_size_value = size;
     }
@@ -2486,8 +2619,10 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
-        self.secondary_lod_distance_value = distance;
-        self.apply_live_clipbox_distances();
+        let old = std::mem::replace(&mut self.secondary_lod_distance_value, distance);
+        if !self.apply_live_clipbox_distances() {
+            self.secondary_lod_distance_value = old;
+        }
     }
 
     /// LOD fade duration (seconds). 0 disables fading.
@@ -2498,20 +2633,15 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_lod_fade_duration(&mut self, duration: f32) {
-        if validate_finite_nonnegative_float(duration).is_err() {
-            godot_error!(
-                "VoxelLodTerrain.set_lod_fade_duration: duration must be finite and non-negative"
-            );
+        if !duration.is_finite() {
+            godot_error!("VoxelLodTerrain.set_lod_fade_duration: duration must be finite");
             return;
         }
-        if duration > 0.0 {
-            // Fading is a shader effect, and this port ships no shaders.
-            godot_error!(
-                "VoxelLodTerrain.set_lod_fade_duration: LOD fading is not ported, it needs a shader; the duration stays 0"
-            );
-            return;
+        let duration = duration.clamp(0.0, 1.0);
+        if duration == 0.0 && self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.clear(&mut self.mesh_instances);
         }
-        self.lod_fade_duration_value = 0.0;
+        self.lod_fade_duration_value = duration;
     }
 
     /// Maximum view distance (voxels).
@@ -2522,7 +2652,10 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_view_distance(&mut self, distance: i32) {
-        self.view_distance_value = distance.max(0);
+        let distance = distance.max(0);
+        if self.apply_streaming_system(self.streaming_system_value, distance) {
+            self.view_distance_value = distance;
+        }
     }
 
     /// Material used for the surface (alias of `material_override`).
@@ -2617,8 +2750,7 @@ impl VoxelLodTerrainGD {
         self.cache_generated_blocks_value = enabled;
     }
 
-    /// Whether all data is loaded in memory instead of streamed. That mode
-    /// is not ported, so this stays off.
+    /// Full load holds stored and edited blocks independently of viewers.
     #[func]
     fn is_full_load_mode_enabled(&self) -> bool {
         self.full_load_mode_enabled_value
@@ -2626,18 +2758,16 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_full_load_mode_enabled(&mut self, enabled: bool) {
-        if enabled {
-            godot_error!(
-                "VoxelLodTerrain.set_full_load_mode_enabled: full load mode is not ported; the terrain keeps streaming"
-            );
+        if self.core.is_some() || self.full_load.is_some() {
+            if enabled != self.full_load_mode_enabled_value {
+                godot_error!("VoxelLodTerrain.full_load_mode_enabled must be set before entering the scene tree");
+            }
             return;
         }
-        self.full_load_mode_enabled_value = false;
+        self.full_load_mode_enabled_value = enabled;
     }
 
-    /// Whether more of the update runs in a thread. This port always plans
-    /// on the main thread within a budget, and loads, generates and meshes on
-    /// its threads, so this stays off.
+    /// Prepare clipbox and coverage changes off the main thread for multiple LODs.
     #[func]
     fn is_threaded_update_enabled(&self) -> bool {
         self.threaded_update_enabled_value
@@ -2645,13 +2775,13 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_threaded_update_enabled(&mut self, enabled: bool) {
-        if enabled {
-            godot_error!(
-                "VoxelLodTerrain.set_threaded_update_enabled: the threaded update is not ported; this terrain already loads, generates and meshes on threads"
-            );
-            return;
+        if let Some(core) = &mut self.core {
+            if let Err(error) = core.set_threaded_update_enabled(enabled) {
+                godot_error!("VoxelLodTerrain: could not start the LOD planner: {error}");
+                return;
+            }
         }
-        self.threaded_update_enabled_value = false;
+        self.threaded_update_enabled_value = enabled;
     }
 
     /// Whether blocks are generated on the GPU. The GPU path is deferred,
@@ -2672,8 +2802,7 @@ impl VoxelLodTerrainGD {
         self.use_gpu_generation_value = false;
     }
 
-    /// Which algorithm loads blocks around viewers. Only the clipbox system
-    /// is ported, so this always answers `STREAMING_SYSTEM_CLIPBOX`.
+    /// Use multi-viewer clipboxes or the legacy single-viewer octree.
     #[func]
     fn get_streaming_system(&self) -> i32 {
         self.streaming_system_value
@@ -2681,13 +2810,26 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_streaming_system(&mut self, system: i32) {
-        if system != Self::STREAMING_SYSTEM_CLIPBOX as i32 {
-            godot_error!(
-                "VoxelLodTerrain.set_streaming_system: only the clipbox streaming system is ported, not {system}; the terrain keeps clipboxes"
-            );
+        if i64::from(system) != Self::STREAMING_SYSTEM_CLIPBOX
+            && i64::from(system) != Self::STREAMING_SYSTEM_LEGACY_OCTREE
+        {
+            godot_error!("VoxelLodTerrain: unknown streaming system {system}");
             return;
         }
-        self.streaming_system_value = Self::STREAMING_SYSTEM_CLIPBOX as i32;
+        if self.apply_streaming_system(system, self.view_distance_value) {
+            self.streaming_system_value = system;
+        }
+    }
+
+    fn apply_streaming_system(&mut self, system: i32, distance: i32) -> bool {
+        if let Some(core) = &mut self.core {
+            let legacy = system == Self::STREAMING_SYSTEM_LEGACY_OCTREE as i32;
+            if let Err(error) = core.try_set_octree_view_distance(legacy.then_some(distance)) {
+                godot_error!("VoxelLodTerrain: streaming configuration rejected: {error:?}");
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether distant normalmap generation is enabled. Stubbed: stored
@@ -2795,7 +2937,8 @@ impl VoxelLodTerrainGD {
         }
     }
 
-    /// Debug-draw flag for shadow occluders. Stubbed.
+    /// Whether the terrain draws the shadow occluders of its blocks as plain
+    /// meshes. Off, they cast shadows and show nothing else.
     #[func]
     fn debug_get_draw_shadow_occluders(&self) -> bool {
         self.debug_draw_shadow_occluders_value
@@ -2804,6 +2947,7 @@ impl VoxelLodTerrainGD {
     #[func]
     fn debug_set_draw_shadow_occluders(&mut self, enabled: bool) {
         self.debug_draw_shadow_occluders_value = enabled;
+        crate::terrain::apply_shadow_occluder_mode(&mut self.mesh_instances, enabled);
     }
 
     /// Toggles a `DebugDrawFlag` and refreshes the wireframe overlay.
@@ -3012,7 +3156,7 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_gi_mode(&mut self, mode: i32) {
-        if !(0..=3).contains(&mode) {
+        if !(0..=2).contains(&mode) {
             godot_error!(
                 "VoxelLodTerrain.set_gi_mode: mode must be one of GeometryInstance3D.GIMode"
             );
@@ -3020,6 +3164,17 @@ impl VoxelLodTerrainGD {
         }
         self.gi_mode_value = mode;
         self.apply_look();
+    }
+
+    // Upstream VoxelNode names, also callable on the sibling terrain classes.
+    #[func]
+    fn get_shadow_casting(&self) -> i32 {
+        self.get_cast_shadow()
+    }
+
+    #[func]
+    fn set_shadow_casting(&mut self, mode: i32) {
+        self.set_cast_shadow(mode);
     }
 
     /// How the meshes of the terrain cast shadows, as a
@@ -3093,25 +3248,29 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_voxel_bounds(&mut self, bounds: Aabb) {
-        self.voxel_bounds_value = bounds;
-        if self.core.is_some() {
-            // Bounds are baked into SharedVoxelData at construction.
-            self.core = None;
-            self.base_mut().request_ready();
+        if self.core.is_some() || self.full_load.is_some() {
+            if bounds != self.voxel_bounds_value {
+                godot_error!(
+                    "VoxelLodTerrain.voxel_bounds must be assigned before entering the tree"
+                );
+            }
+            return;
         }
+        self.voxel_bounds_value = bounds;
     }
 }
 
 impl VoxelLodTerrainGD {
-    fn apply_live_clipbox_distances(&mut self) {
+    fn apply_live_clipbox_distances(&mut self) -> bool {
         let Some(core) = self.core.as_mut() else {
-            return;
+            return true;
         };
         let Ok(lod_count) = resolve_lod_count_u8(self.lod_count_value) else {
-            return;
+            return false;
         };
         let bounds = core.data().bounds();
         match resolve_variable_lod_volume(
+            self.mesh_block_size_value,
             lod_count,
             self.lod_distance_value,
             self.secondary_lod_distance_value,
@@ -3119,24 +3278,49 @@ impl VoxelLodTerrainGD {
         ) {
             Ok((_, settings)) => {
                 if let Err(error) = core.try_reconfigure_variable_clipboxes(settings) {
-                    godot_error!("VoxelLodTerrain: live clipbox update failed: {error:?}");
+                    godot_error!("VoxelLodTerrain: live LOD update failed: {error:?}");
+                    return false;
                 }
             }
             Err(error) => {
-                godot_error!("VoxelLodTerrain: live clipbox update rejected: {error:?}");
+                godot_error!("VoxelLodTerrain: live LOD update rejected: {error:?}");
+                return false;
             }
+        }
+        true
+    }
+
+    fn apply_render_ops(&mut self, ops: Vec<crate::terrain::PendingRenderOp>) {
+        if ops.is_empty() {
+            return;
+        }
+        let mut base_node = self.to_gd().upcast::<Node3D>();
+        let camera = if self.lod_fade_duration_value > 0.0 {
+            crate::terrain::lod_fade::FadeCamera::current(&base_node, self.mesh_block_size_value)
+        } else {
+            None
+        };
+        for op in ops {
+            self.apply_render_op(op, &mut base_node, camera.as_ref());
         }
     }
 
-    fn apply_render_op(&mut self, op: crate::terrain::PendingRenderOp) {
+    fn apply_render_op(
+        &mut self,
+        op: crate::terrain::PendingRenderOp,
+        base_node: &mut Gd<Node3D>,
+        camera: Option<&crate::terrain::lod_fade::FadeCamera>,
+    ) {
         // See `VoxelTerrain.apply_render_op`: the counter advances here.
         self.mesh_revision = self.mesh_revision.wrapping_add(1);
         let material_override = self.material_override.clone();
         let style = crate::terrain::RenderBlockStyle {
+            mesh_block_size: self.mesh_block_size_value,
             material_override: material_override.as_ref(),
             surface_materials: &self.surface_materials,
             look: self.look(),
             collision: self.collision_policy(),
+            draw_shadow_occluders: self.debug_draw_shadow_occluders_value,
         };
         if let crate::terrain::PendingRenderOp::Upload { id, .. } = &op {
             if self.debug_draw_enabled_value && self.debug_draw_mesh_updates_value {
@@ -3144,14 +3328,22 @@ impl VoxelLodTerrainGD {
                     .push((*id, DEBUG_LINGER_FRAMES));
             }
         }
-        let mut base_node = self.to_gd().upcast::<Node3D>();
+        let incoming = if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades
+                .prepare(&op, &mut self.mesh_instances, base_node, style.look, camera)
+        } else {
+            None
+        };
         crate::terrain::apply_pending_render_op(
             op,
             &mut self.mesh_instances,
-            &mut base_node,
+            base_node,
             style,
             &mut self.deferred_collision_updates,
         );
+        if let Some(id) = incoming {
+            self.lod_fades.start(id, &mut self.mesh_instances);
+        }
     }
 
     fn collision_policy(&self) -> crate::terrain::CollisionPolicy {
@@ -3184,7 +3376,7 @@ impl VoxelLodTerrainGD {
         let mut boxes = Vec::new();
         if self.debug_draw_mesh_updates_value {
             for (id, remaining) in &self.debug_mesh_update_items {
-                let edge = 16i32 << id.lod_index;
+                let edge = self.mesh_block_size_value << id.lod_index;
                 let p = id.position_in_blocks * edge;
                 // Fades from cyan to black, as upstream does.
                 let t = f32::from(*remaining) / LINGER;
@@ -3257,6 +3449,7 @@ impl VoxelLodTerrainGD {
     /// Give every mesh block the look of the node.
     fn apply_look(&mut self) {
         self.look().apply_to_all(&mut self.mesh_instances);
+        self.lod_fades.apply_look(self.look());
     }
 
     /// Take the lines of the debug draw away.
@@ -3812,21 +4005,23 @@ mod block_serializer_tests {
     }
 
     #[test]
-    fn block_serializer_rejects_zstd_without_feature() {
-        // Lead policy: the default pure-Rust build keeps ZSTD unavailable (the
-        // zstd crate bundles a C library, breaking the no-C-deps cross-compile
-        // story), and voxel-gdext never forwards the voxel-core feature — so
-        // every build produced from this workspace has it off. The codec must
-        // fail LOUDLY with the missing-feature error, never return silently
-        // empty bytes. (This test is deliberately not `#[cfg]`-gated: the
-        // feature is not declared on this crate, so gating on it would trip
-        // `unexpected_cfgs`.)
-        let error = serialize_core_buffer(&core_block(), VoxelBlockSerializerGD::COMPRESSION_ZSTD)
-            .expect_err("zstd must fail when the feature is disabled");
-        assert!(
-            error.contains("zstd not compiled in"),
-            "error must name the missing feature, got: {error}"
-        );
+    fn block_serializer_respects_linked_zstd_support() {
+        let bytes = serialize_core_buffer(&core_block(), VoxelBlockSerializerGD::COMPRESSION_ZSTD);
+        if voxel_core::streams::compressed_data::ZSTD_AVAILABLE {
+            let bytes = bytes.unwrap();
+            assert_eq!(
+                bytes[0],
+                voxel_core::streams::compressed_data::Compression::Zstd as u8
+            );
+            let mut dest = core_block();
+            deserialize_bytes_into(&mut dest, &bytes, true).unwrap();
+            assert_eq!(
+                serialize_core_buffer(&dest, 0),
+                serialize_core_buffer(&core_block(), 0)
+            );
+        } else {
+            assert!(bytes.unwrap_err().contains("zstd not compiled in"));
+        }
     }
 }
 
@@ -3975,17 +4170,13 @@ mod validation_tests {
     }
 
     #[test]
-    fn exhaustive_lod_budget_preserves_state_and_bounds_leaf_count() {
-        assert_eq!(validate_exhaustive_lod_count(6), Ok(6));
-        assert!(validate_exhaustive_lod_count(7).is_err());
-        assert!(validate_exhaustive_lod_count(23).is_err());
-
-        let mut lod_count = 6;
-        if let Ok(next) = validate_exhaustive_lod_count(7) {
-            lod_count = next;
+    fn streaming_lod_count_uses_the_storage_limit() {
+        for count in [1, 6, 7, 23] {
+            assert_eq!(resolve_lod_count_u8(count), Ok(count as u8));
         }
-        assert_eq!(lod_count, 6);
-        assert_eq!(exhaustive_leaf_upper_bound(lod_count).unwrap(), 32_768);
+        for count in [-1, 0, 24, i32::MAX] {
+            assert!(resolve_lod_count_u8(count).is_err());
+        }
     }
 
     #[test]
@@ -3994,8 +4185,8 @@ mod validation_tests {
             voxel_core::math::Vector3i::splat(-1024),
             voxel_core::math::Vector3i::splat(2048),
         );
-        let (resolved_bounds, settings) =
-            resolve_variable_lod_volume(4, 64.0, 48.0, bounds).expect("aligned volume is valid");
+        let (resolved_bounds, settings) = resolve_variable_lod_volume(16, 4, 64.0, 48.0, bounds)
+            .expect("aligned volume is valid");
         assert_eq!(resolved_bounds, bounds);
         assert_eq!(settings.lod0_distance_voxels, 64);
         assert_eq!(settings.secondary_distance_voxels, 48);
@@ -4015,7 +4206,7 @@ mod validation_tests {
             voxel_core::math::Vector3i::splat(-536_870_900),
             voxel_core::math::Vector3i::splat(1_073_741_800),
         );
-        assert!(resolve_variable_lod_volume(4, 64.0, 48.0, unaligned).is_err());
+        assert!(resolve_variable_lod_volume(16, 4, 64.0, 48.0, unaligned).is_err());
     }
 }
 

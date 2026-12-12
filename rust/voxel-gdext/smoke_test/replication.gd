@@ -135,6 +135,18 @@ func _ready() -> void:
 
 	frames = server_replicator.poll_outbound(7)
 	_ok(frames.size() == 2, "the poll returns the edited blocks as frames (%d: %s)" % [frames.size(), describe(frames)])
+	# A one-block cap with a non-aligned center loads Y blocks -1 and 0.
+	# The player keeps block 1 resident, but it is outside this peer's reach.
+	var old_cap: int = server.max_view_distance
+	server.max_view_distance = 16
+	server_replicator.set_peer_area(9, Vector3(8.0, 12.0, 8.0), 1)
+	var capped: Array = server_replicator.poll_outbound(9)
+	_ok(capped.size() == 1, "an off-center data-only peer cannot see past its loaded box")
+	server_replicator.set_peer_area(9, Vector3(8.0, 20.0, 8.0), 1)
+	_ok(server_replicator.poll_outbound(9).size() == 1,
+		"moving the peer one block admits the other revision exactly once")
+	server_replicator.remove_peer(9)
+	server.max_view_distance = old_cap
 	var applied := 0
 	for frame in frames:
 		if client_replicator.receive_frame(frame):

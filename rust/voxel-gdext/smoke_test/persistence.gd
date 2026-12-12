@@ -95,6 +95,9 @@ func check_class(type: StringName, original: Object) -> void:
 			unaffected.append("%s.%s" % [type, p.name])
 			continue
 		expected[p.name] = after
+	if type in [&"VoxelNode", &"VoxelTerrain", &"VoxelLodTerrain"]:
+		for field in ["generator", "mesher", "stream", "format"]:
+			_ok(expected.has(field), "%s.%s accepts a concrete resource for the round-trip" % [type, field])
 	# Save it, load it back, and compare.
 	var path := "%s%s.%s" % [DIRECTORY, type, "tscn" if node else "tres"]
 	var loaded: Object = null
@@ -264,6 +267,7 @@ func _resource_for(p: Dictionary) -> Variant:
 		if not OPEN_RESOURCES.has(p.name):
 			return null
 		cls = OPEN_RESOURCES[p.name]
+		spec = cls
 	if cls == "PackedScene":
 		var holder := Node.new()
 		var packed := PackedScene.new()

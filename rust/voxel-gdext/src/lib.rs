@@ -81,8 +81,9 @@ unsafe impl ExtensionLibrary for VoxelGdExt {
         }
     }
 
-    #[cfg(feature = "script-callbacks")]
     fn on_main_loop_frame() {
+        terrain::poll_terrain_io();
+        #[cfg(feature = "script-callbacks")]
         script_callbacks::release_kept();
     }
 }

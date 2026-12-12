@@ -4,11 +4,12 @@
 //! `VoxelInstancerGD` is a Node3D for scatter-based instance placement.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::graph_function::sample_sdf;
 use crate::instancer_body::{Attachment, VoxelInstancerRigidBodyGD};
-use crate::resources3::MAX_MESH_LODS;
+use crate::resources3::{VoxelInstanceComponentGD, MAX_MESH_LODS};
 use godot::builtin::StringName;
 use godot::classes::image::Format as ImageFormat;
 use godot::classes::multi_mesh::TransformFormat;
@@ -23,14 +24,20 @@ use voxel_core::generators::graph::function::GraphFunction;
 use voxel_core::generators::graph::{
     CompiledGraph, Graph, GraphGeneratorSettings, GraphPort, NodeKind,
 };
+use voxel_core::instancing::block::scatter_selected_block_instances;
 use voxel_core::instancing::collision::{
     collider_range, colliders_wanted, distance_squared_to_block, ColliderRange,
+};
+use voxel_core::instancing::persistence::{
+    data_blocks, mesh_position, restore_layer, scene_instance, InstancePersistence, DATA_BLOCK_SIZE,
 };
 use voxel_core::instancing::scatter::{InstanceGenerator, RandomScatterGenerator, UpMode};
 use voxel_core::instancing::{BlockInstanceData, InstanceLibrary, InstanceMeshType, ScatterConfig};
 use voxel_core::math::vector3::math as v3;
 use voxel_core::math::{Box3i, Vector3f, Vector3i};
 use voxel_core::storage::{ChannelDepth, ChannelId, MetadataValue, VoxelBuffer, VoxelFormat};
+use voxel_core::streams::VoxelStream;
+use voxel_core::terrain::VoxelTerrainCore;
 
 pub(crate) const MAX_SCRIPT_ITEMS: usize = 65_536;
 pub(crate) const MAX_SCRIPT_VOXELS: u64 = 2_097_152;
@@ -1739,6 +1746,7 @@ struct ItemIdentity {
     max_scale: u32,
     snap_to_normal: bool,
     lod_index: i32,
+    persistent: bool,
     look: ItemIdentityLook,
     ground: (u32, u32),
 }
@@ -1843,6 +1851,7 @@ fn read_library(
             max_scale: common.max_scale.to_bits(),
             snap_to_normal: common.snap_to_normal,
             lod_index: common.lod_index,
+            persistent: common.persistent,
             look: look.identity(),
             ground: (
                 common.floating_sdf_offset_along_normal.to_bits(),
@@ -1892,6 +1901,17 @@ pub struct VoxelInstancerGD {
     item_looks: Vec<ItemLook>,
     /// How the ground under an instance of each item is judged.
     item_ground: Vec<GroundCheck>,
+    /// Persistent library IDs indexed by scatter item. Missing when the
+    /// library has no persistent LOD0 items.
+    persistent_ids: Option<Vec<Option<u16>>>,
+    persistence: InstancePersistence,
+    /// Keep the old grid until its blocks unload, including during reparent.
+    resident_mesh_size: i32,
+    resolve_instance_stream: bool,
+    terrain_generation: i64,
+    /// Publishing scene node changes and calling scripts must wait until
+    /// the terrain has finished applying edits to its children.
+    surface_removals: BTreeMap<BlockKey, Vec<BlockInstanceData>>,
     /// Scatter config.
     config: ScatterConfig,
     /// Live MultiMeshInstance3D children created by the last one-shot scatter.
@@ -1903,6 +1923,9 @@ pub struct VoxelInstancerGD {
     instance_blocks: voxel_core::instancing::InstanceBlockMap,
     /// Nodes keyed by streamed block `(x, y, z, lod)`.
     streamed_nodes: HashMap<(i32, i32, i32, u8), Vec<StreamedInstanceNode>>,
+    /// Components wake us on external detach. Transform checks run at save,
+    /// explicit sync and before a block could be rebuilt or unloaded.
+    scene_changed: Arc<AtomicBool>,
     /// How far the last update of the mesh levels went over the sorted block
     /// keys: the next one resumes there.
     lod_update_cursor: usize,
@@ -2004,13 +2027,25 @@ enum StreamedInstanceNode {
     },
     Scene {
         item_index: usize,
-        root: Gd<Node3D>,
+        scene: Box<StreamedScene>,
     },
     /// A collider node for one instance, of an item with collision shapes.
     Body {
         item_index: usize,
         body: Gd<VoxelInstancerRigidBodyGD>,
+        /// The body's original position is still available after free().
+        position: Vector3f,
     },
+}
+
+/// Keep per-scene bookkeeping out of every collider and MultiMesh node.
+/// Compare against the actual assigned transform, since a quaternion round
+/// trip need not give the same floating-point bits.
+struct StreamedScene {
+    root: Gd<Node3D>,
+    component: Gd<VoxelInstanceComponentGD>,
+    transform: Transform3D,
+    instance: BlockInstanceData,
 }
 
 impl StreamedInstanceNode {
@@ -2034,11 +2069,18 @@ impl INode3D for VoxelInstancerGD {
             item_ids: Vec::new(),
             item_looks: Vec::new(),
             item_ground: Vec::new(),
+            persistent_ids: None,
+            persistence: InstancePersistence::default(),
+            resident_mesh_size: DATA_BLOCK_SIZE,
+            resolve_instance_stream: true,
+            terrain_generation: 0,
+            surface_removals: BTreeMap::new(),
             config: ScatterConfig::default(),
             uploaded_instances: Vec::new(),
             uploaded_scene_nodes: Vec::new(),
             instance_blocks: voxel_core::instancing::InstanceBlockMap::new(),
             streamed_nodes: HashMap::new(),
+            scene_changed: Arc::default(),
             lod_update_cursor: 0,
             density_multiplier: 1.0,
             mesh_lod_update_budget: 500,
@@ -2073,13 +2115,20 @@ impl INode3D for VoxelInstancerGD {
         self.base_mut().set_process(true);
     }
 
+    fn exit_tree(&mut self) {
+        self.capture_pending_surface_edits();
+        self.flush_instance_saves();
+        self.resolve_instance_stream = true;
+        self.terrain_generation = self.terrain_generation.wrapping_add(1);
+    }
+
     fn process(&mut self, delta: f64) {
         // Editor hint: no streaming work unless the scene is running (the
         // parent terrain is likewise gated by `run_stream_in_editor`).
         if godot::classes::Engine::singleton().is_editor_hint() {
             return;
         }
-        let _ = self.sync_stream();
+        let _ = self.update_stream(false);
         self.advance_fading(delta);
     }
 }
@@ -2121,6 +2170,7 @@ impl VoxelInstancerGD {
     /// no library, the items are the ones `add_item` made.
     #[func]
     fn set_library(&mut self, library: Option<Gd<crate::resources::VoxelInstanceLibraryGD>>) {
+        self.drop_everything();
         self.library_resource = library.clone();
         // Without a library there are no items until `add_item` makes some.
         if library.is_none() {
@@ -2129,8 +2179,9 @@ impl VoxelInstancerGD {
             self.item_ids.clear();
             self.item_looks.clear();
             self.item_ground.clear();
+            self.persistent_ids = None;
+            self.resolve_instance_stream = true;
         }
-        self.drop_everything();
     }
 
     /// How long one update of the mesh levels may take, in microseconds.
@@ -2172,6 +2223,7 @@ impl VoxelInstancerGD {
         if self.config.up_mode == up_mode {
             return;
         }
+        self.capture_pending_surface_edits();
         self.config.up_mode = up_mode;
         let block_size = self.parent_block_size();
         for (position, lod) in self.instance_blocks.keys().collect::<Vec<_>>() {
@@ -2227,11 +2279,15 @@ impl VoxelInstancerGD {
         &mut self,
         block: godot::builtin::Vector3i,
         lod: i64,
-        item_index: i64,
+        item_id: i64,
         position: Vector3,
+        terrain_generation: i64,
     ) {
+        if terrain_generation != self.terrain_generation {
+            return;
+        }
         let block = Vector3i::new(block.x, block.y, block.z);
-        let (Ok(lod), Ok(item_index)) = (u8::try_from(lod), usize::try_from(item_index)) else {
+        let (Ok(lod), Some(item_index)) = (u8::try_from(lod), self.item_index_of(item_id)) else {
             return;
         };
         self.release_instance(
@@ -2462,9 +2518,35 @@ impl VoxelInstancerGD {
     /// available as a one-shot from GDScript.
     #[func]
     fn sync_stream(&mut self) -> i32 {
+        self.update_stream(true)
+    }
+
+    fn update_stream(&mut self, explicit: bool) -> i32 {
         self.take_library_if_changed();
         if self.items.is_empty() || !self.density_multiplier.is_finite() {
             return self.resident_count();
+        }
+        let Some(revision) = self.parent_mesh_revision() else {
+            return self.resident_count();
+        };
+        if self.resolve_instance_stream {
+            self.drop_everything();
+            let stream = self
+                .persistent_ids
+                .as_ref()
+                .and_then(|_| self.parent_instance_stream());
+            if stream
+                .as_ref()
+                .is_some_and(|stream| !stream.supports_instance_blocks())
+            {
+                godot_warn!("VoxelInstancer: the assigned terrain stream does not support instance blocks. Persistent items will respawn on reload.");
+            }
+            if let Err(error) = self.persistence.set_stream(stream) {
+                godot_error!("VoxelInstancer could not flush instance saves: {error}");
+                return self.resident_count();
+            }
+            self.persistence.set_blocky_tops(!self.parent_is_smooth());
+            self.resolve_instance_stream = false;
         }
         // The seed and the density multiplier decide every scatter: a change
         // of either starts over, rather than waiting for blocks to reload.
@@ -2475,17 +2557,21 @@ impl VoxelInstancerGD {
                 self.drop_everything();
             }
         }
-        let Some(locations) = self.parent_mesh_locations() else {
-            return self.resident_count();
-        };
-        let revision = self.parent_mesh_revision();
+        if explicit
+            || !self.surface_removals.is_empty()
+            || self.scene_changed.load(Ordering::Relaxed)
+        {
+            self.capture_instance_changes(None);
+        }
+        self.present_surface_removals();
         self.scatter_edited_blocks(revision);
         // The wanted set is only taken again when a mesh block came, changed
         // or left: an idle frame costs one comparison.
         if revision != self.wanted_revision {
-            self.wanted_revision = revision;
-            self.wanted_blocks = locations.iter().copied().collect();
             let block_size = self.parent_block_size();
+            self.resident_mesh_size = block_size;
+            self.wanted_revision = revision;
+            self.wanted_blocks = self.parent_mesh_locations().into_iter().flatten().collect();
             // Deterministic order for both lists: HashMap iteration would
             // leak random ordering into the scene-tree child order.
             let mut stale: Vec<(Vector3i, u8)> = self
@@ -2494,7 +2580,16 @@ impl VoxelInstancerGD {
                 .filter(|(pos, lod)| !self.wanted_blocks.contains(&(pos.x, pos.y, pos.z, *lod)))
                 .collect();
             stale.sort_unstable_by_key(|(pos, lod)| (pos.x, pos.y, pos.z, *lod));
+            let has_scenes = self.has_scene_items();
+            let has_bodies = self.has_persistent_bodies();
             for (pos, lod) in stale {
+                let key = (pos.x, pos.y, pos.z, lod);
+                if has_scenes {
+                    self.capture_scene_block(key, block_size);
+                }
+                if has_bodies {
+                    self.capture_body_releases(key, block_size);
+                }
                 self.unload_instance_block(pos, lod);
             }
             // The instancer spawns in the finest blocks only.
@@ -2637,7 +2732,10 @@ impl VoxelInstancerGD {
                             && node.item_index() == item_index
                     })
                     .filter_map(|node| match node {
-                        StreamedInstanceNode::Scene { root, .. } => Some(root.to_variant()),
+                        StreamedInstanceNode::Scene { scene, .. } => scene
+                            .root
+                            .is_instance_valid()
+                            .then(|| scene.root.to_variant()),
                         _ => None,
                     })
                     .collect()
@@ -2739,9 +2837,9 @@ impl VoxelInstancerGD {
 
     /// Remove every instance whose origin is inside the sphere. `center` is
     /// in the node's own coordinates. What the item of each removed instance
-    /// asks for happens to it. The removal lasts while the blocks stay
-    /// loaded, edits of the terrain included; they unload when the viewer
-    /// moves away.
+    /// asks for happens to it. The removal survives terrain edits while the
+    /// block is loaded. A persistent item's removal is also saved when its
+    /// parent has a stream that supports instances.
     #[func]
     fn remove_instances_in_sphere(&mut self, center: Vector3, radius: f64) {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
@@ -2750,11 +2848,14 @@ impl VoxelInstancerGD {
             );
             return;
         }
+        self.capture_instance_changes(None);
         let center = Vector3f::new(center.x, center.y, center.z);
         let radius_squared = (radius * radius) as f32;
         let (changed, removed) = self.instance_blocks.retain_instances(|instance| {
             v3::length_squared(instance.position - center) >= radius_squared
         });
+        let block_size = self.parent_block_size();
+        let mut modified_layers = HashMap::<BlockKey, HashSet<(usize, Vector3i)>>::new();
         // What was removed on purpose must not come back when its block is
         // scattered again, as after an edit of the terrain next to it.
         for removed in &removed {
@@ -2768,6 +2869,19 @@ impl VoxelInstancerGD {
                 .entry(key)
                 .or_default()
                 .insert(instance_key(&removed.instance));
+            let index = removed.instance.item_index as usize;
+            if self.persistence.is_enabled() && self.persistent_id(index).is_some() {
+                let data = self.persistence.data_position(
+                    removed.position_in_blocks,
+                    block_size,
+                    removed.lod_index,
+                    removed.instance.position,
+                );
+                modified_layers
+                    .entry(key)
+                    .or_default()
+                    .insert((index, data));
+            }
         }
         for (position, lod) in changed {
             let key = (position.x, position.y, position.z, lod);
@@ -2778,6 +2892,11 @@ impl VoxelInstancerGD {
                 continue;
             };
             let by_item = bucket_instances_by_item(&block.instances, self.items.len());
+            if let Some(layers) = modified_layers.remove(&key) {
+                for (index, data) in layers {
+                    self.record_instance_layer(data, lod, block_size, index, &by_item[index]);
+                }
+            }
             let nodes = self.upload_block_instances(position, lod, &by_item, false);
             self.streamed_nodes.insert(key, nodes);
         }
@@ -2807,6 +2926,9 @@ impl VoxelInstancerGD {
             old.queue_free();
         }
         for mut old in scenes.drain(..) {
+            if !old.is_instance_valid() || old.get_parent() != Some(self.to_gd().upcast()) {
+                continue;
+            }
             self.base_mut().remove_child(&old);
             old.queue_free();
         }
@@ -2822,7 +2944,7 @@ impl VoxelInstancerGD {
                 let Some(scene) = scene.clone() else {
                     continue;
                 };
-                for root in instantiate_scene_nodes(
+                for (root, _) in instantiate_scene_nodes(
                     &scene,
                     &format!("scatter_scene_{item_index}"),
                     instances,
@@ -2885,29 +3007,428 @@ impl VoxelInstancerGD {
         false
     }
 
-    fn parent_mesh_revision(&self) -> i64 {
-        let Some(parent) = self.base().get_parent() else {
-            return 0;
-        };
+    fn parent_mesh_revision(&self) -> Option<i64> {
+        let parent = self.base().get_parent()?;
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
-            return terrain.bind().get_mesh_revision();
+            let terrain = terrain.bind();
+            terrain.core()?;
+            return Some(terrain.get_mesh_revision());
         }
         if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
-            return terrain.bind().get_mesh_revision();
+            let terrain = terrain.bind();
+            terrain.core()?;
+            return Some(terrain.get_mesh_revision());
         }
-        0
+        None
+    }
+
+    fn parent_instance_stream(&self) -> Option<Arc<dyn VoxelStream>> {
+        let parent = self.base().get_parent()?;
+        if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
+            let terrain = terrain.bind();
+            terrain.get_stream()?;
+            return Some(terrain.core()?.stream().clone());
+        }
+        let terrain = parent
+            .try_cast::<crate::resources2::VoxelLodTerrainGD>()
+            .ok()?;
+        let terrain = terrain.bind();
+        terrain.get_stream()?;
+        Some(terrain.core()?.stream().clone())
+    }
+
+    /// Called by the terrain after forwarding pending surface edits. Its
+    /// setter still holds the parent borrow, so neither query it nor run
+    /// scene exit callbacks here. A failed write keeps the old grid alive.
+    pub(crate) fn prepare_mesh_grid_change(&mut self, old_size: i32) -> bool {
+        self.capture_instance_changes(Some(old_size));
+        if !self.flush_instance_saves().succeeded {
+            return false;
+        }
+        // Keep the stream available for edits made before the next process
+        // tick. Only the mapping from mesh blocks to its data blocks changes.
+        if self.persistence.is_enabled() {
+            for (position, lod) in self.instance_blocks.keys() {
+                if let Err(error) = self.persistence.unload_mesh(position, lod, old_size) {
+                    godot_error!("VoxelInstancer could not unload an instance block: {error}");
+                    return false;
+                }
+            }
+        }
+
+        // Stale deferred body releases must not hit a new block at the same
+        // coordinates. Fading-out nodes have already left streamed_nodes.
+        self.terrain_generation = self.terrain_generation.wrapping_add(1);
+        for mut fade in self.fading.drain(..) {
+            if !fade.appearing && fade.node.is_instance_valid() {
+                fade.node.queue_free();
+            }
+        }
+        for node in std::mem::take(&mut self.streamed_nodes)
+            .into_values()
+            .flatten()
+        {
+            if let Some(mut old) = self.detach_streamed_node(node, false) {
+                if old.is_instance_valid() && !old.is_queued_for_deletion() {
+                    old.queue_free();
+                }
+            }
+        }
+        if let Some(mut debug) = self.debug_draw_node.take() {
+            if debug.is_instance_valid() {
+                debug.queue_free();
+            }
+        }
+
+        self.instance_blocks = Default::default();
+        self.surface_removals.clear();
+        self.removed_instances.clear();
+        self.block_mesh_revisions.clear();
+        self.wanted_blocks.clear();
+        self.edited_blocks.clear();
+        self.colliders_on.clear();
+        self.debug_draw_stale = true;
+        self.lod_update_cursor = 0;
+        self.collision_cursor = 0;
+        self.wanted_revision = -1;
+        self.mesh_revision_seen = -1;
+        true
+    }
+
+    pub(crate) fn flush_instance_saves(&mut self) -> crate::terrain::SaveFlushOutcome {
+        let (total_tasks, errors) = self.persistence.flush();
+        let succeeded = errors.is_empty();
+        for error in errors {
+            godot_error!("VoxelInstancer could not save an instance block: {error}");
+        }
+        crate::terrain::SaveFlushOutcome {
+            total_tasks,
+            succeeded,
+        }
     }
 
     /// The revision the parent terrain's mesh block was last meshed at.
     fn parent_mesh_block_revision(&self, position: Vector3i, lod: u8) -> Option<u64> {
         let parent = self.base().get_parent()?;
+        let edited_empty = |core: &voxel_core::terrain::VoxelTerrainCore| {
+            // An edit can remove all geometry. In that case the terrain
+            // deallocates its render node while the empty mesh is still
+            // accepted by the paging core.
+            if !self.persistence.is_enabled() || lod >= core.lod_count() {
+                return None;
+            }
+            let entry = core.mesh_blocks_at_lod(lod).get(&position)?;
+            (!entry.has_geometry)
+                .then_some(entry.applied_revision)
+                .flatten()
+        };
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
-            return terrain.bind().mesh_block_revision(position, lod);
+            let terrain = terrain.bind();
+            return terrain
+                .mesh_block_revision(position, lod)
+                .or_else(|| terrain.core().and_then(edited_empty));
         }
         if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
-            return terrain.bind().mesh_block_revision(position, lod);
+            let terrain = terrain.bind();
+            return terrain
+                .mesh_block_revision(position, lod)
+                .or_else(|| terrain.core().and_then(edited_empty));
         }
         None
+    }
+
+    fn has_persistent_bodies(&self) -> bool {
+        self.persistence.is_enabled() && self.item_looks.iter().enumerate().any(|(index, look)| {
+            self.persistent_id(index).is_some()
+                && matches!(look, ItemLook::MultiMesh(look) if !look.collision.shapes.is_empty())
+        })
+    }
+
+    /// The deferred release can arrive after a save or even after teardown.
+    /// Check persistent bodies at those boundaries and leave the visual update
+    /// and any callbacks to the same queue as terrain removals.
+    fn capture_body_releases(&mut self, key: BlockKey, size: i32) {
+        let Some(nodes) = self.streamed_nodes.get(&key) else {
+            return;
+        };
+        let mut released = HashSet::new();
+        for node in nodes {
+            let StreamedInstanceNode::Body {
+                item_index,
+                body,
+                position,
+            } = node
+            else {
+                continue;
+            };
+            if self.persistent_id(*item_index).is_some()
+                && (!body.is_instance_valid()
+                    || body.is_queued_for_deletion()
+                    || body.get_parent() != Some(self.to_gd().upcast()))
+            {
+                released.insert((*item_index as u32, instance_position_key(*position)));
+            }
+        }
+        if released.is_empty() {
+            return;
+        }
+        let position = Vector3i::new(key.0, key.1, key.2);
+        let Some(block) = self.instance_blocks.get_mut(position, key.3) else {
+            return;
+        };
+        let edits: Vec<_> = block
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(_, instance)| released.remove(&instance_key(instance)))
+            .map(|(index, _)| (index, None))
+            .collect();
+        if edits.is_empty() {
+            return;
+        }
+        let removed = self.persistence.edit_instances(
+            block,
+            size,
+            self.persistent_ids.as_deref().unwrap_or_default(),
+            &edits,
+        );
+        self.removed_instances
+            .entry(key)
+            .or_default()
+            .extend(removed.iter().map(instance_key));
+        self.surface_removals
+            .entry(key)
+            .or_default()
+            .extend(removed);
+        self.debug_draw_stale = true;
+    }
+
+    fn has_scene_items(&self) -> bool {
+        self.item_looks
+            .iter()
+            .any(|look| matches!(look, ItemLook::Scene(Some(_))))
+    }
+
+    /// The terrain passes its block size while borrowed. Never call it back
+    /// in that case. Ordinary paging checks only the affected blocks.
+    fn capture_instance_changes(&mut self, size: Option<i32>) {
+        self.scene_changed.store(false, Ordering::Relaxed);
+        let has_scenes = self.has_scene_items();
+        let has_bodies = self.has_persistent_bodies();
+        if !has_scenes && !has_bodies {
+            return;
+        }
+        let size = size.unwrap_or_else(|| self.parent_block_size());
+        for key in self.streamed_nodes.keys().copied().collect::<Vec<_>>() {
+            if has_scenes {
+                self.capture_scene_block(key, size);
+            }
+            if has_bodies {
+                self.capture_body_releases(key, size);
+            }
+        }
+    }
+
+    fn capture_scene_block(&mut self, key: BlockKey, size: i32) {
+        let owner = self.to_gd().upcast::<Node>();
+        let position = Vector3i::new(key.0, key.1, key.2);
+        let Some(nodes) = self.streamed_nodes.get_mut(&key) else {
+            return;
+        };
+        let Some(block) = self.instance_blocks.get_mut(position, key.3) else {
+            return;
+        };
+        // Both collections are in item order. Surface edits may have
+        // removed instances whose roots await the next tree update.
+        let mut cursor = 0;
+        let mut edits = Vec::new();
+        nodes.retain_mut(|node| {
+            let StreamedInstanceNode::Scene { scene, .. } = node else {
+                return true;
+            };
+            while block
+                .instances
+                .get(cursor)
+                .is_some_and(|instance| instance.item_index < scene.instance.item_index)
+            {
+                cursor += 1;
+            }
+            if block.instances.get(cursor) != Some(&scene.instance) {
+                return true;
+            }
+            let index = cursor;
+            cursor += 1;
+            if !scene.root.is_instance_valid()
+                || scene.root.is_queued_for_deletion()
+                || scene.root.get_parent().as_ref() != Some(&owner)
+                || !scene.component.is_instance_valid()
+                || scene.component.is_queued_for_deletion()
+                || !scene.component.bind().is_attached()
+            {
+                if scene.component.is_instance_valid() {
+                    scene.component.bind_mut().detach();
+                }
+                edits.push((index, None));
+                return false;
+            }
+            let transform = scene.root.get_transform();
+            if transform != scene.transform {
+                scene.transform = transform;
+                if let Some(instance) = scene_instance(
+                    crate::voxel_tool::to_core_transform(transform),
+                    scene.instance.item_index,
+                ) {
+                    scene.instance = instance;
+                    edits.push((index, Some(instance)));
+                } else {
+                    godot_warn!(
+                        "VoxelInstancer: scene transforms require a finite position, rotation \
+                         and uniform scale. Keeping the last supported transform."
+                    );
+                }
+            }
+            true
+        });
+        if edits.is_empty() {
+            return;
+        }
+        let removed = self.persistence.edit_instances(
+            block,
+            size,
+            self.persistent_ids.as_deref().unwrap_or_default(),
+            &edits,
+        );
+        if !removed.is_empty() {
+            self.removed_instances
+                .entry(key)
+                .or_default()
+                .extend(removed.iter().map(instance_key));
+            self.debug_draw_stale = true;
+        }
+    }
+
+    /// Read live scene transforms before grounding instances in the new
+    /// voxel data. Defer tree mutations and scripts until the parent returns.
+    pub(crate) fn capture_surface_edits(
+        &mut self,
+        core: &VoxelTerrainCore,
+        smooth: bool,
+        edits: &HashSet<Vector3i>,
+    ) {
+        if self.resolve_instance_stream || !self.persistence.is_enabled() {
+            return;
+        }
+        // The parent may have switched grids before the first mesh arrives.
+        self.resident_mesh_size = core.mesh_block_size();
+        self.capture_instance_changes(Some(self.resident_mesh_size));
+        if edits.is_empty() {
+            return;
+        }
+        let Some(ids) = &self.persistent_ids else {
+            return;
+        };
+        let data = core.data();
+        let size = data.block_size() as i32;
+        for &position in edits {
+            if !data.block_has_voxels(position, 0) {
+                continue;
+            }
+            let surface: HashSet<_> =
+                crate::terrain::surface_points_from_core(core, position, size, smooth)
+                    .0
+                    .into_iter()
+                    .map(instance_position_key)
+                    .collect();
+            let mesh = mesh_position(position, self.resident_mesh_size);
+            let block = self.instance_blocks.get_mut(mesh, 0);
+            let resident = block.is_some();
+            let result = self.persistence.edit_surface(
+                position,
+                self.resident_mesh_size,
+                ids,
+                block,
+                !surface.is_empty(),
+                |instance| {
+                    if surface.contains(&instance_position_key(instance.position)) {
+                        return true;
+                    }
+                    let ground = &self.item_ground[instance.item_index as usize];
+                    smooth
+                        && crate::terrain::interpolated_sdf(
+                            &data,
+                            instance.position + instance.up_axis() * ground.offset,
+                        )
+                        .is_none_or(|sdf| sdf <= ground.threshold)
+                },
+            );
+            match result {
+                Ok(removed) if !removed.is_empty() || !resident => {
+                    let key = (mesh.x, mesh.y, mesh.z, 0);
+                    self.surface_removals
+                        .entry(key)
+                        .or_default()
+                        .extend(removed);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    godot_error!("VoxelInstancer could not read edited instances: {error}")
+                }
+            }
+        }
+    }
+
+    /// The node can leave the tree or reset its scatter before the terrain
+    /// processes this frame's edits. Leave them pending for its other children.
+    fn capture_pending_surface_edits(&mut self) {
+        self.capture_instance_changes(None);
+        if self.resolve_instance_stream || !self.persistence.is_enabled() {
+            return;
+        }
+        let Some(parent) = self.base().get_parent() else {
+            return;
+        };
+        let mut capture = |core: Option<&VoxelTerrainCore>, smooth| {
+            if let Some(core) = core {
+                if let Some(edits) = core.edited_surface_blocks() {
+                    self.capture_surface_edits(core, smooth, edits);
+                }
+            }
+        };
+        if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
+            let terrain = terrain.bind();
+            capture(terrain.core(), terrain.surface_is_smooth());
+        } else if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+            let terrain = terrain.bind();
+            capture(terrain.core(), terrain.surface_is_smooth());
+        }
+    }
+
+    fn present_surface_removals(&mut self) {
+        for (key, removed) in std::mem::take(&mut self.surface_removals) {
+            let position = Vector3i::new(key.0, key.1, key.2);
+            let Some(block) = self.instance_blocks.get(position, key.3) else {
+                // There may never be a render node to trigger a normal unload.
+                if let Err(error) =
+                    self.persistence
+                        .unload_mesh(position, key.3, self.resident_mesh_size)
+                {
+                    godot_error!("VoxelInstancer could not save an exposed block: {error}");
+                }
+                continue;
+            };
+            let by_item = bucket_instances_by_item(&block.instances, self.items.len());
+            if let Some(nodes) = self.streamed_nodes.remove(&key) {
+                self.free_streamed_nodes(nodes, false);
+            }
+            let nodes = self.upload_block_instances(position, key.3, &by_item, false);
+            self.streamed_nodes.insert(key, nodes);
+            for (index, lost) in bucket_instances_by_item(&removed, self.items.len())
+                .iter()
+                .enumerate()
+            {
+                self.announce_removals(index, lost);
+            }
+        }
     }
 
     /// Whether the ground an instance stands on is still there, for an item
@@ -2936,6 +3457,9 @@ impl VoxelInstancerGD {
     }
 
     fn parent_block_size(&self) -> i32 {
+        if !self.resolve_instance_stream && self.wanted_revision != -1 {
+            return self.resident_mesh_size;
+        }
         let Some(parent) = self.base().get_parent() else {
             return 16;
         };
@@ -3046,6 +3570,19 @@ impl VoxelInstancerGD {
         if self.library_identity.as_ref() == Some(&identity) {
             return;
         }
+        self.drop_everything();
+        let persistent_ids: Vec<_> = identity
+            .0
+            .iter()
+            .map(|item| {
+                (item.persistent && item.lod_index == 0)
+                    .then(|| u16::try_from(item.id).ok())
+                    .flatten()
+            })
+            .collect();
+        let has_persistent = persistent_ids.iter().any(Option::is_some);
+        self.resolve_instance_stream |= has_persistent != self.persistent_ids.is_some();
+        self.persistent_ids = has_persistent.then_some(persistent_ids);
         let ids: Vec<i32> = identity.0.iter().map(|item| item.id).collect();
         self.library_identity = Some(identity);
         let mut taken = InstanceLibrary::new();
@@ -3056,13 +3593,13 @@ impl VoxelInstancerGD {
         self.item_ids = ids;
         self.item_looks = looks;
         self.item_ground = grounds;
-        self.drop_everything();
     }
 
-    /// Forget every streamed instance and node, then show the blocks again
-    /// from scratch on the next update. Blocks emptied by a removal in a
-    /// sphere are forgotten too: new items scatter anew.
+    /// Release every streamed block and node. Persistent layers are saved
+    /// before the next update loads them alongside fresh procedural layers.
     fn drop_everything(&mut self) {
+        self.capture_pending_surface_edits();
+        self.surface_removals.clear();
         self.lod_update_cursor = 0;
         let resident: Vec<(Vector3i, u8)> = self.instance_blocks.keys().collect();
         for (position, lod) in resident {
@@ -3077,6 +3614,7 @@ impl VoxelInstancerGD {
         // A fresh start: the next update takes the wanted blocks and loads
         // everything as if new.
         self.wanted_revision = -1;
+        self.mesh_revision_seen = -1;
     }
 
     /// Scatter again the resident blocks the terrain meshed since the last
@@ -3098,7 +3636,11 @@ impl VoxelInstancerGD {
             .collect();
         edited.sort_unstable_by_key(|(pos, lod, _)| (pos.x, pos.y, pos.z, *lod));
         let block_size = self.parent_block_size();
+        let has_scenes = self.has_scene_items();
         for (position, lod, current) in edited {
+            if has_scenes {
+                self.capture_scene_block((position.x, position.y, position.z, lod), block_size);
+            }
             self.scatter_block_again(position, lod, block_size);
             self.block_mesh_revisions
                 .insert((position.x, position.y, position.z, lod), current);
@@ -3166,7 +3708,38 @@ impl VoxelInstancerGD {
     }
 
     fn load_instance_block(&mut self, position: Vector3i, lod_index: u8, block_size: i32) {
-        let instances = self.scatter_block(position, block_size);
+        let mut restored = Vec::new();
+        if self.persistence.is_enabled() {
+            for data in data_blocks(position, block_size) {
+                let saved = match self.persistence.load(data, lod_index) {
+                    Ok(Some(saved)) => saved,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        godot_error!("VoxelInstancer could not load an instance block: {error}");
+                        continue;
+                    }
+                };
+                for layer in saved.layers {
+                    let Ok(index) = self.item_ids.binary_search(&i32::from(layer.id)) else {
+                        continue;
+                    };
+                    if self.persistent_id(index).is_some() {
+                        restored.extend(restore_layer(
+                            data,
+                            lod_index,
+                            DATA_BLOCK_SIZE,
+                            index as u32,
+                            layer,
+                        ));
+                    }
+                }
+            }
+        }
+        let mut instances = self.scatter_block(position, lod_index, block_size);
+        if !restored.is_empty() {
+            instances.extend(restored);
+            instances.sort_by_key(|instance| instance.item_index);
+        }
         let by_item = bucket_instances_by_item(&instances, self.items.len());
         let nodes = self.upload_block_instances(position, lod_index, &by_item, true);
         self.streamed_nodes
@@ -3182,14 +3755,73 @@ impl VoxelInstancerGD {
             ));
     }
 
-    /// The instances the items scatter over the surface of a block.
-    fn scatter_block(&mut self, position: Vector3i, block_size: i32) -> Vec<BlockInstanceData> {
-        let (positions, normals) = self.parent_surface_points(position, block_size);
-        // A block of air has no points on any terrain. Only block models can
-        // be missed as a whole, when the terrain is not what the extractor
-        // expects.
-        let all_air = self.parent_is_smooth() || !self.parent_block_has_models(position);
-        if positions.is_empty() && !all_air && !self.warned_no_surface {
+    fn persistent_id(&self, item_index: usize) -> Option<u16> {
+        self.persistent_ids
+            .as_ref()?
+            .get(item_index)
+            .copied()
+            .flatten()
+    }
+
+    fn record_instance_layer(
+        &mut self,
+        position: Vector3i,
+        lod: u8,
+        block_size: i32,
+        item_index: usize,
+        instances: &[BlockInstanceData],
+    ) {
+        if let Some(id) = self.persistent_id(item_index) {
+            self.persistence
+                .record_data_layer(position, lod, block_size, id, instances);
+        }
+    }
+
+    /// Untouched layers still follow scatter settings. Only an authoritative
+    /// snapshot (including an empty one) suppresses generation.
+    fn scatter_block(
+        &mut self,
+        position: Vector3i,
+        lod: u8,
+        block_size: i32,
+    ) -> Vec<BlockInstanceData> {
+        // A 32-voxel mesh groups eight independent scatter domains. Keeping
+        // their local point order preserves the seed, quotas and saved layers
+        // when the same stream is reopened with another mesh size.
+        let mut instances = Vec::new();
+        let mut has_surface = false;
+        for data in data_blocks(position, block_size) {
+            let (positions, normals) = self.parent_surface_points(data, DATA_BLOCK_SIZE);
+            if positions.is_empty() {
+                continue;
+            }
+            has_surface = true;
+            let frozen = self.persistence.frozen_layers(data, lod);
+            let scattered = scatter_selected_block_instances(
+                &self.items,
+                &self.config,
+                self.density_multiplier,
+                &positions,
+                &normals,
+                |index| {
+                    self.persistent_id(index)
+                        .is_none_or(|id| !frozen.is_some_and(|ids| ids.contains(&id)))
+                },
+            );
+            if instances.is_empty() {
+                instances = scattered;
+            } else {
+                instances.extend(scattered);
+            }
+        }
+        if block_size != DATA_BLOCK_SIZE && self.items.len() > 1 {
+            instances.sort_by_key(|instance| instance.item_index);
+        }
+        if !has_surface
+            && !self.warned_no_surface
+            && !self.parent_is_smooth()
+            && data_blocks(position, block_size).any(|data| self.parent_block_has_models(data))
+        {
             self.warned_no_surface = true;
             godot_warn!(
                 "VoxelInstancer: a mesh block holds voxels but no surface points. Blocky \
@@ -3197,13 +3829,7 @@ impl VoxelInstancerGD {
                  ground; smooth terrain along its signed distances."
             );
         }
-        voxel_core::instancing::scatter_block_instances(
-            &self.items,
-            &self.config,
-            self.density_multiplier,
-            &positions,
-            &normals,
-        )
+        instances
     }
 
     /// Scatter a block again after the terrain meshed it anew. The instances
@@ -3214,7 +3840,7 @@ impl VoxelInstancerGD {
             return;
         };
         let key = (position.x, position.y, position.z, lod_index);
-        let mut instances = self.scatter_block(position, block_size);
+        let mut instances = self.scatter_block(position, lod_index, block_size);
         let removed_here = self.removed_instances.get(&key);
         if removed_here.is_some_and(|keys| !keys.is_empty()) {
             instances.retain(|instance| {
@@ -3224,7 +3850,27 @@ impl VoxelInstancerGD {
         let still_there: HashSet<(u32, [u32; 3])> = instances.iter().map(instance_key).collect();
         let mut removed: Vec<Vec<BlockInstanceData>> = vec![Vec::new(); self.items.len()];
         let mut grounded: Vec<BlockInstanceData> = Vec::new();
+        let mut persistent_grounded = Vec::new();
+        let frozen = self.persistence.frozen_layers(position, lod_index);
         for instance in &old.instances {
+            let item_index = instance.item_index as usize;
+            if self.persistent_id(item_index).is_some_and(|id| {
+                let layers = if block_size == DATA_BLOCK_SIZE {
+                    frozen
+                } else {
+                    let data = self.persistence.data_position(
+                        position,
+                        block_size,
+                        lod_index,
+                        instance.position,
+                    );
+                    self.persistence.frozen_layers(data, lod_index)
+                };
+                layers.is_some_and(|ids| ids.contains(&id))
+            }) {
+                persistent_grounded.push(*instance);
+                continue;
+            }
             if still_there.contains(&instance_key(instance)) {
                 continue;
             }
@@ -3244,31 +3890,42 @@ impl VoxelInstancerGD {
                         && v3::length_squared(kept.position - instance.position) < 1.0
                 })
             });
-            instances.extend(grounded);
+        }
+        let sort_layers =
+            !persistent_grounded.is_empty() || (!grounded.is_empty() && self.has_scene_items());
+        instances.extend(grounded);
+        instances.extend(persistent_grounded);
+        if sort_layers {
+            instances.sort_by_key(|instance| instance.item_index);
         }
         if instances == old.instances {
-            // Nothing moved: the nodes of the block stay as they are.
             self.instance_blocks.upsert(old);
             return;
         }
+        let by_item = bucket_instances_by_item(&instances, self.items.len());
         if let Some(nodes) = self.streamed_nodes.remove(&key) {
             self.free_streamed_nodes(nodes, false);
         }
-        for (item_index, removed) in removed.iter().enumerate() {
-            self.announce_removals(item_index, removed);
-        }
-        let by_item = bucket_instances_by_item(&instances, self.items.len());
         let nodes = self.upload_block_instances(position, lod_index, &by_item, false);
         self.streamed_nodes.insert(key, nodes);
         self.instance_blocks
             .upsert(voxel_core::instancing::InstanceBlock::new(
                 position, lod_index, instances,
             ));
+        for (item_index, removed) in removed.iter().enumerate() {
+            self.announce_removals(item_index, removed);
+        }
     }
 
-    /// Forget a block, its nodes and what was removed from it on purpose. Gone
-    /// for good or for a fresh start, its next load scatters it as if new.
+    /// Save a block's dirty persistent layers before releasing its instances
+    /// and scene nodes. Its procedural layers are regenerated on the next load.
     fn unload_instance_block(&mut self, position: Vector3i, lod_index: u8) {
+        if let Err(error) =
+            self.persistence
+                .unload_mesh(position, lod_index, self.resident_mesh_size)
+        {
+            godot_error!("VoxelInstancer could not save an instance block: {error}");
+        }
         self.instance_blocks.remove(position, lod_index);
         let key = (position.x, position.y, position.z, lod_index);
         self.colliders_on.retain(|(block, _)| *block != key);
@@ -3490,6 +4147,9 @@ impl VoxelInstancerGD {
         };
         let instancer = self.to_gd();
         for instance in removed {
+            // A removal handler may save its parent terrain, which in turn
+            // flushes this instancer's completed removal.
+            let _base = self.base_mut();
             item.bind_mut()
                 .announce_removed_instance(instancer.clone(), instance_transform(instance));
         }
@@ -3570,33 +4230,54 @@ impl VoxelInstancerGD {
         self.lod_update_cursor = index;
     }
 
-    /// Take `nodes` out of the tree and free them. Removing them first keeps
-    /// two generations of the same block from being siblings for a frame.
-    /// Take `nodes` out of the tree and free them. With `fading` and a
-    /// MultiMesh that shows, the node stays until it faded out instead. A
-    /// collider is untied from the instancer first, so its going does not
-    /// take its instance along.
+    /// Detach the instancer's bookkeeping before a node leaves the tree.
+    /// Bodies and scene roots a script freed or took over no longer belong
+    /// to this instancer.
+    fn detach_streamed_node(
+        &mut self,
+        node: StreamedInstanceNode,
+        fading: bool,
+    ) -> Option<Gd<Node3D>> {
+        let old = match node {
+            StreamedInstanceNode::MultiMesh { instance, .. } => {
+                if fading && self.fading_enabled_value && instance.is_visible_in_tree() {
+                    self.fade_out(instance);
+                    return None;
+                }
+                instance.upcast()
+            }
+            StreamedInstanceNode::Scene { mut scene, .. } => {
+                if !scene.root.is_instance_valid()
+                    || scene.root.get_parent() != Some(self.to_gd().upcast())
+                {
+                    return None;
+                }
+                if scene.component.is_instance_valid() {
+                    scene.component.bind_mut().detach();
+                }
+                scene.root
+            }
+            // One freed by the user is gone already: nothing is left to
+            // untie, and the instance went with it.
+            StreamedInstanceNode::Body { body, .. } if !body.is_instance_valid() => return None,
+            StreamedInstanceNode::Body { mut body, .. } => {
+                if body.get_parent() != Some(self.to_gd().upcast()) {
+                    return None;
+                }
+                body.bind_mut().detach();
+                body.upcast()
+            }
+        };
+        Some(old)
+    }
+
+    /// Remove first so two generations of a block never share a name.
     fn free_streamed_nodes(&mut self, nodes: Vec<StreamedInstanceNode>, fading: bool) {
         for node in nodes {
-            let mut old = match node {
-                StreamedInstanceNode::MultiMesh { instance, .. } => {
-                    if fading && self.fading_enabled_value && instance.is_visible_in_tree() {
-                        self.fade_out(instance);
-                        continue;
-                    }
-                    instance.upcast()
-                }
-                StreamedInstanceNode::Scene { root, .. } => root,
-                // One freed by the user is gone already: nothing is left to
-                // untie, and the instance went with it.
-                StreamedInstanceNode::Body { body, .. } if !body.is_instance_valid() => continue,
-                StreamedInstanceNode::Body { mut body, .. } => {
-                    body.bind_mut().detach();
-                    body.upcast()
-                }
-            };
-            self.base_mut().remove_child(&old);
-            old.queue_free();
+            if let Some(mut old) = self.detach_streamed_node(node, fading) {
+                self.base_mut().remove_child(&old);
+                old.queue_free();
+            }
         }
     }
 
@@ -3626,9 +4307,20 @@ impl VoxelInstancerGD {
                     "scene_lod{lod_index}_{}_{}_{}_{item_index}",
                     position.x, position.y, position.z
                 );
-                for root in instantiate_scene_nodes(&scene, &prefix, instances) {
+                for (mut root, instance) in instantiate_scene_nodes(&scene, &prefix, instances) {
+                    let transform = root.get_transform();
+                    let component =
+                        VoxelInstanceComponentGD::attach(&mut root, &self.scene_changed);
                     self.base_mut().add_child(&root);
-                    nodes.push(StreamedInstanceNode::Scene { item_index, root });
+                    nodes.push(StreamedInstanceNode::Scene {
+                        item_index,
+                        scene: Box::new(StreamedScene {
+                            root,
+                            component,
+                            transform,
+                            instance,
+                        }),
+                    });
                 }
                 continue;
             }
@@ -3675,7 +4367,11 @@ impl VoxelInstancerGD {
                             self.make_body(item_index, instance, position, lod_index, ordinal)
                         {
                             self.base_mut().add_child(&body);
-                            nodes.push(StreamedInstanceNode::Body { item_index, body });
+                            nodes.push(StreamedInstanceNode::Body {
+                                item_index,
+                                body,
+                                position: instance.position,
+                            });
                         }
                     }
                 }
@@ -3734,7 +4430,7 @@ impl VoxelInstancerGD {
             instancer: self.to_gd(),
             block: position,
             lod: lod_index,
-            item_index,
+            terrain_generation: self.terrain_generation,
             position: instance.position,
             item_id: i64::from(self.item_ids.get(item_index).copied().unwrap_or(-1)),
         });
@@ -3760,7 +4456,11 @@ impl VoxelInstancerGD {
             if let Some(body) = self.make_body(item_index, instance, position, key.3, ordinal) {
                 self.base_mut().add_child(&body);
                 if let Some(nodes) = self.streamed_nodes.get_mut(&key) {
-                    nodes.push(StreamedInstanceNode::Body { item_index, body });
+                    nodes.push(StreamedInstanceNode::Body {
+                        item_index,
+                        body,
+                        position: instance.position,
+                    });
                 }
             }
         }
@@ -3862,6 +4562,9 @@ impl VoxelInstancerGD {
         position: Vector3f,
     ) {
         let key = (block.x, block.y, block.z, lod);
+        if self.has_scene_items() {
+            self.capture_scene_block(key, self.parent_block_size());
+        }
         let Some(mut instances) = self.instance_blocks.remove(block, lod) else {
             return;
         };
@@ -3877,18 +4580,24 @@ impl VoxelInstancerGD {
             .entry(key)
             .or_default()
             .insert(instance_key(&removed));
+        let by_item = bucket_instances_by_item(&instances.instances, self.items.len());
+        let mesh_size = self.parent_block_size();
+        self.record_instance_layer(
+            self.persistence
+                .data_position(block, mesh_size, lod, removed.position),
+            lod,
+            mesh_size,
+            item_index,
+            &by_item[item_index],
+        );
         self.instance_blocks.upsert(instances);
         if let Some(nodes) = self.streamed_nodes.remove(&key) {
             self.free_streamed_nodes(nodes, false);
         }
-        self.announce_removals(item_index, std::slice::from_ref(&removed));
-        let Some(held) = self.instance_blocks.get(block, lod) else {
-            return;
-        };
-        let by_item = bucket_instances_by_item(&held.instances, self.items.len());
         let nodes = self.upload_block_instances(block, lod, &by_item, false);
         self.streamed_nodes.insert(key, nodes);
         self.debug_draw_stale = true;
+        self.announce_removals(item_index, std::slice::from_ref(&removed));
     }
 
     /// A block loaded: its MultiMesh fades in, over the duration.
@@ -4066,12 +4775,16 @@ mod mesh_level_tests {
 fn instance_key(instance: &BlockInstanceData) -> InstanceKey {
     (
         instance.item_index,
-        [
-            instance.position.x.to_bits(),
-            instance.position.y.to_bits(),
-            instance.position.z.to_bits(),
-        ],
+        instance_position_key(instance.position),
     )
+}
+
+fn instance_position_key(position: Vector3f) -> [u32; 3] {
+    [
+        position.x.to_bits(),
+        position.y.to_bits(),
+        position.z.to_bits(),
+    ]
 }
 
 /// Split scattered instances into one bucket per item, dropping instances
@@ -4131,7 +4844,7 @@ fn instantiate_scene_nodes(
     scene: &Gd<PackedScene>,
     prefix: &str,
     instances: &[BlockInstanceData],
-) -> Vec<Gd<Node3D>> {
+) -> Vec<(Gd<Node3D>, BlockInstanceData)> {
     let mut nodes = Vec::new();
     for (i, instance) in instances.iter().enumerate() {
         let Some(instantiated) = scene.instantiate() else {
@@ -4152,7 +4865,7 @@ fn instantiate_scene_nodes(
         };
         node.set_transform(instance_transform(instance));
         node.set_name(&format!("{prefix}_{i}"));
-        nodes.push(node);
+        nodes.push((node, *instance));
     }
     nodes
 }
@@ -4374,17 +5087,11 @@ impl VoxelRaycastResultGD {
 // VoxelNodeGD — base Node3D for voxel volumes (VoxelNode equivalent)
 // ---------------------------------------------------------------------------
 
-/// Base Node3D for voxel volume nodes. Holds shared properties.
-/// In C++ this is the base class for VoxelTerrain/VoxelLodTerrain.
-/// In Rust, VoxelTerrain inherits Node3D directly, but this class
-/// exists for API parity and future VoxelLodTerrain.
-///
-/// The pinned GDScript-facing properties (`cast_shadow`, `format`,
-/// `generator`, `gi_mode`, `mesher`, `render_layers_mask`, `stream`) and the
-/// `convert_to_nodes` method mirror upstream `VoxelNode` (5828cbeb). They are
-/// stored faithfully so GDScript reads round-trip.
+/// Abstract volume API registered for ClassDB and GDScript constants.
+/// gdext 0.5 requires engine bases, so both concrete terrains inherit
+/// Node3D directly and register the same API on their own implementations.
 #[derive(GodotClass)]
-#[class(base = Node3D, tool, rename = VoxelNode)]
+#[class(base = Node3D, tool, no_init, rename = VoxelNode)]
 pub struct VoxelNodeGD {
     base: Base<Node3D>,
     /// The pinned GDScript-facing `stream` property.
@@ -4440,31 +5147,6 @@ pub struct VoxelNodeGD {
 }
 
 #[godot_api]
-impl INode3D for VoxelNodeGD {
-    fn init(base: Base<Node3D>) -> Self {
-        Self {
-            base,
-            auto_load: true,
-            max_view_distance: 192,
-            cast_shadow_value: 1,
-            gi_mode_value: 0,
-            render_layers_mask_value: 1,
-            format_resource: None,
-            generator_resource: None,
-            mesher_resource: None,
-            stream_resource: None,
-            cast_shadow: PhantomVar::default(),
-            format: PhantomVar::default(),
-            generator: PhantomVar::default(),
-            gi_mode: PhantomVar::default(),
-            mesher: PhantomVar::default(),
-            render_layers_mask: PhantomVar::default(),
-            stream: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
 impl VoxelNodeGD {
     /// NodeConversionFlags: include instancer output as MultiMeshInstance
     /// chunks (canonical `NODE_CONVERSION_INCLUDE_INSTANCER`).
@@ -4496,11 +5178,7 @@ impl VoxelNodeGD {
     // (upstream 5828cbeb: VoxelNode.xml).
     // -----------------------------------------------------------------
 
-    /// Generates a tree of vanilla Godot nodes representing the terrain at the
-    /// time of calling (canonical `convert_to_nodes`). The returned root is
-    /// not added to the scene tree. `flags` is a bitmask of
-    /// `NODE_CONVERSION_*` constants. Faithful stub: the Rust binding does not
-    /// yet build the snapshot tree, so `None` is returned.
+    /// The base node owns no terrain. Only concrete volumes can export meshes.
     #[func]
     fn convert_to_nodes(&self, _flags: i32) -> Option<Gd<godot::classes::Node3D>> {
         // As upstream: the base node holds no meshes to convert. The terrains
@@ -4540,6 +5218,10 @@ impl VoxelNodeGD {
 
     #[func]
     fn set_shadow_casting(&mut self, mode: i32) {
+        if !(0..=3).contains(&mode) {
+            godot_error!("VoxelNode.set_shadow_casting: invalid shadow mode");
+            return;
+        }
         self.cast_shadow_value = mode;
     }
 
@@ -4563,6 +5245,13 @@ impl VoxelNodeGD {
 
     #[func]
     fn set_generator(&mut self, generator: Option<Gd<Resource>>) {
+        if generator
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_generator_resource(resource))
+        {
+            godot_error!("Unsupported voxel generator resource");
+            return;
+        }
         self.generator_resource = generator;
     }
 
@@ -4575,6 +5264,10 @@ impl VoxelNodeGD {
 
     #[func]
     fn set_gi_mode(&mut self, mode: i32) {
+        if !(0..=2).contains(&mode) {
+            godot_error!("VoxelNode.set_gi_mode: invalid GI mode");
+            return;
+        }
         self.gi_mode_value = mode;
     }
 
@@ -4587,6 +5280,13 @@ impl VoxelNodeGD {
 
     #[func]
     fn set_mesher(&mut self, mesher: Option<Gd<Resource>>) {
+        if mesher
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_mesher_resource(resource))
+        {
+            godot_error!("Unsupported voxel mesher resource");
+            return;
+        }
         self.mesher_resource = mesher;
     }
 
@@ -4609,6 +5309,13 @@ impl VoxelNodeGD {
 
     #[func]
     fn set_stream(&mut self, stream: Option<Gd<Resource>>) {
+        if stream
+            .as_ref()
+            .is_some_and(|resource| !crate::streams::is_supported_stream(resource))
+        {
+            godot_error!("Unsupported voxel stream resource");
+            return;
+        }
         self.stream_resource = stream;
     }
 }

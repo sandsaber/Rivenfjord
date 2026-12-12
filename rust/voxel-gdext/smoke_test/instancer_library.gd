@@ -80,6 +80,7 @@ func _ready() -> void:
 	mesh_item.gi_mode = 2
 	mesh_item.density = 1.0
 	mesh_item.name = "boxes"
+	mesh_item.persistent = true # The terrain has no stream and still scatters after edits.
 	var scene_item: Resource = ClassDB.instantiate("VoxelInstanceLibrarySceneItem")
 	var scene_root := Node3D.new()
 	scene_root.set_meta("kind", "tree")
@@ -98,7 +99,18 @@ func _ready() -> void:
 	await _check_removals()
 	await _check_edits()
 	await _check_debug_draw_and_dump()
-	_check_template_and_callback()
+	await _check_template_and_callback()
+	terrain.queue_free()
+	await settle(2)
+	await _check_persistent_items()
+	await _check_large_instance_blocks()
+	await _check_live_grid_change("VoxelTerrain")
+	await _check_live_grid_change("VoxelLodTerrain")
+	await _check_blocky_boundary()
+	await _check_save_before_remesh("VoxelTerrain", -0.5)
+	await _check_save_before_remesh("VoxelLodTerrain", 0.5)
+	await _check_persistent_scenes()
+	await _check_persistent_body_release()
 
 	print("=== instancer library result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
@@ -126,6 +138,11 @@ func _check_library_items() -> void:
 	_ok(
 		spawned("tree") == int(counts[9]),
 		"the scene item spawns one node per instance (%d)" % spawned("tree"))
+	var attached := true
+	for child in instancer.get_children():
+		if child.get_meta("kind", "") == "tree":
+			attached = attached and child.get_child_count() == 1 and child.get_child(0) is VoxelInstanceComponent
+	_ok(attached, "a scene without an instance component gets one on its root")
 	var look_ok := true
 	for node in multimesh_children():
 		if node.material_override == null or node.layers != 3 or node.cast_shadow != 0 or node.gi_mode != 2:
@@ -465,3 +482,557 @@ func _check_template_and_callback() -> void:
 		if Vector2(transform.origin.x - 24.5, transform.origin.z - 24.5).length() >= 4.0:
 			all_inside = false
 	_ok(all_inside, "every instance it is told of stood inside the sphere")
+
+
+func _persistence_terrain(kind: String, stream: Resource, items: Resource, height := -0.5,
+		mesh_size := 16, blocky := false) -> Node3D:
+	var field := ClassDB.instantiate(kind) as Node3D
+	field.set_mesh_block_size(mesh_size)
+	var flat: Resource = ClassDB.instantiate("VoxelGeneratorFlat")
+	flat.height = height
+	if blocky:
+		var models: Resource = ClassDB.instantiate("VoxelBlockyLibrary")
+		flat.channel = VoxelBuffer.CHANNEL_TYPE
+		flat.voxel_type = models.add_solid_model(0.6, 0.4, 0.2)
+		models.bake()
+		var cubes: Resource = ClassDB.instantiate("VoxelMesherBlocky")
+		cubes.set_library(models)
+		field.set_mesher(cubes)
+	field.set_generator(flat)
+	field.set_stream(stream)
+	if kind == "VoxelLodTerrain":
+		field.set_lod_count(2)
+		field.set_view_distance(32)
+	else:
+		field.set_max_view_distance(32)
+	var camera_viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+	camera_viewer.name = "Viewer"
+	camera_viewer.set("view_distance", 32)
+	camera_viewer.position = Vector3(0, 2, 0)
+	field.add_child(camera_viewer)
+	var scatter := ClassDB.instantiate("VoxelInstancer") as Node3D
+	scatter.name = "Instancer"
+	scatter.set_library(items)
+	field.add_child(scatter)
+	add_child(field)
+	return field
+
+
+func _saved_block_transforms(scatter: Node3D, position: Vector3, id: int) -> Array:
+	return scatter.debug_get_block_infos(position, id).get("instances", [])
+
+
+func _same_transforms(actual: Array, expected: Array) -> bool:
+	if actual.size() != expected.size():
+		return false
+	for index in actual.size():
+		var current: Transform3D = actual[index]
+		if not current.is_equal_approx(expected[index]):
+			return false
+	return true
+
+
+## The memory stream owns writes independently of the terrain and instancer.
+## Saving an empty layer must suppress spawning just like a nonempty one.
+func _check_persistent_items() -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	var persistent: Resource = ClassDB.instantiate("VoxelInstanceLibraryMultiMeshItem")
+	var procedural: Resource = ClassDB.instantiate("VoxelInstanceLibraryMultiMeshItem")
+	for item in [persistent, procedural]:
+		item.mesh = BoxMesh.new()
+		item.density = 1.0
+		item.min_scale = 0.75
+		item.max_scale = 1.25
+	persistent.persistent = true
+	items.add_item(43, persistent)
+	items.add_item(97, procedural)
+	var first := _persistence_terrain("VoxelTerrain", stream, items)
+	var scatter := first.get_node("Instancer") as Node3D
+	var probe := Vector3(-8, -8, -8)
+	var empty_probe := Vector3(8, -8, 8)
+	await settle(60)
+	var original := _saved_block_transforms(scatter, probe, 43)
+	var original_procedural := _saved_block_transforms(scatter, probe, 97)
+	var empty_before := _saved_block_transforms(scatter, empty_probe, 43)
+	var counts := [original.size(), original_procedural.size(), empty_before.size()]
+	_ok(original.size() > 1 and not empty_before.is_empty(),
+		"persistent and procedural layers scatter before removal (%d, %d, %d)" % counts)
+	if original.size() <= 1 or empty_before.is_empty():
+		first.queue_free()
+		return
+	var target: Transform3D = original[0]
+	_ok(is_equal_approx(target.origin.y, -0.5)
+			and _saved_block_transforms(scatter, probe + Vector3(0, 16, 0), 43).is_empty(),
+		"a fractional crossing belongs only to its lower block across y = 0")
+	scatter.remove_instances_in_sphere(target.origin, 0.1)
+	var kept := _saved_block_transforms(scatter, probe, 43)
+	var procedural_kept := _saved_block_transforms(scatter, probe, 97)
+	_ok(kept.size() == original.size() - 1 and procedural_kept.size() == original_procedural.size() - 1,
+		"removal affects both persistent and procedural layers while loaded")
+	var tracker = first.save_modified_blocks()
+	_ok(tracker.is_complete() and not tracker.is_aborted() and tracker.get_total_tasks() == 1,
+		"the terrain save tracker includes the single dirty instance block")
+	_ok(first.save_modified_blocks().get_total_tasks() == 0,
+		"acknowledged instance writes are not counted again")
+	var edited_probe := Vector3(8, -8, -8)
+	var before_edit := _saved_block_transforms(scatter, edited_probe, 43)
+	var tool = first.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.mode = tool.MODE_REMOVE
+	tool.do_sphere(Vector3(8, -0.5, -8), 3.0)
+	tool = null
+	await settle()
+	var after_edit := _saved_block_transforms(scatter, edited_probe, 43)
+	_ok(after_edit.size() > 0 and after_edit.size() < before_edit.size()
+			and after_edit.all(func(transform): return before_edit.has(transform)),
+		"digging removes persistent instances above the hole and adds none inside it")
+	scatter.remove_instances_in_sphere(Vector3(7.5, -0.5, 7.5), 11.0)
+	_ok(_saved_block_transforms(scatter, empty_probe, 43).is_empty(),
+		"the second persistent block becomes empty")
+	var edited_survivors := _saved_block_transforms(scatter, edited_probe, 43)
+	var camera_viewer := first.get_node("Viewer") as Node3D
+	camera_viewer.position.y = 4096
+	await settle(60)
+	_ok(scatter.get_streamed_block_count() == 0, "viewer departure unloads instance blocks")
+
+	# Changing item order gives the saved layers different scatter indices.
+	# Keep the first terrain alive with its viewer out of range. The second
+	# can only see the instance changes already written by block unload.
+	var inserted: Resource = ClassDB.instantiate("VoxelInstanceLibraryMultiMeshItem")
+	inserted.density = 0.0
+	items.add_item(7, inserted)
+	var second := _persistence_terrain("VoxelLodTerrain", stream, items)
+	scatter = second.get_node("Instancer") as Node3D
+	await settle(60)
+	var loaded := _saved_block_transforms(scatter, probe, 43)
+	_ok(_same_transforms(loaded, kept),
+		"a new terrain restores the surviving transforms by stable library ID")
+	_ok(_same_transforms(_saved_block_transforms(scatter, edited_probe, 43), edited_survivors),
+		"the terrain edit's persistent layer is restored with the same survivors")
+	var control := _saved_block_transforms(scatter, probe, 97)
+	_ok(control.size() == original_procedural.size(),
+		"procedural items from the same blocks respawn after terrain recreation")
+	var empty: Dictionary = scatter.debug_get_block_infos(empty_probe, 43)
+	_ok(empty.get("allocated", false) and _saved_block_transforms(scatter, empty_probe, 43).is_empty(),
+		"the reloaded empty persistent layer suppresses procedural spawning")
+	first.queue_free()
+	second.queue_free()
+	await settle(2)
+
+
+func _persistent_item() -> Resource:
+	var item: Resource = ClassDB.instantiate("VoxelInstanceLibraryMultiMeshItem")
+	item.mesh = BoxMesh.new()
+	item.density = 1.0
+	item.persistent = true
+	item.snap_to_normal = false
+	return item
+
+
+## A 32-cube render block owns four independent 16-cube scatter layers on
+## this flat surface. Neither the seed nor saved coordinates depend on the
+## render grid a later terrain chooses for the same stream.
+func _check_large_instance_blocks() -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	items.add_item(43, _persistent_item())
+	var first := _persistence_terrain("VoxelTerrain", stream, items, -0.5, 32)
+	var focus := Vector3(-16, 2, 16)
+	first.get_node("Viewer").position = focus
+	var scatter := first.get_node("Instancer") as Node3D
+	var probe := Vector3(-24, -8, 8)
+	var cut := Vector3(-8, -0.5, 24)
+	var removed := Vector3(-20, -0.5, 8)
+	await settle(80)
+	var info: Dictionary = scatter.debug_get_block_infos(probe, 43)
+	var before: Array = info.get("instances", [])
+	_ok(info.grid_position == Vector3i(-1, -1, 0) and info.aabb.size == Vector3.ONE * 32
+			and before.size() == 1024 and before.all(func(t): return info.aabb.has_point(t.origin)),
+		"one 32-cube mesh holds the four surface quadrants at negative coordinates")
+	if before.size() != 1024:
+		first.free()
+		return
+	scatter.remove_instances_in_sphere(removed, 0.1)
+	_ok(first.save_modified_blocks().get_total_tasks() == 1,
+		"a removal in a large mesh writes only the affected 16-cube data block")
+	scatter.up_mode = VoxelInstancer.UP_MODE_SPHERE
+	var turned := _saved_block_transforms(scatter, probe, 43)
+	var upright := turned.filter(func(t): return t.basis.y.normalized().is_equal_approx(Vector3.UP))
+	_ok(turned.size() == 1023 and upright.size() == 255
+			and upright.all(func(t): return t.origin.x < -16 and t.origin.z < 16)
+			and first.save_modified_blocks().get_total_tasks() == 0,
+		"only the saved quadrant is frozen when the scatter settings change")
+	scatter.up_mode = VoxelInstancer.UP_MODE_POSITIVE_Y
+	var tool = first.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.mode = tool.MODE_REMOVE
+	tool.do_sphere(cut, 3.0)
+	tool = null
+	var tracker = first.save_modified_blocks()
+	var kept := _saved_block_transforms(scatter, cut, 43)
+	var dug := kept.filter(func(t): return t.origin.x >= -16 and t.origin.z >= 16)
+	_ok(not tracker.is_aborted() and dug.size() > 0 and dug.size() < 256
+			and kept.size() == 767 + dug.size()
+			and dug.all(func(t): return t.origin.distance_to(cut) >= 2.5),
+		"a same-frame terrain edit removes only unsupported points in its quadrant")
+	first.free()
+
+	var small := _persistence_terrain("VoxelTerrain", stream, items)
+	small.get_node("Viewer").position = focus
+	scatter = small.get_node("Instancer") as Node3D
+	await settle(80)
+	_ok(_same_transforms(_saved_block_transforms(scatter, probe, 43), upright)
+			and _same_transforms(_saved_block_transforms(scatter, cut, 43), dug),
+		"the 16-cube terrain reads both independent layers from a 32-cube mesh")
+	var another := Vector3(-24, -0.5, 24)
+	scatter.remove_instances_in_sphere(another, 0.1)
+	_ok(small.save_modified_blocks().get_total_tasks() == 1,
+		"a third quadrant can be edited on the 16-cube grid")
+	small.free()
+
+	var large := _persistence_terrain("VoxelLodTerrain", stream, items, -0.5, 32)
+	large.get_node("Viewer").position = focus
+	scatter = large.get_node("Instancer") as Node3D
+	await settle(100)
+	var loaded := _saved_block_transforms(scatter, probe, 43)
+	_ok(loaded.size() == kept.size() - 1
+			and not loaded.any(func(t): return t.origin == removed or t.origin == another)
+			and _same_transforms(loaded.filter(func(t): return t.origin.x >= -16 and t.origin.z >= 16), dug)
+			and large.save_modified_blocks().get_total_tasks() == 0,
+		"the 32-cube LOD terrain merges saved and procedural layers without duplicates")
+	large.free()
+
+
+## Keep one terrain, stream and instancer alive through both changes. Move
+## a scene and remove an instance immediately before the first change, then
+## dig immediately before the second. Neither change waits for a save tick.
+func _check_live_grid_change(kind: String) -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	var trees := _persistent_item()
+	trees.removal_behavior = VoxelInstanceLibraryMultiMeshItem.REMOVAL_BEHAVIOR_INSTANTIATE
+	var stump := Node3D.new()
+	stump.set_meta("grid_stump", true)
+	var stump_scene := PackedScene.new()
+	stump_scene.pack(stump)
+	stump.free()
+	trees.removal_scene = stump_scene
+	items.add_item(43, trees)
+	var scene_item: Resource = ClassDB.instantiate("VoxelInstanceLibrarySceneItem")
+	var root := Node3D.new()
+	var packed := PackedScene.new()
+	packed.pack(root)
+	root.free()
+	scene_item.scene = packed
+	scene_item.density = 0.05
+	scene_item.persistent = true
+	items.add_item(75, scene_item)
+
+	var field := _persistence_terrain(kind, stream, items)
+	field.get_node("Viewer").position = Vector3(8, 2, 8)
+	var scatter := field.get_node("Instancer") as Node3D
+	var probe := Vector3(8, -8, 8)
+	var target := Vector3(4, -0.5, 4)
+	await settle(80)
+	scatter.remove_instances_in_sphere(target, 0.1)
+	var survivors := _saved_block_transforms(scatter, probe, 43)
+	var roots: Array = scatter.debug_get_block_infos(probe, 75).get("scenes", [])
+	_ok(survivors.size() == 255 and not roots.is_empty(),
+		"%s has a modified 16-cube layer and live scenes before resizing" % kind)
+	if roots.is_empty():
+		field.free()
+		return
+	var moved := Vector3(3.125, -0.5, 4.125)
+	var old := roots[0] as Node3D
+	old.position = moved
+	var exit_sizes: Array[int] = []
+	old.tree_exiting.connect(func(): exit_sizes.append(field.get_mesh_block_size()), CONNECT_ONE_SHOT)
+	scatter.fading_enabled = true
+	scatter.fading_duration = 5.0
+	field.set_mesh_block_size(32)
+	_ok(field.get_mesh_block_size() == 32 and scatter.get_streamed_block_count() == 0,
+		"%s retires old instance keys during the live change to 32" % kind)
+	await settle(100)
+	var large := _saved_block_transforms(scatter, probe, 43)
+	var scenes := _saved_block_transforms(scatter, probe, 75)
+	var stumps := scatter.get_children().filter(func(node): return node.has_meta("grid_stump"))
+	_ok(large.size() == 1023 and not large.any(func(t): return t.origin == target)
+			and scenes.any(func(t): return t.origin.is_equal_approx(moved))
+			and stumps.size() == 1 and exit_sizes == [32] and not is_instance_valid(old),
+		"%s restores the move and removal without firing extra removals or early scene exits" % kind)
+
+	var cut := Vector3(24, -0.5, 24)
+	var tool = field.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.mode = tool.MODE_REMOVE
+	tool.do_sphere(cut, 3.0)
+	tool = null
+	field.set_mesh_block_size(16)
+	await settle(100)
+	var dug := _saved_block_transforms(scatter, cut, 43)
+	scenes = _saved_block_transforms(scatter, probe, 75)
+	_ok(field.get_mesh_block_size() == 16 and scatter.get_parent() == field
+			and _same_transforms(_saved_block_transforms(scatter, probe, 43), survivors)
+			and scenes.any(func(t): return t.origin.is_equal_approx(moved))
+			and not dug.is_empty() and dug.size() < 256
+			and dug.all(func(t): return is_equal_approx(t.origin.y, -0.5) and t.origin.distance_to(cut) >= 2.5),
+		"%s keeps a same-frame dig and the earlier edits on returning to 16" % kind)
+	field.free()
+
+
+## The flat ground ends on the last solid voxel of the lower block. Its
+## top faces must survive paging even when all the air above has no mesh.
+func _check_blocky_boundary() -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	items.add_item(43, _persistent_item())
+	var ground := Vector3(8, 15, 8)
+	var focus := Vector3(8, 18, 8)
+	var first := _persistence_terrain("VoxelTerrain", stream, items, 16.0, 32, true)
+	first.get_node("Viewer").position = focus
+	var scatter := first.get_node("Instancer") as Node3D
+	await settle(80)
+	var tops := _saved_block_transforms(scatter, ground, 43)
+	_ok(tops.size() == 1024 and tops.all(func(t): return t.origin.y == 16.0),
+		"a large blocky mesh scatters once on each exposed top at its internal boundary")
+	if tops.size() != 1024:
+		first.free()
+		return
+	var removed := Vector3(8.5, 16, 8.5)
+	scatter.remove_instances_in_sphere(removed, 0.1)
+	_ok(first.save_modified_blocks().get_total_tasks() == 1,
+		"removing a boundary instance dirties one ground block")
+	var tool = first.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_TYPE
+	tool.set_voxel(Vector3i(10, 16, 10), 1)
+	tool = null
+	var tracker = first.save_modified_blocks()
+	var kept := _saved_block_transforms(scatter, ground, 43)
+	var quadrant := kept.filter(func(t): return t.origin.x < 16 and t.origin.z < 16)
+	_ok(not tracker.is_aborted() and kept.size() == 1022 and quadrant.size() == 254
+			and not quadrant.any(func(t): return t.origin == removed or t.origin == Vector3(10.5, 16, 10.5)),
+		"covering a top in the upper block removes only the newly hidden instance below")
+	first.free()
+
+	var small := _persistence_terrain("VoxelTerrain", stream, items, 16.0, 16, true)
+	small.get_node("Viewer").position = focus
+	scatter = small.get_node("Instancer") as Node3D
+	await settle(80)
+	var lower := _saved_block_transforms(scatter, ground, 43)
+	var upper := _saved_block_transforms(scatter, ground + Vector3.UP * 16, 43)
+	var untouched := _saved_block_transforms(scatter, ground + Vector3.RIGHT * 16, 43)
+	_ok(_same_transforms(lower, quadrant) and upper.is_empty()
+			and untouched.size() == 256 and untouched.all(func(t): return t.origin.y == 16.0),
+		"the 16-cube grid restores edited tops on the ground and scatters under an air-only neighbor")
+	small.free()
+
+
+## Saving can precede the mesh update. The lower block at height 0.5 had
+## no render node until the hole exposed its floor.
+func _check_save_before_remesh(kind: String, height: float) -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	items.add_item(43, _persistent_item())
+	var control := _persistent_item()
+	control.persistent = false
+	items.add_item(97, control)
+	var first := _persistence_terrain(kind, stream, items, height)
+	var scatter := first.get_node("Instancer") as Node3D
+	var center := Vector3(8, height, 8)
+	var floor_probe := Vector3(8, -8, 8)
+	await settle(60)
+	scatter.up_mode = VoxelInstancer.UP_MODE_SPHERE
+	var radial := _saved_block_transforms(scatter, center, 43)
+	_ok(not radial.is_empty() and radial.all(func(t): return t.basis.y.normalized().is_equal_approx(t.origin.normalized()))
+			and first.save_modified_blocks().get_total_tasks() == 0,
+		"%s rotates untouched persistent instances without saving them" % kind)
+	scatter.up_mode = VoxelInstancer.UP_MODE_POSITIVE_Y
+	if height > 0.0:
+		_ok(not scatter.debug_get_block_infos(floor_probe, 43).get("allocated", false),
+			"the future floor has no rendered block before digging")
+		# A layer that was already saved must also lose unsupported points.
+		scatter.remove_instances_in_sphere(Vector3(2, height, 2), 0.1)
+		_ok(first.save_modified_blocks().get_total_tasks() == 1, "the prior removal is saved")
+	var before := _saved_block_transforms(scatter, center, 43)
+	var tool = first.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.mode = tool.MODE_REMOVE
+	tool.do_sphere(center, 3.0)
+	tool = null
+	var tracker = first.save_modified_blocks()
+	_ok(not tracker.is_aborted() and tracker.get_total_tasks() > 0
+			and first.save_modified_blocks().get_total_tasks() == 0,
+		"%s saves a terrain edit exactly once before the mesh update" % kind)
+	var kept := _saved_block_transforms(scatter, center, 43)
+	_ok(kept.size() < before.size()
+			and kept.all(func(t): return before.has(t) and t.origin.distance_to(center) >= 2.5)
+			and before.all(func(t): return t.origin.distance_to(center) < 4.0 or kept.has(t)),
+		"%s keeps the original points outside the dig and clears the hole" % kind)
+	first.free()
+	_ok(tracker.is_complete() and not tracker.is_aborted() and tracker.get_remaining_tasks() == 0,
+		"%s shutdown acknowledges the voxel and instance writes before reload" % kind)
+
+	var second := _persistence_terrain(kind, stream, items, height)
+	scatter = second.get_node("Instancer") as Node3D
+	await settle(60)
+	var after := _saved_block_transforms(scatter, center, 43)
+	_ok(not after.is_empty() and _same_transforms(after, kept),
+		"%s reloads only supported points from the original layer" % kind)
+	var floor_control := _saved_block_transforms(scatter, floor_probe, 97)
+	var floor_saved := _saved_block_transforms(scatter, floor_probe, 43)
+	_ok(floor_control.any(func(t): return t.origin.y < height - 1.0)
+			and not floor_saved.any(func(t): return t.origin.y < height - 1.0),
+		"%s scatters only the procedural layer on the newly exposed floor" % kind)
+	scatter.up_mode = VoxelInstancer.UP_MODE_SPHERE
+	_ok(second.save_modified_blocks().get_total_tasks() == 0,
+		"%s does not save historical edits again when up_mode changes" % kind)
+	second.queue_free()
+	await settle(2)
+
+
+## Scene roots can be edited directly between two terrain frames. Their
+## component belongs to the scene and must survive an ordinary unload.
+func _check_persistent_scenes() -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	var item: Resource = ClassDB.instantiate("VoxelInstanceLibrarySceneItem")
+	var root := Node3D.new()
+	var component := VoxelInstanceComponent.new()
+	component.name = "Attachment"
+	root.add_child(component)
+	component.owner = root
+	var packed := PackedScene.new()
+	packed.pack(root)
+	root.free()
+	item.scene = packed
+	item.density = 0.1
+	item.persistent = true
+	items.add_item(43, item)
+	var probe := Vector3(-8, -8, 8)
+	var first := _persistence_terrain("VoxelTerrain", stream, items)
+	var scatter := first.get_node("Instancer") as Node3D
+	await settle(60)
+	var info: Dictionary = scatter.debug_get_block_infos(probe, 43)
+	var scenes: Array = info.get("scenes", [])
+	_ok(scenes.size() > 5 and scenes.all(func(node): return (node.get_child_count() == 1
+			and node.get_child(0) is VoxelInstanceComponent and node.get_child(0).name == "Attachment")),
+		"each streamed scene uses the existing direct child component")
+	if scenes.size() <= 5:
+		first.free()
+		return
+	_ok(first.save_modified_blocks().get_total_tasks() == 0,
+		"spawning scene roots leaves procedural layers unsaved")
+	var expected: Array = info.instances.duplicate()
+	expected[0] = Transform3D(Basis(Vector3(1, 2, 3).normalized(), 0.73).scaled(Vector3.ONE * 1.75),
+			Vector3(-6.25, -0.75, 4.5))
+	scenes[0].transform = expected[0]
+	scenes[1].free()
+	scenes[2].queue_free()
+	scenes[3].get_node("Attachment").free()
+	scenes[4].reparent(self)
+	expected = [expected[0]] + expected.slice(5)
+	var tracker = first.save_modified_blocks()
+	_ok(tracker.is_complete() and not tracker.is_aborted() and tracker.get_total_tasks() == 1
+			and first.save_modified_blocks().get_total_tasks() == 0,
+		"a direct move, free, queued free, component removal and reparent save once in the same frame")
+	info = scatter.debug_get_block_infos(probe, 43)
+	_ok(_same_transforms(info.instances, expected) and info.scenes.size() == expected.size()
+			and info.scenes[0] == scenes[0] and info.scenes[1] == scenes[5],
+		"external edits preserve surviving scene identities and their order")
+	first.free()
+	_ok(is_instance_valid(scenes[4]) and scenes[4].get_parent() == self,
+		"the old instancer relinquishes a reparented scene")
+	scenes[4].free()
+	# Restore the same scene layer behind a new MultiMesh layer.
+	items.add_item(7, _persistent_item())
+
+	var second := _persistence_terrain("VoxelLodTerrain", stream, items)
+	scatter = second.get_node("Instancer") as Node3D
+	await settle(60)
+	info = scatter.debug_get_block_infos(probe, 43)
+	_ok(_same_transforms(info.instances, expected) and info.scenes.size() == expected.size()
+			and info.scenes[0].transform.is_equal_approx(expected[0]),
+		"a new LOD terrain restores the edited scene basis, position and removals")
+	if info.scenes.size() < 2:
+		second.free()
+		return
+	info.scenes[0].position = Vector3(-9.5, -0.75, 7.25)
+	expected[0] = info.scenes[0].transform
+	# No detach signal or explicit save should be necessary for this move.
+	second.get_node("Viewer").position.y = 4096
+	await settle(60)
+	_ok(scatter.get_streamed_block_count() == 0 and second.save_modified_blocks().get_total_tasks() == 0,
+		"viewer departure flushes scene edits and detaches the remaining components")
+	second.get_node("Viewer").position.y = 2
+	await settle(60)
+	info = scatter.debug_get_block_infos(probe, 43)
+	_ok(_same_transforms(info.instances, expected) and info.scenes.size() == expected.size(),
+		"ordinary paging preserves the edited roots without counting unloads as removals")
+	if not info.scenes.is_empty():
+		info.scenes[0].queue_free()
+		await settle(3)
+		_ok(_saved_block_transforms(scatter, probe, 43).size() == expected.size() - 1,
+			"a component wakes the idle instancer when a scene root is freed")
+	for node in info.scenes.slice(1):
+		node.queue_free()
+	second.free()
+	var third := _persistence_terrain("VoxelTerrain", stream, items)
+	scatter = third.get_node("Instancer") as Node3D
+	await settle(60)
+	info = scatter.debug_get_block_infos(probe, 43)
+	_ok(info.allocated and info.instances.is_empty() and info.scenes.is_empty(),
+		"immediate terrain teardown saves even the last queued scene removal")
+	third.free()
+
+
+func _check_persistent_body_release() -> void:
+	var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var items: Resource = ClassDB.instantiate("VoxelInstanceLibrary")
+	var tree := _persistent_item()
+	tree.collision_shapes = [BoxShape3D.new(), Transform3D.IDENTITY]
+	tree.collision_distance = 5.0
+	items.add_item(43, tree)
+	var first := _persistence_terrain("VoxelTerrain", stream, items)
+	var scatter := first.get_node("Instancer") as Node3D
+	var probe := Vector3(8, -8, 8)
+	await settle(60)
+	var bodies: Array = scatter.debug_get_block_infos(probe, 43).get("bodies", [])
+	_ok(not bodies.is_empty(), "the persistent layer has colliders")
+	if bodies.is_empty():
+		first.queue_free()
+		return
+	var released: Vector3 = bodies[0].position
+	bodies[0].queue_free_and_notify_instancer()
+	_ok(first.save_modified_blocks().get_total_tasks() == 1,
+		"a collider release is saved before its deferred notification")
+	items.add_item(7, _persistent_item())
+	scatter.sync_stream()
+	await settle(5)
+	_ok(first.save_modified_blocks().get_total_tasks() == 0,
+		"the deferred collider release cannot save twice after library reordering")
+	first.free()
+	var second := _persistence_terrain("VoxelTerrain", stream, items)
+	scatter = second.get_node("Instancer") as Node3D
+	await settle(60)
+	var original := _saved_block_transforms(scatter, probe, 43)
+	var inserted := _saved_block_transforms(scatter, probe, 7)
+	_ok(original.size() == 255 and not original.any(func(t): return t.origin == released)
+			and inserted.size() == 256,
+		"the release still belongs to item 43 after item 7 takes its old index")
+	var other_stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	var other := _persistence_terrain("VoxelTerrain", other_stream, items)
+	other.get_node("Instancer").free()
+	await settle(60)
+	bodies = scatter.debug_get_block_infos(probe, 43).get("bodies", [])
+	if not bodies.is_empty():
+		bodies[0].queue_free_and_notify_instancer()
+		scatter.reparent(other, false)
+		scatter.sync_stream()
+		await settle(5)
+	_ok(scatter.get_parent() == other and _saved_block_transforms(scatter, probe, 43).size() == 256
+			and other.save_modified_blocks().get_total_tasks() == 0,
+		"a release from the old terrain cannot modify the new terrain's stream")
+	other.queue_free()
+	second.queue_free()
+	await settle(2)

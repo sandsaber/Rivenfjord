@@ -129,18 +129,25 @@ fn mesher_channel(channel: i32, fallback: usize, caller: &str) -> usize {
 // terrain and `build_mesh` run).
 // ---------------------------------------------------------------------------
 
-/// Build a core [`voxel_core::meshers::TransvoxelMesher`] from the
-/// configuration: SDF channel, edge-clamp margin (clamped by the core to
-/// `0..=0.5`, non-finite values disabling it) and the transitions gate.
+/// Build the core configuration used by both direct builds and terrain paging.
 fn transvoxel_core_mesher_from_config(
     sdf_channel: usize,
     edge_clamp_margin: f32,
     transitions_enabled: bool,
+    texturing_mode: i64,
+    textures_ignore_air_voxels: bool,
 ) -> voxel_core::meshers::TransvoxelMesher {
+    use voxel_core::meshers::transvoxel::texturing::TexturingMode;
+    let mode = match texturing_mode {
+        VoxelMesherTransvoxelGD::TEXTURES_MIXEL4_S4 => TexturingMode::Mixel4S4,
+        VoxelMesherTransvoxelGD::TEXTURES_SINGLE_S4 => TexturingMode::SingleS4,
+        _ => TexturingMode::None,
+    };
     voxel_core::meshers::TransvoxelMesher::new()
         .with_sdf_channel(sdf_channel)
         .with_edge_clamp_margin(edge_clamp_margin)
         .with_transitions_enabled(transitions_enabled)
+        .with_texturing(mode, textures_ignore_air_voxels)
 }
 
 /// Map the pinned `VoxelMesherCubes.ColorMode` constants (0/1/2) onto the
@@ -401,7 +408,7 @@ impl VoxelMesherTransvoxelGD {
             );
             return;
         }
-        self.mesh_optimization_error_threshold_value = value;
+        self.mesh_optimization_error_threshold_value = value.clamp(0.0, 1.0);
     }
 
     /// Target triangle ratio the optimizer aims for.
@@ -418,7 +425,7 @@ impl VoxelMesherTransvoxelGD {
             );
             return;
         }
-        self.mesh_optimization_target_ratio_value = value;
+        self.mesh_optimization_target_ratio_value = value.clamp(0.0, 1.0);
     }
 
     /// Whether air voxels are ignored when generating texture coordinates.
@@ -528,10 +535,9 @@ impl VoxelMesherTransvoxelGD {
         })
     }
 
-    /// Build only the transition cells of the face `direction` (one of the
-    /// `SIDE_*` constants of `VoxelMesherBlocky`, 0..5) of `voxel_buffer`.
-    /// The buffer must include padding 2 on all axes, as transition cells
-    /// reach one voxel further than regular ones. Returns `null` when the
+    /// Build only the transition cells of one face of `voxel_buffer`.
+    /// Upstream uses +X, -X, -Y, +Y, -Z, +Z for this method. The buffer
+    /// needs the regular mesher padding. Returns `null` when the
     /// direction is invalid or the face has no transition cell.
     #[func]
     fn build_transition_mesh(
@@ -553,9 +559,16 @@ impl VoxelMesherTransvoxelGD {
             return None;
         }
         let input = voxel_core::meshers::MesherInput::new(bound.core_buffer(), Vector3i::zero(), 0);
+        // The pinned Cube::SideAxis reverses X relative to the engine's
+        // internal mask order. Only the public diagnostic uses that order.
+        let face = match direction {
+            0 => 1,
+            1 => 0,
+            other => other,
+        };
         let arrays = self
             .core_mesher()
-            .build_transition_mesh_for_direction(&input, direction);
+            .build_transition_mesh_for_direction(&input, face);
         let surface =
             crate::terrain::PendingRenderSurface::from_surface(&voxel_core::meshers::Surface {
                 arrays: voxel_core::meshers::SurfaceArrays::Transvoxel(arrays),
@@ -574,10 +587,9 @@ impl VoxelMesherTransvoxelGD {
 
     /// The core mesher this resource configures. Terrain paging, the vertex
     /// and triangle counts and `build_mesh` all use it, so they apply the
-    /// same properties. Mesh optimization and texturing modes have no core
-    /// implementation yet and are only stored.
+    /// same settings.
     pub fn core_mesher(&self) -> voxel_core::meshers::TransvoxelMesher {
-        transvoxel_core_mesher_from_config(
+        let mesher = transvoxel_core_mesher_from_config(
             mesher_channel(
                 self.sdf_channel,
                 voxel_core::storage::ChannelId::Sdf.index(),
@@ -585,7 +597,17 @@ impl VoxelMesherTransvoxelGD {
             ),
             self.edge_clamp_margin_value,
             self.transitions_enabled_value,
-        )
+            self.texturing_mode_value,
+            self.textures_ignore_air_voxels_value,
+        );
+        if self.mesh_optimization_enabled_value {
+            mesher.with_mesh_optimization(
+                self.mesh_optimization_target_ratio_value,
+                self.mesh_optimization_error_threshold_value,
+            )
+        } else {
+            mesher
+        }
     }
 }
 
@@ -619,12 +641,18 @@ pub struct VoxelMesherBlockyGD {
     occlusion_enabled_value: bool,
     shadow_occluder_sides_value: [bool; 6],
     tint_mode_value: i64,
+    /// What the core mesher reads at each block, shared with it: a change
+    /// made here reaches the next block a terrain meshes.
+    settings: std::sync::OnceLock<std::sync::Arc<voxel_core::meshers::BlockyMesherSettings>>,
     #[export]
     #[var(hint = ENUM, hint_string = "None,RawColor", get = get_tint_mode, set = set_tint_mode)]
     tint_mode: PhantomVar<i64>,
     /// Whether ambient occlusion is baked.
     #[export]
-    bake_occlusion: bool,
+    #[var(get = is_baking_occlusion, set = set_bake_occlusion)]
+    bake_occlusion: PhantomVar<bool>,
+    /// Whether ambient occlusion is baked: what `is_baking_occlusion` reads.
+    bake_occlusion_value: bool,
     /// Type channel index.
     #[export]
     type_channel: i32,
@@ -654,14 +682,16 @@ impl IResource for VoxelMesherBlockyGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            bake_occlusion: true,
+            bake_occlusion_value: true,
             occlusion_darkness: 0.8,
             type_channel: 0,
             library_resource: None,
             occlusion_enabled_value: true,
             shadow_occluder_sides_value: [false; 6],
             tint_mode_value: Self::TINT_NONE,
+            settings: std::sync::OnceLock::new(),
             library: PhantomVar::default(),
+            bake_occlusion: PhantomVar::default(),
             occlusion_enabled: PhantomVar::default(),
             shadow_occluder_negative_x: PhantomVar::default(),
             shadow_occluder_positive_x: PhantomVar::default(),
@@ -756,6 +786,7 @@ impl VoxelMesherBlockyGD {
             return;
         }
         self.occlusion_darkness = value.clamp(0.0, 1.0);
+        self.push_settings();
     }
 
     /// Whether ambient occlusion baking is enabled. Canonical getter for the
@@ -769,7 +800,8 @@ impl VoxelMesherBlockyGD {
     fn set_occlusion_enabled(&mut self, enabled: bool) {
         self.occlusion_enabled_value = enabled;
         // Keep the legacy field in sync for backwards compatibility.
-        self.bake_occlusion = enabled;
+        self.bake_occlusion_value = enabled;
+        self.push_settings();
     }
 
     /// Get one of the six shadow-occluder flags by `side`
@@ -790,7 +822,10 @@ impl VoxelMesherBlockyGD {
     #[func]
     fn set_shadow_occluder_side(&mut self, side: i64, enabled: bool) {
         match validate_shadow_side(side) {
-            Ok(index) => self.shadow_occluder_sides_value[index] = enabled,
+            Ok(index) => {
+                self.shadow_occluder_sides_value[index] = enabled;
+                self.push_settings();
+            }
             Err(error) => {
                 godot_error!("VoxelMesherBlocky.set_shadow_occluder_side: {error}");
             }
@@ -872,12 +907,27 @@ impl VoxelMesherBlockyGD {
             return;
         }
         self.tint_mode_value = mode;
+        self.push_settings();
     }
 
     /// Whether ambient occlusion baking is enabled.
     #[func]
     pub fn is_baking_occlusion(&self) -> bool {
-        self.bake_occlusion
+        self.bake_occlusion_value
+    }
+
+    /// Legacy accessor used by projects saved before the canonical property.
+    #[func]
+    fn get_bake_occlusion(&self) -> bool {
+        self.is_baking_occlusion()
+    }
+
+    /// Set whether ambient occlusion baking is enabled.
+    #[func]
+    fn set_bake_occlusion(&mut self, enabled: bool) {
+        self.bake_occlusion_value = enabled;
+        self.occlusion_enabled_value = enabled;
+        self.push_settings();
     }
 
     /// The configured type channel index.
@@ -923,10 +973,15 @@ impl VoxelMesherBlockyGD {
         materials: VarArray,
         additional_data: VarDictionary,
     ) -> Option<Gd<Mesh>> {
-        let mesher = self.core_mesher();
-        build_mesh_with(&mesher, voxel_buffer, &materials, &additional_data, |_| {
-            None
-        })
+        let bake = self.blocky_bake()?;
+        let mesher = self.mesher_for_library(bake.library.clone());
+        build_mesh_with(
+            &mesher,
+            voxel_buffer,
+            &materials,
+            &additional_data,
+            |index| bake.materials.get(index).cloned().flatten(),
+        )
     }
 }
 
@@ -955,14 +1010,11 @@ impl VoxelMesherBlockyGD {
     }
 
     /// The core mesher this resource configures, for terrain paging and
-    /// `build_mesh` alike. Tint mode and shadow occluders have no core
-    /// implementation yet and are only stored.
+    /// `build_mesh` alike. The tint mode and the six shadow occluder sides
+    /// reach it: a tint makes the mesher gather the color channel, and a
+    /// side its mesher was told to cover gets a shadow occluder when opaque
+    /// voxels cover it whole.
     pub fn core_mesher(&self) -> voxel_core::meshers::BlockyMesher {
-        let type_channel = mesher_channel(
-            self.type_channel,
-            voxel_core::storage::ChannelId::Type.index(),
-            "VoxelMesherBlocky",
-        );
         // Without a library nothing can be meshed, since model 0 is air.
         let library = self.blocky_library().unwrap_or_else(|| {
             godot_warn!(
@@ -970,12 +1022,45 @@ impl VoxelMesherBlockyGD {
             );
             Arc::new(voxel_core::meshers::blocky::BakedLibrary::default())
         });
+        self.mesher_for_library(library)
+    }
+
+    fn mesher_for_library(
+        &self,
+        library: Arc<voxel_core::meshers::blocky::BakedLibrary>,
+    ) -> voxel_core::meshers::BlockyMesher {
+        self.push_settings();
+        let type_channel = mesher_channel(
+            self.type_channel,
+            voxel_core::storage::ChannelId::Type.index(),
+            "VoxelMesherBlocky",
+        );
         voxel_core::meshers::BlockyMesher::new(library)
+            .with_settings(self.shared_settings())
             .with_type_channel(type_channel)
-            .with_occlusion(
-                self.is_baking_occlusion(),
-                self.occlusion_darkness.clamp(0.0, 1.0),
-            )
+    }
+
+    /// The settings a terrain's mesher reads, which this resource writes.
+    fn shared_settings(&self) -> std::sync::Arc<voxel_core::meshers::BlockyMesherSettings> {
+        self.settings.get_or_init(Default::default).clone()
+    }
+
+    /// Write what this resource holds into the settings its mesher reads.
+    fn push_settings(&self) {
+        let settings = self.shared_settings();
+        settings.set_occlusion(self.bake_occlusion_value, self.occlusion_darkness);
+        // The flags are in the order of `VoxelMesherBlocky::Side`, which is
+        // the order of the bits of the mask.
+        let mut shadow_occluders = 0u8;
+        for (side, enabled) in self.shadow_occluder_sides_value.into_iter().enumerate() {
+            shadow_occluders |= u8::from(enabled) << side;
+        }
+        settings.set_shadow_occluders_mask(shadow_occluders);
+        settings.set_tint_mode(if self.tint_mode_value == Self::TINT_RAW_COLOR {
+            voxel_core::meshers::blocky::TintMode::Raw
+        } else {
+            voxel_core::meshers::blocky::TintMode::None
+        });
     }
 }
 
@@ -1641,6 +1726,11 @@ impl VoxelBlockyLibraryGD {
 /// Empty every tangent array of `library`, for a library baked without
 /// tangents.
 pub(crate) fn strip_tangents(library: &mut voxel_core::meshers::blocky::BakedLibrary) {
+    for fluid in &mut library.fluids {
+        for surface in &mut fluid.side_surfaces {
+            surface.tangents.clear();
+        }
+    }
     for model in &mut library.models {
         for surface in &mut model.model.surfaces {
             surface.tangents.clear();
@@ -2257,24 +2347,15 @@ fn count_as_i64(count: usize) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-/// What a script learns from `VoxelNode.save_modified_blocks` about a
-/// terrain's saves. A terrain of this port saves on the thread that asks,
-/// before the call returns, so the tracker is complete when a script gets
-/// it. It tells how many blocks that save had to deal with. When the stream
-/// refused some of them, the tracker is aborted: the terrain keeps those
-/// blocks, and a later call or the shutdown tries to save them again.
+/// A read-only view of the save generations captured by a terrain.
+/// Manual counters are independent of the worker-owned tasks.
 #[derive(GodotClass)]
 #[class(base = RefCounted, tool, rename = VoxelSaveCompletionTracker)]
 pub struct VoxelSaveCompletionTrackerGD {
     base: Base<RefCounted>,
-    /// Saves not done yet. The four canonical methods read the three fields;
-    /// `mark_pending` and `mark_done` let a script count its own.
+    progress: Option<Arc<voxel_core::terrain::SaveProgress>>,
     pending_count: i32,
-    /// Whether every save is done.
-    is_done: bool,
-    /// Saves there have been (canonical `get_total_tasks`).
     total_tasks: i32,
-    /// Whether a save was refused (canonical `is_aborted`).
     aborted: bool,
 }
 
@@ -2283,8 +2364,8 @@ impl IRefCounted for VoxelSaveCompletionTrackerGD {
     fn init(base: Base<RefCounted>) -> Self {
         Self {
             base,
+            progress: None,
             pending_count: 0,
-            is_done: true,
             total_tasks: 0,
             aborted: false,
         }
@@ -2293,107 +2374,69 @@ impl IRefCounted for VoxelSaveCompletionTrackerGD {
 
 #[godot_api]
 impl VoxelSaveCompletionTrackerGD {
-    /// Counts one more save to wait for. Not upstream's: a script counts its
-    /// own saves with it.
     #[func]
     pub(crate) fn mark_pending(&mut self) {
-        self.pending_count += 1;
-        self.total_tasks += 1;
-        self.is_done = false;
+        self.pending_count = self.pending_count.saturating_add(1);
+        self.total_tasks = self.total_tasks.saturating_add(1);
     }
 
-    /// Counts one of the saves waited for as done. The tracker is complete
-    /// when none is left. Not upstream's.
     #[func]
     pub(crate) fn mark_done(&mut self) {
         if self.pending_count > 0 {
             self.pending_count -= 1;
         }
-        if self.pending_count == 0 {
-            self.is_done = true;
-        }
     }
 
-    /// Saves not done yet. Not upstream's: `get_remaining_tasks` is.
     #[func]
     fn get_pending_count(&self) -> i32 {
-        self.pending_count
+        self.get_remaining_tasks()
     }
 
-    /// Whether every save is done. Not upstream's: `is_complete` is.
     #[func]
     fn get_is_done(&self) -> bool {
-        self.is_done
+        self.is_complete()
     }
 
-    /// Takes what a terrain's save flush did.
-    pub(crate) fn record_flush(&mut self, outcome: Option<crate::terrain::SaveFlushOutcome>) {
-        let state = tracker_state_after_flush(outcome);
-        self.total_tasks = state.total_tasks;
-        self.pending_count = state.remaining_tasks;
-        self.aborted = state.aborted;
-        self.is_done = state.complete;
+    pub(crate) fn record_save(
+        &mut self,
+        instances: crate::terrain::SaveFlushOutcome,
+        progress: Option<Arc<voxel_core::terrain::SaveProgress>>,
+    ) {
+        self.total_tasks = count_as_i32(instances.total_tasks);
+        self.aborted = !instances.succeeded;
+        self.progress = progress;
     }
 
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelSaveCompletionTracker API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Number of saves not done yet. Zero when a terrain handed this tracker
-    /// back, since it saves before the call returns.
     #[func]
     fn get_remaining_tasks(&self) -> i32 {
-        self.pending_count
+        let remaining = self
+            .progress
+            .as_ref()
+            .map_or(0, |progress| progress.remaining());
+        self.pending_count.saturating_add(count_as_i32(remaining))
     }
 
-    /// Number of saves the tracker followed: the blocks the terrain's save
-    /// had to deal with.
     #[func]
     fn get_total_tasks(&self) -> i32 {
-        self.total_tasks
+        let total = self
+            .progress
+            .as_ref()
+            .map_or(0, |progress| progress.total());
+        self.total_tasks.saturating_add(count_as_i32(total))
     }
 
-    /// Whether a save was refused. The terrain keeps the blocks it could not
-    /// save for a later one.
     #[func]
     fn is_aborted(&self) -> bool {
         self.aborted
+            || self
+                .progress
+                .as_ref()
+                .is_some_and(|progress| progress.aborted())
     }
 
-    /// Whether every save is done. So it is whenever a terrain hands the
-    /// tracker back, whether or not the stream took every block.
     #[func]
     fn is_complete(&self) -> bool {
-        self.is_done
-    }
-}
-
-/// What the four answers of a tracker are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TrackerState {
-    total_tasks: i32,
-    remaining_tasks: i32,
-    aborted: bool,
-    complete: bool,
-}
-
-/// The answers of a tracker once a terrain's save flush returned: every task
-/// of that flush is done, whether or not the stream took the block. A terrain
-/// that is not ready saved nothing, and had nothing to save.
-fn tracker_state_after_flush(outcome: Option<crate::terrain::SaveFlushOutcome>) -> TrackerState {
-    let Some(outcome) = outcome else {
-        return TrackerState {
-            total_tasks: 0,
-            remaining_tasks: 0,
-            aborted: false,
-            complete: true,
-        };
-    };
-    TrackerState {
-        total_tasks: i32::try_from(outcome.total_tasks).unwrap_or(i32::MAX),
-        remaining_tasks: 0,
-        aborted: !outcome.succeeded,
-        complete: true,
+        self.get_remaining_tasks() == 0
     }
 }
 
@@ -2937,11 +2980,6 @@ macro_rules! instance_item_impl {
 
             #[func]
             fn set_persistent(&mut self, persistent: bool) {
-                if persistent {
-                    godot_warn!(
-                        "VoxelInstanceLibraryItem.set_persistent: this port does not save instances in the stream yet"
-                    );
-                }
                 self.$common.persistent = persistent;
             }
 
@@ -3043,18 +3081,32 @@ mod tests {
             voxel_core::storage::ChannelId::Sdf.index(),
             VoxelMesherTransvoxelGD::EDGE_CLAMP_MARGIN_DEFAULT,
             true,
+            VoxelMesherTransvoxelGD::TEXTURES_NONE,
+            false,
         );
         assert_eq!(mesher.edge_clamp_margin(), 0.02);
         assert!(mesher.transitions_enabled());
 
         // Every field round-trips; the margin is clamped to [0, 0.5].
-        let mesher = transvoxel_core_mesher_from_config(3, 0.75, false);
+        let mesher = transvoxel_core_mesher_from_config(
+            3,
+            0.75,
+            false,
+            VoxelMesherTransvoxelGD::TEXTURES_NONE,
+            false,
+        );
         assert_eq!(mesher.edge_clamp_margin(), 0.5);
         assert!(!mesher.transitions_enabled());
         assert_eq!(mesher.used_channels_mask(), 1u32 << 3);
 
         // Non-finite margins disable clamping.
-        let mesher = transvoxel_core_mesher_from_config(0, f32::NAN, true);
+        let mesher = transvoxel_core_mesher_from_config(
+            0,
+            f32::NAN,
+            true,
+            VoxelMesherTransvoxelGD::TEXTURES_NONE,
+            false,
+        );
         assert_eq!(mesher.edge_clamp_margin(), 0.0);
     }
 
@@ -3227,61 +3279,8 @@ mod tests {
     }
 
     use super::{
-        channel_from_arg, count_as_i32, count_as_i64, depth_from_arg, is_valid_size,
-        tracker_state_after_flush, TrackerState, Vector3iGd,
+        channel_from_arg, count_as_i32, count_as_i64, depth_from_arg, is_valid_size, Vector3iGd,
     };
-    use crate::terrain::SaveFlushOutcome;
-
-    /// A tracker is complete once the terrain's save returned, whether the
-    /// stream took every block or refused some, so that a script waiting for
-    /// `is_complete` never waits for long. What it refused aborts the tracker.
-    #[test]
-    fn a_tracker_is_complete_after_the_save_and_aborted_by_a_refusal() {
-        let state = tracker_state_after_flush(None);
-        assert_eq!(
-            state,
-            TrackerState {
-                total_tasks: 0,
-                remaining_tasks: 0,
-                aborted: false,
-                complete: true
-            }
-        );
-
-        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
-            total_tasks: 3,
-            succeeded: true,
-        }));
-        assert_eq!(
-            state,
-            TrackerState {
-                total_tasks: 3,
-                remaining_tasks: 0,
-                aborted: false,
-                complete: true
-            }
-        );
-
-        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
-            total_tasks: 3,
-            succeeded: false,
-        }));
-        assert_eq!(
-            state,
-            TrackerState {
-                total_tasks: 3,
-                remaining_tasks: 0,
-                aborted: true,
-                complete: true
-            }
-        );
-
-        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
-            total_tasks: usize::MAX,
-            succeeded: true,
-        }));
-        assert_eq!(state.total_tasks, i32::MAX);
-    }
 
     /// A script names eight channels and four depths by index; anything else
     /// is none of them, which the format keeps as it is.

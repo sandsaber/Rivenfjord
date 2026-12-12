@@ -530,6 +530,85 @@ func _run_persistence_checks() -> void:
 		)
 
 
+func _run_volume_contract() -> void:
+	_ok(ClassDB.class_exists("VoxelNode") and not ClassDB.can_instantiate("VoxelNode"),
+		"VoxelNode is registered as an abstract class")
+	# gdext registers these three classes separately. Check the common API
+	# through ClassDB before exercising the implementations on both terrains.
+	var flags := {
+		"NODE_CONVERSION_INCLUDE_INSTANCER": 1,
+		"NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS": 2,
+		"NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES": 4,
+	}
+	for type in ["VoxelNode", "VoxelTerrain", "VoxelLodTerrain"]:
+		var properties := {}
+		for prop in ClassDB.class_get_property_list(type, true):
+			properties[prop.name] = prop.usage
+		var missing: Array[String] = []
+		for key in ["stream", "generator", "mesher", "format", "gi_mode", "cast_shadow", "render_layers_mask"]:
+			var accessor: String = "shadow_casting" if key == "cast_shadow" else key
+			if (int(properties.get(key, 0)) & PROPERTY_USAGE_DEFAULT) != PROPERTY_USAGE_DEFAULT \
+					or not ClassDB.class_has_method(type, "get_" + accessor, true) \
+					or not ClassDB.class_has_method(type, "set_" + accessor, true):
+				missing.append(key)
+		for method in ["get_voxel_tool", "save_modified_blocks", "convert_to_nodes"]:
+			if not ClassDB.class_has_method(type, method, true):
+				missing.append(method)
+		for flag in flags:
+			if not ClassDB.class_has_integer_constant(type, flag) \
+					or ClassDB.class_get_integer_constant(type, flag) != flags[flag]:
+				missing.append(flag)
+		_ok(missing.is_empty(), "%s exposes the VoxelNode API (missing or invalid %s)" % [type, missing])
+
+	var generator := VoxelGeneratorFlat.new()
+	var mesher := VoxelMesherTransvoxel.new()
+	var stream := VoxelStreamMemory.new()
+	var layout := VoxelFormat.new()
+	for volume in [VoxelTerrain.new(), VoxelLodTerrain.new()]:
+		var label: String = volume.get_class()
+		volume.set_stream(stream)
+		volume.set_generator(generator)
+		volume.set_mesher(mesher)
+		volume.set_format(layout)
+		volume.set_gi_mode(2)
+		volume.set_shadow_casting(3)
+		volume.set_render_layers_mask(5)
+		volume.set_generator(mesher)
+		volume.set_mesher(stream)
+		volume.set_stream(generator)
+		volume.set_gi_mode(3)
+		volume.set_shadow_casting(9)
+		_ok(volume.get_stream() == stream and volume.get_generator() == generator
+			and volume.get_mesher() == mesher and volume.get_format() == layout,
+			"%s rejects resources of the wrong kind and keeps the previous ones" % label)
+		_ok(volume.get_gi_mode() == 2 and volume.get_shadow_casting() == 3
+			and volume.cast_shadow == 3 and volume.get_render_layers_mask() == 5,
+			"%s supports the canonical VoxelNode accessors" % label)
+		volume.set_generator_use_gpu(true)
+		_ok(not volume.get_generator_use_gpu(), "%s reports the active CPU backend" % label)
+		volume.free()
+
+
+func _run_stream_base_checks() -> void:
+	var base := VoxelStream.new()
+	var buffer := VoxelBuffer.new()
+	buffer.create(16, 16, 16)
+	buffer.set_voxel(42, 0, 0, 0, VoxelBuffer.CHANNEL_TYPE)
+	base.save_generator_output = true
+	base.compression_mode = 0
+	base.save_voxel_block(buffer, Vector3i.ZERO, 0)
+	base.flush()
+	_ok(base.get_save_generator_output() and base.get_compression_mode() == 0
+		and base.get_block_size() == Vector3(16, 16, 16) and base.get_used_channels_mask() == 0,
+		"the base stream holds its settings and declares no stored channels")
+	_ok(base.load_voxel_block(buffer, Vector3i.ZERO, 0) == base.RESULT_BLOCK_NOT_FOUND
+		and buffer.get_voxel(0, 0, 0, VoxelBuffer.CHANNEL_TYPE) == 42,
+		"the base stream never claims a save and leaves a missed destination unchanged")
+	for stream in [base, VoxelStreamMemory.new()]:
+		_ok(stream.load_voxel_block(buffer, Vector3i.ZERO, 24) == base.RESULT_ERROR,
+			"an invalid LOD is an error on %s" % stream.get_class())
+
+
 func _run_stream_block_checks() -> void:
 	print("=== runtime correctness: stream block I/O ===")
 	var directory := "user://runtime_correctness_stream_%d_%d" % [
@@ -571,6 +650,25 @@ func _run_stream_block_checks() -> void:
 		"the region file lands under the configured region size"
 	)
 
+	# An impossible layout must leave the entire world alone.
+	stream.convert_files({"sector_size": 65536, "region_size_po2": 2})
+	_ok(stream.get_region_size_po2() == 5, "invalid conversion leaves the layout untouched")
+	stream.convert_files({"region_size_po2": 2, "sector_size": 1024})
+	_ok(stream.get_region_size_po2() == 2 and stream.get_sector_size() == 1024
+		and FileAccess.file_exists(directory.path_join("lod0/r.-1.0.2.vxr")),
+		"convert_files installs the requested region and sector sizes")
+	loaded = VoxelBuffer.new()
+	_ok(stream.load_voxel_block(loaded, Vector3i(-3, 2, 9), 0) == found
+		and loaded.get_voxel(5, 6, 7, 0) == 777, "conversion reopens the new layout without losing voxels")
+	if OS.get_environment("VOXEL_TEST_ZSTD") == "1":
+		stream.compression_mode = 2
+		stream.save_voxel_block(saved, Vector3i(7, 0, 0), 1)
+		stream.flush()
+		stream.compression_mode = 1
+		loaded = VoxelBuffer.new()
+		_ok(stream.load_voxel_block(loaded, Vector3i(7, 0, 0), 1) == found
+			and loaded.get_voxel(5, 6, 7, 0) == 777, "a ZSTD block loads after switching back to LZ4")
+
 	# The layout properties are enforced, not just stored.
 	var too_small: RefCounted = ClassDB.instantiate("VoxelBuffer")
 	too_small.create(8, 8, 8)
@@ -581,6 +679,16 @@ func _run_stream_block_checks() -> void:
 		int(stream.load_voxel_block(still_there, Vector3i(0, 0, 0), 0)) == not_found,
 		"a block of another size than block_size_po2 is not saved"
 	)
+	stream.convert_files({"block_size_po2": 3})
+	loaded = VoxelBuffer.new()
+	_ok(stream.get_block_size_po2() == 3 and stream.load_voxel_block(loaded, Vector3i(-6, 4, 18), 0) == found
+		and loaded.get_size() == Vector3i(8, 8, 8) and loaded.get_voxel(5, 6, 7, 0) == 777,
+		"split blocks retain world coordinates")
+	stream.convert_files({"block_size_po2": 4})
+	loaded = VoxelBuffer.new()
+	_ok(stream.get_block_size_po2() == 4 and stream.load_voxel_block(loaded, Vector3i(-3, 2, 9), 0) == found
+		and loaded.get_size() == Vector3i(16, 16, 16) and loaded.get_voxel(5, 6, 7, 0) == 777,
+		"merging the split blocks recovers the original data")
 	_ok(_remove_generated_directory(directory), "temporary stream directory is safely removed")
 
 	var memory: Resource = ClassDB.instantiate("VoxelStreamMemory")
@@ -892,13 +1000,14 @@ func _run_terrain_api_checks() -> void:
 	var edited_sdf := float(terrain.get_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z))
 	_ok(absf(edited_sdf - 0.375) < 0.01, "the edit is stored within the SDF quantization step")
 	var tracker: RefCounted = terrain.save_modified_blocks()
+	_ok(await _wait_for_save(tracker), "the edit reaches a durable checkpoint")
 	var tracker_tasks: int = tracker.get_total_tasks() if tracker != null else -1
 	_ok(
 		tracker != null
 		and tracker.get_class() == "VoxelSaveCompletionTracker"
 		and tracker.is_complete()
 		and tracker_tasks == 1,
-		"save_modified_blocks returns a completed tracker: %d task" % tracker_tasks
+		"save_modified_blocks tracker reaches completion: %d task" % tracker_tasks
 	)
 	terrain.save_block(block_position)
 	var saved_block: RefCounted = ClassDB.instantiate("VoxelBuffer")
@@ -942,11 +1051,6 @@ func _run_terrain_api_checks() -> void:
 		back and reloaded_edited and others_unedited,
 		"the reloaded block says its voxels were edited, and the generated ones say not"
 	)
-	# A node is not reference-counted: free it once checked.
-	var abstract_node: Node = ClassDB.instantiate("VoxelNode")
-	_ok(abstract_node.get_voxel_tool() == null, "the abstract VoxelNode has no voxel tool")
-	abstract_node.free()
-
 	var terrain_freed := await _queue_free_and_wait(terrain)
 	_ok(terrain_freed, "terrain with an assigned stream fully frees")
 	if terrain_freed:
@@ -1559,9 +1663,74 @@ func _run_format_checks() -> void:
 	DirAccess.remove_absolute(path)
 
 
-## The tracker `save_modified_blocks` returns counts the blocks the save had
-## to deal with, and is complete once the terrain returns it, whether the
-## stream took them or refused them.
+func _wait_for_save(tracker: RefCounted) -> bool:
+	if tracker == null:
+		return false
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while not tracker.is_complete() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	return tracker.is_complete() and tracker.get_remaining_tasks() == 0
+
+
+## A paused terrain must finish saving without moving its viewers. A
+## subsequent edit of the same block is outside the first tracker.
+func _run_async_save_checks(kind: String) -> void:
+	var stream := VoxelStreamMemory.new()
+	var terrain := ClassDB.instantiate(kind) as Node3D
+	var flat := VoxelGeneratorFlat.new()
+	flat.height = 4.0
+	terrain.set_generator(flat)
+	terrain.set_stream(stream)
+	if kind == "VoxelLodTerrain":
+		terrain.set_lod_count(2)
+		terrain.set_view_distance(32)
+	else:
+		terrain.set_max_view_distance(32)
+	var viewer := VoxelViewer.new()
+	viewer.view_distance = 32
+	terrain.add_child(viewer)
+	add_child(terrain)
+	var tool: Object = terrain.get_voxel_tool()
+	var pos := Vector3i(3, 5, 7)
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while not tool.is_area_editable(AABB(Vector3(pos), Vector3.ONE)) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.set_voxel_f(pos, -3.0)
+	stream.artificial_save_latency_usec = 250000
+	# A callback that is enabled but does not advance this terrain must
+	# not suppress the save pump.
+	if kind == "VoxelLodTerrain":
+		terrain.set_process_callback(VoxelLodTerrain.PROCESS_CALLBACK_DISABLED)
+		terrain.set_process(true)
+	else:
+		terrain.set_process(false)
+		terrain.set_physics_process(true)
+	var started := Time.get_ticks_usec()
+	var first: RefCounted = terrain.save_modified_blocks()
+	var elapsed := Time.get_ticks_usec() - started
+	_ok(first != null and not first.is_complete() and first.get_remaining_tasks() > 0
+		and first.get_remaining_tasks() == first.get_total_tasks() and elapsed < 200000,
+		"%s queues a 250 ms write without waiting (%d us)" % [kind, elapsed])
+	_ok(terrain.save_modified_blocks().get_total_tasks() == 0,
+		"%s counts each queued generation once" % kind)
+	tool.set_voxel_f(pos, -6.0)
+	_ok(await _wait_for_save(first) and not first.is_aborted(),
+		"%s checkpoints while processing is disabled" % kind)
+	var saved := VoxelBuffer.new()
+	_ok(stream.load_voxel_block(saved, Vector3i.ZERO, 0) == stream.RESULT_BLOCK_FOUND
+		and absf(saved.get_voxel_f(3, 5, 7, VoxelBuffer.CHANNEL_SDF) + 3.0) < 0.02,
+		"%s first save owns a snapshot unaffected by later edits" % kind)
+	stream.artificial_save_latency_usec = 10000
+	var second: RefCounted = terrain.save_modified_blocks()
+	tool = null
+	terrain.free()
+	_ok(second.is_complete() and not second.is_aborted() and second.get_total_tasks() > 0
+		and stream.load_voxel_block(saved, Vector3i.ZERO, 0) == stream.RESULT_BLOCK_FOUND
+		and absf(saved.get_voxel_f(3, 5, 7, VoxelBuffer.CHANNEL_SDF) + 6.0) < 0.02,
+		"%s shutdown finishes the second save and leaves its tracker readable" % kind)
+
+
 func _run_save_tracker_checks() -> void:
 	print("=== runtime correctness: the tracker of a save ===")
 	var directory := "user://runtime_correctness_tracker_%d_%d" % [
@@ -1584,6 +1753,7 @@ func _run_save_tracker_checks() -> void:
 		"an edit is accepted"
 	)
 	var tracker: RefCounted = terrain.save_modified_blocks()
+	_ok(await _wait_for_save(tracker), "the save tracker reaches a terminal state")
 	var tasks: int = tracker.get_total_tasks() if tracker != null else -1
 	_ok(
 		tracker != null
@@ -1612,6 +1782,12 @@ func _run_save_tracker_checks() -> void:
 		and bare_tracker.get_total_tasks() == 0,
 		"a terrain that is not ready hands back an empty, complete tracker"
 	)
+	bare_tracker.mark_pending()
+	_ok(not bare_tracker.is_complete() and bare_tracker.get_pending_count() == 1,
+		"a manual task adds to the tracker")
+	bare_tracker.mark_done()
+	_ok(bare_tracker.is_complete() and bare_tracker.get_total_tasks() == 1,
+		"manual progress is independent from terrain tasks")
 	bare.free()
 
 	# A stream that cannot write: its directory is inside a regular file.
@@ -1634,6 +1810,7 @@ func _run_save_tracker_checks() -> void:
 		"its edit is accepted"
 	)
 	var refused: RefCounted = refusing.save_modified_blocks()
+	_ok(await _wait_for_save(refused), "the refused tracker reaches a terminal state")
 	var refused_tasks: int = refused.get_total_tasks() if refused != null else -1
 	_ok(
 		refused != null and refused.is_complete() and refused.is_aborted() and refused_tasks == 1,
@@ -1645,6 +1822,7 @@ func _run_save_tracker_checks() -> void:
 	DirAccess.remove_absolute(blocker)
 	DirAccess.make_dir_absolute(blocker)
 	var recovered: RefCounted = refusing.save_modified_blocks()
+	_ok(await _wait_for_save(recovered), "the recovered tracker reaches a terminal state")
 	var recovered_tasks: int = recovered.get_total_tasks() if recovered != null else -1
 	_ok(
 		recovered != null
@@ -2120,12 +2298,16 @@ func _run() -> void:
 	await _run_generator_checks()
 	await _run_persistence_checks()
 	await _run_generator_output_checks()
+	_run_volume_contract()
+	_run_stream_base_checks()
 	_run_stream_block_checks()
 	_run_mesher_checks()
 	_run_format_checks()
 	_run_buffer_method_checks()
 	_run_buffer_image_checks()
 	await _run_save_tracker_checks()
+	await _run_async_save_checks("VoxelTerrain")
+	await _run_async_save_checks("VoxelLodTerrain")
 	await _run_engine_checks()
 	await _run_terrain_api_checks()
 	await _run_node_checks()

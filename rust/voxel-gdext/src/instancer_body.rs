@@ -29,7 +29,8 @@ pub(crate) struct Attachment {
     pub(crate) instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
     pub(crate) block: Vector3i,
     pub(crate) lod: u8,
-    pub(crate) item_index: usize,
+    /// Invalidates queued releases when the instancer changes terrain.
+    pub(crate) terrain_generation: i64,
     /// Where the instance stands.
     pub(crate) position: Vector3f,
     /// The id of the item in the library of the instancer.
@@ -111,13 +112,14 @@ impl VoxelInstancerRigidBodyGD {
                 )
                 .to_variant(),
                 i64::from(attachment.lod).to_variant(),
-                (attachment.item_index as i64).to_variant(),
+                attachment.item_id.to_variant(),
                 Vector3::new(
                     attachment.position.x,
                     attachment.position.y,
                     attachment.position.z,
                 )
                 .to_variant(),
+                attachment.terrain_generation.to_variant(),
             ],
         );
     }

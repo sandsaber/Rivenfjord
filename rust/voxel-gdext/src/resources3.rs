@@ -3609,26 +3609,71 @@ crate::resources::instance_item_impl!(VoxelInstanceLibrarySceneItemGD, common, {
     }
 });
 
-/// An instance component attached to a node for scatter rendering. Stores a
-/// single visibility flag (upstream `VoxelInstanceComponent`, which has no
-/// engine-agnostic counterpart in `voxel-core`); the default and the
-/// `is_visible`/`set_visible` accessor pair are pinned by tests below.
+/// A direct child of a streamed scene root. The instancer reuses a component
+/// in the packed scene or supplies one before the scene enters the tree.
 #[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelInstanceComponent)]
+#[class(base = Node, tool, rename = VoxelInstanceComponent)]
 pub struct VoxelInstanceComponentGD {
-    base: Base<Resource>,
+    base: Base<Node>,
+    /// Wake the owning instancer without borrowing it from a tree callback.
+    changed: Option<Arc<std::sync::atomic::AtomicBool>>,
+    // The Rust port's original visibility helpers are kept for compatibility.
     visible: bool,
 }
-/// Default visibility of [`VoxelInstanceComponentGD`] (upstream default:
-/// visible). Named constant so the pinned default and `init` cannot diverge.
+
 const INSTANCE_COMPONENT_DEFAULT_VISIBLE: bool = true;
+
 #[godot_api]
-impl IResource for VoxelInstanceComponentGD {
-    fn init(base: Base<Resource>) -> Self {
+impl INode for VoxelInstanceComponentGD {
+    fn init(base: Base<Node>) -> Self {
         Self {
             base,
+            changed: None,
             visible: INSTANCE_COMPONENT_DEFAULT_VISIBLE,
         }
+    }
+
+    fn on_notification(&mut self, what: godot::classes::notify::NodeNotification) {
+        use godot::classes::notify::NodeNotification;
+        if matches!(
+            what,
+            NodeNotification::EXIT_TREE | NodeNotification::UNPARENTED
+        ) {
+            if let Some(changed) = &self.changed {
+                changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Leaving the tree with the whole terrain is not a removal.
+            if what == NodeNotification::UNPARENTED {
+                self.changed = None;
+            }
+        }
+    }
+}
+
+impl VoxelInstanceComponentGD {
+    pub(crate) fn attach(
+        root: &mut Gd<Node3D>,
+        changed: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Gd<Self> {
+        let mut component = root
+            .get_children()
+            .iter_shared()
+            .find_map(|child| child.try_cast::<Self>().ok())
+            .unwrap_or_else(|| {
+                let node = Self::new_alloc();
+                root.add_child(&node);
+                node
+            });
+        component.bind_mut().changed = Some(changed.clone());
+        component
+    }
+
+    pub(crate) fn is_attached(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    pub(crate) fn detach(&mut self) {
+        self.changed = None;
     }
 }
 
