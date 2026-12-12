@@ -879,10 +879,13 @@ func _run_terrain_api_checks() -> void:
 	var edited_sdf := float(terrain.get_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z))
 	_ok(absf(edited_sdf - 0.375) < 0.01, "the edit is stored within the SDF quantization step")
 	var tracker: RefCounted = terrain.save_modified_blocks()
+	var tracker_tasks: int = tracker.get_total_tasks() if tracker != null else -1
 	_ok(
-		tracker != null and tracker.get_class() == "VoxelSaveCompletionTracker" and tracker.is_complete()
-		and tracker.get_total_tasks() == 1,
-		"save_modified_blocks returns a completed tracker"
+		tracker != null
+		and tracker.get_class() == "VoxelSaveCompletionTracker"
+		and tracker.is_complete()
+		and tracker_tasks == 1,
+		"save_modified_blocks returns a completed tracker: %d task" % tracker_tasks
 	)
 	terrain.save_block(block_position)
 	var saved_block: RefCounted = ClassDB.instantiate("VoxelBuffer")
@@ -1363,6 +1366,372 @@ func _run_generator_output_checks() -> void:
 		_ok(await _queue_free_and_wait(terrain), "terrain frees after its generator output check")
 
 
+## A format gives a channel only a depth it can hold, is saved the way a
+## scene of the original module saves it, and gives buffers of its depths.
+func _run_format_checks() -> void:
+	print("=== runtime correctness: the format of a buffer ===")
+	var format: Resource = ClassDB.instantiate("VoxelFormat")
+	_ok(
+		format._data == [0, 1, 1, 0, 1, 1, 0, 0, 0],
+		"a format is saved as its version, then the depth of each channel"
+	)
+	var changes := [0]
+	format.changed.connect(func() -> void: changes[0] += 1)
+	format.set_channel_depth(1, 2)
+	_ok(
+		format.get_channel_depth(1) == 2 and changes[0] == 1,
+		"the SDF channel takes 32 bits, and the format reports `changed`"
+	)
+	format.set_channel_depth(1, 2)
+	_ok(changes[0] == 1, "a depth the channel already has changes nothing")
+	# Type and indices hold 8 or 16 bits, weights 16, and no channel 64.
+	format.set_channel_depth(0, 2)
+	format.set_channel_depth(3, 2)
+	format.set_channel_depth(4, 0)
+	format.set_channel_depth(2, 3)
+	_ok(
+		format.get_channel_depth(0) == 1
+		and format.get_channel_depth(3) == 1
+		and format.get_channel_depth(4) == 1
+		and format.get_channel_depth(2) == 0
+		and changes[0] == 1,
+		"a channel keeps its depth when it cannot hold the new one"
+	)
+	format.set_channel_depth(3, 0)
+	format.set_channel_depth(2, 2)
+	format.set_channel_depth(5, 1)
+	_ok(
+		format.get_channel_depth(3) == 0
+		and format.get_channel_depth(2) == 2
+		and format.get_channel_depth(5) == 1,
+		"indices take 8 bits, color 32 and data5 16"
+	)
+	_ok(
+		format._data == [0, 1, 2, 2, 0, 1, 1, 0, 0],
+		"the saved form follows the channels: %s" % [format._data]
+	)
+	_ok(
+		format.type_depth == 1
+		and format.sdf_depth == 2
+		and format.color_depth == 2
+		and format.indices_depth == 0,
+		"the four depth properties are their channels'"
+	)
+	format.type_depth = 0
+	format.indices_depth = 2
+	_ok(
+		format.get_channel_depth(0) == 0 and format.get_channel_depth(3) == 0,
+		"they set their channel's, as far as the channel holds the depth"
+	)
+
+	var before: Array = format._data
+	var changes_before: int = changes[0]
+	format.set_channel_depth(8, 0)
+	format.set_channel_depth(-1, 0)
+	format.set_channel_depth(0, 4)
+	format.set_channel_depth(0, -1)
+	_ok(
+		format._data == before and changes[0] == changes_before,
+		"a channel or a depth out of range changes nothing"
+	)
+	_ok(
+		format.get_channel_depth(-1) == 4 and format.get_channel_depth(8) == 4,
+		"the depth of no channel is DEPTH_COUNT"
+	)
+	format._data = [1, 1, 1, 1, 1, 1, 1, 1, 1]
+	format._data = [0, 1, 1]
+	format._data = []
+	_ok(format._data == before, "a saved form of another version or length is not read")
+	# The type and color channels keep 8 and 32 bits.
+	format._data = [0, 9, 1, -1, 0, 1, 1, 0, 0]
+	_ok(
+		format._data == [0, 0, 1, 2, 0, 1, 1, 0, 0],
+		"a depth that is none is left out, and its channel keeps its depth: %s" % [format._data]
+	)
+
+	format._data = [0, 0, 2, 2, 0, 1, 1, 0, 0]
+	var buffer: RefCounted = format.create_buffer(Vector3i(4, 4, 4))
+	_ok(
+		buffer != null
+		and buffer.get_size_x() == 4
+		and buffer.get_channel_depth(0) == 0
+		and buffer.get_channel_depth(1) == 2
+		and buffer.get_channel_depth(5) == 1,
+		"a buffer a format creates has the format's depths"
+	)
+	var other: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	other.create(8, 8, 8)
+	format.configure_buffer(other)
+	_ok(
+		other.get_size_x() == 8 and other.get_channel_depth(1) == 2 and other.get_channel_depth(5) == 1,
+		"a buffer a format configures keeps its size and takes the depths"
+	)
+	var empty: RefCounted = format.create_buffer(Vector3i.ZERO)
+	_ok(
+		empty != null and empty.get_size_x() == 0 and empty.get_channel_depth(1) == 2,
+		"a size of zero gives a buffer of the format that holds no voxel"
+	)
+	_ok(
+		format.create_buffer(Vector3i(-1, 4, 4)) == null
+		and format.create_buffer(Vector3i(4, 0, -1)) == null,
+		"a size with a negative component gives no buffer"
+	)
+
+	var path := "user://format_check.tres"
+	var saved := ResourceSaver.save(format, path) == OK
+	var loaded: Resource = load(path) if saved else null
+	_ok(
+		loaded != null
+		and loaded._data == [0, 0, 2, 2, 0, 1, 1, 0, 0]
+		and loaded.get_channel_depth(1) == 2,
+		"a format comes back from a resource file with its depths"
+	)
+	var text := FileAccess.get_file_as_string(path)
+	_ok(
+		text.contains("_data = [0, 0, 2, 2, 0, 1, 1, 0, 0]"),
+		"the file holds the form a scene of the original module holds"
+	)
+	# A resource file as the original module writes it, then the form this
+	# port wrote before it had the version entry.
+	var forms := [
+		["_data = [0, 1, 2, 1, 1, 1, 2, 1, 1]", [1, 2, 1, 1, 1, 2, 1, 1]],
+		["_data = [0, 2, 1, 0, 1, 2, 1, 1]", [0, 2, 1, 0, 1, 2, 1, 1]],
+	]
+	for form: Array in forms:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_string('[gd_resource type="VoxelFormat" format=3]\n\n[resource]\n%s\n' % form[0])
+		file.close()
+		var from_file: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+		var depths: Array = []
+		for channel in 8:
+			depths.append(from_file.get_channel_depth(channel) if from_file != null else -1)
+		_ok(
+			from_file != null and depths == form[1],
+			"a file holding `%s` loads its depths: %s" % [form[0], depths]
+		)
+	DirAccess.remove_absolute(path)
+
+
+## The tracker `save_modified_blocks` returns counts the blocks the save had
+## to deal with, and is complete once the terrain returns it, whether the
+## stream took them or refused them.
+func _run_save_tracker_checks() -> void:
+	print("=== runtime correctness: the tracker of a save ===")
+	var directory := "user://runtime_correctness_tracker_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var terrain := _new_terrain(directory)
+	_ok(terrain != null, "terrain with a stream of files instantiated")
+	if terrain == null:
+		return
+	var mesh := await _wait_for_stable_mesh(terrain)
+	_ok(mesh != null, "it has a mesh to edit")
+	if mesh == null:
+		await _queue_free_and_wait(terrain)
+		_ok(_remove_generated_directory(directory), "temporary tracker directory is safely removed")
+		return
+
+	var edit_voxel := _edit_voxel_for_mesh(mesh)
+	_ok(
+		terrain.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, -0.375),
+		"an edit is accepted"
+	)
+	var tracker: RefCounted = terrain.save_modified_blocks()
+	var tasks: int = tracker.get_total_tasks() if tracker != null else -1
+	_ok(
+		tracker != null
+		and tracker.get_class() == "VoxelSaveCompletionTracker"
+		and tracker.is_complete()
+		and not tracker.is_aborted()
+		and tasks == 1,
+		"the tracker of a saved edit is complete, not aborted, and counts its block: %d task" % tasks
+	)
+	var again: RefCounted = terrain.save_modified_blocks()
+	var again_tasks: int = again.get_total_tasks() if again != null else -1
+	_ok(
+		again != null and again.is_complete() and not again.is_aborted() and again_tasks == 0,
+		"a second save has no block left to deal with: %d tasks" % again_tasks
+	)
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after its saved edit")
+	_ok(_remove_generated_directory(directory), "temporary tracker directory is safely removed")
+
+	# A terrain that is not ready has nothing to save either.
+	var bare: Node3D = ClassDB.instantiate("VoxelTerrain")
+	var bare_tracker: RefCounted = bare.save_modified_blocks()
+	_ok(
+		bare_tracker != null
+		and bare_tracker.is_complete()
+		and not bare_tracker.is_aborted()
+		and bare_tracker.get_total_tasks() == 0,
+		"a terrain that is not ready hands back an empty, complete tracker"
+	)
+	bare.free()
+
+	# A stream that cannot write: its directory is inside a regular file.
+	var blocker := "user://runtime_correctness_blocker_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var file := FileAccess.open(blocker, FileAccess.WRITE)
+	file.store_string("not a directory")
+	file.close()
+	var refusing := _new_terrain(blocker + "/sub")
+	_ok(refusing != null, "terrain with a stream that cannot write instantiated")
+	if refusing == null:
+		DirAccess.remove_absolute(blocker)
+		return
+	mesh = await _wait_for_stable_mesh(refusing)
+	_ok(mesh != null, "it generates and meshes all the same")
+	edit_voxel = _edit_voxel_for_mesh(mesh)
+	_ok(
+		refusing.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, -0.375),
+		"its edit is accepted"
+	)
+	var refused: RefCounted = refusing.save_modified_blocks()
+	var refused_tasks: int = refused.get_total_tasks() if refused != null else -1
+	_ok(
+		refused != null and refused.is_complete() and refused.is_aborted() and refused_tasks == 1,
+		"the tracker of a refused save is complete and aborted: %d task" % refused_tasks
+	)
+	_ok(not refusing.flush_pending_saves(), "and the flush reports the refusal")
+
+	# The blocker gives way: the same path is a directory now.
+	DirAccess.remove_absolute(blocker)
+	DirAccess.make_dir_absolute(blocker)
+	var recovered: RefCounted = refusing.save_modified_blocks()
+	var recovered_tasks: int = recovered.get_total_tasks() if recovered != null else -1
+	_ok(
+		recovered != null
+		and recovered.is_complete()
+		and not recovered.is_aborted()
+		and recovered_tasks == 1,
+		"once the stream can write, the kept block is saved: %d task, not aborted" % recovered_tasks
+	)
+	_ok(refusing.flush_pending_saves(), "and the flush succeeds")
+	_ok(await _queue_free_and_wait(refusing), "terrain frees after its refused save")
+	_ok(_remove_generated_directory(blocker), "the blocker, now a directory, is safely removed")
+
+
+## The engine is a singleton a script names, gives the version of upstream
+## this port follows and the commit it was built from, sets the threads the
+## terrains work with, and adds up what they do.
+func _run_engine_checks() -> void:
+	print("=== runtime correctness: the engine ===")
+	_ok(Engine.has_singleton("VoxelEngine"), "`VoxelEngine` is a singleton")
+	_ok(
+		VoxelEngine.get_instance_id() == Engine.get_singleton("VoxelEngine").get_instance_id(),
+		"which a script names without making one"
+	)
+	_ok(
+		VoxelEngine.get_version_v() == Vector3i(1, 7, 1)
+		and VoxelEngine.get_version_major() == 1
+		and VoxelEngine.get_version_minor() == 7
+		and VoxelEngine.get_version_patch() == 1,
+		"it gives the version of upstream this port follows: %s" % VoxelEngine.get_version_v()
+	)
+	_ok(
+		VoxelEngine.get_version_edition() == "extension"
+		and VoxelEngine.get_version_status() in ["dev", "release"],
+		"its edition is `extension` and its status one of the two"
+	)
+	var hash: String = VoxelEngine.get_version_git_hash()
+	_ok(
+		hash.is_empty() or (hash.length() == 40 and hash.is_valid_hex_number(false)),
+		"and the commit it was built from, when it was built from a repository: %s" % hash
+	)
+	_ok(
+		not VoxelEngine.get_threaded_graphics_resource_building_enabled(),
+		"it builds no graphics resource from a thread"
+	)
+
+	var hardware: int = OS.get_processor_count()
+	var previous: int = VoxelEngine.get_thread_count()
+	_ok(
+		previous >= 1 and previous <= maxi(1, roundi(0.5 * hardware)),
+		"a terrain starts with %d threads on %d: half of them, as upstream picks" % [previous, hardware]
+	)
+	VoxelEngine.set_thread_count(1)
+	VoxelEngine.set_thread_count(0)
+	VoxelEngine.set_thread_count(129)
+	_ok(
+		VoxelEngine.get_thread_count() == 1,
+		"a count from 1 to 128 is set, and another is refused: %d" % VoxelEngine.get_thread_count()
+	)
+
+	var idle: Dictionary = VoxelEngine.get_stats()
+	var general: Dictionary = idle.thread_pools.general
+	_ok(
+		idle.has_all(["thread_pools", "tasks", "memory_pools"])
+		and idle.thread_pools.has("general")
+		and general.has_all(["tasks", "active_threads", "thread_count", "task_names"])
+		and idle.tasks.has_all(["streaming", "generation", "meshing", "main_thread"])
+		and idle.memory_pools.has_all([
+			"voxel_used", "voxel_total", "block_count",
+			"std_allocated", "std_deallocated", "std_current"
+		]),
+		"get_stats gives the keys upstream gives"
+	)
+	_ok(
+		general.task_names is PackedStringArray
+		and general.tasks is int
+		and idle.tasks.meshing is int
+		and idle.memory_pools.std_current == -1,
+		"with a name a thread, counts, and -1 for what is not counted"
+	)
+
+	# One thread keeps the tasks of a wide view waiting, long enough to count.
+	var terrain := _new_terrain()
+	_ok(terrain != null, "terrain instantiated under the engine")
+	if terrain == null:
+		VoxelEngine.set_thread_count(previous)
+		return
+	_viewer(terrain).set_view_distance(128)
+	var busiest_tasks := 0
+	var streaming_frames := 0
+	var too_busy := false
+	var names: Dictionary = {}
+	for i in 600:
+		await get_tree().process_frame
+		var stats: Dictionary = VoxelEngine.get_stats()
+		general = stats.thread_pools.general
+		busiest_tasks = maxi(busiest_tasks, int(general.tasks))
+		if int(general.thread_count) != 1:
+			too_busy = true
+		if int(stats.tasks.streaming) > 0:
+			streaming_frames += 1
+		if int(general.active_threads) > 1:
+			too_busy = true
+		for name: String in general.task_names:
+			if not name.is_empty():
+				names[name] = true
+		if int(terrain.get_mesh_block_count()) >= 40 and busiest_tasks > 0 and streaming_frames > 0:
+			break
+	_ok(
+		busiest_tasks > 0,
+		"the tasks a terrain has waiting and running are counted: up to %d" % busiest_tasks
+	)
+	_ok(
+		not too_busy and int(VoxelEngine.get_stats().thread_pools.general.thread_count) == 1,
+		"its pool has the one thread that was set, and no more than one is busy"
+	)
+	_ok(
+		streaming_frames > 0 and names.has("LoadBlockForTerrain"),
+		"the loads running are told apart and named: %s" % str(names.keys())
+	)
+
+	VoxelEngine.set_thread_count(3)
+	var followed := false
+	for i in 120:
+		await get_tree().process_frame
+		if int(VoxelEngine.get_stats().thread_pools.general.thread_count) == 3:
+			followed = true
+			break
+	_ok(followed, "a terrain already there takes a new count on its next update")
+	VoxelEngine.wait_for_all()
+	_ok(VoxelEngine.get_pending_count() == 0, "wait_for_all ends with no task waiting")
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after the engine check")
+	VoxelEngine.set_thread_count(previous)
+
+
 func _run() -> void:
 	await _run_lifecycle_checks()
 	await _run_collision_only_checks()
@@ -1371,6 +1740,9 @@ func _run() -> void:
 	await _run_generator_output_checks()
 	_run_stream_block_checks()
 	_run_mesher_checks()
+	_run_format_checks()
+	await _run_save_tracker_checks()
+	await _run_engine_checks()
 	await _run_terrain_api_checks()
 	await _run_node_checks()
 	await _run_viewer_notification_checks()

@@ -26,9 +26,9 @@ mod terrain;
 mod voxel_buffer;
 mod voxel_tool;
 
-#[cfg(feature = "script-callbacks")]
-use godot::init::InitStage;
-use godot::init::{gdextension, ExtensionLibrary};
+use godot::init::{gdextension, ExtensionLibrary, InitStage};
+use godot::obj::Singleton;
+use godot::prelude::{Gd, IObject};
 
 /// The GDExtension entry point. Exactly one `ExtensionLibrary` impl per library;
 /// `#[gdextension]` generates the four FFI symbols Godot looks for.
@@ -37,19 +37,52 @@ use godot::init::{gdextension, ExtensionLibrary};
 /// the game's.
 struct VoxelGdExt;
 
+/// Registers a `VoxelEngine` as the engine's singleton, as the module of
+/// upstream does, so that a script writes `VoxelEngine.get_stats()` for it.
+/// The engine keeps a bare pointer: the instance is freed when it goes.
+fn register_engine_singleton() {
+    let mut engine = godot::classes::Engine::singleton();
+    if engine.has_singleton("VoxelEngine") {
+        engine.unregister_singleton("VoxelEngine");
+    }
+    let instance: Gd<godot::classes::Object> =
+        Gd::from_init_fn(resources::VoxelEngineGD::init).upcast();
+    engine.register_singleton("VoxelEngine", &instance);
+}
+
+fn unregister_engine_singleton() {
+    let mut engine = godot::classes::Engine::singleton();
+    if let Some(instance) = engine.get_singleton("VoxelEngine") {
+        engine.unregister_singleton("VoxelEngine");
+        instance.free();
+    }
+}
+
 #[gdextension]
 unsafe impl ExtensionLibrary for VoxelGdExt {
-    /// Script generators and streams outlive, on the main thread, the engine
-    /// objects that call them from the paging threads (see `script_callbacks`).
-    #[cfg(feature = "script-callbacks")]
-    fn on_main_loop_frame() {
-        script_callbacks::release_kept();
+    /// The singleton is made once the scene is there to use it, as upstream's
+    /// is, and freed with it.
+    fn on_stage_init(stage: InitStage) {
+        if stage == InitStage::Scene {
+            register_engine_singleton();
+        }
+    }
+
+    /// With the scene go the scripts the paging threads kept calling, then
+    /// the singleton.
+    fn on_stage_deinit(stage: InitStage) {
+        if stage == InitStage::Scene {
+            // Script generators and streams outlive, on the main thread, the
+            // engine objects that call them from the paging threads (see
+            // `script_callbacks`).
+            #[cfg(feature = "script-callbacks")]
+            script_callbacks::release_kept();
+            unregister_engine_singleton();
+        }
     }
 
     #[cfg(feature = "script-callbacks")]
-    fn on_stage_deinit(stage: InitStage) {
-        if stage == InitStage::Scene {
-            script_callbacks::release_kept();
-        }
+    fn on_main_loop_frame() {
+        script_callbacks::release_kept();
     }
 }

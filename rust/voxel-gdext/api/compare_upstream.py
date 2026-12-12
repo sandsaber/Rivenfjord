@@ -354,10 +354,6 @@ def compare_inspector_layout(
 
 # Properties whose default is deliberately not upstream's, with the reason.
 DEFAULT_DEVIATIONS = {
-    ("VoxelFormat", "_data"): (
-        "[1, 1, 0, 1, 1, 0, 0, 0], the channel depths of upstream's code; its docs still say"
-        " [0, 1, 1, 0, 1, 1, 0, 0, 0]"
-    ),
     ("VoxelLodTerrain", "streaming_system"): (
         "the clipbox system, the only one ported; upstream defaults to its legacy octree"
     ),

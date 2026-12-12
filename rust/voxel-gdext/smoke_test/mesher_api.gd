@@ -27,6 +27,7 @@ func _ready() -> void:
 	cubes_generate_mesh_from_image_orientation()
 	blocky_build_mesh_with_library()
 	palette_properties_and_color_accessors()
+	vox_loader()
 	raycast_result_members()
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
@@ -401,6 +402,114 @@ func palette_properties_and_color_accessors() -> void:
 ## property names, with the upstream defaults (0.0 / zero vectors). The
 ## getters compose the writable scalar backing fields, and scripted sets on
 ## the read-only members must not change the values.
+## Appends a chunk of a vox file: its name, the size of what it holds, and
+## that of its children, which none has here.
+func _vox_chunk(bytes: PackedByteArray, tag: String, payload: PackedByteArray) -> void:
+	var at := bytes.size()
+	bytes.resize(at + 12 + payload.size())
+	for i in 4:
+		bytes[at + i] = tag.unicode_at(i)
+	bytes.encode_u32(at + 4, payload.size())
+	bytes.encode_u32(at + 8, 0)
+	for i in payload.size():
+		bytes[at + 12 + i] = payload[i]
+
+
+## The loader reads the first model of a vox file into a buffer of the
+## model's size, through Godot's file access, and refuses what it cannot
+## load. (The model is 2 by 3 by 4 with one voxel, (1, 2, 3), of color 7; the
+## palette is 0x80 on every component.)
+func vox_loader() -> void:
+	var path := "user://smoke_vox_loader.vox"
+	var bytes := PackedByteArray()
+	for i in 4:
+		bytes.append("VOX ".unicode_at(i))
+	bytes.append_array([150, 0, 0, 0])
+	var size := PackedByteArray()
+	size.resize(12)
+	size.encode_u32(0, 2)
+	size.encode_u32(4, 3)
+	size.encode_u32(8, 4)
+	_vox_chunk(bytes, "SIZE", size)
+	_vox_chunk(bytes, "XYZI", PackedByteArray([1, 0, 0, 0, 1, 2, 3, 7]))
+	var colors := PackedByteArray()
+	colors.resize(1024)
+	for i in 255:
+		for component in 4:
+			colors[i * 4 + component] = 0x80
+	_vox_chunk(bytes, "RGBA", colors)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+	_ok(ClassDB.get_parent_class("VoxelVoxLoader") == "RefCounted", "the loader is a RefCounted, as upstream's")
+	# A static method: no instance is needed. The palette is an argument like
+	# any other, `null` when the voxels are to be their colors, and the buffer
+	# takes the model's size in the file's axes.
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	var result: int = VoxelVoxLoader.load_from_file(path, buffer, null)
+	_ok(result == OK, "the first model loads from a file Godot names: %d" % result)
+	_ok(
+		buffer.get_size() == Vector3i(3, 4, 2),
+		"into a buffer of the model's size, 2 by 3 by 4: %s" % buffer.get_size()
+	)
+	_ok(
+		int(buffer.get_voxel(2, 3, 1, 2)) == 0b10101010 and int(buffer.get_voxel(0, 0, 0, 2)) == 0,
+		"without a palette a voxel is its color, 2 bits a component"
+	)
+	var wide: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	wide.set_channel_depth(2, 1)
+	result = VoxelVoxLoader.load_from_file(path, wide, null)
+	_ok(
+		result == OK and int(wide.get_voxel(2, 3, 1, 2)) == 0x8888,
+		"a color is packed into 4 bits a component where the channel holds 16"
+	)
+
+	# With a palette the voxels are their indexes, and it takes the file's.
+	var palette: RefCounted = ClassDB.instantiate("VoxelColorPalette")
+	var indexed: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	result = VoxelVoxLoader.load_from_file(path, indexed, palette)
+	_ok(
+		result == OK and int(indexed.get_voxel(2, 3, 1, 2)) == 7,
+		"with a palette a voxel is its index"
+	)
+	_ok(
+		palette.get_color(7).is_equal_approx(Color8(0x80, 0x80, 0x80, 0x80))
+		and palette.get_color(0) == Color(0, 0, 0, 0)
+		and not palette.get_color(1).is_equal_approx(Color(0, 0, 0, 1)),
+		"and the palette is the file's, index 0 clear"
+	)
+	var typed: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	result = VoxelVoxLoader.load_from_file(path, typed, palette, 0)
+	_ok(
+		result == OK and int(typed.get_channel_depth(0)) == 1 and int(typed.get_voxel(2, 3, 1, 0)) == 7,
+		"a channel given takes the voxels, an index widened where it holds 16 bits"
+	)
+
+	# What is refused, with the error code for it.
+	var refused: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	refused.set_channel_depth(2, 2)
+	result = VoxelVoxLoader.load_from_file(path, refused, null)
+	_ok(
+		result == ERR_INVALID_PARAMETER and refused.get_size() == Vector3i(3, 4, 2),
+		"a channel of 32 bits is refused, once the buffer has the model's size: %d" % result
+	)
+	result = VoxelVoxLoader.load_from_file(path, buffer, null, 8)
+	_ok(result == ERR_INVALID_PARAMETER, "a channel that is none is refused: %d" % result)
+	result = VoxelVoxLoader.load_from_file(path, null, null)
+	_ok(result == ERR_INVALID_PARAMETER, "no buffer is refused: %d" % result)
+	result = VoxelVoxLoader.load_from_file("user://no_such_vox_model_81723.vox", buffer, null)
+	_ok(result == ERR_FILE_NOT_FOUND, "a missing file gives its error: %d" % result)
+	var junk := "user://smoke_vox_loader_junk.vox"
+	var junk_file := FileAccess.open(junk, FileAccess.WRITE)
+	junk_file.store_string("NOPE")
+	junk_file.close()
+	result = VoxelVoxLoader.load_from_file(junk, buffer, null)
+	_ok(result == ERR_PARSE_ERROR, "a file that is no vox file is refused: %d" % result)
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(junk)
+
+
 func raycast_result_members() -> void:
 	var result: RefCounted = ClassDB.instantiate("VoxelRaycastResult")
 	_ok(result != null, "VoxelRaycastResult instantiated")

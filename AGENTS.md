@@ -147,7 +147,8 @@ It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),
 `runtime_scene.tscn` (terrain + generator + viewer paging), `smoke_test.tscn`,
 `runtime_correctness.tscn` (remesh, unload, invalid-input safety and
-persistence), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
+persistence, a format's depths and saved form, the tracker of a save and the
+engine's threads and stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
 thread and A*), `graph_function.tscn` (a graph built as upstream's editor
 builds one, through `VoxelGeneratorGraph.get_main_function()`: the node types
 and their ids, nodes, wires and the rules of wires, parameters and the
@@ -159,8 +160,9 @@ give (the port's noise and Godot's, which are the same bits, a gradient,
 heightmap, the outputs other than the SDF (a type, a single texture, weights
 in both texture modes, and a blocky terrain from a graph), the performance
 tuning on a generator and changed while a terrain runs, and the port's first
-model of a graph on the same nodes), `mesher_api.tscn` (mesher build/material/palette behavior and
-`VoxelRaycastResult` members), `instancer_library.tscn` (an instancer taking
+model of a graph on the same nodes), `mesher_api.tscn` (mesher build/material/palette behavior,
+`VoxelRaycastResult` members and the loader of `.vox` files),
+`instancer_library.tscn` (an instancer taking
 its items from a `VoxelInstanceLibrary`: mesh levels of detail, removals,
 edits under the instances, its debug draw and scene dump),
 `instancer_collision.tscn` (the colliders an instancer gives its instances:
@@ -269,6 +271,19 @@ driver runs.
   interface to that thread, so a script calling the extension from another
   one panics there. The paging threads of a terrain are Rust and run core
   code; what they owe the main thread is deferred to it.
+
+- **Each terrain has a pool of threads of its own.** Upstream's
+  `VoxelEngine` singleton owns one pool for all its volumes; here a
+  `VoxelTerrainCore` makes a `ThreadedTaskRunner` and gives it
+  `voxel_core::engine::thread_count()` (half the machine's threads, unless
+  `set_thread_count` set one), and takes that count again on each
+  `try_process`. The binding registers a `VoxelEngine` as the engine's
+  singleton at the scene stage and frees it there, so a script writes
+  `VoxelEngine.get_stats()`; what it reports is `runners_stats()` over every
+  pool alive. A pool is resized without waiting for a task: a task can be
+  waiting on the main thread, which would then wait for it. No unit test
+  sets the thread count, since the tests run together: a terrain's is checked
+  in Godot.
 
 - **A signal a handler may answer by reading the emitter.** A `#[func]` that
   takes `&mut self` holds Godot's exclusive borrow of the object for the

@@ -80,7 +80,7 @@ Status
 The original C++ runtime module has been removed and `voxel-core` is the Rust
 source of truth. The fixed-LOD and Variable-LOD GDExtension runtimes are
 verified headless in Godot 4.7.2 on Linux; the canonical upstream API is still
-partial (38 of its 73 classes complete, 28 partial):
+partial (46 of its 73 classes complete, 20 partial, 7 deferred):
 
 - Workspace tests, C++ golden parity suites and focused GDExtension tests cover
   the implemented paths; Clippy and formatting are enforced.

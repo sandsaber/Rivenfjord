@@ -1780,12 +1780,15 @@ impl VoxelLodTerrainGD {
         }
     }
 
-    /// Save every modified block now and hand back a tracker telling when it
-    /// is done. The core flushes before returning, so the tracker is complete
-    /// unless a save failed, in which case the blocks are kept for a retry.
+    /// Save every modified block now and hand back a tracker of that save.
+    /// This port saves on the calling thread, before returning, where
+    /// upstream queues the saves: the tracker is complete when a script gets
+    /// it, `get_total_tasks` is the number of blocks the save had to deal
+    /// with, and `is_aborted` tells that the stream refused some, which the
+    /// terrain keeps for a later save.
     #[func]
     fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
-        crate::terrain::tracked_flush(|| self.flush_pending_saves())
+        crate::terrain::save_tracker(self.flush_saves_counted())
     }
 
     /// Persist dirty and retry-journaled terrain blocks without shutting down
@@ -1793,12 +1796,23 @@ impl VoxelLodTerrainGD {
     /// flush attempt fails; failed payloads remain owned for a later retry.
     #[func]
     fn flush_pending_saves(&mut self) -> bool {
+        self.flush_saves_counted()
+            .is_some_and(|outcome| outcome.succeeded)
+    }
+
+    /// The flush, with how many blocks it had to save. `None` when the
+    /// terrain is not ready, so that it has nothing to save.
+    fn flush_saves_counted(&mut self) -> Option<crate::terrain::SaveFlushOutcome> {
+        let has_core = self.core.is_some();
         let mut pending_ops = Vec::new();
+        let mut total_tasks = 0;
         let result: Result<bool, voxel_core::terrain::SaveFlushError> = {
             let core_slot = &mut self.core;
             let render_state = &mut self.render_state;
+            let total_tasks = &mut total_tasks;
             crate::terrain::flush_core_if_ready(core_slot, |core| {
                 let flush_result = core.flush_pending_saves();
+                *total_tasks = core.explicit_flush_block_count();
                 let events = crate::terrain::combine_flush_and_event_drain(flush_result, || {
                     core.try_drain_completed_tasks()
                 })?;
@@ -1809,8 +1823,8 @@ impl VoxelLodTerrainGD {
         for op in pending_ops {
             self.apply_render_op(op);
         }
-        match result {
-            Ok(flushed) => flushed,
+        let succeeded = match result {
+            Ok(succeeded) => succeeded,
             Err(error) => {
                 godot_error!("VoxelLodTerrain.flush_pending_saves failed: {error}");
                 if let Some(core) = self.core.as_ref() {
@@ -1818,7 +1832,11 @@ impl VoxelLodTerrainGD {
                 }
                 false
             }
-        }
+        };
+        has_core.then_some(crate::terrain::SaveFlushOutcome {
+            total_tasks,
+            succeeded,
+        })
     }
 
     /// The generator resource: a `VoxelGenerator` such as

@@ -1063,11 +1063,14 @@ fn generate_missing_voxel_regions(
         // does not leak into channels the generator leaves at their default.
         scratch.create(block_size_vec);
         gather_plan.format.configure_buffer(&mut scratch);
-        generator.generate_block(VoxelQueryData {
-            buffer: &mut scratch,
-            origin_in_voxels: region.origin_in_voxels,
-            lod: lod_index as u32,
-        });
+        {
+            let _generating = crate::tasks::Generating::start();
+            generator.generate_block(VoxelQueryData {
+                buffer: &mut scratch,
+                origin_in_voxels: region.origin_in_voxels,
+                lod: lod_index as u32,
+            });
+        }
         for &channel_index in &gather_plan.channels {
             dst.copy_channel_from_area(
                 &scratch,

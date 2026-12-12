@@ -1876,36 +1876,44 @@ impl VoxelFormatGD {
         self.format
     }
 
-    /// Set the depth of channel `index` (0-7). `depth`: 0=Bit8, 1=Bit16,
-    /// 2=Bit32, 3=Bit64. Invalid values are ignored.
+    /// Sets the depth of channel `channel_index`. A channel keeps its depth
+    /// when it cannot hold the new one: type and indices hold 8 or 16 bits,
+    /// weights 16, and the others 8, 16 or 32.
     #[func]
     fn set_channel_depth(&mut self, channel_index: i32, depth: i32) {
-        if !(0..8).contains(&channel_index) {
+        let (Some(channel), Some(depth)) = (channel_from_arg(channel_index), depth_from_arg(depth))
+        else {
+            godot_error!(
+                "VoxelFormat.set_channel_depth: channel index {channel_index} and depth {depth} are out of range (0..8 and 0..4)"
+            );
+            return;
+        };
+        if !voxel_core::storage::VoxelFormat::is_depth_supported(channel, depth) {
+            godot_error!(
+                "Depth of {}-bits is not supported by channel `{}`",
+                depth.byte_size() * 8,
+                channel.name()
+            );
             return;
         }
-        let d = match depth {
-            0 => voxel_core::storage::ChannelDepth::Bit8,
-            1 => voxel_core::storage::ChannelDepth::Bit16,
-            2 => voxel_core::storage::ChannelDepth::Bit32,
-            3 => voxel_core::storage::ChannelDepth::Bit64,
-            _ => return,
-        };
-        self.format.depths[channel_index as usize] = d;
+        if self.format.set_channel_depth(channel, depth) {
+            self.base_mut().emit_changed();
+        }
     }
 
-    /// Get the depth of channel `index` as an integer (0=Bit8, 1=Bit16,
-    /// 2=Bit32, 3=Bit64). Returns -1 for invalid index.
+    /// Gets the depth of channel `channel_index`: 0 for 8 bits, 1 for 16, 2
+    /// for 32 and 3 for 64. `VoxelBuffer.DEPTH_COUNT` (4) when the index is
+    /// of no channel.
     #[func]
     fn get_channel_depth(&self, channel_index: i32) -> i32 {
-        if !(0..8).contains(&channel_index) {
-            return -1;
-        }
-        use voxel_core::storage::ChannelDepth;
-        match self.format.depths[channel_index as usize] {
-            ChannelDepth::Bit8 => 0,
-            ChannelDepth::Bit16 => 1,
-            ChannelDepth::Bit32 => 2,
-            ChannelDepth::Bit64 => 3,
+        match channel_from_arg(channel_index) {
+            Some(channel) => i32::from(self.format.depths[channel.index()] as u8),
+            None => {
+                godot_error!(
+                    "VoxelFormat.get_channel_depth: channel index {channel_index} is out of range (0..8)"
+                );
+                i32::from(voxel_core::storage::DEPTH_COUNT)
+            }
         }
     }
 
@@ -1921,12 +1929,18 @@ impl VoxelFormatGD {
     }
 
     /// Creates a new `VoxelBuffer` of `size` voxels using the current format.
-    /// Matches `VoxelFormat::create_buffer`.
+    /// A size that is zero everywhere gives a buffer of the format that holds
+    /// no voxels yet, and a negative component gives none. Matches
+    /// `VoxelFormat::create_buffer`.
     #[func]
     fn create_buffer(
         &self,
         size: godot::prelude::Vector3i,
     ) -> Option<Gd<crate::voxel_buffer::VoxelBufferGD>> {
+        if !is_valid_size(size) {
+            godot_error!("VoxelFormat.create_buffer: a size must not have a negative component");
+            return None;
+        }
         let core_size = voxel_core::math::Vector3i::new(size.x, size.y, size.z);
         let format = self.format;
         Some(Gd::from_init_fn(|base| {
@@ -1989,144 +2003,130 @@ impl VoxelFormatGD {
         self.set_channel_depth(3, depth);
     }
 
-    /// Internal serialization data (canonical `_data` property getter). Returns
-    /// the per-channel depth indices as `[type, sdf, color, indices, ...]`.
-    /// Matches the upstream `_data` property.
+    /// The depths as a scene saves them (canonical `_data` property getter):
+    /// the version of the form, 0, then the depth of each channel.
     #[func]
     fn _get_data(&self) -> VarArray {
         let mut array = VarArray::new();
-        for index in 0..8 {
-            array.push(self.get_channel_depth(index));
+        for entry in self.format.to_data() {
+            array.push(entry);
         }
         array
     }
 
+    /// Reads the form `_get_data` gives. A form of another version or length
+    /// is not read; eight entries are read as depths alone, the form this
+    /// port saved before it had the version entry. A depth that is none is
+    /// left out, and its channel keeps the one it had.
     #[func]
     fn _set_data(&mut self, data: VarArray) {
-        for (index, value) in data.iter_shared().enumerate().take(8) {
-            let Ok(i) = i32::try_from(index) else {
-                break;
-            };
-            let depth: i32 = value.to::<i32>();
-            self.set_channel_depth(i, depth);
+        let entries: Vec<i64> = data
+            .iter_shared()
+            .map(|value| value.try_to::<i64>().unwrap_or(i64::MIN))
+            .collect();
+        let skipped = match self.format.apply_data(&entries) {
+            Ok(skipped) => skipped,
+            Err(error) => {
+                godot_error!("VoxelFormat._data is not read: {error}");
+                return;
+            }
+        };
+        for index in skipped {
+            let channel = voxel_core::storage::voxel_buffer::channel_id_from_index(index)
+                .map_or("<error>", |channel| channel.name());
+            godot_error!("VoxelFormat._data: the depth of channel `{channel}` is not a depth");
         }
     }
+}
+
+/// A channel a script names by index, when it is one of the eight.
+fn channel_from_arg(channel_index: i32) -> Option<voxel_core::storage::ChannelId> {
+    usize::try_from(channel_index)
+        .ok()
+        .and_then(voxel_core::storage::voxel_buffer::channel_id_from_index)
+}
+
+/// A depth a script names by index, when it is one of the four.
+fn depth_from_arg(depth: i32) -> Option<voxel_core::storage::ChannelDepth> {
+    u8::try_from(depth)
+        .ok()
+        .and_then(voxel_core::storage::ChannelDepth::from_index)
+}
+
+/// Whether no component of a size is negative. Matches `Vector3iUtil::is_valid_size`.
+fn is_valid_size(size: Vector3iGd) -> bool {
+    size.x >= 0 && size.y >= 0 && size.z >= 0
 }
 
 // ---------------------------------------------------------------------------
 // VoxelEngineGD — Object singleton for task orchestration
 // ---------------------------------------------------------------------------
 
-/// The voxel engine singleton. Wraps a ThreadedTaskRunner for
-/// background task processing. Manages real task drain loop.
+/// The voxel engine: the threads the terrains work with, and what they do.
+///
+/// Upstream has one pool of threads for all its volumes, which a script
+/// reaches through the `VoxelEngine` singleton. A terrain of this port has a
+/// pool of its own. This is where they all take the same count from, and
+/// where what they do is added up. The extension registers an instance as
+/// that singleton, and one made with `new` answers the same.
 #[derive(GodotClass)]
 #[class(base = Object, tool, rename = VoxelEngine)]
 pub struct VoxelEngineGD {
     base: Base<Object>,
-    /// Number of background threads (exposed via the canonical
-    /// `get_thread_count`/`set_thread_count` #[func]s).
-    thread_count: i32,
-    runner: Option<voxel_core::tasks::ThreadedTaskRunner>,
 }
 
 #[godot_api]
 impl IObject for VoxelEngineGD {
     fn init(base: Base<Object>) -> Self {
-        Self {
-            base,
-            thread_count: 4,
-            runner: None,
-        }
+        Self { base }
     }
 }
 
 #[godot_api]
 impl VoxelEngineGD {
-    /// Initialize the task runner with the configured thread count.
-    #[func]
-    fn start(&mut self) {
-        let count = self.thread_count.max(1) as usize;
-        self.runner = Some(voxel_core::tasks::ThreadedTaskRunner::new(count));
-    }
-
-    /// Stop the task runner (waits for all tasks, then shuts down).
-    #[func]
-    fn stop(&mut self) {
-        if let Some(mut runner) = self.runner.take() {
-            runner.wait_for_all_tasks();
-            runner.shutdown();
-        }
-    }
-
-    /// Drain completed tasks. Returns the count drained this tick.
-    #[func]
-    fn process(&mut self) -> i32 {
-        if let Some(runner) = &mut self.runner {
-            let mut completed = std::collections::VecDeque::new();
-            let Ok(count) = runner.try_drain_completed_into(&mut completed) else {
-                return 0;
-            };
-            for completed_task in completed {
-                let (task, status, follow_up_tasks) = completed_task.into_generic_parts();
-                runner.enqueue_many(follow_up_tasks);
-                if status == voxel_core::tasks::TaskCompletionStatus::Finished {
-                    task.apply_result();
-                }
-            }
-            count as i32
-        } else {
-            0
-        }
-    }
-
-    /// Get the number of remaining (pending + running) tasks.
+    /// Tasks the terrains have waiting or running, altogether. Not
+    /// upstream's.
     #[func]
     fn get_pending_count(&self) -> i32 {
-        if let Some(runner) = &self.runner {
-            runner.remaining_task_count() as i32
-        } else {
-            0
-        }
+        count_as_i32(voxel_core::tasks::runners_stats().tasks)
     }
 
-    /// Block until all queued tasks complete.
+    /// Waits until no terrain has a task waiting or running. Not upstream's.
     #[func]
     fn wait_for_all(&mut self) {
-        if let Some(runner) = &mut self.runner {
-            runner.wait_for_all_tasks();
-        }
+        voxel_core::tasks::wait_for_all_runners();
     }
 
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelEngine API (upstream 5828cbeb).
-    // The voxel-core runtime exposes a ThreadedTaskRunner; the remaining
-    // canonical surface is reported faithfully or stubbed where there is no
-    // backing implementation in the headless binding.
-    // -----------------------------------------------------------------
-
-    /// Returns the number of threads currently used internally by the task
-    /// runner. Mirrors the configured thread count.
+    /// Returns the number of threads a terrain works with. Half the threads
+    /// of the machine, rounded, where there are three or more: what upstream
+    /// picks for its pool. `set_thread_count` changes it.
     #[func]
     fn get_thread_count(&self) -> i32 {
-        self.thread_count.max(1)
+        count_as_i32(voxel_core::engine::thread_count())
     }
 
-    /// Sets the number of threads to be used internally by the task runner.
-    /// Rebuilds the runner immediately in the headless binding.
+    /// Sets the number of threads each terrain works with. A terrain that is
+    /// already there takes it on its next update, and no task is waited for:
+    /// where fewer threads are wanted, the ones too many leave as the task
+    /// they run ends. A terrain made from then on starts with it. `count` is
+    /// a number from 1 to 128.
     #[func]
     fn set_thread_count(&mut self, count: i32) {
-        if count < 1 {
-            godot_error!("VoxelEngine.set_thread_count: count must be >= 1");
+        let Some(count) = usize::try_from(count).ok().filter(|&count| {
+            (1..=voxel_core::tasks::ThreadedTaskRunner::MAX_THREADS).contains(&count)
+        }) else {
+            godot_error!(
+                "Thread count must be a number from 1 to {}: got {count}",
+                voxel_core::tasks::ThreadedTaskRunner::MAX_THREADS
+            );
             return;
-        }
-        self.thread_count = count;
-        let n = count as usize;
-        self.runner = Some(voxel_core::tasks::ThreadedTaskRunner::new(n));
+        };
+        voxel_core::engine::set_thread_count(count);
     }
 
     /// Tells if the voxel engine is able to create graphics resources from
-    /// different threads. The headless binding performs no graphics work, so
-    /// this reports `false`.
+    /// different threads. This port builds its meshes on the thread that
+    /// updates the terrain, so it reports `false`.
     #[func]
     fn get_threaded_graphics_resource_building_enabled(&self) -> bool {
         false
@@ -2167,93 +2167,114 @@ impl VoxelEngineGD {
         "extension".to_godot()
     }
 
-    /// Version status (`dev` or `release`). This binding reports `dev`.
+    /// Version status (`dev` or `release`).
     #[func]
     fn get_version_status(&self) -> GString {
         "dev".to_godot()
     }
 
-    /// Git hash the voxel engine was built from. Reports the binding's crate
-    /// version string since no compile-time hash is embedded.
+    /// The commit this engine was built from, or an empty string when it was
+    /// built from no repository.
     #[func]
     fn get_version_git_hash(&self) -> GString {
-        env!("CARGO_PKG_VERSION").to_godot()
+        env!("VOXEL_GIT_HASH").to_godot()
     }
 
-    /// Debug information about shared voxel processing. Reports the thread
-    /// runner's current pending count.
+    /// Debug information about the voxel processing of every terrain:
+    /// `thread_pools` with its `general` pool (`tasks`, `active_threads`,
+    /// `thread_count`, and `task_names`, the name of what each thread runs),
+    /// `tasks` (`streaming`, `generation` and `meshing` running, and
+    /// `main_thread`), and `memory_pools`, which this port leaves at zero,
+    /// and at -1 for what it does not count.
     #[func]
     fn get_stats(&self) -> VarDictionary {
-        let mut dict = VarDictionary::new();
-        let mut thread_pools = VarDictionary::new();
+        let stats = voxel_core::tasks::runners_stats();
         let mut general = VarDictionary::new();
-        let active = self.get_pending_count();
-        general.set("tasks", active);
-        general.set(
-            "active_threads",
-            if active > 0 {
-                self.get_thread_count()
-            } else {
-                0
-            },
-        );
-        general.set("thread_count", self.get_thread_count());
-        general.set("task_names", &PackedStringArray::new());
+        general.set("tasks", count_as_i64(stats.tasks));
+        general.set("active_threads", count_as_i64(stats.active_threads));
+        general.set("thread_count", count_as_i64(stats.thread_count));
+        // One name a thread, empty where the thread is idle.
+        let mut task_names = PackedStringArray::new();
+        task_names.resize(stats.thread_count);
+        for (index, name) in stats.running_task_names.iter().enumerate() {
+            task_names[index] = name.to_godot();
+        }
+        general.set("task_names", &task_names);
+        let mut thread_pools = VarDictionary::new();
         thread_pools.set("general", &general);
-        dict.set("thread_pools", &thread_pools);
+
         let mut tasks = VarDictionary::new();
-        tasks.set("streaming", 0_i64);
-        tasks.set("meshing", 0_i64);
-        tasks.set("generation", 0_i64);
+        tasks.set("streaming", count_as_i64(stats.streaming_tasks));
+        tasks.set(
+            "generation",
+            count_as_i64(voxel_core::tasks::generating_count()),
+        );
+        tasks.set("meshing", count_as_i64(stats.meshing_tasks));
+        // What a terrain does on its thread is done by the time it is counted.
         tasks.set("main_thread", 0_i64);
-        tasks.set("gpu", 0_i64);
-        dict.set("tasks", &tasks);
+
+        // Buffers take their memory straight from the system, which is not
+        // counted here.
         let mut memory_pools = VarDictionary::new();
-        memory_pools.set("voxel_used", 0_i64);
         memory_pools.set("voxel_total", 0_i64);
+        memory_pools.set("voxel_used", 0_i64);
         memory_pools.set("block_count", 0_i64);
-        memory_pools.set("std_allocated", 0_i64);
-        memory_pools.set("std_deallocated", 0_i64);
-        memory_pools.set("std_current", 0_i64);
+        memory_pools.set("std_allocated", -1_i64);
+        memory_pools.set("std_deallocated", -1_i64);
+        memory_pools.set("std_current", -1_i64);
+
+        let mut dict = VarDictionary::new();
+        dict.set("thread_pools", &thread_pools);
+        dict.set("tasks", &tasks);
         dict.set("memory_pools", &memory_pools);
         dict
     }
 
-    /// Runs internal unit tests. The voxel-gdext binding defers testing to the
-    /// `cargo test` harness, so this is a stub.
+    /// Runs internal unit tests. This engine's tests are `cargo test`, which
+    /// needs no Godot: this says so and runs none.
     #[func]
     fn run_tests(&mut self, _options: VarDictionary) {
-        godot_print!("VoxelEngine.run_tests: tests are run via `cargo test`");
+        godot_print!("VoxelEngine.run_tests: this engine's tests are `cargo test`");
     }
 
+    /// The version of upstream whose API this port follows. Not upstream's.
     #[constant]
     const VOXEL_VERSION_MAJOR: i32 = 1;
+    /// Not upstream's.
     #[constant]
-    const VOXEL_VERSION_MINOR: i32 = 2;
+    const VOXEL_VERSION_MINOR: i32 = 7;
+    /// Not upstream's.
     #[constant]
-    const VOXEL_VERSION_PATCH: i32 = 0;
+    const VOXEL_VERSION_PATCH: i32 = 1;
 }
 
-// ---------------------------------------------------------------------------
-// VoxelSaveCompletionTrackerGD — RefCounted for save tracking
-// ---------------------------------------------------------------------------
+/// A count for a script, as large as one goes where it is larger.
+fn count_as_i32(count: usize) -> i32 {
+    i32::try_from(count).unwrap_or(i32::MAX)
+}
 
-/// Tracks completion of save operations. Used by GDScript to await
-/// terrain persistence. The functional API maintains a real pending counter:
-/// `mark_pending` increments it, `mark_done` decrements it, and `is_done`
-/// reflects whether all saves have completed.
+fn count_as_i64(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+/// What a script learns from `VoxelNode.save_modified_blocks` about a
+/// terrain's saves. A terrain of this port saves on the thread that asks,
+/// before the call returns, so the tracker is complete when a script gets
+/// it. It tells how many blocks that save had to deal with. When the stream
+/// refused some of them, the tracker is aborted: the terrain keeps those
+/// blocks, and a later call or the shutdown tries to save them again.
 #[derive(GodotClass)]
 #[class(base = RefCounted, tool, rename = VoxelSaveCompletionTracker)]
 pub struct VoxelSaveCompletionTrackerGD {
     base: Base<RefCounted>,
-    /// Number of pending save operations (plain field; exposed via #[func]s).
+    /// Saves not done yet. The four canonical methods read the three fields;
+    /// `mark_pending` and `mark_done` let a script count its own.
     pending_count: i32,
-    /// Whether all saves are done (pending_count == 0).
+    /// Whether every save is done.
     is_done: bool,
-    /// Total number of save tasks ever started (canonical
-    /// `get_total_tasks`). Increments with each `mark_pending`.
+    /// Saves there have been (canonical `get_total_tasks`).
     total_tasks: i32,
-    /// Whether the tracker was aborted (canonical `is_aborted`).
+    /// Whether a save was refused (canonical `is_aborted`).
     aborted: bool,
 }
 
@@ -2272,7 +2293,8 @@ impl IRefCounted for VoxelSaveCompletionTrackerGD {
 
 #[godot_api]
 impl VoxelSaveCompletionTrackerGD {
-    /// Mark a save operation as started (increments pending_count).
+    /// Counts one more save to wait for. Not upstream's: a script counts its
+    /// own saves with it.
     #[func]
     pub(crate) fn mark_pending(&mut self) {
         self.pending_count += 1;
@@ -2280,8 +2302,8 @@ impl VoxelSaveCompletionTrackerGD {
         self.is_done = false;
     }
 
-    /// Mark a save operation as complete (decrements pending_count). Sets
-    /// `is_done` true when the count reaches 0.
+    /// Counts one of the saves waited for as done. The tracker is complete
+    /// when none is left. Not upstream's.
     #[func]
     pub(crate) fn mark_done(&mut self) {
         if self.pending_count > 0 {
@@ -2292,47 +2314,86 @@ impl VoxelSaveCompletionTrackerGD {
         }
     }
 
-    /// Current pending count.
+    /// Saves not done yet. Not upstream's: `get_remaining_tasks` is.
     #[func]
     fn get_pending_count(&self) -> i32 {
         self.pending_count
     }
 
-    /// Whether all saves are done.
+    /// Whether every save is done. Not upstream's: `is_complete` is.
     #[func]
     fn get_is_done(&self) -> bool {
         self.is_done
+    }
+
+    /// Takes what a terrain's save flush did.
+    pub(crate) fn record_flush(&mut self, outcome: Option<crate::terrain::SaveFlushOutcome>) {
+        let state = tracker_state_after_flush(outcome);
+        self.total_tasks = state.total_tasks;
+        self.pending_count = state.remaining_tasks;
+        self.aborted = state.aborted;
+        self.is_done = state.complete;
     }
 
     // -----------------------------------------------------------------
     // Canonical pinned VoxelSaveCompletionTracker API (upstream 5828cbeb).
     // -----------------------------------------------------------------
 
-    /// Number of save tasks still pending (canonical
-    /// `get_remaining_tasks`). Equal to `pending_count`.
+    /// Number of saves not done yet. Zero when a terrain handed this tracker
+    /// back, since it saves before the call returns.
     #[func]
     fn get_remaining_tasks(&self) -> i32 {
         self.pending_count
     }
 
-    /// Total number of save tasks ever tracked (canonical `get_total_tasks`).
+    /// Number of saves the tracker followed: the blocks the terrain's save
+    /// had to deal with.
     #[func]
     fn get_total_tasks(&self) -> i32 {
         self.total_tasks
     }
 
-    /// Whether the tracker was aborted (canonical `is_aborted`). The
-    /// functional binding never aborts, so this stays `false` unless an
-    /// external caller flips it via `set_aborted`.
+    /// Whether a save was refused. The terrain keeps the blocks it could not
+    /// save for a later one.
     #[func]
     fn is_aborted(&self) -> bool {
         self.aborted
     }
 
-    /// Whether all tracked tasks have completed (canonical `is_complete`).
+    /// Whether every save is done. So it is whenever a terrain hands the
+    /// tracker back, whether or not the stream took every block.
     #[func]
     fn is_complete(&self) -> bool {
         self.is_done
+    }
+}
+
+/// What the four answers of a tracker are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrackerState {
+    total_tasks: i32,
+    remaining_tasks: i32,
+    aborted: bool,
+    complete: bool,
+}
+
+/// The answers of a tracker once a terrain's save flush returned: every task
+/// of that flush is done, whether or not the stream took the block. A terrain
+/// that is not ready saved nothing, and had nothing to save.
+fn tracker_state_after_flush(outcome: Option<crate::terrain::SaveFlushOutcome>) -> TrackerState {
+    let Some(outcome) = outcome else {
+        return TrackerState {
+            total_tasks: 0,
+            remaining_tasks: 0,
+            aborted: false,
+            complete: true,
+        };
+    };
+    TrackerState {
+        total_tasks: i32::try_from(outcome.total_tasks).unwrap_or(i32::MAX),
+        remaining_tasks: 0,
+        aborted: !outcome.succeeded,
+        complete: true,
     }
 }
 
@@ -3163,5 +3224,110 @@ mod tests {
         assert_eq!(validate_shadow_side(5), Ok(5));
         assert!(validate_shadow_side(-1).is_err());
         assert!(validate_shadow_side(6).is_err());
+    }
+
+    use super::{
+        channel_from_arg, count_as_i32, count_as_i64, depth_from_arg, is_valid_size,
+        tracker_state_after_flush, TrackerState, Vector3iGd,
+    };
+    use crate::terrain::SaveFlushOutcome;
+
+    /// A tracker is complete once the terrain's save returned, whether the
+    /// stream took every block or refused some, so that a script waiting for
+    /// `is_complete` never waits for long. What it refused aborts the tracker.
+    #[test]
+    fn a_tracker_is_complete_after_the_save_and_aborted_by_a_refusal() {
+        let state = tracker_state_after_flush(None);
+        assert_eq!(
+            state,
+            TrackerState {
+                total_tasks: 0,
+                remaining_tasks: 0,
+                aborted: false,
+                complete: true
+            }
+        );
+
+        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
+            total_tasks: 3,
+            succeeded: true,
+        }));
+        assert_eq!(
+            state,
+            TrackerState {
+                total_tasks: 3,
+                remaining_tasks: 0,
+                aborted: false,
+                complete: true
+            }
+        );
+
+        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
+            total_tasks: 3,
+            succeeded: false,
+        }));
+        assert_eq!(
+            state,
+            TrackerState {
+                total_tasks: 3,
+                remaining_tasks: 0,
+                aborted: true,
+                complete: true
+            }
+        );
+
+        let state = tracker_state_after_flush(Some(SaveFlushOutcome {
+            total_tasks: usize::MAX,
+            succeeded: true,
+        }));
+        assert_eq!(state.total_tasks, i32::MAX);
+    }
+
+    /// A script names eight channels and four depths by index; anything else
+    /// is none of them, which the format keeps as it is.
+    #[test]
+    fn format_arguments_name_a_channel_and_a_depth_by_index() {
+        for index in 0..8 {
+            assert_eq!(
+                channel_from_arg(index).map(|channel| channel.index()),
+                Some(index as usize)
+            );
+        }
+        assert_eq!(channel_from_arg(-1), None);
+        assert_eq!(channel_from_arg(8), None);
+        assert_eq!(channel_from_arg(i32::MAX), None);
+        assert_eq!(channel_from_arg(i32::MIN), None);
+
+        for depth in 0..4 {
+            assert_eq!(
+                depth_from_arg(depth).map(|depth| depth as u8),
+                Some(depth as u8)
+            );
+        }
+        assert_eq!(depth_from_arg(-1), None);
+        assert_eq!(depth_from_arg(4), None);
+        assert_eq!(depth_from_arg(i32::MAX), None);
+    }
+
+    /// A count too large for a script ends where the script can take it, in
+    /// the stats of the engine and in its thread count.
+    #[test]
+    fn engine_counts_end_where_a_script_can_take_them() {
+        assert_eq!(count_as_i32(0), 0);
+        assert_eq!(count_as_i32(16), 16);
+        assert_eq!(count_as_i32(usize::MAX), i32::MAX);
+        assert_eq!(count_as_i64(usize::MAX), i64::MAX);
+    }
+
+    /// A buffer size is valid while no component is negative: a zero size is
+    /// one a format gives an empty buffer for.
+    #[test]
+    fn format_buffer_size_is_valid_without_a_negative_component() {
+        assert!(is_valid_size(Vector3iGd::new(16, 16, 16)));
+        assert!(is_valid_size(Vector3iGd::new(0, 0, 0)));
+        assert!(is_valid_size(Vector3iGd::new(32, 0, 1)));
+        assert!(!is_valid_size(Vector3iGd::new(-1, 16, 16)));
+        assert!(!is_valid_size(Vector3iGd::new(16, -1, 16)));
+        assert!(!is_valid_size(Vector3iGd::new(16, 16, -1)));
     }
 }

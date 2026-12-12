@@ -265,8 +265,9 @@ the plan):
 - [ ] **Stage 4 — Terrain nodes & engine**: `VoxelViewer` is `complete`.
       `VoxelTerrain` and `VoxelLodTerrain` are `partial` over what needs the
       GPU or the legacy streaming system, which they refuse or keep stored
-      only; `VoxelNode`, `VoxelEngine` and `VoxelDataBlockEnterInfo` are
-      `partial`.
+      only; `VoxelEngine` is `complete` (the singleton, the thread count and
+      the stats of every terrain); `VoxelNode` and `VoxelDataBlockEnterInfo`
+      are `partial`.
 - [x] **Stage 5 — Blocky library surface** (complete: the models except the
       fluid one, the five attributes, `VoxelBlockyType` and
       `VoxelBlockyTypeLibrary`. Recorded: fluids are not meshed, and
@@ -281,9 +282,9 @@ the plan):
       acted on, as there are no instance generators and no instances in a
       stream.
 - [ ] **Stage 8 — Aux**: `VoxelBoxMover`, `VoxelAStarGrid3D` and the two
-      modifiers are `complete`. `VoxelVoxLoader` is a placeholder, although
-      the editor plugin parses `.vox` for real; `VoxelSaveCompletionTracker`
-      is `partial`.
+      modifiers, `VoxelVoxLoader` and `VoxelSaveCompletionTracker` are
+      `complete`. `VoxelFormat` is `complete` too: it saves the form a scene
+      of the original module holds.
 
 Done for a stage = every cohort class is `complete` in `port_status.json`
 with cited tests, or `partial`/`deferred` with a recorded reason and a
