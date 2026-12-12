@@ -3,9 +3,8 @@
 //! Ported from `storage/voxel_buffer.{h,cpp}`. Up to 8 channels of variable
 //! bit-depth (8/16/32/64-bit), two compression modes (`NONE` — fully allocated,
 //! `UNIFORM` — single default value, no allocation), ZXY memory layout
-//! (`index = y + sy*(x + sx*z)`, Y innermost). The C++ class has two allocators
-//! (DEFAULT = malloc, POOL = `VoxelMemoryPool`); in Rust both map to `Vec<u8>`,
-//! and the pool is opt-in via [`VoxelMemoryPool`].
+//! (`index = y + sy*(x + sx*z)`, Y innermost). Channels own typed vectors
+//! and can optionally recycle them through a shared [`VoxelMemoryPool`].
 //!
 //! ## `QUANTIZED_SDF_*` constants
 //!
@@ -138,8 +137,7 @@ pub enum Compression {
     Uniform = 1,
 }
 
-/// Allocator strategy. Matches `Allocator`. In Rust both use `Vec<u8>`; `Pool`
-/// routes fresh allocations through an optional [`VoxelMemoryPool`].
+/// Allocator strategy for typed channel storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Allocator {
@@ -147,6 +145,15 @@ pub enum Allocator {
     Default = 0,
     /// [`VoxelMemoryPool`] recycling (faster for many same-sized buffers).
     Pool = 1,
+}
+
+impl Allocator {
+    fn active_pool(self, pool: &Option<Arc<VoxelMemoryPool>>) -> Option<&VoxelMemoryPool> {
+        match self {
+            Self::Default => None,
+            Self::Pool => pool.as_deref(),
+        }
+    }
 }
 
 impl ChannelDepth {
@@ -293,14 +300,20 @@ impl ChannelData {
     }
 
     /// Allocate a typed buffer of `len` voxels for `depth`, zero-initialised.
-    /// Used when decompressing a uniform channel into a full array.
     #[inline]
     pub fn new_for_depth(depth: ChannelDepth, len: usize) -> Self {
+        Self::filled(depth, len, 0, None)
+    }
+
+    fn filled(depth: ChannelDepth, len: usize, value: u64, pool: Option<&VoxelMemoryPool>) -> Self {
+        if let Some(pool) = pool {
+            return pool.allocate_channel(depth, len, value);
+        }
         match depth {
-            ChannelDepth::Bit8 => Self::U8(vec![0u8; len]),
-            ChannelDepth::Bit16 => Self::U16(vec![0u16; len]),
-            ChannelDepth::Bit32 => Self::U32(vec![0u32; len]),
-            ChannelDepth::Bit64 => Self::U64(vec![0u64; len]),
+            ChannelDepth::Bit8 => Self::U8(vec![value as u8; len]),
+            ChannelDepth::Bit16 => Self::U16(vec![value as u16; len]),
+            ChannelDepth::Bit32 => Self::U32(vec![value as u32; len]),
+            ChannelDepth::Bit64 => Self::U64(vec![value; len]),
         }
     }
 
@@ -480,7 +493,21 @@ impl VoxelBuffer {
     }
 
     /// Attach a memory pool for `Allocator::Pool`. Has no effect for `Default`.
+    /// When changing pools, migrate any dense channels before releasing their
+    /// previous storage. This keeps one owner for every allocation in a buffer.
     pub fn with_pool(mut self, pool: Arc<VoxelMemoryPool>) -> Self {
+        if self.allocator == Allocator::Pool
+            && !self
+                .pool
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, &pool))
+            && self.channels.iter().any(|ch| !ch.data.is_empty())
+        {
+            let mut migrated = Self::new(self.allocator);
+            migrated.pool = Some(pool);
+            self.copy_to(&mut migrated);
+            return migrated;
+        }
         self.pool = Some(pool);
         self
     }
@@ -511,7 +538,7 @@ impl VoxelBuffer {
                 continue;
             }
             // Freed on the heap it was allocated on.
-            free_channel_data(self.allocator, self.pool.as_ref(), channel);
+            free_channel_data(self.allocator.active_pool(&self.pool), channel);
             channel.compression = Compression::Uniform;
             if depth_changes {
                 channel.depth = other_channel.depth;
@@ -552,7 +579,7 @@ impl VoxelBuffer {
     /// Free what the channels hold and set each to its default value.
     fn reset_channels(&mut self) {
         for (i, ch) in self.channels.iter_mut().enumerate() {
-            free_channel_data(self.allocator, self.pool.as_ref(), ch);
+            free_channel_data(self.allocator.active_pool(&self.pool), ch);
             ch.compression = Compression::Uniform;
             ch.defval = get_default_raw_value(channel_id_from_index(i).unwrap(), ch.depth);
         }
@@ -591,7 +618,7 @@ impl VoxelBuffer {
         }
         let channel_id = channel_id_from_index(channel_index).unwrap();
         let ch = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.depth = depth;
         ch.defval = get_default_raw_value(channel_id, depth);
         ch.compression = Compression::Uniform;
@@ -607,7 +634,7 @@ impl VoxelBuffer {
     /// Matches `clear_channel`.
     pub fn clear_channel(&mut self, channel_index: usize, clear_value: u64) {
         let ch = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.defval = clear_value;
         ch.compression = Compression::Uniform;
     }
@@ -662,7 +689,7 @@ impl VoxelBuffer {
         // Otherwise: become uniform with this value (the simplest faithful fill
         // — the C++ also leaves uniform channels uniform when fill == defval,
         // and only allocates for non-uniform fills via the per-voxel loop).
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.defval = value;
         ch.compression = Compression::Uniform;
     }
@@ -855,25 +882,24 @@ impl VoxelBuffer {
         }
     }
 
-    /// Decompress a channel (allocate and fill with its default). No-op if
-    /// already `NONE`. Matches `decompress_channel`.
+    /// Materialize a uniform channel, filling it with its default value.
+    /// Empty buffers stay uniform and do not acquire a block.
     pub fn decompress_channel(&mut self, channel_index: usize) {
-        // Snapshot the channel's immutable fields before the mutable borrow, to
-        // avoid holding `&mut channel` across the allocation.
-        let (compression, depth, defval) = {
-            let ch = &self.channels[channel_index];
-            (ch.compression, ch.depth, ch.defval)
-        };
-        if compression == Compression::None {
+        let ch = &mut self.channels[channel_index];
+        if ch.compression == Compression::None {
             return;
         }
-        let volume = Channel::size_in_bytes_for_volume(self.size, depth);
-        let voxel_count = (self.size.volume_u64()) as usize;
-        let mut data = self.alloc_typed(depth, voxel_count);
-        data.fill_u64(defval);
-        let ch = &mut self.channels[channel_index];
-        ch.data = data;
-        ch.size_in_bytes = volume as u32;
+        let voxel_count = self.size.volume_u64() as usize;
+        if voxel_count == 0 {
+            return;
+        }
+        ch.data = ChannelData::filled(
+            ch.depth,
+            voxel_count,
+            ch.defval,
+            self.allocator.active_pool(&self.pool),
+        );
+        ch.size_in_bytes = ch.data.as_bytes().len() as u32;
         ch.compression = Compression::None;
     }
 
@@ -884,7 +910,7 @@ impl VoxelBuffer {
             if self.channels[ci].compression == Compression::None && self.is_uniform(ci) {
                 let defval = self.channels[ci].data.get_u64(0);
                 let ch = &mut self.channels[ci];
-                free_channel_data(self.allocator, self.pool.as_ref(), ch);
+                free_channel_data(self.allocator.active_pool(&self.pool), ch);
                 ch.defval = defval;
                 ch.compression = Compression::Uniform;
             }
@@ -1109,12 +1135,13 @@ impl VoxelBuffer {
             self.size = new_size;
             return;
         }
+        let pool = self.allocator.active_pool(&self.pool);
         for channel in &mut self.channels {
             if channel.compression == Compression::Uniform {
                 continue;
             }
             let mut rotated =
-                ChannelData::new_for_depth(channel.depth, new_size.volume_u64() as usize);
+                ChannelData::filled(channel.depth, new_size.volume_u64() as usize, 0, pool);
             for z in 0..size.z {
                 for y in 0..size.y {
                     for x in 0..size.x {
@@ -1134,6 +1161,7 @@ impl VoxelBuffer {
                     }
                 }
             }
+            free_channel_data(pool, channel);
             channel.data = rotated;
             channel.size_in_bytes =
                 Channel::size_in_bytes_for_volume(new_size, channel.depth) as u32;
@@ -1494,22 +1522,24 @@ impl VoxelBuffer {
             "copy_channel_from requires equal channel depths"
         );
 
-        if src.compression == Compression::None {
-            // Clone the typed storage directly (same depth ⇒ same variant).
-            let data = src.data.clone();
-            let dst = &mut self.channels[channel_index];
-            free_channel_data(self.allocator, self.pool.as_ref(), dst);
-            dst.defval = src.defval;
-            dst.compression = Compression::None;
-            dst.size_in_bytes = src.size_in_bytes;
-            dst.data = data;
-            return;
-        }
-
+        let pool = self.allocator.active_pool(&self.pool);
         let dst = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), dst);
+        if src.compression == Compression::Uniform {
+            free_channel_data(pool, dst);
+        } else if dst.compression == Compression::None {
+            // Equal extent and depth allow overwriting the existing vector.
+            dst.data.as_bytes_mut().copy_from_slice(src.data.as_bytes());
+        } else {
+            dst.data = match pool {
+                Some(pool) => pool
+                    .try_clone_channel(&src.data)
+                    .unwrap_or_else(|err| panic!("channel copy failed: {err}")),
+                None => src.data.clone(),
+            };
+        }
         dst.defval = src.defval;
-        dst.compression = Compression::Uniform;
+        dst.compression = src.compression;
+        dst.size_in_bytes = src.size_in_bytes;
     }
 
     /// Copy all voxel data, channel depths, and in-memory metadata into `dst`.
@@ -1525,25 +1555,26 @@ impl VoxelBuffer {
 
     pub fn copy_to_owned(&self) -> VoxelBuffer {
         let mut dst = VoxelBuffer::new(self.allocator);
-        if let Some(pool) = &self.pool {
-            dst = dst.with_pool(pool.clone());
-        }
+        dst.pool = self.pool.clone();
         self.copy_to(&mut dst);
         dst
     }
 
     /// Fallible deep copy used by transactional persistence preparation.
-    /// Every dense channel reserves its exact typed element count before any
-    /// source bytes are copied, so allocation failure remains a recoverable
-    /// pre-publication error instead of aborting the process.
+    /// Reserve each channel before copying its values. On failure, dropping
+    /// the partial destination also returns any previously acquired blocks.
     pub(crate) fn try_copy_to_owned(
         &self,
     ) -> Result<VoxelBuffer, std::collections::TryReserveError> {
         let mut dst = VoxelBuffer::new(self.allocator);
         dst.size = self.size;
         dst.pool = self.pool.clone();
+        let pool = self.allocator.active_pool(&self.pool);
         for (source, target) in self.channels.iter().zip(dst.channels.iter_mut()) {
-            target.data = source.data.try_clone()?;
+            target.data = match pool {
+                Some(pool) => pool.try_clone_channel(&source.data)?,
+                None => source.data.try_clone()?,
+            };
             target.defval = source.defval;
             target.depth = source.depth;
             target.compression = source.compression;
@@ -1988,45 +2019,24 @@ impl VoxelBuffer {
             }
         }
     }
-
-    // ---- internal helpers ----
-
-    /// Allocate a typed voxel buffer of `voxel_count` elements for `depth`.
-    ///
-    /// Pool recycling for typed storage is deferred (the byte-oriented
-    /// `VoxelMemoryPool` is test-only in the Rust port today — no production
-    /// path selects `Allocator::Pool`). The `Allocator::Pool` API surface is
-    /// kept for C++ parity; when a production caller wires one up (likely the
-    /// Phase 5 FFI bridge), `VoxelMemoryPool` should grow per-depth typed
-    /// buckets. See audit §9.6-D7 / §11.2 M1.B.
-    fn alloc_typed(&self, depth: ChannelDepth, voxel_count: usize) -> ChannelData {
-        let _ = (self.allocator, &self.pool);
-        ChannelData::new_for_depth(depth, voxel_count)
-    }
 }
 
-/// Free a channel's data. Pool recycling for typed storage is deferred (see
-/// [`VoxelBuffer::alloc_typed`]); today this just drops the typed buffer. Free
-/// function (not a method) to avoid borrow conflicts when called while holding
-/// `&mut self.channels[i]`.
-fn free_channel_data(allocator: Allocator, pool: Option<&Arc<VoxelMemoryPool>>, ch: &mut Channel) {
-    let _ = (allocator, pool);
-    if ch.data.is_empty() {
-        ch.size_in_bytes = 0;
-        return;
+fn free_channel_data(pool: Option<&VoxelMemoryPool>, ch: &mut Channel) {
+    if !ch.data.is_empty() {
+        let data = std::mem::take(&mut ch.data);
+        if let Some(pool) = pool {
+            pool.recycle_channel(data);
+        }
     }
-    ch.data = ChannelData::default();
     ch.size_in_bytes = 0;
 }
 
 impl Drop for VoxelBuffer {
     fn drop(&mut self) {
-        // Pool recycling for typed storage is deferred (see `alloc_typed`);
-        // typed buffers are dropped normally. Kept for parity with the future
-        // pool integration.
-        let _ = (&self.allocator, &self.pool);
-        for ch in &mut self.channels {
-            ch.data = ChannelData::default();
+        if let Some(pool) = self.allocator.active_pool(&self.pool) {
+            for ch in &mut self.channels {
+                free_channel_data(Some(pool), ch);
+            }
         }
     }
 }
@@ -2703,14 +2713,7 @@ mod tests {
         assert_eq!(b.get_voxel(0, 0, 0, ChannelId::Type.index()), 11);
     }
 
-    // Pool recycling for typed channel storage (`ChannelData`) is deferred —
-    // see audit §9.6-D7 / §11.2 M1.B and `VoxelBuffer::alloc_typed`. The byte-
-    // oriented `VoxelMemoryPool` no longer intercepts typed allocations, so
-    // these three `Allocator::Pool` round-trip tests would under-count. They
-    // are re-enabled once `VoxelMemoryPool` grows per-depth typed buckets (or a
-    // production caller wires a pool up, likely in Phase 5).
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
     fn copy_channel_from_allocates_through_destination_pool() {
         let mut src = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
         src.set_voxel(11, 0, 0, 0, ChannelId::Type.index());
@@ -2910,7 +2913,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
     fn pool_allocator_round_trip() {
         let pool = Arc::new(VoxelMemoryPool::new());
         {
@@ -2920,12 +2922,149 @@ mod tests {
             assert_eq!(vb.get_voxel(0, 0, 0, ChannelId::Type.index()), 1);
             // Drop returns the allocation to the pool.
         }
-        // Pool should have some memory after the drop (used_blocks back to 0).
         assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.used_memory(), 0);
+        assert_eq!(pool.total_memory(), 128);
     }
 
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
+    fn empty_buffer_never_acquires_a_block() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        vb.decompress_channel(0);
+        vb.compress_uniform_channels();
+        assert_eq!(vb.channel_compression(0), Compression::Uniform);
+        assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
+    fn typed_pool_keeps_depths_separate_and_reuses_capacity_without_padding() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        let ci = ChannelId::Type.index();
+        // Every request rounds up to 32 bytes but requires its own element type.
+        for (i, depth) in [
+            ChannelDepth::Bit8,
+            ChannelDepth::Bit16,
+            ChannelDepth::Bit32,
+            ChannelDepth::Bit64,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let width = depth.byte_size();
+            let count = 16 / width + 1;
+            vb.create(Vector3i::new(count as i32, 1, 1));
+            vb.set_channel_depth(ci, depth);
+            vb.set_voxel(42, 0, 0, 0, ci);
+            let ptr = vb.channel_bytes(ci).as_ptr();
+            assert_eq!(vb.channel_data(ci).depth(), depth);
+            assert_eq!(vb.channel_bytes(ci).len(), count * width);
+            assert_eq!(pool.used_memory(), 32);
+            assert_eq!(pool.total_memory(), (i as u64 + 1) * 32);
+
+            vb.create(Vector3i::new((32 / width) as i32, 1, 1));
+            vb.clear_channel(ci, 13);
+            vb.decompress_channel(ci);
+            assert_eq!(vb.channel_bytes(ci).as_ptr(), ptr);
+            assert_eq!(vb.channel_bytes(ci).len(), 32);
+            assert!(vb.is_uniform(ci));
+            assert_eq!(vb.get_voxel(0, 0, 0, ci), 13);
+            vb.compress_uniform_channels();
+            assert_eq!(pool.used_blocks(), 0);
+            assert_eq!(pool.used_memory(), 0);
+        }
+        pool.clear_unused_blocks();
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
+    fn changing_pools_preserves_values_and_releases_to_the_original_pool() {
+        let a = Arc::new(VoxelMemoryPool::new());
+        let b = Arc::new(VoxelMemoryPool::new());
+        let ci = ChannelId::Type.index();
+        let size = Vector3i::new(2, 3, 5);
+        let mut source = VoxelBuffer::new(Allocator::Pool);
+        source.create(size);
+        source.set_voxel(55, 1, 2, 4, ci);
+        source.set_block_metadata(MetadataValue::Int(7));
+        let source = source.with_pool(a.clone());
+        assert_eq!(a.used_memory(), 64);
+        let ptr = source.channel_bytes(ci).as_ptr();
+        let source = source.with_pool(a.clone());
+        assert_eq!(source.channel_bytes(ci).as_ptr(), ptr);
+        let mut source = source.with_pool(b.clone());
+        assert_eq!(a.used_blocks(), 0);
+        assert_eq!(b.used_memory(), 64);
+        assert_eq!(source.get_voxel(1, 2, 4, ci), 55);
+        assert_eq!(source.block_metadata(), &MetadataValue::Int(7));
+
+        let mut dst = VoxelBuffer::new(Allocator::Pool).with_pool(a.clone());
+        dst.create(size);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(dst.channel_bytes(ci).as_ptr(), ptr);
+        source.set_voxel(99, 1, 2, 4, ci);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(dst.channel_bytes(ci).as_ptr(), ptr);
+        assert_eq!(dst.get_voxel(1, 2, 4, ci), 99);
+        dst.copy_format(&source);
+        assert_eq!(a.used_blocks(), 0);
+        assert_eq!(dst.channel_compression(ci), Compression::Uniform);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(b.used_blocks(), 2);
+        source.fill(17, ci);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(b.used_blocks(), 0);
+        assert_eq!(dst.channel_default(ci), 17);
+    }
+
+    #[test]
+    fn pooled_copy_rotation_and_fallible_clone_account_live_channels() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        vb.create(Vector3i::new(2, 3, 1));
+        for ci in 0..4 {
+            vb.set_channel_depth(ci, ChannelDepth::from_index(ci as u8).unwrap());
+            vb.set_voxel(19, 0, 0, 0, ci);
+        }
+        let mut clone = vb.try_copy_to_owned().unwrap();
+        assert_eq!(pool.used_blocks(), 8);
+        assert_eq!(pool.used_memory(), 2 * 8 * (1 + 2 + 4 + 8));
+        assert_eq!(vb.difference_bounds(&clone), None);
+        clone.rotate_90_all(2, 1);
+        assert_eq!(pool.used_blocks(), 8);
+        clone.rotate_90_all(2, -1);
+        assert_eq!(vb.difference_bounds(&clone), None);
+        clone.clear();
+        assert_eq!(pool.used_blocks(), 4);
+        let copy = vb.copy_to_owned();
+        assert_eq!(pool.used_blocks(), 8);
+        pool.clear();
+        assert_eq!(pool.total_memory(), 240);
+        assert_eq!(pool.used_memory(), 240);
+        std::thread::spawn(move || drop(copy)).join().unwrap();
+        assert_eq!(pool.used_blocks(), 4);
+        vb.set_channel_depth(0, ChannelDepth::Bit16);
+        assert_eq!(pool.used_memory(), 112);
+        drop(vb);
+        assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.used_memory(), 0);
+    }
+
+    #[test]
+    fn default_allocator_never_charges_an_attached_pool() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::with_size(Vector3i::splat(3)).with_pool(pool.clone());
+        vb.set_voxel(15, 0, 0, 0, 0);
+        let copy = vb.try_copy_to_owned().unwrap();
+        assert_eq!(pool.used_blocks(), 0);
+        drop(copy);
+        drop(vb);
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
     fn create_recycles_existing_pooled_channel_data() {
         let pool = Arc::new(VoxelMemoryPool::new());
         let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());

@@ -249,6 +249,13 @@ impl ThreadedTaskRunner {
         let count = count.min(Self::MAX_THREADS);
         self.shared.thread_count.store(count, Ordering::SeqCst);
 
+        if count == 0 {
+            // Pair the notification with the predicate under the same
+            // mutex. A stopped pool cannot drain queued work on its own.
+            let _state = self.shared.lock_state();
+            self.shared.cvar.notify_all();
+        }
+
         // Threads that already left need no joining.
         self.handles.retain(|handle| !handle.is_finished());
 
@@ -422,10 +429,7 @@ impl ThreadedTaskRunner {
     }
 
     pub fn wait_for_all_tasks(&self) {
-        let mut state = self.shared.lock_state();
-        while state.has_pending_or_running_tasks() || self.shared.has_staged_tasks() {
-            state = self.shared.wait(state);
-        }
+        self.shared.wait_until_idle();
     }
 
     pub fn try_drain_completed_into(
@@ -555,13 +559,11 @@ pub fn runners_stats() -> RunnersStats {
     stats
 }
 
-/// Waits until no runner alive has a task waiting or running.
+/// Wait for active pools to drain. Paused pools keep their queues until
+/// restarted, but any workers still finishing a task are included.
 pub fn wait_for_all_runners() {
     for shared in live_runners() {
-        let mut state = shared.lock_state();
-        while state.has_pending_or_running_tasks() || shared.has_staged_tasks() {
-            state = shared.wait(state);
-        }
+        shared.wait_until_idle();
     }
 }
 
@@ -607,6 +609,18 @@ impl Default for Shared {
 }
 
 impl Shared {
+    fn wait_until_idle(&self) {
+        let mut state = self.lock_state();
+        while state.running_count != 0
+            || state.refreshing_count != 0
+            || (!state.stopping
+                && self.thread_count.load(Ordering::SeqCst) != 0
+                && (state.has_queued_tasks() || self.has_staged_tasks()))
+        {
+            state = self.wait(state);
+        }
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, RunnerState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -667,13 +681,6 @@ struct RunnerState {
 }
 
 impl RunnerState {
-    fn has_pending_or_running_tasks(&self) -> bool {
-        !self.tasks.is_empty()
-            || !self.spinning_tasks.is_empty()
-            || self.running_count != 0
-            || self.refreshing_count != 0
-    }
-
     fn has_queued_tasks(&self) -> bool {
         !self.tasks.is_empty() || !self.spinning_tasks.is_empty()
     }
@@ -2139,8 +2146,30 @@ mod tests {
         }
     }
 
-    /// The stats add up what every runner of the process does: its threads,
-    /// the tasks running and their names, and which of them mesh or stream.
+    #[test]
+    fn paused_runner_does_not_strand_global_waiters_or_discard_queued_tasks() {
+        let mut runner = ThreadedTaskRunner::new(0);
+        let ran = Arc::new(AtomicBool::new(false));
+        runner.enqueue(scheduled(
+            Box::new(FinishedMarkerTask { ran: ran.clone() }),
+            TaskLane::Parallel,
+        ));
+        let shared = runner.shared.clone();
+        let (done, completed) = mpsc::channel();
+        let waiter = thread::spawn(move || {
+            shared.wait_until_idle();
+            let _ = done.send(());
+        });
+        let result = completed.recv_timeout(Duration::from_secs(2));
+        let queued = runner.remaining_task_count();
+        runner.set_thread_count(1);
+        runner.wait_for_all_tasks();
+        waiter.join().unwrap();
+        assert!(result.is_ok());
+        assert_eq!(queued, 1);
+        assert!(ran.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn the_stats_of_the_runners_tell_what_runs() {
         let (meshing_tx, meshing_rx) = mpsc::channel();
