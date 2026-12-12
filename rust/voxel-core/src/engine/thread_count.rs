@@ -5,6 +5,7 @@
 //! take the same count from: the one that was set, or an automatic one.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// The least count a pool has.
 const MINIMUM: usize = 1;
@@ -17,7 +18,11 @@ const RATIO_OVER_MAX: f32 = 0.5;
 /// picks for its own: half the threads of the machine, rounded, and at least
 /// one, leaving one to the rest of the program when there are three or more.
 pub fn automatic_thread_count() -> usize {
-    thread_count_for_hardware(hardware_threads())
+    // Every terrain checks this on every frame. Querying CPU affinity and
+    // cgroup quotas there costs more than an idle terrain update. Sample once
+    // at startup, as upstream does. Explicit pool resizing stays live.
+    static AUTOMATIC: OnceLock<usize> = OnceLock::new();
+    *AUTOMATIC.get_or_init(|| thread_count_for_hardware(hardware_threads()))
 }
 
 /// [`automatic_thread_count`](self) for a machine of `hardware_threads` threads.
