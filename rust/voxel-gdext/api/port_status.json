@@ -12,27 +12,29 @@
   "deferred": "The canonical feature is intentionally unavailable or has no functional binding yet."
  },
  "status_counts": {
-  "complete": 50,
-  "partial": 16,
+  "complete": 61,
+  "partial": 5,
   "deferred": 7
  },
  "classes": [
   {
    "name": "FastNoise2",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "FastNoise2",
-   "evidence": "Full pinned surface present: all 6 methods and 22 properties with pinned defaults, all 33 constants, remap applied with the upstream Remap formula and terrace with the upstream Terrace construction (smoothness normalized to [0,1]), generate_image implemented (compressed images rejected, pixels normalized by the observed sample range, non-tileable; tiling logs a one-time warning) and covered by the api smoke test. sample_2d samples in true 2D and sample_3d in 3D, and every setting of the resource is read into the engine, the domain warp included; the FastNoise2_2D and FastNoise2_3D nodes of a graph give what the resource gives, the terrace and the remap included. Honest partial: this port substitutes the FastNoiseLite engine for the C++ FastNoise2 library (no numeric parity with FastNoise2, get_simd_level always scalar), encoded_node_tree is stored but not decoded, and cellular index-based lookups approximate via distance variants.",
+   "evidence": "Scalar implementation of the six built-in sources and all 42 generator types in the pinned FastNoise2 encoded tree format. The graph and resource share the decoded tree. The fixture suite compares raw scalar C++ values for 2D, 3D and tileable output. Godot tests cover cellular indices, property changes, cache invalidation, invalid input and packed image writes. The backend reports Scalar. Encoded graphs have size, depth and evaluation limits.",
    "source_paths": [
     "upstream:doc/classes/FastNoise2.xml",
-    "rust/voxel-gdext/src/resources3.rs"
+    "rust/voxel-gdext/src/resources3.rs",
+    "rust/voxel-core/src/generators/fast_noise2/scalar.rs",
+    "rust/voxel-core/src/generators/fast_noise2/tree.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/src/resources3.rs#fastnoise2_constants_match_pinned_enum_values",
-    "rust/voxel-gdext/src/resources3.rs#fastnoise2_generate_image_normalization_uses_observed_range",
     "rust/voxel-gdext/smoke_test/api_test.gd#fastnoise2_generate_image_writes_pixels",
     "rust/voxel-gdext/src/resources3.rs#fastnoise2_config_carries_every_setting_to_the_engine",
-    "rust/voxel-gdext/smoke_test/graph_function.gd#noise_nodes"
+    "rust/voxel-gdext/smoke_test/graph_function.gd#noise_nodes",
+    "rust/voxel-gdext/smoke_test/api_test.gd#fastnoise2_encoded_node_tree"
    ]
   },
   {
@@ -62,7 +64,7 @@
    "behavioral_tests": [
     "rust/voxel-gdext/src/resources2.rs#block_serializer_compression_mapping_is_canonical",
     "rust/voxel-gdext/src/resources2.rs#block_serializer_round_trips_none_and_lz4",
-    "rust/voxel-gdext/src/resources2.rs#block_serializer_rejects_zstd_without_feature",
+    "rust/voxel-gdext/src/resources2.rs#block_serializer_respects_linked_zstd_support",
     "rust/voxel-gdext/smoke_test/api_test.gd#block_serializer_round_trips_bytes"
    ]
   },
@@ -141,15 +143,17 @@
   },
   {
    "name": "VoxelBlockyFluid",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelBlockyFluid",
-   "evidence": "The class is registered and the material and flow settings a model bakes from it are stored. Fluids are not meshed in this port yet, so no surface is drawn from them.",
+   "evidence": "The baked fluid supplies the shared material, flow UVs and optional dip for unsupported shallow water. Resource edits invalidate the baked models for the next build.",
    "source_paths": [
     "upstream:doc/classes/VoxelBlockyFluid.xml",
     "rust/voxel-gdext/src/blocky_model.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/blocky_parity.gd#fluid_surfaces"
+   ]
   },
   {
    "name": "VoxelBlockyLibrary",
@@ -229,15 +233,17 @@
   },
   {
    "name": "VoxelBlockyModelFluid",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelBlockyModelFluid",
-   "evidence": "The class is registered with the whole VoxelBlockyModel surface, and its fluid and level are baked into the model table. Fluids are not meshed in this port yet: a voxel with a fluid model shows nothing.",
+   "evidence": "Bakes fluid identity and level in both library types. Meshes have sloped tops and side faces derived from neighboring levels, including cells in adjacent blocks. Covered tops disappear and the fluid contributes no mesh collision.",
    "source_paths": [
     "upstream:doc/classes/VoxelBlockyModelFluid.xml",
     "rust/voxel-gdext/src/blocky_model.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/blocky_parity.gd#fluid_surfaces"
+   ]
   },
   {
    "name": "VoxelBlockyModelMesh",
@@ -516,10 +522,10 @@
   },
   {
    "name": "VoxelGeneratorScript",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelGeneratorScript",
-   "evidence": "Registered with upstream's two callbacks as script virtuals, so a GDScript extending the class overrides `_generate_block(out_buffer, origin_in_voxels, lod)` and `_get_used_channels_mask()` without a warning. The engine calls them on its paging threads, as upstream does: every block arrives as a new empty buffer in the terrain's format, at a block corner, and what the script leaves in it is the block; both terrains page through it. A resource of the class without a script warns once and generates nothing. The callbacks need gdext's thread-safe bindings (crate feature `script-callbacks`, opt-in: a plain build has no script classes, `--features script-callbacks` has). Missing: the inherited `generate_block`. The script virtual takes its Rust name, and gdext 0.5 cannot register a second function under a chosen name (`#[func(rename)]` keeps the quotes).",
+   "evidence": "Registered with upstream's two callbacks as script virtuals, so a GDScript extending the class overrides `_generate_block(out_buffer, origin_in_voxels, lod)` and `_get_used_channels_mask()` without a warning. The engine calls them on its paging threads, as upstream does: every block arrives as a new empty buffer in the terrain's format, at a block corner, and what the script leaves in it is the block; both terrains page through it. A resource of the class without a script warns once and generates nothing. The callbacks need gdext's thread-safe bindings (crate feature `script-callbacks`, opt-in: a plain build has no script classes, `--features script-callbacks` has). generate_block dispatches to the script using a fresh buffer in the requested format.",
    "source_paths": [
     "upstream:doc/classes/VoxelGeneratorScript.xml",
     "rust/voxel-gdext/src/script_callbacks.rs"
@@ -576,13 +582,14 @@
    "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelInstanceComponent",
-   "evidence": "Registered with canonical name and correct parent class. The class has 0 pinned methods, properties, signals, and constants in the upstream XML, so the complete criterion is trivially satisfied for the API surface. At least one executable behavioral test exercises the class registration and core contract.",
+   "evidence": "An attached Node tracks removal of a scene instance. The instancer reuses a component on a direct child or creates one. Persistent scene layers capture local transforms and removals.",
    "source_paths": [
     "upstream:doc/classes/VoxelInstanceComponent.xml",
     "rust/voxel-gdext/src/resources3.rs"
    ],
    "behavioral_tests": [
-    "rust/voxel-gdext/src/resources3.rs#instance_component_is_registered_with_default_visibility"
+    "rust/voxel-gdext/src/resources3.rs#instance_component_is_registered_with_default_visibility",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_scenes"
    ]
   },
   {
@@ -616,14 +623,16 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelInstanceLibraryItem",
-   "evidence": "Registered with every pinned property and method. How items scatter and how the ground under an instance is judged (`floating_sdf_offset_along_normal`, `floating_sdf_threshold`) is what the instancer does. `generator` and `persistent` are kept but not acted on: this port has no instance generators and does not save instances in the stream, and assigning either prints a warning. gdext cannot make one extension class inherit another, so `generator` is typed `Resource` and the other kinds of item are siblings, not subclasses. `name` is empty by default, as upstream's is.",
+   "evidence": "Registered with every pinned property and method. How items scatter and how the ground under an instance is judged (`floating_sdf_offset_along_normal`, `floating_sdf_threshold`) is what the instancer does. Persistent LOD0 layers managed by the instancer survive unloading and terrain recreation with the same VoxelStreamMemory and library IDs. Scene layers track local position, rotation, uniform scale and removal in the original block. The generator property still needs the deferred VoxelInstanceGenerator.",
    "source_paths": [
     "upstream:doc/classes/VoxelInstanceLibraryItem.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_library_items",
-    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_edits"
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_edits",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_items",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_scenes"
    ]
   },
   {
@@ -631,7 +640,7 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelInstanceLibraryMultiMeshItem",
-   "evidence": "Registered item drawn with `MultiMeshInstance3D` nodes: up to four meshes as levels of detail with their distance ratios and `hide_beyond_max_lod`, the look of the item (`material_override`, `render_layer`, `cast_shadow`, `gi_mode`), a `scene` or `setup_from_template` giving it both, `removal_behavior` with `removal_scene`, and the `_on_instance_removed` callback, which a script overrides. The collision members give the instances colliders: `collision_shapes` is a list alternating a `Shape3D` and its transform on the instance (a list of odd length, or with an entry of another type, is refused as a whole), `collision_layer` and `collision_mask` the layers of the collider bodies, `get_collider_group_names` and `set_collider_group_names` the groups they join, and `collision_distance` where they exist: at every distance while negative, none at 0, and within that distance of a viewer when positive. A template scene whose root is a physics body gives the item its shapes, layers and persistent groups. `set_collider_group_names` takes an untyped array where upstream types the names, as gdext rejects the literals a script passes. Remains partial: `generator` and `persistent` are kept but not acted on, as the port has no instance generators and does not save instances in the stream.",
+   "evidence": "Registered item drawn with `MultiMeshInstance3D` nodes: up to four meshes as levels of detail with their distance ratios and `hide_beyond_max_lod`, the look of the item (`material_override`, `render_layer`, `cast_shadow`, `gi_mode`), a `scene` or `setup_from_template` giving it both, `removal_behavior` with `removal_scene`, and the `_on_instance_removed` callback, which a script overrides. The collision members give the instances colliders: `collision_shapes` is a list alternating a `Shape3D` and its transform on the instance (a list of odd length, or with an entry of another type, is refused as a whole), `collision_layer` and `collision_mask` the layers of the collider bodies, `get_collider_group_names` and `set_collider_group_names` the groups they join, and `collision_distance` where they exist: at every distance while negative, none at 0, and within that distance of a viewer when positive. A template scene whose root is a physics body gives the item its shapes, layers and persistent groups. `set_collider_group_names` takes an untyped array where upstream types the names, as gdext rejects the literals a script passes. Persistent LOD0 layers managed by the instancer survive unloading and terrain recreation with the same VoxelStreamMemory and library IDs. Removing an instance collider also removes the instance. The generator property still needs the deferred VoxelInstanceGenerator.",
    "source_paths": [
     "upstream:doc/classes/VoxelInstanceLibraryMultiMeshItem.xml",
     "rust/voxel-gdext/src/resources3.rs"
@@ -642,7 +651,10 @@
     "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_template_and_callback",
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_shape_list",
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_colliders",
-    "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_template"
+    "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_template",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_items",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_large_instance_blocks",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_blocky_boundary"
    ]
   },
   {
@@ -650,13 +662,15 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelInstanceLibrarySceneItem",
-   "evidence": "Registered item that instantiates its `scene` once per instance, a tree of nodes with a `Node3D` root: the instancer spawns them, counts them, and removes them with their block. Its base properties are those of `VoxelInstanceLibraryItem`, whose `generator` and `persistent` are kept but not acted on; gdext cannot make one extension class inherit another, so this is a sibling of the base class.",
+   "evidence": "Registered item that instantiates its `scene` once per instance, a tree of nodes with a `Node3D` root: the instancer spawns them, counts them, and removes them with their block. Persistent LOD0 layers managed by the instancer survive unloading and terrain recreation with the same VoxelStreamMemory and library IDs. Scene layers track local position, rotation, uniform scale and removal in the original block. The generator property still needs the deferred VoxelInstanceGenerator.",
    "source_paths": [
     "upstream:doc/classes/VoxelInstanceLibrarySceneItem.xml",
     "rust/voxel-gdext/src/resources3.rs"
    ],
    "behavioral_tests": [
-    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_library_items"
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_library_items",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_items",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_scenes"
    ]
   },
   {
@@ -684,7 +698,10 @@
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_colliders",
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_distance",
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_up_mode",
-    "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_fading"
+    "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_fading",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_large_instance_blocks",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_blocky_boundary",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_live_grid_change"
    ]
   },
   {
@@ -706,11 +723,15 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelLodTerrain",
-   "evidence": "Registered and a real runtime: owns a VoxelTerrainCore built via new_variable_lod, drives try_process through the production Variable LOD planner (clipbox streaming), consumes mesh lifecycle and RenderTopologyChanged events (u_transition_mask), uploads ArrayMeshes, and emits regular-only collision surfaces. `generate_collisions` is on by default and `collision_lod_count` picks the levels that get colliders, applied to the blocks already shown. `collision_update_delay` makes the collider of a block wait that long, at most 4000 ms, between two updates, while its meshes show at once. `process_callback` picks whether the terrain updates on idle, on physics, or not at all. The look upstream `VoxelNode` gives it (`render_layers_mask`, `gi_mode`, `cast_shadow`) reaches every mesh block. `get_data_block_region_extent` is the reach of the finest blocks around a viewer. The debug draw is a line overlay rebuilt from what the terrain holds, by its flags: resident blocks as octree nodes, volume bounds, the clipbox of each viewer per level, edited blocks, voxels with metadata, loaded or active blocks in the colours upstream gives their uses, the bounds of the modifiers, and, for ten frames, the meshes an edit rebuilt and the area it edited. `convert_to_nodes` builds the terrain as plain nodes under its `NODE_CONVERSION_INCLUDE_*` flags, `debug_dump_as_scene` saves them as a scene, and `debug_print_sdf_top_down` slices the signed distance per level. Refused with an error, and kept at what the port does: `streaming_system` (it always streams with clipboxes), `threaded_update_enabled`, `full_load_mode_enabled`, `lod_fade_duration` and `use_gpu_generation`, which need what is not ported. Stored as upstream stores it at the pinned commit, where nothing reads it: `cache_generated_blocks`. Stored only, as they need the GPU path: `debug_draw_shadow_occluders` and the `normalmap_*` properties. `get_normalmap_generator_override` answers a `Resource` that is a generator, or null, and its setter takes one and refuses another resource: the port makes no normalmaps yet, so it keeps the generator without using it. Modifiers: child VoxelModifierSphere and VoxelModifierMesh nodes are applied to the blocks the terrain generates, and the loaded blocks they cover are regenerated when they change (modifiers smoke scene). Upstream's defaults: `lod_distance` and `secondary_lod_distance` are 48 and the bounds are infinite. The terrain streams, so an edit needs the blocks it touches loaded, and the parent levels it is downscaled into. Nothing loads while there is no viewer: one added long after the terrain began processing brings the blocks of every level with none stuck coarse, and its leaving takes them (upstream `5c13111d`). `save_modified_blocks` saves on the calling thread before it returns, where upstream queues the saves, and hands back a `VoxelSaveCompletionTracker` that is complete and counts the blocks; one the stream refused aborts it and stays for a later save. Its tasks run on a pool of its own, of half the machine's threads unless `VoxelEngine.set_thread_count` set another count.",
+   "evidence": "Registered and a real runtime: owns a VoxelTerrainCore built via new_variable_lod, drives try_process through the production Variable LOD planner (clipbox streaming), consumes mesh lifecycle and RenderTopologyChanged events (u_transition_mask), uploads ArrayMeshes, and emits regular-only collision surfaces. `generate_collisions` is on by default and `collision_lod_count` picks the levels that get colliders, applied to the blocks already shown. `collision_update_delay` makes the collider of a block wait that long, at most 4000 ms, between two updates, while its meshes show at once. `process_callback` picks whether the terrain updates on idle, on physics, or not at all. The look upstream `VoxelNode` gives it (`render_layers_mask`, `gi_mode`, `cast_shadow`) reaches every mesh block. `get_data_block_region_extent` is the reach of the finest blocks around a viewer. The debug draw is a line overlay rebuilt from what the terrain holds, by its flags: resident blocks as octree nodes, volume bounds, the clipbox of each viewer per level, edited blocks, voxels with metadata, loaded or active blocks in the colours upstream gives their uses, the bounds of the modifiers, and, for ten frames, the meshes an edit rebuilt and the area it edited. `convert_to_nodes` builds the terrain as plain nodes under its `NODE_CONVERSION_INCLUDE_*` flags, `debug_dump_as_scene` saves them as a scene, and `debug_print_sdf_top_down` slices the signed distance per level. Optional threaded updates prepare clipbox, visual and collision coverage, and hold changes on a worker. The terrain revalidates the result before publishing. Transition masks follow the active visual frontier. The camera-facing blocks can fade on visibility and mask changes. Streaming uses clipboxes exclusively. The legacy single-viewer octree and multi-viewer clipboxes share the coverage frontier. Switching modes retains ownership until the new demand is checked. Clipboxes remain the default. The terrain supports 1 to 23 levels chosen before ready. GPU generation remains deferred. Stored as upstream stores it at the pinned commit, where nothing reads it: `cache_generated_blocks`. The normalmap properties require the deferred GPU path. Blocky occluders follow the shadow debug switch. `get_normalmap_generator_override` answers a `Resource` that is a generator, or null, and its setter takes one and refuses another resource: the port makes no normalmaps yet, so it keeps the generator without using it. Modifiers: child VoxelModifierSphere and VoxelModifierMesh nodes are applied to the blocks the terrain generates, and the loaded blocks they cover are regenerated when they change (modifiers smoke scene). Upstream's defaults: `lod_distance` and `secondary_lod_distance` are 48 and the bounds are infinite. By default the terrain streams, so an edit needs the blocks it touches loaded, and the parent levels it is downscaled into. In streaming mode nothing loads while there is no viewer: one added long after the terrain began processing brings the blocks of every level with none stuck coarse, and its leaving takes them (upstream `5c13111d`). `save_modified_blocks` captures the current revisions and queues voxel writes. The tracker follows durable completion. `flush_pending_saves` remains a synchronous barrier. Each terrain uses its own worker pool. Full-load mode is configured before the node enters the tree. It starts immediately with a generator alone and loads a memory stream on a worker. It keeps edited blocks and their parents independently of the viewers. The mesh grid can change between 16 and 32 at runtime, preserving dirty voxels, active saves and persistent instance layers. Storage, saves and voxel edits stay on the 16-voxel data grid.",
    "source_paths": [
     "upstream:doc/classes/VoxelLodTerrain.xml",
     "rust/voxel-gdext/src/resources2.rs",
-    "rust/voxel-core/src/modifiers/stack.rs"
+    "rust/voxel-core/src/modifiers/stack.rs",
+    "rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs",
+    "rust/voxel-core/src/terrain/variable_lod_coverage/transitions.rs",
+    "rust/voxel-core/src/terrain/voxel_terrain_core/mesh_grid.rs",
+    "rust/voxel-core/src/terrain/clipbox_coordinator/octree.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/variable_lod_3.gd#_ready",
@@ -722,7 +743,16 @@
     "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_collider_update_delay",
     "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_process_callback",
     "rust/voxel-gdext/smoke_test/instancer_collision.gd#_check_normalmap_override",
-    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_late_viewer"
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_late_viewer",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_full_load",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_volume_contract",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_async_save_checks",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_threaded_update",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_lod_fading",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_mesh_grid",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_live_grid_change",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_octree_streaming",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_lod_depths"
    ]
   },
   {
@@ -757,10 +787,10 @@
   },
   {
    "name": "VoxelMesherBlocky",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelMesherBlocky",
-   "evidence": "Full pinned surface exposed: both own methods, all members, the constants, build_mesh and the padding getters running the configured core mesher. The library is honored: a VoxelBlockyLibrary bakes its models and a VoxelBlockyTypeLibrary its types, with tiles per side, the materials of their surfaces and their collision boxes, which the rays and the box mover read as well. Remains partial: tint_mode is inert (the color-channel TintSampler is a deferred core port) and the six shadow_occluder_* flags are stored but inert (the core shadow-occluder generator exists and is tested, but is not wired into the build/output pipeline).",
+   "evidence": "Full pinned surface exposed: both own methods, all members, the constants, build_mesh and the padding getters running the configured core mesher. The library is honored: a VoxelBlockyLibrary bakes its models and a VoxelBlockyTypeLibrary its types, with tiles per side, the materials of their surfaces and their collision boxes, which the rays and the box mover read as well. The color channel tints the model vertices. The six shadow flags select occluder faces on covered sides and terrain edits rebuild them.",
    "source_paths": [
     "upstream:doc/classes/VoxelMesherBlocky.xml",
     "rust/voxel-gdext/src/resources.rs"
@@ -768,7 +798,9 @@
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/blocky_parity.gd#cube_tiles_through_the_terrain",
     "rust/voxel-gdext/smoke_test/blocky_parity.gd#surface_materials",
-    "rust/voxel-gdext/smoke_test/type_library.gd#terrain_meshed_with_types"
+    "rust/voxel-gdext/smoke_test/type_library.gd#terrain_meshed_with_types",
+    "rust/voxel-gdext/smoke_test/blocky_parity.gd#fluid_surfaces",
+    "rust/voxel-gdext/smoke_test/blocky_parity.gd#shadow_occluders_and_tint"
    ]
   },
   {
@@ -790,17 +822,19 @@
   },
   {
    "name": "VoxelMesherTransvoxel",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelMesherTransvoxel",
-   "evidence": "Full pinned surface exposed: all seven members with pinned defaults, three TEXTURES_* constants (the deprecated TEXTURES_BLEND_4_OVER_16 alias is intentionally not registered), build_transition_mesh (per-direction, validated 0..=5), re-declared build_mesh and padding getters (1/2). sdf_channel, edge_clamp_margin (GD default 0.02, core default kept 0.0 so C++ parity goldens are unaffected) and transitions_enabled now genuinely drive the core mesher — the terrain resolver previously discarded the whole config. Remains partial: texturing_mode 1/2 and textures_ignore_air_voxels are stored-but-inert (core texturing machinery exists but is not wired into the regular/transition kernels) and the three mesh_optimization_* properties are inert (no optimizer in voxel-core) — both are large deferred core fronts.",
+   "evidence": "Regular and transition meshes use the selected SDF channel, edge margin and texturing mode. Mixel4 optionally ignores air. Single S4 uses 8-bit texture indices. Both export packed indices and weights through CUSTOM1. The optional pure-Rust quadric simplifier uses the target ratio and normalized error threshold on regular cells, preserving seams, transition data and collision ranges. Its collapse order can differ from C++ meshoptimizer.",
    "source_paths": [
     "upstream:doc/classes/VoxelMesherTransvoxel.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/src/resources.rs#transvoxel_core_mesher_from_config_maps_all_fields",
-    "rust/voxel-gdext/smoke_test/mesher_api.gd#transvoxel_build_mesh_and_transition_mesh"
+    "rust/voxel-gdext/smoke_test/mesher_api.gd#transvoxel_build_mesh_and_transition_mesh",
+    "rust/voxel-gdext/smoke_test/mesher_api.gd#transvoxel_texturing",
+    "rust/voxel-gdext/smoke_test/mesher_api.gd#transvoxel_mesh_optimization"
    ]
   },
   {
@@ -854,15 +888,20 @@
   },
   {
    "name": "VoxelNode",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelNode",
-   "evidence": "Registered as the base upstream gives its terrain nodes, with its methods and properties. gdext classes cannot inherit each other, so `VoxelTerrain` and `VoxelLodTerrain` are its siblings and each carries these members itself, where they work: generator, mesher, stream, `render_layers_mask`, `gi_mode` and `cast_shadow`. On a `VoxelNode` of its own they are kept only, `format` included. `save_modified_blocks` on it hands back an empty, complete tracker: it holds no voxels.",
+   "evidence": "Abstract, matching the pinned registration. ClassDB verifies all seven properties, both accessors for each, three methods and all three conversion flags on the base and both concrete volumes. Both terrains exercise the resource, lighting, render layer, shadow, save, tool and conversion contracts. As with the other gdext bases, the concrete classes declare the surface on Node3D directly. GDScript must use the concrete class or Node3D for type annotations.",
    "source_paths": [
     "upstream:doc/classes/VoxelNode.xml",
     "rust/voxel-gdext/src/voxel_buffer.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_volume_contract",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_node_checks",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_async_save_checks",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#_ready"
+   ]
   },
   {
    "name": "VoxelRaycastResult",
@@ -885,34 +924,38 @@
    "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelSaveCompletionTracker",
-   "evidence": "The four pinned methods are registered and checked in Godot on the trackers `save_modified_blocks` hands back. This port saves on the thread that asks, before the call returns, where upstream queues the saves: so a tracker is complete when a script gets it, `get_remaining_tasks` is 0, and `get_total_tasks` the number of blocks that save had to deal with, a second save having none. When the stream refused a block, the tracker is aborted and the terrain keeps the block for a later save, which the check follows to the one that saves it; upstream completes its tracker after a refused save too, and aborts one only when a task could not run. A terrain that is not ready has nothing to save and gives an empty tracker. This port's own: `mark_pending`, `mark_done`, `get_pending_count` and `get_is_done`, for a script counting its own.",
+   "evidence": "Each request tracks the generations queued by save_modified_blocks until the stream acknowledges their checkpoint. Repeated calls do not recount the same generation. Manual script counters are independent. Failure aborts the affected tracker and retains payloads for a later retry. The tests cover disabled callbacks, edits during a delayed save, failure recovery and closing the scene with pending work.",
    "source_paths": [
     "upstream:doc/classes/VoxelSaveCompletionTracker.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_save_tracker_checks",
-    "rust/voxel-gdext/src/resources.rs#a_tracker_is_complete_after_the_save_and_aborted_by_a_refusal"
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_async_save_checks",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_save_before_remesh"
    ]
   },
   {
    "name": "VoxelStream",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelStream",
-   "evidence": "The base upstream gives its streams, with its methods and properties. gdext classes cannot inherit each other, so `VoxelStreamMemory`, `VoxelStreamRegionFiles` and `VoxelStreamScript` are registered as its siblings and carry them themselves, and there they work. On a `VoxelStream` of its own they are kept only: it holds no blocks, loading answers `RESULT_BLOCK_NOT_FOUND` and saving does nothing, as the abstract base does. Its `get_used_channels_mask` reports no channel, as upstream's base does.",
+   "evidence": "The base upstream gives its streams, with its methods and properties. gdext classes cannot inherit each other, so `VoxelStreamMemory`, `VoxelStreamRegionFiles` and `VoxelStreamScript` are registered as its siblings and carry them themselves, and there they work. On a `VoxelStream` of its own they are kept only: it holds no blocks, loading answers `RESULT_BLOCK_NOT_FOUND` and saving does nothing, as the abstract base does. Its `get_used_channels_mask` reports no channel, as upstream's base does. The public loader rejects invalid LODs. Both compression properties and result codes follow the stream API.",
    "source_paths": [
     "upstream:doc/classes/VoxelStream.xml",
     "rust/voxel-gdext/src/resources2.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_base_checks",
+    "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in"
+   ]
   },
   {
    "name": "VoxelStreamMemory",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelStreamMemory",
-   "evidence": "Keeps blocks in memory by position and LOD. `artificial_save_latency_usec` makes every save take that long, to fake a slow drive (voxel-core `SaveLatencyStream`). `save_generator_output` makes a terrain keep in the stream the blocks a generator fills as it loads them, so they are loaded, not generated again; off by default, when only edits are saved. It carries the surface of the base: `get_block_size` (16³), `get_used_channels_mask` (every channel), `flush`, the result codes and both properties. `compression_mode` is upstream's, `COMPRESSION_LZ4` by default: the blocks saved from then on are kept serialized and compressed with it, as upstream keeps them, and still load back with their metadata. Partial: upstream's stream also keeps the instances of each block, for the instancer, and answers a terrain in full-load mode with every block it holds; neither is ported, so this one keeps voxels only and has no caller for all of them.",
+   "evidence": "Keeps blocks in memory by position and LOD. `artificial_save_latency_usec` makes every save take that long, to fake a slow drive (voxel-core `SaveLatencyStream`). `save_generator_output` makes a terrain keep in the stream the blocks a generator fills as it loads them, so they are loaded, not generated again; off by default, when only edits are saved. It carries the surface of the base: `get_block_size` (16³), `get_used_channels_mask` (every channel), `flush`, the result codes and both properties. `compression_mode` is upstream's, `COMPRESSION_LZ4` by default: the blocks saved from then on are kept serialized and compressed with it, as upstream keeps them, and still load back with their metadata. Instance layers persist by library ID and block, including empty layers. load_all_blocks joins voxel and instance rows by position and LOD, retaining immutable handles while decoding outside the stream locks. An explicit full-load VoxelLodTerrain imports this snapshot before allowing edits and retains authored blocks independently of viewers.",
    "source_paths": [
     "upstream:doc/classes/VoxelStreamMemory.xml",
     "rust/voxel-gdext/src/streams.rs"
@@ -921,22 +964,26 @@
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_block_checks",
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_node_checks",
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_generator_output_checks",
-    "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in"
+    "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_persistent_items",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_full_load",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_async_save_checks"
    ]
   },
   {
    "name": "VoxelStreamRegionFiles",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelStreamRegionFiles",
-   "evidence": "RegionFiles persist .vxr plus meta.vxrm (block/region/sector size and channel depths). convert_files rewrites both. block_size_po2 is passed into the core stream and decides the block size `get_block_size` answers. `compression_mode` picks how blocks are written, and `save_generator_output` writes the blocks a generator fills as the terrain loads them. It carries the surface of the base: `get_block_size`, `get_used_channels_mask` (every channel), `flush` and the result codes. Upstream's defaults: `directory` is empty until one is given (a stream without one is reported once and saves nothing) and `compression_mode` is `COMPRESSION_LZ4`, which writes the block format upstream reads; `COMPRESSION_ZSTD` is refused with an error, as this build has no zstd. `get_used_channels_mask` answers every channel whatever the directory.",
+   "evidence": "Persists .vxr and meta.vxrm with channel depths locked on first save, in direct lodN or existing regions/lodN layouts. A bounded cache shares open files. The default is LZ4 and ZSTD is available through the zstd feature. Offline convert_files rewrites region and sector sizes with rollback on move failure. Layout-only changes preserve compressed payloads verbatim. Block resizing splits and merges channels and per-voxel metadata across LODs, rejecting ambiguous block metadata before changing the source. Terrain paging still uses 16³ blocks. The default region edge is 32 blocks for compatibility with existing Rust worlds.",
    "source_paths": [
     "upstream:doc/classes/VoxelStreamRegionFiles.xml",
     "rust/voxel-gdext/src/streams.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run",
-    "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in"
+    "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_block_checks"
    ]
   },
   {
@@ -953,10 +1000,10 @@
   },
   {
    "name": "VoxelStreamScript",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelStreamScript",
-   "evidence": "Registered with upstream's three callbacks as script virtuals: a GDScript extending the class overrides `_load_voxel_block`, `_save_voxel_block` and `_get_used_channels_mask`. The engine calls them on its paging threads, as upstream does. A load gets a new empty buffer in the terrain's format and takes its content back when the script answers `RESULT_BLOCK_FOUND`; `RESULT_BLOCK_NOT_FOUND` lets the terrain fall back on its generator, and any other answer is an error. A save hands the script a copy it may keep. `save_generator_output` makes the terrain hand over the blocks a generator fills, and `compression_mode`, `get_block_size`, `flush` and the result codes are the base surface. A resource of the class without a script warns once and stores nothing. The callbacks need gdext's thread-safe bindings (crate feature `script-callbacks`, opt-in: a plain build has no script classes, `--features script-callbacks` has). Missing: the inherited `load_voxel_block`, `save_voxel_block` and `get_used_channels_mask`. The script virtuals take their Rust names, and gdext 0.5 cannot register a second function under a chosen name (`#[func(rename)]` keeps the quotes).",
+   "evidence": "Registered with upstream's three callbacks as script virtuals: a GDScript extending the class overrides `_load_voxel_block`, `_save_voxel_block` and `_get_used_channels_mask`. The engine calls them on its paging threads, as upstream does. A load gets a new empty buffer in the terrain's format and takes its content back when the script answers `RESULT_BLOCK_FOUND`; `RESULT_BLOCK_NOT_FOUND` lets the terrain fall back on its generator, and any other answer is an error. A save hands the script a copy it may keep. `save_generator_output` makes the terrain hand over the blocks a generator fills, and `compression_mode`, `get_block_size`, `flush` and the result codes are the base surface. A resource of the class without a script warns once and stores nothing. The callbacks need gdext's thread-safe bindings (crate feature `script-callbacks`, opt-in: a plain build has no script classes, `--features script-callbacks` has). load_voxel_block, save_voxel_block and get_used_channels_mask call the virtuals directly. A miss leaves the destination unchanged and a saved copy remains valid after the call.",
    "source_paths": [
     "upstream:doc/classes/VoxelStreamScript.xml",
     "rust/voxel-gdext/src/script_callbacks.rs"
@@ -973,10 +1020,11 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelTerrain",
-   "evidence": "Fixed-LOD paging, rendering, editing, remeshing and persistence are exercised, and the four canonical signals are emitted on lifecycle events. Every pinned method and property is registered under the names upstream binds. `generate_collisions` is on by default, as upstream: a block gets its collider when it is meshed, with `collision_layer`, `collision_mask` and `collision_margin`, and colliders turn off when the setting does. The look upstream `VoxelNode` gives the terrain (`render_layers_mask`, `gi_mode`, `cast_shadow`), which it cannot inherit here, reaches every mesh block as it is created and again when changed. The debug draw (`debug_draw_enabled`, `debug_draw_volume_bounds`, `debug_draw_visual_and_collision_blocks`, `debug_draw_voxel_metadata`) is a line overlay over the blocks that have a mesh or a collider, the bounds of the volume and each voxel with metadata; off takes it away. Viewers: `get_viewer_network_peer_ids_in_area` tells which network peers watch an area; `_on_area_edited` reports edited areas when `area_edit_notification_enabled`; `_on_data_block_entered` reports each block the terrain loads when `block_enter_notification_enabled`, and otherwise only to viewers asking for `requires_data_block_notifications`, with their `network_peer_id`. Only blocks a stream loaded are edited: the output of a generator is not, as upstream. `set_mesh_block_size` keeps the data block size, 16. Stored only: `debug_draw_shadow_occluders`, since no shadow occluders are generated. Deferred and refused with an error: `use_gpu_generation` (GPU path). `raycast`, whose seven-float signature is this port's own, answers `[x, y, z, hit]` from the same collision boxes. Every stored property of the class is checked to survive a save and a load (persistence). Upstream's defaults: the bounds are infinite and `max_view_distance` is 128. The terrain streams, as upstream's does, so an edit needs loaded blocks: a brush over an unloaded area is refused and changes nothing, and `is_area_editable` says so beforehand. `save_modified_blocks` saves on the calling thread before it returns, where upstream queues the saves, and hands back a `VoxelSaveCompletionTracker` that is complete and counts the blocks; one the stream refused aborts it and stays for a later save. Its tasks run on a pool of its own, of half the machine's threads unless `VoxelEngine.set_thread_count` set another count.",
+   "evidence": "Fixed-LOD paging, rendering, editing, remeshing and persistence are exercised, and the four canonical signals are emitted on lifecycle events. Every pinned method and property is registered under the names upstream binds. `generate_collisions` is on by default, as upstream: a block gets its collider when it is meshed, with `collision_layer`, `collision_mask` and `collision_margin`, and colliders turn off when the setting does. The look upstream `VoxelNode` gives the terrain (`render_layers_mask`, `gi_mode`, `cast_shadow`), which it cannot inherit here, reaches every mesh block as it is created and again when changed. The debug draw (`debug_draw_enabled`, `debug_draw_volume_bounds`, `debug_draw_visual_and_collision_blocks`, `debug_draw_voxel_metadata`) is a line overlay over the blocks that have a mesh or a collider, the bounds of the volume and each voxel with metadata; off takes it away. Viewers: `get_viewer_network_peer_ids_in_area` tells which network peers watch an area; `_on_area_edited` reports edited areas when `area_edit_notification_enabled`; `_on_data_block_entered` reports each block the terrain loads when `block_enter_notification_enabled`, and otherwise only to viewers asking for `requires_data_block_notifications`, with their `network_peer_id`. Only blocks a stream loaded are edited: the output of a generator is not, as upstream. The shadow debug switch displays the blocky occluder meshes. Deferred and refused with an error: `use_gpu_generation` (GPU path). `raycast`, whose seven-float signature is this port's own, answers `[x, y, z, hit]` from the same collision boxes. Every stored property of the class is checked to survive a save and a load (persistence). Upstream's defaults: the bounds are infinite and `max_view_distance` is 128. The terrain streams, as upstream's does, so an edit needs loaded blocks: a brush over an unloaded area is refused and changes nothing, and `is_area_editable` says so beforehand. `save_modified_blocks` captures the current revisions and queues voxel writes. The tracker follows durable completion. `flush_pending_saves` remains a synchronous barrier. Each terrain uses its own worker pool. The mesh grid can change between 16 and 32 at runtime, preserving dirty voxels, active saves and persistent instance layers. Storage, saves and voxel edits stay on the 16-voxel data grid.",
    "source_paths": [
     "upstream:doc/classes/VoxelTerrain.xml",
-    "rust/voxel-gdext/src/terrain.rs"
+    "rust/voxel-gdext/src/terrain.rs",
+    "rust/voxel-core/src/terrain/voxel_terrain_core/mesh_grid.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/runtime_process.gd#_process",
@@ -984,7 +1032,12 @@
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_terrain_api_checks",
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_node_checks",
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_viewer_notification_checks",
-    "rust/voxel-gdext/smoke_test/voxel_tool.gd#_exercise_terrain_tool"
+    "rust/voxel-gdext/smoke_test/voxel_tool.gd#_exercise_terrain_tool",
+    "rust/voxel-gdext/smoke_test/blocky_parity.gd#shadow_occluders_and_tint",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_volume_contract",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_async_save_checks",
+    "rust/voxel-gdext/smoke_test/lod_terrain_api.gd#check_mesh_grid",
+    "rust/voxel-gdext/smoke_test/instancer_library.gd#_check_live_grid_change"
    ]
   },
   {

@@ -355,7 +355,7 @@ def compare_inspector_layout(
 # Properties whose default is deliberately not upstream's, with the reason.
 DEFAULT_DEVIATIONS = {
     ("VoxelLodTerrain", "streaming_system"): (
-        "the clipbox system, the only one ported; upstream defaults to its legacy octree"
+        "clipboxes remain the multi-viewer default in this port, upstream defaults to its legacy octree"
     ),
     ("VoxelStreamRegionFiles", "region_size_po2"): (
         "regions of 32 blocks (po2 5), the layout this port has always written; upstream defaults to 16"

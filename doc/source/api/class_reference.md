@@ -1,23 +1,24 @@
 # Class reference
 
-Every class the extension registers (81), with the members Godot
-sees. This page is rendered from the registered API, so it cannot drift from the
-code. Against upstream `44ef4bf1`: 50 classes are complete,
-16 partial, 1 deferred, and 14 exist
-only in this port.
+Of the 73 public classes in upstream `44ef4bf1`, the manifest lists
+61 complete, 5 partial and 7 deferred.
+This build registers 81 classes, including 14 specific to the Rust port.
 
-Classes have the names upstream gives them. Classes of the port cannot inherit
-each other: where upstream has a base class, the classes that extend it are its
-siblings here and each carries its members itself, and a node registers what
-upstream's gets from `GeometryInstance3D`.
+The following upstream classes are absent from this build.
 
-`VoxelGeneratorScript` and `VoxelStreamScript` are only in a build with the cargo
-feature `script-callbacks` (`cargo build -p voxel-gdext --features script-callbacks`),
-which guards every call from a script; this page is rendered from such a build.
+`VoxelBlockyLibraryBase`, `VoxelGeneratorMultipassCB`, `VoxelInstanceGenerator`, `VoxelTerrainMultiplayerSynchronizer`, `VoxelToolMultipassGenerator`, `ZN_ThreadedTask`.
 
-`rust/voxel-gdext/api/port_status.json` says per class what works and what does
-not, and names the test that shows it. `rust/voxel-gdext/api/render_class_reference.py`
-renders this page; its docstring has the commands.
+The binding preserves upstream class names. With gdext, extension classes
+cannot inherit from each other. Each concrete class declares the shared
+API directly, including the relevant `GeometryInstance3D` members.
+
+Build with `cargo build -p voxel-gdext --features script-callbacks` for
+`VoxelGeneratorScript` and `VoxelStreamScript`. This feature guards calls
+from scripts so that the terrain can invoke them on worker threads.
+
+See `rust/voxel-gdext/api/port_status.json` for coverage and behavioral
+tests. The generation commands are in the docstring of
+`rust/voxel-gdext/api/render_class_reference.py`.
 
 ## Voxels and data
 
@@ -289,7 +290,7 @@ What `_on_data_block_entered` gives: the position and level of the block, whethe
 
 Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
 
-What `save_modified_blocks` hands back: how many blocks that save had to deal with, and whether it is complete or the stream refused some. A terrain of this port saves before the call returns, so the tracker is complete when a script gets it.
+Counts pending and completed blocks for one asynchronous save. Check `is_aborted()` after completion to detect a failed save.
 
 **Methods**
 
@@ -373,6 +374,7 @@ A terrain of one level of detail. It loads, generates, meshes and unloads the bl
 - `get_mesh_revision() -> int`
 - `get_mesher() -> Resource`
 - `get_render_layers_mask() -> int`
+- `get_shadow_casting() -> int`
 - `get_statistics() -> Dictionary`
 - `get_stream() -> Resource`
 - `get_version() -> String`
@@ -412,6 +414,7 @@ A terrain of one level of detail. It loads, generates, meshes and unloads the bl
 - `set_mesh_block_size(size: int)`
 - `set_mesher(value: Resource)`
 - `set_render_layers_mask(mask: int)`
+- `set_shadow_casting(mode: int)`
 - `set_stream(value: Resource)`
 - `set_voxel_sdf(world_x: int, world_y: int, world_z: int, value: float) -> bool`
 - `try_set_block_data(position: Vector3i, voxels: VoxelBuffer) -> bool`
@@ -531,6 +534,7 @@ A terrain of several levels of detail, split and joined as viewers move.
 - `get_process_callback() -> int`
 - `get_render_layers_mask() -> int`
 - `get_secondary_lod_distance() -> float`
+- `get_shadow_casting() -> int`
 - `get_statistics() -> Dictionary`
 - `get_stream() -> Resource`
 - `get_streaming_system() -> int`
@@ -588,6 +592,7 @@ A terrain of several levels of detail, split and joined as viewers move.
 - `set_process_callback(mode: int)`
 - `set_render_layers_mask(mask: int)`
 - `set_secondary_lod_distance(distance: float)`
+- `set_shadow_casting(mode: int)`
 - `set_stream(value: Resource)`
 - `set_streaming_system(system: int)`
 - `set_threaded_update_enabled(enabled: bool)`
@@ -698,9 +703,9 @@ What a terrain loads around: its distances set the box, and it says whether it w
 
 ### VoxelNode
 
-Inherits `Node3D`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Node3D`. Abstract. Godot cannot instantiate this class. **Complete**: it has every member upstream gives it.
 
-The base upstream gives its terrain nodes. The terrains are its siblings here and carry its members themselves; on a `VoxelNode` of its own they are kept but do nothing.
+Use `VoxelTerrain` or `VoxelLodTerrain` in scenes and scripts. Both implement this API directly on `Node3D`. Neither satisfies a `VoxelNode` type annotation. The `NODE_CONVERSION_INCLUDE_*` flags remain available on all three classes.
 
 **Methods**
 
@@ -730,15 +735,15 @@ The base upstream gives its terrain nodes. The terrains are its siblings here an
 
 **Properties**
 
-- `auto_load: bool` = true
-- `cast_shadow: int` = 1
-- `format: VoxelFormat` = null
-- `generator: Resource` = null
-- `gi_mode: int` = 0
-- `max_view_distance: int` = 192
-- `mesher: Resource` = null
-- `render_layers_mask: int` = 1
-- `stream: Resource` = null
+- `auto_load: bool`
+- `cast_shadow: int`
+- `format: VoxelFormat`
+- `generator: Resource`
+- `gi_mode: int`
+- `max_view_distance: int`
+- `mesher: Resource`
+- `render_layers_mask: int`
+- `stream: Resource`
 
 **Constants**
 
@@ -1200,7 +1205,7 @@ Generators applied one after the other in passes. It is not the deferred `VoxelG
 
 ### FastNoise2
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 The noise of FastNoise2, sampled in 2D and 3D and as an image.
 
@@ -1496,7 +1501,7 @@ The base of the meshers. `build_mesh` on it answers `null`, as upstream's does.
 
 ### VoxelMesherTransvoxel
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 The smooth mesher: triangles between the voxels an SDF surface separates, with transitions between levels.
 
@@ -1593,7 +1598,7 @@ Cubes, one per voxel: greedily merged, or colored from a palette.
 
 ### VoxelMesherBlocky
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 The mesher of blocky terrain: the model of a library for each voxel value.
 
@@ -1617,7 +1622,7 @@ The mesher of blocky terrain: the model of a library for each voxel value.
 - `get_tint_mode() -> int`
 - `get_type_channel() -> int`
 - `is_baking_occlusion() -> bool`
-- `set_bake_occlusion(bake_occlusion: bool)`
+- `set_bake_occlusion(enabled: bool)`
 - `set_library(library: Resource)`
 - `set_occlusion_darkness(value: float)`
 - `set_occlusion_enabled(enabled: bool)`
@@ -1651,7 +1656,7 @@ The mesher of blocky terrain: the model of a library for each voxel value.
 
 `SIDE_NEGATIVE_X = 0`, `SIDE_NEGATIVE_Y = 2`, `SIDE_NEGATIVE_Z = 4`, `SIDE_POSITIVE_X = 1`, `SIDE_POSITIVE_Y = 3`, `SIDE_POSITIVE_Z = 5`, `TINT_NONE = 0`, `TINT_RAW_COLOR = 1`
 
-**This port's own:** `build_vertex_count(buffer: VoxelBuffer) -> int`, `get_bake_occlusion() -> bool`, `get_shadow_occluder_negative_x() -> bool`, `get_shadow_occluder_negative_y() -> bool`, `get_shadow_occluder_negative_z() -> bool`, `get_shadow_occluder_positive_x() -> bool`, `get_shadow_occluder_positive_y() -> bool`, `get_shadow_occluder_positive_z() -> bool`, `get_type_channel() -> int`, `is_baking_occlusion() -> bool`, `set_bake_occlusion(bake_occlusion: bool)`, `set_shadow_occluder_negative_x(enabled: bool)`, `set_shadow_occluder_negative_y(enabled: bool)`, `set_shadow_occluder_negative_z(enabled: bool)`, `set_shadow_occluder_positive_x(enabled: bool)`, `set_shadow_occluder_positive_y(enabled: bool)`, `set_shadow_occluder_positive_z(enabled: bool)`, `set_type_channel(type_channel: int)`, `type_channel_index() -> int`, `bake_occlusion`, `type_channel`
+**This port's own:** `build_vertex_count(buffer: VoxelBuffer) -> int`, `get_bake_occlusion() -> bool`, `get_shadow_occluder_negative_x() -> bool`, `get_shadow_occluder_negative_y() -> bool`, `get_shadow_occluder_negative_z() -> bool`, `get_shadow_occluder_positive_x() -> bool`, `get_shadow_occluder_positive_y() -> bool`, `get_shadow_occluder_positive_z() -> bool`, `get_type_channel() -> int`, `is_baking_occlusion() -> bool`, `set_bake_occlusion(enabled: bool)`, `set_shadow_occluder_negative_x(enabled: bool)`, `set_shadow_occluder_negative_y(enabled: bool)`, `set_shadow_occluder_negative_z(enabled: bool)`, `set_shadow_occluder_positive_x(enabled: bool)`, `set_shadow_occluder_positive_y(enabled: bool)`, `set_shadow_occluder_positive_z(enabled: bool)`, `set_type_channel(type_channel: int)`, `type_channel_index() -> int`, `bake_occlusion`, `type_channel`
 
 
 ## Blocky models and types
@@ -1981,9 +1986,9 @@ A model baked from a mesh. Build the mesh in the 0..1 box of its voxel, as upstr
 
 ### VoxelBlockyModelFluid
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
-A fluid at a level. Fluids are not meshed in this port, so it draws nothing yet.
+A fluid at one level. Adjacent levels determine its surface slope.
 
 **Methods**
 
@@ -2035,9 +2040,9 @@ A fluid at a level. Fluids are not meshed in this port, so it draws nothing yet.
 
 ### VoxelBlockyFluid
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
-A fluid: the material its models share and how they flow. Not meshed in this port yet.
+The material and flow settings shared by a fluid’s levels.
 
 **Methods**
 
@@ -2176,7 +2181,7 @@ An attribute of your own: `value_count` named values, each a variant of the type
 
 ### VoxelStream
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 The base of the streams. On a `VoxelStream` of its own loading finds no block and saving does nothing.
 
@@ -2207,7 +2212,7 @@ The base of the streams. On a `VoxelStream` of its own loading finds no block an
 
 ### VoxelStreamMemory
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 A stream that keeps its blocks in memory.
 
@@ -2242,7 +2247,7 @@ A stream that keeps its blocks in memory.
 
 ### VoxelStreamRegionFiles
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 A stream that keeps its blocks in region files on disk.
 
@@ -2313,7 +2318,7 @@ Scatters the items of a `VoxelInstanceLibrary` over the meshes of a terrain: one
 
 **Methods**
 
-- `_body_released(block: Vector3i, lod: int, item_index: int, position: Vector3)`
+- `_body_released(block: Vector3i, lod: int, item_id: int, position: Vector3, terrain_generation: int)`
 - `add_item(name: String, density: float, min_scale: float, max_scale: float) -> int`
 - `debug_dump_as_scene(fpath: String)`
 - `debug_get_block_count() -> int`
@@ -2363,7 +2368,7 @@ Scatters the items of a `VoxelInstanceLibrary` over the meshes of a terrain: one
 
 `DEBUG_DRAW_ALL_BLOCKS = 0`, `DEBUG_DRAW_EDITED_BLOCKS = 1`, `DEBUG_DRAW_FLAGS_COUNT = 2`, `MAX_LOD = 8`, `UP_MODE_POSITIVE_Y = 0`, `UP_MODE_SPHERE = 1`
 
-**This port's own:** `_body_released(block: Vector3i, lod: int, item_index: int, position: Vector3)`, `add_item(name: String, density: float, min_scale: float, max_scale: float) -> int`, `get_density_multiplier() -> float`, `get_item_count() -> int`, `get_item_scene(index: int) -> PackedScene`, `get_streamed_block_count() -> int`, `get_streamed_instance_count() -> int`, `scatter_from_buffer(buffer: VoxelBuffer) -> int`, `scatter_test(count: int) -> int`, `set_density_multiplier(density_multiplier: float)`, `set_item_mesh(index: int, mesh: Mesh)`, `set_item_scene(index: int, scene: PackedScene)`, `set_seed(seed: int)`, `sync_stream() -> int`, `density_multiplier`
+**This port's own:** `_body_released(block: Vector3i, lod: int, item_id: int, position: Vector3, terrain_generation: int)`, `add_item(name: String, density: float, min_scale: float, max_scale: float) -> int`, `get_density_multiplier() -> float`, `get_item_count() -> int`, `get_item_scene(index: int) -> PackedScene`, `get_streamed_block_count() -> int`, `get_streamed_instance_count() -> int`, `scatter_from_buffer(buffer: VoxelBuffer) -> int`, `scatter_test(count: int) -> int`, `set_density_multiplier(density_multiplier: float)`, `set_item_mesh(index: int, mesh: Mesh)`, `set_item_scene(index: int, scene: PackedScene)`, `set_seed(seed: int)`, `sync_stream() -> int`, `density_multiplier`
 
 
 ### VoxelInstanceLibrary
@@ -2636,9 +2641,9 @@ The collider a `VoxelInstancer` makes for an instance whose item has collision s
 
 ### VoxelInstanceComponent
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Node`. **Complete**: it has every member upstream gives it.
 
-A component of a spawned instance. Upstream gives it no members; here it keeps whether the instance is visible.
+A child node that links a scene instance to its instancer and tracks removal.
 
 **Methods**
 
@@ -3273,23 +3278,22 @@ Remembers one camera position for the editor.
 
 ### VoxelGeneratorScript
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
+Inherits `Resource`. **Complete**: it has every member upstream gives it. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
 
-(No description yet: `VoxelGeneratorScript`.)
+Extend this resource in GDScript to fill voxel blocks on the terrain’s paging threads.
 
 **Methods**
 
 - `_generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int)`
 - `_get_used_channels_mask() -> int`
-
-**Not in this port yet:** `generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3, lod: int)`
+- `generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3, lod: int)`
 
 
 ### VoxelStreamScript
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
+Inherits `Resource`. **Complete**: it has every member upstream gives it. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
 
-(No description yet: `VoxelStreamScript`.)
+Extend this resource in GDScript to load and save blocks on the terrain’s paging threads.
 
 **Methods**
 
@@ -3300,6 +3304,9 @@ Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet
 - `get_block_size() -> Vector3`
 - `get_compression_mode() -> int`
 - `get_save_generator_output() -> bool`
+- `get_used_channels_mask() -> int`
+- `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`
+- `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`
 - `set_compression_mode(mode: int)`
 - `set_save_generator_output(enabled: bool)`
 
@@ -3311,5 +3318,3 @@ Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet
 **Constants**
 
 `RESULT_BLOCK_FOUND = 2`, `RESULT_BLOCK_NOT_FOUND = 1`, `RESULT_ERROR = 0`
-
-**Not in this port yet:** `get_used_channels_mask() -> int`, `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`, `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`
