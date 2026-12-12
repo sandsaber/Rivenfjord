@@ -206,7 +206,7 @@ pub(crate) fn collect_debug_boxes(
             push(
                 &mut boxes,
                 box3i_to_debug(
-                    block_box(block.position, block.lod, snapshot.mesh_block_size),
+                    block_box(block.position, block.lod, snapshot.data_block_size),
                     color,
                 ),
             );
@@ -398,6 +398,7 @@ mod tests {
         let snapshot = TerrainDebugSnapshot {
             volume_bounds: Box3i::new(Vector3i::zero(), Vector3i::splat(64)),
             mesh_block_size: 16,
+            data_block_size: 16,
             lod_count: 2,
             data_block_count: 1,
             mesh_blocks: vec![DebugMeshBlock {
@@ -456,6 +457,7 @@ mod tests {
         TerrainDebugSnapshot {
             volume_bounds: Box3i::new(Vector3i::zero(), Vector3i::splat(64)),
             mesh_block_size: 16,
+            data_block_size: 16,
             lod_count: 1,
             data_block_count: 1,
             mesh_blocks: vec![

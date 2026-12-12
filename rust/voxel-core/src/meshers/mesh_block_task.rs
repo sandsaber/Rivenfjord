@@ -5,16 +5,16 @@
 //! callback dispatch). Implements the same pipeline the C++ terrain runs on
 //! worker threads:
 //!
-//! 1. [`gather_voxels_cpu`] — gather the central data block plus its 3×3×3
-//!    neighbours into a padded `VoxelBuffer`. Missing neighbours are filled
+//! 1. Gather the mesh block and its one-block halo into a padded
+//!    `VoxelBuffer`. Missing neighbours are filled
 //!    by the installed generator (the same contract as C++
 //!    `copy_block_and_neighbors` with `out_boxes_to_generate = nullptr`).
 //! 2. [`MeshBlockTask::run`] — calls the configured [`VoxelMesher`] against
 //!    the gathered voxels and stores the [`MesherOutput`].
 //!
-//! The current port assumes `mesh_block_size_factor == 1` (one mesh block
-//! covers exactly one data block), which matches `VoxelTerrain`. The
-//! general multi-block case used by `VoxelLodTerrain` is a follow-up.
+//! A mesh covers one data block by default. A 32³ mesh over 16³ data
+//! covers eight blocks and reads up to 4×4×4 blocks including the halo.
+//! [`gather_voxels_cpu`] keeps its single-block interface.
 
 use crate::engine::MeshingDependency;
 use crate::generators::base::{VoxelGenerator, VoxelQueryData};
@@ -25,7 +25,9 @@ use crate::tasks::{
     RequestCancellation, TaskPriority, TaskRequestTag, TaskRunStatus, ThreadedTask,
     ThreadedTaskContext,
 };
-use crate::terrain::lod_clipbox::{bounds_in_lod_blocks, lod_block_stride, LodMathError};
+use crate::terrain::lod_clipbox::{
+    bounds_in_lod_blocks, lod_block_stride, mesh_to_data_factor, LodMathError,
+};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -306,6 +308,7 @@ pub struct MeshBlockTaskParams {
 /// Callers drain [`MeshBlockTaskOutput`] via [`MeshBlockTask::take_output`].
 pub struct MeshBlockTask {
     key: MeshBlockKey,
+    mesh_block_size: i32,
     data: Arc<SharedVoxelData>,
     meshing_dependency: Arc<MeshingDependency>,
     collision_hint: bool,
@@ -321,6 +324,7 @@ impl MeshBlockTask {
     pub fn new(params: MeshBlockTaskParams) -> Self {
         Self {
             key: params.key,
+            mesh_block_size: params.data.block_size() as i32,
             data: params.data,
             meshing_dependency: params.meshing_dependency,
             collision_hint: params.collision_hint,
@@ -331,6 +335,13 @@ impl MeshBlockTask {
             has_run: false,
             output: None,
         }
+    }
+
+    /// Set the edge length in samples at this LOD. Unsupported mesh/data
+    /// combinations produce a dropped task before any generator or mesher runs.
+    pub fn with_mesh_block_size(mut self, mesh_block_size: i32) -> Self {
+        self.mesh_block_size = mesh_block_size;
+        self
     }
 
     pub const fn position_in_blocks(&self) -> Vector3i {
@@ -409,45 +420,28 @@ impl MeshBlockTask {
             self.complete_dropped();
             return;
         };
-        if usize::from(self.lod_index()) >= self.data.lod_count() {
-            self.complete_dropped();
-            return;
-        }
-        let Ok(read_box) = checked_clipped_read_box(
+        let Ok(layout) = GatherLayout::new(
             self.position_in_blocks(),
-            data_block_size,
             self.lod_index(),
-            self.data.bounds(),
+            data_block_size,
+            self.mesh_block_size,
         ) else {
             self.complete_dropped();
             return;
         };
-        if read_box.is_empty() {
-            self.complete_dropped();
-            return;
-        }
 
         let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
-        let gather_plan = {
-            let _read_region = self.data.read_region(self.lod_index() as usize, read_box);
-            let gathered = gather_voxels_cpu_shared_snapshot(
-                &mut voxels,
-                min_padding,
-                max_padding,
-                channels_mask,
-                generator_handle.is_some(),
-                &self.data,
-                self.lod_index(),
-                self.position_in_blocks(),
-            );
-            match gathered {
-                Ok(gathered) => gathered,
-                Err(_) => {
-                    drop(_read_region);
-                    self.complete_dropped();
-                    return;
-                }
-            }
+        let Some(gather_plan) = gather_voxels_cpu_shared_snapshot(
+            &mut voxels,
+            min_padding,
+            max_padding,
+            channels_mask,
+            generator_handle.is_some(),
+            &self.data,
+            layout,
+        ) else {
+            self.complete_dropped();
+            return;
         };
         if self.request_is_cancelled() {
             self.complete_dropped();
@@ -464,22 +458,16 @@ impl MeshBlockTask {
         // Build the mesh. The padded buffer is what the mesher sees; the
         // origin reported to the mesher is the world-space corner of the
         // *unpadded* mesh block (matching C++ build_mesh).
-        let mesh_block_size = voxels.size() - Vector3i::splat(min_padding + max_padding);
-        debug_assert_eq!(mesh_block_size, Vector3i::splat(data_block_size));
-        let Ok(block_world_origin) = checked_block_world_origin(
-            self.position_in_blocks(),
-            data_block_size,
-            self.lod_index(),
-        ) else {
-            self.complete_dropped();
-            return;
-        };
+        debug_assert_eq!(
+            voxels.size() - Vector3i::splat(min_padding + max_padding),
+            Vector3i::splat(self.mesh_block_size)
+        );
 
         let mut surfaces = MesherOutput::default();
         let input = MesherInput {
             voxels: &voxels,
             generator: generator_handle.as_deref(),
-            origin_in_voxels: block_world_origin,
+            origin_in_voxels: layout.world_origin,
             lod_index: self.lod_index(),
             collision_hint: self.collision_hint,
             lod_hint: self.lod_hint,
@@ -616,22 +604,29 @@ pub fn try_gather_voxels_cpu(
 ) -> Result<Vector3i, LodMathError> {
     let data_block_size =
         i32::try_from(voxel_data.block_size()).map_err(|_| LodMathError::InvalidBlockSize)?;
-    let central_origin = checked_block_world_origin(mesh_block_pos, data_block_size, lod_index)?;
+    let layout = GatherLayout::new(mesh_block_pos, lod_index, data_block_size, data_block_size)?;
     let lod_scale = i64::from(lod_block_stride(1, lod_index)?);
     let negative_padding = min_padding
         .checked_neg()
         .ok_or(LodMathError::CoordinateOverflow)?;
-    let padded_origin =
-        checked_add_scaled_vector(central_origin, Vector3i::splat(negative_padding), lod_scale)?;
+    let padded_origin = checked_add_scaled_vector(
+        layout.world_origin,
+        Vector3i::splat(negative_padding),
+        lod_scale,
+    )?;
+    if usize::from(lod_index) >= voxel_data.lod_count() {
+        return Err(LodMathError::InvalidLodCount);
+    }
     let gather_plan = gather_voxels_cpu_snapshot(
         dst,
         min_padding,
         max_padding,
         channels_mask,
         generator.is_some(),
-        voxel_data,
-        lod_index,
-        mesh_block_pos,
+        layout,
+        voxel_data.format(),
+        voxel_data.bounds(),
+        |position| voxel_data.get_block(position, lod_index as usize),
     )?;
     if let Some(generator) = generator {
         generate_missing_voxel_regions(dst, generator, &gather_plan, lod_index);
@@ -642,13 +637,13 @@ pub fn try_gather_voxels_cpu(
 #[derive(Debug, Clone, Copy)]
 struct MissingVoxelRegion {
     dst_offset: Vector3i,
+    size: Vector3i,
     origin_in_voxels: Vector3i,
 }
 
 #[derive(Debug)]
 struct GatherVoxelPlan {
     format: crate::storage::VoxelFormat,
-    data_block_size: i32,
     channels: Vec<usize>,
     missing_regions: Vec<MissingVoxelRegion>,
 }
@@ -747,158 +742,77 @@ fn checked_box_from_i64(min: [i64; 3], max: [i64; 3]) -> Result<Box3i, LodMathEr
     Ok(Box3i::new(position, size))
 }
 
-fn checked_clipped_read_box(
-    block_position: Vector3i,
-    block_size: i32,
+/// The task key is in mesh blocks, the storage map in data blocks, and
+/// spatial locks and generator origins in LOD0 voxels.
+#[derive(Clone, Copy)]
+struct GatherLayout {
     lod_index: u8,
-    bounds: Box3i,
-) -> Result<Box3i, LodMathError> {
-    let stride = i64::from(lod_block_stride(block_size, lod_index)?);
-    if !bounds_in_lod_blocks(bounds, block_size, lod_index)?.contains_point(block_position) {
-        return Ok(Box3i::default());
-    }
-    let block = [
-        i64::from(block_position.x),
-        i64::from(block_position.y),
-        i64::from(block_position.z),
-    ];
-    let bounds_min = [
-        i64::from(bounds.position.x),
-        i64::from(bounds.position.y),
-        i64::from(bounds.position.z),
-    ];
-    let bounds_size = [
-        i64::from(bounds.size.x),
-        i64::from(bounds.size.y),
-        i64::from(bounds.size.z),
-    ];
-    let mut min = [0_i64; 3];
-    let mut max = [0_i64; 3];
-    for axis in 0..3 {
-        let bounds_max = bounds_min[axis]
-            .checked_add(bounds_size[axis])
-            .ok_or(LodMathError::CoordinateOverflow)?;
-        i32::try_from(bounds_max).map_err(|_| LodMathError::CoordinateOverflow)?;
-        min[axis] = block[axis]
-            .checked_sub(1)
-            .and_then(|value| value.checked_mul(stride))
-            .ok_or(LodMathError::CoordinateOverflow)?
-            .max(bounds_min[axis]);
-        max[axis] = block[axis]
-            .checked_add(2)
-            .and_then(|value| value.checked_mul(stride))
-            .ok_or(LodMathError::CoordinateOverflow)?
-            .min(bounds_max);
-    }
-    checked_box_from_i64(min, max)
+    data_block_size: i32,
+    mesh_block_size: i32,
+    factor: i32,
+    data_origin: Vector3i,
+    world_origin: Vector3i,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn gather_voxels_cpu_snapshot(
-    dst: &mut VoxelBuffer,
-    min_padding: i32,
-    max_padding: i32,
-    channels_mask: u32,
-    queue_missing_regions: bool,
-    voxel_data: &VoxelData,
-    lod_index: u8,
-    mesh_block_pos: Vector3i,
-) -> Result<GatherVoxelPlan, LodMathError> {
-    if min_padding < 0 || max_padding < 0 {
-        return Err(LodMathError::NegativeDistance);
+impl GatherLayout {
+    fn new(
+        mesh_position: Vector3i,
+        lod_index: u8,
+        data_block_size: i32,
+        mesh_block_size: i32,
+    ) -> Result<Self, LodMathError> {
+        let factor = mesh_to_data_factor(data_block_size, mesh_block_size)?;
+        let data_origin = if factor == 1 {
+            mesh_position
+        } else {
+            checked_scaled_vector(mesh_position, i64::from(factor))?
+        };
+        let world_origin = checked_block_world_origin(mesh_position, mesh_block_size, lod_index)?;
+        Ok(Self {
+            lod_index,
+            data_block_size,
+            mesh_block_size,
+            factor,
+            data_origin,
+            world_origin,
+        })
     }
-    if usize::from(lod_index) >= voxel_data.lod_count() {
-        return Err(LodMathError::InvalidLodCount);
-    }
-    let data_block_size =
-        i32::try_from(voxel_data.block_size()).map_err(|_| LodMathError::InvalidBlockSize)?;
-    let mesh_block_size = data_block_size; // factor == 1
-    let padded_size = mesh_block_size
-        .checked_add(min_padding)
-        .and_then(|size| size.checked_add(max_padding))
-        .ok_or(LodMathError::CoordinateOverflow)?;
-    let format = voxel_data.format();
-    let bounds_in_blocks = bounds_in_lod_blocks(voxel_data.bounds(), data_block_size, lod_index)?;
 
-    // (Re)create `dst` at the padded size and configure channels. The C++
-    // path calls `dst.create(size, &format)`; our caller already configured
-    // the format, so we just resize.
-    if dst.size() != Vector3i::splat(padded_size) {
-        *dst = VoxelBuffer::with_size(Vector3i::splat(padded_size));
-    }
-    format.configure_buffer(dst);
-
-    let channels: Vec<usize> = (0..8u32)
-        .filter(|ci| (channels_mask & (1u32 << ci)) != 0)
-        .map(|ci| ci as usize)
-        .collect();
-    let mut missing_regions = Vec::new();
-
-    // Padded buffer's world origin (corner of the halo, not the block).
-    // Each neighbour occupies a `data_block_size`³ slab of `dst`. Iterate
-    // ZXY (matching C++) and compute the source offset into `dst`.
-    for dz in -1..=1 {
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                let Some(neighbour_block_pos) =
-                    checked_offset_position(mesh_block_pos, Vector3i::new(dx, dy, dz))
-                else {
-                    continue;
-                };
-                if !bounds_in_blocks.contains_point(neighbour_block_pos) {
-                    continue;
-                }
-                let dst_offset =
-                    Vector3i::new(dx, dy, dz) * data_block_size + Vector3i::splat(min_padding);
-
-                let neighbour_present = voxel_data
-                    .get_block(neighbour_block_pos, lod_index as usize)
-                    .is_some_and(|block| block.has_voxels());
-
-                if neighbour_present {
-                    let src = voxel_data
-                        .get_block(neighbour_block_pos, lod_index as usize)
-                        .unwrap()
-                        .voxels();
-                    for &channel_index in &channels {
-                        dst.copy_channel_from_area(
-                            src,
-                            Vector3i::zero(),
-                            src.size(),
-                            dst_offset,
-                            channel_index,
-                        );
-                    }
-                } else if queue_missing_regions {
-                    // Missing neighbour inside bounds: queue the generator
-                    // work so callers holding VoxelData's lock can drop it
-                    // before running the heavy generator.
-                    let neighbour_origin = checked_block_world_origin(
-                        neighbour_block_pos,
-                        data_block_size,
-                        lod_index,
-                    )?;
-                    missing_regions.push(MissingVoxelRegion {
-                        dst_offset,
-                        origin_in_voxels: neighbour_origin,
-                    });
-                }
-                // Else: no generator and missing block — `dst` keeps the
-                // format default for that region (matches C++ behaviour
-                // when no generator is installed).
-            }
+    /// Intersect in i64 before converting back: the outer halo may cross
+    /// i32::MIN even when every in-bounds data block is representable.
+    fn clipped_read_box(self, bounds: Box3i) -> Result<Box3i, LodMathError> {
+        if bounds.is_empty() {
+            return Ok(Box3i::default());
         }
+        let halo = i64::from(lod_block_stride(self.data_block_size, self.lod_index)?);
+        let edge = i64::from(self.factor) * halo;
+        let origin = self.world_origin;
+        let mut min = [0; 3];
+        let mut max = [0; 3];
+        for (axis, (start, low, size)) in [
+            (origin.x, bounds.position.x, bounds.size.x),
+            (origin.y, bounds.position.y, bounds.size.y),
+            (origin.z, bounds.position.z, bounds.size.z),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let high = low
+                .checked_add(size)
+                .ok_or(LodMathError::CoordinateOverflow)?;
+            let start = i64::from(start);
+            let end = start + edge;
+            // A halo alone does not make an out-of-bounds mesh valid.
+            if start >= i64::from(high) || end <= i64::from(low) {
+                return Ok(Box3i::default());
+            }
+            min[axis] = (start - halo).max(i64::from(low));
+            max[axis] = (end + halo).min(i64::from(high));
+        }
+        checked_box_from_i64(min, max)
     }
-
-    Ok(GatherVoxelPlan {
-        format,
-        data_block_size,
-        channels,
-        missing_regions,
-    })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn gather_voxels_cpu_shared_snapshot(
     dst: &mut VoxelBuffer,
     min_padding: i32,
@@ -906,137 +820,140 @@ fn gather_voxels_cpu_shared_snapshot(
     channels_mask: u32,
     queue_missing_regions: bool,
     voxel_data: &SharedVoxelData,
-    lod_index: u8,
-    mesh_block_pos: Vector3i,
+    layout: GatherLayout,
+) -> Option<GatherVoxelPlan> {
+    let lod_index = layout.lod_index;
+    if usize::from(lod_index) >= voxel_data.lod_count() {
+        return None;
+    }
+    let settings = voxel_data.settings_snapshot();
+    let read_box = layout.clipped_read_box(settings.bounds_in_voxels).ok()?;
+    if read_box.is_empty() {
+        return None;
+    }
+    let _region = voxel_data.read_region(lod_index as usize, read_box);
+    voxel_data
+        .with_lod_map(lod_index as usize, |map| {
+            gather_voxels_cpu_snapshot(
+                dst,
+                min_padding,
+                max_padding,
+                channels_mask,
+                queue_missing_regions,
+                layout,
+                settings.format,
+                settings.bounds_in_voxels,
+                |position| map.get_block(position),
+            )
+        })
+        .ok()
+}
+
+// Convert a world-space boundary to the first sample at or beyond it. Use
+// i64 because the padded origin itself may lie outside the i32 world.
+fn boundary_in_buffer(
+    boundary: Vector3i,
+    origin: Vector3i,
+    lod_stride: i64,
+    min_padding: i32,
+    padded_size: i32,
+) -> Vector3i {
+    let coordinate = |value: i32, base: i32| {
+        let samples = (i64::from(base) - i64::from(value)).div_euclid(lod_stride);
+        (i64::from(min_padding) - samples).clamp(0, i64::from(padded_size)) as i32
+    };
+    Vector3i::new(
+        coordinate(boundary.x, origin.x),
+        coordinate(boundary.y, origin.y),
+        coordinate(boundary.z, origin.z),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gather_voxels_cpu_snapshot<'a>(
+    dst: &mut VoxelBuffer,
+    min_padding: i32,
+    max_padding: i32,
+    channels_mask: u32,
+    queue_missing_regions: bool,
+    layout: GatherLayout,
+    format: crate::storage::VoxelFormat,
+    bounds: Box3i,
+    get_block: impl Fn(Vector3i) -> Option<&'a crate::storage::VoxelDataBlock>,
 ) -> Result<GatherVoxelPlan, LodMathError> {
     if min_padding < 0 || max_padding < 0 {
         return Err(LodMathError::NegativeDistance);
     }
-    if usize::from(lod_index) >= voxel_data.lod_count() {
-        return Err(LodMathError::InvalidLodCount);
-    }
-    let data_block_size =
-        i32::try_from(voxel_data.block_size()).map_err(|_| LodMathError::InvalidBlockSize)?;
-    let mesh_block_size = data_block_size; // factor == 1
-    let padded_size = mesh_block_size
+    let data_block_size = layout.data_block_size;
+    let lod_index = layout.lod_index;
+    let padded_size = layout
+        .mesh_block_size
         .checked_add(min_padding)
         .and_then(|size| size.checked_add(max_padding))
         .ok_or(LodMathError::CoordinateOverflow)?;
-    let format = voxel_data.format();
-    let bounds_in_blocks = bounds_in_lod_blocks(voxel_data.bounds(), data_block_size, lod_index)?;
-
-    if dst.size() != Vector3i::splat(padded_size) {
-        *dst = VoxelBuffer::with_size(Vector3i::splat(padded_size));
+    if min_padding > data_block_size || max_padding > data_block_size {
+        // The task only holds a read lock on one layer of neighbours.
+        return Err(LodMathError::InvalidBlockSize);
     }
-    format.configure_buffer(dst);
+    let central_origin = layout.world_origin;
+    let lod_stride = i64::from(lod_block_stride(1, lod_index)?);
+    let bounds_in_blocks = bounds_in_lod_blocks(bounds, data_block_size, lod_index)?;
+    let local = |p| boundary_in_buffer(p, central_origin, lod_stride, min_padding, padded_size);
+    let in_bounds = if bounds_in_blocks.is_empty() {
+        Box3i::default()
+    } else {
+        Box3i::from_min_max(local(bounds.position), local(bounds.position + bounds.size))
+    };
 
+    dst.create(Vector3i::splat(padded_size));
+    format.configure_buffer(dst);
     let channels: Vec<usize> = (0..8u32)
         .filter(|ci| (channels_mask & (1u32 << ci)) != 0)
         .map(|ci| ci as usize)
         .collect();
     let mut missing_regions = Vec::new();
-    let mut resident_offsets = Vec::new();
 
-    let central_world_origin =
-        checked_block_world_origin(mesh_block_pos, data_block_size, lod_index)?;
-
-    let mut halo_was_clipped = false;
-    let mut visit_neighbour = |neighbour_block_pos: Vector3i,
-                               dst_offset: Vector3i,
-                               src: Option<&VoxelBuffer>|
-     -> Result<(), LodMathError> {
-        if let Some(src) = src {
-            resident_offsets.push(dst_offset);
+    // Data blocks partition the padded buffer. Clip each partition once,
+    // so generation never overlaps a resident block or crosses a world face.
+    let padding = Vector3i::splat(min_padding);
+    for offset in
+        Box3i::new(Vector3i::splat(-1), Vector3i::splat(layout.factor + 2)).iter_cells_zxy()
+    {
+        let Some(position) = checked_offset_position(layout.data_origin, offset) else {
+            continue;
+        };
+        if !bounds_in_blocks.contains_point(position) {
+            continue;
+        }
+        let dst_offset = offset * data_block_size + padding;
+        let region = Box3i::new(dst_offset, Vector3i::splat(data_block_size)).clipped(in_bounds);
+        if region.is_empty() {
+            continue;
+        }
+        if let Some(block) = get_block(position).filter(|block| block.has_voxels()) {
+            let src_min = region.position - dst_offset;
             for &channel_index in &channels {
                 dst.copy_channel_from_area(
-                    src,
-                    Vector3i::zero(),
-                    src.size(),
-                    dst_offset,
+                    block.voxels(),
+                    src_min,
+                    src_min + region.size,
+                    region.position,
                     channel_index,
                 );
             }
         } else if queue_missing_regions {
-            let neighbour_origin =
-                checked_block_world_origin(neighbour_block_pos, data_block_size, lod_index)?;
+            let origin_in_voxels =
+                checked_add_scaled_vector(central_origin, region.position - padding, lod_stride)?;
             missing_regions.push(MissingVoxelRegion {
-                dst_offset,
-                origin_in_voxels: neighbour_origin,
+                dst_offset: region.position,
+                size: region.size,
+                origin_in_voxels,
             });
         }
-        Ok(())
-    };
-
-    voxel_data.with_lod_map(lod_index as usize, |map| -> Result<(), LodMathError> {
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    let Some(neighbour_block_pos) =
-                        checked_offset_position(mesh_block_pos, Vector3i::new(dx, dy, dz))
-                    else {
-                        halo_was_clipped = true;
-                        continue;
-                    };
-                    if !bounds_in_blocks.contains_point(neighbour_block_pos) {
-                        halo_was_clipped = true;
-                        continue;
-                    }
-                    let dst_offset =
-                        Vector3i::new(dx, dy, dz) * data_block_size + Vector3i::splat(min_padding);
-
-                    let src = map
-                        .get_block(neighbour_block_pos)
-                        .filter(|block| block.has_voxels())
-                        .map(|block| block.voxels());
-                    visit_neighbour(neighbour_block_pos, dst_offset, src)?;
-                }
-            }
-        }
-        Ok(())
-    })?;
-
-    // GATHER-1 parity: clip missing regions to the actual missing area
-    // (mesh_data_box minus resident blocks). C++ subtracts resident blocks
-    // and clips to bounds, generating only the true remainder (~38.5× fewer
-    // samples for a block with all 26 neighbours missing).
-    if !halo_was_clipped && !missing_regions.is_empty() && !resident_offsets.is_empty() {
-        let padded_box = Box3i::new(
-            Vector3i::splat(min_padding),
-            Vector3i::splat(mesh_block_size + max_padding),
-        );
-        let block_vec = Vector3i::splat(data_block_size);
-        let mut boxes_to_generate: Vec<Box3i> = vec![padded_box];
-        for &offset in &resident_offsets {
-            let resident_box = Box3i::new(offset, block_vec).clipped(padded_box);
-            if resident_box.is_empty() {
-                continue;
-            }
-            let mut next = Vec::new();
-            for b in &boxes_to_generate {
-                next.extend(b.difference(resident_box));
-            }
-            boxes_to_generate = next;
-        }
-        // Convert clipped boxes back to MissingVoxelRegion entries.
-        let lod_stride = i64::from(lod_block_stride(1, lod_index)?);
-        let mut clipped_missing_regions = Vec::new();
-        for box_to_generate in boxes_to_generate
-            .into_iter()
-            .filter(|box_to_generate| !box_to_generate.is_empty())
-        {
-            let offset = box_to_generate.position - Vector3i::splat(min_padding);
-            let world_origin = checked_add_scaled_vector(central_world_origin, offset, lod_stride)?;
-            clipped_missing_regions.push(MissingVoxelRegion {
-                dst_offset: box_to_generate.position,
-                origin_in_voxels: world_origin,
-            });
-        }
-        missing_regions = clipped_missing_regions;
     }
 
     Ok(GatherVoxelPlan {
         format,
-        data_block_size,
         channels,
         missing_regions,
     })
@@ -1051,17 +968,11 @@ fn generate_missing_voxel_regions(
     if gather_plan.missing_regions.is_empty() {
         return;
     }
-    // B3 (audit §9.6-B4): allocate one reusable block-sized scratch buffer
-    // outside the 3×3×3 loop instead of up to 27 fresh `VoxelBuffer`s per gather.
-    // `create` resets every channel to its uniform default; the generator then
-    // writes into it and we copy the requested channels into the padded `dst`.
-    let block_size_vec = Vector3i::splat(gather_plan.data_block_size);
-    let mut scratch = VoxelBuffer::with_size(block_size_vec);
-    gather_plan.format.configure_buffer(&mut scratch);
+    let mut scratch = VoxelBuffer::with_size(Vector3i::zero());
     for region in &gather_plan.missing_regions {
         // Reset to a clean buffer so leftover data from the previous neighbour
         // does not leak into channels the generator leaves at their default.
-        scratch.create(block_size_vec);
+        scratch.create(region.size);
         gather_plan.format.configure_buffer(&mut scratch);
         {
             let _generating = crate::tasks::Generating::start();
@@ -1167,15 +1078,20 @@ mod tests {
 
     struct VoxelDataLockProbeGenerator {
         data: Weak<SharedVoxelData>,
+        calls: Arc<AtomicUsize>,
     }
 
     impl VoxelGenerator for VoxelDataLockProbeGenerator {
         fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
             let data = self.data.upgrade().expect("voxel data still alive");
             let guard = data
-                .try_lock()
+                .try_lod_map_write(input.lod as usize)
                 .expect("VoxelData lock must be released before generator calls");
             drop(guard);
+            let _region = data
+                .try_write_region(input.lod as usize, data.bounds())
+                .expect("spatial read lock must be released before generator calls");
+            self.calls.fetch_add(1, Ordering::SeqCst);
 
             input.buffer.clear_channel_f(ChannelId::Sdf.index(), -0.25);
             GenResult::default()
@@ -1188,12 +1104,19 @@ mod tests {
     }
 
     impl VoxelMesher for VoxelDataLockProbeMesher {
-        fn build(&self, _output: &mut MesherOutput, _input: &MesherInput<'_>) {
+        fn minimum_padding(&self) -> u32 {
+            1
+        }
+
+        fn build(&self, _output: &mut MesherOutput, input: &MesherInput<'_>) {
             let data = self.data.upgrade().expect("voxel data still alive");
             let guard = data
-                .try_lock()
+                .try_lod_map_write(input.lod_index as usize)
                 .expect("VoxelData lock must be released before mesher calls");
             drop(guard);
+            let _region = data
+                .try_write_region(input.lod_index as usize, data.bounds())
+                .expect("spatial read lock must be released before mesher calls");
             *self.build_calls.lock().unwrap() += 1;
         }
 
@@ -1357,6 +1280,329 @@ mod tests {
         assert_eq!(origin, Vector3i::new(62, -98, 126));
     }
 
+    struct CoordinateGenerator {
+        samples: AtomicUsize,
+    }
+
+    impl CoordinateGenerator {
+        fn value(p: Vector3i) -> u64 {
+            1 + (p.x + 7 * p.y + 31 * p.z).rem_euclid(241) as u64
+        }
+    }
+
+    impl VoxelGenerator for CoordinateGenerator {
+        fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
+            let size = input.buffer.size();
+            self.samples
+                .fetch_add(size.volume_u64() as usize, Ordering::Relaxed);
+            for p in Box3i::new(Vector3i::zero(), size).iter_cells_zxy() {
+                let world = input.origin_in_voxels + (p << input.lod);
+                input
+                    .buffer
+                    .set_voxel(Self::value(world), p.x, p.y, p.z, ChannelId::Type.index());
+            }
+            GenResult::default()
+        }
+    }
+
+    #[test]
+    fn both_gathers_generate_exactly_the_missing_in_bounds_samples() {
+        let channel = ChannelId::Type.index();
+        let block = Vector3i::new(-2, 1, -3);
+        for (lod, min_pad, max_pad, clipped, resident) in [
+            (0, 1, 2, false, true),
+            (1, 2, 1, true, true),
+            (2, 1, 2, false, false),
+            (0, 0, 0, false, true),
+        ] {
+            let stride = 1 << lod;
+            let center = block * (16 * stride);
+            let origin = center - Vector3i::splat(min_pad * stride);
+            let bounds = if clipped {
+                // Include one negative X sample, no negative Y or positive Z.
+                // The lower X and upper Y faces fall between LOD samples.
+                Box3i::new(
+                    center - Vector3i::new(1, 0, 2) * stride - Vector3i::new(1, 0, 0),
+                    Vector3i::new(18, 17, 18) * stride + Vector3i::new(1, -1, 0),
+                )
+            } else {
+                Box3i::new(Vector3i::splat(-1024), Vector3i::splat(2048))
+            };
+            let mut data = VoxelData::new();
+            data.set_bounds(bounds);
+            data.set_lod_count(3).unwrap();
+            if resident {
+                let mut voxels = VoxelBuffer::with_size(Vector3i::splat(16));
+                data.format().configure_buffer(&mut voxels);
+                voxels.clear_channel(channel, 250);
+                assert!(data.try_set_block(block, VoxelDataBlock::with_voxels(voxels, lod)));
+            }
+            if clipped {
+                // The negative X neighbour contributes only its last slice.
+                let mut voxels = VoxelBuffer::with_size(Vector3i::splat(16));
+                data.format().configure_buffer(&mut voxels);
+                for y in 0..16 {
+                    for z in 0..16 {
+                        voxels.set_voxel(251, 15, y, z, channel);
+                    }
+                }
+                assert!(data.try_set_block(
+                    block - Vector3i::new(1, 0, 0),
+                    VoxelDataBlock::with_voxels(voxels, lod),
+                ));
+            }
+            let generator = CoordinateGenerator {
+                samples: AtomicUsize::new(0),
+            };
+            let check = |dst: &VoxelBuffer| {
+                assert_eq!(dst.size(), Vector3i::splat(16 + min_pad + max_pad));
+                let mut expected_samples = 0;
+                for p in Box3i::new(Vector3i::zero(), dst.size()).iter_cells_zxy() {
+                    let world = origin + p * stride;
+                    let expected = if !bounds.contains_point(world) {
+                        0
+                    } else if resident
+                        && Box3i::new(center, Vector3i::splat(16 * stride)).contains_point(world)
+                    {
+                        250
+                    } else if clipped
+                        && Box3i::new(
+                            center - Vector3i::new(stride, 0, 0),
+                            Vector3i::new(1, 16, 16) * stride,
+                        )
+                        .contains_point(world)
+                    {
+                        251
+                    } else {
+                        expected_samples += 1;
+                        CoordinateGenerator::value(world)
+                    };
+                    assert_eq!(
+                        dst.get_voxel(p.x, p.y, p.z, channel),
+                        expected,
+                        "{world:?} at LOD {lod}"
+                    );
+                }
+                assert_eq!(
+                    generator.samples.swap(0, Ordering::Relaxed),
+                    expected_samples
+                );
+            };
+
+            let mut dst = VoxelBuffer::with_size(Vector3i::zero());
+            let actual_origin = try_gather_voxels_cpu(
+                &mut dst,
+                min_pad,
+                max_pad,
+                1 << channel,
+                Some(&generator),
+                &data,
+                lod,
+                block,
+            )
+            .unwrap();
+            assert_eq!(actual_origin, origin);
+            check(&dst);
+
+            let shared = SharedVoxelData::new(data);
+            dst.clear_channel(channel, 255);
+            let plan = super::gather_voxels_cpu_shared_snapshot(
+                &mut dst,
+                min_pad,
+                max_pad,
+                1 << channel,
+                true,
+                &shared,
+                super::GatherLayout::new(block, lod, 16, 16).unwrap(),
+            )
+            .unwrap();
+            super::generate_missing_voxel_regions(&mut dst, &generator, &plan, lod);
+            check(&dst);
+        }
+    }
+
+    struct InspectLargeMesh {
+        origin: Vector3i,
+        lod: u8,
+        bounds: Box3i,
+        generator: Arc<CoordinateGenerator>,
+        builds: AtomicUsize,
+    }
+
+    impl InspectLargeMesh {
+        // Distinct markers for all 64 regions. At LOD 1 leave holes both
+        // inside the mesh and in the halo, including the anchor block.
+        fn marker(&self, offset: Vector3i) -> Option<u64> {
+            let i = offset + Vector3i::splat(1);
+            let index = i.x + 4 * i.y + 16 * i.z;
+            (self.lod == 0 || index % 3 != 0).then_some((index + 1) as u64)
+        }
+    }
+
+    impl VoxelMesher for InspectLargeMesh {
+        fn minimum_padding(&self) -> u32 {
+            1
+        }
+
+        fn maximum_padding(&self) -> u32 {
+            2
+        }
+
+        fn used_channels_mask(&self) -> u32 {
+            1 << ChannelId::Type.index()
+        }
+
+        fn build(&self, _output: &mut MesherOutput, input: &MesherInput<'_>) {
+            assert_eq!(input.origin_in_voxels, self.origin);
+            assert_eq!(input.lod_index, self.lod);
+            assert_eq!(input.voxels.size(), Vector3i::splat(35));
+            let mut generated = 0;
+            for p in Box3i::new(Vector3i::zero(), input.voxels.size()).iter_cells_zxy() {
+                let local = p - Vector3i::splat(1);
+                let world = self.origin + local * (1 << self.lod);
+                let expected = if !self.bounds.contains_point(world) {
+                    0
+                } else if let Some(marker) = self.marker(local.floordiv_scalar(16)) {
+                    marker
+                } else {
+                    generated += 1;
+                    CoordinateGenerator::value(world)
+                };
+                assert_eq!(
+                    input
+                        .voxels
+                        .get_voxel(p.x, p.y, p.z, ChannelId::Type.index()),
+                    expected,
+                    "world sample {world:?} at LOD {}",
+                    self.lod
+                );
+            }
+            assert_eq!(self.generator.samples.load(Ordering::Relaxed), generated);
+            assert_eq!(generated == 0, self.lod == 0);
+            self.builds.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn mesh_32_reads_eight_blocks_and_their_halo_at_the_mesh_origin() {
+        let position = Vector3i::new(-3, 1, -2);
+        for lod in [0, 1] {
+            let origin = position * (32 << lod);
+            let stride = 1 << lod;
+            let bounds = if lod == 0 {
+                Box3i::new(Vector3i::splat(-512), Vector3i::splat(1024))
+            } else {
+                // Clip the first few X slices and part of the positive Z halo.
+                Box3i::new(
+                    origin + Vector3i::new(3, -1, -1) * stride,
+                    Vector3i::new(31, 35, 34) * stride,
+                )
+            };
+            let mut data = VoxelData::new();
+            data.set_lod_count(2).unwrap();
+            data.set_bounds(bounds);
+            let generator = Arc::new(CoordinateGenerator {
+                samples: AtomicUsize::new(0),
+            });
+            let mesher = Arc::new(InspectLargeMesh {
+                origin,
+                lod,
+                bounds,
+                generator: generator.clone(),
+                builds: AtomicUsize::new(0),
+            });
+            for offset in Box3i::new(Vector3i::splat(-1), Vector3i::splat(4)).iter_cells_zxy() {
+                if let Some(marker) = mesher.marker(offset) {
+                    let mut voxels = VoxelBuffer::with_size(Vector3i::splat(16));
+                    data.format().configure_buffer(&mut voxels);
+                    voxels.clear_channel(ChannelId::Type.index(), marker);
+                    assert!(data.try_set_block(
+                        position * 2 + offset,
+                        VoxelDataBlock::with_voxels(voxels, lod)
+                    ));
+                }
+            }
+            let key = MeshBlockKey {
+                location: MeshBlockLocation::new(position, lod),
+                revision: 42,
+            };
+            let mut task = MeshBlockTask::new(MeshBlockTaskParams {
+                key,
+                data: Arc::new(SharedVoxelData::new(data)),
+                meshing_dependency: MeshingDependency::new(mesher.clone(), Some(generator)),
+                collision_hint: false,
+                lod_hint: lod != 0,
+                mesh_arrays_pool: None,
+            })
+            .with_mesh_block_size(32);
+            task.run_meshing();
+            let output = task.take_output().unwrap();
+            assert!(!output.dropped());
+            assert_eq!(output.upload().key(), key);
+            assert_eq!(mesher.builds.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[test]
+    fn mesh_32_lock_covers_the_data_halo_and_clips_at_world_edges() {
+        let position = Vector3i::new(-3, 1, -2);
+        let layout = super::GatherLayout::new(position, 2, 16, 32).unwrap();
+        let bounds = Box3i::new(Vector3i::splat(-1024), Vector3i::splat(2048));
+        let expected = Box3i::new(position * 128 - Vector3i::splat(64), Vector3i::splat(256));
+        assert_eq!(layout.clipped_read_box(bounds).unwrap(), expected);
+        let partial = Box3i::new(position * 128 + Vector3i::splat(64), Vector3i::splat(32));
+        assert_eq!(layout.clipped_read_box(partial).unwrap(), partial);
+        let halo_only = Box3i::new(position * 128 + Vector3i::splat(128), Vector3i::splat(16));
+        assert!(layout.clipped_read_box(halo_only).unwrap().is_empty());
+        let min = Vector3i::splat(i32::MIN);
+        let edge = super::GatherLayout::new(min >> 6, 1, 16, 32).unwrap();
+        assert_eq!(
+            edge.clipped_read_box(Box3i::new(min, Vector3i::splat(128)))
+                .unwrap(),
+            Box3i::new(min, Vector3i::splat(96))
+        );
+    }
+
+    #[test]
+    fn invalid_mesh_sizes_and_unrepresentable_mesh_origins_drop_before_generation() {
+        let data = shared_data_for_three_lod_task();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let builds = Arc::new(Mutex::new(0));
+        let dep = MeshingDependency::new(
+            Arc::new(DummyMesher {
+                build_calls: builds.clone(),
+            }),
+            Some(Arc::new(CountingGenerator {
+                calls: calls.clone(),
+            })),
+        );
+        for (size, pos) in [
+            (0, 0),
+            (8, 0),
+            (24, 0),
+            (64, 0),
+            (32, i32::MAX),
+            (32, 1 << 26),
+        ] {
+            let mut task = MeshBlockTask::new(MeshBlockTaskParams {
+                key: MeshBlockKey {
+                    location: MeshBlockLocation::new(Vector3i::splat(pos), 1),
+                    revision: 1,
+                },
+                data: data.clone(),
+                meshing_dependency: dep.clone(),
+                collision_hint: false,
+                lod_hint: true,
+                mesh_arrays_pool: None,
+            })
+            .with_mesh_block_size(size);
+            task.run_meshing();
+            assert!(task.take_output().unwrap().dropped());
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(*builds.lock().unwrap(), 0);
+    }
+
     #[test]
     fn generate_missing_regions_fills_every_missing_neighbour_with_one_scratch() {
         // Only the central block is resident; all 26 neighbours are missing
@@ -1392,15 +1638,9 @@ mod tests {
         )
         .unwrap();
 
-        // All 26 non-central neighbours were missing and generated. With
-        // min/max padding of 1 each, the 3×3×3 gather still queues every
-        // non-resident neighbour region (clipping happens at copy time, not
-        // at queue time), so the generator runs once per missing neighbour.
+        // Each neighbour intersects the padded box, including all eight corners.
         let total_calls = calls.load(Ordering::SeqCst);
-        assert!(
-            total_calls >= 26,
-            "expected at least 26 generator calls for missing neighbours, got {total_calls}"
-        );
+        assert_eq!(total_calls, 26);
         // The scratch buffer is reused across regions (B4) and must be reset
         // between them. Two independent guards:
         // 1. Each region is generated by one call writing a single distinct
@@ -1557,33 +1797,42 @@ mod tests {
 
     #[test]
     fn mesh_block_task_releases_data_lock_before_generator_fallback() {
-        let data = shared_data_with_central_block(16);
-        let build_calls = Arc::new(Mutex::new(0));
-        let mesher: Arc<dyn VoxelMesher> = Arc::new(DummyMesher {
-            build_calls: build_calls.clone(),
-        });
-        let generator: Arc<dyn VoxelGenerator> = Arc::new(VoxelDataLockProbeGenerator {
-            data: Arc::downgrade(&data),
-        });
-        let meshing_dep = MeshingDependency::new(mesher, Some(generator));
+        for (size, lod, data) in [
+            (16, 0, shared_data_with_central_block(16)),
+            (32, 1, shared_data_for_three_lod_task()),
+        ] {
+            let build_calls = Arc::new(Mutex::new(0));
+            let generator_calls = Arc::new(AtomicUsize::new(0));
+            let mesher: Arc<dyn VoxelMesher> = Arc::new(VoxelDataLockProbeMesher {
+                data: Arc::downgrade(&data),
+                build_calls: build_calls.clone(),
+            });
+            let generator: Arc<dyn VoxelGenerator> = Arc::new(VoxelDataLockProbeGenerator {
+                data: Arc::downgrade(&data),
+                calls: generator_calls.clone(),
+            });
+            let meshing_dep = MeshingDependency::new(mesher, Some(generator));
 
-        let mut task = MeshBlockTask::new(MeshBlockTaskParams {
-            key: MeshBlockKey {
-                location: MeshBlockLocation::new(Vector3i::zero(), 0),
-                revision: 0,
-            },
-            data,
-            meshing_dependency: meshing_dep,
-            collision_hint: false,
-            lod_hint: false,
-            mesh_arrays_pool: None,
-        });
+            let mut task = MeshBlockTask::new(MeshBlockTaskParams {
+                key: MeshBlockKey {
+                    location: MeshBlockLocation::new(Vector3i::zero(), lod),
+                    revision: 0,
+                },
+                data,
+                meshing_dependency: meshing_dep,
+                collision_hint: false,
+                lod_hint: false,
+                mesh_arrays_pool: None,
+            })
+            .with_mesh_block_size(size);
 
-        task.run_meshing();
-        let output = task.take_output().expect("task produced output");
+            task.run_meshing();
+            let output = task.take_output().expect("task produced output");
 
-        assert!(!output.dropped);
-        assert_eq!(*build_calls.lock().unwrap(), 1);
+            assert!(!output.dropped);
+            assert!(generator_calls.load(Ordering::SeqCst) > 0);
+            assert_eq!(*build_calls.lock().unwrap(), 1);
+        }
     }
 
     #[test]

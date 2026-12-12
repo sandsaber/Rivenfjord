@@ -1,12 +1,11 @@
 //! Tool access to a paged terrain. This is the target of upstream
 //! `VoxelToolTerrain` and `VoxelToolLodTerrain`.
 //!
-//! Reads borrow the resident LOD-0 blocks directly. Every write is one
-//! [`VoxelTerrainCore::try_edit_voxel`] transaction, so an edit marks its data
-//! block modified, cascades to the parent LODs and invalidates the affected
-//! meshes exactly like a single-voxel edit from the terrain node.
+//! Reads borrow resident LOD-0 blocks. After a full load, missing blocks can
+//! be sampled from the generator without adding them to terrain storage.
 
 use super::voxel_tool::{ToolInputError, VoxelToolAccess};
+use crate::generators::base::VoxelQueryData;
 use crate::math::funcs;
 use crate::math::{Box3i, Vector3i};
 use crate::meshers::blocky::BakedLibrary;
@@ -14,15 +13,20 @@ use crate::storage::voxel_buffer::{
     channel_id_from_index, get_default_raw_value, raw_voxel_to_real, MAX_CHANNELS, SDF_FAR_OUTSIDE,
 };
 use crate::storage::{
-    ChannelDepth, ChannelId, MetadataValue, VoxelAreaEditor, VoxelBuffer, VoxelFormat,
+    ChannelDepth, ChannelId, MetadataValue, SharedVoxelGenerator, VoxelAreaEditor, VoxelBuffer,
+    VoxelFormat,
 };
 use crate::terrain::{VoxelTerrainCore, VoxelTerrainDataView, VoxelTerrainRuntimeError};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// LOD index terrain tools read and write. Matches upstream tools, which edit
 /// the finest LOD and let the storage cascade the edit upwards.
 const EDIT_LOD: usize = 0;
+
+/// Enough for trilinear samples at a block corner, even on a long ray.
+const GENERATED_BLOCK_LIMIT: usize = 8;
 
 /// [`VoxelToolAccess`] over a terrain's paged storage.
 ///
@@ -40,6 +44,9 @@ pub struct VoxelTerrainToolAccess<'a> {
     bounds: Box3i,
     streaming_enabled: bool,
     full_load_completed: bool,
+    generator: Option<SharedVoxelGenerator>,
+    /// Read-only blocks local to this tool call. A write moves one into drafts.
+    generated: VecDeque<(Vector3i, VoxelBuffer)>,
     /// Edited level-0 blocks not published yet.
     drafts: Vec<BlockDraft>,
     /// Voxel range written since the last publication.
@@ -75,6 +82,8 @@ impl<'a> VoxelTerrainToolAccess<'a> {
             bounds: settings.bounds_in_voxels,
             streaming_enabled: settings.streaming_enabled,
             full_load_completed: settings.full_load_completed,
+            generator: settings.generator,
+            generated: VecDeque::new(),
             drafts: Vec::new(),
             pending_area: None,
             recent_draft: 0,
@@ -104,14 +113,6 @@ impl<'a> VoxelTerrainToolAccess<'a> {
     /// Whether the storage may materialize a block an edit needs.
     fn materializable(&self) -> bool {
         !self.streaming_enabled && self.full_load_completed
-    }
-
-    /// A block can take an edit when it holds voxels, or when the storage is
-    /// allowed to materialize it on demand. The second rule mirrors
-    /// `prepare_voxel_edit`, which refuses to materialize while streaming is
-    /// enabled or a full load is still in progress.
-    fn block_is_editable(&self, block_pos: Vector3i, materializable: bool) -> bool {
-        materializable || self.with_resident_block(block_pos, |_| ()).is_some()
     }
 
     /// Publishing an edit also downscales each edited block into its parent,
@@ -150,19 +151,66 @@ impl<'a> VoxelTerrainToolAccess<'a> {
         self.draft_index(block_pos)
     }
 
-    fn load_draft(&self, block_pos: Vector3i) -> Option<BlockDraft> {
-        let voxels = match self.with_resident_block(block_pos, VoxelBuffer::copy_to_owned) {
-            Some(voxels) => voxels,
-            None => {
-                // The storage materializes this block when the edit is
-                // published; only the voxels written on top of it matter here.
-                let block_size = i32::try_from(self.view.block_size()).unwrap_or(i32::MAX);
-                let mut voxels = VoxelBuffer::with_size(Vector3i::splat(block_size));
-                for (channel, depth) in self.format.depths.iter().enumerate() {
-                    voxels.set_channel_depth(channel, *depth);
-                }
-                voxels
-            }
+    /// Match the storage transaction's initial block. The map borrow has
+    /// ended and the generator handle came from the settings snapshot.
+    fn materialize(&self, block_pos: Vector3i) -> Option<VoxelBuffer> {
+        if !self.materializable() {
+            return None;
+        }
+        let size = self.block_size()?;
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(size));
+        self.format.configure_buffer(&mut voxels);
+        if let Some(generator) = &self.generator {
+            generator.generate_block(VoxelQueryData {
+                buffer: &mut voxels,
+                origin_in_voxels: block_pos * size,
+                lod: 0,
+            });
+        }
+        Some(voxels)
+    }
+
+    fn with_readable_block<R>(
+        &mut self,
+        block_pos: Vector3i,
+        mut read: impl FnMut(&VoxelBuffer) -> R,
+    ) -> Option<R> {
+        if let Some(index) = self.draft_index_hinted(block_pos) {
+            self.recent_draft = index;
+            return Some(read(&self.drafts[index].voxels));
+        }
+        if let Some(value) = self.with_resident_block(block_pos, &mut read) {
+            return Some(value);
+        }
+        self.generator.as_ref()?;
+        if let Some((_, voxels)) = self
+            .generated
+            .iter()
+            .rev()
+            .find(|(pos, _)| *pos == block_pos)
+        {
+            return Some(read(voxels));
+        }
+        let voxels = self.materialize(block_pos)?;
+        let result = read(&voxels);
+        if self.generated.len() == GENERATED_BLOCK_LIMIT {
+            self.generated.pop_front();
+        }
+        self.generated.push_back((block_pos, voxels));
+        Some(result)
+    }
+
+    fn load_draft(&mut self, block_pos: Vector3i) -> Option<BlockDraft> {
+        // The dirty box may span untouched voxels between sparse writes.
+        // Seed all channels before the first write, including those gaps.
+        let voxels = if let Some(voxels) =
+            self.with_resident_block(block_pos, VoxelBuffer::copy_to_owned)
+        {
+            voxels
+        } else if let Some(index) = self.generated.iter().position(|(pos, _)| *pos == block_pos) {
+            self.generated.swap_remove_back(index)?.1
+        } else {
+            self.materialize(block_pos)?
         };
         Some(BlockDraft {
             block_pos,
@@ -182,9 +230,6 @@ impl<'a> VoxelTerrainToolAccess<'a> {
             // The block passed the check when its draft was opened.
             self.recent_draft = index;
             return Some(index);
-        }
-        if !self.block_is_editable(block_pos, self.materializable()) {
-            return None;
         }
         let draft = self.load_draft(block_pos)?;
         if self.drafts.try_reserve(1).is_err() {
@@ -249,21 +294,19 @@ impl<'a> VoxelTerrainToolAccess<'a> {
             if inside.is_empty() {
                 continue;
             }
-            let holds_values = |access: &Self| {
-                access.draft_index(block_pos).is_some()
-                    || access.with_resident_block(block_pos, |voxels| {
-                        voxels
-                            .voxel_metadata_entries()
-                            .any(|(position, _)| inside.contains_point(position))
-                    }) == Some(true)
-            };
-            if !holds_values(self) {
+            let local = Box3i::new(inside.position - origin, inside.size);
+            if self.draft_index(block_pos).is_none()
+                && self.with_readable_block(block_pos, |voxels| {
+                    voxels
+                        .voxel_metadata_entries()
+                        .any(|(position, _)| local.contains_point(position))
+                }) != Some(true)
+            {
                 continue;
             }
             let Some(index) = self.writable_draft(block_pos) else {
                 continue;
             };
-            let local = Box3i::new(inside.position - origin, inside.size);
             self.drafts[index]
                 .voxels
                 .clear_voxel_metadata_in_area(&local);
@@ -386,14 +429,6 @@ fn add_checked(a: Vector3i, b: Vector3i) -> Option<Vector3i> {
     ))
 }
 
-fn sub_checked(a: Vector3i, b: Vector3i) -> Option<Vector3i> {
-    Some(Vector3i::new(
-        a.x.checked_sub(b.x)?,
-        a.y.checked_sub(b.y)?,
-        a.z.checked_sub(b.z)?,
-    ))
-}
-
 impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
     fn channel_depth(&self, channel: usize) -> Option<ChannelDepth> {
         self.format.depths.get(channel).copied()
@@ -408,13 +443,7 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
             return None;
         }
         let (block_pos, local) = self.split(pos);
-        // Reads see the writes of the operation in progress.
-        if let Some(index) = self.draft_index_hinted(block_pos) {
-            self.recent_draft = index;
-            let draft = &self.drafts[index];
-            return Some(draft.voxels.get_voxel(local.x, local.y, local.z, channel));
-        }
-        self.with_resident_block(block_pos, |voxels| {
+        self.with_readable_block(block_pos, |voxels| {
             voxels.get_voxel(local.x, local.y, local.z, channel)
         })
     }
@@ -447,12 +476,7 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
             return None;
         }
         let (block_pos, local) = self.split(pos);
-        // Reads see the writes of the operation in progress.
-        if let Some(index) = self.draft_index_hinted(block_pos) {
-            self.recent_draft = index;
-            return self.drafts[index].voxels.voxel_metadata(local).cloned();
-        }
-        self.with_resident_block(block_pos, |voxels| voxels.voxel_metadata(local).cloned())
+        self.with_readable_block(block_pos, |voxels| voxels.voxel_metadata(local).cloned())
             .flatten()
     }
 
@@ -492,12 +516,16 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
         if !self.bounds.encloses(*area) {
             return false;
         }
-        let materializable = self.materializable();
+        // The entire in-bounds box is materializable once the sparse
+        // snapshot is ready. Do not visit billions of absent blocks.
+        if self.materializable() {
+            return true;
+        }
         let block_size = i32::try_from(self.view.block_size()).unwrap_or(i32::MAX);
         let block_box = area.downscaled(block_size);
         block_box.all_cells_match(|block_pos| {
-            self.block_is_editable(block_pos, materializable)
-                && (materializable || self.ancestors_hold_voxels(block_pos))
+            self.with_resident_block(block_pos, |_| ()).is_some()
+                && self.ancestors_hold_voxels(block_pos)
         })
     }
 
@@ -514,6 +542,7 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
             self.edit_error = Some(error);
         }
         self.drafts.clear();
+        self.generated.clear();
         self.recent_draft = 0;
     }
 
@@ -527,68 +556,50 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
     }
 
     fn copy(&mut self, pos: Vector3i, dst: &mut VoxelBuffer, channels_mask: u8) {
-        let Some(max_pos) = add_checked(pos, dst.size()) else {
-            return VoxelToolAccess::copy(self, pos, dst, channels_mask);
-        };
-        let shift = u32::from(self.view.block_size_po2());
-        let last_block = (max_pos - Vector3i::splat(1)) >> shift;
-        let block_box = Box3i::from_min_max(pos >> shift, last_block + Vector3i::splat(1));
-        let block_extent = Vector3i::splat(1 << shift);
-        for block_pos in block_box.iter_cells() {
-            let block_origin = block_pos << shift;
-            let Some(src_min) = sub_checked(pos, block_origin) else {
-                continue;
-            };
-            let Some(dst_min) = sub_checked(block_origin, pos) else {
-                continue;
-            };
-            // A block with unpublished writes is read from its draft.
-            let draft = self
-                .drafts
-                .iter()
-                .find(|draft| draft.block_pos == block_pos);
-            let copied = match draft {
-                Some(draft) => {
-                    copy_block_area(&draft.voxels, src_min, dst, channels_mask);
-                    Some(())
-                }
-                None => self.with_resident_block(block_pos, |voxels| {
-                    copy_block_area(voxels, src_min, dst, channels_mask)
-                }),
-            };
-            // Inexistent blocks default to "empty space".
-            if copied.is_none() {
-                for channel in 0..MAX_CHANNELS {
-                    if channels_mask & (1 << channel) == 0 {
-                        continue;
-                    }
-                    let depth = self.format.depths[channel];
-                    let default = channel_id_from_index(channel)
-                        .map(|id| get_default_raw_value(id, depth))
-                        .unwrap_or(0);
-                    dst.fill_area(default, dst_min, dst_min + block_extent, channel);
-                }
+        // Missing and out-of-bounds voxels keep the channel defaults. Clip
+        // before asking for blocks so a copy cannot generate outside bounds.
+        for channel in 0..MAX_CHANNELS {
+            if channels_mask & (1 << channel) != 0 {
+                let depth = self.format.depths[channel];
+                dst.set_channel_depth(channel, depth);
+                let default = channel_id_from_index(channel)
+                    .map(|id| get_default_raw_value(id, depth))
+                    .unwrap_or(0);
+                dst.clear_channel(channel, default);
             }
         }
-    }
-}
-
-/// Copy the selected channels of one block into `dst`, so that the block's
-/// voxel at `src_min` lands at the destination's origin. `src_min` is
-/// negative when the block starts inside the copied area; the copy clips it
-/// and moves the destination along.
-fn copy_block_area(
-    source: &VoxelBuffer,
-    src_min: Vector3i,
-    dst: &mut VoxelBuffer,
-    channels_mask: u8,
-) {
-    for channel in 0..MAX_CHANNELS {
-        if channels_mask & (1 << channel) == 0 {
-            continue;
+        let Some(size) = self.block_size() else {
+            return;
+        };
+        let end = Vector3i::new(
+            pos.x.saturating_add(dst.size().x),
+            pos.y.saturating_add(dst.size().y),
+            pos.z.saturating_add(dst.size().z),
+        );
+        let area = Box3i::from_min_max(pos, end).clipped(self.bounds);
+        if area.is_empty() {
+            return;
         }
-        dst.set_channel_depth(channel, source.channel_depth(channel));
-        dst.copy_channel_from_area(source, src_min, source.size(), Vector3i::zero(), channel);
+        for block_pos in area.downscaled(size).iter_cells() {
+            let origin = block_pos * size;
+            let inside = Box3i::new(origin, Vector3i::splat(size)).clipped(area);
+            let src_min = inside.position - origin;
+            let dst_min = inside.position - pos;
+            self.with_readable_block(block_pos, |voxels| {
+                for channel in 0..MAX_CHANNELS {
+                    if channels_mask & (1 << channel) != 0 {
+                        dst.set_channel_depth(channel, voxels.channel_depth(channel));
+                        dst.copy_channel_from_area(
+                            voxels,
+                            src_min,
+                            src_min + inside.size,
+                            dst_min,
+                            channel,
+                        );
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -748,7 +759,7 @@ mod tests {
     use super::*;
     use crate::edition::voxel_tool::{ToolInputError, ToolMode, VoxelToolOps, VoxelToolState};
     use crate::engine::MeshingDependency;
-    use crate::generators::base::VoxelGenerator;
+    use crate::generators::base::{GenResult, VoxelGenerator};
     use crate::generators::simple::Flat;
     use crate::math::{conv, Vector3f};
     use crate::meshers::TransvoxelMesher;
@@ -1407,6 +1418,146 @@ mod tests {
         core.data()
             .block_snapshot(block_position, 0)
             .map(|block| block.voxels().get_voxel(local.x, local.y, local.z, channel))
+    }
+
+    #[derive(Default)]
+    struct CountedPlane(AtomicU64);
+
+    impl VoxelGenerator for CountedPlane {
+        fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            input.buffer.clear_channel(ChannelId::Type.index(), 357);
+            input
+                .buffer
+                .set_voxel_metadata(Vector3i::splat(1), MetadataValue::Int(5));
+            Flat::default().generate_block(input)
+        }
+    }
+
+    fn plane_terrain(streaming: bool, completed: bool) -> (VoxelTerrainCore, Arc<CountedPlane>) {
+        let (mut data, _) = make_data();
+        let generator = Arc::new(CountedPlane::default());
+        let mut format = data.format();
+        format.depths[ChannelId::Type.index()] = ChannelDepth::Bit16;
+        format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
+        data.set_format(format);
+        data.set_bounds(Box3i::from_min_max(
+            Vector3i::splat(-64),
+            Vector3i::splat(64),
+        ));
+        data.set_generator(Some(generator.clone()));
+        data.set_streaming_enabled(streaming);
+        data.set_full_load_completed(completed);
+        data.set_lod_count(2).unwrap();
+        (
+            variable_lod_core_from(data, generator.clone(), 2),
+            generator,
+        )
+    }
+
+    #[test]
+    fn full_load_reads_missing_blocks_without_paging_them_in() {
+        let (mut core, generator) = plane_terrain(false, true);
+        let sdf = ChannelId::Sdf.index();
+        let ty = ChannelId::Type.index();
+        let mut access = VoxelTerrainToolAccess::new(&mut core);
+        for y in -16..0 {
+            let pos = Vector3i::new(-1, y, -3);
+            assert_eq!(access.get_voxel_f(pos, sdf), y as f32);
+            assert_eq!(access.get_voxel(pos, ty), Some(357));
+        }
+        assert_eq!(generator.0.load(Ordering::Relaxed), 1);
+        let mut dst = VoxelBuffer::with_size(Vector3i::new(2, 1, 1));
+        access.copy(Vector3i::new(-1, -3, -3), &mut dst, (1 << ty) | (1 << sdf));
+        assert_eq!(dst.channel_depth(sdf), ChannelDepth::Bit32);
+        for x in 0..2 {
+            assert_eq!(dst.get_voxel_f(x, 0, 0, sdf), -3.0);
+            assert_eq!(dst.get_voxel(x, 0, 0, ty), 357);
+        }
+        assert_eq!(generator.0.load(Ordering::Relaxed), 2);
+        access.copy(Vector3i::new(-65, -3, -3), &mut dst, 1 << ty);
+        assert_eq!(dst.get_voxel(0, 0, 0, ty), 0);
+        assert_eq!(dst.get_voxel(1, 0, 0, ty), 357);
+        assert_eq!(generator.0.load(Ordering::Relaxed), 3);
+        for x in -4..4 {
+            for z in -2..2 {
+                assert_eq!(
+                    access.get_voxel(Vector3i::new(16 * x, 1, 16 * z), ty),
+                    Some(357)
+                );
+            }
+        }
+        assert_eq!(access.generated.len(), GENERATED_BLOCK_LIMIT);
+        assert_eq!(block_count(&core), 0);
+    }
+
+    #[test]
+    fn full_load_first_write_seeds_voxels_and_metadata_without_a_prior_read() {
+        let (mut core, generator) = plane_terrain(false, true);
+        let mut access = VoxelTerrainToolAccess::new(&mut core);
+        let pos = Vector3i::splat(-15);
+        let area = Box3i::new(pos, Vector3i::splat(1));
+        assert!(access.set_voxel(pos, ChannelId::Type.index(), 7));
+        assert_eq!(access.get_voxel_f(pos, ChannelId::Sdf.index()), -15.0);
+        assert_eq!(access.get_voxel_metadata(pos), Some(MetadataValue::Int(5)));
+        assert_eq!(generator.0.load(Ordering::Relaxed), 1);
+        access.post_edit(&area);
+        assert_eq!(access.take_edit_error(), None);
+        let other = Vector3i::splat(-31);
+        let erased = Box3i::new(other, Vector3i::splat(1));
+        access.erase_voxel_metadata_in_area(&erased);
+        access.post_edit(&erased);
+        assert_eq!(access.take_edit_error(), None);
+        assert_eq!(access.get_voxel_metadata(other), None);
+        assert_eq!(resident_metadata(&core, pos), Some(MetadataValue::Int(5)));
+    }
+
+    #[test]
+    fn full_load_sparse_edits_preserve_generated_voxels_between_writes() {
+        let (mut core, generator) = plane_terrain(false, true);
+        let sdf = ChannelId::Sdf.index();
+        let ty = ChannelId::Type.index();
+        let first = Vector3i::new(-5, -2, -1);
+        let between = Vector3i::new(-4, -2, -1);
+        let last = Vector3i::new(-3, -2, -1);
+        let mut access = VoxelTerrainToolAccess::new(&mut core);
+        assert_eq!(access.get_voxel(first, ty), Some(357));
+        assert!(access.set_voxel(first, ty, 7));
+        assert!(access.set_voxel_f(last, sdf, 1.25));
+        assert_eq!(access.get_voxel(between, ty), Some(357));
+        assert_eq!(access.get_voxel_f(between, sdf), -2.0);
+        assert_eq!(generator.0.load(Ordering::Relaxed), 1);
+        access.post_edit(&Box3i::new(first, Vector3i::new(3, 1, 1)));
+        assert_eq!(access.take_edit_error(), None);
+        assert_eq!(access.get_voxel(first, ty), Some(7));
+        assert_eq!(access.get_voxel_f(last, sdf), 1.25);
+        assert_eq!(resident_raw(&core, between, ty), Some(357));
+        assert_eq!(resident_raw(&core, last, ty), Some(357));
+        assert_eq!(
+            resident_raw(&core, between, sdf),
+            Some((-2.0f32).to_bits().into())
+        );
+        assert_eq!(block_count(&core), 1);
+        assert_eq!(core.data().resident_block_count(1), 1);
+    }
+
+    #[test]
+    fn streaming_or_incomplete_load_never_generates_missing_tool_blocks() {
+        let sdf = ChannelId::Sdf.index();
+        let ty = ChannelId::Type.index();
+        for (streaming, completed) in [(true, true), (true, false), (false, false)] {
+            let (mut core, generator) = plane_terrain(streaming, completed);
+            let mut access = VoxelTerrainToolAccess::new(&mut core);
+            let pos = Vector3i::splat(-1);
+            assert_eq!(access.get_voxel_f(pos, sdf), SDF_FAR_OUTSIDE);
+            assert_eq!(access.get_voxel(pos, ty), None);
+            assert!(!access.set_voxel(pos, ty, 7));
+            let mut dst = VoxelBuffer::with_size(Vector3i::splat(1));
+            access.copy(pos, &mut dst, 1 << ty);
+            assert_eq!(dst.get_voxel(0, 0, 0, ty), 0);
+            assert_eq!(generator.0.load(Ordering::Relaxed), 0);
+            assert_eq!(block_count(&core), 0);
+        }
     }
 
     #[test]

@@ -1,23 +1,16 @@
-//! Engine-agnostic single-LOD terrain paging orchestrator.
-//!
-//! Ports the engine-agnostic core of `terrain/fixed_lod/voxel_terrain.cpp`.
-//! Drives [`VoxelData`] + [`MeshBlockTask`] from a set of paired viewers:
-//! each [`try_process`](VoxelTerrainCore::try_process) tick diffs viewer positions
-//! against the previous frame, loads/unloads data blocks via
-//! [`VoxelData::view_area`] / [`VoxelData::unview_area`], requests mesh
-//! updates for blocks whose neighbour data is resident, and runs the
-//! pending load/mesh tasks through a [`ThreadedTaskRunner`].
-//!
-//! ## What is intentionally NOT here
-//! - Godot `Node3D` / `RenderingServer` / `World3D` integration — that lives
-//!   in the `voxel-gdext` crate (Phase 5).
-//! - Instancer, multiplayer, collisions-as-separate-flag, quick-reload,
-//!   save-on-unload, GPU generation, detail textures — all deferred.
-//! - Multi-LOD paging (VoxelLodTerrain) — a separate orchestrator later.
-//!
-//! The minimum supported configuration is `mesh_block_size ==
-//! data_block_size` (factor 1). The factor abstraction is preserved in the
-//! helpers so a future patch can extend it without rewriting the hot path.
+//! Fixed and variable LOD terrain paging. Data and persistence use the
+//! storage grid. Each mesh covers one or two data blocks along each axis.
+//! Both planners publish viewer demand, mesh ownership and task admission
+//! in a checked transaction before the renderer receives its events.
+
+mod full_load;
+mod mesh_grid;
+pub use mesh_grid::OctreeDebugNode;
+mod planner;
+pub use full_load::FullLoadTask;
+mod tracked_save;
+pub use tracked_save::SaveProgress;
+use tracked_save::TrackedSave;
 
 use super::clipbox_coordinator::{
     ClipboxCoordinator, CoordinatorError, CoordinatorStateRetirement, MeshDemand,
@@ -28,8 +21,8 @@ use super::coverage_hold_ledger::{
     CoverageMeshRefcountUpdate, PreparedCoverageHoldPhases,
 };
 use super::lod_clipbox::{
-    bounds_in_lod_blocks, checked_box_intersection, clipped_meshing_data_box, LodClipboxSettings,
-    LodMathError,
+    bounds_in_lod_blocks, checked_box_intersection, clipped_meshing_data_box_for_sizes,
+    mesh_to_data_factor, LodClipboxSettings, LodMathError,
 };
 use super::variable_lod_coverage::{
     CoverageFeature, CoverageInvariantError, CoverageReconcileResult, CoverageStateRetirement,
@@ -188,6 +181,14 @@ impl MeshBlockEntry {
 
     pub const fn needs_collision(&self) -> bool {
         self.collision_viewers > 0 || self.collision_coverage_holds > 0
+    }
+
+    // A previous upload remains drawable while an edit is being rebuilt.
+    // It must not satisfy the newer request or cancel its physical task.
+    fn has_current_upload(&self, required: MeshBuildFeatures) -> bool {
+        self.accepted_upload.is_some()
+            && self.applied_revision == self.requested_revision
+            && self.applied_features.contains(required)
     }
 
     fn ref_field_mut(&mut self, field: MeshRefField) -> &mut u32 {
@@ -2949,6 +2950,7 @@ pub struct DebugEditedBlock {
 pub struct TerrainDebugSnapshot {
     pub volume_bounds: Box3i,
     pub mesh_block_size: i32,
+    pub data_block_size: i32,
     pub lod_count: u8,
     pub data_block_count: usize,
     pub mesh_blocks: Vec<DebugMeshBlock>,
@@ -3100,6 +3102,11 @@ impl VoxelTerrainDataView {
 
 /// Engine-agnostic paging terrain core (single- or multi-LOD).
 pub struct VoxelTerrainCore {
+    /// Explicit resident-world mode. Generated blocks without edits can
+    /// still be discarded, while all authored voxels remain addressable.
+    resident_world: bool,
+    planner: Option<planner::Worker>,
+    mesh_block_size: i32,
     data: Arc<SharedVoxelData>,
     /// Number of LOD levels (1 = single-LOD backward compat).
     lod_count: u8,
@@ -3138,6 +3145,9 @@ pub struct VoxelTerrainCore {
     /// every persistence retry.
     shutdown_mutation_permit: Option<SharedVoxelDataShutdownMutationPermit>,
     save_journal: HashMap<SaveKey, SaveJournalEntry>,
+    /// Tickets follow exact save generations through the same journal as
+    /// unloads, synchronous flushes and shutdown.
+    tracked_saves: HashMap<u64, TrackedSave>,
     retained_save_admission_failures: VecDeque<RetainedSaveAdmissionFailure>,
     next_save_generation: u64,
     next_persistence_attempt_ordinal: u64,
@@ -3190,6 +3200,9 @@ pub struct VoxelTerrainCore {
     event_outbox: VecDeque<VoxelTerrainEvent>,
     /// Boxes of the edits committed since the binding last asked for them.
     edited_area_outbox: Vec<Box3i>,
+    /// LOD0 surfaces for the next instancer update. Opt in on first drain
+    /// so standalone terrains do not accumulate unused notifications.
+    edited_surface_blocks: Option<HashSet<Vector3i>>,
     /// Blocks a modifier change left stale, oldest first: every one is
     /// regenerated through the generator by [`Self::try_process`], a bounded
     /// number per call. The set holds the same blocks, so none is queued twice.
@@ -3249,6 +3262,28 @@ impl VoxelTerrainCore {
         Self::new_common(data, stream, meshing_dependency, None)
     }
 
+    /// Construct a fixed-LOD terrain with a separate mesh grid. Block
+    /// coordinates in streams and voxel tools remain in storage units.
+    pub fn new_fixed_lod(
+        data: VoxelData,
+        stream: Option<Arc<dyn VoxelStream>>,
+        meshing_dependency: Arc<MeshingDependency>,
+        mesh_block_size: i32,
+    ) -> Result<Self, LodMathError> {
+        mesh_to_data_factor(data.block_size() as i32, mesh_block_size)?;
+        let mut core = Self::new(
+            data,
+            stream.unwrap_or_else(|| Arc::new(MemoryStream::new())),
+            meshing_dependency,
+        );
+        core.mesh_block_size = mesh_block_size;
+        Ok(core)
+    }
+
+    pub const fn mesh_block_size(&self) -> i32 {
+        self.mesh_block_size
+    }
+
     pub fn new_variable_lod(
         mut data: VoxelData,
         stream: Arc<dyn VoxelStream>,
@@ -3292,7 +3327,7 @@ impl VoxelTerrainCore {
         &mut self,
         settings: LodClipboxSettings,
     ) -> Result<(), VariableLodConstructionError> {
-        let Some(runtime) = self.variable_lod.as_mut() else {
+        let Some(runtime) = self.variable_lod.as_ref() else {
             return Err(VariableLodConstructionError::UnsupportedLodMesher);
         };
         let block_size = i32::try_from(self.data.block_size())
@@ -3300,10 +3335,23 @@ impl VoxelTerrainCore {
         settings
             .validate_for_bounds(block_size, self.data.bounds())
             .map_err(VariableLodConstructionError::LodMath)?;
-        let coordinator = ClipboxCoordinator::new(settings, self.data.bounds())
+        // Grid coordinates key live mesh maps and cannot be reinterpreted.
+        if settings.mesh_block_size != self.mesh_block_size {
+            return Err(VariableLodConstructionError::LodMath(
+                LodMathError::UnsupportedMeshToDataFactor {
+                    mesh: settings.mesh_block_size,
+                    data: block_size,
+                },
+            ));
+        }
+        self.validate_live_forest(settings, runtime.coordinator.octree_view_distance())
+            .map_err(VariableLodConstructionError::Coordinator)?;
+        let runtime = self.variable_lod.as_mut().expect("checked above");
+        runtime
+            .coordinator
+            .reconfigure(settings)
             .map_err(VariableLodConstructionError::Coordinator)?;
         runtime.settings = settings;
-        runtime.coordinator = coordinator;
         Ok(())
     }
 
@@ -3319,6 +3367,12 @@ impl VoxelTerrainCore {
     ) -> Self {
         data.try_resize_lods_preserving(usize::from(lod_count))
             .expect("legacy parity LOD count must preserve existing maps");
+        // A one-level parity fixture historically drives the fixed
+        // transaction path. A real VoxelLodTerrain with one level still
+        // owns the selected planner, sparse storage and coverage state.
+        if lod_count == 1 {
+            return Self::new(data, stream, meshing_dependency);
+        }
         let block_size = i32::try_from(data.block_size())
             .expect("VoxelData block size must fit legacy clipbox settings");
         let settings = LodClipboxSettings {
@@ -3376,6 +3430,12 @@ impl VoxelTerrainCore {
         let task_runner = ThreadedTaskRunner::new(crate::engine::thread_count());
         let n = lod_count as usize;
         Self {
+            resident_world: false,
+            planner: None,
+            mesh_block_size: variable_lod.as_ref().map_or_else(
+                || data.block_size() as i32,
+                |runtime| runtime.settings.mesh_block_size,
+            ),
             data,
             lod_count,
             mesh_maps: (0..n).map(|_| HashMap::new()).collect(),
@@ -3394,6 +3454,7 @@ impl VoxelTerrainCore {
             shutdown_epoch: None,
             shutdown_mutation_permit: None,
             save_journal: HashMap::new(),
+            tracked_saves: HashMap::new(),
             retained_save_admission_failures: VecDeque::new(),
             next_save_generation: 1,
             next_persistence_attempt_ordinal: 1,
@@ -3429,6 +3490,7 @@ impl VoxelTerrainCore {
             variable_use_planner_path: true,
             event_outbox: VecDeque::new(),
             edited_area_outbox: Vec::new(),
+            edited_surface_blocks: None,
             generated_refresh_queue: VecDeque::new(),
             generated_refresh_queued: HashSet::new(),
             deferred_edits: VecDeque::new(),
@@ -3484,11 +3546,27 @@ impl VoxelTerrainCore {
         &self.stream
     }
 
-    /// Gives the terrain another stream, which later loads and saves go to.
-    /// A load or a save already running finishes on the stream it began
-    /// with.
-    pub fn set_stream(&mut self, stream: Arc<dyn VoxelStream>) {
+    /// Switch the backing store. A write and its checkpoint must use the
+    /// same store. Finish outstanding saves before retrying a refused switch.
+    #[must_use]
+    pub fn set_stream(&mut self, stream: Arc<dyn VoxelStream>) -> bool {
+        if Arc::ptr_eq(&self.stream, &stream) {
+            return true;
+        }
+        if !self.save_journal.is_empty()
+            || self.save_checkpoint_in_flight.is_some()
+            || !self.retained_save_admission_failures.is_empty()
+        {
+            return false;
+        }
         self.stream = stream;
+        true
+    }
+
+    /// Replication wraps reads, forwarding every write and flush to the
+    /// existing stream. It never switches the backing store.
+    pub(super) fn install_load_overlay(&mut self, overlay: Arc<dyn VoxelStream>) {
+        self.stream = overlay;
     }
 
     /// Returns a cloneable read-only view of the terrain's shared storage.
@@ -3548,7 +3626,7 @@ impl VoxelTerrainCore {
         }
 
         let outcome = self.commit_prepared_area_edit(publication)?;
-        self.record_edited_area(&outcome.edited_blocks);
+        self.record_edited_area(&outcome, Some((position, position)));
         let Some((edited_block, block_revision)) = outcome.edited_blocks.into_iter().next() else {
             // A publication always carries the one block of its edit.
             return Err(VoxelTerrainRuntimeError::CoordinateOverflow);
@@ -3732,9 +3810,8 @@ impl VoxelTerrainCore {
             self.generated_refresh_queued.clear();
             return Ok(None);
         }
-        // Loaded blocks all carry the edited flag in this port, which cannot
-        // tell generator output from saved data: the stream can. An unmodified
-        // block it does not hold came out of the generator.
+        // A queued snapshot has already cleared the dirty bit but may
+        // not yet be visible in the stream. Its journal owner protects it.
         let block_size_po2 = self.data.block_size_po2();
         let mut probe = StreamProbe::new(Arc::clone(&self.stream), block_size_po2, settings.format);
         for lod_index in 0..self.data.lod_count() as u8 {
@@ -3746,11 +3823,7 @@ impl VoxelTerrainCore {
                 if self.generated_refresh_queued.contains(&target) {
                     continue;
                 }
-                let generated = self.data.with_lod_map(usize::from(lod_index), |map| {
-                    map.get_block(position)
-                        .is_some_and(|block| block.has_voxels() && !block.is_modified())
-                }) && !probe.is_stored(position, lod_index);
-                if !generated {
+                if !self.can_regenerate(position, lod_index, &mut probe) {
                     continue;
                 }
                 self.generated_refresh_queue
@@ -3764,6 +3837,18 @@ impl VoxelTerrainCore {
             }
         }
         self.process_generated_refresh(max_blocks)
+    }
+
+    fn can_regenerate(&self, position: Vector3i, lod_index: u8, probe: &mut StreamProbe) -> bool {
+        !self
+            .save_journal
+            .contains_key(&SaveKey::new(position, lod_index))
+            && self.data.with_lod_map(usize::from(lod_index), |map| {
+                map.get_block(position).is_some_and(|block| {
+                    block.has_voxels() && !block.is_modified() && !block.is_edited()
+                })
+            })
+            && (self.resident_world || !probe.is_stored(position, lod_index))
     }
 
     /// Blocks still waiting for the refresh asked by
@@ -3811,11 +3896,7 @@ impl VoxelTerrainCore {
             let (position, lod_index) = target;
             // Left, hand-edited or saved in the meantime: it no longer
             // follows the generator.
-            let generated = self.data.with_lod_map(usize::from(lod_index), |map| {
-                map.get_block(position)
-                    .is_some_and(|block| block.has_voxels() && !block.is_modified())
-            }) && !probe.is_stored(position, lod_index);
-            if !generated {
+            if !self.can_regenerate(position, lod_index, &mut probe) {
                 continue;
             }
             blocks
@@ -3893,7 +3974,7 @@ impl VoxelTerrainCore {
         };
         let outcome = self.commit_prepared_area_edit(publication)?;
         if record_edited_area {
-            self.record_edited_area(&outcome.edited_blocks);
+            self.record_edited_area(&outcome, mesh_voxel_range);
         }
         Ok(Some(outcome))
     }
@@ -3906,10 +3987,49 @@ impl VoxelTerrainCore {
         std::mem::take(&mut self.edited_area_outbox)
     }
 
-    fn record_edited_area(&mut self, edited_blocks: &[(BlockLocation, u64)]) {
+    /// Start tracking edited scatter surfaces, or drain those edited since
+    /// the last call. This is separate from the debug and script area boxes,
+    /// so saving instances cannot consume their notifications.
+    pub fn take_edited_surface_blocks(&mut self) -> HashSet<Vector3i> {
+        self.edited_surface_blocks
+            .replace(HashSet::new())
+            .unwrap_or_default()
+    }
+
+    /// Pending surface changes, for an instancer leaving before the next tick.
+    pub fn edited_surface_blocks(&self) -> Option<&HashSet<Vector3i>> {
+        self.edited_surface_blocks
+            .as_ref()
+            .filter(|blocks| !blocks.is_empty())
+    }
+
+    fn record_edited_area(
+        &mut self,
+        outcome: &AreaEditOutcome,
+        changed: Option<(Vector3i, Vector3i)>,
+    ) {
+        if let (Some(blocks), Some((min, max))) = (&mut self.edited_surface_blocks, changed) {
+            // A vertical scan also reads the last row below and the first
+            // row above. Horizontal mesher padding does not add scatter points.
+            let shift = u32::from(self.data.block_size_po2());
+            let first = Vector3i::new(min.x, min.y.saturating_sub(1), min.z) >> shift;
+            let last = Vector3i::new(max.x, max.y.saturating_add(1), max.z) >> shift;
+            let factor = self.mesh_block_size / self.data.block_size() as i32;
+            for location in &outcome.affected_mesh_blocks {
+                if location.lod_index == 0 {
+                    let start = location.position_in_blocks * factor;
+                    let lo = start.max(first);
+                    let hi = (start + Vector3i::splat(factor - 1)).min(last);
+                    if lo.min(hi) == lo {
+                        blocks
+                            .extend(Box3i::new(lo, hi - lo + Vector3i::splat(1)).iter_cells_zxy());
+                    }
+                }
+            }
+        }
         let mut minimum = Vector3i::splat(i32::MAX);
         let mut maximum = Vector3i::splat(i32::MIN);
-        for (location, _) in edited_blocks {
+        for (location, _) in &outcome.edited_blocks {
             minimum = minimum.min(location.position);
             maximum = maximum.max(location.position);
         }
@@ -4603,6 +4723,9 @@ impl VoxelTerrainCore {
         mut prepared_edit: PreparedSharedVoxelDataBoxEdit,
         mesh_voxel_range: Option<(Vector3i, Vector3i)>,
     ) -> Result<Option<PreparedVoxelEditPublication>, VoxelTerrainRuntimeError> {
+        if self.resident_world {
+            prepared_edit.retain_modified_parents();
+        }
         let mut inserted_data_locations = Vec::new();
         inserted_data_locations
             .try_reserve_exact(prepared_edit.inserted_locations().len())
@@ -4623,6 +4746,17 @@ impl VoxelTerrainCore {
         for _ in 0..self.loading_blocks.len() {
             loading_positions_by_lod.push(Vec::new());
         }
+        // Reserving one slot repeatedly without inserting would leave a
+        // multi-block edit allocating inside the publication fence.
+        let mut insert_counts = [0usize; MAX_LOD];
+        for location in &inserted_data_locations {
+            insert_counts[usize::from(location.lod_index)] += 1;
+        }
+        for (residency, count) in self.loaded_data_residency.iter_mut().zip(insert_counts) {
+            residency
+                .try_reserve(count)
+                .map_err(|_| VoxelTerrainRuntimeError::CapacityReservationFailed)?;
+        }
         for location in &inserted_data_locations {
             let lod_index = usize::from(location.lod_index);
             if let Some(tracked) = self.loaded_data_residency[lod_index].get(&location.position) {
@@ -4633,9 +4767,6 @@ impl VoxelTerrainCore {
                     storage_viewers: 0,
                 });
             }
-            self.loaded_data_residency[lod_index]
-                .try_reserve(1)
-                .map_err(|_| VoxelTerrainRuntimeError::CapacityReservationFailed)?;
             let residency = self.loading_blocks[lod_index]
                 .get(&location.position)
                 .map_or(DataResidencyRefs::default(), |loading| loading.residency);
@@ -4716,7 +4847,7 @@ impl VoxelTerrainCore {
                 mesh_voxel_max,
                 mesher.minimum_padding(),
                 mesher.maximum_padding(),
-                self.data_block_size(),
+                self.mesh_block_size,
                 lod_index,
             )?;
             #[cfg(test)]
@@ -4930,9 +5061,7 @@ impl VoxelTerrainCore {
         Ok(outcome)
     }
 
-    /// Returns the data block size (in voxels) used by the underlying
-    /// `VoxelData`. The current port assumes mesh block size == data block
-    /// size (factor 1).
+    /// Side of a storage block in voxels.
     fn data_block_size(&self) -> i32 {
         // Matches the C++ inline `get_data_block_size()`.
         self.data.block_size() as i32
@@ -4998,12 +5127,18 @@ impl VoxelTerrainCore {
         if usize::from(location.lod_index) >= self.data.lod_count() {
             return Err(LodMathError::InvalidLodCount);
         }
-        clipped_meshing_data_box(location, self.data_block_size(), 1, self.data.bounds())
+        clipped_meshing_data_box_for_sizes(
+            location,
+            self.data_block_size(),
+            self.mesh_block_size,
+            1,
+            self.data.bounds(),
+        )
     }
 
     fn validate_meshing_bounds(&self) -> Result<(), LodMathError> {
         let bounds = self.data.bounds();
-        let block_size = self.data_block_size();
+        let block_size = self.mesh_block_size;
         for lod_index in 0..self.lod_count {
             let lod_bounds = bounds_in_lod_blocks(bounds, block_size, lod_index)?;
             if lod_bounds.is_empty() {
@@ -5030,8 +5165,9 @@ impl VoxelTerrainCore {
             // and padded halo. Checking both extreme corners proves every
             // interior block representable before any variable-LOD mutation.
             for position in [lod_bounds.position, last] {
-                clipped_meshing_data_box(
+                clipped_meshing_data_box_for_sizes(
                     MeshBlockLocation::new(position, lod_index),
+                    self.data_block_size(),
                     block_size,
                     1,
                     bounds,
@@ -5062,7 +5198,7 @@ impl VoxelTerrainCore {
     /// legacy octree, so "octree nodes" are the resident mesh blocks (leaves).
     pub fn debug_snapshot(&self) -> TerrainDebugSnapshot {
         const MAX_ITEMS: usize = 4_096;
-        let mesh_block_size = i32::try_from(self.data.block_size()).unwrap_or(16);
+        let data_block_size = self.data_block_size();
         let lod_count = self.lod_count;
         let mut mesh_blocks = Vec::new();
         for lod in 0..lod_count {
@@ -5117,9 +5253,9 @@ impl VoxelTerrainCore {
                     }
                     if lod == 0 && block.has_voxels() && metadata_voxels.len() < MAX_ITEMS {
                         let origin = Vector3i::new(
-                            position.x.saturating_mul(mesh_block_size),
-                            position.y.saturating_mul(mesh_block_size),
-                            position.z.saturating_mul(mesh_block_size),
+                            position.x.saturating_mul(data_block_size),
+                            position.y.saturating_mul(data_block_size),
+                            position.z.saturating_mul(data_block_size),
                         );
                         block.voxels().for_each_voxel_metadata(|local, _| {
                             if metadata_voxels.len() < MAX_ITEMS {
@@ -5132,7 +5268,8 @@ impl VoxelTerrainCore {
         }
         TerrainDebugSnapshot {
             volume_bounds: self.data.bounds(),
-            mesh_block_size,
+            mesh_block_size: self.mesh_block_size,
+            data_block_size,
             lod_count,
             data_block_count: (0..self.data.lod_count())
                 .map(|lod| self.data.with_lod_map(lod, |map| map.block_count()))
@@ -5194,6 +5331,9 @@ impl VoxelTerrainCore {
             .saturating_add(self.durable_completion_inbox.len())
             .saturating_add(self.direct_mesh_retry_inbox.len())
             .saturating_add(self.legacy_task_admission_retry.len())
+            .saturating_add(usize::from(
+                self.planner.as_ref().is_some_and(planner::Worker::pending),
+            ))
     }
 
     /// Block until every queued background task has finished, then return. Use
@@ -5201,7 +5341,10 @@ impl VoxelTerrainCore {
     /// deterministic state (all mesh outputs applied) before asserting on
     /// vertex counts or block contents.
     pub fn wait_for_pending_tasks(&mut self) {
-        if self.lod_count > 1 && !self.legacy_task_admission_retry.is_empty() {
+        if let Some(worker) = &mut self.planner {
+            worker.wait();
+        }
+        if self.variable_lod.is_some() && !self.legacy_task_admission_retry.is_empty() {
             self.legacy_link_or_retain_task_batch(Vec::new());
         }
         self.task_runner.wait_for_all_tasks();
@@ -5497,10 +5640,11 @@ impl VoxelTerrainCore {
         data_presence: &mut HashMap<Vector3i, bool>,
         data_snapshots: &mut Vec<SharedVoxelDataTransactionBlockSnapshot>,
     ) -> Result<bool, VoxelTerrainRuntimeError> {
-        let data_box = clipped_meshing_data_box(
+        let data_box = clipped_meshing_data_box_for_sizes(
             MeshBlockLocation::new(mesh_position, 0),
             i32::try_from(data_preview.block_size())
                 .map_err(|_| VoxelTerrainRuntimeError::CoordinateOverflow)?,
+            self.mesh_block_size,
             1,
             data_preview.settings().bounds_in_voxels,
         )
@@ -5509,10 +5653,10 @@ impl VoxelTerrainCore {
             return Ok(false);
         }
         data_presence
-            .try_reserve(27)
+            .try_reserve(data_box.size.volume_u64() as usize)
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
         data_snapshots
-            .try_reserve(27)
+            .try_reserve(data_box.size.volume_u64() as usize)
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
         for position in data_box.iter_cells_zxy() {
             let location = BlockLocation {
@@ -5621,6 +5765,17 @@ impl VoxelTerrainCore {
             self.validate_loaded_data_residency_snapshot(snapshot)?;
         }
         let data_block_size = data_preview.block_size() as i32;
+        // Clip the two requests independently, after adding the meshing halo.
+        let fixed_bounds = if replace_viewers && !viewers.is_empty() {
+            bounds_in_lod_blocks(data_preview.settings().bounds_in_voxels, data_block_size, 0)?
+        } else {
+            Box3i::default()
+        };
+        let mesh_bounds = if self.mesh_block_size == data_block_size || fixed_bounds.is_empty() {
+            fixed_bounds
+        } else {
+            fixed_bounds.downscaled(self.mesh_block_size / data_block_size)
+        };
         let mut next_paired_viewers = Vec::new();
         if replace_viewers {
             #[cfg(test)]
@@ -5727,7 +5882,9 @@ impl VoxelTerrainCore {
                     .vertical_view_distance_voxels
                     .min(self.max_view_distance_voxels);
                 new_state.demand = update.demand;
-                compute_viewer_boxes(&mut new_state, data_block_size, data_block_size);
+                compute_viewer_boxes(&mut new_state, data_block_size, self.mesh_block_size);
+                new_state.data_box = checked_box_intersection(new_state.data_box, fixed_bounds)?;
+                new_state.mesh_box = checked_box_intersection(new_state.mesh_box, mesh_bounds)?;
                 next_paired_viewers.push(PairedViewer {
                     id: update.id,
                     state: fixed_state_copy(&new_state),
@@ -6704,7 +6861,7 @@ impl VoxelTerrainCore {
                                             );
                                             let affected_mesh_box = loaded_voxel_box
                                                 .padded(1)
-                                                .downscaled(data_block_size);
+                                                .downscaled(self.mesh_block_size);
                                             for mesh_position in affected_mesh_box.iter_cells_zxy()
                                             {
                                                 let mesh = mesh_shadow
@@ -7671,6 +7828,7 @@ impl VoxelTerrainCore {
                         lod_hint: false,
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
+                    .with_mesh_block_size(self.mesh_block_size)
                     .with_request_control(physical_request.tag, physical_request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -8147,7 +8305,9 @@ impl VoxelTerrainCore {
         let mut checkpoint_begin = None;
         if checkpoint_shadow.is_none()
             && (checkpoint_request.is_some()
-                || (!next_automatic_save_checkpoint_blocked && !checkpoint_completion_in_prefix))
+                || (!self.shutdown_in_progress
+                    && !next_automatic_save_checkpoint_blocked
+                    && !checkpoint_completion_in_prefix))
         {
             let mut acknowledged = Vec::new();
             acknowledged
@@ -8155,7 +8315,10 @@ impl VoxelTerrainCore {
                 .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
             let mut allocated_bytes = 0usize;
             let mut successor_is_blocked = false;
-            let mut persistence_in_flight = false;
+            // Includes new keys not yet published to the live journal. If
+            // this batch wrote B then flushed only A, a failed flush could
+            // discard both while restoring only A for retry.
+            let mut persistence_in_flight = !persistence_tasks.is_empty();
             for (key, live_entry) in &self.save_journal {
                 let shadow = journal_shadow.get(key);
                 let written_block_revision = shadow
@@ -8246,6 +8409,7 @@ impl VoxelTerrainCore {
                 || (!persistence_in_flight
                     && (next_force_checkpoint_requested
                         || successor_is_blocked
+                        || (!acknowledged.is_empty() && self.tracked_checkpoint_needed())
                         || acknowledged.len() >= AUTOMATIC_SAVE_CHECKPOINT_BLOCK_THRESHOLD
                         || allocated_bytes >= AUTOMATIC_SAVE_CHECKPOINT_BYTE_THRESHOLD));
             if should_checkpoint {
@@ -11246,7 +11410,21 @@ impl VoxelTerrainCore {
             let mut mesh = Vec::new();
             mesh.try_reserve_exact(self.blocks_pending_update[lod].len())
                 .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
-            mesh.extend_from_slice(&self.blocks_pending_update[lod]);
+            // Filter the original queue once. Newly queued positions belong
+            // to distinct shadows and never need to be scanned again here.
+            mesh.extend(
+                self.blocks_pending_update[lod]
+                    .iter()
+                    .copied()
+                    .filter(|position| {
+                        !mesh_shadows.contains_key(&canonical_mesh_location_key(
+                            MeshBlockLocation {
+                                position_in_blocks: *position,
+                                lod_index: lod as u8,
+                            },
+                        ))
+                    }),
+            );
             next_pending_mesh.push(mesh);
         }
 
@@ -11283,16 +11461,14 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            let accepted =
-                entry.accepted_upload.is_some() && entry.applied_features.contains(required);
-            if !accepted {
+            if !entry.has_current_upload(required) {
                 mesh_work.push(shadow.location);
             }
         }
         for location in &mesh_work {
-            let halo =
-                clipped_meshing_data_box(*location, self.data_block_size(), 1, self.data.bounds())
-                    .map_err(VoxelTerrainRuntimeError::LodMath)?;
+            let halo = self
+                .meshing_data_box(*location)
+                .map_err(VoxelTerrainRuntimeError::LodMath)?;
             for position in halo.iter_cells_zxy() {
                 ensure_variable_data_shadow(
                     self,
@@ -11342,7 +11518,9 @@ impl VoxelTerrainCore {
         for shadow in data_shadows.values_mut() {
             let lod = usize::from(shadow.location.lod_index);
             if shadow.snapshot.is_present() {
-                if shadow.next.is_empty() {
+                let retain_edit = self.resident_world
+                    && (shadow.snapshot.is_edited() || shadow.snapshot.is_modified());
+                if shadow.next.is_empty() && !retain_edit {
                     data_operations.push(SharedVoxelDataTransactionOperation::Remove {
                         location: shadow.location,
                     });
@@ -11481,6 +11659,7 @@ impl VoxelTerrainCore {
                             self.data.clone(),
                             self.stream.clone(),
                         )
+                        .with_resident_world(self.resident_world)
                         .with_request_control(request.tag, request.cancellation),
                     ),
                     TaskLane::Parallel,
@@ -11506,8 +11685,6 @@ impl VoxelTerrainCore {
                 continue;
             };
             let lod = usize::from(shadow.location.lod_index);
-            next_pending_mesh[lod]
-                .retain(|position| *position != shadow.location.position_in_blocks);
             if entry.resident_refcount() == 0 {
                 entry.is_in_update_list = false;
                 entry.physical_request = None;
@@ -11524,9 +11701,7 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            let accepted =
-                entry.accepted_upload.is_some() && entry.applied_features.contains(required);
-            if accepted {
+            if entry.has_current_upload(required) {
                 entry.is_in_update_list = false;
                 entry.physical_request = None;
                 continue;
@@ -11542,13 +11717,9 @@ impl VoxelTerrainCore {
                 entry.physical_request = None;
                 entry.is_in_update_list = false;
             }
-            let halo = clipped_meshing_data_box(
-                shadow.location,
-                self.data_block_size(),
-                1,
-                self.data.bounds(),
-            )
-            .map_err(VoxelTerrainRuntimeError::LodMath)?;
+            let halo = self
+                .meshing_data_box(shadow.location)
+                .map_err(VoxelTerrainRuntimeError::LodMath)?;
             let data_ready = halo.iter_cells_zxy().all(|position| {
                 data_shadows
                     .get(&canonical_block_location_key(BlockLocation {
@@ -11597,6 +11768,7 @@ impl VoxelTerrainCore {
                         lod_hint: true,
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
+                    .with_mesh_block_size(self.mesh_block_size)
                     .with_request_control(request.tag, request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -12344,7 +12516,6 @@ impl VoxelTerrainCore {
         viewers: &[ViewerUpdate],
         dispatch_tasks: bool,
     ) -> Result<(), VoxelTerrainRuntimeError> {
-        debug_assert!(self.lod_count > 1);
         debug_assert!(
             self.variable_lod.is_some(),
             "variable planner requires variable LOD"
@@ -12362,13 +12533,12 @@ impl VoxelTerrainCore {
         // completion that has arrived by this tick visible to the planner.
         self.legacy_variable_apply_durable_fifo()?;
 
-        // Build the paired-viewer publication from the incoming viewer updates
-        // (Section 2). The coordinator/coverage model owns residency; the
-        // paired viewers are kept consistent for telemetry/shutdown bookkeeping.
-        let mut next_paired_viewers = Vec::new();
-        next_paired_viewers
-            .try_reserve_exact(viewers.len())
-            .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
+        // A paused terrain still drains completions and saves. Never publish
+        // new in-flight requests whose tasks would then have to be discarded.
+        if !dispatch_tasks {
+            return self.dispatch_variable_work();
+        }
+
         let mut clipbox_viewers = Vec::new();
         clipbox_viewers
             .try_reserve_exact(viewers.len())
@@ -12380,22 +12550,6 @@ impl VoxelTerrainCore {
             let vertical = update
                 .vertical_view_distance_voxels
                 .min(self.max_view_distance_voxels);
-            let prev_state = self
-                .paired_viewers
-                .iter()
-                .find(|paired| paired.id == update.id)
-                .map_or(ViewerState::default(), |paired| paired.state.clone());
-            next_paired_viewers.push(PairedViewer {
-                id: update.id,
-                state: ViewerState {
-                    local_position_voxels: update.world_position_voxels,
-                    horizontal_view_distance_voxels: horizontal,
-                    vertical_view_distance_voxels: vertical,
-                    demand: update.demand,
-                    ..ViewerState::default()
-                },
-                prev_state,
-            });
             clipbox_viewers.push(ClipboxViewerUpdate {
                 id: update.id,
                 position_voxels: update.world_position_voxels,
@@ -12403,153 +12557,56 @@ impl VoxelTerrainCore {
                 demand: update.demand,
             });
         }
+        let Some(plan) = self.next_variable_plan(clipbox_viewers)? else {
+            return self.dispatch_variable_work();
+        };
+        self.commit_variable_plan(plan)?;
+        self.dispatch_variable_work()
+    }
 
-        let coordinator_update = self
-            .variable_lod
-            .as_ref()
-            .unwrap_or_else(|| unreachable!("variable planner requires variable LOD"))
-            .coordinator
-            .prepare_update(&clipbox_viewers)
-            .map_err(VoxelTerrainRuntimeError::Coordinator)?;
-        let mesh_change_count = coordinator_update
-            .delta()
-            .changes
-            .iter()
-            .filter(|change| change.key.kind == ResidentBlockKind::Mesh)
-            .count();
-        let coordinator_update = coordinator_update
-            .validate_for(
-                &self
-                    .variable_lod
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!("variable planner requires variable LOD"))
-                    .coordinator,
-            )
-            .map_err(VoxelTerrainRuntimeError::from)?;
-
-        let pending_acceptance_count = self
-            .variable_lod
-            .as_ref()
-            .expect("variable runtime exists")
-            .pending_mesh_acceptances
-            .len();
-        let mut deferred_acceptances = Vec::new();
-        deferred_acceptances
-            .try_reserve_exact(pending_acceptance_count)
+    fn commit_variable_plan(
+        &mut self,
+        plan: planner::Plan,
+    ) -> Result<(), VoxelTerrainRuntimeError> {
+        let planner::Plan {
+            coordinator: coordinator_update,
+            coverage,
+            viewers: planned_viewers,
+            consumed: pending_acceptance_count,
+            deferred: deferred_acceptances,
+            ..
+        } = plan;
+        let mut next_paired_viewers = Vec::new();
+        next_paired_viewers
+            .try_reserve_exact(planned_viewers.len())
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
-        let data_preview = self.data.begin_transaction_preview();
-        let needs_coverage_preview = pending_acceptance_count != 0
-            || mesh_change_count != 0
-            || !coordinator_update.delta().changes.is_empty();
-        let mut physical_slice = None;
-        let coverage_publication = if !needs_coverage_preview {
-            None
-        } else {
-            let mut inputs = Vec::new();
-            inputs
-                .try_reserve_exact(
-                    mesh_change_count
-                        .checked_add(pending_acceptance_count)
-                        .ok_or(VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?,
-                )
-                .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
-            inputs.extend(
-                coordinator_update
-                    .delta()
-                    .changes
-                    .iter()
-                    .filter_map(|change| {
-                        (change.key.kind == ResidentBlockKind::Mesh).then_some(
-                            CoverageInput::SetDemand {
-                                location: change.key.location,
-                                counts: change.new_counts,
-                            },
-                        )
-                    }),
-            );
-            let mut accepted_locations = Vec::new();
-            accepted_locations
-                .try_reserve_exact(pending_acceptance_count)
-                .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
-            accepted_locations.extend_from_slice(
-                &self
-                    .variable_lod
-                    .as_ref()
-                    .expect("variable runtime exists")
-                    .pending_mesh_acceptances,
-            );
-            accepted_locations
-                .sort_unstable_by_key(|location| canonical_mesh_location_key(*location));
-            accepted_locations.dedup();
-            for location in accepted_locations {
-                let Some(upload) = self.mesh_maps[usize::from(location.lod_index)]
-                    .get(&location.position_in_blocks)
-                    .and_then(|entry| entry.accepted_upload.as_ref())
-                else {
-                    continue;
-                };
-                let root_lod = self.lod_count - 1;
-                if location.lod_index < root_lod {
-                    let root_position =
-                        location.position_in_blocks >> u32::from(root_lod - location.lod_index);
-                    let root_ready = self.mesh_maps[usize::from(root_lod)]
-                        .get(&root_position)
-                        .and_then(|entry| entry.accepted_upload.as_ref())
-                        .is_some_and(|root| root.features().contains(upload.features()));
-                    if !root_ready {
-                        // Bootstrap coverage from a ready coarsest fallback.
-                        // Fine mesh workers may finish first; keep their
-                        // acceptance pending rather than publishing an
-                        // uncovered ready leaf or losing its completion.
-                        deferred_acceptances.push(location);
-                        continue;
-                    }
-                }
-                inputs.push(CoverageInput::Accept {
-                    location,
-                    snapshot: AcceptedFeatureSnapshot {
-                        revision: upload.key().revision,
-                        visuals: upload.features().visuals,
-                        collisions: upload.features().collisions,
-                    },
-                });
-            }
-            inputs.sort_unstable_by_key(|input| match input {
-                CoverageInput::SetDemand { location, .. }
-                | CoverageInput::Accept { location, .. }
-                | CoverageInput::Evict { location } => canonical_mesh_location_key(*location),
-                CoverageInput::SetJoinTargetState { id, .. } => {
-                    canonical_mesh_location_key(id.join_parent)
-                }
+        for update in planned_viewers {
+            let prev_state = self
+                .paired_viewers
+                .iter()
+                .find(|paired| paired.id == update.id)
+                .map_or_else(ViewerState::default, |paired| paired.state.clone());
+            next_paired_viewers.push(PairedViewer {
+                id: update.id,
+                state: ViewerState {
+                    local_position_voxels: update.position_voxels,
+                    horizontal_view_distance_voxels: update.view_distance_voxels.x,
+                    vertical_view_distance_voxels: update.view_distance_voxels.y,
+                    demand: update.demand,
+                    ..ViewerState::default()
+                },
+                prev_state,
             });
-            let preview = self
-                .variable_lod
-                .as_ref()
-                .unwrap_or_else(|| unreachable!("variable planner requires variable LOD"))
-                .coverage
-                .preview_reconcile(&inputs)
-                .map_err(VoxelTerrainRuntimeError::Coverage)?;
-            let hold_resolution = {
-                let runtime = self
-                    .variable_lod
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!("variable planner requires variable LOD"));
-                runtime.coverage_holds.prepare_resolution(
-                    &preview.result().hold_deltas,
-                    runtime.settings,
-                    self.data.bounds(),
-                )
-            }
-            .map_err(VoxelTerrainRuntimeError::from)?;
-            let mut preview = preview
-                .validate_for(
-                    &self
-                        .variable_lod
-                        .as_ref()
-                        .unwrap_or_else(|| unreachable!("variable planner requires variable LOD"))
-                        .coverage,
-                )
-                .map_err(VoxelTerrainRuntimeError::from)?;
+        }
+
+        let data_preview = self.data.begin_transaction_preview();
+        let mut physical_slice = None;
+        let coverage_publication = if let Some(planner::CoveragePlan {
+            mut preview,
+            inputs,
+            holds: hold_resolution,
+        }) = coverage
+        {
             let (mut prepared_physical, hold_phases) = self.prepare_variable_physical_slice(
                 &coordinator_update,
                 &preview,
@@ -12569,6 +12626,8 @@ impl VoxelTerrainCore {
                 hold_phases: Some(hold_phases),
                 physical_observations: observations,
             })
+        } else {
+            None
         };
 
         let PreparedVariablePhysicalSlice {
@@ -12579,7 +12638,7 @@ impl VoxelTerrainCore {
             pending_mesh_queues,
             data_operations,
             data_snapshots,
-            mut scheduled_tasks,
+            scheduled_tasks,
             persistence,
             events_to_append,
             next_request_generation,
@@ -12619,13 +12678,6 @@ impl VoxelTerrainCore {
             next_stats: self.stats,
             observations: PreparedVariablePhysicalObservations::default(),
         });
-
-        // Honor the dispatch gate: when tasks should not be dispatched, drop
-        // the prepared tasks before reservation (mirrors the fixed path's
-        // `dispatch_tasks` semantics).
-        if !dispatch_tasks {
-            scheduled_tasks.clear();
-        }
 
         self.try_reserve_prepared_runtime_publication(
             &mesh_diffs,
@@ -12713,7 +12765,10 @@ impl VoxelTerrainCore {
             .expect("variable runtime exists")
             .pending_mesh_acceptances
             .extend(deferred_acceptances);
+        Ok(())
+    }
 
+    fn dispatch_variable_work(&mut self) -> Result<(), VoxelTerrainRuntimeError> {
         // AFTER the publication fence: dispatch queued saves/checkpoints and
         // apply any direct mesh uploads that arrived. Deferring these keeps
         // them from racing the planner's map publication.
@@ -12723,6 +12778,18 @@ impl VoxelTerrainCore {
             self.dispatch_pending_checkpoint();
         }
         self.legacy_variable_apply_direct_fifo()?;
+        if !self.automatic_loading_enabled || self.shutdown_in_progress {
+            return Ok(());
+        }
+        // A transient stream failure queues a new generation even when the
+        // viewer never crosses another boundary.
+        if self
+            .blocks_pending_load
+            .iter()
+            .any(|queue| !queue.is_empty())
+        {
+            self.send_data_load_requests();
+        }
         // Stationary ticks skip the coordinator slice. Halo data that became
         // resident after the last delta is dispatched here with the same
         // MeshBlockTask hints the planner uses, so remesh features cannot
@@ -12805,7 +12872,7 @@ impl VoxelTerrainCore {
         &mut self,
         shutdown_owned_capture: bool,
     ) -> Result<(), VoxelTerrainRuntimeError> {
-        debug_assert!(self.lod_count > 1);
+        debug_assert!(self.variable_lod.is_some());
         if shutdown_owned_capture {
             let permit = self.shutdown_mutation_permit.as_ref().ok_or(
                 VoxelTerrainRuntimeError::DataMutation(
@@ -12999,6 +13066,15 @@ impl VoxelTerrainCore {
         &mut self,
         viewers: &[ViewerUpdate],
     ) -> Result<Vec<VoxelTerrainEvent>, VoxelTerrainRuntimeError> {
+        let result = self.process_tick(viewers);
+        self.update_save_progress(false);
+        result
+    }
+
+    fn process_tick(
+        &mut self,
+        viewers: &[ViewerUpdate],
+    ) -> Result<Vec<VoxelTerrainEvent>, VoxelTerrainRuntimeError> {
         if !self.shut_down && self.shutdown_epoch.is_some() {
             return Err(VoxelTerrainRuntimeError::ShutdownRetryPending);
         }
@@ -13015,7 +13091,7 @@ impl VoxelTerrainCore {
             self.refresh_generated_blocks_within_budget()?;
             self.apply_deferred_edits_within_budget()?;
         }
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             let committed_tail = if self.shut_down {
                 self.event_outbox.len()
             } else {
@@ -13047,10 +13123,21 @@ impl VoxelTerrainCore {
     pub fn try_drain_completed_tasks(
         &mut self,
     ) -> Result<Vec<VoxelTerrainEvent>, VoxelTerrainRuntimeError> {
+        let result = self.take_completed_events();
+        if self.variable_lod.is_some() && self.tracked_checkpoint_needed() && result.is_ok() {
+            self.checkpoint_acknowledged_saves_if_needed();
+        }
+        self.update_save_progress(false);
+        result
+    }
+
+    fn take_completed_events(
+        &mut self,
+    ) -> Result<Vec<VoxelTerrainEvent>, VoxelTerrainRuntimeError> {
         if !self.shut_down && self.shutdown_epoch.is_some() {
             return Err(VoxelTerrainRuntimeError::ShutdownRetryPending);
         }
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             self.try_run_fixed_transaction(
                 &[],
                 false,
@@ -13074,17 +13161,24 @@ impl VoxelTerrainCore {
     }
 
     pub fn shutdown_and_flush(&mut self) -> Result<(), SaveFlushError> {
+        let result = self.shutdown_and_flush_inner();
+        self.update_save_progress(result.is_err());
+        result
+    }
+
+    fn shutdown_and_flush_inner(&mut self) -> Result<(), SaveFlushError> {
         if self.shut_down {
             return Ok(());
         }
 
         self.begin_shutdown_attempt()?;
+        self.planner = None;
         // Fixed-LOD shutdown has one public logical boundary: after waiting
         // for physical work, the completed prefix, DesiredEmpty viewer
         // collapse, dirty-owner routing and combined task batch commit in one
         // common transaction. A late C1 conflict therefore cannot expose a
         // completion-only prefix.
-        let fixed_shutdown = self.lod_count == 1;
+        let fixed_shutdown = self.variable_lod.is_none();
         let mut checkpoint_already_flushed = false;
         if fixed_shutdown {
             self.task_runner.wait_for_all_tasks();
@@ -13318,6 +13412,12 @@ impl VoxelTerrainCore {
     /// Failures retain their owned voxel payloads in the save journal, so the
     /// caller can invoke this method again after correcting the stream error.
     pub fn flush_pending_saves(&mut self) -> Result<(), SaveFlushError> {
+        let result = self.flush_pending_saves_inner();
+        self.update_save_progress(result.is_err());
+        result
+    }
+
+    fn flush_pending_saves_inner(&mut self) -> Result<(), SaveFlushError> {
         if self.shut_down {
             return Ok(());
         }
@@ -13336,7 +13436,7 @@ impl VoxelTerrainCore {
                 return Err(error);
             }
         };
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             if let Err(error) =
                 self.try_run_fixed_transaction_capturing_resident(&[], false, true, false)
             {
@@ -13360,12 +13460,12 @@ impl VoxelTerrainCore {
     }
 
     fn wait_and_drain_before_explicit_flush(&mut self) -> Result<bool, SaveFlushError> {
-        if self.lod_count > 1 && !self.legacy_task_admission_retry.is_empty() {
+        if self.variable_lod.is_some() && !self.legacy_task_admission_retry.is_empty() {
             self.legacy_link_or_retain_task_batch(Vec::new());
         }
         self.task_runner.wait_for_all_tasks();
         self.drain_completed_tasks().map_err(|error| {
-            if self.lod_count == 1 {
+            if self.variable_lod.is_none() {
                 map_fixed_durability_error(error)
             } else {
                 SaveFlushError::CompletionDrain { error }
@@ -13393,7 +13493,7 @@ impl VoxelTerrainCore {
         } else {
             // An explicit flush or shutdown is the caller-authorized recovery
             // path after an automatic checkpoint failed.
-            if self.lod_count == 1 {
+            if self.variable_lod.is_none() {
                 if let Err(error) = self.try_run_fixed_transaction_with_persistence_recovery(
                     FixedPersistenceRecoveryRequest {
                         reset_pending_save_failures: true,
@@ -13467,8 +13567,13 @@ impl VoxelTerrainCore {
         &mut self,
         max_save_attempts: usize,
     ) -> Result<(), SaveFlushError> {
-        for _ in 0..max_save_attempts {
-            if self.lod_count == 1 {
+        // The retry budget bounds attempts on a failing generation. Each
+        // successful checkpoint may promote another queued generation of
+        // the same key. Draining a healthy backlog is not a failed retry.
+        let mut attempts_left = max_save_attempts;
+        while attempts_left > 0 {
+            attempts_left -= 1;
+            if self.variable_lod.is_none() {
                 self.try_run_fixed_transaction(&[], false, true)
                     .map_err(map_fixed_durability_error)?;
             } else {
@@ -13482,12 +13587,12 @@ impl VoxelTerrainCore {
                 return Err(SaveFlushError::SaveAdmission { error });
             }
 
-            if self.lod_count > 1 && !self.legacy_task_admission_retry.is_empty() {
+            if self.variable_lod.is_some() && !self.legacy_task_admission_retry.is_empty() {
                 self.legacy_link_or_retain_task_batch(Vec::new());
             }
             self.task_runner.wait_for_all_tasks();
             self.drain_completed_tasks().map_err(|error| {
-                if self.lod_count == 1 {
+                if self.variable_lod.is_none() {
                     map_fixed_durability_error(error)
                 } else {
                     SaveFlushError::CompletionDrain { error }
@@ -13499,9 +13604,16 @@ impl VoxelTerrainCore {
                 .values()
                 .all(|entry| entry.active.is_none());
             if ready_to_flush {
+                let retired = self
+                    .save_journal
+                    .values()
+                    .any(|entry| entry.written_unflushed.is_some());
                 self.flush_acknowledged_saves()?;
                 if self.save_journal.is_empty() {
                     return Ok(());
+                }
+                if retired {
+                    attempts_left = max_save_attempts;
                 }
             }
         }
@@ -13538,7 +13650,7 @@ impl VoxelTerrainCore {
         &mut self,
         record_per_block_failure: bool,
     ) -> Result<(), SaveFlushError> {
-        let checkpoint_generation = if self.lod_count == 1 {
+        let checkpoint_generation = if self.variable_lod.is_none() {
             self.try_run_fixed_transaction_with_checkpoint(FixedCheckpointRequest {
                 origin: CheckpointOrigin::Explicit,
                 max_attempts: MAX_EXPLICIT_CHECKPOINT_ATTEMPTS,
@@ -13608,7 +13720,7 @@ impl VoxelTerrainCore {
                             },
                         });
                     }
-                    if self.lod_count == 1 {
+                    if self.variable_lod.is_none() {
                         self.try_run_fixed_transaction(&[], false, true)
                             .map_err(map_fixed_durability_error)?;
                     } else {
@@ -13623,12 +13735,12 @@ impl VoxelTerrainCore {
                     return Err(SaveFlushError::IndeterminatePersistence { operation });
                 }
             }
-            if self.lod_count > 1 && !self.legacy_task_admission_retry.is_empty() {
+            if self.variable_lod.is_some() && !self.legacy_task_admission_retry.is_empty() {
                 self.legacy_link_or_retain_task_batch(Vec::new());
             }
             self.task_runner.wait_for_all_tasks();
             self.drain_completed_tasks().map_err(|error| {
-                if self.lod_count == 1 {
+                if self.variable_lod.is_none() {
                     map_fixed_durability_error(error)
                 } else {
                     SaveFlushError::CompletionDrain { error }
@@ -13937,11 +14049,12 @@ impl VoxelTerrainCore {
             .save_journal
             .values()
             .any(|entry| entry.written_unflushed.is_some() && !entry.queued_newer.is_empty());
-        if !self.force_checkpoint_requested
-            && !successor_is_blocked
-            && payload_count < AUTOMATIC_SAVE_CHECKPOINT_BLOCK_THRESHOLD
-            && allocated_bytes < AUTOMATIC_SAVE_CHECKPOINT_BYTE_THRESHOLD
-        {
+        let checkpoint_needed = self.force_checkpoint_requested
+            || successor_is_blocked
+            || (payload_count != 0 && self.tracked_checkpoint_needed())
+            || payload_count >= AUTOMATIC_SAVE_CHECKPOINT_BLOCK_THRESHOLD
+            || allocated_bytes >= AUTOMATIC_SAVE_CHECKPOINT_BYTE_THRESHOLD;
+        if !checkpoint_needed {
             return;
         }
 
@@ -14168,7 +14281,7 @@ impl VoxelTerrainCore {
         viewers: &[ViewerUpdate],
     ) -> Result<(), VoxelTerrainRuntimeError> {
         debug_assert!(
-            self.lod_count > 1,
+            self.variable_lod.is_some(),
             "fixed LOD viewer updates use the common prepared transaction"
         );
         let data_block_size = self.data_block_size();
@@ -14767,7 +14880,7 @@ impl VoxelTerrainCore {
         }
         let outcome = fence.finish();
         for key in save_dispatch_keys {
-            if self.lod_count > 1 && !self.shutdown_in_progress {
+            if self.variable_lod.is_some() && !self.shutdown_in_progress {
                 self.dispatch_queued_save(key);
             }
         }
@@ -14854,7 +14967,7 @@ impl VoxelTerrainCore {
                 }
             }
         }
-        if self.lod_count > 1 && !self.shutdown_in_progress {
+        if self.variable_lod.is_some() && !self.shutdown_in_progress {
             self.dispatch_queued_save(key);
         }
         Ok(PersistenceOperation::Save {
@@ -15259,8 +15372,7 @@ impl VoxelTerrainCore {
         lod: usize,
     ) -> Result<(), VoxelTerrainRuntimeError> {
         let padded = voxel_box.padded(1);
-        let data_block_size = self.data_block_size();
-        let mesh_box = padded.downscaled(data_block_size << lod);
+        let mesh_box = padded.downscaled(self.mesh_block_size << lod);
         let candidate_count = usize::try_from(mesh_box.size.volume_u64())
             .map_err(|_| VoxelTerrainRuntimeError::TaskCountOverflow)?;
         let mut updates = Vec::new();
@@ -15322,7 +15434,6 @@ impl VoxelTerrainCore {
         Ok(())
     }
 
-    #[allow(dead_code)] // retained as a unit-test harness after the planner cutover
     fn send_data_load_requests(&mut self) {
         let data = self.data.clone();
         let stream = self.stream.clone();
@@ -15358,7 +15469,8 @@ impl VoxelTerrainCore {
                     request_generation,
                     data.clone(),
                     stream.clone(),
-                );
+                )
+                .with_resident_world(self.resident_world);
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
                 }
@@ -15371,7 +15483,7 @@ impl VoxelTerrainCore {
     }
 
     fn drain_completed_tasks(&mut self) -> Result<(), VoxelTerrainRuntimeError> {
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             return self.try_run_fixed_transaction(&[], false, false);
         }
         self.validate_meshing_bounds()?;
@@ -16192,6 +16304,11 @@ impl VoxelTerrainCore {
     }
 
     fn enqueue_ready_mesh_block_tasks(&mut self) -> Result<(), VoxelTerrainRuntimeError> {
+        if self.legacy_task_admission_retry.is_empty()
+            && self.blocks_pending_update.iter().all(Vec::is_empty)
+        {
+            return Ok(());
+        }
         let mut readiness_by_lod = Vec::new();
         readiness_by_lod
             .try_reserve_exact(usize::from(self.lod_count))
@@ -16257,9 +16374,10 @@ impl VoxelTerrainCore {
                     data: data.clone(),
                     meshing_dependency: meshing_dependency.clone(),
                     collision_hint: entry.needs_collision(),
-                    lod_hint: self.lod_count > 1,
+                    lod_hint: self.variable_lod.is_some(),
                     mesh_arrays_pool: Some(mesh_arrays_pool.clone()),
-                });
+                })
+                .with_mesh_block_size(self.mesh_block_size);
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
                 }
@@ -16378,9 +16496,7 @@ impl VoxelTerrainCore {
                     self.data_block_size(),
                     lod,
                 );
-                let affected_mesh_box = voxel_box
-                    .padded(1)
-                    .downscaled(self.data_block_size() << lod);
+                let affected_mesh_box = voxel_box.padded(1).downscaled(self.mesh_block_size << lod);
                 let affected_count = usize::try_from(affected_mesh_box.size.volume_u64())
                     .map_err(|_| VoxelTerrainRuntimeError::TaskCountOverflow)?;
                 self.blocks_pending_update[lod]
@@ -16713,7 +16829,7 @@ impl VoxelTerrainCore {
         operation: PersistenceOperation,
         resolution: IndeterminateIoResolution,
     ) -> Result<(), VoxelTerrainRuntimeError> {
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             return self.try_run_fixed_transaction_with_persistence_resolution(
                 FixedPersistenceResolutionRequest {
                     operation,
@@ -16859,7 +16975,7 @@ impl VoxelTerrainCore {
         if force_checkpoint {
             self.force_checkpoint_requested = true;
         }
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             self.try_run_fixed_transaction(&[], false, true)?;
         } else if force_checkpoint {
             self.checkpoint_acknowledged_saves_if_needed();
@@ -16939,7 +17055,7 @@ impl VoxelTerrainCore {
                 };
                 checkpoint.state = CheckpointAttemptState::Pending;
                 drop(completed);
-                if self.lod_count == 1 {
+                if self.variable_lod.is_none() {
                     self.try_run_fixed_transaction(&[], false, true)?;
                 } else {
                     self.dispatch_pending_checkpoint();
@@ -17062,7 +17178,7 @@ impl VoxelTerrainCore {
         let (upload, dropped) = output.into_parts();
         self.direct_mesh_retry_inbox
             .push_back(DurableCompletion::DirectMesh { upload, dropped });
-        if self.lod_count == 1 {
+        if self.variable_lod.is_none() {
             self.try_run_fixed_transaction(
                 &[],
                 false,
@@ -17283,31 +17399,72 @@ fn normalize_and_validate_viewer_updates(
     Ok(normalized)
 }
 
-/// Compute the data and mesh boxes for one viewer. Equivalent to C++
-/// `process_viewers` Step E.
+/// Keep the same minimum coverage when the user changes mesh size. Snapping
+/// the viewer to a 32-voxel origin first could drop the ground or collider
+/// ahead of a viewer while it traverses the second half of a mesh block.
 fn compute_viewer_boxes(state: &mut ViewerState, data_block_size: i32, mesh_block_size: i32) {
-    let _ = mesh_block_size; // factor == 1 for now
-    let mesh_h_blocks = ceil_div(state.horizontal_view_distance_voxels, mesh_block_size);
-    let mesh_v_blocks = ceil_div(state.vertical_view_distance_voxels, mesh_block_size);
-    let mesh_block_pos = floor_div_vec(state.local_position_voxels, mesh_block_size);
-    state.mesh_box = Box3i::from_center_extents(
-        mesh_block_pos,
-        Vector3i::new(mesh_h_blocks, mesh_v_blocks, mesh_h_blocks),
-    );
-
-    // Data box is mesh box (in data-block units) padded by 1 for meshing
-    // neighbours. factor == 1 here, so the conversion is identity.
-    let data_h_blocks = mesh_h_blocks + 1;
-    let data_v_blocks = mesh_v_blocks + 1;
-    let data_block_pos = floor_div_vec(state.local_position_voxels, data_block_size);
-    state.data_box = Box3i::from_center_extents(
-        data_block_pos,
-        Vector3i::new(data_h_blocks, data_v_blocks, data_h_blocks),
+    (state.data_box, state.mesh_box) = single_level_boxes(
+        state.local_position_voxels,
+        Vector3i::new(
+            state.horizontal_view_distance_voxels,
+            state.vertical_view_distance_voxels,
+            state.horizontal_view_distance_voxels,
+        ),
+        state.demand.any(),
+        data_block_size,
+        mesh_block_size,
     );
 }
 
+/// A single level needs no split rings. Keep storage reach and meshing
+/// padding identical for fixed terrain and a one-level LOD terrain.
+pub(super) fn single_level_boxes(
+    position: Vector3i,
+    distance: Vector3i,
+    meshes: bool,
+    data_block_size: i32,
+    mesh_block_size: i32,
+) -> (Box3i, Box3i) {
+    let center = floor_div_vec(position, data_block_size);
+    let extent = Vector3i::new(
+        ceil_div(distance.x, data_block_size),
+        ceil_div(distance.y, data_block_size),
+        ceil_div(distance.z, data_block_size),
+    );
+    let requested = Box3i::from_center_extents(center, extent);
+    if !meshes {
+        return (requested, Box3i::default());
+    }
+    let factor = mesh_block_size / data_block_size;
+    if factor == 1 || requested.is_empty() {
+        // Rounding an empty request outwards could introduce a mesh.
+        return (requested.padded(1), requested);
+    }
+    let mesh_box = requested.downscaled(factor);
+    (mesh_box.scaled(factor).padded(1), mesh_box)
+}
+
+/// Fixed terrain demand before clipping or adding meshing neighbors.
+/// Replication uses this same half-open box for its data-only peer viewer.
+/// Distances are nonnegative and the block size is the terrain storage size.
+pub fn fixed_viewer_block_box(
+    position: Vector3i,
+    horizontal: i32,
+    vertical: i32,
+    block_size: i32,
+) -> Box3i {
+    single_level_boxes(
+        position,
+        Vector3i::new(horizontal, vertical, horizontal),
+        false,
+        block_size,
+        block_size,
+    )
+    .0
+}
+
 fn ceil_div(a: i32, b: i32) -> i32 {
-    (a + b - 1) / b
+    a / b + i32::from(a % b > 0)
 }
 
 /// Compute per-LOD data/mesh boxes for a viewer. Each LOD level `N` uses a
@@ -17645,7 +17802,7 @@ struct LoadBlockForTerrainTask {
     lod_index: u8,
     request_generation: u64,
     data: Arc<SharedVoxelData>,
-    stream: Arc<dyn VoxelStream>,
+    stream: Option<Arc<dyn VoxelStream>>,
     request_tag: Option<TaskRequestTag>,
     request_cancellation: Option<Arc<RequestCancellation>>,
     output: Option<TerrainLoadOutput>,
@@ -17664,11 +17821,20 @@ impl LoadBlockForTerrainTask {
             lod_index,
             request_generation,
             data,
-            stream,
+            stream: Some(stream),
             request_tag: None,
             request_cancellation: None,
             output: None,
         }
+    }
+
+    fn with_resident_world(mut self, resident: bool) -> Self {
+        if resident {
+            // The complete snapshot was loaded before the core was
+            // published. Missing voxels now come only from the generator.
+            self.stream = None;
+        }
+        self
     }
 
     pub(crate) fn with_request_control(
@@ -17708,7 +17874,10 @@ impl ThreadedTask for LoadBlockForTerrainTask {
         let mut voxels = VoxelBuffer::with_size(Vector3i::splat(bs));
         format.configure_buffer(&mut voxels);
         let query = crate::streams::VoxelLoadQuery::new(&mut voxels, self.position, lod);
-        let stream_result = self.stream.load_voxel_block(query);
+        let stream_result = match &self.stream {
+            Some(stream) => stream.load_voxel_block(query),
+            None => Ok(crate::streams::LoadResult::NotFound),
+        };
         if self.request_is_cancelled() {
             return crate::tasks::TaskRunStatus::Postponed;
         }
@@ -17738,15 +17907,16 @@ impl ThreadedTask for LoadBlockForTerrainTask {
                     // now, and it is its block from then on: loaded, as
                     // upstream reports it, since nothing tells that a block
                     // was saved once it is in the stream.
-                    let saved = self.stream.get_save_generator_output()
-                        && self
-                            .stream
-                            .save_voxel_block(crate::streams::VoxelSaveQuery::new(
-                                &voxels,
-                                self.position,
-                                lod,
-                            ))
-                            .is_ok();
+                    let saved = self.stream.as_ref().is_some_and(|stream| {
+                        stream.get_save_generator_output()
+                            && stream
+                                .save_voxel_block(crate::streams::VoxelSaveQuery::new(
+                                    &voxels,
+                                    self.position,
+                                    lod,
+                                ))
+                                .is_ok()
+                    });
                     // A block the stream did not take keeps following the
                     // generator: it is not an edit.
                     let block = if saved {

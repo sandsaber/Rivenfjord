@@ -59,12 +59,49 @@ fn bench_steady_state_tick(c: &mut Criterion) {
             core.try_process(&[viewer]).unwrap();
             core.wait_for_pending_tasks();
         }
+        assert_eq!(core.pending_task_count(), 0);
+        assert!(core.mesh_blocks()[&Vector3i::zero()]
+            .accepted_upload()
+            .is_some());
         b.iter(|| {
             core.try_process(black_box(&[viewer])).unwrap();
         });
     });
 
     group.finish();
+}
+
+/// A short camera move that preserves the root cube and all subdivision
+/// decisions. Include the planner, not the asynchronous worker's enqueue.
+fn bench_octree_motion(c: &mut Criterion) {
+    c.bench_function("variable_lod/octree_motion_same_frontier", |b| {
+        let mut core = make_terrain();
+        core.try_set_octree_view_distance(Some(128)).unwrap();
+        let mut viewer = ViewerUpdate {
+            id: 1,
+            world_position_voxels: Vector3i::zero(),
+            horizontal_view_distance_voxels: 128,
+            vertical_view_distance_voxels: 128,
+            demand: MeshDemand {
+                visuals: true,
+                collisions: false,
+            },
+        };
+        for _ in 0..10 {
+            core.try_process(&[viewer]).unwrap();
+            core.wait_for_pending_tasks();
+        }
+        assert_eq!(core.pending_task_count(), 0);
+        let nodes = core.mesh_node_count();
+        assert!(nodes > 216);
+        b.iter(|| {
+            viewer.world_position_voxels.x ^= 1;
+            let events = core.try_process(black_box(&[viewer])).unwrap();
+            assert!(events.is_empty());
+        });
+        assert_eq!(core.mesh_node_count(), nodes);
+        assert_eq!(core.pending_task_count(), 0);
+    });
 }
 
 /// Benchmark: a full `try_process` tick with a freshly-entered viewer (paging
@@ -167,6 +204,7 @@ fn bench_buffer_lifecycle(c: &mut Criterion) {
 criterion_group!(
     variable_lod_benches,
     bench_steady_state_tick,
+    bench_octree_motion,
     bench_enter_burst_tick,
     bench_packed_array_voxel_access,
     bench_buffer_lifecycle,

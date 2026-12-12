@@ -1,5 +1,8 @@
 mod c2c_c2_matrix_atomic_prefix;
 mod c2c_c2_matrix_concurrency;
+mod mesh_grid;
+mod threaded_update;
+mod tracked_save;
 
 use super::*;
 use crate::engine::MeshingDependency;
@@ -13,6 +16,7 @@ use crate::storage::voxel_data::SharedVoxelDataEditPhase;
 use crate::storage::{ChannelId, VoxelData, VoxelDataBlock};
 use crate::streams::{LoadResult, PersistenceIoPhase};
 use crate::tasks::{TaskPriority, TaskRunStatus, ThreadedTask, ThreadedTaskContext};
+use crate::terrain::lod_clipbox::clipped_meshing_data_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Condvar, Mutex};
 use std::thread;
@@ -900,6 +904,9 @@ fn boundary_mesh_readiness_fixed_load_completion_launches_mesh() {
     }
 
     assert!(core.data.block_snapshot(Vector3i::zero(), 0).is_some());
+    assert_eq!(core.data().block_positions(0), vec![Vector3i::zero()]);
+    assert!(core.loading_blocks[0].is_empty());
+    assert_eq!(core.mesh_blocks().len(), 1);
     assert!(
         core.mesh_blocks()
             .get(&Vector3i::zero())
@@ -10336,7 +10343,63 @@ fn compute_viewer_boxes_pads_data_for_meshing_neighbours() {
     // of size 2*1 = 2 per axis (center +/- 1, exclusive max).
     assert_eq!(state.mesh_box.size, Vector3i::splat(2));
     // Data box adds 1 block of padding for meshing neighbours (factor 1).
-    assert!(state.data_box.size.x >= state.mesh_box.size.x);
+    assert_eq!(state.data_box, state.mesh_box.padded(1));
+}
+
+#[test]
+fn fixed_viewer_data_only_skips_mesh_and_halo_at_negative_coordinates() {
+    let mut core = build_core();
+    let mut viewer = ViewerUpdate {
+        id: 1,
+        world_position_voxels: Vector3i::new(-1, -17, 16),
+        horizontal_view_distance_voxels: 1,
+        vertical_view_distance_voxels: 17,
+        demand: MeshDemand::default(),
+    };
+    core.prepare_fixed_viewer_transaction(&[viewer], true, false, false)
+        .unwrap();
+    let requested = Box3i::from_coords(-2, -4, 0, 2, 4, 2);
+    assert_eq!(core.paired_viewers[0].state.data_box, requested);
+    assert!(core.mesh_blocks().is_empty());
+    assert_eq!(core.loading_blocks[0].len(), 16);
+
+    viewer.demand.collisions = true;
+    core.prepare_fixed_viewer_transaction(&[viewer], true, false, false)
+        .unwrap();
+    assert_eq!(core.paired_viewers[0].state.data_box, requested.padded(1));
+    assert_eq!(core.paired_viewers[0].state.mesh_box, requested);
+    assert_eq!(core.mesh_blocks().len(), 16);
+    assert_eq!(core.loading_blocks[0].len(), 4 * 6 * 4);
+}
+
+#[test]
+fn fixed_viewer_zero_distance_keeps_only_the_requested_meshing_halo() {
+    let mut core = build_core();
+    let mut viewer = ViewerUpdate {
+        id: 1,
+        world_position_voxels: Vector3i::splat(-1024),
+        horizontal_view_distance_voxels: 0,
+        vertical_view_distance_voxels: 0,
+        demand: MeshDemand::default(),
+    };
+    core.prepare_fixed_viewer_transaction(&[viewer], true, false, false)
+        .unwrap();
+    assert!(core.loading_blocks[0].is_empty());
+    assert!(core.mesh_blocks().is_empty());
+
+    // At the minimum corner only one of the eight halo blocks is in bounds.
+    viewer.demand.visuals = true;
+    core.prepare_fixed_viewer_transaction(&[viewer], true, false, false)
+        .unwrap();
+    assert!(core.mesh_blocks().is_empty());
+    assert_eq!(core.loading_blocks[0].len(), 1);
+    assert!(core.loading_blocks[0].contains_key(&Vector3i::splat(-64)));
+
+    viewer.world_position_voxels = Vector3i::splat(-1056);
+    core.prepare_fixed_viewer_transaction(&[viewer], true, false, false)
+        .unwrap();
+    assert!(core.loading_blocks[0].is_empty());
+    assert!(core.mesh_blocks().is_empty());
 }
 
 // ---- M2.1 step 3: multi-LOD VoxelTerrainCore ----
