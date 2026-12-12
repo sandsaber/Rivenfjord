@@ -460,6 +460,14 @@ impl NodeKind {
     }
 
     /// `true` if this node is an output sink.
+    /// How many outputs the node has: four for `Normalize3D`, one otherwise.
+    pub fn output_count(&self) -> usize {
+        match self {
+            NodeKind::Normalize3D { .. } => MAX_OUTPUTS,
+            _ => 1,
+        }
+    }
+
     pub fn is_output(&self) -> bool {
         self.output_kind().is_some()
     }
@@ -2090,6 +2098,12 @@ pub struct CompiledGraph {
     /// The output nodes, in the order of `nodes`: which output each is, and
     /// its index there.
     outputs: Vec<(GraphOutput, usize)>,
+    /// For each node, the buffer of its first output. A node with several
+    /// outputs has the next ones right after, so that a port finds the one it
+    /// names.
+    slots: Vec<usize>,
+    /// Buffers there are altogether.
+    slot_count: usize,
 }
 
 impl CompiledGraph {
@@ -2142,12 +2156,23 @@ impl CompiledGraph {
             .enumerate()
             .filter_map(|(i, node)| node.kind.output_kind().map(|kind| (kind, i)))
             .collect();
+        let slots: Vec<usize> = nodes
+            .iter()
+            .scan(0, |next, node| {
+                let first = *next;
+                *next += node.kind.output_count();
+                Some(first)
+            })
+            .collect();
+        let slot_count = nodes.iter().map(|node| node.kind.output_count()).sum();
         Ok(Self {
             nodes,
             id_to_index,
             xz_prefix_len,
             image_ranges,
             outputs,
+            slots,
+            slot_count,
         })
     }
 
@@ -2511,12 +2536,13 @@ impl CompiledGraph {
         ranges
     }
 
-    ///
-    /// Mirrors [`Graph::generate`] semantics (same per-node math + edge cases)
-    /// but resolves ports by dense index, stores intermediates in a dense
-    /// `Vec<Vec<f32>>`, preserves buffer capacity across slices, and — when
-    /// `xz_prefix_cached` is true — skips re-evaluating the Y-independent
-    /// prefix (their buffers persist from the previous slice).
+    /// Mirrors [`Graph::generate`] semantics (same per-node math + edge cases),
+    /// and reads a port once per slice, not per voxel: the column the node
+    /// it is wired to wrote. Each output is written into a spare row while
+    /// its inputs are read, and the row then takes the place of the buffer,
+    /// which stays allocated from one slice to the next. When
+    /// `xz_prefix_cached` is true, the Y-independent prefix is not evaluated
+    /// again: its buffers persist from the previous slice.
     pub fn generate_slice(
         &self,
         inputs: &GraphInputs,
@@ -2559,140 +2585,175 @@ impl CompiledGraph {
         } else {
             0
         };
-        if scratch.buffers.len() < self.nodes.len() {
-            scratch.buffers.resize(self.nodes.len(), Vec::new());
+        scratch.prepare(self.slot_count, slice_size);
+        if let Some(sdf_input) = sdf_input {
+            for (node, &first) in self.nodes.iter().zip(&self.slots) {
+                if matches!(node.kind, NodeKind::InputSdf) {
+                    scratch.buffers[first].clear();
+                    scratch.buffers[first].extend_from_slice(sdf_input);
+                }
+            }
         }
-        // Clear only the inner-tail buffers; prefix is reused when cached.
-        for buf in &mut scratch.buffers[start..] {
-            buf.clear();
-        }
-        outputs.clear();
-        for (i, node) in self.nodes.iter().enumerate() {
-            if i < start {
+        for (i, node) in self.nodes.iter().enumerate().skip(start) {
+            if sdf_input.is_some() && matches!(node.kind, NodeKind::InputSdf) {
                 continue;
             }
-            if let Some(sdf_input) = sdf_input {
-                if matches!(node.kind, NodeKind::InputSdf) {
-                    scratch.set(i, sdf_input.to_vec());
-                    continue;
-                }
-            }
-            self.eval_node(node, i, inputs, slice_size, scratch);
+            scratch.evaluate(self, node, self.slots[i], inputs, slice_size);
         }
-        // Collect outputs from any OutputSdf node — its buffer persists in
-        // scratch (across the XZ-prefix cache boundary too), so this works
-        // whether or not the node was re-evaluated this slice.
+        // An output of the prefix was evaluated on the first slice of the
+        // section, and its buffer is still the one to read.
+        outputs.clear();
         for (kind, i) in &self.outputs {
-            if let Some(buf) = scratch.buffers.get(*i) {
-                if !buf.is_empty() {
-                    // Clone to detach from scratch (caller owns the output).
-                    outputs.push((*kind, buf.clone()));
-                }
+            if let Some(buffer) = scratch.buffers[self.slots[*i]].get(..slice_size) {
+                outputs.push((*kind, buffer.to_vec()));
             }
         }
     }
 
-    fn eval_node(
-        &self,
-        node: &GraphNode,
-        node_index: usize,
-        inputs: &GraphInputs,
+    /// The column a port reads: an output of the node it is wired to, or
+    /// zeros where nothing is. Both have a value per voxel of the slice.
+    fn column<'a>(
+        &'a self,
+        buffers: &'a [Vec<f32>],
+        zeros: &'a [f32],
+        port: &Option<GraphPort>,
         slice_size: usize,
-        scratch: &mut CompiledScratch,
+    ) -> &'a [f32] {
+        port.as_ref()
+            .and_then(|port| {
+                self.id_to_index.get(&port.node).map(|&node| {
+                    &buffers[self.slots[node] + usize::from(port.output)][..slice_size]
+                })
+            })
+            .unwrap_or(&zeros[..slice_size])
+    }
+}
+
+/// The most outputs a node has: `Normalize3D`, a component of a unit vector
+/// each and the length.
+const MAX_OUTPUTS: usize = 4;
+
+/// Dense scratch for [`CompiledGraph::generate_slice`]: a buffer for each
+/// output of a node. A buffer keeps its allocation from one slice to the
+/// next. What a node outputs is written into spare rows first, since its
+/// inputs are read meanwhile, and the rows and the buffers then trade
+/// places.
+#[derive(Debug, Default)]
+pub struct CompiledScratch {
+    buffers: Vec<Vec<f32>>,
+    rows: [Vec<f32>; MAX_OUTPUTS],
+    /// What a port nothing is connected to reads.
+    zeros: Vec<f32>,
+}
+
+impl CompiledScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Room for `slots` buffers, and for as many zeros as a slice has voxels.
+    fn prepare(&mut self, slots: usize, slice_size: usize) {
+        self.buffers.resize_with(slots, Vec::new);
+        if self.zeros.len() < slice_size {
+            self.zeros.resize(slice_size, 0.0);
+        }
+    }
+
+    /// Computes every output of one node of `graph`. `first` is the buffer
+    /// of its first output, the next ones following it. An input nothing is
+    /// connected to reads 0.0 (matching `Graph::generate`'s `value_at`).
+    fn evaluate(
+        &mut self,
+        graph: &CompiledGraph,
+        node: &GraphNode,
+        first: usize,
+        inputs: &GraphInputs,
+        n: usize,
     ) {
-        let kind = &node.kind;
-        match kind {
-            NodeKind::InputX => scratch.set(node_index, inputs.x.to_vec()),
-            NodeKind::InputY => scratch.set(node_index, vec![inputs.y; slice_size]),
-            NodeKind::InputZ => scratch.set(node_index, inputs.z.to_vec()),
-            NodeKind::InputSdf => scratch.set(node_index, vec![0.0; slice_size]),
-            NodeKind::Constant(v) => scratch.set(node_index, vec![*v; slice_size]),
-            NodeKind::Add { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) + self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Subtract { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) - self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Multiply { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) * self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Divide { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        // C++ parity: exact-zero test, not epsilon.
-                        let denom = self.val(scratch, b, i);
-                        if denom == 0.0 {
-                            0.0
-                        } else {
-                            self.val(scratch, a, i) / denom
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Min { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).min(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Max { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Pow { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).powf(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Sin { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).sin())
-                    .collect(),
-            ),
-            NodeKind::Cos { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).cos())
-                    .collect(),
-            ),
-            NodeKind::Abs { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).abs())
-                    .collect(),
-            ),
-            NodeKind::Sqrt { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(0.0).sqrt())
-                    .collect(),
-            ),
-            NodeKind::Floor { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).floor())
-                    .collect(),
-            ),
-            NodeKind::Fract { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| crate::math::funcs::fract_f32(self.val(scratch, a, i)))
-                    .collect(),
-            ),
+        let Self {
+            buffers,
+            rows,
+            zeros,
+        } = self;
+        let col = |port: &Option<GraphPort>| graph.column(buffers, zeros, port, n);
+        // Writes output `at` into row `row` from `$body`, then the row and
+        // the buffer trade places: the inputs are read while it is written.
+        macro_rules! emit {
+            ($row:expr, $at:expr, $body:expr) => {{
+                let row = &mut rows[$row];
+                row.clear();
+                row.extend((0..n).map($body));
+                std::mem::swap(&mut buffers[$at], row);
+            }};
+        }
+        match &node.kind {
+            NodeKind::InputX => emit!(0, first, |i| inputs.x.get(i).copied().unwrap_or(0.0)),
+            NodeKind::InputY => emit!(0, first, |_| inputs.y),
+            NodeKind::InputZ => emit!(0, first, |i| inputs.z.get(i).copied().unwrap_or(0.0)),
+            NodeKind::InputSdf => emit!(0, first, |_| 0.0),
+            NodeKind::Constant(v) => {
+                buffers[first].clear();
+                buffers[first].resize(n, *v);
+            }
+            NodeKind::Add { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] + b[i]);
+            }
+            NodeKind::Subtract { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] - b[i]);
+            }
+            NodeKind::Multiply { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] * b[i]);
+            }
+            NodeKind::Divide { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| {
+                    // C++ parity: exact-zero test, not epsilon.
+                    if b[i] == 0.0 {
+                        0.0
+                    } else {
+                        a[i] / b[i]
+                    }
+                });
+            }
+            NodeKind::Min { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].min(b[i]));
+            }
+            NodeKind::Max { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].max(b[i]));
+            }
+            NodeKind::Pow { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].powf(b[i]));
+            }
+            NodeKind::Sin { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].sin());
+            }
+            NodeKind::Cos { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].cos());
+            }
+            NodeKind::Abs { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].abs());
+            }
+            NodeKind::Sqrt { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].max(0.0).sqrt());
+            }
+            NodeKind::Floor { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].floor());
+            }
+            NodeKind::Fract { a } => {
+                let a = col(a);
+                emit!(0, first, |i| crate::math::funcs::fract_f32(a[i]));
+            }
             NodeKind::Remap {
                 a,
                 from_start,
@@ -2700,34 +2761,27 @@ impl CompiledGraph {
                 to_start,
                 to_end,
             } => {
+                let a = col(a);
                 let (fs, fe, ts, te) = (*from_start, *from_end, *to_start, *to_end);
                 let from_span = fe - fs;
                 let to_span = te - ts;
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            // C++ parity: pure linear remap (no clamp).
-                            if from_span.abs() <= f32::EPSILON {
-                                0.0
-                            } else {
-                                let v = self.val(scratch, a, i);
-                                ts + (v - fs) / from_span * to_span
-                            }
-                        })
-                        .collect(),
-                );
+                emit!(0, first, |i| {
+                    // C++ parity: pure linear remap (no clamp).
+                    if from_span.abs() <= f32::EPSILON {
+                        0.0
+                    } else {
+                        ts + (a[i] - fs) / from_span * to_span
+                    }
+                });
             }
-            NodeKind::Distance2D { x0, y0, x1, y1, .. } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x1, i) - self.val(scratch, x0, i);
-                        let dy = self.val(scratch, y1, i) - self.val(scratch, y0, i);
-                        (dx * dx + dy * dy).sqrt()
-                    })
-                    .collect(),
-            ),
+            NodeKind::Distance2D { x0, y0, x1, y1, .. } => {
+                let (x0, y0, x1, y1) = (col(x0), col(y0), col(x1), col(y1));
+                emit!(0, first, |i| {
+                    let dx = x1[i] - x0[i];
+                    let dy = y1[i] - y0[i];
+                    (dx * dx + dy * dy).sqrt()
+                });
+            }
             NodeKind::Distance3D {
                 x0,
                 y0,
@@ -2735,106 +2789,76 @@ impl CompiledGraph {
                 x1,
                 y1,
                 z1,
-            } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x1, i) - self.val(scratch, x0, i);
-                        let dy = self.val(scratch, y1, i) - self.val(scratch, y0, i);
-                        let dz = self.val(scratch, z1, i) - self.val(scratch, z0, i);
-                        (dx * dx + dy * dy + dz * dz).sqrt()
-                    })
-                    .collect(),
-            ),
-            NodeKind::Normalize3D { x, y, z } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        let len = (dx * dx + dy * dy + dz * dz).sqrt();
-                        if len < 1e-12 {
-                            0.0
-                        } else {
-                            dx / len
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Mix { a, b, t } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let tv = self.val(scratch, t, i);
-                        crate::math::funcs::lerp_f32(av, bv, tv)
-                    })
-                    .collect(),
-            ),
-            NodeKind::Clamp { a, min_v, max_v } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let v = self.val(scratch, a, i);
-                        let lo = self.val(scratch, min_v, i);
-                        let hi = self.val(scratch, max_v, i);
-                        v.clamp(lo.min(hi), lo.max(hi))
-                    })
-                    .collect(),
-            ),
+            } => {
+                let (x0, y0, z0) = (col(x0), col(y0), col(z0));
+                let (x1, y1, z1) = (col(x1), col(y1), col(z1));
+                emit!(0, first, |i| {
+                    let dx = x1[i] - x0[i];
+                    let dy = y1[i] - y0[i];
+                    let dz = z1[i] - z0[i];
+                    (dx * dx + dy * dy + dz * dz).sqrt()
+                });
+            }
+            NodeKind::Normalize3D { x, y, z } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let [nx, ny, nz, length] = rows;
+                for row in [&mut *nx, &mut *ny, &mut *nz, &mut *length] {
+                    row.clear();
+                    row.reserve(n);
+                }
+                for i in 0..n {
+                    let (dx, dy, dz) = (x[i], y[i], z[i]);
+                    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    // A vector too short to divide by gives no direction.
+                    if len < 1e-12 {
+                        nx.push(0.0);
+                        ny.push(0.0);
+                        nz.push(0.0);
+                    } else {
+                        nx.push(dx / len);
+                        ny.push(dy / len);
+                        nz.push(dz / len);
+                    }
+                    length.push(len);
+                }
+                std::mem::swap(&mut buffers[first], nx);
+                std::mem::swap(&mut buffers[first + 1], ny);
+                std::mem::swap(&mut buffers[first + 2], nz);
+                std::mem::swap(&mut buffers[first + 3], length);
+            }
+            NodeKind::Mix { a, b, t } => {
+                let (a, b, t) = (col(a), col(b), col(t));
+                emit!(0, first, |i| crate::math::funcs::lerp_f32(a[i], b[i], t[i]));
+            }
+            NodeKind::Clamp { a, min_v, max_v } => {
+                let (v, lo, hi) = (col(a), col(min_v), col(max_v));
+                emit!(0, first, |i| v[i].clamp(lo[i].min(hi[i]), lo[i].max(hi[i])));
+            }
             NodeKind::Curve { a, curve } => {
-                let curve = curve.clone();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| curve.sample(self.val(scratch, a, i)))
-                        .collect(),
-                );
+                let a = col(a);
+                emit!(0, first, |i| curve.sample(a[i]));
             }
             NodeKind::Noise2D { x, y, noise } => {
                 let noise = noise.sampler();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            noise.get_noise_2d(self.val(scratch, x, i), self.val(scratch, y, i))
-                        })
-                        .collect(),
-                );
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| noise.get_noise_2d(x[i], y[i]));
             }
             NodeKind::Noise3D { x, y, z, noise } => {
                 let noise = noise.sampler();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            noise.get_noise_3d(
-                                self.val(scratch, x, i),
-                                self.val(scratch, y, i),
-                                self.val(scratch, z, i),
-                            )
-                        })
-                        .collect(),
-                );
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| noise.get_noise_3d(x[i], y[i], z[i]));
             }
             NodeKind::NoiseGradient2D { x, y, axis, warp } => {
                 let warp = warp.build();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            let (wx, wy) = warp
-                                .domain_warp_2d(self.val(scratch, x, i), self.val(scratch, y, i));
-                            match axis {
-                                WarpAxis::X => wx,
-                                WarpAxis::Y => wy,
-                                WarpAxis::Z => 0.0,
-                            }
-                        })
-                        .collect(),
-                )
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| {
+                    let (wx, wy) = warp.domain_warp_2d(x[i], y[i]);
+                    match axis {
+                        WarpAxis::X => wx,
+                        WarpAxis::Y => wy,
+                        WarpAxis::Z => 0.0,
+                    }
+                });
             }
             NodeKind::NoiseGradient3D {
                 x,
@@ -2844,61 +2868,40 @@ impl CompiledGraph {
                 warp,
             } => {
                 let warp = warp.build();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            let (wx, wy, wz) = warp.domain_warp_3d(
-                                self.val(scratch, x, i),
-                                self.val(scratch, y, i),
-                                self.val(scratch, z, i),
-                            );
-                            match axis {
-                                WarpAxis::X => wx,
-                                WarpAxis::Y => wy,
-                                WarpAxis::Z => wz,
-                            }
-                        })
-                        .collect(),
-                )
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| {
+                    let (wx, wy, wz) = warp.domain_warp_3d(x[i], y[i], z[i]);
+                    match axis {
+                        WarpAxis::X => wx,
+                        WarpAxis::Y => wy,
+                        WarpAxis::Z => wz,
+                    }
+                });
             }
-            NodeKind::Spot2D { x, y, radius, spot } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        spot.noise_2d(
-                            self.val(scratch, x, i),
-                            self.val(scratch, y, i),
-                            self.val_or(scratch, radius, i, 5.0),
-                        )
-                    })
-                    .collect(),
-            ),
+            NodeKind::Spot2D { x, y, radius, spot } => {
+                let (x, y) = (col(x), col(y));
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    spot.noise_2d(x[i], y[i], radius.map_or(5.0, |radius| radius[i]))
+                });
+            }
             NodeKind::Spot3D {
                 x,
                 y,
                 z,
                 radius,
                 spot,
-            } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        spot.noise_3d(
-                            self.val(scratch, x, i),
-                            self.val(scratch, y, i),
-                            self.val(scratch, z, i),
-                            self.val_or(scratch, radius, i, 5.0),
-                        )
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfPlane { y, height } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, y, i) - self.val(scratch, height, i))
-                    .collect(),
-            ),
+            } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    spot.noise_3d(x[i], y[i], z[i], radius.map_or(5.0, |radius| radius[i]))
+                });
+            }
+            NodeKind::SdfPlane { y, height } => {
+                let (y, height) = (col(y), col(height));
+                emit!(0, first, |i| y[i] - height[i]);
+            }
             NodeKind::SdfBox {
                 x,
                 y,
@@ -2906,283 +2909,125 @@ impl CompiledGraph {
                 size_x,
                 size_y,
                 size_z,
-            } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        crate::math::sdf::sdf_box(
-                            crate::math::Vector3f::new(
-                                self.val(scratch, x, i),
-                                self.val(scratch, y, i),
-                                self.val(scratch, z, i),
-                            ),
-                            crate::math::Vector3f::new(*size_x, *size_y, *size_z),
-                        )
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfSphere { x, y, z, radius } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        // An unconnected radius is 1, the node's default.
-                        let r = if radius.is_some() {
-                            self.val(scratch, radius, i)
-                        } else {
-                            1.0
-                        };
-                        (dx * dx + dy * dy + dz * dz).sqrt() - r
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfTorus { x, y, z, r1, r2 } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        let qx = (dx * dx + dz * dz).sqrt() - r1;
-                        let qy = dy;
-                        (qx * qx + qy * qy).sqrt() - r2
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfUnion { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).min(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::SdfSubtract { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(-self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::SdfSmoothUnion { a, b, smoothness } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let s = *smoothness;
-                        if s > 1e-4 {
-                            crate::math::sdf::sdf_smooth_union(av, bv, s)
-                        } else {
-                            crate::math::sdf::sdf_union(av, bv)
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfSmoothSubtract { a, b, smoothness } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let s = *smoothness;
-                        if s > 1e-4 {
-                            crate::math::sdf::sdf_smooth_subtract(av, bv, s)
-                        } else {
-                            crate::math::sdf::sdf_subtract(av, bv)
-                        }
-                    })
-                    .collect(),
-            ),
+            } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let size = crate::math::Vector3f::new(*size_x, *size_y, *size_z);
+                emit!(0, first, |i| {
+                    crate::math::sdf::sdf_box(crate::math::Vector3f::new(x[i], y[i], z[i]), size)
+                });
+            }
+            NodeKind::SdfSphere { x, y, z, radius } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                // An unconnected radius is 1, the node's default.
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    let r = radius.map_or(1.0, |radius| radius[i]);
+                    (x[i] * x[i] + y[i] * y[i] + z[i] * z[i]).sqrt() - r
+                });
+            }
+            NodeKind::SdfTorus { x, y, z, r1, r2 } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| {
+                    let qx = (x[i] * x[i] + z[i] * z[i]).sqrt() - r1;
+                    let qy = y[i];
+                    (qx * qx + qy * qy).sqrt() - r2
+                });
+            }
+            NodeKind::SdfUnion { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].min(b[i]));
+            }
+            NodeKind::SdfSubtract { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].max(-b[i]));
+            }
+            NodeKind::SdfSmoothUnion { a, b, smoothness } => {
+                let (a, b) = (col(a), col(b));
+                let s = *smoothness;
+                emit!(0, first, |i| {
+                    if s > 1e-4 {
+                        crate::math::sdf::sdf_smooth_union(a[i], b[i], s)
+                    } else {
+                        crate::math::sdf::sdf_union(a[i], b[i])
+                    }
+                });
+            }
+            NodeKind::SdfSmoothSubtract { a, b, smoothness } => {
+                let (a, b) = (col(a), col(b));
+                let s = *smoothness;
+                emit!(0, first, |i| {
+                    if s > 1e-4 {
+                        crate::math::sdf::sdf_smooth_subtract(a[i], b[i], s)
+                    } else {
+                        crate::math::sdf::sdf_subtract(a[i], b[i])
+                    }
+                });
+            }
             NodeKind::Image2D { x, y, image } => {
-                let image = image.clone();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            image.sample_bilinear(self.val(scratch, x, i), self.val(scratch, y, i))
-                        })
-                        .collect(),
-                );
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| image.sample_bilinear(x[i], y[i]));
             }
             NodeKind::Expression { x, y, z, expr } => {
-                let xs: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, x, i)).collect();
-                let ys: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, y, i)).collect();
-                let zs: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, z, i)).collect();
-                scratch.set(node_index, expr.evaluate_slice(&[&xs, &ys, &zs]));
+                buffers[first] = expr.evaluate_slice(&[col(x), col(y), col(z)]);
             }
-            NodeKind::Stepify { x, step } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        crate::math::funcs::snappedf(
-                            self.val(scratch, x, i),
-                            self.val(scratch, step, i),
-                        )
-                    })
-                    .collect(),
-            ),
-            NodeKind::Wrap { x, length } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        crate::math::funcs::wrapf_f32(
-                            self.val(scratch, x, i),
-                            self.val(scratch, length, i),
-                        )
-                    })
-                    .collect(),
-            ),
-            NodeKind::Select { a, b, t, threshold } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        if self.val(scratch, t, i) < *threshold {
-                            self.val(scratch, a, i)
-                        } else {
-                            self.val(scratch, b, i)
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Powi { x, power } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| power_of(self.val(scratch, x, i), *power))
-                    .collect(),
-            ),
-            NodeKind::Smoothstep { x, edge0, edge1 } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        crate::math::funcs::smoothstep_f32(*edge0, *edge1, self.val(scratch, x, i))
-                    })
-                    .collect(),
-            ),
-            NodeKind::VectorComponent { x, y, z, component } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        component_of(
-                            self.val(scratch, x, i),
-                            self.val(scratch, y, i),
-                            self.val(scratch, z, i),
-                            *component,
-                        )
-                    })
-                    .collect(),
-            ),
+            NodeKind::Stepify { x, step } => {
+                let (x, step) = (col(x), col(step));
+                emit!(0, first, |i| crate::math::funcs::snappedf(x[i], step[i]));
+            }
+            NodeKind::Wrap { x, length } => {
+                let (x, length) = (col(x), col(length));
+                emit!(0, first, |i| crate::math::funcs::wrapf_f32(x[i], length[i]));
+            }
+            NodeKind::Select { a, b, t, threshold } => {
+                let (a, b, t) = (col(a), col(b), col(t));
+                emit!(0, first, |i| if t[i] < *threshold { a[i] } else { b[i] });
+            }
+            NodeKind::Powi { x, power } => {
+                let x = col(x);
+                emit!(0, first, |i| power_of(x[i], *power));
+            }
+            NodeKind::Smoothstep { x, edge0, edge1 } => {
+                let x = col(x);
+                emit!(0, first, |i| crate::math::funcs::smoothstep_f32(
+                    *edge0, *edge1, x[i]
+                ));
+            }
+            NodeKind::VectorComponent { x, y, z, component } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| component_of(x[i], y[i], z[i], *component));
+            }
             NodeKind::ImageRepeat {
                 x,
                 y,
                 image,
                 filter,
             } => {
-                let image = image.clone();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            sample_image(
-                                &image,
-                                *filter,
-                                self.val(scratch, x, i),
-                                self.val(scratch, y, i),
-                            )
-                        })
-                        .collect(),
-                );
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| sample_image(image, *filter, x[i], y[i]));
             }
-            NodeKind::SphereHeightmap { x, y, z, heightmap } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        heightmap.sdf(
-                            self.val(scratch, x, i),
-                            self.val(scratch, y, i),
-                            self.val(scratch, z, i),
-                        )
-                    })
-                    .collect(),
-            ),
+            NodeKind::SphereHeightmap { x, y, z, heightmap } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| heightmap.sdf(x[i], y[i], z[i]));
+            }
             NodeKind::ExpressionInputs { inputs, expr } => {
-                let slices: Vec<Vec<f32>> = inputs
-                    .iter()
-                    .map(|port| {
-                        (0..slice_size)
-                            .map(|i| self.val(scratch, port, i))
-                            .collect()
-                    })
-                    .collect();
-                let refs: Vec<&[f32]> = slices.iter().map(|s| s.as_slice()).collect();
-                scratch.set(node_index, expr.evaluate_slice(&refs));
+                let mut columns: Vec<&[f32]> = Vec::with_capacity(inputs.len());
+                for port in inputs {
+                    columns.push(col(port));
+                }
+                let mut result = expr.evaluate_slice(&columns);
+                // An expression nothing is wired to has no length to take: it
+                // gives zero at every voxel.
+                result.resize(n, 0.0);
+                buffers[first] = result;
             }
             NodeKind::OutputSdf { a }
             | NodeKind::OutputType { a }
             | NodeKind::OutputSingleTexture { a }
             | NodeKind::OutputWeight { a, .. } => {
-                let data: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, a, i)).collect();
-                scratch.set(node_index, data);
+                let a = col(a);
+                emit!(0, first, |i| a[i]);
             }
         }
-    }
-
-    /// Read an input port value at element `idx` from the dense scratch.
-    /// Unconnected ports return 0.0 (matching `Graph::generate`'s `value_at`).
-    #[inline]
-    /// [`Self::val`] where a port nothing is connected to reads `default`.
-    fn val_or(
-        &self,
-        scratch: &CompiledScratch,
-        port: &Option<GraphPort>,
-        idx: usize,
-        default: f32,
-    ) -> f32 {
-        if port.is_some() {
-            self.val(scratch, port, idx)
-        } else {
-            default
-        }
-    }
-
-    fn val(&self, scratch: &CompiledScratch, port: &Option<GraphPort>, idx: usize) -> f32 {
-        match port {
-            Some(p) if p.output == 0 => self
-                .id_to_index
-                .get(&p.node)
-                .copied()
-                .and_then(|i| scratch.buffers.get(i).and_then(|b| b.get(idx)))
-                .copied()
-                .unwrap_or(0.0),
-            // GRAPH-2: multi-output (Normalize3D ny/nz/len) not yet supported
-            // in the compiled path — falls back to 0.0. Full support requires
-            // extending CompiledScratch to hold extra buffers per node.
-            _ => 0.0,
-        }
-    }
-}
-
-/// Dense scratch buffers for [`CompiledGraph::generate_slice`] (audit §9.6-C1).
-///
-/// Replaces [`GraphScratch`] (a `HashMap<GraphNodeId, Vec<f32>>`) with a
-/// `Vec<Vec<f32>>` indexed by dense topological position. The buffers persist
-/// across slices (only length is cleared, not capacity), so allocation
-/// amortises — unlike `GraphScratch::clear`, which drops every buffer.
-#[derive(Debug, Default)]
-pub struct CompiledScratch {
-    buffers: Vec<Vec<f32>>,
-}
-
-impl CompiledScratch {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Store a node's output at its dense index (grows the vector if needed).
-    fn set(&mut self, index: usize, data: Vec<f32>) {
-        if index >= self.buffers.len() {
-            self.buffers.resize(index + 1, Vec::new());
-        }
-        self.buffers[index] = data;
     }
 }
 
@@ -5777,6 +5622,34 @@ mod kind_parity_tests {
             }
         }
         assert!(differing.is_empty(), "{differing:?}");
+    }
+
+    /// `Normalize3D` has four outputs, and each of them is the SDF of a graph
+    /// of its own.
+    #[test]
+    fn normalize_3d_reads_its_four_outputs_the_same_interpreted_and_compiled() {
+        let points = [
+            (3.0, 4.0, 0.0),
+            (-2.0, 1.0, 2.0),
+            (0.5, -0.5, 0.75),
+            (0.0, 0.0, 0.0),
+        ];
+        for output in 0..4 {
+            let mut graph = Graph::new();
+            let x = graph.push(NodeKind::InputX);
+            let y = graph.push(NodeKind::InputY);
+            let z = graph.push(NodeKind::InputZ);
+            let normalized = graph.push(NodeKind::Normalize3D {
+                x: Some(GraphPort::new(x)),
+                y: Some(GraphPort::new(y)),
+                z: Some(GraphPort::new(z)),
+            });
+            graph.push(NodeKind::OutputSdf {
+                a: Some(GraphPort::with_output(normalized, output)),
+            });
+            let (lazy, fast) = both(&graph, &points);
+            assert_eq!(lazy, fast, "output {output}");
+        }
     }
 
     /// The same four, at the values upstream gives.
