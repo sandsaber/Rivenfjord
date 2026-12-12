@@ -164,7 +164,24 @@ callbacks by their names, as above.
 
 Not a stream, but the supported way to bring external voxel models in:
 
-- `VoxelVoxLoader.supports_extension(ext)` — reports `.vox` support.
+- `VoxelVoxLoader.load_from_file(path, voxels, palette, dst_channel = 2)` —
+    a static method, as upstream's. It reads the first model through Godot's
+    file access, so `res://` and `user://` paths work, and gives `voxels` the
+    model's size. With a palette, each voxel is its index and the palette
+    takes the colors of the file; with `null`, each voxel is its color, in 2
+    bits a component where the channel holds 8 bits and 4 where it holds 16.
+    A channel of 32 or 64 bits, a channel that is none or a missing buffer
+    give `ERR_INVALID_PARAMETER`; a file that cannot be opened or parsed
+    gives its error code.
+
+    ```gdscript
+    var voxels := VoxelBuffer.new()
+    var palette := VoxelColorPalette.new()
+    if VoxelVoxLoader.load_from_file("res://models/house.vox", voxels, palette) == OK:
+        print(voxels.get_size())  # the size of the first model
+    ```
+- `VoxelVoxLoader.supports_extension(ext)` — reports `.vox` support. This
+    port's own.
 - `VoxImporterPlugin` (editor plugin) additionally exposes:
     - `parse_vox_bytes(bytes)` → `PackedFloat32Array` of
       `(x, y, z, r, g, b)` per voxel from the first model.

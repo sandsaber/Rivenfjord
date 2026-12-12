@@ -3151,6 +3151,9 @@ pub struct VoxelTerrainCore {
     deferred_checkpoint_dispatch: bool,
     force_checkpoint_requested: bool,
     automatic_checkpoint_satisfied_empty_flush: bool,
+    /// Blocks the last explicit flush had to save, once it had gathered the
+    /// edits of resident blocks into the journal.
+    explicit_flush_block_count: usize,
     next_mesh_revision: u64,
     next_render_topology_revision: u64,
     meshing_dependency: Arc<MeshingDependency>,
@@ -3370,7 +3373,7 @@ impl VoxelTerrainCore {
             });
             loaded_data_residency.push(sidecar);
         }
-        let task_runner = ThreadedTaskRunner::new(num_threads());
+        let task_runner = ThreadedTaskRunner::new(crate::engine::thread_count());
         let n = lod_count as usize;
         Self {
             data,
@@ -3404,6 +3407,7 @@ impl VoxelTerrainCore {
             deferred_checkpoint_dispatch: false,
             force_checkpoint_requested: false,
             automatic_checkpoint_satisfied_empty_flush: false,
+            explicit_flush_block_count: 0,
             next_mesh_revision: 1,
             next_render_topology_revision: 1,
             meshing_dependency,
@@ -5140,10 +5144,42 @@ impl VoxelTerrainCore {
         }
     }
 
+    /// Threads the terrain's task pool has.
+    pub fn task_thread_count(&self) -> usize {
+        self.task_runner.thread_count()
+    }
+
+    /// Gives the task pool `count` threads, when it has another number. No
+    /// task is waited for: on the threads that leave, the task in flight ends.
+    pub fn set_task_thread_count(&mut self, count: usize) {
+        if self.task_runner.thread_count() != count {
+            self.task_runner.set_thread_count(count);
+        }
+    }
+
+    /// Gives the task pool the number of threads the engine sets, when that
+    /// changed.
+    pub fn follow_thread_count(&mut self) {
+        self.set_task_thread_count(crate::engine::thread_count());
+    }
+
     /// Cumulative terrain statistics (blocks loaded/unloaded, meshes built/dropped).
     /// Mirrors the C++ `_stats` snapshot exposed via `VoxelTerrain::get_statistics`.
     pub fn stats(&self) -> &VoxelTerrainStats {
         &self.stats
+    }
+
+    /// Blocks the last explicit flush had to save: zero before any ran, and
+    /// when one stopped before it gathered the edits of resident blocks.
+    pub fn explicit_flush_block_count(&self) -> usize {
+        self.explicit_flush_block_count
+    }
+
+    /// Blocks whose save is not acknowledged yet: an edit waiting for a
+    /// flush, a written save waiting for the stream's flush, or one the
+    /// stream refused and that a later flush tries again.
+    pub fn pending_save_block_count(&self) -> usize {
+        self.save_journal.len()
     }
 
     /// Number of background tasks still queued, running, or awaiting a checked
@@ -12968,6 +13004,9 @@ impl VoxelTerrainCore {
         }
         let viewers = normalize_and_validate_viewer_updates(viewers)
             .map_err(VoxelTerrainRuntimeError::ViewerInput)?;
+        if !self.shut_down {
+            self.follow_thread_count();
+        }
         if self.shut_down {
             self.generated_refresh_queue.clear();
             self.generated_refresh_queued.clear();
@@ -13288,6 +13327,7 @@ impl VoxelTerrainCore {
             });
         }
 
+        self.explicit_flush_block_count = 0;
         self.shutdown_in_progress = true;
         let checkpoint_already_flushed = match self.wait_and_drain_before_explicit_flush() {
             Ok(flushed) => flushed,
@@ -13309,6 +13349,7 @@ impl VoxelTerrainCore {
                 return Err(map_fixed_durability_error(error));
             }
         }
+        self.explicit_flush_block_count = self.save_journal.len();
         let result = self.flush_save_journal(checkpoint_already_flushed);
         if result.is_err() {
             // Ordinary flush is not BeginShutdown and must leave mutation
@@ -17465,15 +17506,6 @@ fn block_box_to_voxel_box(block_box: Box3i, block_size: i32, lod: usize) -> Box3
     Box3i::new(block_box.position * stride, block_box.size * stride)
 }
 
-fn num_threads() -> usize {
-    let n = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
-    // Cap aggressively: terrain paging is latency-bound, not throughput-bound,
-    // and the test suite spawns many cores. 4 keeps turn-around short.
-    n.min(4)
-}
-
 // ---------------------------------------------------------------------------
 // Task plumbing: downcast helpers for load/mesh task dispatch
 // ---------------------------------------------------------------------------
@@ -17558,12 +17590,15 @@ impl VoxelAreaRefresher for BlockRegenerator<'_> {
     ) -> bool {
         let mut fresh = VoxelBuffer::with_size(voxels.size());
         self.format.configure_buffer(&mut fresh);
-        self.generator
-            .generate_block(crate::generators::base::VoxelQueryData {
-                buffer: &mut fresh,
-                origin_in_voxels,
-                lod: u32::from(lod_index),
-            });
+        {
+            let _generating = crate::tasks::Generating::start();
+            self.generator
+                .generate_block(crate::generators::base::VoxelQueryData {
+                    buffer: &mut fresh,
+                    origin_in_voxels,
+                    lod: u32::from(lod_index),
+                });
+        }
         voxels.copy_channels_from(&fresh);
         true
     }
@@ -17690,6 +17725,7 @@ impl ThreadedTask for LoadBlockForTerrainTask {
                 if let Some(gen) = generator {
                     use crate::generators::base::VoxelQueryData;
                     let lod_stride = 1i32 << lod;
+                    let _generating = crate::tasks::Generating::start();
                     gen.generate_block(VoxelQueryData {
                         buffer: &mut voxels,
                         origin_in_voxels: self.position * bs * lod_stride,

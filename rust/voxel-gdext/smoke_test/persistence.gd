@@ -179,10 +179,17 @@ func _change(obj: Object, p: Dictionary) -> bool:
 		TYPE_ARRAY:
 			# GDScript cannot type an array at runtime: grow the property's own.
 			if current is Array:
-				var element: Variant = _element_for(p)
-				if element != null:
-					current.append(element)
+				var key := "%s.%s" % [obj.get_class(), p.name]
+				if IN_PLACE_ARRAYS.has(key):
+					# One of a fixed length takes a new value at that index.
+					current = current.duplicate()
+					current[IN_PLACE_ARRAYS[key]] = 2
 					candidates = [current]
+				else:
+					var element: Variant = _element_for(p)
+					if element != null:
+						current.append(element)
+						candidates = [current]
 		TYPE_DICTIONARY:
 			pass # the `_data` forms: saved through the properties they hold
 		TYPE_PACKED_BYTE_ARRAY:
@@ -244,6 +251,9 @@ func _numbers(p: Dictionary, current: Variant) -> Array:
 const ENGINE_STANDINS := {"Mesh": "BoxMesh", "Material": "StandardMaterial3D"}
 ## Numbers a property only takes from a narrow set.
 const SPECIAL_NUMBERS := {"subdivision_size": [8, 4]}
+## Arrays of one length, by class and property, and the index in them that
+## takes a new value (another class has an array of the same name that grows).
+const IN_PLACE_ARRAYS := {"VoxelFormat._data": 1}
 
 
 ## A resource a property takes.

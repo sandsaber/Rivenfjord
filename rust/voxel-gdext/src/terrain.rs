@@ -518,19 +518,24 @@ pub(crate) fn cells_are_meshed(
     true
 }
 
-/// A tracker recording one save that completed when `flush` returned `true`.
-/// When it returned `false` the tracker stays incomplete: the core kept the
-/// blocks for a retry and reported why.
-pub(crate) fn tracked_flush(
-    flush: impl FnOnce() -> bool,
+/// What the explicit save flush of a terrain did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SaveFlushOutcome {
+    /// Blocks the flush had to save.
+    pub total_tasks: usize,
+    /// Whether every one of them was saved and acknowledged.
+    pub succeeded: bool,
+}
+
+/// The tracker a terrain hands back from `save_modified_blocks`. The flush
+/// has run by then, so nothing is waited for: the tracker tells how many
+/// blocks that flush had to deal with, and is aborted when the stream
+/// refused some of them.
+pub(crate) fn save_tracker(
+    outcome: Option<SaveFlushOutcome>,
 ) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
     let mut tracker = Gd::from_init_fn(crate::resources::VoxelSaveCompletionTrackerGD::init);
-    let mut bound = tracker.bind_mut();
-    bound.mark_pending();
-    if flush() {
-        bound.mark_done();
-    }
-    drop(bound);
+    tracker.bind_mut().record_flush(outcome);
     tracker
 }
 
@@ -2646,12 +2651,23 @@ impl VoxelTerrain {
     /// flush attempt fails; failed payloads remain owned for a later retry.
     #[func]
     fn flush_pending_saves(&mut self) -> bool {
+        self.flush_saves_counted()
+            .is_some_and(|outcome| outcome.succeeded)
+    }
+
+    /// The flush, with how many blocks it had to save. `None` when the
+    /// terrain is not ready, so that it has nothing to save.
+    fn flush_saves_counted(&mut self) -> Option<SaveFlushOutcome> {
+        let has_core = self.core.is_some();
         let mut pending_ops = Vec::new();
+        let mut total_tasks = 0;
         let result: Result<bool, SaveFlushError> = {
             let core_slot = &mut self.core;
             let render_state = &mut self.render_state;
+            let total_tasks = &mut total_tasks;
             flush_core_if_ready(core_slot, |core| {
                 let flush_result = core.flush_pending_saves();
+                *total_tasks = core.explicit_flush_block_count();
                 let events = combine_flush_and_event_drain(flush_result, || {
                     core.try_drain_completed_tasks()
                 })?;
@@ -2662,8 +2678,8 @@ impl VoxelTerrain {
         for op in pending_ops {
             self.apply_render_op(op);
         }
-        match result {
-            Ok(flushed) => flushed,
+        let succeeded = match result {
+            Ok(succeeded) => succeeded,
             Err(error) => {
                 godot_error!("VoxelTerrain.flush_pending_saves failed: {error}");
                 if let Some(core) = self.core.as_ref() {
@@ -2671,7 +2687,11 @@ impl VoxelTerrain {
                 }
                 false
             }
-        }
+        };
+        has_core.then_some(SaveFlushOutcome {
+            total_tasks,
+            succeeded,
+        })
     }
 
     /// The generator resource: a `VoxelGenerator` such as
@@ -3207,12 +3227,15 @@ impl VoxelTerrain {
         }
     }
 
-    /// Save every modified block now and hand back a tracker telling when it
-    /// is done. The core flushes before returning, so the tracker is complete
-    /// unless a save failed, in which case the blocks are kept for a retry.
+    /// Save every modified block now and hand back a tracker of that save.
+    /// This port saves on the calling thread, before returning, where
+    /// upstream queues the saves: the tracker is complete when a script gets
+    /// it, `get_total_tasks` is the number of blocks the save had to deal
+    /// with, and `is_aborted` tells that the stream refused some, which the
+    /// terrain keeps for a later save.
     #[func]
     fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
-        tracked_flush(|| self.flush_pending_saves())
+        save_tracker(self.flush_saves_counted())
     }
 
     /// Replace the voxels and voxel metadata of the loaded data block at

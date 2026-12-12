@@ -12,8 +12,8 @@
   "deferred": "The canonical feature is intentionally unavailable or has no functional binding yet."
  },
  "status_counts": {
-  "complete": 42,
-  "partial": 24,
+  "complete": 46,
+  "partial": 20,
   "deferred": 7
  },
  "classes": [
@@ -348,27 +348,35 @@
   },
   {
    "name": "VoxelEngine",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelEngine",
-   "evidence": "The canonical class is registered, but its pinned methods, properties, signals or runtime semantics are only partially exposed.",
+   "evidence": "The twelve pinned methods are registered, and the class is the `VoxelEngine` singleton of the engine, as the module of upstream is: a script writes `VoxelEngine.get_stats()` for it. Upstream has one pool of threads for everything; a terrain of this port has a pool of its own, and the count they all take is set here. A terrain starts with half the threads of the machine, rounded, and at least one, as upstream picks for its pool (the port gave four at most). `set_thread_count` takes a number from 1 to 128 and refuses another; a terrain already there takes the count on its next update without waiting for a task, the threads too many leaving as their task ends, and one made from then on starts with it. `get_stats` gives the keys upstream gives, counted over every terrain: the tasks waiting and running, the threads, a name a thread, and the streaming, generation and meshing tasks running. `get_version_major`, `get_version_minor` and `get_version_patch` give 1, 7 and 1, the version of upstream at the pinned commit, whose API this port follows; the edition is `extension`, the status `dev`, and `get_version_git_hash` the commit of this repository the library was built from, or nothing when it was built from no repository. `get_threaded_graphics_resource_building_enabled` is false: meshes are built on the thread that updates the terrain. `run_tests` says that the tests of this engine are `cargo test` and runs none, as a build of upstream without `voxel_tests`. The memory pools are reported as zero, and -1 for what this port does not count. This port's own: `get_pending_count` and `wait_for_all`.",
    "source_paths": [
     "upstream:doc/classes/VoxelEngine.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_engine_checks",
+    "rust/voxel-gdext/src/resources.rs#engine_counts_end_where_a_script_can_take_them"
+   ]
   },
   {
    "name": "VoxelFormat",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelFormat",
-   "evidence": "The canonical class is registered, but its pinned methods, properties, signals or runtime semantics are only partially exposed.",
+   "evidence": "The pinned surface is registered and checked in Godot: `set_channel_depth`, `get_channel_depth`, the four properties the inspector gives (`type_depth`, `sdf_depth`, `indices_depth`, `color_depth`), `configure_buffer`, `create_buffer`, and `_data`, with which a resource is saved. A channel takes only the depths it can hold, as upstream refuses the others with an error: type and indices 8 or 16 bits, weights 16, the others 8, 16 or 32, and no channel 64. `changed` is emitted when a depth changes. `_data` is what a scene of the original module holds, the version 0 and then a depth for each of the eight channels, so such a scene loads with its depths (the port wrote eight entries and read the first eight, which gave three wrong depths to a scene of the module); it also reads the eight entries the port wrote before. The depth of a channel index that is none is `VoxelBuffer.DEPTH_COUNT`. `create_buffer` gives no buffer for a size with a negative component, and for a size of zero a buffer of the format that holds no voxel.",
    "source_paths": [
     "upstream:doc/classes/VoxelFormat.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_format_checks",
+    "rust/voxel-gdext/smoke_test/persistence.gd#check_class",
+    "rust/voxel-gdext/src/resources.rs#format_arguments_name_a_channel_and_a_depth_by_index",
+    "rust/voxel-gdext/src/resources.rs#format_buffer_size_is_valid_without_a_negative_component"
+   ]
   },
   {
    "name": "VoxelGenerator",
@@ -693,7 +701,7 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelLodTerrain",
-   "evidence": "Registered and a real runtime: owns a VoxelTerrainCore built via new_variable_lod, drives try_process through the production Variable LOD planner (clipbox streaming), consumes mesh lifecycle and RenderTopologyChanged events (u_transition_mask), uploads ArrayMeshes, and emits regular-only collision surfaces. `generate_collisions` is on by default and `collision_lod_count` picks the levels that get colliders, applied to the blocks already shown. `collision_update_delay` makes the collider of a block wait that long, at most 4000 ms, between two updates, while its meshes show at once. `process_callback` picks whether the terrain updates on idle, on physics, or not at all. The look upstream `VoxelNode` gives it (`render_layers_mask`, `gi_mode`, `cast_shadow`) reaches every mesh block. `get_data_block_region_extent` is the reach of the finest blocks around a viewer. The debug draw is a line overlay rebuilt from what the terrain holds, by its flags: resident blocks as octree nodes, volume bounds, the clipbox of each viewer per level, edited blocks, voxels with metadata, loaded or active blocks in the colours upstream gives their uses, the bounds of the modifiers, and, for ten frames, the meshes an edit rebuilt and the area it edited. `convert_to_nodes` builds the terrain as plain nodes under its `NODE_CONVERSION_INCLUDE_*` flags, `debug_dump_as_scene` saves them as a scene, and `debug_print_sdf_top_down` slices the signed distance per level. Refused with an error, and kept at what the port does: `streaming_system` (it always streams with clipboxes), `threaded_update_enabled`, `full_load_mode_enabled`, `lod_fade_duration` and `use_gpu_generation`, which need what is not ported. Stored as upstream stores it at the pinned commit, where nothing reads it: `cache_generated_blocks`. Stored only, as they need the GPU path: `debug_draw_shadow_occluders` and the `normalmap_*` properties. `get_normalmap_generator_override` answers a `Resource` that is a generator, or null, and its setter takes one and refuses another resource: the port makes no normalmaps yet, so it keeps the generator without using it. Modifiers: child VoxelModifierSphere and VoxelModifierMesh nodes are applied to the blocks the terrain generates, and the loaded blocks they cover are regenerated when they change (modifiers smoke scene). Upstream's defaults: `lod_distance` and `secondary_lod_distance` are 48 and the bounds are infinite. The terrain streams, so an edit needs the blocks it touches loaded, and the parent levels it is downscaled into. Nothing loads while there is no viewer: one added long after the terrain began processing brings the blocks of every level with none stuck coarse, and its leaving takes them (upstream `5c13111d`).",
+   "evidence": "Registered and a real runtime: owns a VoxelTerrainCore built via new_variable_lod, drives try_process through the production Variable LOD planner (clipbox streaming), consumes mesh lifecycle and RenderTopologyChanged events (u_transition_mask), uploads ArrayMeshes, and emits regular-only collision surfaces. `generate_collisions` is on by default and `collision_lod_count` picks the levels that get colliders, applied to the blocks already shown. `collision_update_delay` makes the collider of a block wait that long, at most 4000 ms, between two updates, while its meshes show at once. `process_callback` picks whether the terrain updates on idle, on physics, or not at all. The look upstream `VoxelNode` gives it (`render_layers_mask`, `gi_mode`, `cast_shadow`) reaches every mesh block. `get_data_block_region_extent` is the reach of the finest blocks around a viewer. The debug draw is a line overlay rebuilt from what the terrain holds, by its flags: resident blocks as octree nodes, volume bounds, the clipbox of each viewer per level, edited blocks, voxels with metadata, loaded or active blocks in the colours upstream gives their uses, the bounds of the modifiers, and, for ten frames, the meshes an edit rebuilt and the area it edited. `convert_to_nodes` builds the terrain as plain nodes under its `NODE_CONVERSION_INCLUDE_*` flags, `debug_dump_as_scene` saves them as a scene, and `debug_print_sdf_top_down` slices the signed distance per level. Refused with an error, and kept at what the port does: `streaming_system` (it always streams with clipboxes), `threaded_update_enabled`, `full_load_mode_enabled`, `lod_fade_duration` and `use_gpu_generation`, which need what is not ported. Stored as upstream stores it at the pinned commit, where nothing reads it: `cache_generated_blocks`. Stored only, as they need the GPU path: `debug_draw_shadow_occluders` and the `normalmap_*` properties. `get_normalmap_generator_override` answers a `Resource` that is a generator, or null, and its setter takes one and refuses another resource: the port makes no normalmaps yet, so it keeps the generator without using it. Modifiers: child VoxelModifierSphere and VoxelModifierMesh nodes are applied to the blocks the terrain generates, and the loaded blocks they cover are regenerated when they change (modifiers smoke scene). Upstream's defaults: `lod_distance` and `secondary_lod_distance` are 48 and the bounds are infinite. The terrain streams, so an edit needs the blocks it touches loaded, and the parent levels it is downscaled into. Nothing loads while there is no viewer: one added long after the terrain began processing brings the blocks of every level with none stuck coarse, and its leaving takes them (upstream `5c13111d`). `save_modified_blocks` saves on the calling thread before it returns, where upstream queues the saves, and hands back a `VoxelSaveCompletionTracker` that is complete and counts the blocks; one the stream refused aborts it and stays for a later save. Its tasks run on a pool of its own, of half the machine's threads unless `VoxelEngine.set_thread_count` set another count.",
    "source_paths": [
     "upstream:doc/classes/VoxelLodTerrain.xml",
     "rust/voxel-gdext/src/resources2.rs",
@@ -844,7 +852,7 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelNode",
-   "evidence": "Registered as the base upstream gives its terrain nodes, with its methods and properties. gdext classes cannot inherit each other, so `VoxelTerrain` and `VoxelLodTerrain` are its siblings and each carries these members itself, where they work: generator, mesher, stream, `render_layers_mask`, `gi_mode` and `cast_shadow`. On a `VoxelNode` of its own they are kept only, `format` included.",
+   "evidence": "Registered as the base upstream gives its terrain nodes, with its methods and properties. gdext classes cannot inherit each other, so `VoxelTerrain` and `VoxelLodTerrain` are its siblings and each carries these members itself, where they work: generator, mesher, stream, `render_layers_mask`, `gi_mode` and `cast_shadow`. On a `VoxelNode` of its own they are kept only, `format` included. `save_modified_blocks` on it hands back an empty, complete tracker: it holds no voxels.",
    "source_paths": [
     "upstream:doc/classes/VoxelNode.xml",
     "rust/voxel-gdext/src/voxel_buffer.rs"
@@ -869,15 +877,18 @@
   },
   {
    "name": "VoxelSaveCompletionTracker",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelSaveCompletionTracker",
-   "evidence": "The canonical class is registered, but its pinned methods, properties, signals or runtime semantics are only partially exposed.",
+   "evidence": "The four pinned methods are registered and checked in Godot on the trackers `save_modified_blocks` hands back. This port saves on the thread that asks, before the call returns, where upstream queues the saves: so a tracker is complete when a script gets it, `get_remaining_tasks` is 0, and `get_total_tasks` the number of blocks that save had to deal with, a second save having none. When the stream refused a block, the tracker is aborted and the terrain keeps the block for a later save, which the check follows to the one that saves it; upstream completes its tracker after a refused save too, and aborts one only when a task could not run. A terrain that is not ready has nothing to save and gives an empty tracker. This port's own: `mark_pending`, `mark_done`, `get_pending_count` and `get_is_done`, for a script counting its own.",
    "source_paths": [
     "upstream:doc/classes/VoxelSaveCompletionTracker.xml",
     "rust/voxel-gdext/src/resources.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_save_tracker_checks",
+    "rust/voxel-gdext/src/resources.rs#a_tracker_is_complete_after_the_save_and_aborted_by_a_refusal"
+   ]
   },
   {
    "name": "VoxelStream",
@@ -957,7 +968,7 @@
    "status": "partial",
    "binding_state": "registered",
    "registered_name": "VoxelTerrain",
-   "evidence": "Fixed-LOD paging, rendering, editing, remeshing and persistence are exercised, and the four canonical signals are emitted on lifecycle events. Every pinned method and property is registered under the names upstream binds. `generate_collisions` is on by default, as upstream: a block gets its collider when it is meshed, with `collision_layer`, `collision_mask` and `collision_margin`, and colliders turn off when the setting does. The look upstream `VoxelNode` gives the terrain (`render_layers_mask`, `gi_mode`, `cast_shadow`), which it cannot inherit here, reaches every mesh block as it is created and again when changed. The debug draw (`debug_draw_enabled`, `debug_draw_volume_bounds`, `debug_draw_visual_and_collision_blocks`, `debug_draw_voxel_metadata`) is a line overlay over the blocks that have a mesh or a collider, the bounds of the volume and each voxel with metadata; off takes it away. Viewers: `get_viewer_network_peer_ids_in_area` tells which network peers watch an area; `_on_area_edited` reports edited areas when `area_edit_notification_enabled`; `_on_data_block_entered` reports each block the terrain loads when `block_enter_notification_enabled`, and otherwise only to viewers asking for `requires_data_block_notifications`, with their `network_peer_id`. Only blocks a stream loaded are edited: the output of a generator is not, as upstream. `set_mesh_block_size` keeps the data block size, 16. Stored only: `debug_draw_shadow_occluders`, since no shadow occluders are generated. Deferred and refused with an error: `use_gpu_generation` (GPU path). `raycast`, whose seven-float signature is this port's own, answers `[x, y, z, hit]` from the same collision boxes. Every stored property of the class is checked to survive a save and a load (persistence). Upstream's defaults: the bounds are infinite and `max_view_distance` is 128. The terrain streams, as upstream's does, so an edit needs loaded blocks: a brush over an unloaded area is refused and changes nothing, and `is_area_editable` says so beforehand.",
+   "evidence": "Fixed-LOD paging, rendering, editing, remeshing and persistence are exercised, and the four canonical signals are emitted on lifecycle events. Every pinned method and property is registered under the names upstream binds. `generate_collisions` is on by default, as upstream: a block gets its collider when it is meshed, with `collision_layer`, `collision_mask` and `collision_margin`, and colliders turn off when the setting does. The look upstream `VoxelNode` gives the terrain (`render_layers_mask`, `gi_mode`, `cast_shadow`), which it cannot inherit here, reaches every mesh block as it is created and again when changed. The debug draw (`debug_draw_enabled`, `debug_draw_volume_bounds`, `debug_draw_visual_and_collision_blocks`, `debug_draw_voxel_metadata`) is a line overlay over the blocks that have a mesh or a collider, the bounds of the volume and each voxel with metadata; off takes it away. Viewers: `get_viewer_network_peer_ids_in_area` tells which network peers watch an area; `_on_area_edited` reports edited areas when `area_edit_notification_enabled`; `_on_data_block_entered` reports each block the terrain loads when `block_enter_notification_enabled`, and otherwise only to viewers asking for `requires_data_block_notifications`, with their `network_peer_id`. Only blocks a stream loaded are edited: the output of a generator is not, as upstream. `set_mesh_block_size` keeps the data block size, 16. Stored only: `debug_draw_shadow_occluders`, since no shadow occluders are generated. Deferred and refused with an error: `use_gpu_generation` (GPU path). `raycast`, whose seven-float signature is this port's own, answers `[x, y, z, hit]` from the same collision boxes. Every stored property of the class is checked to survive a save and a load (persistence). Upstream's defaults: the bounds are infinite and `max_view_distance` is 128. The terrain streams, as upstream's does, so an edit needs loaded blocks: a brush over an unloaded area is refused and changes nothing, and `is_area_editable` says so beforehand. `save_modified_blocks` saves on the calling thread before it returns, where upstream queues the saves, and hands back a `VoxelSaveCompletionTracker` that is complete and counts the blocks; one the stream refused aborts it and stays for a later save. Its tasks run on a pool of its own, of half the machine's threads unless `VoxelEngine.set_thread_count` set another count.",
    "source_paths": [
     "upstream:doc/classes/VoxelTerrain.xml",
     "rust/voxel-gdext/src/terrain.rs"
@@ -1084,15 +1095,19 @@
   },
   {
    "name": "VoxelVoxLoader",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelVoxLoader",
-   "evidence": "The canonical class is registered, but its pinned methods, properties, signals or runtime semantics are only partially exposed.",
+   "evidence": "`load_from_file` is registered as upstream binds it: a static method of a `RefCounted`, taking a path, a `VoxelBuffer`, a palette and a destination channel that defaults to the color one. It reads the file through Godot's file access, so `res://` and `user://` paths work (the port read it with the file system of the host, which knows neither), and gives the error code of Godot for a file that cannot be opened or parsed. The first model goes into the buffer, which takes the model's size in the axes upstream gives it (the port wrote into the buffer it was given, as far as that one reached). With a palette, a voxel is its index, 0 included, and the palette takes the colors of the file; without one it is its color, in 2 bits a component where the channel holds 8 bits and 4 where it holds 16. A channel of another depth is refused with `ERR_INVALID_PARAMETER` once the buffer is resized, as upstream does, and so are a channel that is none and a missing buffer. One difference kept on purpose: the depth read is that of the channel written, where upstream reads the color channel's. This port's own: `supports_extension`.",
    "source_paths": [
     "upstream:doc/classes/VoxelVoxLoader.xml",
     "rust/voxel-gdext/src/resources3.rs"
    ],
-   "behavioral_tests": []
+   "behavioral_tests": [
+    "rust/voxel-gdext/smoke_test/mesher_api.gd#vox_loader",
+    "rust/voxel-gdext/src/resources3.rs#the_first_model_goes_into_a_buffer_of_its_size",
+    "rust/voxel-gdext/src/resources3.rs#what_is_refused_gives_its_error_code"
+   ]
   },
   {
    "name": "ZN_FastNoiseLite",

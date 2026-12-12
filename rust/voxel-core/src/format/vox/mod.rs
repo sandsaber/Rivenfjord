@@ -5,9 +5,9 @@
 //! materials plus the 256-color palette. No Godot dependency; the only I/O is
 //! a `&[u8]` cursor.
 //!
-//! Ported from `streams/vox/{vox_data.h,vox_data.cpp}`. The Godot-facing
-//! `vox_loader.cpp` shim (a `RefCounted` writing into `VoxelBuffer`) is
-//! intentionally out of scope — it lands with the `voxel-gdext` binding layer.
+//! Ported from `streams/vox/{vox_data.h,vox_data.cpp}`. The first model of a
+//! file goes into a [`VoxelBuffer`](crate::storage::VoxelBuffer) with
+//! [`write_model`], ported from `streams/vox/vox_loader.cpp`.
 //!
 //! # Example
 //! ```no_run
@@ -19,12 +19,14 @@
 //! ```
 
 pub mod data;
+mod loader;
 mod parser;
 
 pub use data::{
     Data, GroupNode, Layer, Material, MaterialType, Model, Node, NodeCommon, Rotation, ShapeNode,
     TransformNode, MAX_MODEL_SIZE, PALETTE_SIZE,
 };
+pub use loader::{write_model, VoxelValues, WriteModelError};
 pub use parser::{parse, parse_with_limits, VoxError};
 
 #[cfg(test)]

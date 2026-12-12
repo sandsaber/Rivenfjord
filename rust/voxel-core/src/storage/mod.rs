@@ -17,7 +17,7 @@ pub mod voxel_format;
 pub mod voxel_memory_pool;
 
 pub use buffer::{DenseVoxelBuffer, VoxelBufferRead};
-pub use depth::ChannelDepth;
+pub use depth::{ChannelDepth, DEPTH_COUNT};
 pub use voxel_buffer::{
     Allocator, Channel, ChannelData, ChannelId, Compression, MetadataValue, VoxelBuffer,
 };
@@ -29,5 +29,5 @@ pub use voxel_data::{
 pub use voxel_data::{VoxelAreaEditor, VoxelAreaRefresher};
 pub use voxel_data_block::{Viewers, VoxelDataBlock};
 pub use voxel_data_map::VoxelDataMap;
-pub use voxel_format::{DepthRange, VoxelFormat};
+pub use voxel_format::{DepthRange, FormatDataError, VoxelFormat, DATA_ENTRY_COUNT, DATA_VERSION};
 pub use voxel_memory_pool::VoxelMemoryPool;

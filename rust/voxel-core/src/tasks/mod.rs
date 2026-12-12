@@ -6,6 +6,7 @@
 
 pub mod async_dependency_tracker;
 pub mod cancellation_token;
+pub mod stats;
 pub mod task_priority;
 pub mod threaded_task;
 pub mod threaded_task_runner;
@@ -14,12 +15,15 @@ pub use async_dependency_tracker::{
     AsyncDependencyCompletion, AsyncDependencyError, AsyncDependencyTracker,
 };
 pub use cancellation_token::TaskCancellationToken;
+pub use stats::{generating_count, Generating};
 pub use task_priority::TaskPriority;
 pub use threaded_task::{
     CompletedTask, RequestCancellation, ScheduledTask, TaskCompletionStatus, TaskLane,
     TaskPanicPhase, TaskRequestTag, TaskRunStatus, ThreadedTask, ThreadedTaskContext,
 };
-pub use threaded_task_runner::ThreadedTaskRunner;
+pub use threaded_task_runner::{
+    runners_stats, wait_for_all_runners, RunnersStats, ThreadedTaskRunner,
+};
 
 // Task 4 terrain integration seam. Keep the preallocated publication API in
 // normal builds before the terrain transaction starts consuming it.

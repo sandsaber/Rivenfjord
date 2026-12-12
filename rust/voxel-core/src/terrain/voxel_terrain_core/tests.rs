@@ -8871,6 +8871,140 @@ fn checkpoint_generation_and_attempt_overflow_are_typed_and_non_mutating() {
     }
 }
 
+/// A generator which waits until it is released before it answers.
+struct GatedGenerator {
+    entered: Arc<(Mutex<bool>, Condvar)>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl VoxelGenerator for GatedGenerator {
+    fn generate_block(&self, _input: VoxelQueryData<'_>) -> GenResult {
+        let (lock, cvar) = &*self.entered;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+        let (lock, cvar) = &*self.release;
+        let mut released = lock.lock().unwrap();
+        while !*released {
+            released = cvar.wait(released).unwrap();
+        }
+        GenResult::default()
+    }
+}
+
+/// A task that generates for a terrain is counted as generating, and as the
+/// load it is part of.
+#[test]
+fn a_generation_is_counted_while_a_terrain_task_generates() {
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let mut data = VoxelData::new();
+    data.set_bounds(Box3i::new(Vector3i::splat(-1024), Vector3i::splat(2048)));
+    data.set_generator(Some(Arc::new(GatedGenerator {
+        entered: Arc::clone(&entered),
+        release: Arc::clone(&release),
+    })));
+    let mut core = VoxelTerrainCore::new(
+        data,
+        Arc::new(MemoryStream::new()),
+        MeshingDependency::new(Arc::new(AlwaysOneTriangleMesher), None),
+    );
+    core.try_process(&[ViewerUpdate {
+        id: 1,
+        world_position_voxels: Vector3i::zero(),
+        horizontal_view_distance_voxels: 16,
+        vertical_view_distance_voxels: 16,
+        demand: MeshDemand {
+            visuals: true,
+            collisions: false,
+        },
+    }])
+    .unwrap();
+
+    let (lock, cvar) = &*entered;
+    let mut is_entered = lock.lock().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !*is_entered {
+        if Instant::now() >= deadline {
+            panic!("no task reached the generator");
+        }
+        is_entered = cvar
+            .wait_timeout(is_entered, Duration::from_millis(100))
+            .unwrap()
+            .0;
+    }
+    drop(is_entered);
+    assert!(crate::tasks::generating_count() >= 1);
+    let stats = crate::tasks::runners_stats();
+    assert!(stats.active_threads >= 1);
+    assert!(stats.streaming_tasks >= 1);
+    assert!(stats.running_task_names.contains(&"LoadBlockForTerrain"));
+
+    let (lock, cvar) = &*release;
+    *lock.lock().unwrap() = true;
+    cvar.notify_all();
+    core.wait_for_pending_tasks();
+    core.shutdown_and_flush().unwrap();
+}
+
+/// A terrain gives its pool the count it is told at once, whatever the engine
+/// sets: the tests leave that alone, since they run together.
+#[test]
+fn a_terrain_gives_its_pool_the_thread_count_it_is_told() {
+    let mut core = build_core_with_stream(Arc::new(MemoryStream::new()));
+    assert_eq!(core.task_thread_count(), crate::engine::thread_count());
+
+    core.set_task_thread_count(1);
+    assert_eq!(core.task_thread_count(), 1);
+    core.set_task_thread_count(3);
+    assert_eq!(core.task_thread_count(), 3);
+    // The count the engine set, on its next update.
+    core.try_process(&[]).unwrap();
+    assert_eq!(core.task_thread_count(), crate::engine::thread_count());
+    core.shutdown_and_flush().unwrap();
+}
+
+#[test]
+fn an_explicit_flush_reports_the_blocks_it_had_to_save_and_those_left() {
+    let stream = Arc::new(PersistencePhaseStream::healthy());
+    let mut core = build_core_with_stream(stream.clone());
+    assert_eq!(core.explicit_flush_block_count(), 0);
+    assert_eq!(core.pending_save_block_count(), 0);
+
+    // A written save is one the flush has to acknowledge.
+    let location = BlockLocation {
+        position: Vector3i::new(54, 0, 0),
+        lod_index: 0,
+    };
+    let save = stage_single_written_checkpoint_member(
+        &mut core,
+        location,
+        485,
+        VoxelBuffer::with_size(Vector3i::splat(2)),
+    );
+    assert_eq!(core.pending_save_block_count(), 1);
+    assert_eq!(core.flush_pending_saves(), Ok(()));
+    assert_eq!(core.explicit_flush_block_count(), 1);
+    assert_eq!(core.pending_save_block_count(), 0);
+    assert_eq!(core.journal_persistence_state_for_test(save), None);
+
+    // A flush that fails leaves the block in the journal.
+    let location = BlockLocation {
+        position: Vector3i::new(53, 0, 0),
+        lod_index: 0,
+    };
+    let save = stage_single_written_checkpoint_member(
+        &mut core,
+        location,
+        484,
+        VoxelBuffer::with_size(Vector3i::splat(2)),
+    );
+    core.panic_next_flush_before_io_attempts_for_test = MAX_EXPLICIT_CHECKPOINT_ATTEMPTS as usize;
+    assert!(core.flush_pending_saves().is_err());
+    assert_eq!(core.explicit_flush_block_count(), 1);
+    assert_eq!(core.pending_save_block_count(), 1);
+    assert!(core.journal_persistence_state_for_test(save).is_some());
+}
+
 #[test]
 fn disabled_automatic_loading_still_drains_completed_checkpoint() {
     let stream = Arc::new(PersistencePhaseStream::healthy());

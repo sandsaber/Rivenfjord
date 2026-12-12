@@ -2,8 +2,8 @@
 
 Every class the extension registers (81), with the members Godot
 sees. This page is rendered from the registered API, so it cannot drift from the
-code. Against upstream `44ef4bf1`: 42 classes are complete,
-24 partial, 1 deferred, and 14 exist
+code. Against upstream `44ef4bf1`: 46 classes are complete,
+20 partial, 1 deferred, and 14 exist
 only in this port.
 
 Classes have the names upstream gives them. Classes of the port cannot inherit
@@ -96,7 +96,7 @@ A cube of voxels in up to eight channels: what a generator fills, a mesher reads
 
 ### VoxelFormat
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Complete**: it has every member upstream gives it.
 
 The bit depth of each of the eight channels. `configure_buffer` and `create_buffer` give a buffer those depths.
 
@@ -119,7 +119,7 @@ The bit depth of each of the eight channels. `configure_buffer` and `create_buff
 
 **Properties**
 
-- `_data: Array` = `[1, 1, 0, 1, 1, 0, 0, 0]` *(saved, not in the inspector)*
+- `_data: Array` = `[0, 1, 1, 0, 1, 1, 0, 0, 0]` *(saved, not in the inspector)*
 - `color_depth: int` = 0 *(inspector only, not saved)*
 - `indices_depth: int` = 1 *(inspector only, not saved)*
 - `sdf_depth: int` = 1 *(inspector only, not saved)*
@@ -287,9 +287,9 @@ What `_on_data_block_entered` gives: the position and level of the block, whethe
 
 ### VoxelSaveCompletionTracker
 
-Inherits `RefCounted`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
 
-Tells when the modified blocks a save is writing are all written.
+What `save_modified_blocks` hands back: how many blocks that save had to deal with, and whether it is complete or the stream refused some. A terrain of this port saves before the call returns, so the tracker is complete when a script gets it.
 
 **Methods**
 
@@ -749,9 +749,9 @@ The base upstream gives its terrain nodes. The terrains are its siblings here an
 
 ### VoxelEngine
 
-Inherits `Object`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Object`. **Complete**: it has every member upstream gives it.
 
-The foundation under the terrains: the threads tasks run on, with their count, stats and pending work, and the version of the module. A plain `Object`.
+The singleton a script names: the threads the terrains work with, their count and what they are doing, and the version. A terrain starts with half the threads of the machine. A plain `Object`.
 
 **Methods**
 
@@ -766,18 +766,15 @@ The foundation under the terrains: the threads tasks run on, with their count, s
 - `get_version_patch() -> int`
 - `get_version_status() -> String`
 - `get_version_v() -> Vector3i`
-- `process() -> int`
 - `run_tests(options: Dictionary)`
 - `set_thread_count(count: int)`
-- `start()`
-- `stop()`
 - `wait_for_all()`
 
 **Constants**
 
-`VOXEL_VERSION_MAJOR = 1`, `VOXEL_VERSION_MINOR = 2`, `VOXEL_VERSION_PATCH = 0`
+`VOXEL_VERSION_MAJOR = 1`, `VOXEL_VERSION_MINOR = 7`, `VOXEL_VERSION_PATCH = 1`
 
-**This port's own:** `get_pending_count() -> int`, `process() -> int`, `start()`, `stop()`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
+**This port's own:** `get_pending_count() -> int`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
 
 
 ### VoxelTerrainReplicator
@@ -3234,9 +3231,9 @@ A curve through points, sampled by `VoxelGeneratorNoise2D` and by graph nodes.
 
 ### VoxelVoxLoader
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
 
-Loads a `.vox` model of MagicaVoxel.
+Loads the first model of a `.vox` file of MagicaVoxel into a `VoxelBuffer` of the model's size. A `RefCounted`, whose `load_from_file` is static.
 
 **Methods**
 
