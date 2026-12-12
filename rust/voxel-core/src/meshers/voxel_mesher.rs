@@ -179,8 +179,9 @@ impl Default for CollisionSurface {
     }
 }
 
-/// Output of [`VoxelMesher::build`]. Mirrors `VoxelMesher::Output` minus
-/// Godot-specific fields (`Array shadow_occluder`, `Ref<Image> atlas_image`).
+/// Output of [`VoxelMesher::build`]. Mirrors `VoxelMesher::Output` minus the
+/// Godot types (`Ref<Image> atlas_image`); its `Array shadow_occluder` is
+/// [`MesherOutput::shadow_occluder`].
 #[derive(Debug, Default)]
 pub struct MesherOutput {
     /// Material-grouped render surfaces.
@@ -189,6 +190,10 @@ pub struct MesherOutput {
     /// set and the mesher produces one). This payload is independent from
     /// [`Self::surfaces`], so collision-only output is representable.
     pub collision_surface: CollisionSurface,
+    /// Quads a light casts a shadow from, over the sides of the block that
+    /// opaque voxels cover whole. Only the blocky mesher makes them, only for
+    /// a block with a mesh, and empty otherwise.
+    pub shadow_occluder: crate::meshers::blocky::ShadowOccluderArrays,
 }
 
 impl MesherOutput {
@@ -255,6 +260,8 @@ impl MesherOutput {
         self.collision_surface.indices.clear();
         self.collision_surface.submesh_vertex_end = -1;
         self.collision_surface.submesh_index_end = -1;
+        self.shadow_occluder.vertices.clear();
+        self.shadow_occluder.indices.clear();
     }
 
     /// Extract the first transvoxel [`MeshArrays`] from the surfaces, replacing

@@ -5,9 +5,7 @@
 //! block to its low-resolution neighbour so the rendered surface stays
 //! watertight across LOD boundaries.
 //!
-//! Phase 0 implements `TEXTURES_NONE` mode only (no mixel4 / single_s4 material
-//! blending). Transition verts are appended to the same [`MeshArrays`] the
-//! regular-cell mesher wrote into.
+//! Transition cells append their vertices to the regular mesh arrays.
 
 // `RegularMesherInput::len` mirrors `Span::len` and intentionally has no
 // `is_empty`; the indexing loop in `cell_samples` is clearer than an iterator.
@@ -21,6 +19,7 @@
 
 use super::regular::{BuildRegularMeshParams, RegularMesherInput, MAX_PADDING, MIN_PADDING};
 use super::structures::{Cache, MeshArrays};
+use super::texturing::{transition_sample_index, NoTextures, TextureSampler};
 use super::transition_tables;
 use crate::math::funcs;
 use crate::math::{Vector3f, Vector3i};
@@ -30,9 +29,8 @@ const AXIS_X: usize = 0;
 const AXIS_Y: usize = 1;
 const AXIS_Z: usize = 2;
 
-/// Cube::Side direction constants, matching `Cube::Side` (cube_tables.h).
-/// `SIDE_NEGATIVE_X` is an alias for `SIDE_LEFT` (=0). The numbers must agree
-/// with the C++ `face_to_block` / `get_face_axes` / `get_face_index` switches.
+/// Internal terrain mask order. The public Godot transition helper
+/// translates the two X directions from upstream Cube::SideAxis order.
 pub const SIDE_NEGATIVE_X: u8 = 0;
 pub const SIDE_POSITIVE_X: u8 = 1;
 pub const SIDE_NEGATIVE_Y: u8 = 2;
@@ -229,15 +227,23 @@ fn project_border_offset(delta: Vector3f, normal: Vector3f) -> Vector3f {
 /// `direction` is a `Cube::SIDE_*` constant (see [`SIDE_NEGATIVE_X`] et al.).
 /// The transition mesh uses the block's own SDF data; it does not need the
 /// neighbour's voxels.
-///
-/// `TEXTURES_NONE` mode only: no material processor, no texture data (matching
-/// the regular-cell Phase 0 port).
 pub fn build_transition_mesh(
     input: &dyn RegularMesherInput,
     params: &BuildRegularMeshParams,
     direction: u8,
     cache: &mut Cache,
     output: &mut MeshArrays,
+) {
+    build_transition_mesh_with_textures(input, params, direction, cache, output, &NoTextures);
+}
+
+pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
+    input: &dyn RegularMesherInput,
+    params: &BuildRegularMeshParams,
+    direction: u8,
+    cache: &mut Cache,
+    output: &mut MeshArrays,
+    textures: &T,
 ) {
     let lod_index = params.lod_index;
     let edge_clamp_margin = params.edge_clamp_margin;
@@ -261,8 +267,6 @@ pub fn build_transition_mesh(
     );
     let block_size_scaled = scale_for_lod(block_size_without_padding, lod_index);
 
-    cache.reset_reuse_cells_2d(block_size_with_padding);
-
     // This represents the actual box of voxels we are working on.
     // Padding is present to allow reaching 1 voxel further for calculating normals.
     let min_pos = Vector3i::splat(MIN_PADDING);
@@ -273,6 +277,11 @@ pub fn build_transition_mesh(
     );
 
     let (axis_x, axis_y) = get_face_axes(direction);
+    cache.reset_reuse_cells_2d(Vector3i::new(
+        block_size_with_padding[axis_x],
+        block_size_with_padding[axis_y],
+        1,
+    ));
     let min_fpos_x = min_pos[axis_x];
     let min_fpos_y = min_pos[axis_y];
     // Another -1 here, because the 2D kernel is 3x3 (reaches two voxels ahead).
@@ -400,11 +409,19 @@ pub fn build_transition_mesh(
 
             debug_assert!(case_code <= 511);
 
-            // TEXTURES_NONE: `material_processor.on_transition_cell` is a no-op,
-            // so `ReuseTransitionCell::packed_texture_indices` stays at its
-            // default value (0) for every cell. The C++ reuse check
-            // `prev.packed_texture_indices == current.packed_texture_indices`
-            // therefore always succeeds and we can elide the field entirely.
+            let cell_textures = T::ENABLED.then(|| {
+                // Texture samples use row order on the face. The lookup
+                // table's case code uses a different order and all nine bits.
+                let mut air_mask = 0u16;
+                for (i, &sample) in cell_samples[..9].iter().enumerate() {
+                    air_mask |= u16::from(sign_f(sample)) << i;
+                }
+                let cell = textures.select(cell_data_indices, air_mask);
+                cache
+                    .get_reuse_cell_2d_mut(fx as usize, fy as usize)
+                    .packed_texture_indices = cell.packed_indices;
+                cell
+            });
 
             // Gradients at each of the 9 full-resolution samples (central
             // differences). Reused for both endpoints of every edge.
@@ -511,11 +528,13 @@ pub fn build_transition_mesh(
                             (fx - (reuse_direction & 1) as i32) as usize,
                             (fy - ((reuse_direction >> 1) & 1) as i32) as usize,
                         );
-                        // TEXTURES_NONE: the texture-index equality check is
-                        // always true (both sides default to 0), so reuse is
-                        // always permitted.
-                        cell_vertex_indices[vertex_index] =
-                            prev.vertices[vertex_index_to_reuse_or_create];
+                        if cell_textures
+                            .as_ref()
+                            .is_none_or(|cell| prev.packed_texture_indices == cell.packed_indices)
+                        {
+                            cell_vertex_indices[vertex_index] =
+                                prev.vertices[vertex_index_to_reuse_or_create];
+                        }
                     }
 
                     if !present || cell_vertex_indices[vertex_index] == -1 {
@@ -562,6 +581,13 @@ pub fn build_transition_mesh(
                             secondary,
                         );
                         cell_vertex_indices[vertex_index] = vi;
+                        if let Some(cell) = &cell_textures {
+                            output.texture_data.push(cell.vertex(
+                                transition_sample_index(index_vertex_a),
+                                transition_sample_index(index_vertex_b),
+                                t1,
+                            ));
+                        }
 
                         if (reuse_direction & 0x8) != 0 {
                             // The vertex can be re-used by later cells.
@@ -590,8 +616,13 @@ pub fn build_transition_mesh(
                             (fx - (reuse_direction & 1) as i32) as usize,
                             (fy - ((reuse_direction >> 1) & 1) as i32) as usize,
                         );
-                        cell_vertex_indices[vertex_index] =
-                            prev.vertices[vertex_index_to_reuse_or_create];
+                        if cell_textures
+                            .as_ref()
+                            .is_none_or(|cell| prev.packed_texture_indices == cell.packed_indices)
+                        {
+                            cell_vertex_indices[vertex_index] =
+                                prev.vertices[vertex_index_to_reuse_or_create];
+                        }
                     }
 
                     if !present || cell_vertex_indices[vertex_index] == -1 {
@@ -627,6 +658,13 @@ pub fn build_transition_mesh(
                             secondary,
                         );
                         cell_vertex_indices[vertex_index] = vi;
+                        if let Some(cell) = &cell_textures {
+                            output.texture_data.push(cell.vertex(
+                                transition_sample_index(index_vertex_a),
+                                transition_sample_index(index_vertex_b),
+                                1.0 - t,
+                            ));
+                        }
 
                         // We are on a corner so the vertex is always re-usable.
                         let r = cache.get_reuse_cell_2d_mut(fx as usize, fy as usize);

@@ -69,9 +69,9 @@ pub struct MeshArrays {
     pub normals: Vec<Vector3f>,
     pub lod_data: Vec<LodAttrib>,
     pub indices: Vec<i32>,
-    // NOTE: texturing_data_{1f32,2f32} from C++ are omitted in the Phase 0 port
-    // because the pilot only exercises TEXTURES_NONE. They reappear when the
-    // material processors (single_s4 / mixel4) are ported.
+    /// One pair of packed texture indices and weights per vertex in a textured
+    /// mesh. The binding uploads their exact bit patterns as CUSTOM1 RG32F.
+    pub texture_data: Vec<[u32; 2]>,
 }
 
 impl MeshArrays {
@@ -104,6 +104,7 @@ impl MeshArrays {
         self.normals.clear();
         self.lod_data.clear();
         self.indices.clear();
+        self.texture_data.clear();
     }
 }
 
@@ -138,6 +139,7 @@ pub struct Cache {
     /// indexed by (x, y) on a face, not by z).
     decks_2d: [Vec<ReuseTransitionCell>; 1],
     block_size: crate::math::Vector3i,
+    face_width: usize,
 }
 
 impl Default for Cache {
@@ -146,6 +148,7 @@ impl Default for Cache {
             decks: [Vec::new(), Vec::new()],
             decks_2d: [Vec::new()],
             block_size: crate::math::Vector3i::zero(),
+            face_width: 0,
         }
     }
 }
@@ -180,8 +183,9 @@ impl Cache {
     // ---- Transition-cell reuse cache (M2.2) ----
 
     /// Resize the 2D transition reuse cache. Called once per transition face.
-    pub fn reset_reuse_cells_2d(&mut self, block_size: crate::math::Vector3i) {
-        let area = (block_size.x as usize) * (block_size.y as usize);
+    pub fn reset_reuse_cells_2d(&mut self, face_size: crate::math::Vector3i) {
+        self.face_width = face_size.x as usize;
+        let area = self.face_width * (face_size.y as usize);
         for deck in &mut self.decks_2d {
             deck.clear();
             deck.resize(area, ReuseTransitionCell::default());
@@ -190,13 +194,13 @@ impl Cache {
 
     #[inline]
     pub fn get_reuse_cell_2d(&self, x: usize, y: usize) -> &ReuseTransitionCell {
-        let i = y * (self.block_size.x as usize) + x;
+        let i = y * self.face_width + x;
         &self.decks_2d[0][i]
     }
 
     #[inline]
     pub fn get_reuse_cell_2d_mut(&mut self, x: usize, y: usize) -> &mut ReuseTransitionCell {
-        let i = y * (self.block_size.x as usize) + x;
+        let i = y * self.face_width + x;
         &mut self.decks_2d[0][i]
     }
 }
@@ -207,11 +211,15 @@ impl Cache {
 #[derive(Debug, Clone, Copy)]
 pub struct ReuseTransitionCell {
     pub vertices: [i32; 12],
+    pub packed_texture_indices: u32,
 }
 
 impl Default for ReuseTransitionCell {
     fn default() -> Self {
-        Self { vertices: [-1; 12] }
+        Self {
+            vertices: [-1; 12],
+            packed_texture_indices: 0,
+        }
     }
 }
 
