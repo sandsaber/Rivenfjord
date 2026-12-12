@@ -1,62 +1,53 @@
-//! `streams::stream_memory` — supported in-memory voxel stream backend.
+//! In-memory voxel and instance storage, ported from `VoxelStreamMemory`.
 //!
-//! Ported from `streams/voxel_stream_memory.{h,cpp}`. This runtime backend
-//! stores blocks in a map keyed on `(position, lod)` and round-trips them
-//! through `save_block` / `load_block` without touching the filesystem. It is
-//! suitable for transient terrain data that only needs to live for the current
-//! process.
-//!
-//! ## What changed from C++
-//!
-//! The C++ `VoxelStreamMemory` inherits `VoxelStream` (a Godot `Resource`,
-//! which drags in `ClassDB`, `GDCLASS`, `_bind_methods`, per-LoD maps, an
-//! `artificial_save_latency_usec` knob and instance blocks). The Rust port keeps
-//! the engine-agnostic data storage and implements the Phase 4
-//! [`VoxelStream`](super::voxel_stream::VoxelStream) trait.
-//!
-//! The C++ storage is `FixedArray<Lod, MAX_LOD>` with one
-//! `StdUnorderedMap<Vector3i, VoxelChunk>` per LoD, each `VoxelChunk` wrapping
-//! a `VoxelBuffer`. We collapse that to a flat
-//! [`HashMap`]`<(Vector3i, u8), Stored>` keyed on `(position, lod)`, which
-//! is the same shape the sibling [`BlockCache`](crate::streams::BlockCache)
-//! uses; the per-LoD split only existed to shard the `Mutex`.
+//! The C++ stream keeps separate maps at each level of detail. Here two
+//! maps use (block position, LOD) keys. A full load joins them on that key
+//! and includes addresses with only one of the two payloads.
 
 use super::compressed_data::Compression;
+use super::instance_data::InstanceBlockData;
 use super::voxel_stream::{
-    LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
+    FullLoadBlock, LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
     VoxelStreamError,
 };
 use crate::constants::voxel_constants::MAX_LOD;
 use crate::math::Vector3i;
 use crate::storage::voxel_buffer::ALL_CHANNELS_MASK;
-use crate::storage::VoxelBuffer;
+use crate::storage::{Allocator, VoxelBuffer};
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    PoisonError, RwLock as StdRwLock, RwLockReadGuard as StdRwLockReadGuard,
+    Arc, PoisonError, RwLock as StdRwLock, RwLockReadGuard as StdRwLockReadGuard,
     RwLockWriteGuard as StdRwLockWriteGuard,
 };
 
-/// Supported in-memory [`VoxelStream`] backend that stores block copies in a
-/// `HashMap` without touching the filesystem.
-///
-/// The stream owns every stored [`VoxelBuffer`]. [`MemoryStream::save_block`]
-/// copies the supplied buffer in (matching the C++ `copy_to`), and
-/// [`MemoryStream::load_block`] hands back a fresh copy on a hit — the C++
-/// memory stream likewise retains ownership and the caller's buffer is
-/// populated by copy.
-/// What the stream keeps for one block.
-#[derive(Debug)]
+/// Retain immutable payloads across concurrent overwrites and clears, so
+/// copying and decompression can run without holding either map lock.
+#[derive(Debug, Clone)]
 enum Stored {
-    /// The voxels themselves.
-    Voxels(Box<VoxelBuffer>),
-    /// Serialized and compressed voxels, as a file stream keeps them.
-    Compressed(Vec<u8>),
+    Voxels(Arc<VoxelBuffer>),
+    Compressed(Arc<Vec<u8>>),
 }
 
+impl Stored {
+    fn read_into(&self, out: &mut VoxelBuffer) -> StreamResult<()> {
+        match self {
+            Self::Voxels(stored) => stored.copy_to(out),
+            Self::Compressed(bytes) => {
+                super::block_serializer::decompress_and_deserialize(bytes, out)
+                    .map_err(|error| VoxelStreamError::CorruptData(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// In-memory stream with independently saved voxels and instance layers.
+/// Reads return owned copies. Operations on both maps lock voxels first.
 #[derive(Debug, Default)]
 pub struct MemoryStream {
     blocks: StdRwLock<HashMap<(Vector3i, u8), Stored>>,
+    instances: StdRwLock<HashMap<(Vector3i, u8), Arc<InstanceBlockData>>>,
     save_generator_output: AtomicBool,
     /// How the blocks saved from now on are kept: `None`, as voxels.
     compression: StdRwLock<Option<Compression>>,
@@ -73,14 +64,12 @@ impl MemoryStream {
         self.save_generator_output.store(enabled, Ordering::Relaxed);
     }
 
-    /// Number of blocks currently stored. The C++ class has no exact
-    /// equivalent (it exposes `load_all_blocks` instead), but the count is the
-    /// natural invariant for tests.
+    /// Number of voxel blocks, excluding instance-only entries.
     pub fn len(&self) -> usize {
         self.read_blocks().len()
     }
 
-    /// Whether the stream holds any blocks.
+    /// Whether the stream holds no voxel blocks.
     pub fn is_empty(&self) -> bool {
         self.read_blocks().is_empty()
     }
@@ -125,7 +114,7 @@ impl MemoryStream {
         let as_voxels = || {
             let mut entry = VoxelBuffer::new(voxels.allocator());
             voxels.copy_to(&mut entry);
-            Stored::Voxels(Box::new(entry))
+            Stored::Voxels(Arc::new(entry))
         };
         let compression = *self.read_compression();
         let stored = match compression {
@@ -136,7 +125,7 @@ impl MemoryStream {
                     &mut bytes,
                     compression,
                 ) {
-                    Ok(_) => Stored::Compressed(bytes),
+                    Ok(_) => Stored::Compressed(Arc::new(bytes)),
                     Err(_) => as_voxels(),
                 }
             }
@@ -169,18 +158,11 @@ impl MemoryStream {
         lod: u8,
         out_voxels: &mut VoxelBuffer,
     ) -> StreamResult<LoadResult> {
-        let blocks = self.read_blocks();
-        match blocks.get(&(position, lod)) {
-            Some(Stored::Voxels(stored)) => stored.copy_to(out_voxels),
-            Some(Stored::Compressed(bytes)) => {
-                if let Err(error) =
-                    super::block_serializer::decompress_and_deserialize(bytes, out_voxels)
-                {
-                    return Err(VoxelStreamError::CorruptData(error.to_string()));
-                }
-            }
-            None => return Ok(LoadResult::NotFound),
-        }
+        let block = self.read_blocks().get(&(position, lod)).cloned();
+        let Some(block) = block else {
+            return Ok(LoadResult::NotFound);
+        };
+        block.read_into(out_voxels)?;
         Ok(LoadResult::Found)
     }
 
@@ -194,7 +176,13 @@ impl MemoryStream {
 
     /// Drop every stored block.
     pub fn clear(&self) {
-        self.write_blocks().clear();
+        let mut blocks = self.write_blocks();
+        let mut instances = self
+            .instances
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        blocks.clear();
+        instances.clear();
     }
 
     fn read_blocks(&self) -> StdRwLockReadGuard<'_, HashMap<(Vector3i, u8), Stored>> {
@@ -236,6 +224,93 @@ impl VoxelStream for MemoryStream {
         Ok(())
     }
 
+    fn supports_loading_all_blocks(&self) -> bool {
+        true
+    }
+
+    fn load_all_blocks(&self) -> StreamResult<Vec<FullLoadBlock>> {
+        // Hold both read locks for a consistent view, retaining only handles
+        // until after the locks are released. Include instance-only addresses.
+        let mut snapshot = {
+            let blocks = self.read_blocks();
+            let instances = self
+                .instances
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut rows = Vec::with_capacity(blocks.len().max(instances.len()));
+            for (key, block) in blocks.iter() {
+                rows.push((*key, Some(block.clone()), instances.get(key).cloned()));
+            }
+            for (key, data) in instances.iter() {
+                if !blocks.contains_key(key) {
+                    rows.push((*key, None, Some(data.clone())));
+                }
+            }
+            rows
+        };
+        // As in the upstream per-LOD walk, visit finer levels first.
+        snapshot.sort_unstable_by_key(|&((_, lod), _, _)| lod);
+        let mut result = Vec::with_capacity(snapshot.len());
+        for ((position, lod), stored, instances) in snapshot {
+            let voxels = if let Some(stored) = stored {
+                let mut out = VoxelBuffer::new(Allocator::Default);
+                stored.read_into(&mut out)?;
+                Some(out)
+            } else {
+                None
+            };
+            result.push(FullLoadBlock {
+                position,
+                lod,
+                voxels,
+                instances: instances.map(Arc::unwrap_or_clone),
+            });
+        }
+        Ok(result)
+    }
+
+    fn supports_instance_blocks(&self) -> bool {
+        true
+    }
+
+    fn load_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+    ) -> StreamResult<Option<InstanceBlockData>> {
+        let block = self
+            .instances
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(position, lod))
+            .cloned();
+        Ok(block.map(Arc::unwrap_or_clone))
+    }
+
+    fn update_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+        data: InstanceBlockData,
+    ) -> StreamResult<()> {
+        if data.layers.is_empty() {
+            return Ok(());
+        }
+        let mut blocks = self
+            .instances
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let block = Arc::make_mut(blocks.entry((position, lod)).or_default());
+        block.position_range = data.position_range;
+        for layer in data.layers {
+            match block.layers.iter_mut().find(|old| old.id == layer.id) {
+                Some(old) => *old = layer,
+                None => block.layers.push(layer),
+            }
+        }
+        Ok(())
+    }
+
     fn get_used_channels_mask(&self) -> u8 {
         ALL_CHANNELS_MASK
     }
@@ -273,6 +348,159 @@ mod tests {
     /// stored copies stay byte-identical with the original.
     fn type_voxel(buf: &VoxelBuffer, x: i32, y: i32, z: i32) -> u64 {
         buf.get_voxel(x, y, z, ChannelId::Type.index())
+    }
+
+    #[test]
+    fn concurrent_instance_layers_survive_removals_and_voxel_writes() {
+        use crate::streams::instance_data::{InstanceData, LayerData};
+        use crate::streams::SaveLatencyStream;
+        use std::sync::Arc;
+        let memory = Arc::new(MemoryStream::new());
+        let stream = SaveLatencyStream::new(memory.clone());
+        let pos = Vector3i::new(-2, 1, 0);
+        let layer = |id, count| InstanceBlockData {
+            position_range: 16.0,
+            layers: vec![LayerData {
+                id,
+                instances: vec![InstanceData::default(); count],
+                ..LayerData::default()
+            }],
+        };
+        assert!(stream.supports_instance_blocks());
+        std::thread::scope(|scope| {
+            for id in 1..=4 {
+                let stream = &stream;
+                scope.spawn(move || stream.update_instance_block(pos, 0, layer(id, 2)).unwrap());
+            }
+        });
+        stream.update_instance_block(pos, 0, layer(2, 0)).unwrap();
+        memory.save_block(pos, 0, &sample_block(77));
+        assert_eq!(stream.load_instance_block(pos, 1).unwrap(), None);
+        let mut data = stream.load_instance_block(pos, 0).unwrap().unwrap();
+        assert_eq!(data.layers.len(), 4);
+        for layer in &data.layers {
+            assert_eq!(layer.instances.len(), if layer.id == 2 { 0 } else { 2 });
+        }
+        data.layers.clear();
+        assert_eq!(
+            stream
+                .load_instance_block(pos, 0)
+                .unwrap()
+                .unwrap()
+                .layers
+                .len(),
+            4
+        );
+        memory.clear();
+        assert_eq!(stream.load_instance_block(pos, 0).unwrap(), None);
+    }
+
+    #[test]
+    fn full_load_joins_by_address_and_returns_owned_voxels_and_instances() {
+        use crate::storage::MetadataValue;
+        use crate::streams::instance_data::{InstanceData, LayerData};
+
+        let stream = MemoryStream::new();
+        assert!(stream.supports_loading_all_blocks());
+        assert!(stream.load_all_blocks().unwrap().is_empty());
+        let pos = Vector3i::new(-3, 5, 1);
+        let other = Vector3i::new(-2, 5, 1);
+        let local = Vector3i::new(1, 0, 1);
+        let ci = ChannelId::Type.index();
+        let mut source = sample_block(0);
+        source.set_channel_depth(ci, ChannelDepth::Bit32);
+        source.clear_channel(ChannelId::Color.index(), 17);
+        source.set_block_metadata(MetadataValue::Text("world".into()));
+        source.set_voxel_metadata(local, MetadataValue::Int(123));
+        source.set_voxel(0x1234_5678, 1, 0, 1, ci);
+        stream.save_block(pos, 0, &source);
+        stream.set_compression(Some(Compression::Lz4));
+        source.set_voxel(0x8765_4321, 1, 0, 1, ci);
+        stream.save_block(pos, 2, &source);
+        assert_eq!(stream.compressed_block_count(), 1);
+        let mut instances = InstanceBlockData {
+            position_range: 16.0,
+            layers: vec![LayerData {
+                id: 8,
+                instances: vec![InstanceData::default()],
+                ..LayerData::default()
+            }],
+        };
+        stream
+            .update_instance_block(pos, 0, instances.clone())
+            .unwrap();
+        instances.layers[0].instances.clear();
+        stream
+            .update_instance_block(pos, 1, instances.clone())
+            .unwrap();
+        stream
+            .update_instance_block(other, 0, instances.clone())
+            .unwrap();
+
+        let mut snapshot = stream.load_all_blocks().unwrap();
+        assert_eq!(snapshot.len(), 4);
+        assert!(snapshot.is_sorted_by_key(|b| b.lod));
+        for (position, lod) in [(other, 0), (pos, 1)] {
+            let block = snapshot
+                .iter()
+                .find(|b| (b.position, b.lod) == (position, lod))
+                .unwrap();
+            assert!(block.voxels.is_none());
+            assert_eq!(block.instances.as_ref(), Some(&instances));
+        }
+        for (lod, value) in [(0, 0x1234_5678), (2, 0x8765_4321)] {
+            let block = snapshot
+                .iter_mut()
+                .find(|b| (b.position, b.lod) == (pos, lod))
+                .unwrap();
+            let voxels = block.voxels.as_mut().unwrap();
+            assert_eq!(voxels.size(), Vector3i::splat(2));
+            assert_eq!(voxels.channel_depth(ci), ChannelDepth::Bit32);
+            assert_eq!(type_voxel(voxels, 1, 0, 1), value);
+            assert_eq!(voxels.channel_default(ChannelId::Color.index()), 17);
+            assert_eq!(voxels.block_metadata(), source.block_metadata());
+            assert_eq!(voxels.voxel_metadata(local), source.voxel_metadata(local));
+            if lod == 0 {
+                let layers = &mut block.instances.as_mut().unwrap().layers;
+                assert_eq!(layers[0].instances.len(), 1);
+                layers.clear();
+            } else {
+                assert!(block.instances.is_none());
+            }
+            voxels.clear();
+            let mut reread = VoxelBuffer::new(Allocator::Default);
+            assert_eq!(stream.load_block(pos, lod, &mut reread), LoadResult::Found);
+            assert_eq!(type_voxel(&reread, 1, 0, 1), value);
+        }
+        assert_eq!(
+            stream
+                .load_instance_block(pos, 0)
+                .unwrap()
+                .unwrap()
+                .layers
+                .len(),
+            1
+        );
+        stream.clear();
+        assert!(stream.load_all_blocks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn full_load_reports_a_corrupt_block_and_keeps_the_stream_intact() {
+        let stream = MemoryStream::new();
+        let position = Vector3i::zero();
+        stream.save_block(position, 0, &sample_block(7));
+        stream
+            .write_blocks()
+            .insert((position, 1), Stored::Compressed(Arc::new(vec![1])));
+        assert!(matches!(
+            stream.load_all_blocks(),
+            Err(VoxelStreamError::CorruptData(_))
+        ));
+        assert_eq!(stream.len(), 2);
+        assert!(stream.remove(position, 1));
+        let snapshot = stream.load_all_blocks().unwrap();
+        assert_eq!(type_voxel(snapshot[0].voxels.as_ref().unwrap(), 1, 0, 1), 7);
     }
 
     #[test]

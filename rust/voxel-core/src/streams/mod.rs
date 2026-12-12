@@ -23,8 +23,8 @@
 //!   stream I/O tasks used by the Phase 4 terrain streamer.
 //! - [`voxel_stream`] — engine-agnostic base stream contract ported from
 //!   `streams/voxel_stream`.
-//! - [`stream_memory`] — fake in-memory `VoxelStream` for tests (`MemoryStream`),
-//!   ported from `voxel_stream_memory`.
+//! - [`stream_memory`] — in-memory voxel and instance storage with paged
+//!   reads and full snapshots ([`MemoryStream`]).
 
 pub mod block_data_output;
 pub mod block_serializer;
@@ -57,6 +57,6 @@ pub use save_latency::SaveLatencyStream;
 pub use stream_cache::BlockCache;
 pub use stream_memory::MemoryStream;
 pub use voxel_stream::{
-    LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
+    FullLoadBlock, LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
     VoxelStreamError,
 };

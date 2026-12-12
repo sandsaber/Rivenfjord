@@ -4,6 +4,7 @@
 //! bindings. `RESULT_ERROR` maps to [`Err`], while a missing block remains a
 //! normal [`LoadResult::NotFound`] so callers can fall back to generation.
 
+use super::instance_data::InstanceBlockData;
 use crate::constants::voxel_constants::{
     DEFAULT_BLOCK_SIZE_PO2, DEFAULT_MAX_SUPPORTED_BLOCK_COORDINATE,
     DEFAULT_MIN_SUPPORTED_BLOCK_COORDINATE,
@@ -78,6 +79,16 @@ impl std::fmt::Display for VoxelStreamError {
 impl std::error::Error for VoxelStreamError {}
 
 pub type StreamResult<T> = Result<T, VoxelStreamError>;
+
+/// One address in a full stream snapshot. Voxels and instances can be
+/// saved independently, so either payload may be absent.
+#[derive(Debug)]
+pub struct FullLoadBlock {
+    pub position: Vector3i,
+    pub lod: u8,
+    pub voxels: Option<VoxelBuffer>,
+    pub instances: Option<InstanceBlockData>,
+}
 
 /// Single voxel block load query.
 #[derive(Debug)]
@@ -158,6 +169,47 @@ pub trait VoxelStream: Send + Sync {
             .collect()
     }
 
+    /// Whether this stream can enumerate its entire saved state.
+    fn supports_loading_all_blocks(&self) -> bool {
+        false
+    }
+
+    /// Return an owned snapshot with one record per stored (position, LOD).
+    /// A failed read returns an error without exposing a partial snapshot.
+    fn load_all_blocks(&self) -> StreamResult<Vec<FullLoadBlock>> {
+        Err(VoxelStreamError::UnsupportedOperation {
+            operation: "load_all_blocks",
+        })
+    }
+
+    /// Instance layers are independent of voxel payloads at the same address.
+    fn supports_instance_blocks(&self) -> bool {
+        false
+    }
+
+    fn load_instance_block(
+        &self,
+        _position: Vector3i,
+        _lod: u8,
+    ) -> StreamResult<Option<InstanceBlockData>> {
+        Err(VoxelStreamError::UnsupportedOperation {
+            operation: "load_instance_block",
+        })
+    }
+
+    /// Replace the supplied layers atomically, retaining unrelated layers.
+    /// A layer with zero instances records an intentional removal.
+    fn update_instance_block(
+        &self,
+        _position: Vector3i,
+        _lod: u8,
+        _data: InstanceBlockData,
+    ) -> StreamResult<()> {
+        Err(VoxelStreamError::UnsupportedOperation {
+            operation: "update_instance_block",
+        })
+    }
+
     fn get_used_channels_mask(&self) -> u8 {
         0
     }
@@ -224,6 +276,13 @@ mod tests {
     fn default_stream_metadata_matches_cpp_defaults() {
         let stream = EmptyStream;
 
+        assert!(!stream.supports_loading_all_blocks());
+        assert!(matches!(
+            stream.load_all_blocks(),
+            Err(super::VoxelStreamError::UnsupportedOperation {
+                operation: "load_all_blocks"
+            })
+        ));
         assert_eq!(stream.get_supported_save_mode(), SaveMode::None);
         assert_eq!(stream.get_used_channels_mask(), 0);
         assert_eq!(stream.get_block_size_po2(), DEFAULT_BLOCK_SIZE_PO2);

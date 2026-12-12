@@ -324,8 +324,11 @@ impl VoxelStreamGD {
         &mut self,
         _out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
         _block_position: Vector3i,
-        _lod_index: i32,
+        lod_index: i32,
     ) -> i32 {
+        if crate::streams::checked_lod(lod_index).is_none() {
+            return Self::RESULT_ERROR as i32;
+        }
         Self::RESULT_BLOCK_NOT_FOUND as i32
     }
 

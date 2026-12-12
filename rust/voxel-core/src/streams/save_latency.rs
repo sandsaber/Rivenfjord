@@ -4,8 +4,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream};
-use crate::math::Box3i;
+use super::instance_data::InstanceBlockData;
+use super::{
+    FullLoadBlock, LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
+};
+use crate::math::{Box3i, Vector3i};
 
 /// A stream around another, whose every save takes `latency_usec`
 /// microseconds: the artificial save latency of `VoxelStreamMemory`, which
@@ -56,6 +59,35 @@ impl<S: VoxelStream> VoxelStream for SaveLatencyStream<S> {
 
     fn save_voxel_blocks(&self, queries: &[VoxelSaveQuery<'_>]) -> Vec<StreamResult<()>> {
         self.stream.save_voxel_blocks(queries)
+    }
+
+    fn supports_loading_all_blocks(&self) -> bool {
+        self.stream.supports_loading_all_blocks()
+    }
+
+    fn load_all_blocks(&self) -> StreamResult<Vec<FullLoadBlock>> {
+        self.stream.load_all_blocks()
+    }
+
+    fn supports_instance_blocks(&self) -> bool {
+        self.stream.supports_instance_blocks()
+    }
+
+    fn load_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+    ) -> StreamResult<Option<InstanceBlockData>> {
+        self.stream.load_instance_block(position, lod)
+    }
+
+    fn update_instance_block(
+        &self,
+        position: Vector3i,
+        lod: u8,
+        data: InstanceBlockData,
+    ) -> StreamResult<()> {
+        self.stream.update_instance_block(position, lod, data)
     }
 
     fn get_used_channels_mask(&self) -> u8 {
@@ -129,5 +161,10 @@ mod tests {
             .unwrap();
         assert!(start.elapsed() < Duration::from_millis(50));
         assert_eq!(memory.len(), 1);
+        assert!(slow.supports_loading_all_blocks());
+        let snapshot = slow.load_all_blocks().unwrap();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].position, Vector3i::zero());
+        assert_eq!(snapshot[0].voxels.as_ref().unwrap().size(), buffer.size());
     }
 }
