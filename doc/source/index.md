@@ -2,10 +2,9 @@
 
 A voxel terrain engine for [Godot Engine 4](https://godotengine.org), ported
 from the C++ module [Zylann/godot_voxel](https://github.com/Zylann/godot_voxel)
-to **pure Rust**. The engine-agnostic half is ported and is the source of
-truth here; the Godot API upstream documents is 38 classes complete and 28
-partial out of 73. It ships as a GDExtension (`.so` / `.dylib` / `.dll`) and
-loads into Godot 4.7+.
+to **pure Rust**. It ships as a GDExtension (`.so` / `.dylib` / `.dll`)
+for Godot 4.7+. See the [class reference](api/class_reference.md) for
+compatibility with the upstream API.
 
 ## What this is
 

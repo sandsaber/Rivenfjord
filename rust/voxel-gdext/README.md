@@ -10,16 +10,9 @@ in [`voxel-core`](../voxel-core); this crate wraps it into Godot classes.
 The **fixed-LOD and Variable LOD runtimes are functional**: the extension loads
 in Godot 4.7+ and the paging/generation/meshing, editing, remeshing, RegionFiles
 persistence, transition masks, topology events, collision_surface paths and
-instancing run end-to-end. Canonical API compatibility is still partial: of the
-73 documented classes, 38 are complete, 28 are partial and 7 are deferred, and
-`api/compare_upstream.py` finds 57 methods, 38 properties, 3 signals and 22
-constants missing against the pinned commit in a plain build (52 methods with
-the two script classes built in), and no setter or getter missing of a
-property that is there. No declaration differs in usage, order, hint or
-default; 18 take or give any `Resource` where upstream names a base class,
-since gdext cannot register an abstract base or make one extension class
-inherit another. The numbers move with the work: `api/port_status.json` and
-the compare script's output are the source, not this paragraph.
+instancing run end-to-end. Canonical API compatibility is still partial. The
+[desktop packager](../docs/INTEGRATION.md#desktop-quick-start) tests the
+release archive in an empty project before publishing it locally.
 
 At upstream commit `44ef4bf1e9914fed7c02b5577c494ff11342d2d2`, the documented
 API contains 73 public classes. The machine-readable
@@ -80,15 +73,15 @@ terrain.add_child(viewer)   # viewer must be a child of the terrain
 
 Tested headless against Godot 4.7.2.stable on Linux x86_64 (2026-12-12). Not
 tested: an Android device, and the iOS, macOS and Windows builds.
-The `smoke_test/` Godot project ships nineteen runnable checks plus a driver script.
+The `smoke_test/` Godot project ships nineteen headless checks and an optional Forward+ render check.
 
 **Reproducing on a clean checkout** — the compiled library is a git-ignored build
 artifact, so build it first. The driver does everything:
 
 ```sh
 cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh          # debug build + all 19 checks
-./voxel-gdext/smoke_test/run_smoke_test.sh --release
+./voxel-gdext/smoke_test/run_smoke_test.sh          # debug build and 18 checks
+./voxel-gdext/smoke_test/run_smoke_test.sh --release --render    # with a Vulkan display
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # with the two script classes
 ```
 
@@ -126,7 +119,8 @@ It (1) `cargo build`s `voxel-gdext`, (2) copies the `.so`/`.dylib` next to the
   `VoxelRaycastResult` member composition.
 - **`instancer_library.tscn`** — a `VoxelInstancer` taking its items from a
   `VoxelInstanceLibrary`: mesh levels of detail by distance, removal scenes
-  and callbacks, instances under an edit, the debug draw and the scene dump.
+  and callbacks, edits, scene transforms, persistence across both mesh
+  grids, debug draw and scene export.
 - **`voxel_tool.tscn`** — the buffer, terrain and LOD-terrain tools
   (sphere/box/hemisphere/paste, rays, channels) and `VoxelMeshSDF` baking a
   Godot mesh in four modes, on the calling thread and on another with the
@@ -140,8 +134,11 @@ It (1) `cargo build`s `voxel-gdext`, (2) copies the `.so`/`.dylib` next to the
   same nodes.
 - **`lod_terrain_api.tscn`** — a `VoxelLodTerrain` with the look of its node,
   collision on the finest level only, its region extent, the debug draw of
-  metadata and edited blocks, its scene dump, and that nothing loads until a
-  viewer is there.
+  metadata and edited blocks, its scene dump, threaded planning, LOD fading,
+  live grid changes, levels 1, 7 and 23, legacy octree streaming and sparse
+  full loading.
+- **`lod_render.tscn`** (only with `--render`) checks coverage in a Forward+
+  viewport while moving between regions at both mesh sizes.
 - **`modifiers.tscn`** — `VoxelModifierSphere` and `VoxelModifierMesh` as
   children of a `VoxelLodTerrain`: carving and adding on placement, restoring
   after a move or removal, hand edits kept, a modifier present while blocks

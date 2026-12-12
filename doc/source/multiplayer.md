@@ -123,6 +123,11 @@ The client keeps at most 16384 blocks and 64 MB of them, the least recently
 used going first. A block dropped from there is edited again when the server
 next sends it: when the peer's area comes back over it, or the block changes.
 
+Each frame uses the revision of the last payload change. Adding or removing
+another viewer and completing a save leave that revision unchanged. Voxel and
+metadata edits advance it. The server may skip numbers because its internal
+storage version also tracks viewer counts and pending writes.
+
 The revisions are the server's own and begin again with its process. A
 client that joins again, or whose server restarted, calls `reset_client()`
 first. That forgets what the replicator keeps; the blocks the terrain's own
