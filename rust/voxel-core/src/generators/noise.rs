@@ -85,6 +85,7 @@ impl WarpConfig {
 /// shifts the position, a warp moves it, and the noise samples it there. Godot's
 /// `FastNoiseLite` samples in the same order (measured in 4.7.2).
 pub struct NoiseSampler {
+    fast_noise2: Option<crate::generators::fast_noise2::Source>,
     noise: FastNoiseLite,
     warp: Option<FastNoiseLite>,
     offset: [f32; 3],
@@ -95,6 +96,7 @@ pub struct NoiseSampler {
 impl NoiseSampler {
     pub fn new(config: &NoiseConfig) -> Self {
         Self {
+            fast_noise2: config.fast_noise2.clone(),
             noise: config.build(),
             warp: config.warp.as_deref().map(WarpConfig::build),
             offset: config.offset,
@@ -132,7 +134,56 @@ impl NoiseSampler {
             Some(warp) => warp.domain_warp_2d(x, y),
             None => (x, y),
         };
-        self.transform(self.noise.get_noise_2d(x, y))
+        self.transform(match &self.fast_noise2 {
+            Some(source) => source.sample(&self.noise, [x, y]),
+            None => self.noise.get_noise_2d(x, y),
+        })
+    }
+
+    /// FastNoise2 GenTileable2D samples a circle per axis in four dimensions.
+    pub fn tileable_2d(&self, x: u32, y: u32, width: u32, height: u32) -> Option<f32> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let source = self.fast_noise2.as_ref()?;
+        let p = crate::generators::fast_noise2::tile_position(x, y, width, height);
+        Some(self.transform(source.sample(&self.noise, p)))
+    }
+
+    /// Sample grayscale intensities in row order. For tileable images each
+    /// axis has only width or height distinct points on its circle.
+    pub fn sample_image(
+        &self,
+        width: u32,
+        height: u32,
+        tileable: bool,
+        mut emit: impl FnMut(f32),
+    ) -> bool {
+        if tileable {
+            use super::fast_noise2::tile_axis;
+            let Some(source) = self.fast_noise2.as_ref() else {
+                return false;
+            };
+            let mut columns = Vec::new();
+            if columns.try_reserve_exact(width as usize).is_err() {
+                return false;
+            }
+            columns.extend((0..width).map(|x| tile_axis(x, width)));
+            for row in 0..height {
+                let (y, w) = tile_axis(row, height);
+                for &(x, z) in &columns {
+                    let sample = self.transform(source.sample(&self.noise, [x, y, z, w]));
+                    emit(0.5 * sample + 0.5);
+                }
+            }
+        } else {
+            for y in 0..height {
+                for x in 0..width {
+                    emit(0.5 * self.get_noise_2d(x as f32, y as f32) + 0.5);
+                }
+            }
+        }
+        true
     }
 
     /// Noise of the 3D position `(x, y, z)`.
@@ -142,7 +193,10 @@ impl NoiseSampler {
             Some(warp) => warp.domain_warp_3d(x, y, z),
             None => (x, y, z),
         };
-        self.transform(self.noise.get_noise_3d(x, y, z))
+        self.transform(match &self.fast_noise2 {
+            Some(source) => source.sample(&self.noise, [x, y, z]),
+            None => self.noise.get_noise_3d(x, y, z),
+        })
     }
 }
 
@@ -172,6 +226,33 @@ mod tests {
             fractal_type: Some(FractalType::FBm),
             warp: with_warp.then(|| Box::new(warp())),
             ..NoiseConfig::default()
+        }
+    }
+
+    #[test]
+    fn fast_noise_image_batches_match_every_scalar_sample() {
+        let sampler = NoiseConfig {
+            fast_noise2: Some(crate::generators::fast_noise2::Source::Simplex),
+            ..NoiseConfig::default()
+        }
+        .sampler();
+        for tiled in [false, true] {
+            let mut pixels = Vec::new();
+            assert!(sampler.sample_image(13, 9, tiled, |gray| pixels.push(gray)));
+            assert_eq!(pixels.len(), 117);
+            for y in 0..9 {
+                for x in 0..13 {
+                    let sample = if tiled {
+                        sampler.tileable_2d(x, y, 13, 9).unwrap()
+                    } else {
+                        sampler.get_noise_2d(x as f32, y as f32)
+                    };
+                    assert_eq!(
+                        pixels[(y * 13 + x) as usize].to_bits(),
+                        (0.5 * sample + 0.5).to_bits()
+                    );
+                }
+            }
         }
     }
 
