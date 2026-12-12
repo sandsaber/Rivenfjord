@@ -142,14 +142,27 @@ tasks.
 - [x] Every node type is computed, the last being `SdfSphereHeightmap`; the outputs other than the SDF (type, single texture, weights by layer, in both texture modes); the performance tuning of the generator: a block far from the surface is filled without sampling, in sections, and the properties hold while a terrain runs
 - [x] Two node type constants upstream's enum has but its binding leaves out are bound (`NODE_OUTPUT_TYPE`, `NODE_CLAMP_C`)
 
-Leftover: `use_optimized_execution_map` is stored but steers nothing (the
-compiled graph leaves out the nodes no output reads, and skips none per
-area); the
-generator lowers its graph again on every call of `generate_block`,
-`compile_and_sample`, `raycast_sdf_approx`, `generate_image_from_sdf` and
-the bakes (about 25 µs a block and 3 µs a sample in a debug build, for a
-four-node graph; a terrain lowers it once), where a cache keyed on every
-function involved would lower once per change; editor polish.
+`use_optimized_execution_map` reaches the generator: a section runs only
+the nodes its gathered outputs need, and a node that gives one value over
+it on its first row only. A block is the same to the bit with the map on
+and off: three hundred random graphs in the core, a graph with weights in
+`graph_function.tscn`. With it came what a graph cost besides its noise. A
+terrain generates the blocks of a graph on all of its threads at once,
+where one scratch had them wait for each other. The compiled graph reads
+a port once per slice and keeps its buffers, and gives the four outputs of
+`Normalize3D`. It places the nodes that read no Y first, as upstream's
+does, which makes the XZ cache hold for a graph whose `InputY` comes
+early, as a graph of the editor's does. On a graph of two noises and a
+plane filling 16³ blocks: 464 µs a block on one thread before, 93 µs now,
+and on sixteen threads 1.9 thousand blocks a second before, where they
+waited for each other, and 86 thousand now (`graph_bench`).
+
+Leftover: the generator lowers its graph again on every call of
+`generate_block`, `compile_and_sample`, `raycast_sdf_approx`,
+`generate_image_from_sdf` and the bakes (about 25 µs a block and 3 µs a
+sample in a debug build, for a four-node graph; a terrain lowers it
+once), where a cache keyed on every function involved would lower once per
+change; editor polish.
 
 The noise nodes came: the spots, the gradients (where a warp moves a
 position, an axis at a time) and `FastNoise2_2D`/`3D`, each giving what its
@@ -237,9 +250,9 @@ the plan):
       the latter with upstream-identical spot math. The 4 remaining
       `partial` carried recorded structural blockers: VoxelGeneratorGraph (its
       performance properties were stored; its panorama bakes and
-      `get_main_function` came since, then every property but
-      `use_optimized_execution_map` reached the generator, and it writes
-      every output of a graph), VoxelGraphFunction (node types were not
+      `get_main_function` came since, then every property reached the
+      generator, the execution map last, and it writes every output of a
+      graph: it is `complete` now), VoxelGraphFunction (node types were not
       computed; its typed node model, its noise nodes, the sphere heightmap
       and the other outputs came since, and it is `complete` now), FastNoise2 (the FastNoiseLite engine stands in for the C++
       FastNoise2, and encoded node trees are stored), ZN_FastNoiseLite

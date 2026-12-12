@@ -248,8 +248,13 @@ changed while a terrain runs holds from the next block on:
   way round, so that they show.
 - `texture_mode`, above.
 
-`use_optimized_execution_map` is stored and steers nothing: the port leaves
-out the nodes no output reads, and skips none per area.
+- `use_optimized_execution_map` (on): a section runs only the nodes that
+  the outputs gathered there need. One nothing reads is left out, as are
+  the weights of a texture in a section where the SDF is all air. A node
+  the analysis gives one value over the section, a constant or what it
+  feeds, is computed on the first row only. Upstream fills the buffer of
+  such a node with the one value; this port keeps what the node computed,
+  so that a block is the same to the bit with the map on and off.
 
 ### The noise nodes
 

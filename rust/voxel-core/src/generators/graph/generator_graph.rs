@@ -11,6 +11,7 @@
 use crate::generators::base::{GenResult, VoxelGenerator, VoxelQueryData};
 use crate::generators::graph::{
     CompiledGraph, CompiledScratch, Graph, GraphInputs, GraphNodeId, GraphOutput, NodeKind,
+    SectionRow,
 };
 use crate::math::{Interval, Vector3i};
 use crate::storage::mixel4::{
@@ -91,6 +92,9 @@ pub struct GraphGeneratorSettings {
     /// Whether nodes that read only X and Z are computed on the first slice
     /// of a section and kept for the next ones.
     use_xz_caching: AtomicBool,
+    /// Whether a section runs only the nodes its gathered outputs need, and
+    /// a node that gives one value over it on its first row only.
+    use_optimized_execution_map: AtomicBool,
     /// Whether a clipped section is filled the other way round, so that it
     /// shows.
     debug_block_clipping: AtomicBool,
@@ -113,6 +117,7 @@ impl GraphGeneratorSettings {
             use_subdivision: AtomicBool::new(true),
             subdivision_size: AtomicI64::new(i64::from(DEFAULT_SUBDIVISION_SIZE)),
             use_xz_caching: AtomicBool::new(true),
+            use_optimized_execution_map: AtomicBool::new(true),
             debug_block_clipping: AtomicBool::new(false),
             texture_mode: AtomicI64::new(TextureMode::Mixel4.value()),
         }
@@ -158,6 +163,15 @@ impl GraphGeneratorSettings {
 
     pub fn set_use_xz_caching(&self, enabled: bool) {
         self.use_xz_caching.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn use_optimized_execution_map(&self) -> bool {
+        self.use_optimized_execution_map.load(Ordering::Relaxed)
+    }
+
+    pub fn set_use_optimized_execution_map(&self, enabled: bool) {
+        self.use_optimized_execution_map
+            .store(enabled, Ordering::Relaxed);
     }
 
     pub fn debug_block_clipping(&self) -> bool {
@@ -446,12 +460,13 @@ pub fn generate_block_with_compiled_graph(
 
                 // A quick analysis of the area. It is only sampled if
                 // necessary.
-                let ranges = compiled.analyze_outputs(
+                let ranges = compiled.node_ranges(
                     world_span(gmin.x, gmax.x, coordinate_scale),
                     world_span(gmin.y, gmax.y, coordinate_scale),
                     world_span(gmin.z, gmax.z, coordinate_scale),
                 );
-                let range_of = |at: usize| ranges[at].1;
+                let node_of = |at: usize| compiled.outputs()[at].1;
+                let range_of = |at: usize| ranges[node_of(at)];
 
                 let mut sample = false;
                 let mut sdf_is_air = true;
@@ -541,6 +556,25 @@ pub fn generate_block_with_compiled_graph(
                     );
                 }
 
+                // The outputs the rows are sampled for. With the execution
+                // map, only what they need runs.
+                let mut required: Vec<usize> = Vec::new();
+                if !sdf_is_uniform {
+                    required.extend(other.sdf_at.map(node_of));
+                }
+                if !type_is_uniform {
+                    required.extend(other.type_at.map(node_of));
+                }
+                if !single_texture_is_uniform {
+                    required.extend(other.single_texture_at.map(node_of));
+                }
+                if gathers_weights {
+                    required.extend(other.weights.iter().map(|(_, at)| node_of(*at)));
+                }
+                let map = settings
+                    .use_optimized_execution_map()
+                    .then(|| compiled.execution_map(&ranges, &required));
+
                 // XZ coordinates are the same on every Y-slice of the section.
                 let slice_size = (section.x as usize) * (section.z as usize);
                 xs.resize(slice_size, 0.0);
@@ -553,8 +587,9 @@ pub fn generate_block_with_compiled_graph(
                         zs[i] = (origin.z as f32 + rz as f32 * lod_stride) * coordinate_scale;
                     }
                 }
-                // First slice: the whole graph. The next ones: what reads
-                // only X and Z is kept, unless the cache is off.
+                // First slice: the whole graph, or its first row in the map.
+                // The next ones: what reads only X and Z is kept, unless the
+                // cache is off.
                 for ry in rmin.y..rmax.y {
                     let world_y = (origin.y as f32 + ry as f32 * lod_stride) * coordinate_scale;
                     let inputs = GraphInputs {
@@ -562,13 +597,30 @@ pub fn generate_block_with_compiled_graph(
                         y: world_y,
                         z: &zs,
                     };
-                    compiled.generate_slice(
-                        &inputs,
-                        slice_size,
-                        scratch,
-                        &mut outputs,
-                        settings.use_xz_caching() && ry != rmin.y,
-                    );
+                    let later = ry != rmin.y;
+                    match &map {
+                        Some(map) => compiled.generate_mapped_slice(
+                            &inputs,
+                            slice_size,
+                            scratch,
+                            &mut outputs,
+                            map,
+                            if later {
+                                SectionRow::Later {
+                                    keep_xz_prefix: settings.use_xz_caching(),
+                                }
+                            } else {
+                                SectionRow::First
+                            },
+                        ),
+                        None => compiled.generate_slice(
+                            &inputs,
+                            slice_size,
+                            scratch,
+                            &mut outputs,
+                            settings.use_xz_caching() && later,
+                        ),
+                    }
                     let slice_of = |kind: GraphOutput| {
                         outputs
                             .iter()
@@ -935,9 +987,11 @@ fn write_weight_section_slice_single(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generators::graph::{GraphNode, GraphPort};
+    use crate::generators::graph::{GraphNode, GraphPort, NodeState};
+    use crate::generators::simple::NoiseConfig;
     use crate::math::Vector3i;
     use crate::storage::{ChannelDepth, Compression, VoxelFormat};
+    use fastnoise_lite;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -1013,6 +1067,321 @@ mod tests {
                 "a thread did not generate: {a:?} {b:?}"
             );
         });
+    }
+
+    /// A small random generator, so that a failure repeats.
+    struct Random(u64);
+
+    impl Random {
+        fn unit(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+
+        fn below(&mut self, count: u32) -> u32 {
+            (self.unit() * count as f32) as u32
+        }
+
+        fn signed(&mut self, reach: f32) -> f32 {
+            (self.unit() * 2.0 - 1.0) * reach
+        }
+
+        fn noise(&mut self) -> NoiseConfig {
+            use fastnoise_lite::{FractalType, NoiseType};
+            NoiseConfig {
+                seed: Some(self.signed(1000.0) as i32),
+                frequency: Some(0.01 + self.unit() * 0.2),
+                noise_type: Some(match self.below(3) {
+                    0 => NoiseType::OpenSimplex2,
+                    1 => NoiseType::Perlin,
+                    _ => NoiseType::Value,
+                }),
+                fractal_type: Some(if self.below(3) == 0 {
+                    FractalType::FBm
+                } else {
+                    FractalType::None
+                }),
+                ..NoiseConfig::default()
+            }
+        }
+    }
+
+    /// A port of a random node among `pool`, or none one time in six. The
+    /// output it names is picked at random too: a node with one output is
+    /// read as zero past it, as a port nothing is wired to is.
+    fn random_port(random: &mut Random, pool: &[GraphNodeId]) -> Option<GraphPort> {
+        (random.below(6) != 0).then(|| {
+            GraphPort::with_output(
+                pool[random.below(pool.len() as u32) as usize],
+                random.below(6) as u8,
+            )
+        })
+    }
+
+    /// A random node reading nodes picked before it, among the kinds a
+    /// terrain graph is built of.
+    fn random_node(random: &mut Random, pool: &[GraphNodeId]) -> NodeKind {
+        let pick = |random: &mut Random| random_port(random, pool);
+        match random.below(26) {
+            0 => NodeKind::Constant(random.signed(20.0)),
+            1 => NodeKind::Add {
+                a: pick(random),
+                b: pick(random),
+            },
+            2 => NodeKind::Subtract {
+                a: pick(random),
+                b: pick(random),
+            },
+            3 => NodeKind::Multiply {
+                a: pick(random),
+                b: pick(random),
+            },
+            4 => NodeKind::Divide {
+                a: pick(random),
+                b: pick(random),
+            },
+            5 => NodeKind::Min {
+                a: pick(random),
+                b: pick(random),
+            },
+            6 => NodeKind::Max {
+                a: pick(random),
+                b: pick(random),
+            },
+            7 => NodeKind::Mix {
+                a: pick(random),
+                b: pick(random),
+                t: pick(random),
+            },
+            8 => NodeKind::Clamp {
+                a: pick(random),
+                min_v: pick(random),
+                max_v: pick(random),
+            },
+            9 => NodeKind::Select {
+                a: pick(random),
+                b: pick(random),
+                t: pick(random),
+                threshold: random.signed(2.0),
+            },
+            10 => NodeKind::Noise2D {
+                x: pick(random),
+                y: pick(random),
+                noise: random.noise(),
+            },
+            11 => NodeKind::Noise3D {
+                x: pick(random),
+                y: pick(random),
+                z: pick(random),
+                noise: random.noise(),
+            },
+            12 => NodeKind::SdfSphere {
+                x: pick(random),
+                y: pick(random),
+                z: pick(random),
+                radius: pick(random),
+            },
+            13 => NodeKind::SdfBox {
+                x: pick(random),
+                y: pick(random),
+                z: pick(random),
+                size_x: 1.0 + random.unit() * 5.0,
+                size_y: 1.0 + random.unit() * 5.0,
+                size_z: 1.0 + random.unit() * 5.0,
+            },
+            14 => NodeKind::SdfPlane {
+                y: pick(random),
+                height: pick(random),
+            },
+            15 => NodeKind::SdfTorus {
+                x: pick(random),
+                y: pick(random),
+                z: pick(random),
+                r1: 1.0 + random.unit() * 4.0,
+                r2: random.unit() * 2.0,
+            },
+            16 => NodeKind::Sin { a: pick(random) },
+            17 => NodeKind::Abs { a: pick(random) },
+            18 => NodeKind::Floor { a: pick(random) },
+            19 => NodeKind::Fract { a: pick(random) },
+            20 => NodeKind::Remap {
+                a: pick(random),
+                from_start: -1.0,
+                from_end: 1.0 + random.unit(),
+                to_start: random.signed(10.0),
+                to_end: random.signed(10.0),
+            },
+            21 => NodeKind::Smoothstep {
+                x: pick(random),
+                edge0: random.signed(3.0),
+                edge1: random.signed(3.0),
+            },
+            22 => NodeKind::Normalize3D {
+                x: pick(random),
+                y: pick(random),
+                z: pick(random),
+            },
+            23 => NodeKind::Distance3D {
+                x0: pick(random),
+                y0: pick(random),
+                z0: pick(random),
+                x1: pick(random),
+                y1: pick(random),
+                z1: pick(random),
+            },
+            24 => NodeKind::Stepify {
+                x: pick(random),
+                step: pick(random),
+            },
+            _ => NodeKind::SdfSmoothUnion {
+                a: pick(random),
+                b: pick(random),
+                smoothness: random.signed(2.0),
+            },
+        }
+    }
+
+    /// A graph of random nodes over the coordinates, with an SDF output and
+    /// outputs picked at random, then nodes no output reads.
+    fn random_graph(random: &mut Random) -> Graph {
+        let mut graph = Graph::new();
+        let mut pool: Vec<GraphNodeId> = [NodeKind::InputX, NodeKind::InputY, NodeKind::InputZ]
+            .map(|kind| graph.push(kind))
+            .to_vec();
+        for _ in 0..3 + random.below(14) {
+            let kind = random_node(random, &pool);
+            pool.push(graph.push(kind));
+        }
+        let output = |random: &mut Random, graph: &mut Graph, pool: &[GraphNodeId], kind| {
+            let a = random_port(random, pool);
+            graph.push(match kind {
+                0 => NodeKind::OutputSdf { a },
+                1 => NodeKind::OutputType { a },
+                2 => NodeKind::OutputSingleTexture { a },
+                _ => NodeKind::OutputWeight {
+                    a,
+                    layer: random.below(4) as u8,
+                },
+            });
+        };
+        output(random, &mut graph, &pool, 0);
+        for kind in 1..3 {
+            if random.below(2) == 0 {
+                output(random, &mut graph, &pool, kind);
+            }
+        }
+        for _ in 0..random.below(4) {
+            output(random, &mut graph, &pool, 3);
+        }
+        for _ in 0..random.below(4) {
+            let kind = random_node(random, &pool);
+            pool.push(graph.push(kind));
+        }
+        graph
+    }
+
+    /// What a generator writes into a block of `size` at `origin`, voxel by
+    /// voxel, in the four channels a graph writes.
+    fn filled(generator: &GraphGenerator, size: i32, origin: Vector3i) -> Vec<Vec<u64>> {
+        let mut buffer = block(Vector3i::splat(size));
+        let _ = generate(generator, &mut buffer, origin, 0);
+        [
+            ChannelId::Sdf,
+            ChannelId::Type,
+            ChannelId::Indices,
+            ChannelId::Weights,
+        ]
+        .map(|channel| {
+            let mut values = Vec::with_capacity((size * size * size) as usize);
+            for z in 0..size {
+                for x in 0..size {
+                    for y in 0..size {
+                        values.push(buffer.get_voxel(x, y, z, channel.index()));
+                    }
+                }
+            }
+            values
+        })
+        .to_vec()
+    }
+
+    /// Every block is the same with the execution map on and off, whether
+    /// the parts that read only X and Z are kept or not: three hundred
+    /// random graphs, each at a place of its own. The map leaves nodes out
+    /// and keeps what gives one value over a section from its first row,
+    /// and may not change a voxel by it. The graphs have all three of a
+    /// node's states over a block, so that each is put to the proof.
+    #[test]
+    fn a_block_is_the_same_with_the_execution_map_on_and_off() {
+        let mut failures = Vec::new();
+        let mut sampled = 0;
+        let mut states = [0usize; 3];
+        for seed in 0..300u64 {
+            let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x51ED_2701);
+            let generator = GraphGenerator::new(random_graph(&mut random));
+            let settings = generator.settings();
+            settings.set_texture_mode(if random.below(2) == 0 {
+                TextureMode::Mixel4
+            } else {
+                TextureMode::Single
+            });
+            settings.set_subdivision_size(i64::from(4 + 4 * random.below(3)));
+            settings.set_use_subdivision(random.below(4) != 0);
+            // Half the graphs sample every section. In the others the
+            // sections the analysis fills are the same with either setting.
+            if random.below(2) == 0 {
+                settings.set_sdf_clip_threshold(NO_CLIPPING);
+                sampled += 1;
+            }
+            let size = if random.below(4) == 0 { 8 } else { 16 };
+            let origin = Vector3i::new(
+                random.signed(2000.0) as i32,
+                random.signed(40.0) as i32,
+                random.signed(2000.0) as i32,
+            );
+            // What the map does over the whole block, for every output.
+            let compiled = CompiledGraph::compile(generator.graph()).expect("the graph compiles");
+            let required: Vec<usize> = compiled.outputs().iter().map(|(_, node)| *node).collect();
+            let ranges = compiled.node_ranges(
+                Interval::new(origin.x as f32, (origin.x + size) as f32),
+                Interval::new(origin.y as f32, (origin.y + size) as f32),
+                Interval::new(origin.z as f32, (origin.z + size) as f32),
+            );
+            for state in compiled.execution_map(&ranges, &required).state() {
+                states[usize::from(matches!(state, NodeState::Once))
+                    + 2 * usize::from(matches!(state, NodeState::Varying))] += 1;
+            }
+
+            settings.set_use_optimized_execution_map(true);
+            settings.set_use_xz_caching(true);
+            let reference = filled(&generator, size, origin);
+            for (map, caching) in [(true, false), (false, true), (false, false)] {
+                settings.set_use_optimized_execution_map(map);
+                settings.set_use_xz_caching(caching);
+                let block = filled(&generator, size, origin);
+                if block != reference {
+                    failures.push(format!(
+                        "seed {seed} at {origin:?}, map {map}, caching {caching}"
+                    ));
+                }
+            }
+        }
+        // More than a third of the graphs sample every section, and the map
+        // left out, kept from the first row, and ran again, by the hundred.
+        assert!(sampled > 100, "{sampled}");
+        assert!(
+            states.iter().all(|&count| count > 100),
+            "unused, once and varying: {states:?}"
+        );
+        assert!(
+            failures.is_empty(),
+            "{} of 300 differ: {:?}",
+            failures.len(),
+            failures
+        );
     }
 
     /// A graph with a cycle does not compile. Nothing is written to the
