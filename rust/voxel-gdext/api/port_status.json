@@ -12,8 +12,8 @@
   "deferred": "The canonical feature is intentionally unavailable or has no functional binding yet."
  },
  "status_counts": {
-  "complete": 46,
-  "partial": 20,
+  "complete": 47,
+  "partial": 19,
   "deferred": 7
  },
  "classes": [
@@ -410,10 +410,10 @@
   },
   {
    "name": "VoxelGeneratorGraph",
-   "status": "partial",
+   "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelGeneratorGraph",
-   "evidence": "Pinned surface registered: get_main_function, clear, compile returning the pinned {success, node_id, message} report, debug_analyze_range through the core's interval analysis (which bounds each node over a box by what it can give there), raycast_sdf_approx with stride/step bounds, debug_load_waves_preset, debug_measure_microseconds_per_voxel, generate_image_from_sdf (65 536-pixel budget), generate_block, the two sphere bakes, the node_name_changed signal and the stored graph_data. The graph is the generator's main VoxelGraphFunction: what a script builds through get_main_function(), and what the port's first model builds (add_node, add_expression_node, add_image2d_node, get_graph_json, set_graph_json), are the same nodes. An empty graph generates a sphere of radius 32 at the origin; one that does not lower generates nothing and says which node. The generator writes every output of a graph: the SDF, a type, a single texture or weights by layer, in Mixel4 or in Single mode. Upstream's performance tuning reaches it: a section of a block whose range lies beyond sdf_clip_threshold is filled without sampling, in sections of subdivision_size when use_subdivision is on, with the parts that read only X and Z cached when use_xz_caching is on, and debug_block_clipping fills them the other way round; the properties are shared with the generator a terrain holds, so one changed while the terrain runs holds from the next block on. Honest partial: use_optimized_execution_map is stored with its pinned default but steers nothing (the compiled graph leaves out the nodes no output reads, and skips none per area).",
+   "evidence": "Pinned surface registered: get_main_function, clear, compile returning the pinned {success, node_id, message} report, debug_analyze_range through the core's interval analysis (which bounds each node over a box by what it can give there), raycast_sdf_approx with stride/step bounds, debug_load_waves_preset, debug_measure_microseconds_per_voxel, generate_image_from_sdf (65 536-pixel budget), generate_block, the two sphere bakes, the node_name_changed signal and the stored graph_data. The graph is the generator's main VoxelGraphFunction: what a script builds through get_main_function(), and what the port's first model builds (add_node, add_expression_node, add_image2d_node, get_graph_json, set_graph_json), are the same nodes. An empty graph generates a sphere of radius 32 at the origin; one that does not lower generates nothing and says which node. The generator writes every output of a graph: the SDF, a type, a single texture or weights by layer, in Mixel4 or in Single mode. Upstream's performance tuning reaches it: a section of a block whose range lies beyond sdf_clip_threshold is filled without sampling, in sections of subdivision_size when use_subdivision is on, with the parts that read only X and Z cached when use_xz_caching is on, and debug_block_clipping fills them the other way round; the properties are shared with the generator a terrain holds, so one changed while the terrain runs holds from the next block on. use_optimized_execution_map reaches the generator too: a section runs only the nodes its gathered outputs need, so that the weights of a texture are left out where the SDF is all air, and a node the analysis gives one value over the section is computed on its first row only. Upstream fills such a node's buffer with the one value of its range; this port keeps what the node computed, which makes a block the same to the bit with the map on and off. Three hundred random graphs in the core and a graph with weights, two noises and a node no output reads in `graph_function.tscn` compare them, with the XZ cache on and off.",
    "source_paths": [
     "upstream:doc/classes/VoxelGeneratorGraph.xml",
     "rust/voxel-gdext/src/voxel_buffer.rs",
@@ -436,7 +436,8 @@
     "rust/voxel-gdext/smoke_test/graph_function.gd#block_clipping",
     "rust/voxel-gdext/smoke_test/graph_function.gd#tuning_holds_for_the_terrain",
     "rust/voxel-gdext/smoke_test/graph_function.gd#other_outputs",
-    "rust/voxel-gdext/smoke_test/graph_function.gd#blocky_terrain_from_a_graph"
+    "rust/voxel-gdext/smoke_test/graph_function.gd#blocky_terrain_from_a_graph",
+    "rust/voxel-gdext/smoke_test/graph_function.gd#execution_map"
    ]
   },
   {

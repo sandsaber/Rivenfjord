@@ -2075,6 +2075,70 @@ pub fn graph_to_json(graph: &Graph) -> String {
 /// node ids by linear scan, and classifying which nodes are Y-independent.
 ///
 /// The XZ-prefix classification mirrors C++ `move_outer_group_operations_up`
+/// What a node of a graph does over a section of a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeState {
+    /// Nothing the section gathers reads it: it is not evaluated.
+    Unused,
+    /// Evaluated on the first row of the section only. Either it gives one
+    /// value over the whole section, or only nodes of the first row read it.
+    Once,
+    /// Evaluated again on every row, since its value varies over the section.
+    Varying,
+}
+
+/// Which nodes of a graph run over a section of a block: upstream's
+/// "optimized execution map", which `use_optimized_execution_map` turns on.
+/// [`CompiledGraph::execution_map`] makes one for a section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionMap {
+    state: Vec<NodeState>,
+    /// The nodes evaluated on the first row of the section, in the order of
+    /// the graph.
+    first_row: Vec<usize>,
+    /// The nodes evaluated again on a later row that keeps what reads only
+    /// X and Z.
+    later_rows: Vec<usize>,
+    /// The nodes evaluated again on a later row that keeps nothing.
+    later_rows_without_prefix: Vec<usize>,
+}
+
+impl ExecutionMap {
+    /// What every node does, in the order of the graph.
+    pub fn state(&self) -> &[NodeState] {
+        &self.state
+    }
+
+    /// The nodes evaluated on the first row of the section.
+    pub fn first_row(&self) -> &[usize] {
+        &self.first_row
+    }
+
+    /// The nodes evaluated again on a later row that keeps what reads only
+    /// X and Z.
+    pub fn later_rows(&self) -> &[usize] {
+        &self.later_rows
+    }
+
+    /// The nodes evaluated again on a later row that keeps nothing.
+    pub fn later_rows_without_prefix(&self) -> &[usize] {
+        &self.later_rows_without_prefix
+    }
+}
+
+/// Which row of a section of a block a slice is, for
+/// [`CompiledGraph::generate_mapped_slice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionRow {
+    /// The first one: every node of the map runs.
+    First,
+    /// A later one.
+    Later {
+        /// Whether what reads only X and Z keeps what the first row gave.
+        keep_xz_prefix: bool,
+    },
+}
+
 /// (`voxel_graph_compiler.cpp:1478`): nodes reachable from `{InputX, InputZ}`
 /// only — never touching `InputY` — form the *outer group* and are placed first
 /// in `nodes`. `xz_prefix_len` is the count of such nodes; the executor caches
@@ -2095,8 +2159,8 @@ pub struct CompiledGraph {
     /// node reads: what the image gives over an area of it, found without a
     /// sample per pixel.
     image_ranges: Vec<Option<std::sync::Arc<ImageRangeGrid>>>,
-    /// The output nodes, in the order of `nodes`: which output each is, and
-    /// its index there.
+    /// The output nodes in the topological order of the graph: which output
+    /// each is, and its index in `nodes`.
     outputs: Vec<(GraphOutput, usize)>,
     /// For each node, the buffer of its first output. A node with several
     /// outputs has the next ones right after, so that a port finds the one it
@@ -2106,40 +2170,63 @@ pub struct CompiledGraph {
     slot_count: usize,
 }
 
+/// What one slice of a section evaluates.
+struct SlicePlan<'a> {
+    /// The nodes that run, when the generator goes by an execution map.
+    map: Option<&'a ExecutionMap>,
+    /// Whether the row is one after the first of its section.
+    later: bool,
+    /// Whether what reads only X and Z keeps what the first row gave.
+    keep_xz_prefix: bool,
+    /// The SDF of every voxel, for a graph used as a brush.
+    sdf_input: Option<&'a [f32]>,
+}
+
 impl CompiledGraph {
-    /// Analyse `graph` into a compiled form. Performs the topological sort and
-    /// XZ-prefix classification once. Returns the same `TopoError` the lazy
+    /// Analyse `graph` into a compiled form. Performs the topological sort
+    /// and XZ-prefix classification once: the nodes that read no Y come
+    /// first, in the topological order of the graph, and the rest after them
+    /// in theirs. Returns the same `TopoError` the lazy
     /// `Graph::topological_order` does on cycles / dangling ports.
     pub fn compile(graph: &Graph) -> Result<Self, TopoError> {
         let order = graph.topological_order()?;
         let by_id: HashMap<GraphNodeId, &GraphNode> =
             graph.nodes.iter().map(|n| (n.id, n)).collect();
-        let mut nodes: Vec<GraphNode> = Vec::with_capacity(order.len());
-        let mut id_to_index: HashMap<GraphNodeId, usize> = HashMap::with_capacity(order.len());
-        for id in &order {
-            let node = *by_id
+        let position: HashMap<GraphNodeId, usize> =
+            order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        // Whether a node is, or reads, an input that varies with Y. It is
+        // found in the topological order, where the inputs of a node come
+        // before it, and an input that varies with Y makes the node vary too.
+        // An SDF input varies with Y, as a brush's does.
+        let mut reads_y = vec![false; order.len()];
+        for (i, id) in order.iter().enumerate() {
+            let node = by_id
                 .get(id)
                 .expect("topological_order returned an id not in the graph");
-            id_to_index.insert(*id, nodes.len());
-            nodes.push(node.clone());
+            let is_y = matches!(node.kind, NodeKind::InputY | NodeKind::InputSdf);
+            reads_y[i] = is_y
+                || node
+                    .kind
+                    .inputs()
+                    .into_iter()
+                    .flatten()
+                    .any(|port| position.get(&port.node).is_some_and(|&at| reads_y[at]));
         }
-        // Forward-propagate Y-dependence from InputY seeds through the topo
-        // order. A node is inner-group iff it IS InputY or any Y-dependent
-        // input feeds it. The topo property (producers before consumers)
-        // guarantees inputs are already classified when their consumers run.
-        let mut depends_on_y = vec![false; nodes.len()];
-        for (i, node) in nodes.iter().enumerate() {
-            // An SDF input varies with Y too, as a brush's does.
-            let self_y = matches!(node.kind, NodeKind::InputY | NodeKind::InputSdf);
-            let any_input_y = node.kind.inputs().into_iter().flatten().any(|port| {
-                let src = *id_to_index.get(&port.node).unwrap_or(&usize::MAX);
-                *depends_on_y.get(src).unwrap_or(&false)
-            });
-            depends_on_y[i] = self_y || any_input_y;
+        // The nodes that read no Y come first, each group in the order it
+        // had, as in the order upstream compiles a graph in: the rows after
+        // the first of a section then keep what they gave. Such a node reads
+        // no node that reads Y, so the producers still come first.
+        let xz_prefix_len = reads_y.iter().filter(|&&reads| !reads).count();
+        let mut nodes: Vec<GraphNode> = Vec::with_capacity(order.len());
+        let mut id_to_index: HashMap<GraphNodeId, usize> = HashMap::with_capacity(order.len());
+        for reads in [false, true] {
+            for (i, id) in order.iter().enumerate() {
+                if reads_y[i] == reads {
+                    id_to_index.insert(*id, nodes.len());
+                    nodes.push(by_id[id].clone());
+                }
+            }
         }
-        // `xz_prefix_len` = index of the first Y-dependent node. Everything
-        // before it is outer-group (XZ-only); the tail re-runs every slice.
-        let xz_prefix_len = depends_on_y.iter().position(|&y| y).unwrap_or(nodes.len());
         let image_ranges = nodes
             .iter()
             .map(|node| match &node.kind {
@@ -2151,10 +2238,14 @@ impl CompiledGraph {
                 _ => None,
             })
             .collect();
-        let outputs = nodes
+        // In the order of the graph, which is the one the interpreter
+        // writes them in, not in the order the nodes were placed in.
+        let outputs = order
             .iter()
-            .enumerate()
-            .filter_map(|(i, node)| node.kind.output_kind().map(|kind| (kind, i)))
+            .filter_map(|id| {
+                let node = by_id[id];
+                node.kind.output_kind().map(|kind| (kind, id_to_index[id]))
+            })
             .collect();
         let slots: Vec<usize> = nodes
             .iter()
@@ -2176,7 +2267,7 @@ impl CompiledGraph {
         })
     }
 
-    /// The output nodes of the graph, in topological order: which output
+    /// The output nodes of the graph, in its topological order: which output
     /// each is, and its index in `nodes`.
     pub fn outputs(&self) -> &[(GraphOutput, usize)] {
         &self.outputs
@@ -2231,12 +2322,92 @@ impl CompiledGraph {
         y: crate::math::Interval,
         z: crate::math::Interval,
     ) -> crate::math::Interval {
-        let ranges = self.propagate(x, y, z);
+        let ranges = self.node_ranges(x, y, z);
         self.outputs
             .iter()
             .find(|(kind, _)| *kind == GraphOutput::Sdf)
             .map(|(_, i)| ranges[*i])
             .unwrap_or(crate::math::Interval::infinity())
+    }
+
+    /// The nodes a node reads, in the order of its inputs.
+    fn producers(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+        self.nodes[node]
+            .kind
+            .inputs()
+            .into_iter()
+            .flatten()
+            .filter_map(|port| self.id_to_index.get(&port.node).copied())
+    }
+
+    /// Whether `node` gives one value over the section whose ranges these
+    /// are. A coordinate is never taken for it: its range is the section
+    /// itself, and the range of an SDF input is a guess a brush replaces.
+    fn is_uniform(&self, node: usize, ranges: &[crate::math::Interval]) -> bool {
+        !matches!(
+            self.nodes[node].kind,
+            NodeKind::InputX | NodeKind::InputY | NodeKind::InputZ | NodeKind::InputSdf
+        ) && ranges[node].is_single_value()
+    }
+
+    /// Which nodes run over a section of a block whose nodes give the ranges
+    /// of [`Self::node_ranges`], for the outputs at `required`: the outputs
+    /// the section gathers, by their index in `nodes`.
+    ///
+    /// Going back from the outputs, a node that gives one value over the
+    /// section is evaluated once, on the first row: its buffer then holds
+    /// that value for every row. Any other is evaluated on every row, with
+    /// what it reads. What nothing reaches this way is left out. A node
+    /// evaluated once needs its inputs on the first row, so they are
+    /// evaluated once too.
+    pub fn execution_map(
+        &self,
+        ranges: &[crate::math::Interval],
+        required: &[usize],
+    ) -> ExecutionMap {
+        debug_assert_eq!(ranges.len(), self.nodes.len());
+        let mut state = vec![NodeState::Unused; self.nodes.len()];
+        let mut stack: Vec<usize> = required.to_vec();
+        let mut once: Vec<usize> = Vec::new();
+        while let Some(node) = stack.pop() {
+            if state[node] != NodeState::Unused {
+                continue;
+            }
+            if self.is_uniform(node, ranges) {
+                state[node] = NodeState::Once;
+                once.push(node);
+            } else {
+                state[node] = NodeState::Varying;
+                stack.extend(self.producers(node));
+            }
+        }
+        while let Some(node) = once.pop() {
+            for producer in self.producers(node) {
+                if state[producer] == NodeState::Unused {
+                    state[producer] = NodeState::Once;
+                    once.push(producer);
+                }
+            }
+        }
+        let first_row: Vec<usize> = (0..self.nodes.len())
+            .filter(|&node| state[node] != NodeState::Unused)
+            .collect();
+        let later_rows: Vec<usize> = first_row
+            .iter()
+            .copied()
+            .filter(|&node| state[node] == NodeState::Varying && node >= self.xz_prefix_len)
+            .collect();
+        let later_rows_without_prefix: Vec<usize> = first_row
+            .iter()
+            .copied()
+            .filter(|&node| state[node] == NodeState::Varying)
+            .collect();
+        ExecutionMap {
+            state,
+            first_row,
+            later_rows,
+            later_rows_without_prefix,
+        }
     }
 
     /// The range of every output over the box, in the order of
@@ -2247,15 +2418,17 @@ impl CompiledGraph {
         y: crate::math::Interval,
         z: crate::math::Interval,
     ) -> Vec<(GraphOutput, crate::math::Interval)> {
-        let ranges = self.propagate(x, y, z);
+        let ranges = self.node_ranges(x, y, z);
         self.outputs
             .iter()
             .map(|(kind, i)| (*kind, ranges[*i]))
             .collect()
     }
 
-    /// The range of every node over the box, in the order of `nodes`.
-    fn propagate(
+    /// The range of every node over the box, in the order of `nodes`: what
+    /// each one gives there, and so whether it gives one value over all of
+    /// it. [`Self::execution_map`] reads it.
+    pub fn node_ranges(
         &self,
         x: crate::math::Interval,
         y: crate::math::Interval,
@@ -2551,7 +2724,18 @@ impl CompiledGraph {
         outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
         xz_prefix_cached: bool,
     ) {
-        self.run_slice(inputs, slice_size, scratch, outputs, xz_prefix_cached, None);
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: None,
+                later: false,
+                keep_xz_prefix: xz_prefix_cached,
+                sdf_input: None,
+            },
+        );
     }
 
     /// [`Self::generate_slice`](Self::generate_slice) where the voxels also
@@ -2568,7 +2752,49 @@ impl CompiledGraph {
         outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
     ) {
         debug_assert_eq!(sdf_input.len(), slice_size);
-        self.run_slice(inputs, slice_size, scratch, outputs, false, Some(sdf_input));
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: None,
+                later: false,
+                keep_xz_prefix: false,
+                sdf_input: Some(sdf_input),
+            },
+        );
+    }
+
+    /// [`Self::generate_slice`](Self::generate_slice) where only the nodes of
+    /// `map` run: those of its first row, or of a later one. A later row that
+    /// keeps the prefix runs what varies and reads Y, and the rest of what
+    /// varies when it keeps nothing.
+    pub fn generate_mapped_slice(
+        &self,
+        inputs: &GraphInputs,
+        slice_size: usize,
+        scratch: &mut CompiledScratch,
+        outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
+        map: &ExecutionMap,
+        row: SectionRow,
+    ) {
+        let (later, keep_xz_prefix) = match row {
+            SectionRow::First => (false, false),
+            SectionRow::Later { keep_xz_prefix } => (true, keep_xz_prefix),
+        };
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: Some(map),
+                later,
+                keep_xz_prefix,
+                sdf_input: None,
+            },
+        );
     }
 
     fn run_slice(
@@ -2577,16 +2803,10 @@ impl CompiledGraph {
         slice_size: usize,
         scratch: &mut CompiledScratch,
         outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
-        xz_prefix_cached: bool,
-        sdf_input: Option<&[f32]>,
+        plan: SlicePlan<'_>,
     ) {
-        let start = if xz_prefix_cached {
-            self.xz_prefix_len
-        } else {
-            0
-        };
         scratch.prepare(self.slot_count, slice_size);
-        if let Some(sdf_input) = sdf_input {
+        if let Some(sdf_input) = plan.sdf_input {
             for (node, &first) in self.nodes.iter().zip(&self.slots) {
                 if matches!(node.kind, NodeKind::InputSdf) {
                     scratch.buffers[first].clear();
@@ -2594,24 +2814,88 @@ impl CompiledGraph {
                 }
             }
         }
-        for (i, node) in self.nodes.iter().enumerate().skip(start) {
-            if sdf_input.is_some() && matches!(node.kind, NodeKind::InputSdf) {
+        // What one node computes.
+        let mut evaluate = |node: usize| {
+            scratch.evaluate(
+                self,
+                &self.nodes[node],
+                self.slots[node],
+                inputs,
+                slice_size,
+            );
+        };
+        let map = match plan {
+            SlicePlan {
+                map: Some(map),
+                later: false,
+                ..
+            } => {
+                for &node in &map.first_row {
+                    evaluate(node);
+                }
+                Some(map)
+            }
+            SlicePlan {
+                map: Some(map),
+                keep_xz_prefix: true,
+                ..
+            } => {
+                for &node in &map.later_rows {
+                    evaluate(node);
+                }
+                Some(map)
+            }
+            SlicePlan { map: Some(map), .. } => {
+                for &node in &map.later_rows_without_prefix {
+                    evaluate(node);
+                }
+                Some(map)
+            }
+            // An SDF input is what a brush gives: a node that is one is
+            // filled above and not computed.
+            SlicePlan {
+                sdf_input: Some(_), ..
+            } => {
+                for node in 0..self.nodes.len() {
+                    if !matches!(self.nodes[node].kind, NodeKind::InputSdf) {
+                        evaluate(node);
+                    }
+                }
+                None
+            }
+            SlicePlan {
+                keep_xz_prefix: true,
+                ..
+            } => {
+                for node in self.xz_prefix_len..self.nodes.len() {
+                    evaluate(node);
+                }
+                None
+            }
+            SlicePlan { .. } => {
+                for node in 0..self.nodes.len() {
+                    evaluate(node);
+                }
+                None
+            }
+        };
+        // An output of the prefix, or one that gives a single value over the
+        // section, was evaluated on the first row, and its buffer is still
+        // the one to read. One the map leaves out is not returned.
+        outputs.clear();
+        for (kind, node) in &self.outputs {
+            if map.is_some_and(|map| map.state[*node] == NodeState::Unused) {
                 continue;
             }
-            scratch.evaluate(self, node, self.slots[i], inputs, slice_size);
-        }
-        // An output of the prefix was evaluated on the first slice of the
-        // section, and its buffer is still the one to read.
-        outputs.clear();
-        for (kind, i) in &self.outputs {
-            if let Some(buffer) = scratch.buffers[self.slots[*i]].get(..slice_size) {
+            if let Some(buffer) = scratch.buffers[self.slots[*node]].get(..slice_size) {
                 outputs.push((*kind, buffer.to_vec()));
             }
         }
     }
 
     /// The column a port reads: an output of the node it is wired to, or
-    /// zeros where nothing is. Both have a value per voxel of the slice.
+    /// zeros where nothing is wired, or where that node has no such output.
+    /// Both have a value per voxel of the slice.
     fn column<'a>(
         &'a self,
         buffers: &'a [Vec<f32>],
@@ -2621,9 +2905,10 @@ impl CompiledGraph {
     ) -> &'a [f32] {
         port.as_ref()
             .and_then(|port| {
-                self.id_to_index.get(&port.node).map(|&node| {
-                    &buffers[self.slots[node] + usize::from(port.output)][..slice_size]
-                })
+                let node = self.id_to_index.get(&port.node)?;
+                let output = usize::from(port.output);
+                (output < self.nodes[*node].kind.output_count())
+                    .then(|| &buffers[self.slots[*node] + output][..slice_size])
             })
             .unwrap_or(&zeros[..slice_size])
     }
@@ -3897,6 +4182,131 @@ mod tests {
         );
         assert!(r.is_single_value());
         assert_eq!(r.min, 7.0);
+    }
+
+    /// A port naming an output its node has not reads zero, as one nothing
+    /// is wired to does.
+    #[test]
+    fn a_port_naming_an_output_its_node_has_not_reads_zero() {
+        let mut g = Graph::new();
+        let c = g.push(NodeKind::Constant(5.0));
+        // The last node of the graph read past its only output.
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::with_output(c, 3)),
+        });
+        let inputs = GraphInputs {
+            x: &[1.0, 2.0],
+            y: 3.0,
+            z: &[4.0, 5.0],
+        };
+        let mut outputs = Vec::new();
+        CompiledGraph::compile(&g).unwrap().generate_slice(
+            &inputs,
+            2,
+            &mut CompiledScratch::new(),
+            &mut outputs,
+            false,
+        );
+        assert_eq!(outputs, [(GraphOutput::Sdf, vec![0.0, 0.0])]);
+    }
+
+    /// The execution map of a section: what no gathered output needs is left
+    /// out, a node that gives one value over the section runs on its first
+    /// row only, and what varies runs on every row.
+    #[test]
+    fn an_execution_map_runs_what_the_gathered_outputs_need() {
+        let mut g = Graph::new();
+        let x = g.push(NodeKind::InputX);
+        let y = g.push(NodeKind::InputY);
+        let z = g.push(NodeKind::InputZ);
+        let twice = g.push(NodeKind::Constant(2.0));
+        let ground = g.push(NodeKind::Noise2D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            noise: crate::generators::simple::NoiseConfig::default(),
+        });
+        let height = g.push(NodeKind::Multiply {
+            a: Some(GraphPort::new(ground)),
+            b: Some(GraphPort::new(twice)),
+        });
+        let plane = g.push(NodeKind::SdfPlane {
+            y: Some(GraphPort::new(y)),
+            height: Some(GraphPort::new(height)),
+        });
+        let sdf = g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(plane)),
+        });
+        // Nothing reads the detail, and no output of the first map is the
+        // weight or the type.
+        let detail = g.push(NodeKind::Noise3D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(y)),
+            z: Some(GraphPort::new(z)),
+            noise: crate::generators::simple::NoiseConfig::default(),
+        });
+        let weight = g.push(NodeKind::OutputWeight {
+            a: Some(GraphPort::new(plane)),
+            layer: 0,
+        });
+        let kind = g.push(NodeKind::OutputType {
+            a: Some(GraphPort::new(twice)),
+        });
+        let compiled = CompiledGraph::compile(&g).expect("compile");
+        let index = |node| compiled.index_of(node).expect("in the graph");
+        let ranges = compiled.node_ranges(
+            Interval::new(100.0, 116.0),
+            Interval::new(-8.0, 8.0),
+            Interval::new(100.0, 116.0),
+        );
+        // What reads no Y comes first, and is kept from the first row on:
+        // X, Z, the constant, the noise of the ground, the height, and the
+        // type output, which reads the constant. What reads Y follows, in
+        // the order of the graph.
+        assert_eq!(compiled.xz_prefix_len(), 6);
+        assert_eq!(
+            compiled
+                .nodes()
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>(),
+            [x, z, twice, ground, height, kind, y, plane, detail, sdf, weight]
+        );
+
+        let map = compiled.execution_map(&ranges, &[index(sdf)]);
+        for (node, state) in [
+            (x, NodeState::Varying),
+            (y, NodeState::Varying),
+            (z, NodeState::Varying),
+            (twice, NodeState::Once),
+            (ground, NodeState::Varying),
+            (height, NodeState::Varying),
+            (plane, NodeState::Varying),
+            (sdf, NodeState::Varying),
+            (detail, NodeState::Unused),
+            (weight, NodeState::Unused),
+            (kind, NodeState::Unused),
+        ] {
+            assert_eq!(map.state()[index(node)], state, "node {node}");
+        }
+        assert_eq!(
+            map.first_row(),
+            [x, z, twice, ground, height, y, plane, sdf].map(index)
+        );
+        // X, Z and what they feed vary, but read no Y: the first row keeps
+        // them for the later ones.
+        assert_eq!(map.later_rows(), [y, plane, sdf].map(index));
+        assert_eq!(
+            map.later_rows_without_prefix(),
+            [x, z, ground, height, y, plane, sdf].map(index)
+        );
+
+        // The weight output needs the plane, and the type output is one
+        // value over the section: it runs once, like the constant it reads.
+        let map = compiled.execution_map(&ranges, &[index(sdf), index(weight), index(kind)]);
+        assert_eq!(map.state()[index(weight)], NodeState::Varying);
+        assert_eq!(map.state()[index(kind)], NodeState::Once);
+        assert_eq!(map.state()[index(detail)], NodeState::Unused);
+        assert_eq!(map.later_rows(), [y, plane, sdf, weight].map(index));
     }
 
     fn smooth_subtract_graph(a: f32, b: f32, smoothness: f32) -> (f32, f32) {

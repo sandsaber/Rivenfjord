@@ -4661,15 +4661,12 @@ pub struct VoxelGeneratorGraphGD {
     // Pinned VoxelGeneratorGraph members (upstream VoxelGeneratorGraph.xml).
     // -----------------------------------------------------------------
     /// How the generator fills a block: `sdf_clip_threshold`, `use_subdivision`,
-    /// `subdivision_size`, `use_xz_caching`, `debug_block_clipping` and
-    /// `texture_mode`, with upstream's defaults. Shared with every generator a
+    /// `subdivision_size`, `use_xz_caching`, `use_optimized_execution_map`,
+    /// `debug_block_clipping` and `texture_mode`, with upstream's defaults. Shared with every generator a
     /// terrain builds from this resource (see `create_core_generator`), which
     /// reads them at each block: one changed while the terrain runs holds from
     /// the next block on.
     settings: Arc<GraphGeneratorSettings>,
-    /// Pinned `use_optimized_execution_map` (stored; the compiled graph
-    /// already leaves out the nodes no output reads, and skips none per area).
-    use_optimized_execution_map_value: bool,
     /// Pinned `texture_mode` GDScript property (enum `TextureMode`).
     #[export]
     #[var(hint = ENUM, hint_string = "Mixel4,Single", get = get_texture_mode, set = set_texture_mode)]
@@ -4710,7 +4707,6 @@ impl IResource for VoxelGeneratorGraphGD {
             graph_data: PhantomVar::default(),
             // Pinned upstream defaults (VoxelGeneratorGraph.xml).
             settings: Arc::new(GraphGeneratorSettings::new()),
-            use_optimized_execution_map_value: true,
             debug_block_clipping: PhantomVar::default(),
             sdf_clip_threshold: PhantomVar::default(),
             subdivision_size: PhantomVar::default(),
@@ -5090,16 +5086,22 @@ impl VoxelGeneratorGraphGD {
         self.settings.set_texture_mode(mode);
     }
 
-    /// Pinned `use_optimized_execution_map` getter. Stored faithfully; the
-    /// Rust runtime has no per-area node-skipping execution map yet.
+    /// Pinned `use_optimized_execution_map` getter: whether a section of a
+    /// block runs only the nodes the outputs gathered there need. One no
+    /// gathered output reads is left out, and one the analysis gives a
+    /// single value over the section is computed on its first row only.
+    /// This port's map is upstream's in what it leaves out; it keeps a
+    /// single-valued node's buffer for the section instead of filling one.
     #[func]
     fn is_using_optimized_execution_map(&self) -> bool {
-        self.use_optimized_execution_map_value
+        self.settings.use_optimized_execution_map()
     }
 
+    /// Pinned `use_optimized_execution_map` setter. Holds from the next
+    /// block a terrain generates, whichever thread generates it.
     #[func]
     fn set_use_optimized_execution_map(&mut self, enabled: bool) {
-        self.use_optimized_execution_map_value = enabled;
+        self.settings.set_use_optimized_execution_map(enabled);
     }
 
     /// Pinned `use_subdivision` getter: whether `subdivision_size` is used.

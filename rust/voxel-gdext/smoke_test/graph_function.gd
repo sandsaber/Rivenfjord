@@ -46,6 +46,7 @@ func _ready() -> void:
 	function_nodes()
 	graph_data_round_trips()
 	block_clipping()
+	execution_map()
 	await terrain_generates_from_the_graph()
 	await tuning_holds_for_the_terrain()
 	await blocky_terrain_from_a_graph()
@@ -1054,6 +1055,121 @@ func block_clipping() -> void:
 	)
 
 
+## Whether two blocks hold the same voxel in the four channels a graph
+## writes.
+func _same_block(a: VoxelBuffer, b: VoxelBuffer) -> bool:
+	for channel in [
+		VoxelBuffer.CHANNEL_SDF, VoxelBuffer.CHANNEL_TYPE,
+		VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.CHANNEL_WEIGHTS,
+	]:
+		for z in 16:
+			for y in 16:
+				for x in 16:
+					if a.get_voxel(x, y, z, channel) != b.get_voxel(x, y, z, channel):
+						return false
+	return true
+
+
+## `use_optimized_execution_map`: a section of a block runs only the nodes
+## the outputs gathered there need. The blocks are the same with it on and
+## off, with the XZ cache on and off: where the ground crosses the block,
+## and where it is all air or all matter, in which the weights are not
+## gathered and their noises are left out. The graph has what the map goes
+## by: a node of one value, two weights off a noise each, and a noise no
+## output reads.
+func execution_map() -> void:
+	var generator := VoxelGeneratorGraph.new()
+	var function: VoxelGraphFunction = generator.get_main_function()
+	var x: int = function.create_node(function.NODE_INPUT_X, Vector2.ZERO, 0)
+	var y: int = function.create_node(function.NODE_INPUT_Y, Vector2.ZERO, 0)
+	var z: int = function.create_node(function.NODE_INPUT_Z, Vector2.ZERO, 0)
+	var ground: int = function.create_node(function.NODE_SDF_PLANE, Vector2.ZERO, 0)
+	function.set_node_default_input(ground, 1, 10.0)
+	function.add_connection(y, 0, ground, 0)
+	var sdf: int = function.create_node(function.NODE_OUTPUT_SDF, Vector2.ZERO, 0)
+	function.add_connection(ground, 0, sdf, 0)
+	# A weight on each of two layers, from a noise of its own.
+	for entry in [[0, 0.05, 11], [3, 0.02, 5]]:
+		var noise := FastNoiseLite.new()
+		noise.seed = int(entry[2])
+		noise.frequency = float(entry[1])
+		var node: int = function.create_node(function.NODE_NOISE_2D, Vector2.ZERO, 0)
+		function.set_node_param(node, 0, noise)
+		function.add_connection(x, 0, node, 0)
+		function.add_connection(z, 0, node, 1)
+		var weight: int = function.create_node(function.NODE_OUTPUT_WEIGHT, Vector2.ZERO, 0)
+		function.set_node_param_by_name(weight, "layer", int(entry[0]))
+		function.add_connection(node, 0, weight, 0)
+	# A type of one value, and a noise no output reads.
+	var kind: int = function.create_node(function.NODE_CONSTANT, Vector2.ZERO, 0)
+	function.set_node_param(kind, 0, 2.0)
+	var type_node: int = function.create_node(function.NODE_OUTPUT_TYPE, Vector2.ZERO, 0)
+	function.add_connection(kind, 0, type_node, 0)
+	var unused: int = function.create_node(function.NODE_NOISE_3D, Vector2.ZERO, 0)
+	function.set_node_param(unused, 0, FastNoiseLite.new())
+	var coordinates: Array = [x, y, z]
+	for input in 3:
+		function.add_connection(coordinates[input], 0, unused, input)
+	_ok(generator.compile().get("success") == true, "the graph lowers")
+
+	_ok(
+		generator.is_using_optimized_execution_map(),
+		"the execution map is on by default, as upstream's"
+	)
+	# The ground at `y = 10` crosses the first block and lies under the
+	# second, which is all air, and over the third, which is all matter.
+	var origins: Array = [Vector3i.ZERO, Vector3i(0, 32, 0), Vector3i(0, -32, 0)]
+	var reference: Array[VoxelBuffer] = []
+	for origin: Vector3i in origins:
+		reference.append(_every_channel_block(generator, origin))
+	# Every voxel of the block the ground crosses has the type, and some of
+	# its matter has a weight: a noise gives values below zero too, which
+	# take none.
+	var crossed: VoxelBuffer = reference[0]
+	var weighted := 0
+	var typed := true
+	for dz in 16:
+		for dy in 16:
+			for dx in 16:
+				if crossed.get_voxel(dx, dy, dz, VoxelBuffer.CHANNEL_TYPE) != 2:
+					typed = false
+				if crossed.get_voxel(dx, dy, dz, VoxelBuffer.CHANNEL_WEIGHTS) != 0:
+					weighted += 1
+	_ok(
+		typed and weighted > 0,
+		"the block the ground crosses has the type everywhere, and weights (%d voxels)" % weighted
+	)
+	# In the block that is all air nothing gives a texture: the weights are
+	# what a new buffer holds.
+	var empty := VoxelBuffer.new()
+	empty.create(16, 16, 16)
+	empty.set_channel_depth(VoxelBuffer.CHANNEL_WEIGHTS, VoxelBuffer.DEPTH_16_BIT)
+	var bare: int = empty.get_voxel(0, 0, 0, VoxelBuffer.CHANNEL_WEIGHTS)
+	var untouched := true
+	for pos: Vector3i in [Vector3i.ZERO, Vector3i(7, 3, 11), Vector3i(15, 15, 15)]:
+		if reference[1].get_voxel(pos.x, pos.y, pos.z, VoxelBuffer.CHANNEL_WEIGHTS) != bare:
+			untouched = false
+	_ok(untouched, "and the one that is all air keeps the weights a new buffer has (%d)" % bare)
+	for map: bool in [false, true]:
+		generator.set_use_optimized_execution_map(map)
+		_ok(
+			generator.is_using_optimized_execution_map() == map,
+			"the execution map reads back %s" % map
+		)
+		for caching: bool in [false, true]:
+			generator.set_use_xz_caching(caching)
+			var same := true
+			for i in origins.size():
+				if not _same_block(reference[i], _every_channel_block(generator, origins[i])):
+					same = false
+			_ok(
+				same,
+				"the three blocks are the same with the execution map %s and the XZ cache %s"
+				% ["on" if map else "off", "on" if caching else "off"]
+			)
+	generator.set_use_xz_caching(true)
+
+
 ## A terrain generates what the graph says, through the main function.
 func terrain_generates_from_the_graph() -> void:
 	var generator := VoxelGeneratorGraph.new()
@@ -1181,6 +1297,11 @@ func tuning_holds_for_the_terrain() -> void:
 	viewer.position = Vector3(48.0, 0.0, 48.0)
 	value = await holds.call(Vector3i(48, 0, 48))
 	_ok(_near(value, 1.75, 1e-3), "and the XZ cache off leaves them the same (%f)" % value)
+
+	generator.set_use_optimized_execution_map(false)
+	viewer.position = Vector3(-48.0, 0.0, 48.0)
+	value = await holds.call(Vector3i(-48, 0, 48))
+	_ok(_near(value, 1.75, 1e-3), "and the execution map off leaves them the same (%f)" % value)
 
 	terrain.queue_free()
 	await get_tree().process_frame

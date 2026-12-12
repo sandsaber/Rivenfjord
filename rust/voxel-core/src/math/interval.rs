@@ -54,7 +54,18 @@ pub struct OptionalInterval {
 
 impl Interval {
     /// Create `[min, max]`. In debug builds, asserts `min <= max`.
+    ///
+    /// A bound that is not a number bounds nothing, and makes the whole
+    /// range: the analysis of a graph subtracts infinite ranges, which the
+    /// kinds without one give, where the voxels get numbers, and infinity
+    /// less infinity is not one.
     pub fn new(min: f32, max: f32) -> Self {
+        if min.is_nan() || max.is_nan() {
+            return Self {
+                min: f32::NEG_INFINITY,
+                max: f32::INFINITY,
+            };
+        }
         debug_assert!(min <= max, "Interval min > max: {min} > {max}");
         Self { min, max }
     }
@@ -62,12 +73,17 @@ impl Interval {
     /// `[v, v]`. Matches `from_single_value`.
     #[inline]
     pub fn single(v: f32) -> Self {
-        Self { min: v, max: v }
+        Self::new(v, v)
     }
 
     /// `min(a,b)..max(a,b)`. Matches `from_unordered_values`.
     #[inline]
     pub fn from_unordered(a: f32, b: f32) -> Self {
+        // `min` and `max` skip a value that is not a number, and would make
+        // the other one the whole range.
+        if a.is_nan() || b.is_nan() {
+            return Self::infinity();
+        }
         Self::new(funcs::min(a, b), funcs::max(a, b))
     }
 
@@ -796,5 +812,26 @@ mod tests {
         // First quadrant only: result stays in [0, π/2].
         let r = atan2(Interval::new(1.0, 2.0), Interval::new(1.0, 2.0), None);
         assert!(r.min >= -1e-5 && r.max <= PI_F32 / 2.0 + 1e-5);
+    }
+
+    /// A bound that is not a number makes the whole range: an operation on
+    /// infinite ranges gives one where the voxels get numbers, and such a
+    /// range concludes nothing, neither a clip nor a single value.
+    #[test]
+    fn a_bound_that_is_not_a_number_makes_the_whole_range() {
+        for (min, max) in [(f32::NAN, f32::NAN), (f32::NAN, 5.0), (-5.0, f32::NAN)] {
+            let range = Interval::new(min, max);
+            assert_eq!(range, Interval::infinity());
+            assert!(!range.is_single_value());
+        }
+        // Infinity less infinity, as the analysis of a graph comes to it.
+        let whole = Interval::infinity();
+        assert_eq!(whole - whole, Interval::infinity());
+        assert_eq!(Interval::single(f32::NAN), Interval::infinity());
+        assert_eq!(
+            Interval::from_unordered(f32::NAN, 2.0),
+            Interval::infinity()
+        );
+        assert_eq!(Interval::new(-5.0, 5.0), Interval::new(-5.0, 5.0));
     }
 }

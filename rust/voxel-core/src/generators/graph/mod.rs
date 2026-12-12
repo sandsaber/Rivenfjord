@@ -44,8 +44,9 @@ pub use generator_graph::{
 pub use runtime::{
     expression_inputs_from_spec, graph_to_json, node_kind_from_spec, node_kind_from_spec_full,
     node_kind_from_spec_with_ints, node_kind_to_spec, optional_graph_port, CompiledGraph,
-    CompiledScratch, Graph, GraphInputs, GraphNode, GraphNodeId, GraphOutput, GraphParam,
-    GraphPort, GraphScratch, ImageFilter, NodeKind, NodeSpec, TopoError, VectorComponent,
+    CompiledScratch, ExecutionMap, Graph, GraphInputs, GraphNode, GraphNodeId, GraphOutput,
+    GraphParam, GraphPort, GraphScratch, ImageFilter, NodeKind, NodeSpec, NodeState, SectionRow,
+    TopoError, VectorComponent,
 };
 pub use sphere_bake::{
     bake_sphere_bumpmap, bake_sphere_normalmap, panorama_direction, SphereBakeError,

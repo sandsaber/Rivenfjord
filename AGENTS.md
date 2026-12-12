@@ -159,8 +159,9 @@ give (the port's noise and Godot's, which are the same bits, a gradient,
 `FastNoise2` and the spots) with the range each has over a box, the sphere
 heightmap, the outputs other than the SDF (a type, a single texture, weights
 in both texture modes, and a blocky terrain from a graph), the performance
-tuning on a generator and changed while a terrain runs, and the port's first
-model of a graph on the same nodes), `mesher_api.tscn` (mesher build/material/palette behavior,
+tuning on a generator and changed while a terrain runs, the execution map
+leaving out what no gathered output needs and giving the same blocks on and
+off, and the port's first model of a graph on the same nodes), `mesher_api.tscn` (mesher build/material/palette behavior,
 `VoxelRaycastResult` members and the loader of `.vox` files),
 `instancer_library.tscn` (an instancer taking
 its items from a `VoxelInstanceLibrary`: mesh levels of detail, removals,
