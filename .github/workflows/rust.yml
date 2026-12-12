@@ -59,6 +59,11 @@ jobs:
           cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings
           cargo test --locked -p voxel-gdext --features script-callbacks
 
+      - name: Optional Zstandard codec and script callbacks
+        run: |
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked --workspace --all-features
+
       - name: Release build
         run: cargo build --locked --workspace --release
 
@@ -107,7 +112,12 @@ jobs:
       - name: Run Godot smoke tests (19 checks)
         # A plain build leaves out the two script classes; the driver skips
         # their check. `--script-callbacks` builds with them and runs all 19.
-        run: ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks
+        run: |
+          ./voxel-gdext/smoke_test/run_smoke_test.sh --release
+          ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
+
+      - name: Verify the native release ZIP in a fresh project
+        run: python3 scripts/package-desktop.py
 
   android-smoke:
     if: github.event_name == 'workflow_dispatch'

@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Build a native Godot add-on and verify the archive in an empty project."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SMOKE = ROOT / "voxel-gdext/smoke_test"
+
+
+def dependency_notices(features):
+    """Include license notices from the exact normal dependencies Cargo resolved."""
+    host = next(line.split()[1] for line in subprocess.check_output(
+        ["rustc", "-vV"], text=True, cwd=ROOT
+    ).splitlines() if line.startswith("host:"))
+    cargo_flags = ["--locked"]
+    tree = subprocess.check_output(
+        ["cargo", "tree", *cargo_flags, "--edges", "normal", "--prefix", "none",
+         "--no-dedupe", "--target", host, "-p", "voxel-gdext", *features],
+        text=True, cwd=ROOT,
+    )
+    selected = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", *cargo_flags, "--format-version", "1",
+         "--filter-platform", host, *features], text=True, cwd=ROOT,
+    ))
+    scalar = ROOT / "voxel-core/src/generators/fast_noise2/scalar.rs"
+    notices = ["FastNoise2\n" + scalar.read_text().split("//!", 1)[0].strip()]
+    for crate in metadata["packages"]:
+        name, version = crate["name"], crate["version"]
+        if (name, "v" + version) not in selected or name.startswith("voxel-"):
+            continue
+        root = Path(crate["manifest_path"]).parent
+        notices.append(f"{name} {version} ({crate['license']})\nhttps://crates.io/crates/{name}/{version}")
+        if name == "fastnoise-lite":
+            notices.append((root / "src/lib.rs").read_text().split("// SOFTWARE.", 1)[0] + "// SOFTWARE.")
+            notices.append((root / "PATCH.md").read_text())
+        elif name == "godot" or name.startswith("godot-"):
+            notices.append("Copyright (c) godot-rust, Bromeon and contributors. MPL 2.0.")
+        else:
+            files = sorted(f for f in root.iterdir() if f.name.startswith(
+                ("COPYRIGHT", "LICENSE", "LICENCE")) and f.is_file())
+            if name == "zstd-sys":
+                files.append(root / "zstd/LICENSE")
+            if not files:
+                raise SystemExit(f"Missing packaged license for {name} {version}")
+            notices.extend(f.read_text() for f in files)
+    return "\n\n".join(notices)
+
+
+def verify(archive, expected_scripts):
+    with tempfile.TemporaryDirectory(prefix="voxel-package-") as directory:
+        project = Path(directory)
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(project)
+        (project / "project.godot").write_text(
+            'config_version=5\n[application]\nconfig/name="Voxel package check"\n'
+            '[editor_plugins]\nenabled=PackedStringArray("res://addons/voxel_graph_editor/plugin.cfg")\n'
+        )
+        shutil.copy(SMOKE / "runtime_process.gd", project)
+        # No explicit GDExtension resource. The editor must discover the
+        # packaged descriptor, then a separate game process must load it.
+        (project / "main.tscn").write_text(
+            '[gd_scene load_steps=2 format=3]\n'
+            '[ext_resource type="Script" path="res://runtime_process.gd" id="1"]\n'
+            '[node name="Test" type="Node3D"]\nscript = ExtResource("1")\n'
+        )
+        (project / "check.gd").write_text(
+            'extends SceneTree\nfunc _initialize():\n'
+            f'    var expected := {str(expected_scripts).lower()}\n'
+            '    var valid := ClassDB.class_exists("VoxelTerrain")\n'
+            '    for type in ["VoxelGeneratorScript", "VoxelStreamScript"]:\n'
+            '        valid = valid and ClassDB.class_exists(type) == expected\n'
+            '    quit(0 if valid else 1)\n'
+        )
+        # On Godot 4.7.2 an immediate headless exit on first discovery can
+        # crash even with one empty RefCounted extension class. Allow the
+        # editor to finish initialization before also checking --import.
+        for args in (["--editor", "--quit-after", "60"], ["--import"],
+                     ["--script", "check.gd"], ["main.tscn"]):
+            result = subprocess.run(
+                [os.getenv("GODOT", "godot"), "--headless", "--path", directory, *args],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
+            )
+            if result.returncode or any(marker in result.stdout for marker in (
+                "ERROR:", "panicked at", "ObjectDB instances leaked", "[runtime] FAIL",
+            )):
+                raise SystemExit(f"Godot {args} exited {result.returncode}\n{result.stdout}")
+            if args[0] == "--editor" and "VoxelGraphEditor: plugin entered tree" not in result.stdout:
+                raise SystemExit("Graph editor did not initialize\n" + result.stdout)
+            if args == ["main.tscn"]:
+                if "[runtime] DONE with 0 failure(s)" not in result.stdout:
+                    raise SystemExit(result.stdout)
+                print(result.stdout.strip())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--script-callbacks", action="store_true")
+    parser.add_argument("--zstd", action="store_true")
+    args = parser.parse_args()
+    system = platform.system().lower()
+    arch = platform.machine().lower()
+    arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(arch, arch)
+    if system not in {"linux", "windows", "darwin"} or arch not in {"x86_64", "arm64"}:
+        parser.error(f"Unsupported desktop platform {system}/{arch}")
+    system = "macos" if system == "darwin" else system
+    features = []
+    if args.script_callbacks:
+        features.append("script-callbacks")
+    if args.zstd:
+        features.append("zstd")
+    command = ["cargo", "build", "--locked", "--release", "-p", "voxel-gdext",
+               "--message-format=json-render-diagnostics"]
+    feature_flags = [arg for feature in features for arg in ("--features", feature)]
+    command.extend(feature_flags)
+    messages = subprocess.check_output(command, cwd=ROOT, text=True)
+    artifact, = [
+        Path(filename)
+        for event in map(json.loads, messages.splitlines())
+        if event["reason"] == "compiler-artifact" and event["target"]["name"] == "voxel_gdext"
+        for filename in event["filenames"]
+        if Path(filename).suffix in {".so", ".dll", ".dylib"}
+    ]
+    name = "-".join(["voxel", system, arch, *features]) + ".zip"
+    out = ROOT / "target/packages"
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as directory:
+        archive = Path(directory) / name
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
+            package.write(artifact, f"addons/voxel/{artifact.name}")
+            package.write(ROOT.parent / "LICENSE.md", "addons/voxel/LICENSE.md")
+            package.writestr("addons/voxel/THIRD_PARTY.txt", dependency_notices(feature_flags))
+            for file in sorted((SMOKE / "addons/voxel_graph_editor").iterdir()):
+                if file.suffix in {".gd", ".cfg", ".uid"}:
+                    package.write(file, file.relative_to(SMOKE))
+            package.writestr(
+                "addons/voxel/voxel_gdext.gdextension",
+                '[configuration]\nentry_symbol = "gdext_rust_init"\n'
+                'compatibility_minimum = "4.7"\nreloadable = false\n\n[libraries]\n'
+                f'{system}.{arch} = "res://addons/voxel/{artifact.name}"\n',
+            )
+        verify(archive, args.script_callbacks)
+        archive.replace(out / name)
+    print(out / name)
+
+
+if __name__ == "__main__":
+    main()
