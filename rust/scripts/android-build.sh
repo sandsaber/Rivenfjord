@@ -159,10 +159,11 @@ fi
 
 # --- locate + report the produced .so --------------------------------------
 if [[ "$OUT_TYPE" == "cdylib" ]]; then
+    OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
     if [[ "$CRATE" == "gdext" ]]; then
-        SO="target/$TARGET/$PROFILE/libvoxel_gdext.so"
+        SO="$OUTPUT_DIR/libvoxel_gdext.so"
     else
-        SO="$(find "target/$TARGET/$PROFILE/deps" -name 'libvoxel_core-*.so' | head -1)"
+        SO="$(find "$OUTPUT_DIR/deps" -name 'libvoxel_core-*.so' | head -1)"
     fi
     if [[ -z "$SO" || ! -f "$SO" ]]; then
         echo "produced .so not found" >&2
