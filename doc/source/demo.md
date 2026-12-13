@@ -41,6 +41,25 @@ landscape. A `VoxelViewer` follows the camera, with a view distance of 192
 and five levels of terrain detail. The water is animated and supports
 swimming. The jetty, boat and crystals are scenery.
 
+## Carve a passage through the island
+
+![The island and cabin below the mountain pass](images/high-pass.webp)
+
+Press **2** for the jetty. Fly towards the small wooded island and descend
+to the waterline. Use the wheel to select a large brush. Left-click the
+bank, then aim deeper into the hollow as each section opens up.
+
+| Before | After |
+| --- | --- |
+| ![Grassy bank above the waterline](images/island-before.webp) | ![A water-level arch through the bank](images/island-arch.webp) |
+
+For this comparison we kept the camera fixed and scripted ten overlapping
+spherical cuts in the terrain SDF. Each cut had a radius of 3.6 metres.
+The water plane was already there. Removing rock exposed the water
+inside the new passage.
+
+![Looking from inside the carved arch towards the cabin across the bay](images/arch-view.webp)
+
 ## Open a wall
 
 1. Press **1** and aim at the timber beside the window. Roll the mouse
@@ -68,6 +87,8 @@ supplies a material palette. Animated meshes, automatic texture transfer,
 debris and structural collapse are outside this example.
 
 ## Dig into the hillside
+
+![A continuous rocky ceiling curves over the entrance to the crystal cave](images/cave-mouth.webp)
 
 Press **3** to enter the cave and **L** to toggle the lamp. Follow the
 crystals towards daylight. Use the same buttons on rock to remove or add
