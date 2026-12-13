@@ -31,7 +31,7 @@ impl SlabPermit {
             - 1;
         let wanted = count.div_ceil(grain).min(columns.div_ceil(8)) - 1;
         let mut added = 0;
-        let _ = SLAB_HELPERS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+        let _ = SLAB_HELPERS.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
             added = cap.saturating_sub(used).min(wanted);
             Some(used + added)
         });

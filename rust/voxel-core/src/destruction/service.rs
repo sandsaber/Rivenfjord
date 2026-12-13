@@ -60,7 +60,7 @@ impl Workers {
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<mpsc::Receiver<T>, &'static str> {
         self.outstanding
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_add(bytes).filter(|v| *v <= MAX_INPUT_BYTES)
             })
             .map_err(|_| "destruction queue byte limit exceeded")?;
