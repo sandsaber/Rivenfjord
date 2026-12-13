@@ -28,17 +28,16 @@ the jetty, **3** for the cave, **4** for the summit or **Esc** for controls.
 
 ### Shattered Coast
 
-Press **5** to visit the fortress or **8** to face a stone wall. Cut
-through the masonry, restore it, then fly down to the bridge and remove
-both supports of a span. The engine finds detached pieces and hands
-them to Godot as editable rigid bodies.
+Press **8**, aim between two arched windows and **middle-click**.
+Pieces of the wall break loose, taking their stonework and trim with
+them. Scroll to change the radius. Left-click to cut a clean opening
+or press **5** to fly back to the fortress overlook.
 
-![Four falling rocks punch through the north wall and bring down the tower roof](doc/source/images/shattered/collapse.webp)
+![Five rocks strike the north wall, towers and falling roof in Shattered Coast](doc/source/images/shattered/collapse.webp)
 
 or [run the rockfall example](doc/source/shattered-coast.md#record-the-rockfall).
-Jolt supplies the contacts. Each impact cuts the piece it actually hits.
-When the supports give way, intact sections carry their original trim
-and flags as they fall.
+Four impacts turn 33,833 solid samples into moving debris. The fifth
+stone hits the loose roof. Jolt handles the collision and the fall.
 
 | Smooth cut | Cube cut |
 | --- | --- |
@@ -48,7 +47,7 @@ Use **V** for the mesher, **B** for the brush, **C** for the building
 material and **R** for restoration. The [fortress walkthrough](doc/source/shattered-coast.md)
 covers the controls, support model and save behaviour.
 
-To try this on your own closed mesh, see the [first-hit example](doc/source/fracture.md).
+To try this on your own closed mesh, see the [impact example](doc/source/fracture.md#knock-material-loose).
 The add-on can keep the original model until the first edit, transfer
 UVs and materials to its voxel surface, and use a different finish
 inside the cut.

@@ -88,18 +88,45 @@ unsupported cycles as units in the structural graph. It returns a cleared
 occupancy mask to the fragment extractor. After validating all crop sizes,
 the extractor tags each fragment's samples in turn and transfers them in
 storage order. Overlapping crops retain the two positive layers used for
-normals. A solid sample can belong to only one body. Dynamic objects
+normals. A solid sample can belong to only one body.
+
+**Impacts.** An [impact](../voxel-core/src/destruction/impact.rs)
+collects negative samples in the contact capsule. A source-grid hash
+roughens the rim. Up to four levels of oblique splits produce at most
+16 groups with stable tie-breaking. The shared extractor negates the
+distance across newly exposed boundaries so adjacent smooth surfaces
+agree at edge crossings. It transfers paint with the occupied samples.
+The binding runs the support check on the remainder and meshes all the
+outputs under one vertex budget before publishing the worker result.
+
+The [actor](../demo/addons/rivenfjord/fracture.gd) keeps the last wall
+visible while the [pool](../demo/addons/rivenfjord/debris.gd) prepares
+the reserved bodies under its normal frame budget. New collision shapes
+and meshes stay inactive until both sides are ready. A cancelled impact
+discards hidden tiles and returns the bodies to the pool. Ordinary cut
+requests retain their existing eviction policy. The [handoff regression](../demo/tools/impact_check.gd)
+exercises one installation per frame and cancellation after a first hit.
+
+**Contact shapes.** Static actors keep triangle collisions. Moving objects
 use [compound boxes](../voxel-core/src/destruction/debris.rs) and a
-diagonal inertia tensor in object axes. The collision budget can trade
-small openings for fewer shapes. Test rays through doorways as well as
-body counts. Static actors keep triangle collisions.
+diagonal inertia tensor in object axes. Fresh, compact impact fragments
+can use a single inset convex hull. This reduces interlocking between
+neighbouring voxel steps. Multiple islands, gaps of two or more cells
+on an axis, thin or sparse crops and fields above 65,536 samples fall
+back to boxes. A later edit of a moving piece also uses boxes. Both
+approximations can bridge small openings. The [core tests](../voxel-core/tests/destruction_impact.rs)
+check shared edges, paint, doorways, attachment points, archive replay
+and exact ownership by sample position.
 
 The [fortress graph](../demo/fortress/structure.gd) checks each authored
 support contact against the edited field. The [district](../demo/fortress/district.gd)
 publishes a wave before evaluating the next one. Its distance thresholds
 separate unloading from re-entry. This bounds the lifetime of editable
 instances while retaining the source scene. Reload requires stable piece
-names and restores the actors before their debris.
+names and restores the actors before their debris. The [trim resolver](../demo/fortress/attachments.gd)
+compares attachment points in the source model frame across the static
+and moving fields, including after reload. The closest surviving solid
+within four pitches owns the ornament.
 
 **Streaming.** The [terrain save terminals](../voxel-core/src/streams/persistence_task.rs)
 separate a write from a flush and keep the block revision and operation
