@@ -20,7 +20,7 @@ use voxel_core::destruction::{
 };
 use voxel_core::math::{
     conv::{ceil_to_int, floor_to_int},
-    Box3i,
+    Box3i, Vector3f,
 };
 
 static WORKERS: Mutex<Option<Workers>> = Mutex::new(None);
@@ -31,10 +31,19 @@ pub(crate) fn shutdown() {
     TEMPLATES.clear();
 }
 
+struct Impact {
+    center: Vector3f,
+    end: Vector3f,
+    radius: f32,
+    pieces: usize,
+}
+
 struct Output {
     volume: Volume,
     tiles: VecDeque<Tile>,
     fragments: Vec<Output>,
+    impact_pieces: usize,
+    impact_samples: usize,
     elapsed_us: i64,
     prepared: bool,
     cache_hit: bool,
@@ -46,6 +55,8 @@ impl Output {
             volume,
             tiles: VecDeque::new(),
             fragments: Vec::new(),
+            impact_pieces: 0,
+            impact_samples: 0,
             elapsed_us: 0,
             prepared: false,
             cache_hit: false,
@@ -158,6 +169,82 @@ impl RivenVolumeGD {
             Err(message) => self.fail(message),
         }
     }
+    fn rebuild_field(
+        &mut self,
+        threaded: bool,
+        support_faces: i32,
+        max_fragments: i32,
+        min_samples: i32,
+        anchors: VarArray,
+        impact: Option<Impact>,
+    ) -> bool {
+        let Some(mut volume) = self.volume().cloned() else {
+            return self.fail("missing field");
+        };
+        if !(-1..=64).contains(&support_faces)
+            || !(0..=256).contains(&max_fragments)
+            || min_samples < 0
+            || anchors.len() > 256
+        {
+            return self.fail("invalid structure settings");
+        }
+        let mut boxes = Vec::new();
+        for entry in anchors.iter_shared() {
+            let Ok(a) = entry.try_to::<Aabb>() else {
+                return self.fail("anchor must be AABB");
+            };
+            let lo = (core(a.position) - volume.origin()) / volume.blueprint().pitch();
+            let hi = lo + core(a.size) / volume.blueprint().pitch();
+            if (0..3).any(|i| {
+                !lo[i].is_finite()
+                    || !hi[i].is_finite()
+                    || lo[i] >= hi[i]
+                    || lo[i].abs() > 1e8
+                    || hi[i].abs() > 1e8
+            }) {
+                return self.fail("invalid anchor bounds");
+            }
+            boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
+        }
+        self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
+            let mut parts = Vec::new();
+            if let Some(hit) = impact {
+                parts = volume.impact(
+                    hit.center,
+                    hit.end,
+                    hit.radius,
+                    hit.pieces,
+                    min_samples as usize,
+                )?;
+                if parts.is_empty() {
+                    return Ok(Output::new(volume));
+                }
+            }
+            let impact_pieces = parts.len();
+            let impact_samples = parts.iter().map(Volume::solid_count).sum();
+            if support_faces >= 0 && max_fragments > 0 {
+                parts.extend(volume.detach(
+                    &boxes,
+                    SupportConfig {
+                        faces: (support_faces as u8) & 63,
+                        keep_largest: support_faces == 64,
+                        min_samples: min_samples as usize,
+                        max_fragments: max_fragments as usize,
+                        ..Default::default()
+                    },
+                )?);
+            }
+            let mut remaining = 3_000_000;
+            let mut out = Output::remesh(volume, &mut remaining)?;
+            out.impact_pieces = impact_pieces;
+            out.impact_samples = impact_samples;
+            for part in parts {
+                out.fragments.push(Output::remesh(part, &mut remaining)?);
+            }
+            Ok(out)
+        })
+    }
+
     fn has_pending_output(&self) -> bool {
         self.current
             .as_ref()
@@ -371,6 +458,10 @@ impl RivenVolumeGD {
         out.set("prepare_us", self.prepare_us);
         out.set("mesh_us", self.mesh_us);
         out.set("cache_hit", self.cache_hit);
+        if let Some(output) = &self.current {
+            out.set("impact_pieces", output.impact_pieces as i64);
+            out.set("impact_samples", output.impact_samples as i64);
+        }
         if let Some(v) = self.volume() {
             let s = v.size();
             out.set("size", Vector3i::new(s.x, s.y, s.z));
@@ -443,56 +534,46 @@ impl RivenVolumeGD {
         min_samples: i32,
         anchors: VarArray,
     ) -> bool {
-        let Some(mut volume) = self.volume().cloned() else {
-            return self.fail("missing field");
+        self.rebuild_field(
+            threaded,
+            support_faces,
+            max_fragments,
+            min_samples,
+            anchors,
+            None,
+        )
+    }
+
+    /// Fracture the contact region before testing the surviving supports.
+    /// Drain the struck pieces first, then any additional unsupported islands.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_impact(
+        &mut self,
+        center: Vector3,
+        end: Vector3,
+        radius: f32,
+        pieces: i32,
+        threaded: bool,
+        support_faces: i32,
+        max_fragments: i32,
+        min_samples: i32,
+        anchors: VarArray,
+    ) -> bool {
+        let hit = Impact {
+            center: core(center),
+            end: core(end),
+            radius,
+            pieces: pieces as usize,
         };
-        if !(-1..=64).contains(&support_faces)
-            || !(0..=256).contains(&max_fragments)
-            || min_samples < 0
-            || anchors.len() > 256
-        {
-            return self.fail("invalid structure settings");
-        }
-        let mut boxes = Vec::new();
-        for entry in anchors.iter_shared() {
-            let Ok(a) = entry.try_to::<Aabb>() else {
-                return self.fail("anchor must be AABB");
-            };
-            let lo = (core(a.position) - volume.origin()) / volume.blueprint().pitch();
-            let hi = lo + core(a.size) / volume.blueprint().pitch();
-            if (0..3).any(|i| {
-                !lo[i].is_finite()
-                    || !hi[i].is_finite()
-                    || lo[i] >= hi[i]
-                    || lo[i].abs() > 1e8
-                    || hi[i].abs() > 1e8
-            }) {
-                return self.fail("invalid anchor bounds");
-            }
-            boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
-        }
-        self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
-            let parts = if support_faces >= 0 && max_fragments > 0 {
-                volume.detach(
-                    &boxes,
-                    SupportConfig {
-                        faces: (support_faces as u8) & 63,
-                        keep_largest: support_faces == 64,
-                        min_samples: min_samples as usize,
-                        max_fragments: max_fragments as usize,
-                        ..Default::default()
-                    },
-                )?
-            } else {
-                Vec::new()
-            };
-            let mut remaining = 3_000_000;
-            let mut out = Output::remesh(volume, &mut remaining)?;
-            for part in parts {
-                out.fragments.push(Output::remesh(part, &mut remaining)?);
-            }
-            Ok(out)
-        })
+        self.rebuild_field(
+            threaded,
+            support_faces,
+            max_fragments,
+            min_samples,
+            anchors,
+            Some(hit),
+        )
     }
 
     #[func]
@@ -530,10 +611,41 @@ impl RivenVolumeGD {
     }
 
     #[func]
-    fn mass_boxes(&self, #[opt(default = 32)] budget: i32) -> VarDictionary {
+    fn matches_source(&self) -> bool {
+        self.volume().is_some_and(Volume::matches_source)
+    }
+
+    #[func]
+    fn attachment_distances(&self, points: PackedVector3Array) -> PackedFloat32Array {
+        let Some(volume) = self.volume() else {
+            return PackedFloat32Array::new();
+        };
+        if points.len() > 4096 {
+            return PackedFloat32Array::new();
+        }
+        points
+            .as_slice()
+            .iter()
+            .map(|&p| volume.attachment_distance(core(p)).unwrap_or(f32::INFINITY))
+            .collect()
+    }
+
+    #[func]
+    fn mass_boxes(
+        &self,
+        #[opt(default = 32)] budget: i32,
+        #[opt(default = false)] prefer_hull: bool,
+    ) -> VarDictionary {
         let mut out = VarDictionary::new();
         if let Some(v) = self.volume() {
             let props = v.mass_boxes(budget.clamp(1, 256) as usize);
+            if prefer_hull {
+                let points: PackedVector3Array =
+                    v.impact_hull(&props).into_iter().map(gd).collect();
+                if !points.is_empty() {
+                    out.set("hull", &points);
+                }
+            }
             let mut boxes = VarArray::new();
             for (lo, hi) in props.boxes {
                 boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());

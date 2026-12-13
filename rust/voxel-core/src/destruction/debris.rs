@@ -1,8 +1,9 @@
 //! Compound box colliders for editable rigid bodies. Box limits affect only
 //! contact resolution. Mass properties always use the full occupied field.
 use super::field::Field;
+use super::support::{analyze_occupancy, SupportConfig};
 use super::volume::{index, position, Volume};
-use crate::math::{conv::vec3i_to_vec3f as float, Box3i, Vector3f, Vector3i};
+use crate::math::{conv::vec3i_to_vec3f as float, vector3::math as v, Box3i, Vector3f, Vector3i};
 
 #[derive(Default, Debug)]
 pub struct MassBoxes {
@@ -15,6 +16,78 @@ pub struct MassBoxes {
 }
 
 impl Volume {
+    /// Compact impact pieces can use a single convex contact shape to
+    /// prevent adjacent voxel steps from locking together. Leave a small
+    /// contact skin, capped at one quarter of a cell. Thin or sparse crops
+    /// retain compound boxes so a large opening does not get filled in.
+    pub fn impact_hull(&self, props: &MassBoxes) -> Vec<Vector3f> {
+        let span = self.size - Vector3i::splat(super::volume::GUARD * 2);
+        if !self.fragment
+            || props.boxes.len() <= 1
+            || span.x.min(span.y).min(span.z) < 2
+            || self.size.volume_u64() > 65_536
+            || self.solid_count() * 5 < span.volume_u64() as usize
+            || !self.is_compact()
+        {
+            return Vec::new();
+        }
+        let pitch = self.base.pitch;
+        let mut points = Vec::with_capacity(props.boxes.len() * 8);
+        for &(lo, hi) in &props.boxes {
+            for x in [lo.x, hi.x] {
+                for y in [lo.y, hi.y] {
+                    for z in [lo.z, hi.z] {
+                        let corner = Vector3f::new(x, y, z);
+                        let offset = props.center - corner;
+                        let skin = (v::length(offset) * 0.04).min(pitch * 0.25);
+                        points.push(corner + v::normalized(offset) * skin);
+                    }
+                }
+            }
+        }
+        points
+    }
+
+    fn is_compact(&self) -> bool {
+        // Reject multiple islands even when they share no grid lines.
+        let config = SupportConfig {
+            faces: 0,
+            max_fragments: 0,
+            ..Default::default()
+        };
+        let Ok((report, _)) = analyze_occupancy(
+            self.size,
+            self.size.volume_u64() as usize,
+            &[],
+            config,
+            || self.field.occupancy(),
+        ) else {
+            return false;
+        };
+        if report.detached_islands != 1 {
+            return false;
+        }
+        // A connected arch can still have a doorway. Permit single-cell
+        // surface notches but keep boxes across larger gaps on any axis.
+        for axis in 0..3 {
+            let mut plane = self.size;
+            plane[axis] = 1;
+            for mut p in Box3i::new(Vector3i::zero(), plane).iter_cells_zxy() {
+                let mut last = -1;
+                for i in 0..self.size[axis] {
+                    p[axis] = i;
+                    if self.field[index(p, self.size)] < 0 {
+                        if last >= 0 && i - last > 2 {
+                            return false;
+                        }
+                        last = i;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Greedily merge occupied sample cells in Y, X, Z order. If the exact
     /// compound exceeds the budget, retry with successively coarser occupancy
     /// and trim each box to its original samples. This can bridge small gaps

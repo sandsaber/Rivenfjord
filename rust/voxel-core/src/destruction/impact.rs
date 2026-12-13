@@ -1,0 +1,116 @@
+//! Transfer the actual material under a contact into independently editable
+//! pieces. Structural support is resolved separately on the remaining field.
+use super::volume::{index, position, Brush, Volume, GUARD};
+use crate::math::{
+    conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
+    vector3::math as v,
+    Box3i, Vector3f, Vector3i,
+};
+
+const MAX_PIECES: usize = 16;
+
+impl Volume {
+    /// Fracture a rough-edged capsule in model metres. A point impact uses
+    /// identical endpoints. Every displaced solid sample belongs to exactly
+    /// one crop. A miss or a refused request leaves the parent untouched.
+    pub fn impact(
+        &mut self,
+        center: Vector3f,
+        end: Vector3f,
+        radius: f32,
+        pieces: usize,
+        min_samples: usize,
+    ) -> Result<Vec<Volume>, &'static str> {
+        if !(1..=MAX_PIECES).contains(&pieces) || min_samples == 0 {
+            return Err("invalid impact piece budget");
+        }
+        let brush = Brush::Capsule { end, radius };
+        let (min, max) = brush.bounds(center)?;
+        let pitch = self.base.pitch;
+        let origin = self.origin();
+        let guard = Vector3i::splat(GUARD);
+        let lo = floor_to_int((min - origin) / pitch).max(guard);
+        let hi = ceil_to_int((max - origin) / pitch).min(self.size - guard);
+        if (0..3).any(|axis| hi[axis] <= lo[axis]) {
+            return Ok(Vec::new());
+        }
+
+        let mut hit = Vec::new();
+        // Keep a coherent broken rim in the source grid, even for later
+        // impacts on cropped pieces. Never reach outside the requested shape.
+        let roughness = (pitch * 1.5).min(radius * 0.22);
+        for p in Box3i::from_min_max(lo, hi).iter_cells_zxy() {
+            let i = index(p, self.size);
+            if self.field[i] >= 0 {
+                continue;
+            }
+            let cell = (p + self.offset) / 2;
+            let noise = hash(index(cell, self.base.size) as u32) & 255;
+            let d = brush.distance(origin + float(p) * pitch, center);
+            if d < -roughness * (noise as f32 / 255.0) {
+                hit.push(i as u32);
+            }
+        }
+        if hit.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let pieces = pieces.min((hit.len() / min_samples).max(1));
+        let mut groups = Vec::with_capacity(pieces);
+        partition(&mut hit, self.size, pieces, min_samples, &mut groups);
+        let mut membership = vec![0; self.size.volume_u64() as usize];
+        self.extract(&groups, &mut membership, true)
+    }
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+/// Split on oblique planes across the longest dimension. Integer projection
+/// and a unique lattice tie-break keep the result independent of worker order.
+/// Each level partitions in place. At most four levels for sixteen parts.
+fn partition<'a>(
+    samples: &'a mut [u32],
+    size: Vector3i,
+    pieces: usize,
+    minimum: usize,
+    out: &mut Vec<(Box3i, &'a [u32])>,
+) {
+    let mut lo = size;
+    let mut hi = Vector3i::zero();
+    for &i in samples.iter() {
+        let p = position(i as usize, size);
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    let bounds = Box3i::from_min_max(lo, hi + Vector3i::splat(1));
+    if pieces == 1 {
+        out.push((bounds, samples));
+        return;
+    }
+    let axis = v::get_longest_axis(float(bounds.size)).as_index();
+    let seed = hash(index(lo, size) as u32 ^ samples.len() as u32);
+    let mut normal = [0; 3];
+    normal[axis] = 256;
+    normal[(axis + 1) % 3] = (seed & 255) as i32 - 128;
+    normal[(axis + 2) % 3] = ((seed >> 8) & 255) as i32 - 128;
+    let left = pieces / 2;
+    // A perfectly balanced tree produces visibly uniform blocks. Bias the
+    // cut, leaving enough samples on either side for every requested child.
+    let target = samples.len() * left / pieces;
+    let variation = ((seed >> 16) & 255) as i32 - 128;
+    let mid = (target as i32 + variation * target as i32 / 256) as usize;
+    let mid = mid.clamp(left * minimum, samples.len() - (pieces - left) * minimum);
+    samples.select_nth_unstable_by_key(mid, |&i| {
+        let p = position(i as usize, size);
+        (p.x * normal[0] + p.y * normal[1] + p.z * normal[2], i)
+    });
+    let (a, b) = samples.split_at_mut(mid);
+    partition(a, size, left, minimum, out);
+    partition(b, size, pieces - left, minimum, out);
+}
