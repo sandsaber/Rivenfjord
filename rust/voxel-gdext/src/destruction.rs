@@ -16,7 +16,7 @@ use voxel_core::destruction::{
     service::{Templates, Workers},
     source::SourceMesh,
     support::{support_graph, SupportConfig},
-    volume::{Blueprint, Brush, Mode, Operation, Volume},
+    volume::{BakePlan, Blueprint, Brush, Mode, Operation, Volume},
 };
 use voxel_core::math::{
     conv::{ceil_to_int, floor_to_int},
@@ -66,6 +66,7 @@ type Reply = Result<Output, &'static str>;
 pub struct RivenVolumeGD {
     base: Base<RefCounted>,
     current: Option<Output>,
+    plan: Option<BakePlan>,
     pending: Option<Receiver<Reply>>,
     error: String,
     prepare_us: i64,
@@ -79,6 +80,7 @@ impl IRefCounted for RivenVolumeGD {
         Self {
             base,
             current: None,
+            plan: None,
             pending: None,
             error: String::new(),
             prepare_us: 0,
@@ -198,6 +200,73 @@ impl RivenVolumeGD {
                 })
             },
         )
+    }
+
+    #[func]
+    fn plan_gpu(
+        &mut self,
+        mesh: Option<Gd<Mesh>>,
+        scale: Vector3,
+        pitch: f32,
+        margin: i32,
+        adaptive: bool,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if self.pending.is_some() || self.current.is_some() {
+            self.fail("use an empty volume to plan a device bake");
+            return out;
+        }
+        self.plan = None;
+        let plan = (|| {
+            let faces = extract(&mesh.ok_or("missing mesh")?, scale)?;
+            let id = fingerprint(&faces);
+            let plan = BakePlan::prepare(
+                Arc::new(SourceMesh::new(faces)?),
+                pitch,
+                margin,
+                adaptive,
+                id,
+            )?;
+            if !plan.fits_device() {
+                return Err("model exceeds bounded compute workload");
+            }
+            Ok(plan)
+        })();
+        match plan {
+            Ok(plan) => {
+                let vertices: PackedVector3Array = plan
+                    .source()
+                    .triangles()
+                    .iter()
+                    .flat_map(|t| t.vertices.map(gd))
+                    .collect();
+                let size = plan.size();
+                out.set("positions", &vertices);
+                out.set("origin", gd(plan.origin()));
+                out.set("size", Vector3i::new(size.x, size.y, size.z));
+                out.set("pitch", plan.pitch());
+                self.plan = Some(plan);
+                self.error.clear();
+            }
+            Err(msg) => {
+                self.fail(msg);
+            }
+        }
+        out
+    }
+
+    #[func]
+    fn finish_gpu(&mut self, values: PackedFloat32Array) -> bool {
+        let Some(plan) = self.plan.take() else {
+            return self.fail("no pending GPU bake plan");
+        };
+        if self.pending.is_some() || self.current.is_some() {
+            return self.fail("volume changed after GPU planning");
+        }
+        self.publish(plan.finish(Some(values.as_slice())).map(|b| Output {
+            prepared: true,
+            ..Output::new(Arc::new(b).instance(Mode::Smooth))
+        }))
     }
 
     #[func]

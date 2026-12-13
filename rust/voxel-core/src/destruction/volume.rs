@@ -132,7 +132,35 @@ pub struct Blueprint {
     pub(super) identity: u64,
 }
 
-impl Blueprint {
+/// A validated dispatch layout, consumed exactly once on CPU or GPU.
+pub struct BakePlan {
+    source: Arc<SourceMesh>,
+    origin: Vector3f,
+    size: Vector3i,
+    pitch: f32,
+    padding: i32,
+    identity: u64,
+}
+
+impl BakePlan {
+    pub fn origin(&self) -> Vector3f {
+        self.origin
+    }
+    pub fn size(&self) -> Vector3i {
+        self.size
+    }
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+    pub fn source(&self) -> &SourceMesh {
+        &self.source
+    }
+    pub fn fits_device(&self) -> bool {
+        let n = self.size.x as usize * self.size.y as usize * self.size.z as usize;
+        let faces = self.source.triangles().len();
+        n <= 65_536 && faces <= 640 && n * faces <= 26_127_360
+    }
+
     /// Pick the smallest coarser pitch that fits the requested budget. If
     /// adaptive sampling is disabled, refuse the bake before allocating.
     pub fn prepare(
@@ -179,11 +207,35 @@ impl Blueprint {
         let size = grid(pitch)
             .ok_or("model exceeds sample budget, increase pitch or enable adaptive sampling")?;
         let origin = min + (extent - float(size - Vector3i::splat(1)) * pitch) * 0.5;
-        let samples = source.sample_grid(origin, pitch, size)?;
+        Ok(Self {
+            source,
+            origin,
+            size,
+            pitch,
+            padding,
+            identity,
+        })
+    }
+
+    pub fn finish(self, device: Option<&[f32]>) -> Result<Blueprint, &'static str> {
+        if let Some(data) = device {
+            if !self.fits_device() || data.len() != count(self.size)? {
+                return Err("unsupported device workload or field size");
+            }
+        }
+        let Self {
+            source,
+            origin,
+            size,
+            pitch,
+            padding,
+            identity,
+        } = self;
+        let samples = source.grid_with_distances(origin, pitch, size, device)?;
         if !samples.iter().any(|d| *d < 0) {
             return Err("mesh contains no solid samples at this pitch");
         }
-        Ok(Self {
+        Ok(Blueprint {
             source,
             origin,
             size,
@@ -192,6 +244,18 @@ impl Blueprint {
             samples: Arc::new(samples),
             identity,
         })
+    }
+}
+
+impl Blueprint {
+    pub fn prepare(
+        source: Arc<SourceMesh>,
+        requested: f32,
+        margin: i32,
+        adaptive: bool,
+        identity: u64,
+    ) -> Result<Self, &'static str> {
+        BakePlan::prepare(source, requested, margin, adaptive, identity)?.finish(None)
     }
 
     pub fn pitch(&self) -> f32 {

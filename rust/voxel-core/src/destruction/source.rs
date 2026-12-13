@@ -155,6 +155,18 @@ impl SourceMesh {
         pitch: f32,
         size: Vector3i,
     ) -> Result<Vec<i16>, &'static str> {
+        self.grid_with_distances(origin, pitch, size, None)
+    }
+
+    /// Keep the CPU winding test for every GPU sample. Compare magnitudes
+    /// on a deterministic subset and at ambiguous surface crossings.
+    pub(super) fn grid_with_distances(
+        &self,
+        origin: Vector3f,
+        pitch: f32,
+        size: Vector3i,
+        device: Option<&[f32]>,
+    ) -> Result<Vec<i16>, &'static str> {
         let [sx, sy, sz] = [size.x, size.y, size.z];
         if sx <= 0 || sy <= 0 || sz <= 0 || !finite(origin) || !pitch.is_finite() || pitch <= 0.0 {
             return Err("invalid voxel grid dimensions, origin or pitch");
@@ -199,6 +211,29 @@ impl SourceMesh {
                     while next < crossings.len() && crossings[next].y <= f64::from(p.y) {
                         winding += crossings[next].direction;
                         next += 1;
+                    }
+                    if let Some(values) = device {
+                        let i = result.len();
+                        let d = values[i];
+                        if !d.is_finite() || d.abs() > 2048.0 {
+                            return Err("invalid device distance");
+                        }
+                        if d.abs() >= 1.0 / 256.0 && (d < 0.0) != (winding != 0) {
+                            return Err("device and CPU disagree about mesh interior");
+                        }
+                        if i % 257 != 0 && d.abs() >= 1.0 / 256.0 {
+                            result.push((d * 256.0).round().clamp(-32767., 32767.) as i16);
+                            continue;
+                        }
+                        let exact = self
+                            .tree
+                            .nearest(&self.triangles, p, f64::INFINITY)
+                            .squared
+                            .sqrt()
+                            / f64::from(pitch);
+                        if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
+                            return Err("device distance validation failed");
+                        }
                     }
                     let hit = self.tree.nearest(&self.triangles, p, limit);
                     let magnitude = (hit.squared.sqrt() * scale).round() as i16;
