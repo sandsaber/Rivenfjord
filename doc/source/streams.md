@@ -105,6 +105,21 @@ uses `lod<N>/`. Existing worlds using `regions/lod<N>/` are detected on
 open. Use a matching block size and channel depths. The nested layout check
 uses Rust-generated fixtures. It does not certify every external C++ world.
 
+### Recovering a failed block write
+
+The region format stays at VXR v3. Adding a block or overwriting one with
+the same number of sectors temporarily appends an undo record. If the
+write fails, the stream keeps serving the previously committed block.
+The next write, explicit flush or close retries the rollback. Leave the
+file intact and reopen it with this version before using older tools.
+
+Growing or shrinking a block stages the revised region beside the original
+and then renames it. Reserve space for a second copy of the largest active
+region. A full drive can prevent even a small edit from being saved.
+Keep one writer process per world. These checks cover rejected and partial
+writes. They do not guarantee durability after power loss or a single atomic
+transaction spanning terrain and game-specific files.
+
 ### Converting a world
 
 Close all terrains and other streams using the directory, including in

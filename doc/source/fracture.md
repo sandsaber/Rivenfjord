@@ -127,8 +127,9 @@ in total. With `adaptive` enabled, preparation can increase the pitch for
 the entire object to fit the budget. Disable it to reject oversized grids.
 If preserving the requested detail matters, split a large building into
 smaller closed objects. Identical meshes with matching baked scale, pitch,
-margin and adaptive setting can share a cached source field. Each instance
-keeps its own changes.
+margin and adaptive setting can share a cached source field. Concurrent
+requests for the same cold template share the first bake. Each instance
+keeps its own changes. A failed bake leaves the key available for a retry.
 
 Select the actor in the editor and click **Bake source grid**. Save the
 scene to embed **Prepared Resource**, or save the resource separately as
@@ -136,6 +137,11 @@ a binary `.res` to reuse it. The source mesh is still needed for materials,
 projection and identity checks. Re-bake after changing the mesh or scale.
 A different pitch, margin or adaptive setting bypasses the assigned resource.
 A matching resource with corrupt or incompatible data reports failure.
+New templates and snapshots store the exact signed scale used for baking.
+This keeps a rotation from invalidating the source fingerprint when Godot
+decomposes the transform with a slightly different rounding. The tolerance
+is one part per million on each axis. Open older resources and saves at
+their original scale and pose before re-saving or re-baking.
 
 **Compute Bake** is off by default. Turn it on before pressing **Bake
 source grid** to try a local GPU compute device. This also applies to an
@@ -196,13 +202,19 @@ func repair_opening() -> bool:
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including
-instance overrides. Exterior faces use the nearest source triangle at
-the new face centre. All three corners project into that triangle's UV
-chart to avoid interpolating between unrelated texture islands. UVs may
-extend past its edges. Vertex colours interpolate within the source face.
-Resolution and the choice of chart affect detail near sharp seams. Normal
-and tangent data are generated for the new mesh. Test custom shaders that
-depend on the original vertex layout or additional UV sets.
+instance overrides. It compares each crossing between solid and air with
+the original grid, even on a cropped fragment. A painted solid sample
+supplies its build material. Newly exposed interior faces use the cut
+finish. This keeps the original finish on intact and restored bevels.
+
+All three exterior corners project into one source triangle's UV and
+optional UV2 charts. Near a sharp edge the mapper prefers a nearby face
+whose normal points outwards. Vertex colours can follow a continuous
+gradient across the original triangle diagonal. Authored colour splits
+and material boundaries remain separate. UVs can extend past a chart edge.
+Resolution affects detail close to a seam. The new mesh generates normals
+and tangents. Check shaders that depend on the exact original vertex layout,
+and rebuild baked lighting if the geometry changes.
 
 Use `interior_material` for newly exposed cuts. Without an override, the
 actor uses the selected build finish. Set `material_id` before building
@@ -342,7 +354,12 @@ An untouched wall also returns `{}` and can be recreated directly from
 the source. Keep a record for a completely destroyed wall so that loading
 the scene does not bring it back.
 
-The actor snapshot holds a Base64 delta and mesh mode. The pool saves
+The actor snapshot holds a Base64 delta, mesh mode and signed `baked_scale`.
+Use `JSON.stringify(state, "", true, true)` to retain full precision.
+`RivenVolume.delta_mode(bytes, is_fragment)` checks the native record before
+loading a source. It returns 0 for Smooth, 1 for Cubes or −1 on failure.
+It checks the checksum, sample bounds and record kind. Restoration also
+checks the actual source fingerprint and grid resolution. The pool saves
 source IDs, volume deltas, transforms, velocities, sleep state, remaining
 lifetime and paint IDs. Store scene placement, model revisions, material
 resources and preparation settings with your game data. Validate external
@@ -354,9 +371,10 @@ For several sources, resolve every saved ID to a prepared volume and a live
 material callback. Restore rebuilds the batch synchronously. Passing
 `true` as its third argument appends a group during streaming. The default
 replaces the pool after validation. Make the body budget large enough for
-the restored group. Model edits, reordered triangles, changed UVs, scale or
-grid resolution can invalidate prior saves. Keep compatible assets available
-for existing worlds.
+the restored group. Model edits, reordered triangles, changed primary UVs,
+scale or grid resolution can invalidate prior saves. UV2 participates in
+template cache selection and leaves the existing save identity unchanged.
+Keep compatible assets available for existing worlds.
 
 ## Measure and verify
 

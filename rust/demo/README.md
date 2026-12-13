@@ -98,9 +98,15 @@ Two alternating JSON files store the camera, cabin edits, vegetation,
 sound, fortress changes and moving fragments. The new reader accepts
 version 1 files and writes version 2. Keep a backup before opening a save
 with an older build. The district uses compressed deltas relative to its
-source models. The game checks the metadata and the district checksum
-before choosing a generation. It refuses to overwrite a district that
-cannot be restored.
+source models. The game checks metadata, district checksums and native
+change records before choosing a generation. A damaged latest record can
+fall back to the previous slot. If neither slot is usable, keep the folder
+for recovery. Move it aside before starting a new world.
+
+One background writer per active save verifies the closed temporary file
+byte for byte and checks for a stale destination before publishing it.
+If a write fails, the game keeps the previous generation and reports the
+failure. Free space and retry before leaving the game.
 Autosave runs two seconds after the last edit. F5 and a normal window close
 also save. Wait for writes to finish before copying the folder. Keep a single
 process per save. Region writes and player metadata are separate operations,
@@ -121,6 +127,7 @@ bash start.sh --headless --script res://tools/destructible_check.gd
 bash start.sh --headless --script res://tools/fracture_check.gd
 bash start.sh --headless --script res://tools/debris_check.gd
 bash start.sh --headless --script res://tools/compute_check.gd
+bash start.sh --headless --script res://tools/checkpoint_check.gd
 bash start.sh --headless --fixed-fps 60 --script res://fortress/check.gd
 bash start.sh --headless --script res://tools/district_check.gd -- --write
 bash start.sh --headless --script res://tools/district_check.gd -- --read
