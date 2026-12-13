@@ -47,6 +47,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 
 - `actual_pitch() -> float`
 - `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
+- `carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`
 - `delta() -> PackedByteArray`
 - `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
@@ -56,9 +57,11 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `fork_delta(bytes: PackedByteArray) -> RivenVolume`
 - `fork_edit() -> RivenVolume`
 - `get_mode() -> int`
+- `impact_response(material: int, mass_kg: float, closing_m_s: float, limit_m: float) -> Dictionary`
 - `invalidate_all()`
 - `is_ready() -> bool`
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
+- `load_ratio(material: int, density: float, carried_kg: float) -> float`
 - `mass_boxes(budget: int, prefer_hull: bool) -> Dictionary`
 - `matches_source() -> bool`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
@@ -67,6 +70,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `prepared_data() -> PackedByteArray`
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
+- `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
 - `set_mode(mode: int) -> bool`

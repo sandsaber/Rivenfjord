@@ -1,8 +1,10 @@
 //! Mesh-derived, editable objects. All positions are local metres unless noted.
 pub mod archive;
+pub mod damage;
 pub mod debris;
 mod field;
 mod impact;
+pub mod load;
 pub mod mesh;
 mod parallel;
 pub mod service;
