@@ -4,6 +4,26 @@ Small fixes, regression tests, clearer examples and engine improvements
 are welcome. Check the [feature matrix](doc/source/status.md) and
 [roadmap](ROADMAP.md) if you are choosing where to start.
 
+## Contribution rights
+
+Accepted contributions become part of Rivenfjord. By submitting original
+code, documentation, tests or assets for inclusion, you license your
+contribution under the repository's [MIT license](LICENSE.md). This allows
+the maintainers and downstream users to modify, distribute, sublicense
+and sell copies of the work under those terms. Copyright stays with the
+respective rights holders unless they sign a separate assignment.
+
+Confirm in your pull request that you have the right to submit the work.
+If an employer, client or co-author controls any of the rights, obtain
+their permission before submitting. If you include third-party material,
+identify its source and license, explain any changes and keep all required
+notices. See [CREDITS.md](CREDITS.md) for existing attributions.
+
+If you are unsure about permissions, describe the problem or proposed
+approach without uploading the material. Before merging, maintainers
+should check the confirmations and resolve any questions about ownership
+or license compatibility in the pull request.
+
 ## Start a change
 
 1. Fork [sandsaber/Rivenfjord](https://github.com/sandsaber/Rivenfjord)
@@ -61,6 +81,5 @@ detail for a reviewer to reproduce the result.
   hardware, build options, resolution and before-and-after measurements.
 
 Keep generated binaries, local saves and benchmark logs out of the patch.
-If you include third-party material, identify its source and license and
-preserve the applicable notices. See [LICENSE.md](LICENSE.md) and
-[CREDITS.md](CREDITS.md).
+Review the [contribution rights](#contribution-rights) and complete the
+confirmation in the [pull request template](.github/pull_request_template.md).
