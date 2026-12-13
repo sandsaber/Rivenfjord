@@ -743,18 +743,20 @@ mod terrain_parity {
                 collisions: true,
             },
         }];
-        // Drive paging to full convergence: tick, wait for background tasks,
-        // then re-tick to apply any drained mesh outputs, until no tasks and
-        // no pending work remain. This makes the post-convergence mesh output
-        // deterministic regardless of thread timing.
+        // The worker barrier leaves results for the owner thread. A terrain
+        // with completed but unpublished outputs must not report convergence.
+        core.try_process(&viewers).unwrap();
+        core.wait_for_pending_tasks();
+        assert!(core.pending_task_count() > 0);
+        // Every further tick can both publish results and launch more work.
         for _ in 0..100 {
             core.try_process(&viewers).unwrap();
             core.wait_for_pending_tasks();
-            core.try_process(&viewers).unwrap();
             if core.pending_task_count() == 0 {
                 break;
             }
         }
+        assert_eq!(core.pending_task_count(), 0);
 
         let block_count = core.mesh_blocks().len();
         let total_verts: usize = core
