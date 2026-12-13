@@ -1,0 +1,271 @@
+extends SceneTree
+## Standalone native actor integration check. Run from the demo project with
+## godot --headless --path . --script res://tools/fracture_check.gd
+
+const Fracture = preload("res://addons/rivenfjord/fracture.gd")
+const LAYER := 8
+
+var _failures := 0
+var _changed := 0
+var _prepared := 0
+var _errors: Array[String] = []
+var _parts: Array = []
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _ok(condition: bool, label: String) -> void:
+	if not condition:
+		_failures += 1
+		push_error(label)
+
+
+func _actor() -> Fracture:
+	var actor := Fracture.new()
+	actor.pitch = 0.125
+	actor.margin = 3
+	actor.support_faces = -1
+	actor.tiles_per_frame = 1
+	actor.changed.connect(func(): _changed += 1)
+	actor.prepared.connect(func(): _prepared += 1)
+	actor.failed.connect(func(reason: String): _errors.append(reason))
+	actor.fragments_ready.connect(func(parts: Array): _parts.append_array(parts))
+	root.add_child(actor)
+	return actor
+
+
+func _wait(actor: Fracture) -> void:
+	var deadline := Time.get_ticks_msec() + 20000
+	while actor.is_busy() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_ok(not actor.is_busy(), "Native preparation or tile publication stalled")
+	for i in 3:
+		await physics_frame
+
+
+func _ray(actor: Fracture, x: float) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(
+			actor.to_global(Vector3(x, 0.031, 2)), actor.to_global(Vector3(x, 0.031, -2)), LAYER)
+	return actor.get_world_3d().direct_space_state.intersect_ray(query)
+
+
+func _check_finish(actor: Fracture, finish: Material, inner: Material) -> void:
+	var exterior := false
+	var interior := false
+	for node in actor.get_node("Tiles").get_children():
+		if node is MeshInstance3D:
+			for i in node.mesh.get_surface_count():
+				var material: Material = node.get_active_material(i)
+				if material == finish:
+					var arrays: Array = node.mesh.surface_get_arrays(i)
+					var count: int = arrays[Mesh.ARRAY_VERTEX].size()
+					_ok(arrays[Mesh.ARRAY_TEX_UV].size() == count and arrays[Mesh.ARRAY_COLOR].size() == count,
+						"Remeshed exterior must keep UV and color arrays")
+					exterior = true
+				interior = interior or material == inner
+	_ok(exterior and interior, "Expected both a textured override and a distinct cut finish")
+
+
+func _shared_collision() -> void:
+	var mesh := BoxMesh.new()
+	var holders: Array[Node3D] = []
+	var shapes: Array[Shape3D] = []
+	for scale in [Vector3.ONE, Vector3.ONE, Vector3(2, 1, 1)]:
+		var source := MeshInstance3D.new()
+		source.mesh = mesh
+		root.add_child(source)
+		var holder := Node3D.new()
+		root.add_child(holder)
+		var tiles := Fracture.Tiles.new()
+		_ok(tiles.attach(holder, source, scale, LAYER, []).is_empty(), "Original collider unavailable")
+		shapes.append(holder.get_node("Intact").get_child(0).shape)
+		holders.append(holder)
+		holders.append(source)
+	_ok(shapes[0] == shapes[1] and shapes[0] != shapes[2], "Incorrect collider cache key")
+	for dust in [true, false]:
+		Fracture.Effects.burst(holders[0], Vector3.ZERO, 2, 0.5, 6, dust)
+	_ok(holders[0].get_child_count() == 3, "Missing dust or chip emitter")
+	for holder in holders:
+		holder.free()
+
+
+func _wall() -> void:
+	var body := StaticBody3D.new()
+	body.position = Vector3(7, 3, -5)
+	body.rotation = Vector3(0.13, 0.75, -0.07)
+	root.add_child(body)
+	var original := CollisionShape3D.new()
+	original.shape = BoxShape3D.new()
+	body.add_child(original)
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(4, 4, 1.5)
+	source.mesh = box
+	source.position = Vector3(0.3, 0.7, -0.4)
+	source.scale = Vector3(1.5, 0.75, 0.5)
+	var finish := StandardMaterial3D.new()
+	finish.albedo_texture = GradientTexture1D.new()
+	source.set_surface_override_material(0, finish)
+	body.add_child(source)
+	var attachment := Node3D.new()
+	source.add_child(attachment)
+	var initial_pose := source.global_transform
+	var actor := _actor()
+	var inner := StandardMaterial3D.new()
+	actor.interior_material = inner
+	actor.effect_budget_us = 10000
+	if not actor.setup(source):
+		_ok(false, "BoxMesh setup failed %s" % [_errors])
+		actor.free()
+		body.free()
+		return
+	_ok(original.disabled and actor.solid_count() == -1, "First-hit mode eagerly replaced the source")
+	_ok(actor.global_basis.get_scale().is_equal_approx(Vector3.ONE) and
+			actor.global_position.is_equal_approx(initial_pose.origin), "Incorrect world pose")
+	_ok(actor.material_count() == 1 and actor.material_for(0) == finish, "Lost surface override")
+	await _wait(actor)
+	var hit := _ray(actor, -1.0)
+	if hit.is_empty():
+		_ok(false, "Missing intact wall collider")
+		actor.free()
+		body.free()
+		return
+	var before := _changed
+	_ok(not actor.sculpt(hit.position, hit.normal, -1, false), "Negative radius accepted")
+	_ok(actor.sculpt(hit.position, hit.normal, 0.91, false), "First-hit sphere rejected")
+	_ok(actor.stroke(0, actor.to_global(Vector3(1, 0, 0)), Vector3(0.45, 0.45, 1.0), 1),
+			"Second stroke rejected during first preparation")
+	_ok(actor.is_busy() and actor.snapshot().is_empty(), "Published an incomplete save")
+	_ok(source.layers != 0 and not _ray(actor, -1.).is_empty(), "Original vanished before upload")
+	await _wait(actor)
+	if _changed == before:
+		_ok(false, "Missing first publication %s" % [_errors])
+		actor.free()
+		body.free()
+		return
+	_ok(_prepared == 1 and source.layers == 0 and attachment.is_visible_in_tree(),
+			"Original render layers or attachment visibility are wrong")
+	_ok(_ray(actor, -1.).is_empty() and _ray(actor, 1.).is_empty() and not _ray(actor, 2.4).is_empty(),
+			"Both queued cuts must pass through the wall, leaving its edges intact")
+	_ok(actor.solid_count() < actor.initial_solid_count, "No material removed")
+	_ok(actor.stats().tiles > 1 and actor.stats().collider_us > 0, "Missing upload timings")
+	_check_finish(actor, finish, inner)
+	_ok(actor.switch_mode(1), "Could not switch to cubes")
+	await _wait(actor)
+	_ok(actor.volume.get_mode() == 1 and _ray(actor, -1.).is_empty(), "Mode switch lost the cut")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(actor.snapshot()))
+	var remaining := actor.solid_count()
+	actor.free()
+	_ok(not original.disabled and source.layers != 0 and source.global_transform == initial_pose,
+			"Actor teardown changed source pose, render layers or original body")
+	actor = _actor()
+	actor.threaded = false
+	_ok(actor.setup(source, saved), "JSON reload failed")
+	await _wait(actor)
+	_ok(actor.solid_count() == remaining and actor.mode == 1 and _ray(actor, -1.).is_empty(),
+			"Reload did not restore damage, mode and collision")
+	_ok(actor.stroke(2, actor.global_position, Vector3(4, 2, 1), 1), "Full restore failed")
+	await _wait(actor)
+	_ok(actor.solid_count() == actor.initial_solid_count and not _ray(actor, -1.).is_empty(),
+			"Restored wall is not intact")
+	actor.support_faces = 4
+	_ok(actor.stroke(0, actor.global_position, Vector3(4, 0.21, 1), 1), "Separating cut failed")
+	await _wait(actor)
+	_ok(_parts.size() == 1 and _parts[0].tiles_left() > 0 and _parts[0].solid_count() > 0,
+			"Expected one detached upper wall with ready geometry")
+	_parts.clear()
+	actor.free()
+	body.free()
+
+
+func _cylinder() -> void:
+	var source := MeshInstance3D.new()
+	var tube := CylinderMesh.new()
+	tube.radial_segments = 48
+	tube.rings = 2
+	tube.height = 3
+	tube.bottom_radius = 1
+	tube.top_radius = 1
+	source.mesh = tube
+	source.scale = Vector3(-1.25, 1, 0.75)
+	source.material_override = StandardMaterial3D.new()
+	root.add_child(source)
+	var actor := _actor()
+	var resource := actor.bake_resource(source)
+	if not resource:
+		_ok(false, "Cylinder editor bake failed %s" % [_errors])
+		actor.free()
+		source.free()
+		return
+	var path := "user://fracture-test-%d.res" % OS.get_process_id()
+	_ok(ResourceSaver.save(resource, path) == OK, "Could not save editor resource")
+	actor.prepared_resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	actor.activation = Fracture.Activation.EAGER
+	_ok(actor.setup(source), "Reflected CylinderMesh setup failed")
+	await _wait(actor)
+	_ok(actor.stats().prepared_resource and actor.solid_count() > 0 and source.layers != 0,
+			"Warm setup must load the inspector grid and retain the original")
+	_ok(actor.global_basis.determinant() > 0 and actor.material_for(0) == source.material_override,
+			"Reflected scale or global material override lost")
+	var a := actor.to_global(Vector3(0, 0, 1))
+	var b := actor.to_global(Vector3(0, 0, -1))
+	_ok(actor.stroke(0, a, Vector3.ONE * 0.35, 2, b), "Capsule cut rejected")
+	await _wait(actor)
+	_ok(_ray(actor, 0).is_empty(), "Capsule did not make a hole")
+	actor.material_id = 5
+	_ok(actor.stroke(1, actor.global_position, Vector3(0.8, 0.8, 1.8), 3, Vector3.ZERO, BoxMesh.new()),
+			"Mesh stamp rejected")
+	await _wait(actor)
+	_ok(not _ray(actor, 0).is_empty(), "Construction stamp failed to fill the hole")
+	var intact := actor.solid_count()
+	var bad := PlaneMesh.new()
+	actor.threaded = false
+	_ok(not actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, bad),
+			"Open stamp must be rejected")
+	_ok(actor.solid_count() == intact and not actor.is_busy(), "Invalid stamp damaged live volume")
+	_ok(_errors.size() == 1, "Expected exactly one error for invalid stamp %s" % [_errors])
+	_errors.clear()
+	actor.free()
+	var broken := _actor()
+	broken.activation = Fracture.Activation.EAGER
+	broken.prepared_resource = resource.duplicate()
+	broken.prepared_resource.data[0] ^= 1
+	_ok(not broken.setup(source) and not broken.is_busy() and source.layers != 0,
+			"Corrupt inspector data must fail without publishing a replacement")
+	_ok(_errors.size() == 1, "Corrupt inspector data did not report failure")
+	_errors.clear()
+	broken.free()
+	actor = _actor()
+	actor.activation = Fracture.Activation.MANUAL
+	_ok(actor.setup(source) and not actor.stroke(0, Vector3.ZERO, Vector3.ONE),
+			"Manual mode automatically activated")
+	_ok(_errors.size() == 1, "Manual request did not report the missing prepare call")
+	_errors.clear()
+	_ok(actor.prepare(), "Manual preparation rejected")
+	actor.free()
+	_ok(source.layers != 0, "Freeing an actor during preparation hid the original")
+	source.free()
+
+
+func _run() -> void:
+	create_timer(60).timeout.connect(func(): quit(2))
+	_shared_collision()
+	if "--helpers" in OS.get_cmdline_user_args():
+		quit(0 if _failures == 0 else 1)
+		return
+	if not ClassDB.class_exists("RivenVolume"):
+		push_error("Build the RivenVolume extension before running this check")
+		quit(1)
+		return
+	await _wall()
+	_ok(_errors.is_empty(), "Unexpected wall errors %s" % [_errors])
+	await _cylinder()
+	_ok(_errors.is_empty(), "Unexpected cylinder errors %s" % [_errors])
+	for i in 5:
+		await process_frame
+	if _failures == 0:
+		print("FRACTURE PASS, %d preparations, %d mesh and collision updates" % [_prepared, _changed])
+	quit(0 if _failures == 0 else 1)
