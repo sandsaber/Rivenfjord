@@ -1135,7 +1135,7 @@ macro_rules! finish_lod_with {
             #[func]
             fn do_graph(
                 &mut self,
-                graph: Gd<crate::voxel_buffer::VoxelGeneratorGraphGD>,
+                graph: Gd<crate::graph_generator::VoxelGeneratorGraphGD>,
                 transform: Transform3DGd,
                 area_size: Vector3,
             ) {
@@ -1147,7 +1147,7 @@ macro_rules! finish_lod_with {
                         .map_err(|error| error.to_string())
                         .and_then(|graph| {
                             voxel_core::generators::graph::CompiledGraph::compile(&graph)
-                                .map_err(|error| crate::voxel_buffer::graph_compile_error_report(&error).1)
+                                .map_err(|error| crate::graph_generator::graph_compile_error_report(&error).1)
                         });
                     match lowered {
                         Ok(compiled) => compiled,

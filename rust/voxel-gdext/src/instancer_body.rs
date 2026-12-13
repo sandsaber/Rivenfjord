@@ -26,7 +26,7 @@ pub struct VoxelInstancerRigidBodyGD {
 /// What a body is to its instancer: the block its instance is in, and which
 /// instance of which item it is.
 pub(crate) struct Attachment {
-    pub(crate) instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
+    pub(crate) instancer: Gd<crate::instancer::VoxelInstancerGD>,
     pub(crate) block: Vector3i,
     pub(crate) lod: u8,
     /// Invalidates queued releases when the instancer changes terrain.

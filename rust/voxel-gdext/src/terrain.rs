@@ -602,7 +602,7 @@ pub(crate) fn update_child_instance_saves(
         return outcome;
     }
     for child in children.iter_shared() {
-        let Ok(mut instancer) = child.try_cast::<crate::voxel_buffer::VoxelInstancerGD>() else {
+        let Ok(mut instancer) = child.try_cast::<crate::instancer::VoxelInstancerGD>() else {
             continue;
         };
         let mut instancer = instancer.bind_mut();
@@ -632,7 +632,7 @@ pub(crate) fn change_mesh_grid(
         return false;
     }
     for child in children.iter_shared() {
-        if let Ok(mut instancer) = child.try_cast::<crate::voxel_buffer::VoxelInstancerGD>() {
+        if let Ok(mut instancer) = child.try_cast::<crate::instancer::VoxelInstancerGD>() {
             if !instancer
                 .bind_mut()
                 .prepare_mesh_grid_change(core.mesh_block_size())
@@ -4170,7 +4170,7 @@ pub(crate) fn is_generator_resource(resource: &Gd<Resource>) -> bool {
         || resource.clone().try_cast::<VoxelGeneratorImage>().is_ok()
         || resource
             .clone()
-            .try_cast::<crate::voxel_buffer::VoxelGeneratorGraphGD>()
+            .try_cast::<crate::graph_generator::VoxelGeneratorGraphGD>()
             .is_ok()
         || resource.clone().try_cast::<VoxelGeneratorNoise2D>().is_ok()
         || {
@@ -4198,7 +4198,7 @@ pub(crate) fn resolve_core_generator(
         VoxelGeneratorFlat, VoxelGeneratorHeightmap, VoxelGeneratorImage, VoxelGeneratorNoise,
         VoxelGeneratorWaves,
     };
-    use crate::voxel_buffer::VoxelGeneratorGraphGD;
+    use crate::graph_generator::VoxelGeneratorGraphGD;
 
     if let Some(res) = resource {
         if let Ok(fjord) = res
@@ -4878,7 +4878,7 @@ pub(crate) fn add_instancer_nodes(base: &Gd<Node>, root: &mut Gd<Node3D>) {
     for child in base.get_children().iter_shared() {
         if let Ok(instancer) = child
             .clone()
-            .try_cast::<crate::voxel_buffer::VoxelInstancerGD>()
+            .try_cast::<crate::instancer::VoxelInstancerGD>()
         {
             let instances = instancer.bind().dump_nodes();
             root.add_child(&instances);
