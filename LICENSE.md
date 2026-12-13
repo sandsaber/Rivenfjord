@@ -20,6 +20,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+End of terms and conditions
+
 Portions derived from Voxel Tools for Godot (Zylann/godot_voxel)
 
 Copyright (c) 2016-2024 Marc Gilleron
