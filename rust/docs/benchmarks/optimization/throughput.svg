@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="592" viewBox="0 0 1250 592" role="img" aria-labelledby="title description">
+<title id="title">Frame rate and slow frames</title><desc id="description">AMD Radeon 8060S Graphics (RADV STRIX_HALO). Average FPS · whisker shows repeat range · circles show 1% and 0.1% lows.</desc>
+<rect width="100%" height="100%" fill="#f7fafb"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#20354b">
+<text x="25" y="34" font-size="23" font-weight="bold">Frame rate and slow frames</text>
+<text x="25" y="61" fill="#48657c">AMD Radeon 8060S Graphics (RADV STRIX_HALO)  ·  Average FPS · whisker shows repeat range · circles show 1% and 0.1% lows</text>
+<path d="M473.0 101 V562" stroke="#d7e2e8"/>
+<text x="473.0" y="91" text-anchor="middle">0</text>
+<path d="M580.5 101 V562" stroke="#d7e2e8"/>
+<text x="580.5" y="91" text-anchor="middle">130</text>
+<path d="M688.0 101 V562" stroke="#d7e2e8"/>
+<text x="688.0" y="91" text-anchor="middle">260</text>
+<path d="M795.5 101 V562" stroke="#d7e2e8"/>
+<text x="795.5" y="91" text-anchor="middle">390</text>
+<path d="M903.0 101 V562" stroke="#d7e2e8"/>
+<text x="903.0" y="91" text-anchor="middle">520</text>
+<path d="M1010.5 101 V562" stroke="#d7e2e8"/>
+<text x="1010.5" y="91" text-anchor="middle">650</text>
+<path d="M1118.0 101 V562" stroke="#d7e2e8"/>
+<text x="1118.0" y="91" text-anchor="middle">780</text>
+<text x="25" y="128" fill="#667b97" font-weight="bold">Before</text>
+<text x="112" y="128">collapse / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="115" width="347.6" height="18" rx="4" fill="#667b97" fill-opacity=".72"/>
+<circle cx="523.9" cy="124" r="5" fill="#132d41" stroke="white"><title>low1 61.6 FPS</title></circle>
+<circle cx="485.0" cy="124" r="5" fill="#ac5212" stroke="white"><title>low01 14.5 FPS</title></circle>
+<path d="M796.3 124 H844.9" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="128" font-weight="bold">420.4 FPS</text>
+<text x="25" y="172" fill="#128574" font-weight="bold">After</text>
+<text x="112" y="172">collapse / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="159" width="401.4" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="593.1" cy="168" r="5" fill="#132d41" stroke="white"><title>low1 145.3 FPS</title></circle>
+<circle cx="546.5" cy="168" r="5" fill="#ac5212" stroke="white"><title>low01 88.9 FPS</title></circle>
+<path d="M872.0 168 H876.8" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="172" font-weight="bold">485.4 FPS</text>
+<text x="25" y="216" fill="#667b97" font-weight="bold">Before</text>
+<text x="112" y="216">debris / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="203" width="389.7" height="18" rx="4" fill="#667b97" fill-opacity=".72"/>
+<circle cx="540.8" cy="212" r="5" fill="#132d41" stroke="white"><title>low1 82.0 FPS</title></circle>
+<circle cx="488.0" cy="212" r="5" fill="#ac5212" stroke="white"><title>low01 18.2 FPS</title></circle>
+<path d="M852.9 212 H872.4" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="216" font-weight="bold">471.2 FPS</text>
+<text x="25" y="260" fill="#128574" font-weight="bold">After</text>
+<text x="112" y="260">debris / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="247" width="423.8" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="579.7" cy="256" r="5" fill="#132d41" stroke="white"><title>low1 129.1 FPS</title></circle>
+<circle cx="542.1" cy="256" r="5" fill="#ac5212" stroke="white"><title>low01 83.6 FPS</title></circle>
+<path d="M894.3 256 H899.2" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="260" font-weight="bold">512.4 FPS</text>
+<text x="25" y="304" fill="#667b97" font-weight="bold">Before</text>
+<text x="112" y="304">edit / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="291" width="461.6" height="18" rx="4" fill="#667b97" fill-opacity=".72"/>
+<circle cx="574.3" cy="300" r="5" fill="#132d41" stroke="white"><title>low1 122.5 FPS</title></circle>
+<circle cx="510.9" cy="300" r="5" fill="#ac5212" stroke="white"><title>low01 45.8 FPS</title></circle>
+<path d="M922.0 300 H947.3" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="304" font-weight="bold">558.3 FPS</text>
+<text x="25" y="348" fill="#128574" font-weight="bold">After</text>
+<text x="112" y="348">edit / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="335" width="579.5" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="684.4" cy="344" r="5" fill="#132d41" stroke="white"><title>low1 255.6 FPS</title></circle>
+<circle cx="645.2" cy="344" r="5" fill="#ac5212" stroke="white"><title>low01 208.3 FPS</title></circle>
+<path d="M1049.0 344 H1056.0" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="348" font-weight="bold">700.8 FPS</text>
+<text x="25" y="392" fill="#667b97" font-weight="bold">Before</text>
+<text x="112" y="392">save / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="379" width="493.5" height="18" rx="4" fill="#667b97" fill-opacity=".72"/>
+<circle cx="595.0" cy="388" r="5" fill="#132d41" stroke="white"><title>low1 147.6 FPS</title></circle>
+<circle cx="529.3" cy="388" r="5" fill="#ac5212" stroke="white"><title>low01 68.1 FPS</title></circle>
+<path d="M936.7 388 H996.4" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="392" font-weight="bold">596.8 FPS</text>
+<text x="25" y="436" fill="#128574" font-weight="bold">After</text>
+<text x="112" y="436">save / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="423" width="590.2" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="682.3" cy="432" r="5" fill="#132d41" stroke="white"><title>low1 253.1 FPS</title></circle>
+<circle cx="613.2" cy="432" r="5" fill="#ac5212" stroke="white"><title>low01 169.5 FPS</title></circle>
+<path d="M1056.5 432 H1070.0" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="436" font-weight="bold">713.8 FPS</text>
+<text x="25" y="480" fill="#667b97" font-weight="bold">Before</text>
+<text x="112" y="480">voxelize / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="467" width="576.6" height="18" rx="4" fill="#667b97" fill-opacity=".72"/>
+<circle cx="579.5" cy="476" r="5" fill="#132d41" stroke="white"><title>low1 128.8 FPS</title></circle>
+<circle cx="519.4" cy="476" r="5" fill="#ac5212" stroke="white"><title>low01 56.1 FPS</title></circle>
+<path d="M1048.4 476 H1050.8" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="480" font-weight="bold">697.3 FPS</text>
+<text x="25" y="524" fill="#128574" font-weight="bold">After</text>
+<text x="112" y="524">voxelize / smooth · 1920×1080 · 10s + 2s warm-up</text>
+<rect x="473" y="511" width="601.8" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="564.9" cy="520" r="5" fill="#132d41" stroke="white"><title>low1 111.1 FPS</title></circle>
+<circle cx="540.1" cy="520" r="5" fill="#ac5212" stroke="white"><title>low01 81.1 FPS</title></circle>
+<path d="M1070.5 520 H1079.1" stroke="#21394b" stroke-width="3"/>
+<text x="1135" y="524" font-weight="bold">727.8 FPS</text>
+</g></svg>

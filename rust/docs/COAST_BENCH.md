@@ -47,7 +47,10 @@ console log per trial. It verifies the process exit, the completion marker,
 runtime errors, the selected viewport, the duration, frame counts and GPU
 samples. A failed trial with a report keeps its `.failed.json` suffix. Inspect
 the log and rerun into a fresh output directory. With `--keep-going`, other
-trials still run and any failure sets a nonzero final exit status.
+trials still run and any failure sets a nonzero final exit status. Device loss
+and process timeouts stop the matrix even with that option. Check the system
+log before attempting another run. See the [two Radeon resets](benchmarks/README.md#device-interruptions)
+observed during the packaged tests.
 
 A custom Linux display harness can be supplied as `--runner /path/to/display.sh`.
 It receives `WIDTH HEIGHT DEMO` followed by all Godot arguments. It must start
@@ -56,6 +59,27 @@ the exit code and stdout, and keep the printed JSON path available until the
 runner has copied it. Do not pass an FPS cap, fixed timestep or Godot's
 `--headless` flag. A compositor with no physical output still needs a real
 GPU-backed viewport and timing samples to produce a valid result.
+
+## Check district persistence without rendering
+
+From `rust/`, isolate the test data and use the Linux release launcher.
+
+```sh
+data=$(mktemp -d)
+XDG_DATA_HOME="$data" bash demo/start.sh --headless \
+    --script "$PWD/scripts/check-world-soak.gd" -- --seconds=600
+cat "$data/godot/app_userdata/Rivenfjord/district-soak.json"
+```
+
+The extracted demo's `start.sh` also works with the absolute script path.
+Each cycle alternates wall cuts and repairs, removes two bridge supports,
+requests a save during the collapse, reads the committed debris from disk,
+flies out of range, returns and checks the streamed wall and the restored
+generation. The test switches mesh mode between cycles. It samples RSS,
+nodes, objects, terrain blocks and district queues after draining the pool.
+It finishes the last cycle even if that takes longer than the requested
+duration. Check for `SOAK PASS`, a zero exit status and an empty JSON error.
+Keep this result separate from the rendered endurance workload.
 
 ## Workloads
 

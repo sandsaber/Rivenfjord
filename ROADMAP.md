@@ -18,6 +18,9 @@ The debris pool lets a moving piece split again.
 
 See the [architecture audit](rust/docs/ARCHITECTURE_AUDIT.md), [device bake
 experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST_BENCH.md).
+The [Radeon measurements](rust/docs/benchmarks/README.md) cover rendering
+throughput and frame-time tails. Investigate both device resets before
+repeating the long rendered stability workload.
 The current support model tests contact and connectivity. Open questions
 include sparse editing of very large individual assets, sharper texture
 seams at low resolution and more accurate moving collision under a fixed
