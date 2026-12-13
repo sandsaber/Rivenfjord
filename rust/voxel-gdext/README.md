@@ -54,12 +54,21 @@ for registered members, including opt-in script classes.
 
 | Area | Source |
 |---|---|
-| GDExtension entry point, singleton lifetime and I/O polling | [`lib.rs`](src/lib.rs) |
-| Fixed terrain, viewers, mesh uploads and replication | [`terrain.rs`](src/terrain.rs) |
-| Variable-LOD terrain, modifiers and fading | [`resources2.rs`](src/resources2.rs), [`lod_fade.rs`](src/terrain/lod_fade.rs) |
-| Buffer conversions and tool methods | [`voxel_buffer.rs`](src/voxel_buffer.rs), [`voxel_tool.rs`](src/voxel_tool.rs) |
-| Generator resources and graph functions | [`generators.rs`](src/generators.rs), [`graph_function.rs`](src/graph_function.rs) |
-| Stream resources and opt-in worker callbacks | [`streams.rs`](src/streams.rs), [`script_callbacks.rs`](src/script_callbacks.rs) |
+| GDExtension entry point and singleton | [lib.rs](src/lib.rs), [engine.rs](src/engine.rs) |
+| Fixed terrain, viewers, mesh uploads and replication | [terrain.rs](src/terrain.rs) |
+| Variable-LOD planning integration and fading | [lod_terrain.rs](src/lod_terrain.rs), [lod_fade.rs](src/terrain/lod_fade.rs) |
+| Terrain modifiers and mesh SDF baking | [modifiers.rs](src/modifiers.rs), [mesh_sdf.rs](src/mesh_sdf.rs) |
+| Buffer conversions, brushes and movement | [voxel_buffer.rs](src/voxel_buffer.rs), [voxel_tool.rs](src/voxel_tool.rs), [queries.rs](src/queries.rs) |
+| Generator resources and noise | [generators.rs](src/generators.rs), [noise.rs](src/noise.rs), [multipass.rs](src/multipass.rs) |
+| Graph functions and editor data | [graph_function.rs](src/graph_function.rs), [editor_data.rs](src/editor_data.rs), [editor.rs](src/editor.rs) |
+| Meshers, palette and block models | [meshers.rs](src/meshers.rs), [blocky_model.rs](src/blocky_model.rs), [blocky_types.rs](src/blocky_types.rs) |
+| Scene and mesh instance items and colliders | [instance_library.rs](src/instance_library.rs), [instancer_body.rs](src/instancer_body.rs) |
+| Streams, block codecs and MagicaVoxel import | [streams.rs](src/streams.rs), [serialization.rs](src/serialization.rs), [vox_loader.rs](src/vox_loader.rs) |
+| Opt-in worker callbacks | [script_callbacks.rs](src/script_callbacks.rs) |
+
+For a specific Godot class, look up its `registered_name` or helper
+`name` in the [manifest](api/port_status.json). The entry points to its
+Rust file. For a canonical class it also lists the behavioral checks.
 
 ### Class names and properties
 

@@ -13,16 +13,25 @@ mod blocky_model;
 mod blocky_types;
 mod debug_draw;
 mod editor;
+mod editor_data;
+mod engine;
 mod generators;
 mod graph_function;
+mod instance_library;
 mod instancer_body;
-mod resources;
-mod resources2;
-mod resources3;
+mod lod_terrain;
+mod mesh_sdf;
+mod meshers;
+mod modifiers;
+mod multipass;
+mod noise;
+mod queries;
 #[cfg(feature = "script-callbacks")]
 mod script_callbacks;
+mod serialization;
 mod streams;
 mod terrain;
+mod vox_loader;
 mod voxel_buffer;
 mod voxel_tool;
 
@@ -46,7 +55,7 @@ fn register_engine_singleton() {
         engine.unregister_singleton("VoxelEngine");
     }
     let instance: Gd<godot::classes::Object> =
-        Gd::from_init_fn(resources::VoxelEngineGD::init).upcast();
+        Gd::from_init_fn(engine::VoxelEngineGD::init).upcast();
     engine.register_singleton("VoxelEngine", &instance);
 }
 

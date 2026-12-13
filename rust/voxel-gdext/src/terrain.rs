@@ -705,7 +705,7 @@ pub(crate) fn poll_terrain_io() {
                     paused || !node.is_processing(),
                 );
             }
-            if let Ok(mut terrain) = node.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+            if let Ok(mut terrain) = node.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
                 let mut terrain = terrain.bind_mut();
                 if terrain.poll_full_load() {
                     return true;
@@ -729,8 +729,8 @@ pub(crate) fn save_tracker(
     terrain: godot::obj::InstanceId,
     children: Array<Gd<Node>>,
     smooth: bool,
-) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
-    let mut tracker = Gd::from_init_fn(crate::resources::VoxelSaveCompletionTrackerGD::init);
+) -> Gd<crate::engine::VoxelSaveCompletionTrackerGD> {
+    let mut tracker = Gd::from_init_fn(crate::engine::VoxelSaveCompletionTrackerGD::init);
     let Some(core) = core else {
         return tracker;
     };
@@ -756,7 +756,7 @@ pub(crate) fn data_block_enter_info(
     core: &VoxelTerrainCore,
     block_position: Vector3i,
     network_peer_id: i32,
-) -> Gd<crate::resources::VoxelDataBlockEnterInfoGD> {
+) -> Gd<crate::engine::VoxelDataBlockEnterInfoGD> {
     let snapshot = core.data().block_snapshot(block_position, 0);
     let voxels_edited = snapshot.as_ref().is_some_and(|block| block.is_edited());
     let voxels = snapshot
@@ -764,7 +764,7 @@ pub(crate) fn data_block_enter_info(
         .map(|voxels| {
             Gd::from_init_fn(|base| crate::voxel_buffer::VoxelBufferGD::from_core(base, voxels))
         });
-    crate::resources::VoxelDataBlockEnterInfoGD::new(
+    crate::engine::VoxelDataBlockEnterInfoGD::new(
         godot_vector3i_from_core(block_position),
         network_peer_id,
         voxels_edited,
@@ -1544,7 +1544,7 @@ impl INode3D for VoxelTerrain {
                     let asking_exists = viewer_scripts
                         .iter()
                         .any(|script| script.requires_data_block_notifications);
-                    let entered: Vec<Gd<crate::resources::VoxelDataBlockEnterInfoGD>> = if tell_all
+                    let entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>> = if tell_all
                         || asking_exists
                     {
                         events
@@ -3159,7 +3159,7 @@ impl VoxelTerrain {
         if let Some(resource) = &value {
             if resource
                 .clone()
-                .try_cast::<crate::resources::VoxelFormatGD>()
+                .try_cast::<crate::engine::VoxelFormatGD>()
                 .is_err()
             {
                 godot_error!("VoxelTerrain.format must be a VoxelFormat");
@@ -3668,7 +3668,7 @@ impl VoxelTerrain {
     /// Queue the current edits for persistence. The tracker covers only
     /// these edits. Use flush_pending_saves for a synchronous barrier.
     #[func]
-    fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
+    fn save_modified_blocks(&mut self) -> Gd<crate::engine::VoxelSaveCompletionTrackerGD> {
         let id = self.base().instance_id();
         let children = self.base().get_children();
         let smooth = self.surface_is_smooth();
@@ -3844,7 +3844,7 @@ impl VoxelTerrain {
     /// `block_enter_notification_enabled` is on. Override in a script as
     /// `_on_data_block_entered`; the base implementation does nothing.
     #[func(virtual)]
-    fn on_data_block_entered(&mut self, _info: Gd<crate::resources::VoxelDataBlockEnterInfoGD>) {}
+    fn on_data_block_entered(&mut self, _info: Gd<crate::engine::VoxelDataBlockEnterInfoGD>) {}
 
     // -----------------------------------------------------------------
     // Pinned VoxelTerrain properties (transactional get/set pairs).
@@ -4287,7 +4287,7 @@ impl VoxelTerrain {
     pub(crate) fn blocky_library(&self) -> Option<Arc<voxel_core::meshers::blocky::BakedLibrary>> {
         let mesher = self.mesher_resource.clone()?;
         let mesher = mesher
-            .try_cast::<crate::resources::VoxelMesherBlockyGD>()
+            .try_cast::<crate::meshers::VoxelMesherBlockyGD>()
             .ok()?;
         let library = mesher.bind().blocky_library();
         library
@@ -4299,10 +4299,7 @@ impl VoxelTerrain {
 /// 32-bit SDF channel. Shared by `VoxelTerrain` and `VoxelLodTerrain`.
 pub(crate) fn resolve_core_format(resource: Option<&Gd<Resource>>) -> VoxelFormat {
     if let Some(resource) = resource {
-        if let Ok(format) = resource
-            .clone()
-            .try_cast::<crate::resources::VoxelFormatGD>()
-        {
+        if let Ok(format) = resource.clone().try_cast::<crate::engine::VoxelFormatGD>() {
             return format.bind().core_format();
         }
         godot_error!(
@@ -4320,7 +4317,7 @@ pub(crate) fn resolve_core_format(resource: Option<&Gd<Resource>>) -> VoxelForma
 pub(crate) fn resolve_core_mesher(
     resource: Option<&Gd<Resource>>,
 ) -> Arc<dyn voxel_core::meshers::VoxelMesher> {
-    use crate::resources::{VoxelMesherBlockyGD, VoxelMesherCubesGD, VoxelMesherTransvoxelGD};
+    use crate::meshers::{VoxelMesherBlockyGD, VoxelMesherCubesGD, VoxelMesherTransvoxelGD};
 
     if let Some(res) = resource {
         // Each resource builds its own core mesher, so paging and
@@ -4921,7 +4918,7 @@ pub(crate) struct RenderBlockStyle<'a> {
 pub(crate) fn resolve_surface_materials(
     resource: Option<&Gd<Resource>>,
 ) -> Vec<Option<Gd<Material>>> {
-    use crate::resources::VoxelMesherBlockyGD;
+    use crate::meshers::VoxelMesherBlockyGD;
     resource
         .and_then(|resource| resource.clone().try_cast::<VoxelMesherBlockyGD>().ok())
         .and_then(|mesher| {

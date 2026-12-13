@@ -11,7 +11,7 @@
 //! gdext 0.5 (the pinned `godot` crate) does not support inheriting
 //! user-defined Rust classes — a class attribute with `base = <own struct>`
 //! expands to a `godot::classes::<Struct>` lookup that only covers engine
-//! classes — so all six bindings remain flat `base = Resource`. The inherited
+//! classes — so the concrete bindings remain flat `base = Resource`. The inherited
 //! pinned members (e.g. `height_start`/`iso_scale`/`offset` on Image and
 //! Waves) are re-declared on each subclass instead, keeping the pinned
 //! *surface* complete even though ClassDB parentage is `Resource`.
@@ -903,10 +903,7 @@ pub(crate) fn is_gradient_resource(resource: &Gd<Resource>) -> bool {
 }
 
 pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
-    if let Ok(noise) = resource
-        .clone()
-        .try_cast::<crate::resources3::FastNoise2GD>()
-    {
+    if let Ok(noise) = resource.clone().try_cast::<crate::noise::FastNoise2GD>() {
         return noise.bind().core_config();
     }
     let seed: i32 = call_resource_get(resource, "get_seed")?.try_to().ok()?;
@@ -1453,7 +1450,7 @@ fn noise_2d_generator_from_parts(
 /// (`sample_baked` over its `[0,1]` domain), or the port's `ZN_Curve`.
 /// `None` for other resources.
 pub(crate) fn core_curve_from_resource(resource: &Gd<Resource>) -> Option<Curve> {
-    if let Ok(port_curve) = resource.clone().try_cast::<crate::resources3::CurveGD>() {
+    if let Ok(port_curve) = resource.clone().try_cast::<crate::noise::CurveGD>() {
         return Some(port_curve.bind().core_curve());
     }
     let Ok(curve) = resource.clone().try_cast::<godot::classes::Curve>() else {
@@ -2662,5 +2659,62 @@ impl VoxelGeneratorFjord {
         lod: i32,
     ) {
         generate_core_block_into_gd(self.field.as_ref(), &mut out_buffer, origin_in_voxels, lod);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VoxelGeneratorGD — abstract base Resource for all generators
+// ---------------------------------------------------------------------------
+/// Abstract base resource for voxel generators. In C++ this is the Godot-facing
+/// wrapper around the engine-agnostic `VoxelGenerator`; upstream subclasses:
+/// Waves, Flat, Noise, Heightmap (→ Image, Waves), Graph.
+///
+/// NOTE: gdext 0.5 (the pinned `godot` crate) cannot inherit user-defined Rust
+/// classes, so the concrete generator bindings are flat `base = Resource`
+/// siblings rather than ClassDB subclasses of `VoxelGenerator`. Each concrete
+/// binding therefore re-declares the inherited pinned members itself, and the
+/// only member pinned on this base is `generate_block`.
+///
+/// The pinned `generate_block` method mirrors upstream `VoxelGenerator`
+/// (5828cbeb; `origin_in_voxels` is bound as `Vector3`). The abstract base
+/// cannot produce data, so it is a faithful no-op stub.
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = VoxelGenerator)]
+pub struct VoxelGeneratorGD {
+    base: Base<Resource>,
+}
+#[godot_api]
+impl IResource for VoxelGeneratorGD {
+    fn init(base: Base<Resource>) -> Self {
+        Self { base }
+    }
+}
+
+#[godot_api]
+impl VoxelGeneratorGD {
+    /// The generator category name (base type).
+    #[func]
+    fn get_category(&self) -> GString {
+        "generator".to_godot()
+    }
+
+    // -----------------------------------------------------------------
+    // Pinned VoxelGenerator method
+    // (upstream 5828cbeb: VoxelGenerator.xml).
+    // -----------------------------------------------------------------
+
+    /// Generates a block of voxels within the specified world area
+    /// (canonical `generate_block`). `out_buffer` receives the voxel data,
+    /// `origin_in_voxels` is the lower corner of the box (relative to LOD0),
+    /// and `lod` selects the level of detail. The abstract base produces no
+    /// data; subclasses override. Faithful no-op stub.
+    #[func]
+    fn generate_block(
+        &self,
+        _out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        _origin_in_voxels: Vector3,
+        _lod: i32,
+    ) {
+        // Abstract base: concrete generators override this.
     }
 }
