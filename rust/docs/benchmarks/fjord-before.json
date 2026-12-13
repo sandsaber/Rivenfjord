@@ -1,0 +1,275 @@
+{
+  "revision": "b5ff919ec89528b038602daebbd11e938a801430",
+  "renderer": "Vulkan Mobile, X11 via Xwayland on isolated Weston, dummy audio",
+  "library_sha256": "4e4ccfd6bd0289f4d4632fc514c8cd444206faebf119b5706d658d66ec2d12d0",
+  "runs": [
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 952.791860820494,
+      "drawn": 57167,
+      "edit_to_mesh_ms": [
+        13.742,
+        5.149,
+        6.439,
+        4.19
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        0.988,
+        1.762,
+        2.412,
+        5.752,
+        18.272
+      ],
+      "frames": 57167,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        0.685,
+        1.148,
+        1.41,
+        1.964,
+        2.967
+      ],
+      "gpu_samples": 57167,
+      "lowest_rolling_1s_fps": 651,
+      "over_16_67ms": 2,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 635285504,
+      "peak_video_bytes": 84746416,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [
+        [
+          11.05,
+          "caves",
+          17.181,
+          1668
+        ],
+        [
+          29.309,
+          "coast",
+          18.272,
+          2082
+        ]
+      ],
+      "startup_ms": 406.623,
+      "viewport": "(1920, 1080)",
+      "wall_seconds": 59.9994629999996,
+      "exit_code": 0
+    },
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 921.317572628935,
+      "drawn": 55279,
+      "edit_to_mesh_ms": [
+        9.097,
+        6.066,
+        4.776,
+        6.275
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        1.019,
+        1.886,
+        2.471,
+        5.538,
+        14.488
+      ],
+      "frames": 55279,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        0.674,
+        1.092,
+        1.631,
+        2.214,
+        3.11
+      ],
+      "gpu_samples": 55279,
+      "lowest_rolling_1s_fps": 438,
+      "over_16_67ms": 0,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 429834240,
+      "peak_video_bytes": 84746416,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [],
+      "startup_ms": 369.08,
+      "viewport": "(1920, 1080)",
+      "wall_seconds": 59.9999410000007,
+      "exit_code": 0
+    },
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 688.863176426575,
+      "drawn": 41332,
+      "edit_to_mesh_ms": [
+        8.841,
+        6.653,
+        6.3,
+        6.723
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        1.334,
+        2.462,
+        3.077,
+        8.296,
+        17.065
+      ],
+      "frames": 41332,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        1.099,
+        1.629,
+        1.864,
+        2.159,
+        2.653
+      ],
+      "gpu_samples": 41332,
+      "lowest_rolling_1s_fps": 459,
+      "over_16_67ms": 1,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 432107520,
+      "peak_video_bytes": 132589744,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [
+        [
+          19.576,
+          "caves",
+          17.065,
+          1986
+        ]
+      ],
+      "startup_ms": 340.27,
+      "viewport": "(2560, 1440)",
+      "wall_seconds": 60.0003039999998,
+      "exit_code": 0
+    },
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 739.624408068802,
+      "drawn": 44377,
+      "edit_to_mesh_ms": [
+        13.566,
+        6.156,
+        7.246,
+        5.95
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        1.229,
+        2.413,
+        3.23,
+        8.027,
+        18.209
+      ],
+      "frames": 44377,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        1.074,
+        1.548,
+        1.769,
+        2.059,
+        2.562
+      ],
+      "gpu_samples": 44377,
+      "lowest_rolling_1s_fps": 437,
+      "over_16_67ms": 1,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 432476160,
+      "peak_video_bytes": 132591792,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [
+        [
+          11.057,
+          "caves",
+          18.209,
+          1668
+        ]
+      ],
+      "startup_ms": 403.223,
+      "viewport": "(2560, 1440)",
+      "wall_seconds": 59.9993720000002,
+      "exit_code": 0
+    },
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 412.975979274996,
+      "drawn": 24778,
+      "edit_to_mesh_ms": [
+        9.164,
+        6.395,
+        7.273,
+        5.036
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        2.344,
+        3.261,
+        4.05,
+        10.558,
+        17.037
+      ],
+      "frames": 24778,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        2.114,
+        2.802,
+        3.278,
+        3.632,
+        4.127
+      ],
+      "gpu_samples": 24778,
+      "lowest_rolling_1s_fps": 264,
+      "over_16_67ms": 1,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 442204160,
+      "peak_video_bytes": 220104944,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [
+        [
+          34.93,
+          "coast",
+          17.037,
+          2288
+        ]
+      ],
+      "startup_ms": 388.416,
+      "viewport": "(3840, 2160)",
+      "wall_seconds": 59.9986470000005,
+      "exit_code": 0
+    },
+    {
+      "adapter": "AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+      "average_fps": 414.951825788034,
+      "drawn": 24897,
+      "edit_to_mesh_ms": [
+        9.477,
+        8.727,
+        8.767,
+        6.347
+      ],
+      "frame_ms_p50_p95_p99_p999_max": [
+        2.349,
+        3.208,
+        3.823,
+        10.797,
+        16.145
+      ],
+      "frames": 24897,
+      "godot": "4.7.2-stable (arch_linux)",
+      "gpu_ms_p50_p95_p99_p999_max": [
+        2.129,
+        2.826,
+        3.215,
+        3.686,
+        4.238
+      ],
+      "gpu_samples": 24897,
+      "lowest_rolling_1s_fps": 271,
+      "over_16_67ms": 0,
+      "peak_resident_blocks": 2376,
+      "peak_rss_bytes": 432947200,
+      "peak_video_bytes": 219056368,
+      "saved": true,
+      "slow_frames_s_phase_ms_blocks": [],
+      "startup_ms": 384.175,
+      "viewport": "(3840, 2160)",
+      "wall_seconds": 59.9997359999999,
+      "exit_code": 0
+    }
+  ]
+}

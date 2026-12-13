@@ -161,3 +161,33 @@ assembled from two triangle surfaces blocked a ray, opened under a brush,
 retained the opening through JSON serialization and blocked the ray again
 after repair. Both desktop add-on variants passed the same test in fresh
 projects.
+
+## Uncapped baseline before Shattered Coast
+
+The [six baseline runs](benchmarks/fjord-before.json) used the original
+expedition route at `b5ff919e`. Godot 4.7.2 rendered the Mobile Vulkan
+viewport on a Radeon 8060S using RADV, X11 through Xwayland and an
+isolated Weston output matching the viewport. The release library came
+from the verified Linux package. Its native sources were unchanged at
+this revision. Each run used a new process and test save. Shader caches
+could persist between runs.
+
+| Resolution | Mean FPS, runs 1 / 2 | Minimum rolling FPS, runs 1 / 2 | p99 frame time, runs 1 / 2 |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 952.8 / 921.3 | 651 / 438 | 2.412 / 2.471 ms |
+| 2560 × 1440 | 688.9 / 739.6 | 459 / 437 | 3.077 / 3.230 ms |
+| 3840 × 2160 | 413.0 / 415.0 | 264 / 271 | 4.050 / 3.823 ms |
+
+Use the matching display size and run twice per resolution from the
+extracted demo. Repeat with `2560x1440` and `3840x2160`.
+
+```sh
+bash start.sh --display-driver x11 --audio-driver Dummy --resolution 1920x1080 --disable-vsync --max-fps 0 -- --stress --seconds=60
+```
+
+All six processes exited successfully after the cabin edits, four terrain
+edits, save and flight. These numbers measure rendered frames in the
+original scene. Display scanout, fortress collapse and cold model imports
+are outside this baseline. The original reporter recorded percentiles
+and slow frames only, so worst-percentile mean FPS cannot be recovered
+from these runs.
