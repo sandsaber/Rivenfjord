@@ -31,13 +31,14 @@ def verify(archive, jolt=False):
         with zipfile.ZipFile(archive) as package:
             package.extractall(path)
         # Exercise first boot without any editor-generated files.
-        for args, marker in [
+        probes = [
             (["--", "--verify-write"], "VERIFY PASS"),
             (["--", "--verify-read"], "VERIFY PASS"),
             (["--script", "res://tools/controls.gd"], "PASS close checkpoint"),
             (["--script", "res://tools/destructible_check.gd"], "DESTRUCTIBLE PASS"),
             (["--script", "res://tools/fracture_check.gd"], "FRACTURE PASS"),
             (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),
+            (["--script", "res://tools/impact_check.gd"], "IMPACT PASS"),
             (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
             (["--script", "res://tools/import_check.gd", "--",
               str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),
@@ -47,7 +48,11 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/coverage_check.gd"], "COVERAGE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--write"], "DISTRICT WRITE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
-        ]:
+        ]
+        if jolt:
+            probes.append((["--resolution", "1280x720", "--fixed-fps", "60",
+                            "--script", "res://tools/rockfall.gd"], "ROCKFALL PASS"))
+        for args, marker in probes:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],
                 cwd=path / "Rivenfjord", env={**os.environ, "XDG_DATA_HOME": str(path / "saves")},
@@ -100,6 +105,7 @@ def main():
                     package.writestr(target_file, settings + b'\n[physics]\n3d/physics_engine="Jolt Physics"\n')
                 else:
                     package.write(file, target_file)
+            package.write(ROOT / "scripts/capture-rockfall.gd", "Rivenfjord/tools/rockfall.gd")
             package.write(lib, "Rivenfjord/bin/" + LIBRARY)
             package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
             package.write(ROOT.parent / "CREDITS.md", "Rivenfjord/CREDITS.md")

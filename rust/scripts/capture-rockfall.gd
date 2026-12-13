@@ -8,9 +8,10 @@ const FRAMES := 516
 # initial pose and velocity are specified. The contact chooses the actor.
 const SHOTS := {
 	40: [Vector2(-0.15, 0.73), Vector3(-51.75, 31.1, -65.8), 0.78, 1.05],
-	112: [Vector2(-0.16, 0.27), Vector3(-44, 25.8, -66), 1.55, 1.13],
-	174: [Vector2(0.52, -0.22), Vector3(-59.8, 21.3, -66), 1.78, 1.17],
-	234: [Vector2(1.15, 0.38), Vector3(-68, 28.6, -66), 1.66, 1.05],
+	112: [Vector2(-0.16, 0.27), Vector3(-44.1, 26.95, -66), 1.55, 1.13],
+	174: [Vector2(0.52, -0.22), Vector3(-60.2, 21.3, -66), 1.78, 1.17],
+	234: [Vector2(1.15, 0.38), Vector3(-68.55, 28.6, -66), 1.66, 1.05],
+	302: [Vector2(-0.16, 0.25), Vector3(-68, 41.55, -66), 2.0, 1.1],
 }
 
 class Rock extends RigidBody3D:
@@ -33,15 +34,19 @@ class Rock extends RigidBody3D:
 var world
 var impacts := 0
 var commands := 0
+var loose_hits := 0
+var follow
+var contact_center := Vector3.ZERO
 var failed := false
 var preview := false
 var frame := 0
 var folder := "user://rockfall"
-var whole := {}
 var struck := {}
 var birth := {}
 var max_travel := 0.0
-var shocks := []
+var accounted := 0
+var transferred := 0
+var impact_pieces := 0
 
 
 func _initialize() -> void:
@@ -84,9 +89,11 @@ func _launch(entry: Array) -> void:
 	rock.radius = radius
 	rock.hit = _impact
 	rock.mass = 2200.0 * 4.0 / 3.0 * PI * radius * radius * radius
+	rock.physics_material_override = PhysicsMaterial.new()
+	rock.physics_material_override.bounce = 0.14
 	rock.max_contacts_reported = 8
 	rock.continuous_cd = true
-	rock.collision_layer = 0
+	rock.collision_layer = 16
 	rock.collision_mask = 9
 	rock.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	rock.linear_damp = 0.0
@@ -107,26 +114,33 @@ func _launch(entry: Array) -> void:
 
 func _impact(rock: Rock, other: Object, point: Vector3, inward: Vector3) -> void:
 	impacts += 1
+	# Once the roof is loose, collision response comes entirely from Jolt.
+	if world.fortress.debris.owns(other):
+		loose_hits += 1
+		follow = other
+		contact_center = other.to_global(other.center_of_mass)
+		print("RECONTACT ", frame, " ", other.source_id, " at ", point)
+		Effects.burst(world, point, other.paint, rock.radius, 24, true)
+		return
 	var actor = world.fortress.owner_of(other)
 	if not actor:
 		print("IMPACT ", frame, " outside the fortress at ", point)
-		rock.queue_free()
 		return
 	var id: String = actor.source_mesh.name
-	struck[id] = true
-	# Use the actual contact and inward direction for the capsule brush.
-	# Its width is a gameplay setting, not a structural strength model.
-	var radius := rock.radius * (3.4 if rock.radius > 1.0 else 2.35)
-	var ok: bool = actor.stroke(0, point, Vector3.ONE * radius, 2, point + inward * radius * 2.3)
+	struck[id] = actor.solid_count()
+	# The contact selects the actual model and the direction through it.
+	# Keep the stone in the world so the rebound is also simulated by Jolt.
+	var large := rock.radius > 1.0
+	var radius := rock.radius * (2.43 if large else 2.15)
+	var end := point + inward * radius * 1.65
+	var momentum := (rock.incoming - rock.linear_velocity) * rock.mass
+	var ok: bool = actor.impact(point, end, radius, 11 if large else 6, momentum)
 	print("IMPACT ", frame, " ", id, " ", point, " dir=", inward, " ", ok)
 	if ok:
 		commands += 1
-		shocks.append({"at": point, "radius": radius, "momentum": rock.incoming * rock.mass, "frame": frame})
-		actor.changed.connect(_remove_trim.bind(actor.source_mesh), CONNECT_ONE_SHOT)
 		Effects.burst(world, point, 1, radius, 42, true)
 		_scatter(point, -inward, rock.radius)
 		Effects.burst(world, point, 1, radius, 26, false)
-	rock.queue_free()
 
 
 func _scatter(point: Vector3, normal: Vector3, radius: float) -> void:
@@ -152,54 +166,28 @@ func _scatter(point: Vector3, normal: Vector3, radius: float) -> void:
 	chips.emitting = true
 
 
-func _remove_trim(source: MeshInstance3D) -> void:
-	for child in source.get_children():
-		if child is MeshInstance3D:
-			child.visible = false
-
-
 func _separated(parts: Array, actor, source: MeshInstance3D) -> void:
-	if struck.has(String(source.name)) or parts.size() != 1 or actor.solid_count() != 0:
-		return
-	if parts[0].solid_count() != actor.initial_solid_count:
-		return
-	# Keep the entire undamaged source, including its trim and animated flags,
-	# until the newly separated body has been installed by the debris pool.
-	var visual := source.duplicate(0) as MeshInstance3D
-	visual.layers = 1
-	visual.visible = true
-	world.add_child(visual)
-	visual.global_transform = source.global_transform
-	whole[parts[0]] = visual
-
-
-func _handoff() -> void:
-	for body in world.fortress.debris.get_children():
-		if not body.volume:
-			continue
-		# The contact was against a static collider. Transfer the remaining
-		# impulse only once to newly released, nearby pieces.
-		if not body.has_meta("hit_checked"):
-			body.set_meta("hit_checked", true)
-			var center: Vector3 = body.to_global(body.center_of_mass)
-			for shock: Dictionary in shocks:
-				var at: Vector3 = shock.at
-				var distance := center.distance_to(at)
-				if frame - shock.frame > 60 or distance > shock.radius * 1.8:
-					continue
-				var left: Vector3 = shock.momentum
-				var impulse := left.limit_length(minf(left.length() * 0.55, body.mass * 10.0))
-				shock.momentum -= impulse
-				body.apply_impulse(impulse, center - body.global_position + (at - center).limit_length(2.0))
-		if not whole.has(body.volume):
-			continue
-		var visual: MeshInstance3D = whole[body.volume]
-		whole.erase(body.volume)
-		for tile in body.get_children():
-			if tile is MeshInstance3D:
-				tile.visible = false
-		visual.reparent(body, false)
-		visual.transform = Transform3D.IDENTITY
+	var id := String(source.name)
+	var data: Dictionary = actor.stats()
+	if data.impact_pieces > 0:
+		var before: int = struck.get(id, -1)
+		if before < 0:
+			before = actor.initial_solid_count
+		var detached := 0
+		var visible := 0
+		for part in parts:
+			detached += part.solid_count()
+		for body in world.fortress.debris.get_children():
+			if world.fortress.debris.owns(body) and body.volume in parts:
+				visible += 1
+		var lost: int = before - actor.solid_count() - detached
+		print("TRANSFER ", frame, " ", id, " original ", before, " retained ", actor.solid_count(),
+			" transferred ", detached, " bodies ", visible, " lost ", lost)
+		if lost != 0 or visible != parts.size() or data.impact_pieces < 2:
+			failed = true
+		accounted += 1
+		transferred += detached
+		impact_pieces += data.impact_pieces
 
 
 func _run() -> void:
@@ -217,8 +205,8 @@ func _run() -> void:
 			OS.delay_msec(3)
 	world.hud.hud_hidden = true
 	world.hud.visible = false
-	world.explorer.camera.fov = 49
-	world.explorer.place(Vector3(-44, 36, -118), Vector3(-62, 29, -58))
+	world.explorer.camera.fov = 45
+	world.explorer.place(Vector3(-44, 36, -118), Vector3(-58.25, 31.95, -58))
 	for i in 80:
 		await process_frame
 		if preview:
@@ -232,7 +220,6 @@ func _run() -> void:
 			push_error("Cannot create the capture directory")
 			world.stop(1)
 			return
-		RenderingServer.frame_pre_draw.connect(_handoff)
 	var first := Engine.get_physics_frames()
 	print("ROCKFALL BEGIN ", world.get_world_3d().direct_space_state.get_class())
 	for i in FRAMES:
@@ -247,23 +234,29 @@ func _run() -> void:
 			if image.save_png(folder + "/rock-%04d.png" % i) != OK:
 				failed = true
 		else:
-			_handoff()
 			OS.delay_msec(3)
 		if Engine.get_physics_frames() != first + i:
 			failed = true
 		for body in world.fortress.debris.get_children():
 			if body.visible and body.volume:
 				var pos: Vector3 = body.to_global(body.center_of_mass)
-				if not birth.has(body.source_id):
-					birth[body.source_id] = pos
-				max_travel = maxf(max_travel, pos.distance_to(birth[body.source_id]))
+				if not birth.has(body.volume):
+					birth[body.volume] = pos
+				max_travel = maxf(max_travel, pos.distance_to(birth[body.volume]))
 		if i % 60 == 0:
 			print("MOVIE ", i, " bodies ", world.fortress.debris.active_count())
 		await process_frame
 	var stats: Dictionary = world.fortress.stats()
-	print("ROCKFALL END ", commands, " / ", impacts, " ", stats, " pending ", whole.size())
-	if failed or stats.failed or commands != SHOTS.size() or impacts != commands or stats.collapsed < 4 \
-			or max_travel < 1.0 or not whole.is_empty() or world.fortress.is_busy():
+	var travel := 0.0
+	if is_instance_valid(follow):
+		travel = contact_center.distance_to(follow.to_global(follow.center_of_mass))
+	print("ROCKFALL END ", impacts, " / ", SHOTS.size(), " ", stats)
+	print("ROCKFALL TOTAL ", accounted, " fractures, ", transferred, " solids, ", impact_pieces,
+		" struck pieces, ", loose_hits, " moving contacts, follow-through ", travel, " m")
+	if failed or stats.failed or impacts != SHOTS.size() or impacts != commands + loose_hits \
+			or accounted != commands or loose_hits != 1 or travel < 1.0 \
+			or stats.debris.evictions != 0 or stats.collapsed <= impact_pieces \
+			or max_travel < 1.0 or world.fortress.is_busy():
 		push_error("Rockfall did not finish")
 		world.stop(1)
 		return

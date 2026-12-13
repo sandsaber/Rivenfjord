@@ -150,7 +150,8 @@ func _guide(c: Vector2) -> void:
 	_shortcut(o+Vector2(265,434),"B","Форма кисти")
 	_shortcut(o+Vector2(456,434),"C","Материал")
 	_shortcut(o+Vector2(621,434),"R","Ремонт")
-	_text(o+Vector2(44,491),"При ремонте ЛКМ возвращает постройке исходную форму.",18,SUB)
+	_text(o+Vector2(44,491),"Колесо мыши · нажмите для удара, крутите для выбора радиуса.",18,SUB)
+	_text(o+Vector2(44,516),"При ремонте ЛКМ возвращает постройке исходную форму.",18,SUB)
 	_text(o+Vector2(44,546),"ТОЧКИ ПЕРЕМЕЩЕНИЯ",15,AMBER,spaced)
 	for i in DESTINATIONS.size():
 		var at := o + Vector2(44 + (i % 5) * 143,566 + (55 if i >= 5 else 0))

@@ -112,6 +112,22 @@ func test() -> void:
 	key(KEY_M)
 	await pause_for(.1)
 	check(world.hud.muted, "audio mute")
+	key(KEY_8)
+	await pause_for(.65)
+	var wall = world.fortress.owner_of(world.hit.get("collider"))
+	check(wall != null, "north wall view aims at a structural piece")
+	var strike := InputEventMouseButton.new()
+	strike.button_index = MOUSE_BUTTON_MIDDLE
+	strike.pressed = true
+	root.push_input(strike, true)
+	strike.pressed = false
+	root.push_input(strike, true)
+	await pause_for(.15)
+	var limit := Time.get_ticks_msec() + 5000
+	while world.fortress.is_busy() and Time.get_ticks_msec() < limit:
+		await process_frame
+	check(wall and wall.solid_count() < wall.initial_solid_count and world.fortress.debris.active_count() > 0,
+		"middle click releases physical pieces")
 	print("CONTROLS ", "FAIL" if failed else "PASS")
 	if failed:
 		world.stop(1)

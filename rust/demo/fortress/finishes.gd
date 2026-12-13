@@ -29,6 +29,7 @@ func _init() -> void:
 	_courses("brick", 16, 8)
 	_courses("cedar", 16, 1)
 	_courses("copper", 12, 9)
+	_rubble()
 	_tint("pale", Color("ffe6be"), "granite")
 	_tint("render", Color("b3aba1"))
 	_tint("pine", Color("e3b682"), "cedar")
@@ -49,6 +50,31 @@ func _init() -> void:
 	flame.emission_enabled = true
 	flame.emission = Color("ff9226")
 	flame.emission_energy_multiplier = 4.0
+
+
+func _rubble() -> void:
+	# Separate, rough aggregate under the courses. Local triplanar mapping
+	# keeps the broken faces continuous as the body rolls.
+	var noise := FastNoiseLite.new()
+	noise.seed = 731
+	noise.frequency = 0.045
+	noise.fractal_octaves = 5
+	var stone := noise.get_seamless_image(192, 192)
+	stone.convert(Image.FORMAT_RGB8)
+	var relief := stone.duplicate() as Image
+	relief.bump_map_to_normal_map(1.6)
+	relief.generate_mipmaps(true)
+	stone.adjust_bcs(1.23, 0.39, 1.0)
+	stone.generate_mipmaps()
+	_tint("rubble", Color("ddc5ad"))
+	var mat := paint.rubble
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3.ONE * 0.24
+	mat.albedo_texture = ImageTexture.create_from_image(stone)
+	mat.normal_enabled = true
+	mat.normal_texture = ImageTexture.create_from_image(relief)
+	mat.normal_scale = 0.56
+	mat.roughness = 0.98
 
 
 func _tint(label: String, tint: Color, base := "") -> void:

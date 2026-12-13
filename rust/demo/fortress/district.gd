@@ -3,6 +3,7 @@ extends Node3D
 ## Damage fields, collision objects and debris are resident only near the player.
 const Citadel = preload("citadel.gd")
 const Structure = preload("structure.gd")
+const Attachments = preload("attachments.gd")
 const Actor = preload("res://addons/rivenfjord/fracture.gd")
 const Debris = preload("res://addons/rivenfjord/debris.gd")
 const LAYER := 8
@@ -45,6 +46,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary) -> void:
 	_graph.build(_pieces)
 	add_child(debris)
 	debris.failed.connect(_failure)
+	debris.body_changed.connect(_dress)
 	debris.retired.connect(func(_id: String, _reason: String): changed.emit())
 	if not restore(saved):
 		_saved = saved.duplicate(true)
@@ -61,22 +63,27 @@ func _failure(reason: String) -> void:
 
 func _spawn(id: String, saved: Dictionary) -> void:
 	var source: MeshInstance3D = _pieces[id]
+	Attachments.reset(source)
 	var part := Actor.new()
 	part.name = id + "Actor"
 	part.layer = LAYER
 	part.managed = true
 	part.pitch = 0.25
 	part.margin = 2
-	part.tiles_per_frame = 3
+	part.tiles_per_frame = 12
 	part.apply_budget_us = 650
 	part.material_id = 1 + MATERIALS.find(source.get_meta("destructible"))
+	if part.material_id == 1:
+		part.interior_material = citadel.stone_core()
 	part.min_samples = 12
 	part.max_fragments = 4
+	part.debris_pool = debris
+	part.debris_source_id = id
 	part.scheduled.connect(_schedule.bind(id))
 	part.prepared.connect(_prepared.bind(id))
 	part.changed.connect(_published.bind(id))
 	part.failed.connect(_actor_failed.bind(id))
-	part.fragments_ready.connect(_spawn_parts.bind(id))
+	part.fragments_ready.connect(_count_parts)
 	add_child(part)
 	_actors[id] = part
 	if not part.setup(source, saved):
@@ -122,6 +129,7 @@ func _published(id: String) -> void:
 	part.source_mesh.visible = not _graph.is_gone(id)
 	if _restoring:
 		return
+	_dress(id)
 	var timings := part.stats()
 	for key in ["prepare_us", "mesh_us", "apply_us", "collider_us"]:
 		_stats[key] = timings[key]
@@ -131,9 +139,17 @@ func _published(id: String) -> void:
 	changed.emit()
 
 
-func _spawn_parts(parts: Array, id: String) -> void:
-	var origin := actor(id)
-	debris.spawn(parts, origin.global_transform, origin.material_for, LAYER, id)
+func _dress(id: String) -> void:
+	if _restoring or not _actors.has(id) or not actor(id).volume:
+		return
+	var bodies := []
+	for body in debris.get_children():
+		if body.source_id == id and debris.owns(body):
+			bodies.append(body)
+	Attachments.attach(actor(id), bodies)
+
+
+func _count_parts(parts: Array) -> void:
 	_stats.collapsed += parts.size()
 
 
@@ -295,6 +311,8 @@ func _load_step() -> void:
 		return
 	_restoring = false
 	if not _loading_error:
+		for id: String in _edited:
+			_dress(id)
 		_saved.clear()
 		_recheck = not _edited.is_empty()
 
