@@ -13,13 +13,14 @@ Copyright © 2026 [sandsaber](https://github.com/sandsaber) and
 Rivenfjord contributors. The [MIT license](LICENSE.md) covers the project's
 original work on the Rust engine, Godot integration and demo.
 
-## Origins
+## Original project by Marc Gilleron
 
-Marc Gilleron ([Zylann](https://github.com/Zylann)) and the contributors to
-[Voxel Tools for Godot](https://github.com/Zylann/godot_voxel) developed the
-original C++ engine. Rivenfjord builds on their terrain architecture, Godot
-API, formats, algorithms and tests. The original copyright and MIT terms
-are preserved in [LICENSE.md](LICENSE.md).
+Marc Gilleron ([Zylann](https://github.com/Zylann)) and contributors
+developed [Voxel Tools for Godot](https://github.com/Zylann/godot_voxel).
+Rivenfjord retains portions of that project's implementation in its Rust
+ports of voxel storage, editing tools and mesh distance fields. The cube
+lookup tables also follow the original source. See [LICENSE.md](LICENSE.md)
+for Marc Gilleron's original copyright notice and the MIT terms.
 
 Rivenfjord checks compatibility against
 [revision 44ef4bf1](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2).

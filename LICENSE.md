@@ -2,6 +2,8 @@ MIT License
 
 Copyright (c) 2026 sandsaber and Rivenfjord contributors
 
+Portions derived from Voxel Tools for Godot (Zylann/godot_voxel)
+
 Copyright (c) 2016-2024 Marc Gilleron
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
