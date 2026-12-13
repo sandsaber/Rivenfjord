@@ -1,17 +1,23 @@
 # Architecture
 
 Rivenfjord splits the runtime between two Rust crates. The boundary lets
-you test a terrain update, including generation and meshing, without
-starting Godot.
+you test a terrain update or split a destructible object into fragments
+without starting Godot.
 
 | Crate | Responsibilities |
 |---|---|
-| [`voxel-core`](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-core) | Voxel storage, generators, streams, meshers, paging, editing, worker scheduling and the algorithms behind instancing and modifiers |
+| [`voxel-core`](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-core) | Voxel storage, generators, streams, meshers, paging, editing, worker scheduling, instancing, modifiers, mesh voxelization and structural analysis |
 | [`voxel-gdext`](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-gdext) | Native class registration, Godot resource conversion, scene callbacks, mesh upload, collision bodies, signals and editor integration |
 
 Only the binding depends on the `godot` crate. Keep engine-independent
 algorithms in the core. For example, a brush call should cross the extension
 boundary once and update the affected voxels in Rust.
+
+Choose storage by what needs to move. A landscape pages sparse blocks
+around viewers. A breakable arch has its own local grid, so part of it can
+fall, rotate and take another hit. Both paths use the core meshers.
+The [architecture audit](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/ARCHITECTURE_AUDIT.md)
+maps the modules, resource budgets and proposed refactors.
 
 ## Finding a binding
 
@@ -28,6 +34,8 @@ records the source of each registered class. Moving a binding requires
 updating that path and any test references that moved with it.
 
 ## The data pipeline
+
+### Terrain
 
 A terrain node is the entry point for each update. It passes viewer
 positions to its own `VoxelTerrainCore` and applies the resulting changes
@@ -79,6 +87,36 @@ The [pipeline test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/vox
 exercises the core. The [runtime scene](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/smoke_test/runtime_process.gd)
 also waits for mesh upload and verifies a voxel edit in Godot.
 
+### Destructible objects
+
+The [fracture component](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/addons/rivenfjord/fracture.gd)
+adopts a static mesh. It can leave the original visible while the native
+[`RivenVolume`](../api/class_reference.md#rivenvolume) prepares its replacement.
+A volume uses one cell size throughout. Adaptive preparation chooses a
+coarser size if the full grid would exceed the object budget.
+
+1. **Prepare the source.** The binding copies triangles, surface IDs, UVs
+   and colors and bakes the source scale into local coordinates. The core
+   checks closure, builds a spatial index and samples signed distances.
+   Instances can share the immutable source and grid through a `Blueprint`.
+2. **Edit the field.** Each `Volume` keeps distances and construction
+   materials in separate copy-on-write arrays. A brush marks affected
+   16³ tiles and neighbors that read the changed samples. Smooth meshes
+   use Transvoxel. Blocky destruction uses Cubes. Both use the same solid
+   samples and can switch display mode without another source bake.
+3. **Find support.** Face-connected solid samples form islands. Selected
+   faces and local anchor boxes hold static islands in place. A moving
+   piece keeps its largest island. A separate directed graph computes
+   collapse waves between structural pieces whose support links the game
+   supplies.
+4. **Publish results.** Poll the native job, then drain the tiles and
+   fragments before starting the next rebuild. An empty tile removes its
+   previous geometry. The actor installs static triangle collisions with
+   their visible tiles. The [debris pool](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/addons/rivenfjord/debris.gd)
+   gives moving pieces to Godot as rigid bodies with compound box shapes.
+   Fewer boxes can close small gaps. The core computes mass properties
+   from the full set of solid samples even when it merges boxes.
+
 ## Channels and edits
 
 A `VoxelBuffer` holds eight channels. `VoxelFormat` selects the storage depth
@@ -96,13 +134,28 @@ edits propagate into coarser blocks. A save request captures a revision of
 the data. A later edit can leave that block dirty again while the first
 save is still in flight. See [Saving edits](../streams.md#saving-edits).
 
+Object saves have a separate lifetime. Keep a stable source ID and the
+matching mesh, scale and grid settings. The native delta records changes
+relative to the source, or to empty space within a cropped fragment.
+The pool adds each body's transform, velocities, sleep state and remaining
+lifetime. Wait for the actor and pool to finish their work before taking
+snapshots. A terrain save tracker covers terrain data only. The game owns
+the object snapshots, their storage and the decision to unload a scene.
+
+For example, the [fortress district](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/fortress/district.gd)
+keeps the original architecture in memory. When the player travels far
+enough away, it captures edited objects and active bodies, frees the
+actors, returns bodies to the pool and hides the architecture. A closer
+return threshold prevents repeated unloading at the boundary. On return,
+the district restores source objects before their fragments.
+
 ## Concurrency model
 
 Each terrain owns a `ThreadedTaskRunner`. The automatic size is roughly
 half the available hardware threads, with at least one worker per terrain.
-`VoxelEngine.set_thread_count(n)` controls the size of **each** pool.
+`VoxelEngine.set_thread_count(n)` controls the size of **each terrain** pool.
 Existing terrains pick up the change on their next update.
-`VoxelEngine.get_stats()` aggregates live pools. Use the terrain's
+`VoxelEngine.get_stats()` aggregates live terrain task runners. Use the terrain's
 `get_statistics()` to inspect just one terrain.
 
 Workers access storage through `SharedVoxelData`. The settings and per-LOD
@@ -110,6 +163,15 @@ maps use read/write locks. A `SpatialLock3D` coordinates overlapping
 regions so a worker can gather samples while unrelated regions are edited.
 Variable-LOD terrain can additionally move coverage planning to a separate
 thread. See [Variable LOD updates](../terrain_setup.md#variable-lod-updates).
+
+Asynchronous object preparation and rebuilding use a separate shared
+worker pool. It takes the engine thread setting on first use, clamped to
+one through four workers. A CPU bake above 65,536 samples can divide
+independent columns among spare threads. A process-wide counter limits
+additional grid helpers to seven, even with multiple concurrent bakes.
+Mesh extraction, scene updates and physics
+changes stay on the main thread. The extension joins its object workers
+when the scene stage shuts down.
 
 In a default build, call the extension from GDScript on the main thread.
 The [script callbacks feature](../setup/building.md#optional-features)

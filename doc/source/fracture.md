@@ -1,0 +1,392 @@
+# Shattered Coast · Destructible meshes
+
+Use `fracture.gd` to cut an opening in a static mesh, build onto it, restore
+its original shape or let unsupported sections fall. A single actor owns one
+mesh and its static collision. It works in a plain Godot 4.7+ scene without a
+terrain, viewer or editor plugin.
+
+Install the [desktop add-on](setup/loading_in_godot.md) with its
+`addons/rivenfjord/` directory. Check `ClassDB.class_exists("RivenVolume")`
+if setup fails after an upgrade. For a small, single-tint colour grid or
+an existing save with a `cells` array, keep using the
+[original destructible component](destructible.md). The two save formats
+are independent.
+
+## Cut a wall on the first hit
+
+Attach this script to an empty `Node3D`. Add a camera facing the wall from
+positive Z and a light to see the opening. The example uses a world-space
+hit computed from the front face. In a game, pass the position and unit
+normal from a ray query whose collision mask includes bit value `8`.
+
+```gdscript
+extends Node3D
+
+const Fracture = preload("res://addons/rivenfjord/fracture.gd")
+var source := MeshInstance3D.new()
+var wall := Fracture.new()
+
+func _ready() -> void:
+    var panel := BoxMesh.new()
+    panel.size = Vector3(4, 3, 0.5)
+    source.mesh = panel
+    source.position = Vector3(0, 1.5, 0)
+    source.rotation.y = 0.3
+    add_child(source)
+
+    wall.pitch = 0.125
+    wall.margin = 3
+    wall.support_faces = -1
+    wall.failed.connect(_failed)
+    wall.changed.connect(_published)
+    add_child(wall)
+    if not wall.setup(source):
+        return
+    var point := source.to_global(Vector3(0, 0, 0.25))
+    if not wall.sculpt(point, source.global_basis.z.normalized(), 0.8, false):
+        push_error("Could not queue the cut")
+
+func _published() -> void:
+    print("Solid samples remaining ", wall.solid_count(), " of ", wall.initial_solid_count)
+
+func _failed(reason: String) -> void:
+    push_error(reason)
+```
+
+The actor installs an intact triangle collider at setup. The first accepted
+stroke starts preparation and waits in a queue. The original mesh remains
+visible until the first set of replacement tiles and their collision shapes
+are ready. The actor then sets the source's render layers to zero, leaving
+its children in place. Subsequent edits replace affected tiles individually.
+Allow physics to synchronize before casting another ray through a new hole.
+
+### Choose when to prepare
+
+| Inspector setting | Behaviour |
+|---|---|
+| First hit (default) | Keep the original and postpone voxelization until the first stroke. |
+| Eager | Start preparation at setup. Keep drawing the original until an edit changes the field. |
+| Manual | Call `wall.prepare()` before editing. A stroke on an unprepared actor fails. |
+
+A nonempty saved delta passed to `setup` starts reconstruction immediately
+in all three modes. Call `setup` once per actor. Connect signals **before**
+setup because synchronous work can finish inside the call.
+
+| Signal or query | When to use it |
+|---|---|
+| `prepared` | Read the initial solid count or `wall.volume.actual_pitch()`. The original may still be visible. |
+| `changed` | A batch of edits, a mode change or a restored grid has finished updating its mesh and collision. |
+| `fragments_ready(parts)` | Transfer the detached native volumes to a debris pool. They have already been removed from the static field. |
+| `failed(reason)` | Report a failed preparation, invalid stamp, queue overflow or failed rebuild. Also check boolean return values for rejected input. |
+| `is_busy()` | Wait for preparation, queued edits, remeshing and tile installation before saving or unloading. |
+| `solid_count()` | Returns `-1` before preparation finishes. A fully removed wall can have zero solid samples. |
+
+A successful stroke request can still leave the field unchanged, for
+example when the brush misses the object. Wait for idle and check failures
+when completion matters. Waiting only for `changed` can hang on a missed cut.
+
+## Adopt a scene or imported model
+
+1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to
+   the empty node and set **Source Mesh** in the Inspector. At runtime the
+   actor calls `setup` automatically. For scripted setup leave the property
+   empty until both nodes have entered the tree.
+2. Keep the source alive and static. The actor takes its world pose once,
+   bakes scale into the vertex positions and works in a rigid coordinate
+   frame. Translation, rotation, nonuniform scale and reflection are
+   supported. A singular or sheared transform is rejected. Applying scale
+   in the modelling tool can remove shear caused by rotated children of a
+   nonuniformly scaled parent. The source cannot be a descendant of the actor.
+3. If the mesh is a direct child of a `StaticBody3D` with a single active
+   `CollisionShape3D` and a single mesh, setup disables that shape while
+   the actor owns collision. On shared bodies assign **Source Shapes**
+   explicitly. Include only the shapes belonging to this actor. Its
+   `layer` is a bitmask, default `8` (layer 4). Freeing the actor restores
+   the render layers and re-enables shapes it disabled.
+4. For glTF or GLB, instantiate the scene first and select the individual
+   static mesh nodes. Use one actor per independently editable mesh. Skin
+   deformation, animation and blend shapes are outside this workflow.
+
+Use a closed triangle mesh with consistent winding. Separate vertices may
+share a geometric edge across a UV seam or a material boundary. Preparation
+discards zero-area triangles and can weld small gaps from floating-point
+roundoff. Open, non-manifold or inconsistently paired edges cause failure.
+The closure check cannot detect every self-intersection or repair overlapping
+solids. The input limits are 256 surfaces and 1,048,576 triangles per mesh.
+
+## Set resolution and bake a resource
+
+`pitch` is the requested cell size in metres. Pick a pitch small enough
+to put several samples through the thinnest wall. A feature between samples
+can disappear. Each axis uses `ceil(span / pitch) + 2 * (3 + margin)`
+samples, including padding. `margin` reserves 0–32 extra cells on each
+side for construction. Edits are clipped to the allocated field.
+
+The grid is dense, with a maximum of 512 samples per axis and 4,194,304
+in total. With `adaptive` enabled, preparation can increase the pitch for
+the entire object to fit the budget. Disable it to reject oversized grids.
+If preserving the requested detail matters, split a large building into
+smaller closed objects. Identical meshes with matching baked scale, pitch,
+margin and adaptive setting can share a cached source field. Each instance
+keeps its own changes.
+
+Select the actor in the editor and click **Bake source grid**. Save the
+scene to embed **Prepared Resource**, or save the resource separately as
+a binary `.res` to reuse it. The source mesh is still needed for materials,
+projection and identity checks. Re-bake after changing the mesh or scale.
+A different pitch, margin or adaptive setting bypasses the assigned resource.
+A matching resource with corrupt or incompatible data reports failure.
+
+**Compute Bake** is off by default. Turn it on before pressing **Bake
+source grid** to try a local GPU compute device. This also applies to an
+explicit `bake_resource()` call. First-hit edits continue to use the CPU.
+The device path accepts at most 640 triangles, 65,536 samples and
+26,127,360 triangle/sample pairs per mesh. The baker retries on the CPU
+if the workload exceeds a limit, the device is unavailable or validation
+fails. Invalid meshes can still fail on both paths. For several assets,
+reuse a single baker to amortize device setup and shader compilation.
+See the [batch example and measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COMPUTE_PROBE.md).
+
+To test a disk round trip, add this function to the first example. Call
+`if not use_grid_file():` followed by an indented `return` just before
+`wall.setup(source)`. Baking and loading a prepared field are synchronous.
+Run them during authoring or loading.
+
+```gdscript
+func use_grid_file() -> bool:
+    var grid := wall.bake_resource(source)
+    if not grid:
+        return false
+    var path := "user://quay-wall.res"
+    if ResourceSaver.save(grid, path) != OK:
+        return false
+    wall.prepared_resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+    return wall.prepared_resource != null
+```
+
+## Edit, build and restore
+
+Call `switch_mode(0)` for smooth Transvoxel geometry or `switch_mode(1)`
+for cubes. Both meshers read the same signed distances. Switching a
+published object remeshes the field and retains its edits.
+
+`sculpt(point, normal, radius, add)` applies a sphere just inside the hit for
+a cut, or just outside it for an addition. To control the exact centre use
+`stroke(operation, world_point, extent, shape, world_end, stamp)`.
+Operation `0` cuts, `1` builds with the selected material and `2` restores
+the original samples and clears paint in the brush. Restoration leaves
+already detached physics bodies under the control of their pool.
+
+| Shape | Value | Parameters |
+|---|---|---|
+| Sphere | 0 | Radius in `extent.x`. This is the default shape. |
+| Box | 1 | Half-extents in metres along the actor axes. |
+| Capsule | 2 | From `world_point` to `world_end`, with radius `extent.x`. |
+| Mesh stamp | 3 | Closed `Mesh` with its origin at `world_point`. Positive `extent` components scale its local axes. |
+
+For example, add this function to the first script and call it from an
+input action after the cut. It restores the centre of the original wall,
+including the parts where there is no longer a collider to aim at.
+
+```gdscript
+func repair_opening() -> bool:
+    return wall.stroke(2, wall.global_position, Vector3(1.2, 1.2, 0.7), 1)
+```
+
+### Preserve the finish
+
+The actor captures the active material of each source surface, including
+instance overrides. Exterior faces use the nearest source triangle at
+the new face centre. All three corners project into that triangle's UV
+chart to avoid interpolating between unrelated texture islands. UVs may
+extend past its edges. Vertex colours interpolate within the source face.
+Resolution and the choice of chart affect detail near sharp seams. Normal
+and tangent data are generated for the new mesh. Test custom shaders that
+depend on the original vertex layout or additional UV sets.
+
+Use `interior_material` for newly exposed cuts. Without an override, the
+actor uses the selected build finish. Set `material_id` before building
+and supply optional replacements in the zero-based `build_materials` array.
+
+| Material | ID | Array index | Native surface slot |
+|---|---|---|---|
+| Stone | 1 | 0 | -2 |
+| Wood | 2 | 1 | -3 |
+| Brick | 3 | 2 | -4 |
+| Concrete | 4 | 3 | -5 |
+| Metal | 5 | 4 | -6 |
+| Glass | 6 | 5 | -7 |
+
+Slot `-1` is the cut finish. Nonnegative slots identify original surfaces.
+`material_for(slot)` resolves either kind. The presets control appearance.
+Density is a separate debris setting. Use `dust_count`, `chip_count`,
+`max_emitters` and `effect_budget_us` to limit cosmetic impact particles.
+
+## Detach unsupported sections
+
+Solid samples connect through shared faces. An island stays in place if
+it touches a selected supporting side or an anchor. Combine bits in
+`support_faces` for local −X (1), +X (2), −Y (4), +Y (8), −Z (16) and
++Z (32). The default is the bottom side, `4`. For an arch fixed to two
+walls, try `1 | 2`. Set `0` to rely entirely on local `AABB` entries in
+`anchors`. An unanchored object can then detach in full. Set `-1` or
+`max_fragments = 0` to keep disconnected parts on the static actor.
+
+Connect `fragments_ready` before enabling detachment. The add-on groups
+small or excess islands into compound bodies according to `min_samples`
+and `max_fragments`. Use a shared `debris.gd` node under an unscaled
+world root. It creates pooled `RigidBody3D` instances. Static tiles use
+triangle collision, while moving debris uses a bounded set of boxes.
+Small holes may be less precise at a low `shape_budget`. Test contact,
+sleeping and ray picking with the physics backend you ship, either
+**GodotPhysics3D** or **Jolt Physics**.
+
+Use `pool.owns(hit.collider)` to route a moving-body ray hit to
+`pool.sculpt(hit, radius, add)`. This path supports spherical cuts and
+additions. The largest connected piece keeps the body when it splits.
+Set `lifetime = 0` to disable timed retirement. The `max_bodies` limit
+still applies. Listen to `retired(source_id, reason)` for eviction,
+expiry or destruction. `spawns_per_frame` and `activation_budget_us` limit
+new activations per frame. A single activation can exceed the time budget.
+
+## Save a wall and its falling pieces
+
+The following standalone script cuts through a wall horizontally. It waits
+for the upper half to enter the pool, takes a JSON checkpoint, releases the
+actor and reloads the wall and its moving piece. The source and its static
+pose come from the scene. The stable ID identifies that same mesh on reload.
+
+```gdscript
+extends Node3D
+
+const Fracture = preload("res://addons/rivenfjord/fracture.gd")
+const Debris = preload("res://addons/rivenfjord/debris.gd")
+const ID := "quay-wall-v1"
+var source := MeshInstance3D.new()
+var wall: Fracture
+var pool := Debris.new()
+var problem := ""
+
+func _ready() -> void:
+    var box := BoxMesh.new()
+    box.size = Vector3(4, 3, 0.5)
+    source.mesh = box
+    source.position.y = 1.5
+    add_child(source)
+    pool.lifetime = 0
+    pool.failed.connect(_failed)
+    add_child(pool)
+    if not _attach({}):
+        return
+    if not wall.stroke(0, wall.global_position, Vector3(3, 0.2, 1), 1):
+        push_error("Cut rejected")
+        return
+    if not await _idle():
+        return
+    var state := wall.snapshot()
+    if state.is_empty() or pool.active_count() != 1:
+        push_error("Expected a damaged wall and one moving section")
+        return
+    var text := JSON.stringify({"id": ID, "wall": state, "parts": pool.snapshot()}, "", true, true)
+
+    # Simulate re-entering this scene with the same source geometry.
+    wall.free()
+    pool.clear()
+    await get_tree().process_frame
+    var saved: Dictionary = JSON.parse_string(text)
+    if saved.id != ID or not _attach(saved.wall):
+        return
+    if not await _idle():
+        return
+    if not pool.restore(saved.parts, _resolve):
+        push_error("Could not reload moving pieces")
+        return
+    print("Reloaded moving pieces ", pool.active_count())
+
+func _attach(saved: Dictionary) -> bool:
+    wall = Fracture.new()
+    wall.pitch = 0.125
+    wall.support_faces = 4
+    wall.failed.connect(_failed)
+    wall.fragments_ready.connect(_spawn)
+    add_child(wall)
+    return wall.setup(source, saved)
+
+func _spawn(parts: Array) -> void:
+    pool.spawn(parts, wall.global_transform, wall.material_for, wall.layer, ID)
+
+func _resolve(id: String) -> Dictionary:
+    if id != ID or not wall.volume or not wall.volume.is_ready():
+        return {}
+    return {"volume": wall.volume, "materials": wall.material_for, "layer": wall.layer}
+
+func _idle() -> bool:
+    var deadline := Time.get_ticks_msec() + 20000
+    while wall.is_busy() or pool.is_busy():
+        if Time.get_ticks_msec() >= deadline:
+            push_error("Timed out waiting for destruction jobs")
+            return false
+        await get_tree().process_frame
+    return problem.is_empty()
+
+func _failed(reason: String) -> void:
+    problem = reason
+    push_error(reason)
+```
+
+For persistent worlds, freeze incoming strokes while taking a checkpoint.
+Wait for every affected actor and the pool to become idle. A busy actor
+returns an empty dictionary from `snapshot()`. A busy pool reports failure
+and returns an empty array. Never replace a good save with these results.
+An untouched wall also returns `{}` and can be recreated directly from
+the source. Keep a record for a completely destroyed wall so that loading
+the scene does not bring it back.
+
+The actor snapshot holds a Base64 delta and mesh mode. The pool saves
+source IDs, volume deltas, transforms, velocities, sleep state, remaining
+lifetime and paint IDs. Store scene placement, model revisions, material
+resources and preparation settings with your game data. Validate external
+JSON before indexing it. Write and verify a new checkpoint before removing
+the previous one or unloading its scene. Terrain changes use the separate
+[terrain save workflow](streams.md).
+
+For several sources, resolve every saved ID to a prepared volume and a live
+material callback. Restore rebuilds the batch synchronously. Passing
+`true` as its third argument appends a group during streaming. The default
+replaces the pool after validation. Make the body budget large enough for
+the restored group. Model edits, reordered triangles, changed UVs, scale or
+grid resolution can invalidate prior saves. Keep compatible assets available
+for existing worlds.
+
+## Measure and verify
+
+The portable path runs voxelization and meshing on the CPU. With
+`threaded = true`, the native worker pool handles preparation and rebuilds.
+Reading a Godot mesh, applying a brush, installing meshes and collision,
+and saving snapshots still use the calling thread. The actor queues up to
+128 strokes. Set `tiles_per_frame` and `apply_budget_us` to spread tile
+installation over frames. Each tile finishes as a unit.
+
+Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
+`prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
+The native timers include queue wait. Collider time is part of the apply
+time. These figures do not measure graphics hardware or end-to-end frame
+latency. The actor uses a full source grid and local tile rebuilds.
+
+From the repository root on Linux, run the demo checks against the native
+extension. The import check loads an external Blender-exported GLB with
+`GLTFDocument`, independently of the editor's import cache.
+
+```sh
+bash rust/demo/start.sh --headless --script res://tools/fracture_check.gd
+bash rust/demo/start.sh --headless --script res://tools/debris_check.gd
+bash rust/demo/start.sh --headless --script res://tools/import_check.gd -- \
+    "$PWD/rust/voxel-gdext/tests/fixtures/panel.glb"
+```
+
+Look for `FRACTURE PASS`, `DEBRIS PASS` and `IMPORT PASS`. The GLB check
+exercises two source materials, an embedded texture, UV coverage, cut
+collision and reload in both mesh modes. It checks the imported data and
+physics. Review the rendered result separately with your own lighting,
+materials and export settings. See the [native class reference](api/class_reference.md#rivenvolume)
+for lower-level access.

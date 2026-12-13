@@ -43,10 +43,10 @@ and macOS on x86_64 or arm64.
    Project Settings → Plugins**. The ZIP includes `addons/voxel_graph_editor/`.
    The native terrain classes also work without that plugin.
 
-For [destructible objects](../../doc/source/destructible.md), keep both
-scripts under `addons/rivenfjord/`. They use the native extension and
-require no editor plugin. Manual library installs can copy this directory
-from [the demo](../demo/addons/rivenfjord/).
+For [destructible meshes](../../doc/source/fracture.md), keep the
+`addons/rivenfjord/` directory next to `addons/voxel/`. The scripts use the
+native extension without an editor plugin. See the [file layout and upgrade
+notes](#destruction-add-on-and-save-migration) before updating a game.
 
 Before writing the final ZIP, the packager extracts it into a temporary
 project. It checks editor discovery, graph plugin initialization, class
@@ -163,6 +163,65 @@ uses example paths under `res://rust/target/`. If you use it, remove
 Open the project or perform the [headless import](#first-headless-import).
 Run the [class registration check](../../doc/source/setup/loading_in_godot.md#quick-sanity-check)
 before debugging a scene.
+
+## Destruction add-on and save migration
+
+The desktop ZIP includes the scripts below. For a manual installation copy
+the entire [demo add-on directory](../demo/addons/rivenfjord/) to
+`res://addons/rivenfjord/`. Keep its filenames together with their relative
+paths. A project with the packaged descriptor should have this layout.
+
+```text
+project.godot
+addons/
+  voxel/
+    voxel_gdext.gdextension
+    libvoxel_gdext.so           # Linux example, use the matching host binary
+  rivenfjord/
+    fracture.gd                 # Inspector component and public actor methods
+    fracture_tiles.gd           # Static visuals and collision
+    fracture_effects.gd         # Finishes, dust and chips
+    fracture_template.gd        # Prepared grid resource
+    fracture_compute.gd         # Optional device baking with CPU fallback
+    debris.gd                   # Pool of moving pieces
+    debris_body.gd              # Rigid bodies and compound shapes
+    debris_state.gd             # Saved body validation and reconstruction
+    destructible.gd             # Original colour-grid component
+    mesh_stamp.gd               # Original mesh baker
+```
+
+Close the editor before replacing the native library. Update the scripts
+and library from the same revision and keep a single descriptor for the
+extension. The demo's `voxel.gdextension` points into its own `bin/`
+directory. A game using the desktop ZIP already has its own descriptor.
+After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
+The default build includes this class. Neither optional Cargo feature is
+required for the CPU destruction path.
+
+Include `fracture_compute.gd` even when **Compute Bake** is off. The actor
+uses its transform helper on every platform. Only an explicit compute bake
+requests a local rendering device. See the [batch baking guide](COMPUTE_PROBE.md)
+for hardware checks, limits, fallback behaviour and measurements. Ordinary
+first-hit edits use the CPU worker path with the default settings.
+
+| Existing data | How to load it |
+|---|---|
+| [Original colour-grid save](../../doc/source/destructible.md) | Keep the original mesh, pitch and tint. Pass its `cells` dictionary to `destructible.gd` through `build_from_mesh`. |
+| Prepared `.res` with an `RVT1` grid | Assign it to `fracture.gd` as `prepared_resource`. Retain the source mesh for projection and identity checks. Re-bake for a new asset or grid definition. |
+| Actor snapshot with an `RVD1` delta | Pass the snapshot to `setup(source, saved)` on a fresh actor. Restore the matching pitch, margin, scale and asset revision first. |
+| Debris records (version 1) | Resolve each stable source ID to its prepared volume, material callback and collision layer. Restore the bodies after the actor jobs finish. |
+
+Keep a backup before changing a world. Legacy palette cells and signed
+distance samples have different origins and edit semantics. There is no
+automatic conversion. Existing games can continue using the legacy script
+and adopt `fracture.gd` for new assets. Keep the original reader and assets
+available until a project-specific migration has been verified. Store
+terrain records independently of object deltas.
+
+Follow the [first-hit example](../../doc/source/fracture.md#cut-a-wall-on-the-first-hit)
+and [checkpoint example](../../doc/source/fracture.md#save-a-wall-and-its-falling-pieces)
+for a working scene. Run the [object checks](../../doc/source/fracture.md#measure-and-verify)
+with the physics backend and export configuration you intend to ship.
 
 ## Mobile builds
 

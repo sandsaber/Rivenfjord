@@ -307,9 +307,22 @@ driver runs.
 - New Godot-exposed methods: `#[func]` in `voxel-gdext`, delegating to logic in
   `voxel-core`.
 
+## Shattered Coast
+
+The [fracture guide](doc/source/fracture.md) covers the public add-on.
+Keep mesh queries, connectivity, material projection and object codecs in
+`rust/voxel-core/src/destruction/`. The `RivenVolume` binding copies mesh
+arrays on the main thread. Only Rust data can enter the worker queue.
+Drain tiles and fragments before starting a new rebuild. Use the
+[district regression](rust/demo/tools/district_check.gd) in a fresh save
+directory to exercise streaming and shutdown during a write. The
+[benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements.
+
 ## Known deferred / out-of-scope features
 
-Not ported (tracked separately, intentionally omitted): GPU path (`gpu`,
-`detail_rendering`, shaders), `sqlite` streams, `multipass` generator, physics
-(Rapier). `voxel-core` deliberately stays pure-Rust (no C deps) so it
-cross-compiles to Android/WASM cleanly.
+Terrain GPU generation, detail normal maps, SQLite, the upstream multipass
+callbacks and a separate Rapier backend remain deferred. The optional
+[compute baker](rust/docs/COMPUTE_PROBE.md) prepares small object templates.
+Rigid debris uses the project's Godot physics backend. The default core
+build remains pure Rust. The optional Zstandard feature links a native
+codec.

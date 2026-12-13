@@ -5,8 +5,7 @@
 ## Reproduction
 
 Build the demo from the Rust workspace with `python3 scripts/package-fjord.py`.
-The packager runs the extracted Linux project in four independent Godot
-processes. Test GPU performance on a Vulkan desktop with no other intensive
+The packager tests the extracted Linux project in fresh Godot processes. Test GPU performance on a Vulkan desktop with no other intensive
 tasks. Use a fresh data directory to separate the benchmark from the
 player's saves and shader cache.
 

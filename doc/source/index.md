@@ -2,7 +2,7 @@
 
 **Voxel Godot Rust Engine**
 
-![A pine-covered ridge above the timber cabin and fjord](images/ridge.webp)
+![The sea fortress of Shattered Coast](images/shattered/panorama.webp)
 
 Rivenfjord streams editable voxel worlds in Godot 4.7+. The Rust runtime
 generates terrain, meshes it at several resolutions and saves changes as
@@ -14,8 +14,9 @@ the `voxel-core` crate independently.
 | I want to… | First steps |
 | --- | --- |
 | Explore a working world | [Run the demo](demo.md), take the trail to the cave and cut an opening in the cabin. |
+| Bring down a bridge | [Explore Shattered Coast](shattered-coast.md) and see what happens when a pier loses support. |
 | Build my own world | [Build](setup/building.md) and [load](setup/loading_in_godot.md) the add-on, then [create a terrain](terrain_setup.md). |
-| Turn a model into an editable wall | [Import a static mesh](destructible.md) and save a cut through it. |
+| Turn a model into an editable wall | [Import a static mesh](fracture.md) and save a cut through it. |
 | Find a class or method | Search the [class reference](api/class_reference.md) generated from a running Godot build. |
 | Work on the engine | Follow a block through the [runtime](concepts/architecture.md), then [run the tests](contributing.md). |
 

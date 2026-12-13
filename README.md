@@ -4,7 +4,7 @@
 
 [Documentation](doc/source/index.md) · [Playable demo](doc/source/demo.md) · [Class reference](doc/source/api/class_reference.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE.md)
 
-![A timber cabin on a pine-covered ridge above the fjord, rendered in Godot](doc/source/images/ridge.webp)
+![Shattered Coast, a stone fortress above the forested fjord in Godot](doc/source/images/shattered/panorama.webp)
 
 Rivenfjord is an editable voxel terrain engine for **Godot 4.7+**. Stream a
 landscape around the player, carve tunnels, build with blocks and save
@@ -26,6 +26,28 @@ bash rust/demo/start.sh
 The 16 × 16 km world streams at five levels of detail. Press **2** for
 the jetty, **3** for the cave, **4** for the summit or **Esc** for controls.
 
+### Shattered Coast
+
+Press **5** to visit the fortress or **8** to face a stone wall. Cut
+through the masonry, restore it, then fly down to the bridge and remove
+both supports of a span. The engine finds detached pieces and hands
+them to Godot as editable rigid bodies.
+
+![In-game recording of towers and bridge sections losing support](doc/source/images/shattered/collapse.webp)
+
+| Smooth cut | Cube cut |
+| --- | --- |
+| ![A round opening between the arched windows](doc/source/images/shattered/smooth.webp) | ![A stepped opening in the same stone wall](doc/source/images/shattered/cubes.webp) |
+
+Use **V** for the mesher, **B** for the brush, **C** for the building
+material and **R** for restoration. The [fortress walkthrough](doc/source/shattered-coast.md)
+covers the controls, support model and save behaviour.
+
+To try this on your own closed mesh, see the [first-hit example](doc/source/fracture.md).
+The add-on can keep the original model until the first edit, transfer
+UVs and materials to its voxel surface, and use a different finish
+inside the cut.
+
 ### Smooth voxel terrain
 
 Fly out from the jetty to the wooded island. The two views below show
@@ -37,7 +59,9 @@ to build a continuous surface around the opening.
 | --- | --- |
 | ![A grassy island with pines rising out of the bay](doc/source/images/island-before.webp) | ![A curved passage through the same island, open to the water](doc/source/images/island-arch.webp) |
 
-### Editable buildings
+### The original cabin
+
+![A timber cabin on a pine-covered ridge above the fjord](doc/source/images/ridge.webp)
 
 Press **1** to face the cabin. Scroll to a 1.20 m brush, left-click the
 wall, press **F** to walk and jump over the sill. Right-click a
@@ -88,6 +112,7 @@ paths and the optional `script-callbacks` and `zstd` features.
 | [Terrain](doc/source/terrain_setup.md) | Page a fixed-resolution world with `VoxelTerrain` or stream several resolutions with `VoxelLodTerrain`. |
 | [Generation](doc/source/generators.md) | Combine noise, images and graph nodes, or use the seeded fjord generator. |
 | [Meshing](doc/source/meshers.md) | Turn signed distances into smooth Transvoxel surfaces or build coloured cubes and block models. |
+| [Fracture](doc/source/fracture.md) | Voxelize imported models, edit local regions and simulate loss of support. |
 | [Editing](doc/source/editing.md) | Sculpt terrain, apply mesh stamps and update [collision](doc/source/physics_collision.md). |
 | [Persistence](doc/source/streams.md) | Store modified blocks in memory or region files. Send changed blocks through your own [multiplayer transport](doc/source/multiplayer.md). |
 | [Instancing](doc/source/instancing.md) | Scatter meshes and scenes, attach colliders and stream instance layers. |

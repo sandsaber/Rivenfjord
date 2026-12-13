@@ -4,7 +4,8 @@
 
 The demo is a playable Godot project with a fixed seed of `731`. Take a
 short trip across the bay to see what the terrain engine handles and
-where the game adds its own logic.
+where the game adds its own logic. Press **5** for the [Shattered Coast
+fortress](shattered-coast.md) or **8** to try an editable stone wall.
 
 ## Launch on Linux
 
@@ -106,7 +107,8 @@ save folder is `~/.local/share/godot/app_userdata/Rivenfjord/fjord-v1/`.
 Close the game before backing up the whole folder.
 
 [Region files](streams.md) store terrain changes. Two alternating JSON
-files store the camera, cabin edits, removed vegetation and sound setting.
+files store the camera, cabin edits, removed vegetation, sound setting and
+[fortress changes](shattered-coast.md#leave-and-return).
 The game chooses the newest valid metadata file. This fallback covers
 metadata only. Region writes have their own lifetime.
 

@@ -13,6 +13,14 @@ Linux the project should contain these files.
 project.godot
 addons/
   rivenfjord/
+    fracture.gd
+    fracture_compute.gd
+    fracture_effects.gd
+    fracture_template.gd
+    fracture_tiles.gd
+    debris.gd
+    debris_body.gd
+    debris_state.gd
     destructible.gd
     mesh_stamp.gd
   voxel/

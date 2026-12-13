@@ -8,6 +8,21 @@ a seeded coast and editable buildings. See the [feature matrix](doc/source/statu
 for integration limits and the [migration report](REPORT.md) for the original
 C++ comparison.
 
+## Shattered Coast
+
+The [fortress demo](doc/source/shattered-coast.md) and [destructible actor](doc/source/fracture.md)
+extend Rivenfjord beyond the pinned API. `RivenVolume` owns the sampled
+field, local mesh changes and versioned deltas. The actor keeps an intact
+source until the first edit, then publishes visual and collision geometry.
+The debris pool lets a moving piece split again.
+
+See the [architecture audit](rust/docs/ARCHITECTURE_AUDIT.md), [device bake
+experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST_BENCH.md).
+The current support model tests contact and connectivity. Open questions
+include sparse editing of very large individual assets, sharper texture
+seams at low resolution and more accurate moving collision under a fixed
+body budget.
+
 ## R9 — Canonical API compatibility
 
 R9 is the outstanding compatibility goal. The
@@ -122,7 +137,7 @@ live on both concrete libraries), `VoxelGeneratorMultipassCB`,
 `VoxelToolMultipassGenerator`, `VoxelInstanceGenerator`, `VoxelStreamSQLite`,
 `VoxelTerrainMultiplayerSynchronizer` and `ZN_ThreadedTask`.
 
-GPU generation and detail rendering, SQLite, multipass generation, Rapier,
+Terrain GPU generation and detail rendering, SQLite, multipass callbacks, Rapier,
 older region containers and additional networking features require a separate
 scope decision. That includes sockets or RPCs, edit deltas, reconciliation
 and replication above LOD0. No release date is assigned to these items.
