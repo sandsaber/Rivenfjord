@@ -448,12 +448,24 @@ impl ThreadedTaskRunner {
     /// Queued, postponed or running tasks. Completed-but-undrained tasks are
     /// not counted, matching the C++ debug remaining counter.
     pub fn remaining_task_count(&self) -> usize {
+        self.unfinished_count(&self.shared.lock_state())
+    }
+
+    /// Terrain publication must include the completed queue. Read both counts
+    /// under one state lock so a concurrent finish cannot fall between them.
+    pub(crate) fn undrained_task_count(&self) -> usize {
         let state = self.shared.lock_state();
-        self.shared.incoming_task_count()
-            + state.tasks.len()
-            + state.spinning_tasks.len()
-            + state.running_count
-            + state.refreshing_count
+        self.unfinished_count(&state)
+            .saturating_add(state.completed_tasks.len())
+    }
+
+    fn unfinished_count(&self, state: &RunnerState) -> usize {
+        self.shared
+            .incoming_task_count()
+            .saturating_add(state.tasks.len())
+            .saturating_add(state.spinning_tasks.len())
+            .saturating_add(state.running_count)
+            .saturating_add(state.refreshing_count)
     }
 
     pub fn shutdown(&mut self) {
@@ -1420,7 +1432,10 @@ mod tests {
         assert!(counter.max.load(Ordering::SeqCst) <= 4);
         assert_eq!(counter.applied.load(Ordering::SeqCst), 0);
 
+        assert_eq!(runner.remaining_task_count(), 0);
+        assert_eq!(runner.undrained_task_count(), 8);
         apply_all(&mut runner);
+        assert_eq!(runner.undrained_task_count(), 0);
         assert_eq!(counter.applied.load(Ordering::SeqCst), 8);
         assert!(drain(&mut runner).is_empty());
     }

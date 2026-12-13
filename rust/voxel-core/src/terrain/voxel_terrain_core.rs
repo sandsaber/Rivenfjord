@@ -5343,7 +5343,7 @@ impl VoxelTerrainCore {
     /// asserting on mesh output.
     pub fn pending_task_count(&self) -> usize {
         self.task_runner
-            .remaining_task_count()
+            .undrained_task_count()
             .saturating_add(self.raw_completion_inbox.len())
             .saturating_add(self.durable_completion_inbox.len())
             .saturating_add(self.direct_mesh_retry_inbox.len())
@@ -5353,10 +5353,10 @@ impl VoxelTerrainCore {
             ))
     }
 
-    /// Block until every queued background task has finished, then return. Use
-    /// after a batch of [`try_process`](Self::try_process) ticks to reach a stable,
-    /// deterministic state (all mesh outputs applied) before asserting on
-    /// vertex counts or block contents.
+    /// Wait for workers without publishing their results. Call
+    /// [`try_process`](Self::try_process) again to apply the completed outputs
+    /// and schedule any follow-up work. For a stationary viewer, repeat until
+    /// [`pending_task_count`](Self::pending_task_count) reaches zero.
     pub fn wait_for_pending_tasks(&mut self) {
         if let Some(worker) = &mut self.planner {
             worker.wait();
