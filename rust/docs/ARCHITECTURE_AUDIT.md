@@ -107,6 +107,24 @@ discards hidden tiles and returns the bodies to the pool. Ordinary cut
 requests retain their existing eviction policy. The [handoff regression](../demo/tools/impact_check.gd)
 exercises one installation per frame and cancellation after a first hit.
 
+**Contact damage and compression.** [Material response](../voxel-core/src/destruction/damage.rs)
+uses normal kinetic energy and a per-material onset. The debris pool
+coalesces physics callbacks by target, reserves capacity during the
+worker request and propagates the generation through support waves.
+Saved pieces recover as an inactive batch. This keeps the first falling
+piece from striking an incomplete scene. Ordinary brush edits remain
+available independently of the contact queue.
+
+The district caches intact volume from the extrusion or polygonal frustum.
+Edited volumes contribute their occupied sample count times pitch cubed.
+On a changed graph, reverse topological order distributes load across
+the remaining edges. [Section analysis](../voxel-core/src/destruction/load.rs)
+counts original and surviving cells in one pass. Only changed volumes or
+changed load parameters need a new ratio. The district timer allows a
+repair before a worker rechecks the pressure and frees a failing layer.
+The directed connectivity solver still handles unsupported cycles.
+Load sharing requires an acyclic support graph.
+
 **Contact shapes.** Static actors keep triangle collisions. Moving objects
 use [compound boxes](../voxel-core/src/destruction/debris.rs) and a
 diagonal inertia tensor in object axes. Fresh, compact impact fragments

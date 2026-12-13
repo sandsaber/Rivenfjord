@@ -35,10 +35,12 @@ or press **5** to fly back to the fortress overlook.
 
 ![Five rocks strike the north wall, towers and falling roof in Shattered Coast](doc/source/images/shattered/collapse.webp)
 
-[Watch the 60 FPS recording](https://github.com/sandsaber/Rivenfjord/raw/refs/heads/master/doc/source/images/shattered/rockfall.mp4)
-or [run the rockfall example](doc/source/shattered-coast.md#record-the-rockfall).
-Four impacts turn 33,833 solid samples into moving debris. The fifth
-stone hits the loose roof. Jolt handles the collision and the fall.
+[Watch the chain reaction at 60 FPS](https://github.com/sandsaber/Rivenfjord/raw/refs/heads/master/doc/source/images/shattered/cascade.mp4)
+or [compare the same five stones without secondary hits](https://github.com/sandsaber/Rivenfjord/raw/refs/heads/master/doc/source/images/shattered/rockfall.mp4).
+Four direct impacts transfer 33,833 solid samples into moving debris.
+The fifth stone hits a loose roof. Pieces of the tower can damage the
+gate and bridge on their way down. [Run the example](doc/source/shattered-coast.md#record-the-rockfall)
+to see where the pieces land in your simulation.
 
 | Smooth cut | Cube cut |
 | --- | --- |
@@ -47,6 +49,17 @@ stone hits the loose roof. Jolt handles the collision and the fall.
 Use **V** for the mesher, **B** for the brush, **C** for the building
 material and **R** for restoration. The [fortress walkthrough](doc/source/shattered-coast.md)
 covers the controls, support model and save behaviour.
+
+### One impact, six materials
+
+![Six panels after equal-energy impacts, from glass and timber to concrete and metal](doc/source/images/shattered/materials.webp)
+
+[Watch the material test](https://github.com/sandsaber/Rivenfjord/raw/refs/heads/master/doc/source/images/shattered/materials.mp4).
+Each panel receives the same 40 kJ of normal impact energy. The
+[material profile](doc/source/fracture.md#use-energy-and-material-strength)
+sets the threshold, radius and depth. In the fortress, a damaged pier
+can still be connected but too narrow to carry the bridge. Repair it
+before it gives way.
 
 To try this on your own closed mesh, see the [impact example](doc/source/fracture.md#knock-material-loose).
 The add-on can keep the original model until the first edit, transfer

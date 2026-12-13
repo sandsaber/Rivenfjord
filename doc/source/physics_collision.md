@@ -66,6 +66,8 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 | Setting on the pool | Default | Effect |
 | --- | ---: | --- |
 | `density` | 1,600 kg/m³ | Mass equals density × occupied samples × pitch³, with a 0.01 kg minimum. Use different pools for materials with different densities. |
+| `chain_depth` | 0 | Enable up to four generations of [secondary impacts](fracture.md#chain-impacts-and-overload). Set this before creating the bodies. |
+| `secondary_radius` | 1.1 m | Cap the radius of a hit from moving debris. |
 | `shape_budget` | 32 | Upper bound on collision boxes per moving body. Fewer boxes can close small openings in the physical shape. |
 | `max_bodies` | 64 | Counts active and reserved bodies. An impact needs room for its whole batch. Ordinary spawns can retire older bodies, preferring sleeping ones. |
 | `lifetime` | 90 s | Retires old debris. Use zero to keep pieces until retirement for another reason. |
@@ -79,6 +81,11 @@ and grid lines with gaps of two or more cells. Both approximations can
 bridge details, particularly at low box budgets. A further brush edit
 returns a moving piece to compound collision. The centre of mass and
 diagonal inertia always use the full occupied field.
+
+A moving piece can hit another static actor in the same pool. The solver
+reports the contact and the add-on uses the previous velocity at that
+point, including spin. Damage jobs run outside the solver callback.
+The pool remains busy until accepted contact jobs complete or cancel.
 
 After another cut the new pieces inherit the velocity at their own
 centres, including the parent's
