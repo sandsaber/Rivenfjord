@@ -55,6 +55,12 @@ A separate game process must upload a terrain mesh and edit a voxel.
 Another creates a destructible wall, verifies collision through a cut,
 restores a JSON snapshot and repairs the wall.
 
+The [editor fixture](../voxel-gdext/tests/editor_bake/) also exercises
+the **Bake source grid** button in the Inspector, saves a `.res` from the
+result and closes the edited scene. A fresh game process reopens the scene
+under a rotation, checks the sample count and casts a ray through a new
+opening. The test plugin stays in the temporary project.
+
 ### Optional features
 
 The default build includes ordinary GDScript access to built-in generators
