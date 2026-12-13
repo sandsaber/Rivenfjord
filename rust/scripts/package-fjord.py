@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build a playable Linux demo and verify the actual ZIP in fresh Godot processes."""
+import argparse
 import hashlib
 import importlib.util
 import os
@@ -24,7 +25,7 @@ def limit_output_file():
     resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
 
 
-def verify(archive):
+def verify(archive, jolt=False):
     with tempfile.TemporaryDirectory(prefix="fjord-check-") as directory:
         path = Path(directory)
         with zipfile.ZipFile(archive) as package:
@@ -57,9 +58,14 @@ def verify(archive):
             if (result.returncode or marker not in result.stdout or
                     any(error in result.stdout for error in ("ERROR:", "panicked at", "leaked at exit", "FAIL "))):
                 raise SystemExit(f"Godot verification failed in {args}")
+            if jolt and marker == "COVERAGE PASS" and "JoltPhysicsDirectSpaceState3D" not in result.stdout:
+                raise SystemExit("Packaged demo did not start Jolt Physics")
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jolt", action="store_true", help="Select Jolt in a separate demo archive")
+    args = parser.parse_args()
     if platform.system() != "Linux":
         raise SystemExit("This launcher targets a Linux host.")
     spec = importlib.util.spec_from_file_location("desktop", ROOT / "scripts/package-desktop.py")
@@ -76,7 +82,8 @@ def main():
     Path(out.name).replace(DEMO / "bin" / LIBRARY)
     target = ROOT / "target/packages"
     target.mkdir(parents=True, exist_ok=True)
-    name = f"Rivenfjord-linux-{platform.machine()}.zip"
+    suffix = "-jolt" if args.jolt else ""
+    name = f"Rivenfjord-linux-{platform.machine()}{suffix}.zip"
     with tempfile.TemporaryDirectory(dir=target) as directory:
         archive = Path(directory) / name
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
@@ -85,12 +92,19 @@ def main():
                 if (not file.is_file() or rel.parts[0] in {".godot", "bin"} or
                         file.suffix not in {".gd", ".godot", ".tscn", ".gdextension", ".gdshader", ".md", ".sh"}):
                     continue
-                package.write(file, "Rivenfjord/" + rel.as_posix())
+                target_file = "Rivenfjord/" + rel.as_posix()
+                if args.jolt and rel == Path("project.godot"):
+                    settings = file.read_bytes()
+                    if b"[physics]" in settings:
+                        raise SystemExit("Update the Jolt package override for the new physics settings")
+                    package.writestr(target_file, settings + b'\n[physics]\n3d/physics_engine="Jolt Physics"\n')
+                else:
+                    package.write(file, target_file)
             package.write(lib, "Rivenfjord/bin/" + LIBRARY)
             package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
             package.write(ROOT.parent / "CREDITS.md", "Rivenfjord/CREDITS.md")
             package.writestr("Rivenfjord/THIRD_PARTY.txt", desktop.dependency_notices([]))
-        verify(archive)
+        verify(archive, args.jolt)
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
         archive.replace(target / name)
         (target / (name + ".sha256")).write_text(f"{sha}  {name}\n")

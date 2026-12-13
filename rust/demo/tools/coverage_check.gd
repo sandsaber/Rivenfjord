@@ -68,7 +68,8 @@ func _run() -> void:
 	terrain.queue_free()
 	await process_frame
 	if complete:
-		print("COVERAGE PASS ", current.blocks_loaded, " loads, ", current.blocks_unloaded, " unloads")
+		print("COVERAGE PASS ", current.blocks_loaded, " loads, ", current.blocks_unloaded,
+			" unloads, ", root.world_3d.direct_space_state.get_class())
 	else:
 		push_error("Viewer coverage did not recover after two circuits and a teleport")
 	quit(0 if complete else 1)

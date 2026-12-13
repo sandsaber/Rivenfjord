@@ -22,6 +22,12 @@ editor. From a source checkout, run `python3 scripts/package-fjord.py` from
 asks Cargo to rebuild the release library when needed and replaces stale
 copies in `bin/` atomically. The packaged demo runs without Cargo.
 
+To try the same project with Godot's built-in Jolt backend, use the ZIP
+ending in `-jolt.zip`. Build it from `rust/` with
+`python3 scripts/package-fjord.py --jolt`. The packager selects Jolt
+only in that archive and checks the live physics implementation. Both
+variants use the same save folder. Close one before opening the other.
+
 ## Explore and edit
 
 | Input | Action |
