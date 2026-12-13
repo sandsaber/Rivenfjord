@@ -1,0 +1,136 @@
+# Shattered Coast benchmark
+
+Run these commands from `rust/` on a Linux desktop with a Vulkan-capable GPU,
+Python 3.10+ and Godot 4.7+. The harness uses the Python standard library.
+Use a release GDExtension, keep the desktop visible and avoid competing GPU
+jobs. Record driver, power profile, compositor and cooling conditions with
+published numbers. Confirm the adapter and the actual viewport in every report.
+
+## Run a matrix
+
+A checkout invocation builds the locked release library once. The harness
+copies the demo to a temporary directory, runs a fresh process for every trial
+and isolates `XDG_DATA_HOME`. The demo also uses a separate test save. Existing
+result files are never overwritten by the runner.
+
+```sh
+python3 scripts/benchmark-coast.py --output target/measure/current \
+    --adapter-contains 8060S --scenarios legacy,explore,stream,voxelize,edit,collapse,debris,save,endurance \
+    --resolutions 1920x1080,2560x1440,3840x2160 --repeats 2 \
+    --seconds 30 --warmup 2 --legacy-seconds 60 --endurance-seconds 600
+
+python3 scripts/benchmark-coast.py --output target/measure/blocky \
+    --mode blocky --scenarios edit,voxelize,save --resolutions 1920x1080
+```
+
+The packaged demo can run without Cargo. Pass `--demo /path/to/Rivenfjord` or
+`--demo /path/to/Rivenfjord-linux-x86_64.zip` and use a trusted release.
+The runner executes the included launcher. `--library /path/to/libvoxel_gdext.so`
+overrides the packaged library and skips the build. The report records hashes
+of the native library and demo source. Never mix debug and release builds in
+one comparison.
+
+For a short functional check use `--repeats 1 --seconds 6 --endurance-seconds 35`
+and a single resolution. Reserve longer runs for thermal, memory and
+long-session testing. The runner defaults to 30 seconds for ordinary workloads
+and 600 seconds for endurance. Use `--endurance-seconds 3600` for one hour.
+The old stress route accepts 45–600 seconds. A direct run also works:
+
+```sh
+bash demo/start.sh --resolution 1920x1080 --disable-vsync --max-fps 0 \
+    -- --coast-bench --scenario=edit --seconds=30 --warmup=2 --mode=smooth
+```
+
+The direct run prints the path of `user://coast-edit.json`. Copy it before
+rerunning the same workload. The Python harness retains a JSON report and
+console log per trial. It verifies the process exit, the completion marker,
+runtime errors, the selected viewport, the duration, frame counts and GPU
+samples. A failed trial with a report keeps its `.failed.json` suffix. Inspect
+the log and rerun into a fresh output directory. With `--keep-going`, other
+trials still run and any failure sets a nonzero final exit status.
+
+A custom Linux display harness can be supplied as `--runner /path/to/display.sh`.
+It receives `WIDTH HEIGHT DEMO` followed by all Godot arguments. It must start
+the real renderer, forward the arguments to `bash "$DEMO/start.sh"`, preserve
+the exit code and stdout, and keep the printed JSON path available until the
+runner has copied it. Do not pass an FPS cap, fixed timestep or Godot's
+`--headless` flag. A compositor with no physical output still needs a real
+GPU-backed viewport and timing samples to produce a valid result.
+
+## Workloads
+
+| Name | Operation and evidence |
+|---|---|
+| `legacy` | Runs the unchanged `--stress` route in `tools/expedition.gd` with its original checks and one-second warm-up. Includes the cabin, cave, terrain edits, save and distant flight. Use this same route for pre-change comparisons. |
+| `explore` | A 36-second loop past the house, shoreline, bridge, court and high overlook. Requires travel and meshed terrain. |
+| `stream` | A circular flight at 120 m/s horizontal speed over a 2 km diameter. Requires both new blocks and unloads. |
+| `voxelize` | First hits on 9,216-triangle torus meshes in pairs. Each pair gets a distinct scale and shares a bake. Requires real cache hits and misses, fewer solid samples after cutting and publication of updated geometry. |
+| `edit` | Repeated cuts and restorations at the centre of NorthWall1. Requests run at up to 20 Hz and wait for the actor's changed signal and a subsequent frame. Each cut must remove material and each restoration must recover the initial solid count. |
+| `collapse` | Issues ten structural cuts in the same frame against tower, bridge and curtain foundations. Measures the first second of impact separately from settling and can repeat after the live queues drain and the fortress resets. Requires structural loss and rigid body motion. |
+| `debris` | Staggers the same cuts by 140 ms, then raycasts and cuts live fragments. Checks secondary hits, motion and at least 24 active fragments, or the configured pool limit if lower. |
+| `save` | Cuts a wall and calls the normal terrain and sidecar save. Clears the fortress, reopens the committed sidecar from disk, reloads the fortress and checks the wall's remaining solid count and mesh mode. Requires two complete cycles. This measures a live fortress reload. Use the separate restart checks for terrain persistence across processes. |
+| `endurance` | Loops between six seconds of edits and a 24-second flight that crosses the streaming boundary and returns. Requires edits, repairs, travel and terrain unloads. Compare memory, object counts and queues at matching points in successive loops. |
+
+`--mode` selects Smooth or Blocky for strokes sent by the benchmark. Ambient
+world objects retain their normal setup. The legacy route has no mode switch.
+Warm-up starts once the playable world has loaded. The timed interval includes
+work submission, updates, resets and completion of outstanding jobs. The
+`drain` phase can extend a run past its requested duration. A success marker
+means the workload and measurement checks passed. Compare FPS to the product
+goals separately, including the worst rolling second under collapse.
+
+## Read and compare
+
+```sh
+python3 scripts/plot-coast.py --after target/measure/current target/measure/blocky \
+    --output target/measure/charts
+
+# For an older release run the legacy lane at the same duration and resolution.
+python3 scripts/benchmark-coast.py --demo /path/to/old/Rivenfjord \
+    --scenarios legacy --legacy-seconds 60 --output target/measure/before
+python3 scripts/plot-coast.py --before target/measure/before \
+    --after target/measure/current --output target/measure/comparison
+```
+
+The plotter accepts individual raw reports or directories. It writes
+`report.md`, `runs.csv`, `throughput.svg` and `latency.svg`. It keeps each
+scenario, mode, resolution, requested duration and warm-up separate. The
+reported change is the percentage change in median trial FPS between matching
+rows. Whiskers span the observed repeat range. The worst second and worst
+impact use the minimum across all repeats to keep short stalls visible.
+A legacy JSON file has fewer counters. Missing measurements stay blank or
+appear as dashes. The plotter refuses failed runs, mismatched GPU or Godot
+versions, and mixed source or binary hashes within one input set when metadata
+is available. A raw JSON file cannot prove the driver's settings. Retain the
+run log and launch arguments.
+
+- `frame_ms_p50_p95_p99_p999_max` uses nearest-rank percentiles and the
+  maximum wall interval between consecutive updates. Average FPS divides
+  intervals by total measured wall time. The 1% and 0.1% lows use 1,000 divided
+  by the mean milliseconds of the slowest corresponding fraction of frames,
+  rounded up to a whole frame. The rolling minimum counts presentations in
+  the preceding second, including long gaps. Rendering checks require drawn
+  frames and positive GPU timings for at least 90% of intervals.
+- `gpu_ms_p50_p95_p99_p999_max` and `render_cpu_ms_p50_p95_p99_p999_max`
+  sample the viewport every frame. Rendering telemetry can lag submission.
+  Viewport CPU time covers rendering work only. `timings_ms` includes the
+  actor's mesh, apply and collider costs where available. Collider time is
+  included in apply time. `edit_to_publish` ends at the changed signal after
+  geometry and collision installation. `edit_to_next_frame` extends through the
+  next update and does not measure monitor scan-out latency.
+- `samples` captures the start, half-second intervals and the tail. Inspect
+  resident and meshed blocks, task and worker counts, draw calls, visible and
+  shadow primitives, physics activity, pending work, objects and orphan nodes.
+  The scene uses triangle meshes, so the 3D primitive counters track submitted
+  triangles by pass. They do not measure post-clipping rasterized pixels.
+- On Linux, `cpu_pct` uses aggregate CPU ticks excluding idle and I/O wait.
+  `process_core_pct` counts process CPU time in single-core equivalents, so
+  values can exceed 100. `gpu_pct` reads the DRM device's
+  `gpu_busy_percent` and includes other clients. Pass `--gpu-card card1`
+  when several DRM devices expose this file. Unavailable device or process
+  counters stay absent. RSS comes from `/proc/self/status`. Godot video
+  memory accounts for renderer allocations. On a shared-memory GPU the two
+  figures can overlap and should never be summed. The measurement process
+  retains three 32-bit timing arrays, up to 12 bytes per frame before
+  allocation overhead, plus the half-second samples. Account for that storage
+  when checking RSS growth over a long endurance run.
