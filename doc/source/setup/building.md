@@ -1,95 +1,96 @@
 # Building the extension
 
-The engine ships as a **native GDExtension**: a compiled shared library
-(`.so` / `.dll` / `.dylib`). You compile it with Cargo, then point a
-`.gdextension` file at it (next page).
-
-!!! note
-    The full, platform-by-platform version of this guide — including Android
-    NDK and iOS details — lives in the repository at
-    [`rust/docs/INTEGRATION.md`](https://github.com/sandsaber/godot_voxel_rust/blob/master/rust/docs/INTEGRATION.md).
+Rivenfjord runs in Godot 4.7 or later as a native GDExtension. If you already
+have the add-on ZIP for your operating system and CPU, go straight to
+[Loading in Godot](loading_in_godot.md).
 
 ## Prerequisites
 
-- **Rust toolchain** — the workspace pins Rust 1.96.1 in
-  `rust/rust-toolchain.toml`; `rustup` installs it automatically on first
-  `cargo` invocation.
-- A **linker** for the target platform: the usual toolchain of the platform
-  (GCC or Clang on Linux, the MSVC build tools on Windows, Xcode's command-line
-  tools on macOS, the NDK on Android). There is no C++ to compile: the binding
-  uses [gdext](https://godot-rust.github.io), which talks to Godot through its
-  C interface and makes its own declarations from that interface header while
-  it builds.
-- **Godot 4.7+** to run the result (the binding is built against API 4.7).
+- Install Git, Python 3 and [rustup](https://rustup.rs/). Run Cargo from
+  `rust/` so rustup reads `rust-toolchain.toml` and selects Rust 1.96.1.
+- Install a native linker. Use GCC or Clang on Linux, MSVC Build Tools on
+  Windows with the MSVC Rust toolchain, or Xcode Command Line Tools on macOS.
+- Put `godot` on your `PATH` or set the `GODOT` environment variable to the
+  editor executable. The packager needs the editor even for a headless build.
 
 ## Desktop builds
 
-Run the desktop packager from `rust/` with Python 3 and Godot on PATH.
-It verifies the release ZIP in a fresh Godot project and writes it to
-`target/packages/`.
+Clone the [repository](https://github.com/sandsaber/Rivenfjord) and run the
+packager on the machine that will run Godot.
 
 ```sh
+git clone --branch master https://github.com/sandsaber/Rivenfjord.git
+cd Rivenfjord/rust
 python3 scripts/package-desktop.py
 ```
 
-Add `--script-callbacks` for script generators and streams, or `--zstd`
-for Zstandard support. The latter requires a C compiler. Both can be enabled
-together. For the shared library alone, run the following command.
+On Windows, use `py -3 scripts/package-desktop.py` if you use the Python
+launcher. The script accepts Linux, Windows and macOS on x86_64 or arm64.
+Keep the architecture of Python, the Rust host and Godot consistent.
+
+The packager builds a release library, extracts the ZIP into a temporary
+project and checks native class discovery, graph editor startup, terrain
+paging, mesh upload and a voxel edit. On success it prints the archive path
+under `rust/target/packages/`. [Install this ZIP](loading_in_godot.md) to
+use the extension in your own project.
+
+### Optional features
+
+| What your project needs | Packager option | Cargo feature |
+|---|---|---|
+| Built-in generators and streams, LZ4 compression, ordinary GDScript calls | Default | Default |
+| A generator or stream implemented in GDScript | `--script-callbacks` | `script-callbacks` |
+| Worlds using Zstandard compression | `--zstd` | `zstd` |
+
+You can combine both options. Script callbacks add synchronization to every
+extension call. Zstandard requires a C compiler. Use the same feature set for
+development and export.
 
 ```sh
-cargo build -p voxel-gdext --release
+python3 scripts/package-desktop.py --script-callbacks --zstd
 ```
 
-| Platform | Artifact |
-|---|---|
-| Linux x86_64 | `rust/target/release/libvoxel_gdext.so` |
-| Windows x86_64 | `rust\target\release\voxel_gdext.dll` |
-| macOS arm64 | `rust/target/release/libvoxel_gdext.dylib` |
+### Library only
 
-Always use `--release` for real use: the release profile enables
-`opt-level = 3`, fat LTO and `panic = "unwind"`, and gives a library of about
-14 MB on Linux x86_64, symbols included. Debug builds are about 370 MB and
-much slower.
+For a [manual installation](loading_in_godot.md#manual-installation), run
+one of these commands from `rust/`.
+
+```sh
+cargo build --locked -p voxel-gdext --release
+cargo build --locked -p voxel-gdext --release --features script-callbacks,zstd
+```
+
+| Platform | Default workspace output |
+|---|---|
+| Linux | `target/release/libvoxel_gdext.so` |
+| Windows | `target/release/voxel_gdext.dll` |
+| macOS | `target/release/libvoxel_gdext.dylib` |
+
+Omit `--release` for a development build under `target/debug/`. Use the
+optimized release build for gameplay, benchmarks and distribution.
 
 ## Mobile builds
 
-- **Android**: requires the NDK (verified with r30, which like r29 ships
-  LLVM 21). Use the bundled helper, which works around the LLVM-version skew
-  with `rustc`:
-
-  ```sh
-  export ANDROID_NDK_HOME="$ANDROID_SDK/ndk/30.0.16248370"
-  ./scripts/android-build.sh                         # aarch64 device .so
-  ./scripts/android-build.sh --target x86_64-linux-android   # emulator
-  ./scripts/android-build.sh --strip                 # 14 MB down to 11.4 MB
-  ```
-
-- **iOS**: `rustup target add aarch64-apple-ios`, then
-  `cargo build -p voxel-gdext --target aarch64-apple-ios --release`
-  (Xcode's linker is needed for the `.dylib`).
-
-The engine core itself (`voxel-core`) is pure Rust and cross-compiles to
-Android with `rustc` alone (`cargo build -p voxel-core --target
-aarch64-linux-android` needs no NDK: a library is not linked). It has no C
-dependency in its default build.
+Android needs the NDK to link the extension. The repository includes a
+helper for arm64 and x86_64. iOS requires a macOS host and Xcode. See the
+[integration guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/INTEGRATION.md#mobile-builds)
+for the commands, toolchain details and limits of the mobile checks.
 
 ## Verifying the build
 
+Run the Rust tests and static checks from `rust/`.
+
 ```sh
-cargo test --workspace        # unit, parity and integration tests
-cargo clippy --workspace --all-targets
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --check
 ```
 
-To verify the extension actually loads in Godot, run the shipped smoke tests
-(requires `godot` 4.7+ on `PATH`):
+On Linux or macOS, the Bash smoke driver also builds the extension and
+runs the bundled Godot scenes. The second command exercises both optional
+features, including the script generator and stream.
 
 ```sh
 ./voxel-gdext/smoke_test/run_smoke_test.sh
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
 ```
-
-The second command includes the GDScript callback scene and runs all nineteen checks.
-class registration, terrain paging, editing, the LOD terrain, blocky terrain,
-the graph function, instancing with colliders, modifiers, replication and the
-persistence of every stored property. It needs Godot 4.7 or later.

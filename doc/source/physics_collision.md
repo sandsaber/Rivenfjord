@@ -1,152 +1,157 @@
 # Physics & collision
 
-!!! note "Status: what upstream gives, on voxels"
-    - **Works:** a trimesh collider for every mesh block of `VoxelTerrain`
-      and `VoxelLodTerrain`, voxel raycasts on every terrain, the
-      `VoxelBoxMover` of upstream and `VoxelAStarGrid3D` pathfinding.
-    - No dedicated physics integration (e.g. Rapier) exists; collision relies
-      on Godot's own physics bodies and shapes.
+Choose how the game interacts with terrain. Mesh colliders participate in
+Godot physics. Voxel queries read loaded data directly, so they can reflect
+an [edit](editing.md) before the next mesh upload.
+
+| Task | Use | Coordinates |
+|---|---|---|
+| Walk on smooth surfaces or drop rigid bodies | [Generated collision shapes](#generating-collision-shapes) | Godot physics world |
+| Pick a voxel or aim a brush | [Tool raycast](#raycasting-against-terrain) | World ray, terrain-local cell IDs |
+| Slide a box along block models | [VoxelBoxMover](#voxelboxmover) | World position and displacement |
+| Route a walking agent through blocks | [VoxelAStarGrid3D](#voxelastargrid3d) | Terrain-local voxels |
+
+For scattered trees and rocks, see [instance colliders](instancing.md#colliders).
 
 ## Generating collision shapes
 
-Collision is on by default on both terrains (`generate_collisions`, as
-upstream): every mesh block gets a trimesh collision shape when its mesh is
-uploaded, as a `StaticBody3D` child of the block's `MeshInstance3D`, with a
-concave polygon shape built from the same surface the block renders. A viewer
-only gets colliders around it when it asks for them with `requires_collisions`,
-which it does by default. A viewer that asks for neither meshes nor colliders
-only keeps the data of its box loaded, and no mesh is built for it.
+Both terrains enable `generate_collisions` by default. A viewer requests
+nearby bodies with `requires_collisions`, also enabled by default. A
+viewer with both `requires_visuals` and `requires_collisions` disabled only
+keeps data loaded.
+
+Eligible blocks use a `StaticBody3D` under the block's `MeshInstance3D`
+with a concave triangle shape. A [blocky model](meshers.md#blocky-models-and-types)
+can exclude surfaces from mesh collisions. Fluid faces contribute none.
 
 ```gdscript
+# A distant ridge visible to the camera.
 var terrain := VoxelTerrain.new()
-terrain.generate_collisions = false           # a terrain seen, not walked on
-terrain.set_generator(VoxelGeneratorFlat.new())
+terrain.generate_collisions = false
+terrain.generator = VoxelGeneratorWaves.new()
+var viewer := VoxelViewer.new()
+viewer.requires_collisions = false
+terrain.add_child(viewer)
 add_child(terrain)
 ```
 
-Notes:
-
-- `collision_layer`, `collision_mask` and `collision_margin` go to every
-  collider, and a change reaches the colliders already built.
-- Turning collision off disables the colliders shown at once. Turning it back
-  on enables them again; a block meshed while it was off gets its collider
-  when it is next meshed.
-- `VoxelLodTerrain` gives colliders to every level by default.
-  `collision_lod_count` limits them to the first levels, from level 0, and the
-  change reaches the blocks already shown.
-- `get_generate_collision()` reports the current flag.
+- Changes to `collision_layer`, `collision_mask` and `collision_margin`
+  reach existing colliders. `get_generate_collision()` reads the terrain flag.
+- Turning collision off disables existing bodies. Reenabling it reactivates
+  existing bodies. Blocks built without a shape may need another mesh update.
+- On `VoxelLodTerrain`, `collision_lod_count = 0` includes all levels.
+  Set it to `1` for LOD 0 only. `collision_update_delay` controls the delay
+  between collider updates in milliseconds, clamped to 0–4000.
 
 ## Raycasting against terrain
 
-The canonical raycast is the one of the terrain's tool. It takes a ray in
-world space and returns a `VoxelRaycastResult`, or `null` when the ray misses:
+Use `tool.raycast(origin, direction, max_distance, collision_mask)` on
+either terrain. The default distance is 10 and the default mask is
+`0xFFFFFFFF`. A miss returns `null`. Use finite values and a nonzero direction.
 
 ```gdscript
-var tool: VoxelToolTerrain = $Terrain.get_voxel_tool()
-var hit := tool.raycast(Vector3(8.5, 30.0, 8.5), Vector3.DOWN, 100.0)
+var terrain: VoxelTerrain = $Terrain
+var tool := terrain.get_voxel_tool()
+var origin := Vector3(8.5, 30.0, 8.5)
+var direction := Vector3.DOWN
+var hit := tool.raycast(origin, direction, 100.0)
 if hit != null:
-    print("voxel ", hit.position, " entered from ", hit.previous_position,
-        " at ", hit.distance, " through its ", hit.normal, " face")
+    var point := origin + direction.normalized() * hit.distance
+    print("World point ", point, " with normal ", hit.normal)
+    print("Hit cell ", hit.position, " from ", hit.previous_position)
 ```
 
-`raycast(origin, direction, max_distance = 10.0, collision_mask = 0xFFFFFFFF)`
+`VoxelRaycastResult.position` and `previous_position` are integer voxel
+coordinates in the terrain. Use the first to select a block and the second
+to place a neighbor. The normal and distance are in world space.
+`VoxelToolBuffer` uses buffer-local coordinates throughout.
 
-- `position` is the voxel the ray entered, `previous_position` the one it came
-  from, `distance` how far from `origin` the ray meets the surface, and
-  `normal` the face it entered through. All four are read-only. The members
-  are the same on every terrain's tool: `VoxelToolBuffer` casts in the
-  buffer's own space, the terrain tools in world space.
-- What counts as solid follows the mesher the terrain uses. A smooth terrain
-  is hit where its surface is; blocky terrain where the ray meets a model's
-  **collision boxes**, so a half-height cube is hit half a voxel up and a
-  model with custom boxes where they are; a cubes terrain at its first voxel
-  with a value.
-- `collision_mask` selects models: a model is hit when its `collision_mask`
-  shares a bit with it. The default matches every model.
-- A non-finite argument or a zero direction is refused with an error.
+- **Transvoxel** follows the signed distance field. On `VoxelToolLodTerrain`,
+  `set_raycast_binary_search_iterations` refines the crossing (0–16 steps).
+- **Blocky** tests each model's collision boxes. A half-height model can
+  be hit halfway up a voxel. A model's `collision_mask` must share a bit
+  with the ray mask.
+- **Cubes** hits the first nonzero voxel in the mesher's color channel.
 
-`VoxelTerrain.raycast()` is an older form of this port, kept for scripts that
-use it. It answers with the point where the ray meets the terrain, from the
-same boxes:
+`VoxelTerrain.raycast` also accepts a numeric ray in terrain-local voxel
+coordinates. This variant returns a `PackedFloat32Array`.
 
 ```gdscript
 # raycast(origin_x, origin_y, origin_z, dir_x, dir_y, dir_z, max_distance)
-var r := $Terrain.raycast(0.0, 200.0, 0.0, 0.0, -1.0, 0.0, 512.0)
+var r: PackedFloat32Array = $Terrain.raycast(0.0, 200.0, 0.0, 0.0, -1.0, 0.0, 512.0)
 if r.size() == 4 and r[3] > 0.0:
     print("The ground is at ", Vector3(r[0], r[1], r[2]))
 ```
 
 It returns `[x, y, z, hit]` in the terrain's own space, `hit` being `1.0` on a
-hit and `0.0` otherwise, and an empty array for an invalid ray or a terrain
-that is not ready. The direction is normalised and `max_distance` is in
+hit and `0.0` otherwise, and an empty array for invalid numeric
+inputs. A zero direction or unavailable terrain gives a miss. The direction is normalised and `max_distance` is in
 voxels.
 
-`VoxelBlockRaycastResult` is a second container a script can fill itself:
+`VoxelBlockRaycastResult` is a second container for scripts. It holds
 `hit_x`, `hit_y`, `hit_z` and `voxel_id`, with `did_hit()` and
-`get_hit_position()`. No tool answers it yet.
+`get_hit_position()`. Voxel tools return `VoxelRaycastResult`.
 
 ## VoxelBoxMover
 
-`VoxelBoxMover` tells how far a box-shaped character may move this frame
-without crossing a voxel box. Keep one per character and ask it every frame:
+Keep one mover per character on blocky or cubes terrain. The mover tests
+axis-aligned model collision boxes or full cubes for nonempty colored
+voxels. For smooth terrain use generated bodies.
+
+This script moves a `Node3D` with its origin at the character's feet.
+Assign `terrain` in the inspector and set `velocity` from your controller.
 
 ```gdscript
-var mover := VoxelBoxMover.new()
-mover.set_step_climbing_enabled(true)
+extends Node3D
 
-# In _physics_process:
-var motion := velocity * delta
-motion = mover.get_motion(character.position, motion, character_aabb, $Terrain)
-character.position += motion
-velocity = motion / delta
+@export var terrain: VoxelTerrain
+var mover := VoxelBoxMover.new()
+var velocity := Vector3.ZERO
+var bounds := AABB(Vector3(-0.4, 0, -0.4), Vector3(0.8, 1.8, 0.8))
+
+func _ready() -> void:
+    mover.set_step_climbing_enabled(true)
+
+func _physics_process(delta: float) -> void:
+    var motion := mover.get_motion(global_position, velocity * delta, bounds, terrain)
+    global_position += motion
 ```
 
-- `get_motion(pos, motion, aabb, terrain)` returns the part of `motion` that
-  is free: the box slides along what blocks it, vertically first, then along
-  X and Z, and stops a hair short of it so the two never interpenetrate by
-  floating-point error. `aabb` is the character's box around its own origin
-  and `pos` places it in the world. On an invalid input nothing moves.
-- `intersects(aabb, terrain)` tells whether a world-space box overlaps any
-  voxel box. Boxes that merely touch do not overlap.
-- `set_collision_mask(mask)`: a model blocks the box when its `collision_mask`
-  shares a bit with this one. Every bit is set by default.
-- `set_max_step_height(height)` and `set_step_climbing_enabled(enabled)`: with
-  climbing on, the box mounts steps no taller than the height (0.5 by
-  default). Climbing is off by default. `has_stepped_up()` tells whether the
-  last move climbed.
-- Like upstream, the mover knows only axis-aligned voxel boxes: the collision
-  boxes of blocky models, or a full cube for every non-empty voxel of a cubes
-  terrain. A smooth terrain has none to give and is refused with an error.
+- `get_motion` resolves vertical motion first, then X and Z. It leaves
+  a small separation to avoid penetration and returns zero on invalid input.
+- `intersects(aabb, terrain)` tests a world-space box. Touching faces
+  alone do not count as overlap.
+- `set_collision_mask(mask)` selects models with at least one shared bit.
+  All bits are set by default.
+- Climbing starts disabled. `set_max_step_height(height)` sets the limit
+  (default 0.5). `has_stepped_up()` reports whether the last move climbed.
 
 ## VoxelAStarGrid3D
 
-A* pathfinding for agents walking on blocky terrain. A voxel whose Type
-channel is non-zero is solid. Agents are one voxel wide and two tall, climb
-one voxel at a time and may step down up to three. Positions are in voxels,
-in the terrain's own space.
+Use a ready `VoxelTerrain` with loaded block data. The search treats
+every nonzero `CHANNEL_TYPE` value as solid, regardless of the model's
+collision boxes. Agents are one voxel wide and two tall. They can climb
+one voxel and descend up to three.
+
+For a flat block floor with the first air cell at Y = 0, try a short
+route across the origin.
 
 ```gdscript
 var grid := VoxelAStarGrid3D.new()
-grid.set_terrain($Terrain)                    # the terrain must be ready
-grid.set_region(AABB(Vector3(-64, 0, -64), Vector3(128, 64, 128)))
-
-var path: Array[Vector3i] = grid.find_path(start, goal)   # blocking
-for position in path:
-    move_agent_to(position)
-
-grid.async_search_completed.connect(func(path): print("path: ", path))
-grid.find_path_async(start, goal)             # the same, over several frames
+grid.set_terrain($Terrain)
+grid.set_region(AABB(Vector3(-6, -1, -6), Vector3(13, 5, 13)))
+var start := Vector3i(-3, 0, 0)
+var goal := Vector3i(3, 0, 0)
+var path := grid.find_path(start, goal)
+print(path)
 ```
 
-- `find_path(from, to)` lists the voxels to walk through from `from` to `to`,
-  starting with the step after `from`. It is empty when there is no path,
-  when an endpoint is outside the region or when no terrain was set. Both
-  endpoints should be air with room for the agent.
-- `set_region(box)` bounds the search; searches get more expensive with the
-  cube of its size. Upstream starts with an empty region, here it is a 50³
-  box so that a first search works. `get_region()` reads it.
-- `find_path_async` spreads the same search over frames of the main thread
-  and emits the result as `async_search_completed(path)`; `is_running_async()`
-  tells whether it is still going. One search at a time: another request is
-  refused while one runs.
-- `debug_get_visited_positions()` lists the voxels the last search looked at.
+- The path begins after `start` and ends at `goal`. Both endpoints need
+  headroom. A failed search or an endpoint outside the region returns
+  an empty array.
+- Keep the region small. The default is a 50³ box. `get_region()` returns
+  the current bounds. `debug_get_visited_positions()` shows explored cells.
+- For longer searches, connect `async_search_completed(path)` before
+  calling `find_path_async(start, goal)`. Keep the grid alive until the signal.
+  This spreads work over main-thread frames. Wait for `is_running_async()`
+  to become false before starting another search.

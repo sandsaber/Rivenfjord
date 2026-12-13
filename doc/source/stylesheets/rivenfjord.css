@@ -1,0 +1,23 @@
+[data-md-color-primary="teal"] {
+  --md-primary-fg-color: #10494d;
+  --md-primary-fg-color--dark: #093b41;
+}
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #006a68;
+  --md-accent-fg-color: #a7410c;
+}
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #7edec7;
+}
+.md-typeset h1, .md-typeset h2 {
+  font-weight: 650;
+  letter-spacing: -.025em;
+  color: var(--md-default-fg-color);
+}
+.md-typeset img {
+  border-radius: .45rem;
+  height: auto;
+}
+.md-typeset :is(td, li) code {
+  overflow-wrap: anywhere;
+}

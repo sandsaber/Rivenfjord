@@ -1,35 +1,72 @@
-site_name: Voxel Tools for Godot (Rust)
-site_description: >
-  Documentation for the Rust port of the godot_voxel engine — a voxel
-  terrain engine for Godot 4, shipped as a GDExtension.
-repo_url: https://github.com/sandsaber/godot_voxel_rust
+site_name: Rivenfjord
+site_description: Voxel Godot Rust Engine. Build, stream, edit and save voxel worlds in Godot 4.7+.
+repo_name: sandsaber/Rivenfjord
+repo_url: https://github.com/sandsaber/Rivenfjord
 edit_uri: ""
+docs_dir: source
+site_dir: ../rust/target/voxel-docs
+use_directory_urls: false
 
 theme:
-  name: readthedocs
+  name: material
+  font: false
+  logo: images/fjord.svg
+  favicon: images/fjord.svg
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: teal
+      accent: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      primary: teal
+      accent: orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
 
-docs_dir: source
-
+extra_css:
+  - stylesheets/rivenfjord.css
 markdown_extensions:
   - admonition
+  - attr_list
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
 
 nav:
   - Home: index.md
+  - Play the demo: demo.md
   - Getting started:
-      - Building the extension: setup/building.md
-      - Loading in Godot: setup/loading_in_godot.md
-  - Concepts:
-      - Architecture: concepts/architecture.md
-  - Terrain quickstart: terrain_setup.md
-  - Generators: generators.md
-  - Streams: streams.md
-  - Meshers: meshers.md
-  - Editing voxels: editing.md
-  - Instancing: instancing.md
-  - Physics & collision: physics_collision.md
-  - Multiplayer: multiplayer.md
-  - API reference:
+      - Build the extension: setup/building.md
+      - Load it in Godot: setup/loading_in_godot.md
+      - Create a terrain: terrain_setup.md
+  - World systems:
+      - Generators: generators.md
+      - Meshers: meshers.md
+      - Editing voxels: editing.md
+      - Physics and collision: physics_collision.md
+      - Streams and saves: streams.md
+      - Instancing: instancing.md
+      - Multiplayer: multiplayer.md
+  - Reference:
       - Class reference: api/class_reference.md
+      - Architecture: concepts/architecture.md
   - Project:
-      - Status & roadmap: status.md
+      - Status and roadmap: status.md
       - Contributing: contributing.md
+      - Credits: https://github.com/sandsaber/Rivenfjord/blob/master/CREDITS.md

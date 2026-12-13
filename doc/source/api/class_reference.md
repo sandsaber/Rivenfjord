@@ -1,32 +1,47 @@
 # Class reference
 
-Of the 73 public classes in upstream `44ef4bf1`, the manifest lists
-61 complete, 5 partial and 7 deferred.
-This build registers 82 classes, including 15 specific to the Rust port.
+Godot reports the methods, properties, signals and constants below.
+This reference includes the optional `script-callbacks` feature,
+which enables `VoxelGeneratorScript` and `VoxelStreamScript`.
 
-The following upstream classes are absent from this build.
+Of 73 classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2),
+the [compatibility report](../status.md#api-compatibility) lists 61 complete,
+5 partial and 7 deferred. This build registers 82 classes,
+including 15 Rivenfjord extensions.
 
-`VoxelBlockyLibraryBase`, `VoxelGeneratorMultipassCB`, `VoxelInstanceGenerator`, `VoxelTerrainMultiplayerSynchronizer`, `VoxelToolMultipassGenerator`, `ZN_ThreadedTask`.
+## Find a class
+
+- **Voxels and data** [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
+- **Terrains** [`VoxelTerrain`](#voxelterrain), [`VoxelLodTerrain`](#voxellodterrain), [`VoxelViewer`](#voxelviewer), [`VoxelNode`](#voxelnode), [`VoxelEngine`](#voxelengine), [`VoxelTerrainReplicator`](#voxelterrainreplicator)
+- **Generators** [`VoxelGenerator`](#voxelgenerator), [`VoxelGeneratorFlat`](#voxelgeneratorflat), [`VoxelGeneratorFjord`](#voxelgeneratorfjord), [`VoxelGeneratorWaves`](#voxelgeneratorwaves), [`VoxelGeneratorNoise2D`](#voxelgeneratornoise2d), [`VoxelGeneratorNoise`](#voxelgeneratornoise), [`VoxelGeneratorImage`](#voxelgeneratorimage), [`VoxelGeneratorHeightmap`](#voxelgeneratorheightmap), [`VoxelGeneratorGraph`](#voxelgeneratorgraph), [`VoxelGraphFunction`](#voxelgraphfunction), [`VoxelGeneratorMultipass`](#voxelgeneratormultipass), [`FastNoise2`](#fastnoise2), [`ZN_FastNoiseLite`](#zn_fastnoiselite), [`ZN_FastNoiseLiteGradient`](#zn_fastnoiselitegradient), [`ZN_SpotNoise`](#zn_spotnoise), [`NoisePattern2D`](#noisepattern2d)
+- **Meshers** [`VoxelMesher`](#voxelmesher), [`VoxelMesherTransvoxel`](#voxelmeshertransvoxel), [`VoxelMesherCubes`](#voxelmeshercubes), [`VoxelMesherBlocky`](#voxelmesherblocky)
+- **Blocky models and types** [`VoxelBlockyLibrary`](#voxelblockylibrary), [`VoxelBlockyTypeLibrary`](#voxelblockytypelibrary), [`VoxelBlockyType`](#voxelblockytype), [`VoxelBlockyModel`](#voxelblockymodel), [`VoxelBlockyModelCube`](#voxelblockymodelcube), [`VoxelBlockyModelEmpty`](#voxelblockymodelempty), [`VoxelBlockyModelMesh`](#voxelblockymodelmesh), [`VoxelBlockyModelFluid`](#voxelblockymodelfluid), [`VoxelBlockyFluid`](#voxelblockyfluid), [`VoxelBlockyAttribute`](#voxelblockyattribute), [`VoxelBlockyAttributeAxis`](#voxelblockyattributeaxis), [`VoxelBlockyAttributeRotation`](#voxelblockyattributerotation), [`VoxelBlockyAttributeDirection`](#voxelblockyattributedirection), [`VoxelBlockyAttributeCustom`](#voxelblockyattributecustom)
+- **Streams** [`VoxelStream`](#voxelstream), [`VoxelStreamMemory`](#voxelstreammemory), [`VoxelStreamRegionFiles`](#voxelstreamregionfiles), [`VoxelStreamSQLite`](#voxelstreamsqlite)
+- **Instancing** [`VoxelInstancer`](#voxelinstancer), [`VoxelInstanceLibrary`](#voxelinstancelibrary), [`VoxelInstanceLibraryItem`](#voxelinstancelibraryitem), [`VoxelInstanceLibraryMultiMeshItem`](#voxelinstancelibrarymultimeshitem), [`VoxelInstanceLibrarySceneItem`](#voxelinstancelibrarysceneitem), [`VoxelInstancerRigidBody`](#voxelinstancerrigidbody), [`VoxelInstanceComponent`](#voxelinstancecomponent)
+- **Modifiers** [`VoxelModifier`](#voxelmodifier), [`VoxelModifierSphere`](#voxelmodifiersphere), [`VoxelModifierMesh`](#voxelmodifiermesh), [`VoxelMeshSDF`](#voxelmeshsdf)
+- **Editing tools and physics** [`VoxelTool`](#voxeltool), [`VoxelToolBuffer`](#voxeltoolbuffer), [`VoxelToolTerrain`](#voxeltoolterrain), [`VoxelToolLodTerrain`](#voxeltoollodterrain), [`VoxelBoxMover`](#voxelboxmover), [`VoxelAStarGrid3D`](#voxelastargrid3d)
+- **Graph and editor helpers** [`VoxelGraphNode`](#voxelgraphnode), [`VoxelGraphConnection`](#voxelgraphconnection), [`VoxelGraphPreview`](#voxelgraphpreview), [`VoxelGraphNodesDocData`](#voxelgraphnodesdocdata), [`VoxelGraphEditorWindow`](#voxelgrapheditorwindow), [`ZN_Curve`](#zn_curve), [`VoxelVoxLoader`](#voxelvoxloader), [`VoxelAboutWindow`](#voxelaboutwindow), [`VoxelEditorCameraCache`](#voxeleditorcameracache)
+- **Other** [`VoxelGeneratorScript`](#voxelgeneratorscript), [`VoxelStreamScript`](#voxelstreamscript)
+
+## Compatibility notes
 
 The binding preserves upstream class names. With gdext, extension classes
 cannot inherit from each other. Each concrete class declares the shared
 API directly, including the relevant `GeometryInstance3D` members.
 
-Build with `cargo build -p voxel-gdext --features script-callbacks` for
-`VoxelGeneratorScript` and `VoxelStreamScript`. This feature guards calls
-from scripts so that the terrain can invoke them on worker threads.
+The following upstream classes are absent from this build.
 
-See `rust/voxel-gdext/api/port_status.json` for coverage and behavioral
-tests. The generation commands are in the docstring of
-`rust/voxel-gdext/api/render_class_reference.py`.
+`VoxelBlockyLibraryBase`, `VoxelGeneratorMultipassCB`, `VoxelInstanceGenerator`, `VoxelTerrainMultiplayerSynchronizer`, `VoxelToolMultipassGenerator`, `ZN_ThreadedTask`.
+
+See [contributing](../contributing.md#regenerate-the-class-reference) for the generation steps.
 
 ## Voxels and data
 
 ### VoxelBuffer
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
-A cube of voxels in up to eight channels: what a generator fills, a mesher reads and a tool edits.
+A rectangular grid of voxels with up to eight channels. Generators fill buffers, meshers read them and tools edit them.
 
 **Methods**
 
@@ -92,12 +107,14 @@ A cube of voxels in up to eight channels: what a generator fills, a mesher reads
 
 `ALLOCATOR_COUNT = 2`, `ALLOCATOR_DEFAULT = 0`, `ALLOCATOR_POOL = 1`, `ALL_CHANNELS_MASK = 255`, `CHANNEL_COLOR = 2`, `CHANNEL_COLOR_BIT = 4`, `CHANNEL_DATA5 = 5`, `CHANNEL_DATA5_BIT = 32`, `CHANNEL_DATA6 = 6`, `CHANNEL_DATA6_BIT = 64`, `CHANNEL_DATA7 = 7`, `CHANNEL_DATA7_BIT = 128`, `CHANNEL_INDICES = 3`, `CHANNEL_INDICES_BIT = 8`, `CHANNEL_SDF = 1`, `CHANNEL_SDF_BIT = 2`, `CHANNEL_TYPE = 0`, `CHANNEL_TYPE_BIT = 1`, `CHANNEL_WEIGHTS = 4`, `CHANNEL_WEIGHTS_BIT = 16`, `COMPRESSION_COUNT = 2`, `COMPRESSION_NONE = 0`, `COMPRESSION_UNIFORM = 1`, `DEPTH_16_BIT = 1`, `DEPTH_32_BIT = 2`, `DEPTH_64_BIT = 3`, `DEPTH_8_BIT = 0`, `DEPTH_COUNT = 4`, `MAX_CHANNELS = 8`, `MAX_SIZE = 65535`
 
-**This port's own:** `clear_channel(channel: int, value: int)`, `fill_channel(channel: int, value: int)`, `get_size_x() -> int`, `get_size_y() -> int`, `get_size_z() -> int`, `op_difference(other: VoxelBuffer, channel: int, other_channel: int)`, `op_intersection(other: VoxelBuffer, channel: int, other_channel: int)`, `op_union(other: VoxelBuffer, channel: int, other_channel: int)`, `paste(other: VoxelBuffer, min: Vector3i, channel_mask: int)`
+**Rivenfjord additions**
+
+`clear_channel(channel: int, value: int)`, `fill_channel(channel: int, value: int)`, `get_size_x() -> int`, `get_size_y() -> int`, `get_size_z() -> int`, `op_difference(other: VoxelBuffer, channel: int, other_channel: int)`, `op_intersection(other: VoxelBuffer, channel: int, other_channel: int)`, `op_union(other: VoxelBuffer, channel: int, other_channel: int)`, `paste(other: VoxelBuffer, min: Vector3i, channel_mask: int)`
 
 
 ### VoxelFormat
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The bit depth of each of the eight channels. `configure_buffer` and `create_buffer` give a buffer those depths.
 
@@ -126,12 +143,14 @@ The bit depth of each of the eight channels. `configure_buffer` and `create_buff
 - `sdf_depth: int` = 1 *(inspector only, not saved)*
 - `type_depth: int` = 1 *(inspector only, not saved)*
 
-**This port's own:** `get_color_depth() -> int`, `get_indices_depth() -> int`, `get_sdf_depth() -> int`, `get_type_depth() -> int`, `set_color_depth(depth: int)`, `set_indices_depth(depth: int)`, `set_sdf_depth(depth: int)`, `set_type_depth(depth: int)`
+**Rivenfjord additions**
+
+`get_color_depth() -> int`, `get_indices_depth() -> int`, `get_sdf_depth() -> int`, `get_type_depth() -> int`, `set_color_depth(depth: int)`, `set_indices_depth(depth: int)`, `set_sdf_depth(depth: int)`, `set_type_depth(depth: int)`
 
 
 ### VoxelColorPalette
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The 256 colors the cubes mesher maps channel values to.
 
@@ -154,14 +173,16 @@ The 256 colors the cubes mesher maps channel values to.
 
 `MAX_COLORS = 256`
 
-**This port's own:** `clear()`
+**Rivenfjord additions**
+
+`clear()`
 
 
 ### VoxelCompressedData
 
-Inherits `RefCounted`. This port's own class, with no counterpart upstream.
+Inherits `RefCounted`. **Rivenfjord extension**.
 
-A byte string and the compression it is stored with; `compress_bytes` and `decompress_bytes` convert between them.
+Stores compressed bytes. Use `compress_bytes` and `decompress_bytes` to convert a byte array.
 
 **Methods**
 
@@ -173,7 +194,7 @@ A byte string and the compression it is stored with; `compress_bytes` and `decom
 
 ### VoxelBlockSerializer
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 Writes the voxels of a `VoxelBuffer` to bytes and reads them back, compressed or not.
 
@@ -195,14 +216,16 @@ Writes the voxels of a `VoxelBuffer` to bytes and reads them back, compressed or
 
 `COMPRESSION_LZ4 = 1`, `COMPRESSION_NONE = 0`, `COMPRESSION_ZSTD = 2`
 
-**This port's own:** `create_buffer(sx: int, sy: int, sz: int)`, `decompress_and_deserialize(data: PackedByteArray) -> bool`, `deserialize(data: PackedByteArray) -> bool`, `get_voxel(x: int, y: int, z: int, channel: int) -> int`, `serialize() -> PackedByteArray`, `serialize_compressed() -> PackedByteArray`, `set_voxel(x: int, y: int, z: int, channel: int, value: int)`
+**Rivenfjord additions**
+
+`create_buffer(sx: int, sy: int, sz: int)`, `decompress_and_deserialize(data: PackedByteArray) -> bool`, `deserialize(data: PackedByteArray) -> bool`, `get_voxel(x: int, y: int, z: int, channel: int) -> int`, `serialize() -> PackedByteArray`, `serialize_compressed() -> PackedByteArray`, `set_voxel(x: int, y: int, z: int, channel: int, value: int)`
 
 
 ### VoxelRaycastResult
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
-What the `raycast` of a tool answers: the voxel hit, the one before it, the distance to the surface and the normal of the face entered. Read-only.
+Read-only hit information from a voxel tool, including the hit voxel, previous voxel, surface distance and face normal.
 
 **Methods**
 
@@ -219,12 +242,14 @@ What the `raycast` of a tool answers: the voxel hit, the one before it, the dist
 - `position: Vector3i` = Vector3i(0, 0, 0)
 - `previous_position: Vector3i` = Vector3i(0, 0, 0)
 
-**This port's own:** `did_hit() -> bool`
+**Rivenfjord additions**
+
+`did_hit() -> bool`
 
 
 ### VoxelBlockRaycastResult
 
-Inherits `RefCounted`. This port's own class, with no counterpart upstream.
+Inherits `RefCounted`. **Rivenfjord extension**.
 
 A raycast hit that also keeps the id of the voxel. No tool answers it yet.
 
@@ -251,7 +276,7 @@ A raycast hit that also keeps the id of the voxel. No tool answers it yet.
 
 ### VoxelDataBlockEnterInfo
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 What `_on_data_block_entered` gives: the position and level of the block, whether its voxels were edited, the voxels, and the peer of the viewer that asked.
 
@@ -283,12 +308,14 @@ What `_on_data_block_entered` gives: the position and level of the block, whethe
 - `lod: int` = 0
 - `original_position: bool` = false
 
-**This port's own:** `get_block_x() -> int`, `get_block_y() -> int`, `get_block_z() -> int`, `get_lod() -> int`, `get_lod_level() -> int`, `get_original_position() -> bool`, `is_at_origin() -> bool`, `set_block_x(block_x: int)`, `set_block_y(block_y: int)`, `set_block_z(block_z: int)`, `set_lod(lod: int)`, `set_original_position(original_position: bool)`, `block_x`, `block_y`, `block_z`, `lod`, `original_position`
+**Rivenfjord additions**
+
+`get_block_x() -> int`, `get_block_y() -> int`, `get_block_z() -> int`, `get_lod() -> int`, `get_lod_level() -> int`, `get_original_position() -> bool`, `is_at_origin() -> bool`, `set_block_x(block_x: int)`, `set_block_y(block_y: int)`, `set_block_z(block_z: int)`, `set_lod(lod: int)`, `set_original_position(original_position: bool)`, `block_x`, `block_y`, `block_z`, `lod`, `original_position`
 
 
 ### VoxelSaveCompletionTracker
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 Counts pending and completed blocks for one asynchronous save. Check `is_aborted()` after completion to detect a failed save.
 
@@ -303,14 +330,16 @@ Counts pending and completed blocks for one asynchronous save. Check `is_aborted
 - `mark_done()`
 - `mark_pending()`
 
-**This port's own:** `get_is_done() -> bool`, `get_pending_count() -> int`, `mark_done()`, `mark_pending()`
+**Rivenfjord additions**
+
+`get_is_done() -> bool`, `get_pending_count() -> int`, `mark_done()`, `mark_pending()`
 
 
 ### VoxelTaskIndicator
 
-Inherits `RefCounted`. This port's own class, with no counterpart upstream.
+Inherits `RefCounted`. **Rivenfjord extension**.
 
-Counts the tasks in flight; `is_busy()` is true while there are any.
+Tracks active tasks. `is_busy()` stays true while work remains.
 
 **Methods**
 
@@ -329,9 +358,9 @@ Counts the tasks in flight; `is_busy()` is true while there are any.
 
 ### VoxelTerrain
 
-Inherits `Node3D`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Node3D`. **Partial** support for the pinned API.
 
-A terrain of one level of detail. It loads, generates, meshes and unloads the blocks around each viewer, and an edit remeshes the blocks it touches.
+Pages fixed-resolution blocks around each viewer and remeshes affected blocks after edits.
 
 **Methods**
 
@@ -458,14 +487,16 @@ A terrain of one level of detail. It loads, generates, meshes and unloads the bl
 
 `DEBUG_DRAW_FLAGS_COUNT = 3`, `DEBUG_DRAW_VISUAL_AND_COLLISION_BLOCKS = 1`, `DEBUG_DRAW_VOLUME_BOUNDS = 0`, `DEBUG_DRAW_VOXEL_METADATA = 2`, `NODE_CONVERSION_INCLUDE_INSTANCER = 1`, `NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS = 2`, `NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES = 4`
 
-**This port's own:** `flush_pending_saves() -> bool`, `get_area_edit_notification_enabled() -> bool`, `get_block_enter_notification_enabled() -> bool`, `get_debug_draw_enabled() -> bool`, `get_debug_draw_shadow_occluders() -> bool`, `get_debug_draw_visual_and_collision_blocks() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_lod_count() -> int`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_version() -> String`, `get_voxel_sdf(world_x: int, world_y: int, world_z: int) -> float`, `raycast(origin_x: float, origin_y: float, origin_z: float, dir_x: float, dir_y: float, dir_z: float, max_distance: float) -> PackedFloat32Array`, `set_debug_draw_enabled(enabled: bool)`, `set_debug_draw_shadow_occluders(enabled: bool)`, `set_debug_draw_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_lod_count(count: int)`, `set_voxel_sdf(world_x: int, world_y: int, world_z: int, value: float) -> bool`
+**Rivenfjord additions**
+
+`flush_pending_saves() -> bool`, `get_area_edit_notification_enabled() -> bool`, `get_block_enter_notification_enabled() -> bool`, `get_debug_draw_enabled() -> bool`, `get_debug_draw_shadow_occluders() -> bool`, `get_debug_draw_visual_and_collision_blocks() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_lod_count() -> int`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_version() -> String`, `get_voxel_sdf(world_x: int, world_y: int, world_z: int) -> float`, `raycast(origin_x: float, origin_y: float, origin_z: float, dir_x: float, dir_y: float, dir_z: float, max_distance: float) -> PackedFloat32Array`, `set_debug_draw_enabled(enabled: bool)`, `set_debug_draw_shadow_occluders(enabled: bool)`, `set_debug_draw_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_lod_count(count: int)`, `set_voxel_sdf(world_x: int, world_y: int, world_z: int, value: float) -> bool`
 
 
 ### VoxelLodTerrain
 
-Inherits `Node3D`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Node3D`. **Partial** support for the pinned API.
 
-A terrain of several levels of detail, split and joined as viewers move.
+Streams several levels of detail. Blocks split and merge as viewers move.
 
 **Methods**
 
@@ -664,14 +695,16 @@ A terrain of several levels of detail, split and joined as viewers move.
 
 `DEBUG_DRAW_ACTIVE_MESH_BLOCKS = 7`, `DEBUG_DRAW_ACTIVE_VISUAL_AND_COLLISION_BLOCKS = 10`, `DEBUG_DRAW_EDITED_BLOCKS = 5`, `DEBUG_DRAW_EDIT_BOXES = 3`, `DEBUG_DRAW_FLAGS_COUNT = 12`, `DEBUG_DRAW_LOADED_VISUAL_AND_COLLISION_BLOCKS = 9`, `DEBUG_DRAW_MESH_UPDATES = 2`, `DEBUG_DRAW_MODIFIER_BOUNDS = 6`, `DEBUG_DRAW_OCTREE_BOUNDS = 1`, `DEBUG_DRAW_OCTREE_NODES = 0`, `DEBUG_DRAW_VIEWER_CLIPBOXES = 8`, `DEBUG_DRAW_VOLUME_BOUNDS = 4`, `DEBUG_DRAW_VOXEL_METADATA = 11`, `NODE_CONVERSION_INCLUDE_INSTANCER = 1`, `NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS = 2`, `NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES = 4`, `PROCESS_CALLBACK_DISABLED = 2`, `PROCESS_CALLBACK_IDLE = 0`, `PROCESS_CALLBACK_PHYSICS = 1`, `STREAMING_SYSTEM_CLIPBOX = 1`, `STREAMING_SYSTEM_LEGACY_OCTREE = 0`
 
-**This port's own:** `flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
+**Rivenfjord additions**
+
+`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
 
 
 ### VoxelViewer
 
-Inherits `Node3D`. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. **Complete** against the pinned API.
 
-What a terrain loads around: its distances set the box, and it says whether it wants meshes and colliders there. A viewer that asks for neither only keeps the data of its box loaded, as a server wants around each of its players.
+Defines the area that a terrain loads and specifies whether to build visual meshes and colliders. A data-only viewer is useful on a headless server.
 
 **Methods**
 
@@ -700,12 +733,14 @@ What a terrain loads around: its distances set the box, and it says whether it w
 - `view_distance: int` = 128
 - `view_distance_vertical_ratio: float` = 1.0
 
-**This port's own:** `network_peer_id`
+**Rivenfjord additions**
+
+`network_peer_id`
 
 
 ### VoxelNode
 
-Inherits `Node3D`. Abstract. Godot cannot instantiate this class. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. Abstract. Godot cannot instantiate this class. **Complete** against the pinned API.
 
 Use `VoxelTerrain` or `VoxelLodTerrain` in scenes and scripts. Both implement this API directly on `Node3D`. Neither satisfies a `VoxelNode` type annotation. The `NODE_CONVERSION_INCLUDE_*` flags remain available on all three classes.
 
@@ -751,14 +786,16 @@ Use `VoxelTerrain` or `VoxelLodTerrain` in scenes and scripts. Both implement th
 
 `NODE_CONVERSION_INCLUDE_INSTANCER = 1`, `NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS = 2`, `NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES = 4`
 
-**This port's own:** `get_auto_load() -> bool`, `get_max_view_distance() -> int`, `get_view_distance_blocks() -> int`, `is_streaming() -> bool`, `set_auto_load(auto_load: bool)`, `set_max_view_distance(max_view_distance: int)`, `auto_load`, `max_view_distance`
+**Rivenfjord additions**
+
+`get_auto_load() -> bool`, `get_max_view_distance() -> int`, `get_view_distance_blocks() -> int`, `is_streaming() -> bool`, `set_auto_load(auto_load: bool)`, `set_max_view_distance(max_view_distance: int)`, `auto_load`, `max_view_distance`
 
 
 ### VoxelEngine
 
-Inherits `Object`. **Complete**: it has every member upstream gives it.
+Inherits `Object`. **Complete** against the pinned API.
 
-The singleton a script names: the threads the terrains work with, their count and what they are doing, and the version. A terrain starts with half the threads of the machine. A plain `Object`.
+Godot singleton for thread settings, runtime statistics and version information. Each terrain owns a worker pool.
 
 **Methods**
 
@@ -781,14 +818,16 @@ The singleton a script names: the threads the terrains work with, their count an
 
 `VOXEL_VERSION_MAJOR = 1`, `VOXEL_VERSION_MINOR = 7`, `VOXEL_VERSION_PATCH = 1`
 
-**This port's own:** `get_pending_count() -> int`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
+**Rivenfjord additions**
+
+`get_pending_count() -> int`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
 
 
 ### VoxelTerrainReplicator
 
-Inherits `Node`. This port's own class, with no counterpart upstream.
+Inherits `Node`. **Rivenfjord extension**.
 
-Carries the edited blocks of a server's terrain to the terrains of its players, as byte frames over a transport a script provides. A server says where each peer watches and polls for its frames; a client takes them.
+Tracks changed blocks per peer. The server polls for frames and the client applies them. Your game supplies the transport.
 
 **Methods**
 
@@ -813,23 +852,25 @@ Carries the edited blocks of a server's terrain to the terrains of its players, 
 
 ### VoxelGenerator
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The base of the generators: `generate_block` on it does nothing.
+Base generator API. Calling `generate_block` on this class alone leaves the buffer unchanged.
 
 **Methods**
 
 - `generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3, lod: int)`
 - `get_category() -> String`
 
-**This port's own:** `get_category() -> String`
+**Rivenfjord additions**
+
+`get_category() -> String`
 
 
 ### VoxelGeneratorFlat
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A flat ground: every voxel below `height` is solid.
+Fills voxels below the configured `height`.
 
 **Methods**
 
@@ -850,12 +891,14 @@ A flat ground: every voxel below `height` is solid.
 - `height_int: int` = 0
 - `voxel_type: int` = 1
 
-**This port's own:** `get_height_int() -> int`, `set_height_int(value: int)`, `height_int`
+**Rivenfjord additions**
+
+`get_height_int() -> int`, `set_height_int(value: int)`, `height_int`
 
 
 ### VoxelGeneratorFjord
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave galleries. Used by the Rivenfjord demo. Query the original terrain with `height_at` and `sdf_at`.
 
@@ -874,9 +917,9 @@ Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave
 
 ### VoxelGeneratorWaves
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A ground of waves, by `pattern_size` and `pattern_offset`.
+Generates rolling terrain controlled by `pattern_size` and `pattern_offset`.
 
 **Methods**
 
@@ -915,12 +958,14 @@ A ground of waves, by `pattern_size` and `pattern_offset`.
 - `pattern_size: Vector2` = Vector2(30, 30)
 - `period: float` = 30.0
 
-**This port's own:** `get_amplitude() -> float`, `get_frequency() -> float`, `get_period() -> float`, `set_amplitude(value: float)`, `set_frequency(value: float)`, `set_period(value: float)`, `amplitude`, `frequency`, `period`
+**Rivenfjord additions**
+
+`get_amplitude() -> float`, `get_frequency() -> float`, `get_period() -> float`, `set_amplitude(value: float)`, `set_frequency(value: float)`, `set_period(value: float)`, `amplitude`, `frequency`, `period`
 
 
 ### VoxelGeneratorNoise2D
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A heightmap terrain from a 2D noise, shaped by a curve.
 
@@ -955,7 +1000,7 @@ A heightmap terrain from a 2D noise, shaped by a curve.
 
 ### VoxelGeneratorNoise
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A terrain from a 3D noise: `height_start` and `height_range` pick an isosurface of it.
 
@@ -984,12 +1029,14 @@ A terrain from a 3D noise: `height_start` and `height_range` pick an isosurface 
 - `noise: Resource` = null
 - `seed: int` = 0
 
-**This port's own:** `get_frequency() -> float`, `get_seed() -> int`, `set_frequency(value: float)`, `set_seed(seed: int)`, `frequency`, `seed`
+**Rivenfjord additions**
+
+`get_frequency() -> float`, `get_seed() -> int`, `set_frequency(value: float)`, `set_seed(seed: int)`, `frequency`, `seed`
 
 
 ### VoxelGeneratorImage
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A terrain whose heights are the red channel of an image.
 
@@ -1027,14 +1074,16 @@ A terrain whose heights are the red channel of an image.
 - `offset: Vector2i` = Vector2i(0, 0)
 - `repeat: bool` = true
 
-**This port's own:** `get_repeat() -> bool`, `has_image() -> bool`, `set_heights(data: PackedByteArray, width: int, height: int) -> bool`, `set_image_checked(image: Image) -> bool`, `set_repeat(repeat: bool)`, `repeat`
+**Rivenfjord additions**
+
+`get_repeat() -> bool`, `has_image() -> bool`, `set_heights(data: PackedByteArray, width: int, height: int) -> bool`, `set_image_checked(image: Image) -> bool`, `set_repeat(repeat: bool)`, `repeat`
 
 
 ### VoxelGeneratorHeightmap
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A terrain from a heightmap a script provides.
+Builds a height field from seeded noise. Set `frequency` to control the scale of hills and `height_range` for their vertical extent.
 
 **Methods**
 
@@ -1065,14 +1114,16 @@ A terrain from a heightmap a script provides.
 - `offset: Vector2i` = Vector2i(0, 0)
 - `seed: int` = 0
 
-**This port's own:** `get_frequency() -> float`, `get_seed() -> int`, `sample_height(x: float, z: float) -> float`, `set_frequency(value: float)`, `set_seed(seed: int)`, `frequency`, `seed`
+**Rivenfjord additions**
+
+`get_frequency() -> float`, `get_seed() -> int`, `sample_height(x: float, z: float) -> float`, `set_frequency(value: float)`, `set_seed(seed: int)`, `frequency`, `seed`
 
 
 ### VoxelGeneratorGraph
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A terrain from a graph of nodes: the main function `get_main_function` hands out, built node by node, or with the port's first model of a graph (`add_node`, `get_graph_json`).
+Evaluates a node graph for each block. Edit the graph through `get_main_function()`. The older `add_node` and `get_graph_json` interface remains available.
 
 **Methods**
 
@@ -1138,14 +1189,16 @@ A terrain from a graph of nodes: the main function `get_main_function` hands out
 
 `TEXTURE_MODE_MIXEL4 = 0`, `TEXTURE_MODE_SINGLE = 1`
 
-**This port's own:** `add_expression_node(expression: String, x: int, y: int, z: int) -> int`, `add_image2d_node(width: int, height: int, fill: float, x: int, y: int) -> int`, `add_node(kind: String, a: int, b: int, c: int, d: int, value: float) -> int`, `clear_graph()`, `compile_and_sample(x: float, y: float, z: float) -> float`, `compile_graph() -> bool`, `get_graph_json() -> String`, `get_graph_node_count() -> int`, `get_node_count() -> int`, `sample_sphere_sdf(cx: float, cy: float, cz: float, r: float, px: float, py: float, pz: float) -> float`, `set_graph_json(json: String)`
+**Rivenfjord additions**
+
+`add_expression_node(expression: String, x: int, y: int, z: int) -> int`, `add_image2d_node(width: int, height: int, fill: float, x: int, y: int) -> int`, `add_node(kind: String, a: int, b: int, c: int, d: int, value: float) -> int`, `clear_graph()`, `compile_and_sample(x: float, y: float, z: float) -> float`, `compile_graph() -> bool`, `get_graph_json() -> String`, `get_graph_node_count() -> int`, `get_node_count() -> int`, `sample_sphere_sdf(cx: float, cy: float, cz: float, r: float, px: float, py: float, pz: float) -> float`, `set_graph_json(json: String)`
 
 
 ### VoxelGraphFunction
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The graph a script edits, node by node and wire by wire: typed nodes, their parameters, and function nodes calling other functions. A generator generates from its main one.
+Describes nodes, parameters, connections and calls to other functions in a generator graph.
 
 **Methods**
 
@@ -1208,14 +1261,16 @@ The graph a script edits, node by node and wire by wire: typed nodes, their para
 
 `NODE_ABS = 11`, `NODE_ADD = 5`, `NODE_CLAMP = 20`, `NODE_CLAMP_C = 21`, `NODE_COMMENT = 50`, `NODE_CONSTANT = 0`, `NODE_CURVE = 25`, `NODE_CUSTOM_INPUT = 52`, `NODE_CUSTOM_OUTPUT = 53`, `NODE_DISTANCE_2D = 18`, `NODE_DISTANCE_3D = 19`, `NODE_DIVIDE = 8`, `NODE_EXPRESSION = 46`, `NODE_FAST_NOISE_2D = 39`, `NODE_FAST_NOISE_2_2D = 57`, `NODE_FAST_NOISE_2_3D = 58`, `NODE_FAST_NOISE_3D = 40`, `NODE_FAST_NOISE_GRADIENT_2D = 41`, `NODE_FAST_NOISE_GRADIENT_3D = 42`, `NODE_FLOOR = 10`, `NODE_FRACT = 13`, `NODE_FUNCTION = 51`, `NODE_IMAGE_2D = 29`, `NODE_INPUT_SDF = 49`, `NODE_INPUT_X = 1`, `NODE_INPUT_Y = 2`, `NODE_INPUT_Z = 3`, `NODE_MAX = 17`, `NODE_MIN = 16`, `NODE_MIX = 22`, `NODE_MULTIPLY = 7`, `NODE_NOISE_2D = 27`, `NODE_NOISE_3D = 28`, `NODE_NORMALIZE_3D = 38`, `NODE_OUTPUT_SDF = 4`, `NODE_OUTPUT_SINGLE_TEXTURE = 45`, `NODE_OUTPUT_TYPE = 44`, `NODE_OUTPUT_WEIGHT = 43`, `NODE_POW = 48`, `NODE_POWI = 47`, `NODE_RELAY = 54`, `NODE_REMAP = 23`, `NODE_SDF_BOX = 31`, `NODE_SDF_PLANE = 30`, `NODE_SDF_PREVIEW = 34`, `NODE_SDF_SMOOTH_SUBTRACT = 37`, `NODE_SDF_SMOOTH_UNION = 36`, `NODE_SDF_SPHERE = 32`, `NODE_SDF_SPHERE_HEIGHTMAP = 35`, `NODE_SDF_TORUS = 33`, `NODE_SELECT = 26`, `NODE_SIN = 9`, `NODE_SMOOTHSTEP = 24`, `NODE_SPOTS_2D = 55`, `NODE_SPOTS_3D = 56`, `NODE_SQRT = 12`, `NODE_STEPIFY = 14`, `NODE_SUBTRACT = 6`, `NODE_TYPE_COUNT = 59`, `NODE_WRAP = 15`
 
-**This port's own:** `compile_and_sample(x: float, y: float, z: float) -> float`, `NODE_CLAMP_C`, `NODE_OUTPUT_TYPE`
+**Rivenfjord additions**
+
+`compile_and_sample(x: float, y: float, z: float) -> float`, `NODE_CLAMP_C`, `NODE_OUTPUT_TYPE`
 
 
 ### VoxelGeneratorMultipass
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
-Generators applied one after the other in passes. It is not the deferred `VoxelGeneratorMultipassCB` of upstream.
+Applies generators in sequence. The upstream `VoxelGeneratorMultipassCB` API remains deferred.
 
 **Methods**
 
@@ -1226,7 +1281,7 @@ Generators applied one after the other in passes. It is not the deferred `VoxelG
 
 ### FastNoise2
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The noise of FastNoise2, sampled in 2D and 3D and as an image.
 
@@ -1317,12 +1372,14 @@ The noise of FastNoise2, sampled in 2D and 3D and as an image.
 
 `CELLULAR_DISTANCE_EUCLIDEAN = 0`, `CELLULAR_DISTANCE_EUCLIDEAN_SQ = 1`, `CELLULAR_DISTANCE_HYBRID = 3`, `CELLULAR_DISTANCE_MANHATTAN = 2`, `CELLULAR_DISTANCE_MAX_AXIS = 4`, `CELLULAR_RETURN_INDEX_0 = 0`, `CELLULAR_RETURN_INDEX_0_ADD_1 = 1`, `CELLULAR_RETURN_INDEX_0_DIV_1 = 4`, `CELLULAR_RETURN_INDEX_0_MUL_1 = 3`, `CELLULAR_RETURN_INDEX_0_SUB_1 = 2`, `FRACTAL_FBM = 1`, `FRACTAL_NONE = 0`, `FRACTAL_PING_PONG = 3`, `FRACTAL_RIDGED = 2`, `SIMD_AVX = 128`, `SIMD_AVX2 = 256`, `SIMD_AVX512 = 512`, `SIMD_NEON = 65536`, `SIMD_NULL = 0`, `SIMD_SCALAR = 1`, `SIMD_SSE = 2`, `SIMD_SSE2 = 4`, `SIMD_SSE3 = 8`, `SIMD_SSE41 = 32`, `SIMD_SSE42 = 64`, `SIMD_SSSE3 = 16`, `TYPE_CELLULAR = 4`, `TYPE_CELLULAR_VALUE = 6`, `TYPE_ENCODED_NODE_TREE = 5`, `TYPE_OPEN_SIMPLEX_2 = 0`, `TYPE_PERLIN = 2`, `TYPE_SIMPLEX = 1`, `TYPE_VALUE = 3`
 
-**This port's own:** `get_frequency() -> float`, `sample_2d(x: float, y: float) -> float`, `sample_3d(x: float, y: float, z: float) -> float`, `set_frequency(value: float)`, `frequency`
+**Rivenfjord additions**
+
+`get_frequency() -> float`, `sample_2d(x: float, y: float) -> float`, `sample_3d(x: float, y: float, z: float) -> float`, `set_frequency(value: float)`, `frequency`
 
 
 ### ZN_FastNoiseLite
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The noise of FastNoiseLite, with the settings of upstream's own copy of it.
 
@@ -1387,12 +1444,14 @@ The noise of FastNoiseLite, with the settings of upstream's own copy of it.
 
 `CELLULAR_DISTANCE_EUCLIDEAN = 0`, `CELLULAR_DISTANCE_EUCLIDEAN_SQ = 1`, `CELLULAR_DISTANCE_HYBRID = 3`, `CELLULAR_DISTANCE_MANHATTAN = 2`, `CELLULAR_RETURN_CELL_VALUE = 0`, `CELLULAR_RETURN_DISTANCE = 1`, `CELLULAR_RETURN_DISTANCE_2 = 2`, `CELLULAR_RETURN_DISTANCE_2_ADD = 3`, `CELLULAR_RETURN_DISTANCE_2_DIV = 6`, `CELLULAR_RETURN_DISTANCE_2_MUL = 5`, `CELLULAR_RETURN_DISTANCE_2_SUB = 4`, `FRACTAL_FBM = 1`, `FRACTAL_NONE = 0`, `FRACTAL_PING_PONG = 3`, `FRACTAL_RIDGED = 2`, `ROTATION_3D_IMPROVE_XY_PLANES = 1`, `ROTATION_3D_IMPROVE_XZ_PLANES = 2`, `ROTATION_3D_NONE = 0`, `TYPE_CELLULAR = 2`, `TYPE_OPEN_SIMPLEX_2 = 0`, `TYPE_OPEN_SIMPLEX_2S = 1`, `TYPE_PERLIN = 3`, `TYPE_VALUE = 5`, `TYPE_VALUE_CUBIC = 4`
 
-**This port's own:** `get_frequency() -> float`, `sample_2d(x: float, y: float) -> float`, `sample_3d(x: float, y: float, z: float) -> float`, `set_frequency(value: float)`, `frequency`
+**Rivenfjord additions**
+
+`get_frequency() -> float`, `sample_2d(x: float, y: float) -> float`, `sample_3d(x: float, y: float, z: float) -> float`, `set_frequency(value: float)`, `frequency`
 
 
 ### ZN_FastNoiseLiteGradient
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The gradient of a `ZN_FastNoiseLite`, for domain warp.
 
@@ -1438,7 +1497,7 @@ The gradient of a `ZN_FastNoiseLite`, for domain warp.
 
 ### ZN_SpotNoise
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A noise of scattered spots: cells with a jittered point each, nearest to a position or within an area.
 
@@ -1473,12 +1532,14 @@ A noise of scattered spots: cells with a jittered point each, nearest to a posit
 - `seed: int` = 1337
 - `spot_radius: float` = 3.0
 
-**This port's own:** `count_spots(grid_size: int) -> int`, `get_density() -> float`, `get_radius() -> float`, `set_density(value: float)`, `set_radius(value: float)`, `density`, `radius`
+**Rivenfjord additions**
+
+`count_spots(grid_size: int) -> int`, `get_density() -> float`, `get_radius() -> float`, `set_density(value: float)`, `set_radius(value: float)`, `density`, `radius`
 
 
 ### NoisePattern2D
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 A 2D noise pattern of a seed and a scale.
 
@@ -1500,9 +1561,9 @@ A 2D noise pattern of a seed and a scale.
 
 ### VoxelMesher
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The base of the meshers. `build_mesh` on it answers `null`, as upstream's does.
+Base mesher API. Use a concrete mesher to obtain a mesh from `build_mesh`.
 
 **Methods**
 
@@ -1517,14 +1578,16 @@ The base of the meshers. `build_mesh` on it answers `null`, as upstream's does.
 
 - `padding: int` = 1
 
-**This port's own:** `get_category() -> String`, `get_padding() -> int`, `set_padding(padding: int)`, `padding`
+**Rivenfjord additions**
+
+`get_category() -> String`, `get_padding() -> int`, `set_padding(padding: int)`, `padding`
 
 
 ### VoxelMesherTransvoxel
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The smooth mesher: triangles between the voxels an SDF surface separates, with transitions between levels.
+Extracts smooth triangle meshes from signed distances and joins neighbouring levels of detail.
 
 **Methods**
 
@@ -1566,14 +1629,16 @@ The smooth mesher: triangles between the voxels an SDF surface separates, with t
 
 `TEXTURES_BLEND_4_OVER_16 = 1`, `TEXTURES_MIXEL4_S4 = 1`, `TEXTURES_NONE = 0`, `TEXTURES_SINGLE_S4 = 2`
 
-**This port's own:** `build_triangle_count(buffer: VoxelBuffer, lod_hint: bool) -> int`, `build_vertex_count(buffer: VoxelBuffer, lod_hint: bool) -> int`, `get_sdf_channel() -> int`, `set_sdf_channel(sdf_channel: int)`, `sdf_channel`
+**Rivenfjord additions**
+
+`build_triangle_count(buffer: VoxelBuffer, lod_hint: bool) -> int`, `build_vertex_count(buffer: VoxelBuffer, lod_hint: bool) -> int`, `get_sdf_channel() -> int`, `set_sdf_channel(sdf_channel: int)`, `sdf_channel`
 
 
 ### VoxelMesherCubes
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-Cubes, one per voxel: greedily merged, or colored from a palette.
+Builds coloured cube faces with optional greedy merging and palette lookup.
 
 **Methods**
 
@@ -1614,14 +1679,16 @@ Cubes, one per voxel: greedily merged, or colored from a palette.
 
 `COLOR_MESHER_PALETTE = 1`, `COLOR_RAW = 0`, `COLOR_SHADER_PALETTE = 2`, `MATERIAL_COUNT = 2`, `MATERIAL_OPAQUE = 0`, `MATERIAL_TRANSPARENT = 1`
 
-**This port's own:** `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `color_channel`, `greedy`
+**Rivenfjord additions**
+
+`build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `color_channel`, `greedy`
 
 
 ### VoxelMesherBlocky
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The mesher of blocky terrain: the model of a library for each voxel value.
+Selects a library model for each block type.
 
 **Methods**
 
@@ -1677,16 +1744,18 @@ The mesher of blocky terrain: the model of a library for each voxel value.
 
 `SIDE_NEGATIVE_X = 0`, `SIDE_NEGATIVE_Y = 2`, `SIDE_NEGATIVE_Z = 4`, `SIDE_POSITIVE_X = 1`, `SIDE_POSITIVE_Y = 3`, `SIDE_POSITIVE_Z = 5`, `TINT_NONE = 0`, `TINT_RAW_COLOR = 1`
 
-**This port's own:** `build_vertex_count(buffer: VoxelBuffer) -> int`, `get_bake_occlusion() -> bool`, `get_shadow_occluder_negative_x() -> bool`, `get_shadow_occluder_negative_y() -> bool`, `get_shadow_occluder_negative_z() -> bool`, `get_shadow_occluder_positive_x() -> bool`, `get_shadow_occluder_positive_y() -> bool`, `get_shadow_occluder_positive_z() -> bool`, `get_type_channel() -> int`, `is_baking_occlusion() -> bool`, `set_bake_occlusion(enabled: bool)`, `set_shadow_occluder_negative_x(enabled: bool)`, `set_shadow_occluder_negative_y(enabled: bool)`, `set_shadow_occluder_negative_z(enabled: bool)`, `set_shadow_occluder_positive_x(enabled: bool)`, `set_shadow_occluder_positive_y(enabled: bool)`, `set_shadow_occluder_positive_z(enabled: bool)`, `set_type_channel(type_channel: int)`, `type_channel_index() -> int`, `bake_occlusion`, `type_channel`
+**Rivenfjord additions**
+
+`build_vertex_count(buffer: VoxelBuffer) -> int`, `get_bake_occlusion() -> bool`, `get_shadow_occluder_negative_x() -> bool`, `get_shadow_occluder_negative_y() -> bool`, `get_shadow_occluder_negative_z() -> bool`, `get_shadow_occluder_positive_x() -> bool`, `get_shadow_occluder_positive_y() -> bool`, `get_shadow_occluder_positive_z() -> bool`, `get_type_channel() -> int`, `is_baking_occlusion() -> bool`, `set_bake_occlusion(enabled: bool)`, `set_shadow_occluder_negative_x(enabled: bool)`, `set_shadow_occluder_negative_y(enabled: bool)`, `set_shadow_occluder_negative_z(enabled: bool)`, `set_shadow_occluder_positive_x(enabled: bool)`, `set_shadow_occluder_positive_y(enabled: bool)`, `set_shadow_occluder_positive_z(enabled: bool)`, `set_type_channel(type_channel: int)`, `type_channel_index() -> int`, `bake_occlusion`, `type_channel`
 
 
 ## Blocky models and types
 
 ### VoxelBlockyLibrary
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A library of blocky models, one per voxel value: the first should be empty, so that 0 is air.
+Maps voxel values to models. Reserve index zero for an empty model to represent air.
 
 **Methods**
 
@@ -1714,14 +1783,16 @@ A library of blocky models, one per voxel value: the first should be empty, so t
 
 `MAX_MATERIALS = 65536`, `MAX_MODELS = 65536`
 
-**This port's own:** `_on_model_changed()`, `add_solid_model(r: float, g: float, b: float) -> int`, `clear()`, `get_model_count() -> int`, `is_empty() -> bool`
+**Rivenfjord additions**
+
+`_on_model_changed()`, `add_solid_model(r: float, g: float, b: float) -> int`, `clear()`, `get_model_count() -> int`, `is_empty() -> bool`
 
 
 ### VoxelBlockyTypeLibrary
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A library of blocky types. A type has a model and attributes; each combination of their values is one model, and the library gives each a model index in an id map that is saved with it. Index 0 is kept for `air`.
+Maps each combination of block type and attribute values to a model index. Save its ID map to preserve existing worlds. Index zero represents air.
 
 **Methods**
 
@@ -1757,14 +1828,16 @@ A library of blocky types. A type has a model and attributes; each combination o
 
 `MAX_MATERIALS = 65536`, `MAX_MODELS = 65536`
 
-**This port's own:** `_on_dependency_changed()`, `add_color_type(r: float, g: float, b: float, a: float) -> int`, `get_type_count() -> int`, `has_type(id: int) -> bool`
+**Rivenfjord additions**
+
+`_on_dependency_changed()`, `add_color_type(r: float, g: float, b: float, a: float) -> int`, `get_type_count() -> int`, `has_type(id: int) -> bool`
 
 
 ### VoxelBlockyType
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-One blocky type: a base model, the attributes that give it variants, and a model for each variant that has one of its own. A variant without one is the base model, turned when the attribute is a rotation.
+Defines a base model and variants. A variant can override the model or use a rotated copy of the base.
 
 **Methods**
 
@@ -1791,14 +1864,16 @@ One blocky type: a base model, the attributes that give it variants, and a model
 
 `MAX_ATTRIBUTES = 4`
 
-**This port's own:** `_on_dependency_changed()`
+**Rivenfjord additions**
+
+`_on_dependency_changed()`
 
 
 ### VoxelBlockyModel
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The base of the blocky models: color, transparency, collision boxes and mask, and a material and a collision switch per surface. The kinds of models are its siblings here and each carries all of it.
+Describes colour, transparency, collision boxes and per-surface settings shared by block models.
 
 **Methods**
 
@@ -1844,7 +1919,7 @@ The base of the blocky models: color, transparency, collision boxes and mask, an
 
 ### VoxelBlockyModelCube
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A cube with a tile per face. `height` makes it shorter; the six tiles are also the dynamic properties `tile_left`, `tile_right`, `tile_bottom`, `tile_top`, `tile_back` and `tile_front`.
 
@@ -1901,9 +1976,9 @@ A cube with a tile per face. `height` makes it shorter; the six tiles are also t
 
 ### VoxelBlockyModelEmpty
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-An empty model: no block.
+Represents empty space.
 
 **Methods**
 
@@ -1949,9 +2024,9 @@ An empty model: no block.
 
 ### VoxelBlockyModelMesh
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-A model baked from a mesh. Build the mesh in the 0..1 box of its voxel, as upstream asks: a mesh centered on the origin is drawn half a voxel off.
+Bakes a mesh in a voxel's unit box. A model centred on the origin will be offset by half a voxel.
 
 **Methods**
 
@@ -2007,7 +2082,7 @@ A model baked from a mesh. Build the mesh in the 0..1 box of its voxel, as upstr
 
 ### VoxelBlockyModelFluid
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A fluid at one level. Adjacent levels determine its surface slope.
 
@@ -2061,7 +2136,7 @@ A fluid at one level. Adjacent levels determine its surface slope.
 
 ### VoxelBlockyFluid
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The material and flow settings shared by a fluid’s levels.
 
@@ -2080,9 +2155,9 @@ The material and flow settings shared by a fluid’s levels.
 
 ### VoxelBlockyAttribute
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The base of the attributes of a type. The kinds are its siblings here and each answers its four questions itself; a bare one is a one-valued attribute named `base`.
+Shared interface for block attributes. A bare instance has one value and the name `base`.
 
 **Methods**
 
@@ -2098,9 +2173,9 @@ The base of the attributes of a type. The kinds are its siblings here and each a
 
 ### VoxelBlockyAttributeAxis
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The axis a block lies along: `x`, `y` or `z`, Z by default. A rotation: the variants without a model of their own are the base model turned onto the axis.
+Aligns the model with the X, Y or Z axis. Defaults to Z.
 
 **Methods**
 
@@ -2123,9 +2198,9 @@ The axis a block lies along: `x`, `y` or `z`, Z by default. A rotation: the vari
 
 ### VoxelBlockyAttributeRotation
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-How a block is turned: 12 of the 24 rotations of 90° that keep `up` up, all 24 with `horizontal_only`.
+Provides 12 orthogonal orientations by default. Call `set_horizontal_roll_enabled(true)` to allow all 24.
 
 **Methods**
 
@@ -2147,9 +2222,9 @@ How a block is turned: 12 of the 24 rotations of 90° that keep `up` up, all 24 
 
 ### VoxelBlockyAttributeDirection
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The way a block faces, on six sides; `-z` by default. A rotation.
+Faces one of six directions. Defaults to negative Z.
 
 **Methods**
 
@@ -2172,9 +2247,9 @@ The way a block faces, on six sides; `-z` by default. A rotation.
 
 ### VoxelBlockyAttributeCustom
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-An attribute of your own: `value_count` named values, each a variant of the type.
+Defines named values for custom block variants.
 
 **Methods**
 
@@ -2202,9 +2277,9 @@ An attribute of your own: `value_count` named values, each a variant of the type
 
 ### VoxelStream
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
-The base of the streams. On a `VoxelStream` of its own loading finds no block and saving does nothing.
+Base stream API. Choose a concrete stream to load or save blocks.
 
 **Methods**
 
@@ -2228,12 +2303,14 @@ The base of the streams. On a `VoxelStream` of its own loading finds no block an
 
 `RESULT_BLOCK_FOUND = 2`, `RESULT_BLOCK_NOT_FOUND = 1`, `RESULT_ERROR = 0`
 
-**This port's own:** `get_category() -> String`
+**Rivenfjord additions**
+
+`get_category() -> String`
 
 
 ### VoxelStreamMemory
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A stream that keeps its blocks in memory.
 
@@ -2263,12 +2340,14 @@ A stream that keeps its blocks in memory.
 
 `RESULT_BLOCK_FOUND = 2`, `RESULT_BLOCK_NOT_FOUND = 1`, `RESULT_ERROR = 0`
 
-**This port's own:** `clear()`, `get_block_count() -> int`
+**Rivenfjord additions**
+
+`clear()`, `get_block_count() -> int`
 
 
 ### VoxelStreamRegionFiles
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A stream that keeps its blocks in region files on disk.
 
@@ -2310,9 +2389,9 @@ A stream that keeps its blocks in region files on disk.
 
 ### VoxelStreamSQLite
 
-Inherits `Resource`. **Deferred**: upstream's class is intentionally not available here.
+Inherits `Resource`. **Deferred**. The registered class is a placeholder.
 
-Registered, but SQLite streams are deferred in this port: the path is kept and nothing is read or written.
+Stores the configured path only. Reading and writing SQLite databases remains deferred.
 
 **Methods**
 
@@ -2324,18 +2403,22 @@ Registered, but SQLite streams are deferred in this port: the path is kept and n
 
 - `database_path: String` = ""
 
-**This port's own:** `has_valid_extension() -> bool`
+**Rivenfjord additions**
 
-**Not in this port yet:** `flush()`, `get_block_size() -> Vector3`, `get_used_channels_mask() -> int`, `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`, `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`, `is_key_cache_enabled() -> bool`, `set_key_cache_enabled(enabled: bool)`, `compression_mode: int`, `save_generator_output: bool`, `preferred_coordinate_format: int`, `RESULT_ERROR`, `RESULT_BLOCK_FOUND`, `RESULT_BLOCK_NOT_FOUND`, `COORDINATE_FORMAT_INT64_X16_Y16_Z16_L16`, `COORDINATE_FORMAT_INT64_X19_Y19_Z19_L7`, `COORDINATE_FORMAT_STRING_CSD`, `COORDINATE_FORMAT_BLOB80_X25_Y25_Z25_L5`, `COORDINATE_FORMAT_COUNT`
+`has_valid_extension() -> bool`
+
+**Missing upstream members**
+
+`flush()`, `get_block_size() -> Vector3`, `get_used_channels_mask() -> int`, `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`, `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`, `is_key_cache_enabled() -> bool`, `set_key_cache_enabled(enabled: bool)`, `compression_mode: int`, `save_generator_output: bool`, `preferred_coordinate_format: int`, `RESULT_ERROR`, `RESULT_BLOCK_FOUND`, `RESULT_BLOCK_NOT_FOUND`, `COORDINATE_FORMAT_INT64_X16_Y16_Z16_L16`, `COORDINATE_FORMAT_INT64_X19_Y19_Z19_L7`, `COORDINATE_FORMAT_STRING_CSD`, `COORDINATE_FORMAT_BLOB80_X25_Y25_Z25_L5`, `COORDINATE_FORMAT_COUNT`
 
 
 ## Instancing
 
 ### VoxelInstancer
 
-Inherits `Node3D`. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. **Complete** against the pinned API.
 
-Scatters the items of a `VoxelInstanceLibrary` over the meshes of a terrain: one `MultiMeshInstance3D` per block for a mesh item, a scene per instance for a scene item, and a collider per instance of an item with collision shapes.
+Scatters library items over terrain meshes. Mesh items use one MultiMesh per block. Scene items create one scene per instance.
 
 **Methods**
 
@@ -2389,12 +2472,14 @@ Scatters the items of a `VoxelInstanceLibrary` over the meshes of a terrain: one
 
 `DEBUG_DRAW_ALL_BLOCKS = 0`, `DEBUG_DRAW_EDITED_BLOCKS = 1`, `DEBUG_DRAW_FLAGS_COUNT = 2`, `MAX_LOD = 8`, `UP_MODE_POSITIVE_Y = 0`, `UP_MODE_SPHERE = 1`
 
-**This port's own:** `_body_released(block: Vector3i, lod: int, item_id: int, position: Vector3, terrain_generation: int)`, `add_item(name: String, density: float, min_scale: float, max_scale: float) -> int`, `get_density_multiplier() -> float`, `get_item_count() -> int`, `get_item_scene(index: int) -> PackedScene`, `get_streamed_block_count() -> int`, `get_streamed_instance_count() -> int`, `scatter_from_buffer(buffer: VoxelBuffer) -> int`, `scatter_test(count: int) -> int`, `set_density_multiplier(density_multiplier: float)`, `set_item_mesh(index: int, mesh: Mesh)`, `set_item_scene(index: int, scene: PackedScene)`, `set_seed(seed: int)`, `sync_stream() -> int`, `density_multiplier`
+**Rivenfjord additions**
+
+`_body_released(block: Vector3i, lod: int, item_id: int, position: Vector3, terrain_generation: int)`, `add_item(name: String, density: float, min_scale: float, max_scale: float) -> int`, `get_density_multiplier() -> float`, `get_item_count() -> int`, `get_item_scene(index: int) -> PackedScene`, `get_streamed_block_count() -> int`, `get_streamed_instance_count() -> int`, `scatter_from_buffer(buffer: VoxelBuffer) -> int`, `scatter_test(count: int) -> int`, `set_density_multiplier(density_multiplier: float)`, `set_item_mesh(index: int, mesh: Mesh)`, `set_item_scene(index: int, scene: PackedScene)`, `set_seed(seed: int)`, `sync_stream() -> int`, `density_multiplier`
 
 
 ### VoxelInstanceLibrary
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 The items an instancer places, by id.
 
@@ -2423,14 +2508,16 @@ The items an instancer places, by id.
 
 `MAX_ID = 65535`
 
-**This port's own:** `add_named_item(name: String, density: float, min_scale: float, max_scale: float, snap_to_normal: bool) -> int`, `get_item_count() -> int`, `is_empty() -> bool`
+**Rivenfjord additions**
+
+`add_named_item(name: String, density: float, min_scale: float, max_scale: float, snap_to_normal: bool) -> int`, `get_item_count() -> int`, `is_empty() -> bool`
 
 
 ### VoxelInstanceLibraryItem
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Partial** support for the pinned API.
 
-The settings every item of a library has: how dense, how large, how it sits on the ground.
+Shared placement settings for an item, including density, size and ground alignment.
 
 **Methods**
 
@@ -2471,12 +2558,14 @@ The settings every item of a library has: how dense, how large, how it sits on t
 - `persistent: bool` = false
 - `snap_to_normal: bool` = true
 
-**This port's own:** `get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
+**Rivenfjord additions**
+
+`get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
 
 
 ### VoxelInstanceLibraryMultiMeshItem
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Partial** support for the pinned API.
 
 An item drawn as a `MultiMesh`, with meshes of several levels of detail and the colliders of its instances.
 
@@ -2594,12 +2683,14 @@ An item drawn as a `MultiMesh`, with meshes of several levels of detail and the 
 
 `MAX_MESH_LODS = 4`, `REMOVAL_BEHAVIOR_CALLBACK = 2`, `REMOVAL_BEHAVIOR_INSTANTIATE = 1`, `REMOVAL_BEHAVIOR_NONE = 0`
 
-**This port's own:** `get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_mesh_lod_distance_ratio(mesh_lod_index: int) -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_mesh_lod_distance_ratio(mesh_lod_index: int, ratio: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
+**Rivenfjord additions**
+
+`get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_mesh_lod_distance_ratio(mesh_lod_index: int) -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_mesh_lod_distance_ratio(mesh_lod_index: int, ratio: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
 
 
 ### VoxelInstanceLibrarySceneItem
 
-Inherits `Resource`. **Partial**: some of what upstream gives it is not here yet.
+Inherits `Resource`. **Partial** support for the pinned API.
 
 An item that is a scene, instantiated once per instance.
 
@@ -2645,14 +2736,16 @@ An item that is a scene, instantiated once per instance.
 - `scene: PackedScene` = null
 - `snap_to_normal: bool` = true
 
-**This port's own:** `get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
+**Rivenfjord additions**
+
+`get_average_scale() -> float`, `get_density() -> float`, `get_max_scale() -> float`, `get_min_scale() -> float`, `get_scale_range() -> float`, `get_snap_to_normal() -> bool`, `is_disabled() -> bool`, `set_density(density: float)`, `set_max_scale(scale: float)`, `set_min_scale(scale: float)`, `set_snap_to_normal(enabled: bool)`, `density`, `max_scale`, `min_scale`, `snap_to_normal`
 
 
 ### VoxelInstancerRigidBody
 
-Inherits `RigidBody3D`. **Complete**: it has every member upstream gives it.
+Inherits `RigidBody3D`. **Complete** against the pinned API.
 
-The collider a `VoxelInstancer` makes for an instance whose item has collision shapes: a rigid body held still, with a `CollisionShape3D` per shape. Freeing it removes the instance.
+Provides a stationary rigid body with a collision node for each configured shape. Freeing the body removes the instance.
 
 **Methods**
 
@@ -2662,7 +2755,7 @@ The collider a `VoxelInstancer` makes for an instance whose item has collision s
 
 ### VoxelInstanceComponent
 
-Inherits `Node`. **Complete**: it has every member upstream gives it.
+Inherits `Node`. **Complete** against the pinned API.
 
 A child node that links a scene instance to its instancer and tracks removal.
 
@@ -2671,14 +2764,16 @@ A child node that links a scene instance to its instancer and tracks removal.
 - `is_visible() -> bool`
 - `set_visible(v: bool)`
 
-**This port's own:** `is_visible() -> bool`, `set_visible(v: bool)`
+**Rivenfjord additions**
+
+`is_visible() -> bool`, `set_visible(v: bool)`
 
 
 ## Modifiers
 
 ### VoxelModifier
 
-Inherits `Node3D`. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. **Complete** against the pinned API.
 
 The base of the modifiers: `operation` and `smoothness`. The kinds are its siblings here and carry both themselves.
 
@@ -2699,12 +2794,14 @@ The base of the modifiers: `operation` and `smoothness`. The kinds are its sibli
 
 `OPERATION_ADD = 0`, `OPERATION_REMOVE = 1`
 
-**This port's own:** `get_category() -> String`
+**Rivenfjord additions**
+
+`get_category() -> String`
 
 
 ### VoxelModifierSphere
 
-Inherits `Node3D`. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. **Complete** against the pinned API.
 
 Adds or removes a sphere where it is placed, as a child of a `VoxelLodTerrain`.
 
@@ -2728,12 +2825,14 @@ Adds or removes a sphere where it is placed, as a child of a `VoxelLodTerrain`.
 
 `OPERATION_ADD = 0`, `OPERATION_REMOVE = 1`
 
-**This port's own:** `apply_to_buffer(buffer: RefCounted, origin_x: float, origin_y: float, origin_z: float) -> int`
+**Rivenfjord additions**
+
+`apply_to_buffer(buffer: RefCounted, origin_x: float, origin_y: float, origin_z: float) -> int`
 
 
 ### VoxelModifierMesh
 
-Inherits `Node3D`. **Complete**: it has every member upstream gives it.
+Inherits `Node3D`. **Complete** against the pinned API.
 
 Adds or removes the shape of a mesh baked with `VoxelMeshSDF`.
 
@@ -2760,12 +2859,14 @@ Adds or removes the shape of a mesh baked with `VoxelMeshSDF`.
 
 `OPERATION_ADD = 0`, `OPERATION_REMOVE = 1`
 
-**This port's own:** `apply_to_buffer(buffer: RefCounted, origin_x: float, origin_y: float, origin_z: float) -> int`
+**Rivenfjord additions**
+
+`apply_to_buffer(buffer: RefCounted, origin_x: float, origin_y: float, origin_z: float) -> int`
 
 
 ### VoxelMeshSDF
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it.
+Inherits `Resource`. **Complete** against the pinned API.
 
 A mesh baked into a signed distance field, for `VoxelModifierMesh` and the `do_mesh` of a tool.
 
@@ -2812,14 +2913,16 @@ A mesh baked into a signed distance field, for `VoxelModifierMesh` and the `do_m
 
 `BAKE_MODE_ACCURATE_NAIVE = 0`, `BAKE_MODE_ACCURATE_PARTITIONED = 1`, `BAKE_MODE_APPROX_FLOODFILL = 3`, `BAKE_MODE_APPROX_INTERP = 2`, `BAKE_MODE_COUNT = 4`
 
-**This port's own:** `_poll_bake()`
+**Rivenfjord additions**
+
+`_poll_bake()`
 
 
 ## Editing tools and physics
 
 ### VoxelTool
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 The base of the tools. It edits nothing by itself: every brush reports an error when called on it.
 
@@ -2888,12 +2991,14 @@ The base of the tools. It edits nothing by itself: every brush reports an error 
 
 `MODE_ADD = 0`, `MODE_REMOVE = 1`, `MODE_SET = 2`, `MODE_TEXTURE_PAINT = 3`
 
-**This port's own:** `for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
+**Rivenfjord additions**
+
+`for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
 
 
 ### VoxelToolBuffer
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 The tool of a `VoxelBuffer`, editing it in place.
 
@@ -2962,12 +3067,14 @@ The tool of a `VoxelBuffer`, editing it in place.
 
 `MODE_ADD = 0`, `MODE_REMOVE = 1`, `MODE_SET = 2`, `MODE_TEXTURE_PAINT = 3`
 
-**This port's own:** `for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
+**Rivenfjord additions**
+
+`for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
 
 
 ### VoxelToolTerrain
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 The tool of a `VoxelTerrain`: every voxel it writes is an edit of the terrain.
 
@@ -3041,7 +3148,7 @@ The tool of a `VoxelTerrain`: every voxel it writes is an edit of the terrain.
 
 ### VoxelToolLodTerrain
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 The tool of a `VoxelLodTerrain`.
 
@@ -3119,12 +3226,14 @@ The tool of a `VoxelLodTerrain`.
 
 `MODE_ADD = 0`, `MODE_REMOVE = 1`, `MODE_SET = 2`, `MODE_TEXTURE_PAINT = 3`
 
-**This port's own:** `for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
+**Rivenfjord additions**
+
+`for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
 
 
 ### VoxelBoxMover
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 Tells how far a box-shaped character may move without crossing a voxel box.
 
@@ -3143,7 +3252,7 @@ Tells how far a box-shaped character may move without crossing a voxel box.
 
 ### VoxelAStarGrid3D
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 A* pathfinding for agents walking on blocky terrain.
 
@@ -3162,14 +3271,16 @@ A* pathfinding for agents walking on blocky terrain.
 
 - `async_search_completed(path: Array)`
 
-**This port's own:** `_poll_async_search()`
+**Rivenfjord additions**
+
+`_poll_async_search()`
 
 
 ## Graph and editor helpers
 
 ### VoxelGraphNode
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 The type of a node of a graph.
 
@@ -3186,7 +3297,7 @@ The type of a node of a graph.
 
 ### VoxelGraphConnection
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 A connection between two ports of a graph.
 
@@ -3198,7 +3309,7 @@ A connection between two ports of a graph.
 
 ### VoxelGraphPreview
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 The resolution of a preview of a graph.
 
@@ -3215,7 +3326,7 @@ The resolution of a preview of a graph.
 
 ### VoxelGraphNodesDocData
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 A list of documentation entries for the kinds of graph nodes.
 
@@ -3227,7 +3338,7 @@ A list of documentation entries for the kinds of graph nodes.
 
 ### VoxelGraphEditorWindow
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 Whether the window of a graph is open, and whether the graph has unsaved changes.
 
@@ -3243,7 +3354,7 @@ Whether the window of a graph is open, and whether the graph has unsaved changes
 
 ### ZN_Curve
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 A curve through points, sampled by `VoxelGeneratorNoise2D` and by graph nodes.
 
@@ -3257,7 +3368,7 @@ A curve through points, sampled by `VoxelGeneratorNoise2D` and by graph nodes.
 
 ### VoxelVoxLoader
 
-Inherits `RefCounted`. **Complete**: it has every member upstream gives it.
+Inherits `RefCounted`. **Complete** against the pinned API.
 
 Loads the first model of a `.vox` file of MagicaVoxel into a `VoxelBuffer` of the model's size. A `RefCounted`, whose `load_from_file` is static.
 
@@ -3266,12 +3377,14 @@ Loads the first model of a `.vox` file of MagicaVoxel into a `VoxelBuffer` of th
 - `load_from_file(fpath: String, voxels: VoxelBuffer, palette: VoxelColorPalette, dst_channel: int) -> int`
 - `supports_extension(ext: String) -> bool`
 
-**This port's own:** `supports_extension(ext: String) -> bool`
+**Rivenfjord additions**
+
+`supports_extension(ext: String) -> bool`
 
 
 ### VoxelAboutWindow
 
-Inherits `Resource`. This port's own class, with no counterpart upstream.
+Inherits `Resource`. **Rivenfjord extension**.
 
 The version the about window shows.
 
@@ -3282,7 +3395,7 @@ The version the about window shows.
 
 ### VoxelEditorCameraCache
 
-Inherits `RefCounted`. This port's own class, with no counterpart upstream.
+Inherits `RefCounted`. **Rivenfjord extension**.
 
 Remembers one camera position for the editor.
 
@@ -3299,7 +3412,7 @@ Remembers one camera position for the editor.
 
 ### VoxelGeneratorScript
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
+Inherits `Resource`. **Complete** against the pinned API. Requires the `script-callbacks` Cargo feature.
 
 Extend this resource in GDScript to fill voxel blocks on the terrain’s paging threads.
 
@@ -3312,7 +3425,7 @@ Extend this resource in GDScript to fill voxel blocks on the terrain’s paging 
 
 ### VoxelStreamScript
 
-Inherits `Resource`. **Complete**: it has every member upstream gives it. Only in a build with the cargo feature `script-callbacks`, `cargo build -p voxel-gdext --features script-callbacks`: the feature guards every call from a script, so a plain build leaves it out.
+Inherits `Resource`. **Complete** against the pinned API. Requires the `script-callbacks` Cargo feature.
 
 Extend this resource in GDScript to load and save blocks on the terrain’s paging threads.
 

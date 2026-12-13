@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Rivenfjord">
+  <rect x="1" y="1" width="46" height="46" rx="9" fill="#093b41"/>
+  <path fill="#ffb057" d="M29 8h9v9h-9z"/>
+  <path fill="#eefdf2" d="M5 27v-6h5v-6h5V9h6v6h5v6h-5v-3h-6v5h-5v4z"/>
+  <path fill="#71dac5" d="M20 27v-4h7v-4h6v4h5v4h5v4H14v-4z"/>
+  <path fill="#eefdf2" d="M5 31h9v4H5zm11 4h20v4H16z"/>
+</svg>

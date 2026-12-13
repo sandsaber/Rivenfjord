@@ -1,342 +1,274 @@
-# Integrating the Rust voxel GDExtension into a Godot project
+# Integrating Rivenfjord with Godot
 
-This is a **native GDExtension** (a compiled `.so` / `.dll` / `.dylib`), not pure
-GDScript. So yes — you must **compile** the library for your platform, then point
-a `.gdextension` file at it. This guide covers desktop (Linux/Windows/macOS),
-mobile (Android), and iOS.
-
-> Godot **4.7+** is required (`compatibility_minimum = 4.7`). The checks run
-> on **Godot 4.7.2** on Linux. The binding uses the `godot` crate (godot-rust
-> 0.5.4, `api-4-7`), which talks to Godot through its C interface: there is no
-> C++ in the library, and no `godot-cpp`.
-
----
+Rivenfjord is a native Godot 4.7+ GDExtension. A game project needs a shared
+library for its platform and a `.gdextension` descriptor. The desktop
+packager creates both. Use the [manual route](#manual-installation) for
+development builds or for a project that ships multiple architectures.
 
 ## Desktop quick start
 
-From the repository root, run the packager for the current desktop platform.
-It needs Python 3, Rust and Godot 4.7+.
+Install Git, [rustup](https://rustup.rs/), Python 3, a native linker and the
+Godot editor. Use GCC or Clang on Linux, MSVC Build Tools with the Windows
+MSVC Rust toolchain, or Xcode Command Line Tools on macOS. Put the editor
+on `PATH` as `godot` or set `GODOT` to the executable path.
+
+From a new checkout, run the following commands. For an existing checkout,
+start at `rust/` and run the Python command only. All later build commands
+assume this working directory. It selects the [pinned Rust toolchain](../rust-toolchain.toml).
 
 ```sh
-cd rust
+git clone --branch master https://github.com/sandsaber/Rivenfjord.git
+cd Rivenfjord/rust
 python3 scripts/package-desktop.py
 ```
 
-Extract the resulting ZIP under `target/packages/` at the root of your Godot
-project, preserving `addons/voxel/`. Open the project in the editor. The
-packager tests the archive in a fresh project, including editor discovery,
-terrain paging, mesh upload and a voxel edit. The ZIP also includes
-`addons/voxel_graph_editor/`. Enable **VoxelGraphEditor** in Project Settings
-under Plugins to edit graph resources visually.
+On Windows, the Python launcher can run
+`py -3 scripts/package-desktop.py`. The [packager](../scripts/package-desktop.py)
+uses the local OS and CPU architecture for the descriptor. Use matching
+Python, Rust and Godot architectures. The script accepts Linux, Windows
+and macOS on x86_64 or arm64.
 
-Use `--script-callbacks` for generators and streams implemented in GDScript.
-It adds synchronization to Godot calls. Use `--zstd` for worlds compressed
-with Zstandard. This optional codec requires a C compiler. Both flags can be
-combined. The default build uses LZ4 and has no native codec dependency.
+1. Find the ZIP at the path printed by the packager, for example
+   `target/packages/voxel-linux-x86_64.zip`. The separate
+   [Rivenfjord demo](../demo/README.md) archive contains a full project.
+2. Close the editor. Extract the add-on ZIP directly beside your project's
+   `project.godot`. Check that `addons/voxel/voxel_gdext.gdextension`, the
+   library, `CREDITS.md`, `LICENSE.md` and `THIRD_PARTY.txt` share one
+   directory.
+3. Open the project in Godot and wait for the filesystem scan. Search
+   **Add Child Node** for `VoxelTerrain`.
+4. Follow the [terrain quickstart](../../doc/source/terrain_setup.md#minimal-setup-in-gdscript)
+   to create a scene with a viewer, camera and light.
+5. For visual graph editing, enable **VoxelGraphEditor** under **Project →
+   Project Settings → Plugins**. The ZIP includes `addons/voxel_graph_editor/`.
+   The native terrain classes also work without that plugin.
 
-For a new headless checkout, allow the editor to finish discovering native
-classes before an import-only run. On the tested Arch Linux Godot 4.7.2
-build, `--import` alone could crash on first exit, even with a minimal
-extension registering a single class.
+Before writing the final ZIP, the packager extracts it into a temporary
+project. It checks editor discovery, graph plugin initialization, class
+registration and the expected presence or absence of script callbacks.
+A separate game process must upload a terrain mesh and edit a voxel.
 
-```sh
-godot --headless --path /path/to/project --editor --quit-after 60
-godot --headless --path /path/to/project --import
-```
+### Optional features
 
-## Prerequisites
+The default build includes ordinary GDScript access to built-in generators
+and streams. LZ4 is the default stream compression format.
 
-- **Rust toolchain** matching `rust/rust-toolchain.toml` (Rust 1.96.1). `rustup`
-  auto-installs it on first `cargo` invocation in `rust/`.
-- **Godot 4.7+** to run the project.
-- A **linker** for each target: the platform's usual toolchain (GCC or Clang
-  on Linux, the MSVC build tools on Windows, Xcode's command-line tools on
-  macOS and iOS, the NDK on Android). The workspace has no C++ to compile: the
-  `godot` crate is gdext, which declares Godot's C interface itself when it
-  builds, and `voxel-core` is pure Rust in its default build.
+| Packager flag | Cargo feature | When to enable it |
+|---|---|---|
+| `--script-callbacks` | `script-callbacks` | You extend `VoxelGeneratorScript` or `VoxelStreamScript` in GDScript. |
+| `--zstd` | `zstd` | You read or write Zstandard-compressed worlds. The build needs a C compiler. |
 
-> **What needs the toolchain?** Only the last step, linking the `.so`, `.dll`
-> or `.dylib`. Everything else is `rustc`.
-
----
-
-## Step 1 — build the library
-
-### Debug vs release
-
-| Profile | Command | Size (Linux x86_64) | When to use |
-|---|---|---|---|
-| debug | `cargo build -p voxel-gdext` | ~370 MB | Development (fast compile, has debug symbols, asserts on) |
-| **release** | `cargo build -p voxel-gdext --release` | ~14 MB | **Production / actual use** (LTO=fat, opt-level 3, panic=unwind) |
-
-For distribution or real gameplay, **always use `--release`** — debug builds are
-huge and slow.
-
-### Linux (x86_64)
+You can enable both features in one archive.
 
 ```sh
-cd rust
-cargo build -p voxel-gdext --release
-# → rust/target/release/libvoxel_gdext.so
+python3 scripts/package-desktop.py --script-callbacks --zstd
 ```
 
-No extra setup: the usual linker of the distribution links the library.
+Script callbacks run on paging workers. This enables gdext's
+`experimental-threads` feature, adding synchronization to every call into
+the extension. Prefer bulk buffer operations for scripted generators.
+Use the same features in the editor and every export. All ZIP variants
+install to the same paths.
 
-### Windows (x86_64)
+### First headless import
 
-Build **on Windows** with the `x86_64-pc-windows-msvc` (or `-gnu`) target:
-
-```powershell
-cd rust
-cargo build -p voxel-gdext --release
-# → rust\target\release\voxel_gdext.dll
-```
-
-Requires the **MSVC build tools** (Visual Studio Build Tools), which give the
-linker. Cross-compiling *from* Linux is possible by installing the
-`x86_64-pc-windows-gnu` target and a mingw-w64 toolchain, but building natively
-on Windows is simplest.
-
-### macOS (arm64 / Apple Silicon)
+Run these commands from the **Godot project directory**. Letting the
+editor initialize before `--import` avoids a first-exit crash observed
+with Godot 4.7.2 on Arch Linux. If you use a custom editor path, substitute
+it for `godot` in commands that invoke the editor directly.
 
 ```sh
-cd rust
-cargo build -p voxel-gdext --release
-# → rust/target/release/libvoxel_gdext.dylib
+godot --headless --editor --quit-after 60
+godot --headless --import
 ```
 
-For an Intel (x86_64) build, add the `x86_64-apple-darwin` target. For a
-universal binary, build both slices and `lipo` them together, then point the
-`macos` key (below) at the result. Requires Xcode's command-line tools, for
-the linker.
+## Manual installation
 
-### Android (arm64 device / x86_64 emulator)
+### Build the shared library
 
-This needs the **Android NDK** and the bundled helper script, which works around
-a known rustc/NDK LLVM-version skew:
+From `rust/`, select one of the following builds.
 
 ```sh
-cd rust
-# Set ANDROID_NDK_HOME before running. Verified with NDK r30 (30.0.16248370).
-export ANDROID_NDK_HOME="$ANDROID_SDK/ndk/30.0.16248370"
-./scripts/android-build.sh                       # aarch64 .so (device)
-./scripts/android-build.sh --target x86_64-linux-android   # x86_64 .so (emulator)
-# → rust/target/aarch64-linux-android/release/libvoxel_gdext.so
-./scripts/android-build.sh --strip               # drop the symbol table
+cargo build --locked -p voxel-gdext
+cargo build --locked -p voxel-gdext --release
+cargo build --locked -p voxel-gdext --release --features script-callbacks,zstd
 ```
 
-The script forces rust's bundled `lld` (the NDK's own is LLVM 21, r29 as r30,
-and cannot parse the LLVM-22 objects of `rustc` 1.96.1) and exports `CC`/`CXX`
-at the NDK clang, so that any C the build needs and the link step use the NDK.
-The release libraries are 14.0 MB for arm64 and 14.7 MB for x86_64, symbols
-included, and 11.4 MB and 13.1 MB stripped.
+Use the development build in `target/debug/` for debugging. Use release
+for gameplay, performance measurements and distribution. The
+[release profile](../Cargo.toml) sets optimization level 3, fat LTO,
+one codegen unit and panic unwinding.
 
-> **Not verified on a device.** The cross-build is checked; loading the `.so`
-> in a Godot Android export is not part of the checks, and the `[libraries]`
-> keys the export needs are Godot's to tell (its page on the `.gdextension`
-> file and on Android plugins).
+| Host | Release artifact | Example Godot feature tags |
+|---|---|---|
+| Linux x86_64 | `target/release/libvoxel_gdext.so` | `linux.x86_64` |
+| Windows x86_64 | `target/release/voxel_gdext.dll` | `windows.x86_64` |
+| macOS Apple Silicon | `target/release/libvoxel_gdext.dylib` | `macos.arm64` |
 
-### iOS (arm64)
-
-Requires **Xcode** (macOS host). Add the target and build:
+An explicit Cargo target adds the target triple before the profile
+directory. For a universal macOS library, build both slices on a Mac
+and use `lipo`. Use the same feature flags in each build.
 
 ```sh
-rustup target add aarch64-apple-ios
-cd rust
-cargo build -p voxel-gdext --target aarch64-apple-ios --release
-# → rust/target/aarch64-apple-ios/release/libvoxel_gdext.a (static) or .dylib
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo build --locked -p voxel-gdext --release --target aarch64-apple-darwin
+cargo build --locked -p voxel-gdext --release --target x86_64-apple-darwin
+lipo -create target/aarch64-apple-darwin/release/libvoxel_gdext.dylib \
+    target/x86_64-apple-darwin/release/libvoxel_gdext.dylib \
+    -output target/libvoxel_gdext.dylib
 ```
 
-Packaging into an iOS app needs Xcode and a Godot iOS export template that
-loads the extension. Neither the iOS build nor the packaging is part of the
-checks here, which run on Linux.
+### Put the library and descriptor in the project
 
----
-
-## Step 2 — create the `.gdextension` file
-
-Copy the template into your Godot project (under `res://`) and rename it:
+For a Linux x86_64 release, substitute the actual Godot project directory
+and run the following commands from `rust/`. For a different platform,
+copy the corresponding artifact from the table.
 
 ```sh
-mkdir -p your_project/addons/voxel
-cp rust/voxel-gdext/voxel_gdext.gdextension.in your_project/addons/voxel/voxel_gdext.gdextension
+project="/path/to/your/project"
+mkdir -p "$project/addons/voxel"
+cp target/release/libvoxel_gdext.so "$project/addons/voxel/"
 ```
 
-Then edit it so the `[libraries]` paths point at your built artifact. Paths are
-**relative to the project root** when prefixed with `res://`:
+Save this descriptor as `addons/voxel/voxel_gdext.gdextension` inside the
+project. Keep one matching entry per shipped binary. For a universal macOS
+library, use `macos` as the key. If multiple builds share the same filename,
+put them in separate architecture directories and adjust the paths.
 
 ```ini
 [configuration]
 entry_symbol = "gdext_rust_init"
-compatibility_minimum = 4.7
-reloadable = true              # hot-reload class changes on Linux/macOS without editor restart
+compatibility_minimum = "4.7"
+reloadable = false
 
 [libraries]
-# Point each platform key at the artifact you built for it. Use one or more.
-linux.x86_64   = "res://addons/voxel/libvoxel_gdext.so"
+linux.x86_64 = "res://addons/voxel/libvoxel_gdext.so"
 windows.x86_64 = "res://addons/voxel/voxel_gdext.dll"
-macos          = "res://addons/voxel/libvoxel_gdext.dylib"
-android.arm64  = "res://addons/voxel/libvoxel_gdext.android.arm64.so"
-ios            = "res://addons/voxel/libvoxel_gdext.ios.dylib"
+macos.arm64 = "res://addons/voxel/libvoxel_gdext.dylib"
 ```
 
-> The `entry_symbol` must be exactly `gdext_rust_init` — it is generated by
-> the `#[gdextension]` macro in `voxel-gdext/src/lib.rs`. Don't change it.
+The `#[gdextension]` implementation in [`lib.rs`](../voxel-gdext/src/lib.rs)
+provides the `gdext_rust_init` entry point. Every `res://` path starts
+beside `project.godot`. The [template](../voxel-gdext/voxel_gdext.gdextension.in)
+uses example paths under `res://rust/target/`. If you use it, remove
+`.in` and replace those paths with the actual locations inside the project.
 
-You only need the key(s) for the platform(s) you actually ship; Godot ignores the
-others. Either copy the built binary into your project (recommended for
-distribution) **or** point the path straight at `rust/target/...` (handy during
-development).
+Open the project or perform the [headless import](#first-headless-import).
+Run the [class registration check](../../doc/source/setup/loading_in_godot.md#quick-sanity-check)
+before debugging a scene.
 
----
+## Mobile builds
 
-## Step 3 — use it in Godot
+### Android
 
-1. (Re)open the Godot project. The editor scans for `.gdextension` files on
-   startup and loads the library. Watch the **Output** log for the line gdext
-   prints when it initializes:
-   ```
-   Initialize godot-rust (API v4.7.stable.official, runtime v4.7.2.stable...)
-   ```
-   The extension itself prints nothing when it loads: only errors.
-2. The classes are now available. Add a `VoxelTerrain` node, give it a
-   `VoxelGeneratorWaves` (or other generator) resource, and add a `VoxelViewer`
-   child:
+The [Android helper](../scripts/android-build.sh) runs on Linux or macOS.
+Install the NDK and set `ANDROID_NDK_HOME` to the directory containing
+`toolchains/llvm`. The example assumes an Android SDK under `ANDROID_HOME`
+and NDK r30. The helper uses API 21 by default. Override `ANDROID_API` if
+your target requires a different API.
 
-```gdscript
-var terrain = VoxelTerrain.new()
-terrain.set_generator(VoxelGeneratorWaves.new())
-add_child(terrain)
-var viewer = VoxelViewer.new()
-terrain.add_child(viewer)   # viewer MUST be a child of the terrain
+```sh
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+rustup target add aarch64-linux-android x86_64-linux-android
+./scripts/android-build.sh
+./scripts/android-build.sh --target x86_64-linux-android
 ```
 
-> **Class names:** classes are registered under **canonical upstream names**
-> (`VoxelBuffer`, `VoxelMesherBlocky`, `VoxelTerrain`, …). Three noise/curve
-> classes use a `ZN_` prefix to avoid clashing with Godot builtins:
-> `ZN_FastNoiseLite`, `ZN_SpotNoise`, `ZN_Curve`.
+The helper builds the default extension features. It uses NDK Clang for
+the Android sysroot and Rust's bundled `lld` for linking. This handles the
+LLVM version mismatch between Rust 1.96.1 and NDK r29/r30. Add `--strip`
+to strip the output library in place.
 
----
+| ABI | Release artifact |
+|---|---|
+| arm64 | `target/aarch64-linux-android/release/libvoxel_gdext.so` |
+| x86_64 | `target/x86_64-linux-android/release/libvoxel_gdext.so` |
 
-## Verifying it works
+Keep the desktop entry for the editor. If you copy each Android library
+into the corresponding subdirectory, add these entries under `[libraries]`.
+
+```ini
+android.arm64 = "res://addons/voxel/android/arm64/libvoxel_gdext.so"
+android.x86_64 = "res://addons/voxel/android/x86_64/libvoxel_gdext.so"
+```
+
+The cross-build checks the native artifact. Test the exported game on
+each target ABI separately. The desktop smoke driver does not run an
+Android device or emulator.
+
+For the default pure Rust core alone,
+`cargo build --locked -p voxel-core --target aarch64-linux-android` needs
+only the Rust target. The resulting Rust library cannot load as a Godot
+extension.
+
+### iOS
+
+The following is a build starting point on macOS with Xcode. The binding
+declares a `cdylib`. Packaging, embedding and signing it in a Godot iOS
+export require a separate Xcode workflow. The repository's Linux checks
+cover neither the iOS extension build nor the exported application.
+
+```sh
+rustup target add aarch64-apple-ios
+cargo build --locked -p voxel-gdext --target aarch64-apple-ios --release
+```
+
+## Automated smoke tests
+
+On Linux or macOS, run the [Bash driver](../voxel-gdext/smoke_test/run_smoke_test.sh)
+from `rust/`. It builds the extension, copies the native library into the
+smoke project and prepares the extension list for headless scene loading.
+It assumes Cargo's default `rust/target/` directory.
+
+```sh
+./voxel-gdext/smoke_test/run_smoke_test.sh
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
+./voxel-gdext/smoke_test/run_smoke_test.sh --release --render
+```
+
+The default run checks that the two opt-in classes are absent and skips
+their scene. The second command exercises both callbacks and the optional
+codec. The driver also scans for Rust panics, GDScript errors, failed
+shutdown and leaked instances. See the [scene guide](../voxel-gdext/README.md#scene-guide)
+to select individual checks.
+
+The `--render` option requires a display and Vulkan. It samples a 320 × 240
+Forward+ viewport from five positions on both flat and wavy ground,
+at mesh sizes 16 and 32, with both streaming systems. Each position must
+show a fade followed by full coverage. The check is limited to those
+views and makes no measurement of display FPS.
+
+For Rust-level concurrency changes, see the [ThreadSanitizer instructions](../../AGENTS.md#test-categories).
 
 ### Comparing mesh sizes
 
-Run the release smoke driver first to put the optimized library in the
-test project. Then run the benchmark from the `rust/` directory.
+Run the release driver first to put the optimized library in the smoke
+project. Then run the [benchmark](../scripts/bench-mesh-grid.gd).
 
 ```sh
 ./voxel-gdext/smoke_test/run_smoke_test.sh --release
 godot --headless --fixed-fps 120 --path voxel-gdext/smoke_test \
-  --script "$PWD/scripts/bench-mesh-grid.gd"
+    --script "$PWD/scripts/bench-mesh-grid.gd"
 ```
 
-The benchmark alternates 16³ and 32³ meshes for a flat terrain with a
-64-voxel view distance and collisions. It reports the median time until
-all visible ground meshes arrive and the median time until a one-voxel
-edit replaces its mesh. It uses wall time over ten samples after two
-warm-ups. The fixed simulation step removes frame pacing from the test.
+The benchmark alternates 16³ and 32³ meshes on flat terrain with collisions
+and a 64-voxel viewing distance. It measures wall time until all visible
+ground meshes arrive and until a one-voxel edit replaces its mesh.
+It reports medians over ten samples after two warm-ups. The fixed simulation
+step removes frame pacing from the measurement.
 
-### Automated smoke tests (shipped)
+## Troubleshooting and distribution
 
-The repo includes a runnable Godot project that verifies the binding:
-
-```sh
-cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh    # 18 checks, skips script classes
-./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # with the two script classes
-./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd   # also exercise ZSTD
-./voxel-gdext/smoke_test/run_smoke_test.sh --release --render
-```
-
-The optional `--render` check requires a display and Vulkan. It reads a
-320 × 240 Forward+ viewport after each of five camera positions on both
-flat and wavy ground at mesh sizes 16 and 32 with both streaming systems.
-Each step must show a fade and then cover the entire viewport. The test catches missing blocks and visible holes in those views.
-It does not measure FPS or validate custom shaders.
-
-It builds the library, copies it next to the `.gdextension`, and runs the
-nineteen checks: `api_test.gd` (class registration, the `#[func]` surface,
-and that every declared property is shown in the inspector or saved),
-`runtime_scene.tscn` (paging, generation and editing), `smoke_test.tscn`,
-`runtime_correctness.tscn` (remesh, unload, invalid-input safety and
-persistence), 3-LOD variable LOD, blocky terrain, the voxel tools (with the
-baked mesh SDF and A*), the graph function (typed nodes, wires, parameters,
-sub-functions, save and load), instancer streaming, the instancer library (items,
-mesh levels of detail, removals, edits, debug draw and scene dump), instancer
-collision (a body node per instance with the shapes, layers and groups of its
-item, colliders limited to a distance, `up_mode`, fading), the
-mesher API (canonical mesher surface: paddings, build paths, palette modes,
-generate_mesh_from_image, raycast-result members), the modifier nodes, the
-LOD terrain's own members (look, collision by level, region extent, debug
-draw, scene dump), blocky parity (cube tiles through the terrain, the
-blocky library, a model's save and load, rays against collision boxes,
-surface materials, the box mover), the type library (blocky types, their
-attributes and rotations, ids, lookups, a save and a load, a terrain meshed
-with it), the script classes (a generator and a stream written in GDScript,
-called on the paging threads, and the surface every stream answers; only in a
-build with the `script-callbacks` feature), replication (the edited blocks of
-a server's terrain reaching a client as byte frames, from a server with no
-player of its own too, and kept by a client for blocks it does not hold yet)
-and persistence (every stored
-property of every registered class survives a save and a load). Requires
-`godot` (4.7+) on `PATH`. A check fails, too, when a terrain of its scene
-could not shut down.
-
-`VoxelGeneratorScript` and `VoxelStreamScript` call GDScript from the paging
-threads, which needs the `godot` crate's `experimental-threads`. That guards
-every call into the extension, so a script that sets voxels one by one takes
-2 to 5 times longer, while the brushes and the array APIs are not affected.
-The two classes are therefore opt-in, a cargo feature of `voxel-gdext`:
-
-```sh
-cargo build -p voxel-gdext --features script-callbacks
-```
-
-A build without it has no script classes; the smoke driver skips their check
-there and runs all nineteen with `--script-callbacks`.
-
-Run cargo from `rust/`: from anywhere else it does not find
-`rust-toolchain.toml` and builds with another compiler than the pinned one.
-
-ThreadSanitizer runs on nightly with the standard library instrumented; the
-doctests are left out, since they cannot take the flag:
-
-```sh
-cd rust
-RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -p tsan -Zbuild-std \
-    --target x86_64-unknown-linux-gnu --lib --tests
-```
-
-### Manual check
-
-If Godot fails to load the extension, common causes:
-- **Path wrong** in `.gdextension` — the `res://` path must resolve to an actual
-  built file. Check the editor log for "Could not load GDExtension library".
-- **`entry_symbol` typo** — must be `gdext_rust_init`.
-- **Wrong architecture/profile** — e.g. a debug `.so` where release was expected,
-  or an arm64 binary on x86_64. Rebuild for your platform.
-- **Missing C runtime** (Windows) — ensure the MSVC redistributable matches the
-  build.
-
----
-
-## Distribution checklist
-
-For shipping a game:
-1. Build **release** for every target platform you ship.
-2. Place each binary under your project (e.g. `addons/voxel/`).
-3. Keep only the matching `[libraries]` key(s) per platform.
-4. Do **not** commit the binaries to version control — they are build artifacts
-   (already covered by `.gitignore`).
-
----
-
-## See also
-
-- [`AGENTS.md`](../../AGENTS.md) — architecture, crate layout, the
-  voxel-core↔voxel-gdext boundary, build/test commands.
-- [`voxel-gdext/README.md`](../voxel-gdext/README.md) — binding-specific build
-  notes and the class-naming scheme.
-- [`voxel-gdext/smoke_test/run_smoke_test.sh`](../voxel-gdext/smoke_test/run_smoke_test.sh)
-  — a working reference for the desktop build+load+verify flow.
+- **Library fails to load.** Check the first editor loader error. Verify
+  the descriptor filename, entry point, Godot version, CPU architecture
+  and library path. On Windows check runtime DLL dependencies.
+- **Classes fail to parse.** Complete editor discovery first. Check for
+  duplicate descriptors, a conflicting voxel module or a scene requiring
+  script callbacks from a default build.
+- **Terrain stays empty.** Put a `VoxelViewer` directly under the terrain
+  and assign resources before the terrain enters the tree. Check
+  [terrain diagnostics](../../doc/source/terrain_setup.md#diagnostics).
+- **Before shipping.** Include a matching release library for each target,
+  preserve the applicable license and dependency notices, and run each
+  exported game outside the source checkout. Test edits and save/reload
+  against a copy of your world.
