@@ -34,9 +34,11 @@ func extrude(profile: PackedVector2Array, depth: float) -> ArrayMesh:
 		_vertex(Vector3(a.x, a.y, z), a)
 		_vertex(Vector3(c.x, c.y, z), c)
 		_vertex(Vector3(b.x, b.y, z), b)
+	var twice_area := 0.0
 	for i in profile.size():
 		var a := profile[i - 1]
 		var b := profile[i]
+		twice_area += a.cross(b)
 		var length := a.distance_to(b)
 		var vertical := absf(b.y - a.y) > absf(b.x - a.x)
 		for point: Vector3 in [Vector3(a.x, a.y, -z), Vector3(a.x, a.y, z), Vector3(b.x, b.y, z),
@@ -46,7 +48,7 @@ func extrude(profile: PackedVector2Array, depth: float) -> ArrayMesh:
 			else:
 				var u := 0.0 if point.x == a.x else length
 				_vertex(point, Vector2(u, point.z))
-	return _end(key)
+	return _end(key, absf(twice_area) * 0.5 * depth)
 
 
 ## Distances to the flats, not the corners. The first face looks along +X.
@@ -76,7 +78,9 @@ func drum(lower: float, upper: float, height: float, sides := 12) -> ArrayMesh:
 		_vertex(a, Vector2(-x, 0))
 		for p: Vector3 in [half, d, c, -half, b, a]:
 			_vertex(p, Vector2(p.x, p.z))
-	return _end(key)
+	# The radii are apothems of regular polygons.
+	var area_factor := sides * tan(PI / sides)
+	return _end(key, area_factor * height * (lower * lower + lower * upper + upper * upper) / 3.0)
 
 
 func _begin() -> void:
@@ -89,10 +93,11 @@ func _vertex(pos: Vector3, uv: Vector2) -> void:
 	_surface.add_vertex(pos)
 
 
-func _end(key: Array) -> ArrayMesh:
+func _end(key: Array, cubic_metres: float) -> ArrayMesh:
 	_surface.generate_normals()
 	_surface.index()
 	_surface.generate_tangents()
 	var mesh := _surface.commit()
+	mesh.set_meta("solid_m3", cubic_metres)
 	_cache[key] = mesh
 	return mesh

@@ -27,6 +27,7 @@ func _numbers(values: Variant, n: int, limit: float) -> bool:
 func _valid_district(district: Variant) -> bool:
 	if not district is Dictionary or district.get("version") != 1 \
 			or not district.get("objects") is Dictionary or not district.get("bodies") is Array \
+			or district.get("generation", 0) not in [0, 1, 2, 3, 4, 0.0, 1.0, 2.0, 3.0, 4.0] \
 			or district.bodies.size() > 64:
 		return false
 	for id in district.objects:
