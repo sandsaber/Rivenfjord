@@ -10,7 +10,7 @@ where the game adds its own logic.
 
 Use a Vulkan-capable Linux x86-64 machine, Godot 4.7+ and a Rust toolchain
 installed through rustup. The [build guide](setup/building.md) lists the
-compiler prerequisites. The launcher compiles a missing native library.
+compiler prerequisites. The source launcher asks Cargo to keep the native library up to date.
 
 ```sh
 git clone https://github.com/sandsaber/Rivenfjord.git
@@ -55,7 +55,7 @@ swimming. The jetty, boat and crystals are scenery.
 | ![Cabin exterior with a solid wall](images/wall.webp) | ![A player-sized opening into the room](images/breach.webp) |
 
 The [cabin](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/cabin.gd)
-has its own colour buffer at six cells per metre. A cut rebuilds affected
+has its own colour buffer at six cells per metre. A [palette brush](editing.md#cut-and-repair-a-coloured-object) reports the cells changed by a stroke. A cut rebuilds affected
 24³ sections and their shared boundary faces, including collision.
 The [mesh stamp](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/mesh_stamp.gd)
 bakes a signed distance field from each gable mesh as the scene loads.

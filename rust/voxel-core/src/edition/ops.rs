@@ -121,19 +121,7 @@ impl<'a> VoxelToolBuffer<'a> {
     }
 }
 
-/// Apply a sphere edit to a VoxelBuffer's channel.
-pub fn do_sphere(
-    buffer: &mut VoxelBuffer,
-    channel: usize,
-    mode: EditMode,
-    value: u64,
-    center: Vector3f,
-    radius: f32,
-) {
-    let depth = buffer.channel_depth(channel);
-    let is_sdf = channel == ChannelId::Sdf.index();
-    let size = buffer.size();
-
+pub(super) fn sphere_bounds(center: Vector3f, radius: f32, size: Vector3i) -> (Vector3i, Vector3i) {
     // Compute the integer bounding box of the sphere.
     let min = Vector3i::new(
         (center.x - radius).floor() as i32,
@@ -147,6 +135,23 @@ pub fn do_sphere(
         (center.z + radius).ceil() as i32,
     )
     .min_element(size);
+    (min, max)
+}
+
+/// Apply a sphere edit to a VoxelBuffer's channel.
+pub fn do_sphere(
+    buffer: &mut VoxelBuffer,
+    channel: usize,
+    mode: EditMode,
+    value: u64,
+    center: Vector3f,
+    radius: f32,
+) {
+    let depth = buffer.channel_depth(channel);
+    let is_sdf = channel == ChannelId::Sdf.index();
+    let size = buffer.size();
+
+    let (min, max) = sphere_bounds(center, radius, size);
     if min.x >= max.x || min.y >= max.y || min.z >= max.z {
         return;
     }

@@ -84,6 +84,36 @@ tool.do_box(Vector3i(0, 0, 0), Vector3i(31, 2, 31))   # a slab
 print(tool.get_voxel_f(Vector3i(16, 16, 16)))
 ```
 
+## Cut and repair a coloured object
+
+For an object built from a palette, call the Rivenfjord method
+`VoxelBuffer.edit_color_sphere(center, radius, color, padding = 0)`.
+The brush works directly on `CHANNEL_COLOR`. Zero removes solid cells.
+A palette index from 1 through 255 fills only empty cells, preserving
+existing colours. The result is a `PackedVector3Array` of changed cell
+coordinates in Z-X-Y order. Repeating the same edit returns an empty array.
+
+```gdscript
+var wall := VoxelBuffer.new()
+wall.create(18, 18, 6)
+var center := Vector3(8, 8, 2)
+wall.edit_color_sphere(center, 20.0, 3, 1)
+var opening := wall.edit_color_sphere(center, 3.5, 0, 1)
+for cell in opening:
+    print(Vector3i(cell))
+```
+
+Here the one-cell border stays empty for the cubes mesher. Both the
+centre and the returned positions are relative to the **interior**.
+Add `Vector3i.ONE` to a returned position to address this padded buffer.
+Distances are in cells and measured to cell centres. The brush clips to
+the interior before checking the script limit of 2,097,152 candidate
+cells. Invalid arguments report a Godot error and leave the buffer intact.
+
+In the [cabin example](demo.md#open-a-wall), one brush call supplies the
+positions to record in the save. The game rebuilds nearby mesh sections
+and their collision shapes. A standalone buffer owns only voxel data.
+
 ## VoxelToolTerrain and VoxelToolLodTerrain
 
 A live terrain batches writes by data block. In streaming mode, every block

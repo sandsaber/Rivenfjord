@@ -687,6 +687,39 @@ impl VoxelBufferGD {
         self.buffer.size().z
     }
 
+    /// Apply a palette brush in one call. Zero erases, other indices fill air.
+    /// Both input and output coordinates exclude the optional padding.
+    #[func]
+    fn edit_color_sphere(
+        &mut self,
+        center: Vector3,
+        radius: f64,
+        color: i32,
+        #[opt(default = 0)] padding: i32,
+    ) -> PackedVector3Array {
+        let Ok(color) = u8::try_from(color) else {
+            godot_error!("VoxelBuffer.edit_color_sphere: expected a palette index in 0..=255");
+            return PackedVector3Array::new();
+        };
+        match voxel_core::edition::color_brush::edit_color_sphere(
+            &mut self.buffer,
+            Vector3f::new(center.x, center.y, center.z),
+            radius,
+            color,
+            padding,
+            MAX_SCRIPT_VOXELS,
+        ) {
+            Ok(cells) => cells
+                .into_iter()
+                .map(|p| Vector3::new(p.x as f32, p.y as f32, p.z as f32))
+                .collect(),
+            Err(message) => {
+                godot_error!("VoxelBuffer.edit_color_sphere: {message}");
+                PackedVector3Array::new()
+            }
+        }
+    }
+
     #[func]
     fn fill_channel(&mut self, channel: i32, value: i64) {
         let Ok(channel) = validate_channel(channel) else {

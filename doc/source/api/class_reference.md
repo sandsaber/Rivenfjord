@@ -58,6 +58,7 @@ A rectangular grid of voxels with up to eight channels. Generators fill buffers,
 - `debug_print_sdf_y_slices(scale: float) -> Array`
 - `decompress_channel(channel: int)`
 - `downscale_to(dst: VoxelBuffer, src_min: Vector3i, src_max: Vector3i, dst_min: Vector3i)`
+- `edit_color_sphere(center: Vector3, radius: float, color: int, padding: int) -> PackedVector3Array`
 - `fill(value: int, channel: int)`
 - `fill_area(value: int, min: Vector3i, max: Vector3i, channel: int)`
 - `fill_area_f(value: float, min: Vector3i, max: Vector3i, channel: int)`
@@ -109,7 +110,7 @@ A rectangular grid of voxels with up to eight channels. Generators fill buffers,
 
 **Rivenfjord additions**
 
-`clear_channel(channel: int, value: int)`, `fill_channel(channel: int, value: int)`, `get_size_x() -> int`, `get_size_y() -> int`, `get_size_z() -> int`, `op_difference(other: VoxelBuffer, channel: int, other_channel: int)`, `op_intersection(other: VoxelBuffer, channel: int, other_channel: int)`, `op_union(other: VoxelBuffer, channel: int, other_channel: int)`, `paste(other: VoxelBuffer, min: Vector3i, channel_mask: int)`
+`clear_channel(channel: int, value: int)`, `edit_color_sphere(center: Vector3, radius: float, color: int, padding: int) -> PackedVector3Array`, `fill_channel(channel: int, value: int)`, `get_size_x() -> int`, `get_size_y() -> int`, `get_size_z() -> int`, `op_difference(other: VoxelBuffer, channel: int, other_channel: int)`, `op_intersection(other: VoxelBuffer, channel: int, other_channel: int)`, `op_union(other: VoxelBuffer, channel: int, other_channel: int)`, `paste(other: VoxelBuffer, min: Vector3i, channel_mask: int)`
 
 
 ### VoxelFormat

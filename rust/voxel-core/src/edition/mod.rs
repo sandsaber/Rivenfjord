@@ -5,6 +5,7 @@
 //! DDA voxel traversal.
 
 pub mod box_mover;
+pub mod color_brush;
 pub mod floating_chunks;
 pub mod mesh_sdf;
 pub mod ops;
