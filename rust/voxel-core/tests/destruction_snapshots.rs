@@ -82,17 +82,23 @@ fn check_replay(active: &Tiles, volume: &Volume) {
     for tile in full {
         let p = tile.coordinate;
         let cached = &active[&[p.x, p.y, p.z]];
-        assert_eq!(cached.surfaces.len(), tile.surfaces.len());
-        for (slot, vertices) in tile.surfaces {
-            let actual = &cached.surfaces[&slot];
-            assert_eq!(actual.len(), vertices.len());
-            for (a, b) in actual.iter().zip(vertices) {
-                assert_eq!(a.position, b.position);
-                assert_eq!(a.normal, b.normal);
-                assert_eq!(a.tangent, b.tangent);
-                assert_eq!(a.uv, b.uv);
-                assert_eq!(a.color, b.color);
-            }
+        assert_tile_eq(cached, &tile);
+    }
+}
+
+fn assert_tile_eq(a: &Tile, b: &Tile) {
+    assert_eq!(a.coordinate, b.coordinate);
+    assert_eq!(a.secondary_uv, b.secondary_uv);
+    assert_eq!(a.surfaces.len(), b.surfaces.len());
+    for (slot, vertices) in &a.surfaces {
+        let output = &b.surfaces[slot];
+        assert_eq!(vertices.len(), output.len());
+        for (left, right) in vertices.iter().zip(output) {
+            assert_eq!(left.position, right.position);
+            assert_eq!(left.normal, right.normal);
+            assert_eq!(left.uv, right.uv);
+            assert_eq!(left.color, right.color);
+            assert_eq!(left.tangent, right.tangent);
         }
     }
 }
@@ -339,5 +345,40 @@ fn oversized_crops_leave_all_parent_pages_and_pending_tiles_intact() {
     for r in [75, 73, 71, 69, 67, 65, 63] {
         let at = I::splat(78 + r);
         assert!(object.signed_sample(at).unwrap() < 0);
+    }
+}
+
+#[test]
+fn the_last_vertex_is_charged_before_a_tile_batch_commits() {
+    let faces = cube(V::new(4.0, 3.0, 1.5));
+    let identity = fingerprint(&faces);
+    let mesh = Arc::new(SourceMesh::new(faces).unwrap());
+    let base = Arc::new(Blueprint::prepare(mesh, 0.125, 1, false, identity).unwrap());
+    for mode in [Mode::Smooth, Mode::Cubes] {
+        let mut field = base.instance(mode);
+        field
+            .edit(V::zero(), Brush::Sphere(1.7), Operation::Cut)
+            .unwrap();
+        field.invalidate_all();
+        let dirty = field.dirty_count();
+        assert!(dirty > 24);
+        let reference = field.clone().rebuild().unwrap();
+        let needed = reference
+            .iter()
+            .flat_map(|t| t.surfaces.values())
+            .map(Vec::len)
+            .sum::<usize>();
+        let mut budget = needed - 1;
+        assert!(field.rebuild_with_budget(&mut budget).is_err());
+        assert_eq!(field.dirty_count(), dirty);
+        assert_eq!(budget, needed - 1);
+        budget += 1;
+        let rebuilt = field.rebuild_with_budget(&mut budget).unwrap();
+        assert_eq!(budget, 0);
+        assert_eq!(field.dirty_count(), 0);
+        assert_eq!(rebuilt.len(), dirty);
+        for (a, b) in reference.iter().zip(rebuilt) {
+            assert_tile_eq(a, &b);
+        }
     }
 }

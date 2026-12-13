@@ -90,12 +90,19 @@ func _stroke(field: RivenVolume, op: int, center: Vector3, previous: PackedByteA
 	return row
 
 
-func _measure(box_size: Vector3) -> Dictionary:
+func _prepare(box_size: Vector3) -> RivenVolume:
 	var box := BoxMesh.new()
 	box.size = box_size
 	var field := RivenVolume.new()
 	if not field.prepare(box, Vector3.ONE, PITCH, MARGIN, false, false) or field.poll() != 1:
 		push_error(field.error_message())
+		return null
+	return field
+
+
+func _measure(box_size: Vector3) -> Dictionary:
+	var field := _prepare(box_size)
+	if not field:
 		return {}
 	var size: Vector3i = field.stats().size
 	var baseline := field.delta()
@@ -174,11 +181,8 @@ func _split(base: RivenVolume, span: Vector3) -> Dictionary:
 
 
 func _measure_split(span: Vector3) -> Dictionary:
-	var box := BoxMesh.new()
-	box.size = span
-	var base := RivenVolume.new()
-	if not base.prepare(box, Vector3.ONE, PITCH, MARGIN, false, false) or base.poll() != 1:
-		push_error(base.error_message())
+	var base := _prepare(span)
+	if not base:
 		return {}
 	var size: Vector3i = base.stats().size
 	var rows: Array[Dictionary] = []
@@ -194,12 +198,53 @@ func _measure_split(span: Vector3) -> Dictionary:
 		"samples":size.x * size.y * size.z, "initial_solid":base.solid_count(), "rows":rows}
 
 
+func _measure_remesh(span: Vector3) -> Dictionary:
+	var field := _prepare(span)
+	if not field:
+		return {}
+	var size: Vector3i = field.stats().size
+	var initial := field.solid_count()
+	if field.edit(0, 0, Vector3(0, 0, span.z * 0.5), Vector3.ONE * 0.8, Vector3.ZERO, 1, null) <= 0:
+		return {}
+	var rows: Array[Dictionary] = []
+	for cycle in range(-1, SPLITS):
+		for mode in 2:
+			if not field.set_mode(mode):
+				return {}
+			field.invalidate_all()
+			var dirty: int = field.stats().dirty
+			var start := Time.get_ticks_usec()
+			if not field.rebuild(false, -1, 0, 0, []) or field.poll() != 1:
+				return {}
+			var rebuilt := Time.get_ticks_usec()
+			var tiles := field.take_tiles(dirty, true)
+			var drained := Time.get_ticks_usec()
+			var row := _check_tiles(tiles, 0)
+			if row.is_empty() or tiles.size() != dirty or field.tiles_left() or field.stats().dirty:
+				return {}
+			if cycle >= 0:
+				row.merge({"mode":mode, "cycle":cycle, "solid":field.solid_count(),
+					"rebuild_us":rebuilt - start, "drain_us":drained - rebuilt})
+				rows.append(row)
+	return {"box":[span.x, span.y, span.z], "grid":[size.x, size.y, size.z],
+		"samples":size.x * size.y * size.z, "initial_solid":initial, "rows":rows}
+
+
 func _run() -> void:
 	var cases: Array[Dictionary] = []
 	var split := OS.get_cmdline_user_args().has("--split")
+	var remesh := OS.get_cmdline_user_args().has("--remesh")
+	if split and remesh:
+		quit(2)
+		return
+	var scenario := "split" if split else ("remesh" if remesh else "local")
 	# EastReturn curtain wall in the citadel, then a larger solid.
-	for box in [Vector3(6, 6, 3), Vector3.ONE * (20.0 if split else 36.0)]:
-		var result := _measure_split(box) if split else _measure(box)
+	for box in [Vector3(6, 6, 3), Vector3.ONE * (36.0 if scenario == "local" else 20.0)]:
+		var result: Dictionary
+		match scenario:
+			"split": result = _measure_split(box)
+			"remesh": result = _measure_remesh(box)
+			_: result = _measure(box)
 		if result.is_empty():
 			quit(1)
 			return
@@ -210,8 +255,8 @@ func _run() -> void:
 		return
 	var report := {"godot":Engine.get_version_info().string,
 		"cpu":OS.get_processor_name(), "headless":true, "pitch":PITCH, "margin":MARGIN,
-		"scenario":"split" if split else "local", "cycles":SPLITS if split else CYCLES, "cases":cases}
-	if not split:
+		"scenario":scenario, "cycles":CYCLES if scenario == "local" else SPLITS, "cases":cases}
+	if scenario == "local":
 		report.merge({"radii":RADII, "material":MATERIAL})
 	file.store_string(JSON.stringify(report, "", true, true))
 	file.close()
