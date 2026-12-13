@@ -293,3 +293,32 @@ fn material_contact_checks_a_local_patch_on_the_bearing_surface() {
     .unwrap();
     assert!(!v.contact_lost(lo, hi));
 }
+
+#[test]
+fn checked_device_distances_keep_cpu_occupancy_and_reject_a_bad_field() {
+    use voxel_core::destruction::volume::BakePlan;
+    let triangles = cube(V::splat(1.));
+    let identity = fingerprint(&triangles);
+    let mesh = Arc::new(SourceMesh::new(triangles).unwrap());
+    let plan = || BakePlan::prepare(mesh.clone(), 0.125, 0, false, identity).unwrap();
+    let p = plan();
+    assert!(p.fits_device());
+    let cpu = p.finish(None).unwrap();
+    let data: Vec<_> = mesh
+        .sample_grid(cpu.origin(), cpu.pitch(), cpu.size())
+        .unwrap()
+        .into_iter()
+        .map(|n| f32::from(n) / 256.0)
+        .collect();
+    let gpu = plan().finish(Some(&data)).unwrap();
+    assert_eq!(gpu.prepared_data(), cpu.prepared_data());
+    assert!(plan().finish(Some(&data[1..])).is_err());
+    let mut invalid = data.clone();
+    invalid[1] = f32::NAN;
+    assert!(plan().finish(Some(&invalid)).is_err());
+    invalid[1] = -data[1];
+    assert!(plan().finish(Some(&invalid)).is_err());
+    invalid[1] = data[1];
+    invalid[257] += 1.0;
+    assert!(plan().finish(Some(&invalid)).is_err());
+}

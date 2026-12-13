@@ -3,6 +3,7 @@ extends Node3D
 ## A static destructible actor. Assign source_mesh in the Inspector, or add
 ## the actor to the tree and call setup() once. All public distances are metres.
 
+const Compute = preload("fracture_compute.gd")
 const Template = preload("fracture_template.gd")
 const Tiles = preload("fracture_tiles.gd")
 const Effects = preload("fracture_effects.gd")
@@ -28,6 +29,8 @@ signal fragments_ready(parts: Array)
 @export var adaptive := true
 @export var threaded := true
 @export var prepared_resource: Template
+## Optional for editor and loading-time bakes. First hits stay asynchronous on the CPU.
+@export var compute_bake := false
 @export_tool_button("Bake source grid", "Mesh") var bake = _editor_bake
 
 @export_group("Structure")
@@ -110,27 +113,13 @@ func _error(reason: String) -> bool:
 	return false
 
 
-static func _scale_of(pose: Transform3D) -> Vector3:
-	if not pose.is_finite():
-		return Vector3.ZERO
-	var size := pose.basis.get_scale().abs()
-	if size[size.min_axis_index()] < 0.000001:
-		return Vector3.ZERO
-	if pose.basis.determinant() < 0:
-		size.x = -size.x
-	var rotation := pose.basis * Basis.from_scale(Vector3.ONE / size)
-	if not rotation.is_equal_approx(rotation.orthonormalized()):
-		return Vector3.ZERO
-	return size
-
-
 func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 	if _tiles or not is_inside_tree() or not is_instance_valid(source) or not source.is_inside_tree() \
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
 	if not ClassDB.class_exists("RivenVolume"):
 		return _error("The RivenVolume extension is unavailable")
-	_source_scale = _scale_of(source.global_transform)
+	_source_scale = Compute.scale_of(source.global_transform)
 	if _source_scale == Vector3.ZERO:
 		return _error("The source transform is singular or sheared")
 	_saved.clear()
@@ -201,7 +190,14 @@ func bake_resource(source: MeshInstance3D) -> Template:
 			or not ClassDB.class_exists("RivenVolume"):
 		_error("Baking requires RivenVolume and a live mesh source")
 		return null
-	var size := _scale_of(source.global_transform)
+	if compute_bake:
+		var device := Compute.new()
+		var result := device.bake_resource(source, pitch, margin, adaptive)
+		device.close()
+		if not result:
+			_error(device.stats().reason)
+		return result
+	var size := Compute.scale_of(source.global_transform)
 	var baker = ClassDB.instantiate("RivenVolume")
 	if size == Vector3.ZERO or not baker.prepare(source.mesh, size, pitch, margin, adaptive, false) or baker.poll() != 1:
 		_error("Could not bake mesh. " + baker.error_message())
