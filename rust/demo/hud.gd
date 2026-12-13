@@ -8,7 +8,7 @@ const FINISHES := [
 	Color("ada89c"), Color("d2925f"), Color("d4775c"),
 	Color("c0bfaf"), Color("869aaa"), Color("a6e3ec")
 ]
-const DESTINATIONS := ["Старт", "Дом", "Бухта", "Грот", "Пик", "Панорама", "Мост", "Зал", "Башня", "Гавань"]
+const DESTINATIONS := ["Старт", "Дом", "Бухта", "Грот", "Пик", "Панорама", "Мост", "Зал", "Стена", "Гавань"]
 const PAPER := Color("fff7de")
 const INK := Color("102b33ef")
 const AMBER := Color("ffcb69")
@@ -29,6 +29,7 @@ var wood := false
 var radius := 0.0
 var sculptor: Sculptor
 var fortress_target := false
+var impact_target := false
 var debris_count := 0
 var working := false
 var pos := Vector3.ZERO
@@ -103,11 +104,14 @@ func _badge(p: Vector2, s: float) -> void:
 		p+Vector2(4,17)*s,p+Vector2(17,14)*s]),MINT,s*2.7,true)
 
 
-func _mouse(p: Vector2, right: bool) -> void:
+func _mouse(p: Vector2, button: MouseButton) -> void:
 	_panel(Rect2(p.x-10,p.y-14,20,28),Color.TRANSPARENT,8,SUB)
 	draw_line(p+Vector2(-9,-2),p+Vector2(9,-2),SUB,1.3,true)
 	draw_line(p+Vector2(0,-14),p+Vector2(0,-2),SUB,1.3,true)
-	_panel(Rect2(p.x+(1 if right else -8),p.y-12,7,9),AMBER,4)
+	if button == MOUSE_BUTTON_MIDDLE:
+		_panel(Rect2(p.x-3,p.y-11,6,12),AMBER,3)
+	else:
+		_panel(Rect2(p.x+(1 if button == MOUSE_BUTTON_RIGHT else -8),p.y-12,7,9),AMBER,4)
 
 
 func _button(key: String, label: String, rect: Rect2, primary := false) -> void:
@@ -150,7 +154,7 @@ func _guide(c: Vector2) -> void:
 	_shortcut(o+Vector2(265,434),"B","Форма кисти")
 	_shortcut(o+Vector2(456,434),"C","Материал")
 	_shortcut(o+Vector2(621,434),"R","Ремонт")
-	_text(o+Vector2(44,491),"Колесо мыши · нажмите для удара, крутите для выбора радиуса.",18,SUB)
+	_text(o+Vector2(44,491),"Нажмите колёсико, чтобы выбить часть стены.",18,SUB)
 	_text(o+Vector2(44,516),"При ремонте ЛКМ возвращает постройке исходную форму.",18,SUB)
 	_text(o+Vector2(44,546),"ТОЧКИ ПЕРЕМЕЩЕНИЯ",15,AMBER,spaced)
 	for i in DESTINATIONS.size():
@@ -191,9 +195,9 @@ func _brush_icon(p: Vector2) -> void:
 func _fortress_bar(c: Vector2) -> void:
 	var p := Vector2(c.x-446,size.y-123)
 	_panel(Rect2(p,Vector2(892,82)),INK,17,MINT if sculptor.restore else Color("f9e3b448"))
-	_mouse(p+Vector2(30,23),false)
+	_mouse(p+Vector2(30,23),MOUSE_BUTTON_LEFT)
 	_text(p+Vector2(52,30),"Восстановить" if sculptor.restore else "Убрать",18,MINT if sculptor.restore else PAPER,bold)
-	_mouse(p+Vector2(30,59),true)
+	_mouse(p+Vector2(30,59),MOUSE_BUTTON_RIGHT)
 	_text(p+Vector2(52,66),"Добавить",18,PAPER,bold)
 	draw_line(p+Vector2(206,14),p+Vector2(206,68),Color("597277"))
 	_shortcut(p+Vector2(230,12),"V","Сетка")
@@ -201,6 +205,9 @@ func _fortress_bar(c: Vector2) -> void:
 	_shortcut(p+Vector2(359,12),"B","Кисть")
 	_brush_icon(p+Vector2(371,57))
 	_text(p+Vector2(394,64),sculptor.brush_name(),19,PAPER,bold)
+	if impact_target:
+		_mouse(p+Vector2(514,24),MOUSE_BUTTON_MIDDLE)
+		_text(p+Vector2(534,30),"Удар",16,MINT,bold)
 	_text(p+Vector2(503,64),"%.2f м" % radius,18,AMBER,bold)
 	_shortcut(p+Vector2(606,12),"C","Материал")
 	draw_circle(p+Vector2(617,57),9,FINISHES[sculptor.material_id-1],true,-1,true)
@@ -273,9 +280,9 @@ func _draw() -> void:
 		else:
 			var bar := Vector2(c.x-301,size.y-105)
 			_panel(Rect2(bar,Vector2(602,64)),INK,17,Color("f9e3b448"))
-			_mouse(bar+Vector2(36,32),false)
+			_mouse(bar+Vector2(36,32),MOUSE_BUTTON_LEFT)
 			_text(bar+Vector2(60,39),"Убрать",20,PAPER,bold)
-			_mouse(bar+Vector2(179,32),true)
+			_mouse(bar+Vector2(179,32),MOUSE_BUTTON_RIGHT)
 			_text(bar+Vector2(201,39),"Добавить",20,PAPER,bold)
 			draw_line(bar+Vector2(328,15),bar+Vector2(328,49),Color("657e7c"),1)
 			draw_arc(bar+Vector2(362,32),12,0,TAU,24,AMBER,2,true)

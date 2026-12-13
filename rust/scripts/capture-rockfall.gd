@@ -211,6 +211,11 @@ func _run() -> void:
 		await process_frame
 		if preview:
 			OS.delay_msec(2)
+	var initial: Dictionary = world.fortress.stats()
+	if world.archive.serial != 0 or initial.edited != 0 or initial.active_bodies != 0:
+		push_error("Rockfall needs an intact district and an empty debris pool")
+		world.stop(1)
+		return
 	for source in world.fortress.citadel.get_children():
 		var actor = world.fortress.actor(source.name)
 		if actor:
@@ -255,7 +260,8 @@ func _run() -> void:
 		" struck pieces, ", loose_hits, " moving contacts, follow-through ", travel, " m")
 	if failed or stats.failed or impacts != SHOTS.size() or impacts != commands + loose_hits \
 			or accounted != commands or loose_hits != 1 or travel < 1.0 \
-			or stats.debris.evictions != 0 or stats.collapsed <= impact_pieces \
+			or stats.debris.evictions != 0 or stats.active_bodies != stats.collapsed \
+			or stats.collapsed <= impact_pieces \
 			or max_travel < 1.0 or world.fortress.is_busy():
 		push_error("Rockfall did not finish")
 		world.stop(1)

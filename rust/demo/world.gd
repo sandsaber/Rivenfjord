@@ -70,7 +70,10 @@ func _ready() -> void:
 	for mode in ["--stress", "--capture", "--verify-write", "--verify-read", "--coast-bench"]:
 		if args.has(mode):
 			demo_mode = mode
-	var directory := "test-controls-%s" % OS.get_process_id() if has_meta("test_controls") else "fjord-v1"
+	var directory := "fjord-v1"
+	if has_meta("test_controls"):
+		# Independent test processes can reuse a PID, especially in containers.
+		directory = "test-controls-%s-%s" % [OS.get_process_id(), int(Time.get_unix_time_from_system() * 1000000.0)]
 	if has_meta("test_directory"):
 		directory = String(get_meta("test_directory"))
 	if not demo_mode.is_empty():
@@ -488,6 +491,7 @@ func _process(delta: float) -> void:
 	hud.radius = current_radius()
 	hud.wood = on_cabin(hit)
 	hud.fortress_target = fortress.owns(hit.get("collider"))
+	hud.impact_target = hud.fortress_target and hit.get("collider") is StaticBody3D
 	hud.working = fortress.is_busy()
 	hud.debris_count = fortress.debris.active_count()
 	hud.flying = explorer.flying

@@ -15,4 +15,4 @@ ffmpeg "${input[@]}" -frames:v 516 -an -c:v libx264 -threads 3 -crf 16 -g 60 -pi
 # intact fortress. Blend back to them for 0.4 seconds, then retain twelve original frames.
 ffmpeg "${input[@]}" -filter_complex_threads 2 -filter_complex \
     '[0:v]scale=864:486:flags=lanczos,format=yuv444p,split[body][intro];[body]trim=start_frame=36:end_frame=516,setpts=PTS-STARTPTS[play];[intro]trim=end_frame=36,setpts=PTS-STARTPTS[head];[play][head]xfade=transition=fade:duration=0.4:offset=7.6,format=yuv420p[loop]' \
-    -map '[loop]' -frames:v 492 -an -c:v libwebp -cr_threshold 64 -cr_size 8 -quality 96 -compression_level 5 -loop 0 "$output/collapse.webp"
+    -map '[loop]' -frames:v 492 -an -c:v libwebp -cr_threshold 64 -cr_size 8 -quality 92 -compression_level 5 -loop 0 "$output/collapse.webp"

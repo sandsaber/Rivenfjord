@@ -84,6 +84,40 @@ func _blocked(x: float) -> bool:
 	return not root.world_3d.direct_space_state.intersect_ray(query).is_empty()
 
 
+func _shared_pool() -> void:
+	var shared := Pool.new()
+	shared.max_bodies = 6
+	shared.spawns_per_frame = 1
+	root.add_child(shared)
+	var walls: Array[Actor] = []
+	for i in 2:
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = source.mesh
+		mesh.position.x = 15.0 + i * 10
+		root.add_child(mesh)
+		var wall := Actor.new()
+		wall.threaded = false
+		wall.support_faces = -1
+		wall.debris_pool = shared
+		wall.debris_source_id = str(i)
+		wall.effect_budget_us = 0
+		root.add_child(wall)
+		walls.append(wall)
+		_check(wall.setup(mesh) and wall.impact(mesh.position, mesh.position, 0.8, 3),
+			"Could not stage parallel hits")
+	_check(shared.available_count() == 0 and shared.active_count() == 0, "Batch reservation was lost")
+	await process_frame
+	walls[0].free()
+	_check(shared.available_count() == 3, "Freeing an actor did not release its reservation")
+	while walls[1].is_busy() or shared.is_busy():
+		await process_frame
+	_check(shared.active_count() == 3 and not shared.stats().evictions, "Shared handoff dropped a body")
+	for record in shared.snapshot():
+		_check(record.source_id == "1", "A cancelled actor leaked into the next batch")
+	shared.clear()
+	_check(shared.available_count() == 6, "Shared pool did not drain")
+
+
 func _run() -> void:
 	create_timer(50).timeout.connect(func(): quit(2))
 	var box := BoxMesh.new()
@@ -177,6 +211,7 @@ func _run() -> void:
 		await process_frame
 	_check(errors.size() == 3 and _visible() == published and actor.snapshot() == state,
 		"Unloading the destination lost an ordinary detached piece")
+	await _shared_pool()
 	if not failed:
-		print("IMPACT PASS, two handoffs and nine bodies, overflow, replay, cancel and miss")
+		print("IMPACT PASS, repeat hits, overflow, replay, cancel, miss and shared reservations")
 	quit(1 if failed else 0)
