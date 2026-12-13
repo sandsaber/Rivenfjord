@@ -58,6 +58,7 @@ var last_stats := 0
 var demo_mode := ""
 var run: Node
 var stable := 0
+var _loading_updates := 0
 var save_failed := false
 var journal: Dictionary = {}
 
@@ -426,12 +427,16 @@ func _process(delta: float) -> void:
 			stable += 1
 		else:
 			stable = 0
-		if elapsed > 15000 and terrain.get_mesh_block_count() == 0:
+		# Compiling shaders on the first frame can exhaust the wall-clock
+		# timeout before the terrain has had a chance to publish any tiles.
+		_loading_updates += 1
+		var timed_out := elapsed > 15000 and _loading_updates >= 60
+		if timed_out and terrain.get_mesh_block_count() == 0:
 			push_error("No terrain appeared during initial streaming")
 			hud.notify("Ошибка загрузки рельефа")
 			stop(1)
 			return
-		if (stable >= 5 and not fortress.is_busy()) or elapsed > 15000:
+		if (stable >= 5 and not fortress.is_busy()) or timed_out:
 			print("PLAYING ",elapsed, " ms, blocks ",terrain.debug_get_data_block_count()," meshes ",terrain.get_mesh_block_count())
 			if _warm_effects:
 				_warm_effects.free()

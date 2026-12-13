@@ -75,8 +75,8 @@ func test() -> void:
 	await pause_for(.3)
 	check(world.archive.serial==1 and not world.ticket, "manual save")
 	var folder: String = world.archive.directory
-	# Block one temporary file without changing the last good save.
-	var obstacle := folder+"/state0.json.tmp"
+	# Block publication in the unused slot without touching the good one.
+	var obstacle := folder+"/state0.json"
 	check(DirAccess.make_dir_absolute(obstacle)==OK,"set up a failed write")
 	key(KEY_F5)
 	await pause_for(.3)
