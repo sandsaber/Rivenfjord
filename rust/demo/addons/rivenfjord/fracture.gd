@@ -5,6 +5,7 @@ extends Node3D
 
 const Compute = preload("fracture_compute.gd")
 const Template = preload("fracture_template.gd")
+const Debris = preload("debris.gd")
 const Tiles = preload("fracture_tiles.gd")
 const Effects = preload("fracture_effects.gd")
 const MAX_STROKES := 128
@@ -40,6 +41,11 @@ signal fragments_ready(parts: Array)
 @export_range(0, 128) var max_fragments := 12
 @export_range(1, 65536) var min_samples := 8
 
+## When set, the actor installs fragments itself. Do not also call spawn()
+## from fragments_ready. Use a stable source ID for save and restore.
+@export var debris_pool: Debris
+@export var debris_source_id := ""
+
 @export_group("Finish")
 @export_enum("Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6") var material_id := 1
 @export var interior_material: Material
@@ -64,6 +70,11 @@ var _source_scale := Vector3.ONE
 var _slots: Array[Material] = []
 var _tiles: Tiles
 var _pending: Array[Array] = []
+var _impact := {}
+var _parts: Array = []
+var _batch: Debris.Batch
+var _publisher: Debris
+var _with_pool := false
 var _saved := PackedByteArray()
 var _rollback
 var _visible_grid := false
@@ -75,7 +86,8 @@ var _last_error := ""
 var _bursts: Array[Array] = []
 var _particles: Node3D
 var _stats := {"prepare_us": 0, "mesh_us": 0, "cache_hit": false, "collider_us": 0,
-	"apply_us": 0, "tiles": 0, "effects_us": 0, "prepared_resource": false}
+	"apply_us": 0, "tiles": 0, "effects_us": 0, "prepared_resource": false,
+	"impact_pieces": 0, "impact_samples": 0}
 
 
 func _ready() -> void:
@@ -88,7 +100,18 @@ func _exit_tree() -> void:
 	_release()
 
 
+func _cancel_batch() -> void:
+	if _batch and is_instance_valid(_publisher):
+		_publisher.cancel(_batch)
+	_batch = null
+	_publisher = null
+	_with_pool = false
+	_impact.clear()
+	_parts = []
+
+
 func _release() -> void:
+	_cancel_batch()
 	if _tiles:
 		_tiles.release()
 	_tiles = null
@@ -117,8 +140,8 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 	if _tiles or not is_inside_tree() or not is_instance_valid(source) or not source.is_inside_tree() \
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
-	if not ClassDB.class_exists("RivenVolume"):
-		return _error("The RivenVolume extension is unavailable")
+	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_impact"):
+		return _error("Install matching RivenVolume and Rivenfjord add-on versions")
 	var pose_scale := Compute.scale_of(source.global_transform)
 	if pose_scale == Vector3.ZERO:
 		return _error("The source transform is singular or sheared")
@@ -194,7 +217,7 @@ func solid_count() -> int:
 func snapshot() -> Dictionary:
 	if not _visible_grid or is_busy():
 		return {}
-	return {"delta": _encoded, "mode": mode,
+	return {"delta": _encoded, "mode": volume.get_mode(),
 		"baked_scale": [_source_scale.x, _source_scale.y, _source_scale.z]}
 
 
@@ -280,7 +303,7 @@ func sculpt(world_hit: Vector3, normal: Vector3, radius: float, add: bool) -> bo
 ## Box half-extents and stamp scales follow the actor axes.
 func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 0,
 		world_end: Vector3 = Vector3.ZERO, stamp: Mesh = null) -> bool:
-	if not _tiles or operation not in [0, 1, 2] or shape not in [0, 1, 2, 3] \
+	if not _impact.is_empty() or not _tiles or operation not in [0, 1, 2] or shape not in [0, 1, 2, 3] \
 			or not world_point.is_finite() or not world_end.is_finite() or not extent.is_finite() \
 			or extent.x <= 0 or (shape in [1, 3] and (extent.y <= 0 or extent.z <= 0)) \
 			or (shape == 3 and not stamp) or material_id < 1 or material_id > 6:
@@ -295,17 +318,43 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 	return _advance() if _phase == Phase.READY else true
 
 
+## Split and transfer the struck material, then release unsupported islands.
+## Momentum is a world-space impulse in kg m/s. A zero impulse leaves the
+## pieces to gravity. The pool must have room for the entire handoff.
+func impact(world_point: Vector3, world_end: Vector3, radius: float, pieces: int,
+		momentum: Vector3 = Vector3.ZERO) -> bool:
+	if not _tiles or is_busy() or not is_instance_valid(debris_pool) or not debris_pool.is_inside_tree() \
+			or debris_pool.available_count() == 0 or pieces < 1 or pieces > 16 \
+			or material_id < 1 or material_id > 6 \
+			or not world_point.is_finite() or not world_end.is_finite() or not momentum.is_finite() \
+			or not is_finite(momentum.length()) or not is_finite(radius) or radius <= 0.0:
+		return false
+	if _phase == Phase.COLD and activation == Activation.MANUAL:
+		return _error("Manual activation requires prepare() before editing")
+	_impact = {"point": world_point, "end": world_end, "radius": radius,
+		"pieces": pieces, "momentum": momentum, "material": material_id}
+	_redraw = true
+	if _phase == Phase.COLD:
+		return prepare()
+	return _advance()
+
+
 func switch_mode(new_mode: int) -> bool:
 	if new_mode not in [0, 1]:
 		return false
 	mode = new_mode
 	if _phase == Phase.READY and volume.get_mode() != mode:
-		_redraw = _visible_grid
+		_redraw = _visible_grid or _redraw
 		return _advance()
 	return true
 
 
 func _abort(reason: String) -> bool:
+	_stats.impact_pieces = 0
+	_stats.impact_samples = 0
+	_cancel_batch()
+	if _tiles:
+		_tiles.discard()
 	_release_once = false
 	_pending.clear()
 	_bursts.clear()
@@ -347,7 +396,15 @@ func _advance() -> bool:
 	if _pumping:
 		return true
 	_pumping = true
+	# Keep the selected destination through preparation, meshing and upload.
+	# A freed pool must never silently turn a job into signal-only delivery.
+	if not _with_pool and is_instance_valid(debris_pool) and _phase in [Phase.PREPARING, Phase.READY]:
+		_publisher = debris_pool
+		_with_pool = true
 	var ok := _step()
+	if not is_busy():
+		_publisher = null
+		_with_pool = false
 	_pumping = false
 	set_process(not managed and is_busy())
 	if managed and is_busy():
@@ -375,28 +432,15 @@ func _step() -> bool:
 				_redraw = true
 			prepared.emit()
 		else:
-			_phase = Phase.APPLYING
-			_tiles.stage(self)
-			_stats.apply_us = 0
-			_stats.collider_us = 0
-			_stats.tiles = 0
+			if not _stage():
+				return false
+			if _phase != Phase.APPLYING:
+				return true
 	if _phase == Phase.APPLYING:
-		if not _apply_tiles():
-			return true
-		_visible_grid = true
-		_encoded = Marshalls.raw_to_base64(volume.delta())
-		_rollback = null
-		_phase = Phase.READY
-		_redraw = volume.get_mode() != mode
-		var parts: Array = volume.take_fragments()
-		if not parts.is_empty():
-			fragments_ready.emit(parts)
-		_emit_effects()
-		changed.emit()
-		return true
+		return _apply()
 	if _phase != Phase.READY:
 		return true
-	if _visible_grid and (not _pending.is_empty() or volume.get_mode() != mode):
+	if _visible_grid and (_redraw or not _pending.is_empty() or volume.get_mode() != mode):
 		_rollback = volume.fork_edit()
 		if not _rollback:
 			return _abort(volume.error_message())
@@ -421,7 +465,13 @@ func _step() -> bool:
 			boxes.assign(anchors)
 		var faces := 0 if _release_once else support_faces
 		_release_once = false
-		if not volume.rebuild(threaded, faces, max_fragments, min_samples, boxes):
+		var accepted: bool
+		if _impact.is_empty():
+			accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)
+		else:
+			accepted = volume.rebuild_impact(to_local(_impact.point), to_local(_impact.end),
+				_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes)
+		if not accepted:
 			return _abort(volume.error_message())
 		_phase = Phase.MESHING
 		_redraw = false
@@ -429,6 +479,67 @@ func _step() -> bool:
 			return _step()
 	else:
 		_rollback = null
+	return true
+
+
+func _stage() -> bool:
+	_parts = volume.take_fragments()
+	if not _impact.is_empty() and _parts.is_empty():
+		# A grazing contact can miss the sampled material entirely.
+		_impact.clear()
+		if _rollback:
+			volume = _rollback
+			_rollback = null
+		_redraw = _visible_grid and volume.get_mode() != mode
+		_phase = Phase.READY
+		return true
+	if not _parts.is_empty() and _with_pool:
+		if not is_instance_valid(_publisher) or not _publisher.is_inside_tree():
+			return _abort("Debris destination was removed")
+		_batch = _publisher.stage(_parts, self, debris_source_id, _stats.impact_pieces)
+	if not _impact.is_empty() and not _batch:
+		return _abort("Insufficient debris capacity for the impact")
+	_phase = Phase.APPLYING
+	_tiles.stage(self, _with_pool and not _parts.is_empty())
+	_stats.apply_us = 0
+	_stats.collider_us = 0
+	_stats.tiles = 0
+	return true
+
+
+func _apply() -> bool:
+	if (_batch and _batch.cancelled) or (_with_pool and not _parts.is_empty() \
+			and (not is_instance_valid(_publisher) or not _publisher.is_inside_tree())):
+		return _abort("Debris handoff cancelled")
+	if not _apply_tiles() or (_batch and not _batch.ready()):
+		return true
+	if _batch:
+		if not _impact.is_empty():
+			_batch.disperse(_impact.point, _impact.end, _impact.radius,
+				_impact.momentum, _stats.impact_pieces)
+		if not _publisher.publish(_batch):
+			return _abort("Debris capacity changed during handoff")
+	_tiles.publish()
+	_visible_grid = true
+	_encoded = Marshalls.raw_to_base64(volume.delta())
+	_rollback = null
+	_phase = Phase.READY
+	_redraw = volume.get_mode() != mode
+	var parts := _parts
+	_parts = []
+	if not _impact.is_empty():
+		_bursts.append([_impact.point, _impact.material, _impact.radius])
+		_impact.clear()
+	if not _batch and _with_pool and not parts.is_empty():
+		# Preserve the queue's eviction policy for ordinary brush cuts.
+		_publisher.spawn(parts, global_transform, material_for, layer, debris_source_id)
+	_batch = null
+	_publisher = null
+	_with_pool = false
+	if not parts.is_empty():
+		fragments_ready.emit(parts)
+	_emit_effects()
+	changed.emit()
 	return true
 
 
@@ -443,8 +554,6 @@ func _apply_tiles() -> bool:
 		if Time.get_ticks_usec() - start >= apply_budget_us:
 			break
 	var finished: bool = volume.tiles_left() == 0
-	if finished:
-		_tiles.publish()
 	_stats.apply_us += Time.get_ticks_usec() - start
 	return finished
 

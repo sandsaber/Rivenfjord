@@ -2,6 +2,9 @@ extends RigidBody3D
 ## Mesh and collision coordinates remain in the original model frame, even
 ## after a moving fragment splits. Only the center of mass moves within it.
 
+static var _stone: PhysicsMaterial
+var _hull := false
+var _detail: Node3D
 var volume
 var _encoded := ""
 var source_id: String
@@ -30,7 +33,22 @@ func _recycle_tile(coord: Vector3i) -> void:
 	_tiles.erase(coord)
 
 
+## Optional visual detail follows the rigid body. Discard its old attachment
+## on a new edit or retirement so a pooled body never reuses another's trim.
+func set_detail(node: Node3D, replace_tiles: bool = false) -> void:
+	if is_instance_valid(_detail):
+		_detail.free()
+	_detail = node
+	if node:
+		add_child(node)
+	for tile: MeshInstance3D in _tiles.values():
+		tile.visible = not replace_tiles
+
+
 func retire() -> void:
+	set_detail(null)
+	_hull = false
+	physics_material_override = null
 	freeze = true
 	visible = false
 	collision_layer = 0
@@ -93,12 +111,28 @@ func _install_boxes(boxes: Array, shapes: Dictionary) -> void:
 		shape_owner_add_shape(_owners[i], shapes[box.size])
 
 
-func install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary) -> void:
+func install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
+		impact_hull: bool = false) -> void:
+	set_detail(null)
 	volume = field
 	_encoded = Marshalls.raw_to_base64(field.delta())
 	_install_tiles()
-	var props: Dictionary = volume.mass_boxes(budget)
-	_install_boxes(props.boxes, shapes)
+	var props: Dictionary = volume.mass_boxes(budget, impact_hull)
+	_hull = props.has("hull")
+	if _hull:
+		if not _stone:
+			_stone = PhysicsMaterial.new()
+			_stone.friction = 0.32
+		physics_material_override = _stone
+		if _owners.is_empty():
+			_owners.append(create_shape_owner(self))
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = props.hull
+		shape_owner_set_transform(_owners[0], Transform3D.IDENTITY)
+		shape_owner_add_shape(_owners[0], hull)
+	else:
+		physics_material_override = null
+		_install_boxes(props.boxes, shapes)
 	var pitch: float = volume.actual_pitch()
 	mass = maxf(0.01, density * samples * pitch * pitch * pitch)
 	center_of_mass = props.center
@@ -123,5 +157,5 @@ func snapshot() -> Dictionary:
 	return {
 		"version": 1, "source_id": source_id, "delta": _encoded,
 		"pose": values, "linear": [v.x, v.y, v.z], "angular": [w.x, w.y, w.z],
-		"sleeping": sleeping, "remaining": remaining, "paint": paint
+		"sleeping": sleeping, "remaining": remaining, "paint": paint, "impact_hull": _hull
 	}

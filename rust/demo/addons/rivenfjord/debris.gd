@@ -1,11 +1,13 @@
 extends Node3D
 ## Pool for RivenVolume fragments and disconnected structural pieces. Put this
 ## under an unscaled world node. Keep source IDs stable across streaming loads.
+## Actor batches share the install budget with the ordinary spawn queue.
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
 const State = preload("res://addons/rivenfjord/debris_state.gd")
 
 signal failed(reason: String)
 signal retired(source_id: String, reason: String)
+signal body_changed(source_id: String)
 
 @export_range(1, 1024) var max_bodies := 64
 @export_range(0, 3600, 1, "suffix:s") var lifetime := 90.0
@@ -18,6 +20,40 @@ signal retired(source_id: String, reason: String)
 @export_flags_3d_physics var collision_mask := 0xffffffff
 @export var threaded := true
 
+# Prepared bodies remain frozen, invisible and outside all collision layers.
+# Only the actor that owns a batch may publish it alongside its static tiles.
+class Batch:
+	var jobs: Array[Dictionary] = []
+	var bodies: Array[Body] = []
+	var cancelled := false
+
+	func ready() -> bool:
+		return not cancelled and bodies.size() == jobs.size()
+
+	# Split a bounded impulse between the struck bodies by mass. Near-face
+	# spall comes back out, deeper material travels through the opening.
+	# Pieces released by lost support receive no artificial launch velocity.
+	func disperse(point: Vector3, end: Vector3, radius: float, momentum: Vector3, count: int) -> void:
+		if momentum.is_zero_approx() or count == 0:
+			return
+		var mass := 0.0
+		for i in count:
+			mass += bodies[i].mass
+		var speed := minf(12.0, momentum.length() / mass)
+		var axis := point.direction_to(end) if point != end else momentum.normalized()
+		for i in count:
+			var body := bodies[i]
+			var offset := body.to_global(body.center_of_mass) - point
+			var depth := axis.dot(offset)
+			var radial := (offset - axis * depth).normalized()
+			var normal := -axis if depth < radius * 0.98 else momentum.normalized()
+			var velocity := (normal + radial * 0.25).normalized() * speed
+			jobs[i].linear = velocity
+			jobs[i].angular = (velocity.cross(offset) / maxf(0.01, radius * radius)).limit_length(5.0)
+
+
+var _batches: Array[Batch] = []
+var _staged := 0
 var _active: Array[Body] = []
 var _idle: Array[Body] = []
 var _queued: Array[Dictionary] = []
@@ -30,7 +66,7 @@ var _last_install_us := 0
 
 
 func owns(collider: Object) -> bool:
-	return collider is Body and collider.get_parent() == self and collider.volume != null
+	return collider is Body and collider.get_parent() == self and collider.volume != null and collider.visible
 
 
 func active_count() -> int:
@@ -38,11 +74,11 @@ func active_count() -> int:
 
 
 func available_count() -> int:
-	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved)
+	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved - _staged)
 
 
 func is_busy() -> bool:
-	return _editing > 0 or not _queued.is_empty()
+	return _editing > 0 or _staged > 0 or not _queued.is_empty()
 
 
 func stats() -> Dictionary:
@@ -50,7 +86,7 @@ func stats() -> Dictionary:
 	for body in _active:
 		asleep += int(body.sleeping)
 	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
-		"queued": _queued.size(), "editing": _editing, "expired": _expired,
+		"queued": _queued.size(), "staged": _staged, "editing": _editing, "expired": _expired,
 		"evictions": _evictions, "install_us": _last_install_us}
 
 
@@ -83,6 +119,46 @@ func spawn(parts: Array, pose: Transform3D, materials: Callable, layer: int = 8,
 			continue
 		_queue({"volume": part, "pose": pose, "palette": colors, "layer": layer,
 			"source_id": source_id, "remaining": maxf(0.0, lifetime), "paint": paint})
+
+
+func stage(parts: Array, actor: Node3D, source_id: String, strikes: int) -> Batch:
+	if parts.is_empty() or parts.size() > available_count() or not is_inside_tree() \
+			or strikes < 0 or strikes > parts.size() or actor.layer < 0 or actor.layer > 0xffffffff \
+			or not State.valid_pose(actor.global_transform):
+		return null
+	var batch := Batch.new()
+	var colors := _palette(actor.material_for)
+	for part in parts:
+		if not part is Object or not is_instance_valid(part) or not part.is_class("RivenVolume") \
+				or not part.is_ready() or part.solid_count() < 1:
+			return null
+		batch.jobs.append({"volume": part, "pose": actor.global_transform, "palette": colors,
+			"layer": actor.layer, "source_id": source_id, "remaining": maxf(0.0, lifetime),
+			"paint": clampi(actor.material_id, 1, 6), "impact_hull": batch.jobs.size() < strikes})
+	_staged += parts.size()
+	_batches.append(batch)
+	return batch
+
+
+func cancel(batch: Batch) -> void:
+	if batch not in _batches:
+		return
+	_batches.erase(batch)
+	_staged -= batch.jobs.size()
+	batch.cancelled = true
+	for body in batch.bodies:
+		body.retire()
+		_idle.append(body)
+
+
+func publish(batch: Batch) -> bool:
+	if batch not in _batches or not batch.ready() or _active.size() + _staged > max_bodies:
+		return false
+	_staged -= batch.jobs.size()
+	_batches.erase(batch)
+	for i in batch.jobs.size():
+		_enable(batch.bodies[i], batch.jobs[i])
+	return true
 
 
 func _queue(job: Dictionary) -> void:
@@ -127,25 +203,35 @@ func _evict() -> bool:
 
 
 func clear() -> void:
+	while not _batches.is_empty():
+		cancel(_batches.back())
 	_queued.clear()
 	while not _active.is_empty():
 		_retire(_active.back(), "clear")
 
 
 func _activate(job: Dictionary) -> void:
+	var body := _install(job)
+	if body:
+		_enable(body, job)
+		body_changed.emit(body.source_id)
+
+
+func _install(job: Dictionary) -> Body:
 	var part = job.volume
 	var samples: int = part.solid_count()
 	if samples == 0:
-		return
+		return null
 	# A whole structural piece may have had its tiles drained by a static actor.
 	if part.tiles_left() == 0:
 		part.invalidate_all()
 		if not part.rebuild(false, -1, 0, 0, []) or part.poll() != 1:
 			failed.emit(part.error_message())
-			return
+			return null
 	var body: Body
 	if _idle.is_empty():
 		body = Body.new()
+		body.visible = false
 		add_child(body)
 	else:
 		body = _idle.pop_back()
@@ -154,7 +240,11 @@ func _activate(job: Dictionary) -> void:
 	body.paint = job.paint
 	body.palette = job.palette
 	body.global_transform = job.pose
-	body.install(part, samples, shape_budget, density, _shapes)
+	body.install(part, samples, shape_budget, density, _shapes, job.get("impact_hull", false))
+	return body
+
+
+func _enable(body: Body, job: Dictionary) -> void:
 	body.collision_layer = job.layer
 	body.collision_mask = collision_mask
 	body.visible = true
@@ -224,6 +314,7 @@ func _poll_edit(body: Body) -> void:
 		return
 	body.install(field, samples, shape_budget, density, _shapes)
 	body.set_motion(linear, angular, old_center, false)
+	body_changed.emit(body.source_id)
 
 
 func _process(delta: float) -> void:
@@ -238,14 +329,28 @@ func _process(delta: float) -> void:
 	while _active.size() > maxi(1, max_bodies):
 		if not _evict():
 			break
-	if _queued.is_empty():
+	if _queued.is_empty() and _batches.is_empty():
 		return
 	var frame_start := Time.get_ticks_usec()
-	for i in mini(_queued.size(), maxi(1, spawns_per_frame)):
-		if _active.size() >= maxi(1, max_bodies) and not _evict():
-			break
+	for i in maxi(1, spawns_per_frame):
 		var start := Time.get_ticks_usec()
-		_activate(_queued.pop_front())
+		var pending: Batch
+		for batch in _batches:
+			if not batch.ready():
+				pending = batch
+				break
+		if pending:
+			var body := _install(pending.jobs[pending.bodies.size()])
+			if body:
+				pending.bodies.append(body)
+			else:
+				cancel(pending)
+		elif _queued.is_empty() or _staged >= max_bodies:
+			break
+		elif _active.size() + _staged >= max_bodies and not _evict():
+			break
+		else:
+			_activate(_queued.pop_front())
 		_last_install_us = Time.get_ticks_usec() - start
 		if Time.get_ticks_usec() - frame_start >= activation_budget_us:
 			break
