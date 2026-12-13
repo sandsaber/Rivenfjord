@@ -150,6 +150,7 @@ bash start.sh --headless --script res://tools/debris_check.gd
 bash start.sh --headless --script res://tools/impact_check.gd
 bash start.sh --headless --script res://tools/damage_check.gd
 bash start.sh --headless --script res://tools/load_check.gd
+bash start.sh --headless --script res://tools/workers_check.gd
 bash start.sh --headless --script res://tools/compute_check.gd
 bash start.sh --headless --script res://tools/checkpoint_check.gd
 bash start.sh --headless --script res://tools/coverage_check.gd

@@ -80,6 +80,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `take_fragments() -> Array`
 - `take_tiles(limit: int, collision: bool) -> Array`
 - `tiles_left() -> int`
+- `worker_stats() -> Dictionary`
 
 
 ### VoxelBuffer

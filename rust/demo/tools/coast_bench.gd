@@ -262,10 +262,14 @@ func _check_stroke(now: int) -> void:
 	var stats: Dictionary = _pending.stats()
 	_observe("edit_to_publish", _changed_us - _request_us)
 	_observe("edit_to_next_frame", now - _request_us)
+	_observe("mesh_dispatch_wait", stats.mesh_wait_us)
+	_observe("mesh_execution", stats.mesh_us - stats.mesh_wait_us)
 	for key in ["mesh", "apply", "collider", "effects"]:
 		_observe(key, stats[key + "_us"])
 	if _scenario == "voxelize":
 		_log.models += 1
+		_observe("prepare_dispatch_wait", stats.prepare_wait_us)
+		_observe("prepare_execution", stats.prepare_us - stats.prepare_wait_us)
 		if stats.cache_hit:
 			_log.cache_hits += 1
 			_observe("cached_prepare", stats.prepare_us)
@@ -433,6 +437,12 @@ func _save(t: float, draining: bool) -> void:
 
 
 func _validate(result: Dictionary) -> void:
+	var jobs: Dictionary = result.destruction.delta
+	if jobs.panicked or jobs.delivery_panics or jobs.rejected_bytes or jobs.rejected_full:
+		_fail("The destruction queue reported failed or rejected jobs")
+	if _scenario in ["edit", "voxelize", "collapse", "debris", "save", "endurance"] \
+			and (not jobs.completed or not jobs.taken_mesh_bytes):
+		_fail("No asynchronous destruction work or mesh publication")
 	match _scenario:
 		"explore":
 			if _distance < 10 or result.stats.meshes_built <= 0:

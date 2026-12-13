@@ -4,7 +4,6 @@ mod geometry;
 use geometry::{core, extract, gd, upload};
 use godot::classes::Mesh;
 use godot::prelude::*;
-use std::collections::VecDeque;
 use std::sync::{
     mpsc::{Receiver, TryRecvError},
     Arc, Mutex,
@@ -13,7 +12,7 @@ use std::time::Instant;
 use voxel_core::destruction::{
     archive::fingerprint,
     damage::{carried_masses, Material as DamageMaterial},
-    mesh::Tile,
+    publication::{PendingTiles, TileBacklog},
     service::{Templates, Workers},
     source::SourceMesh,
     support::{support_graph, SupportConfig},
@@ -24,6 +23,7 @@ use voxel_core::math::{
     Box3i, Vector3f,
 };
 
+static BACKLOG: std::sync::LazyLock<TileBacklog> = std::sync::LazyLock::new(Default::default);
 static WORKERS: Mutex<Option<Workers>> = Mutex::new(None);
 static TEMPLATES: std::sync::LazyLock<Arc<Templates>> = std::sync::LazyLock::new(Default::default);
 pub(crate) fn shutdown() {
@@ -48,11 +48,12 @@ enum Impact {
 
 struct Output {
     volume: Volume,
-    tiles: VecDeque<Tile>,
+    tiles: PendingTiles,
     fragments: Vec<Output>,
     impact_pieces: usize,
     impact_samples: usize,
     elapsed_us: i64,
+    wait_us: i64,
     prepared: bool,
     cache_hit: bool,
 }
@@ -61,11 +62,12 @@ impl Output {
     fn new(volume: Volume) -> Self {
         Self {
             volume,
-            tiles: VecDeque::new(),
+            tiles: PendingTiles::default(),
             fragments: Vec::new(),
             impact_pieces: 0,
             impact_samples: 0,
             elapsed_us: 0,
+            wait_us: 0,
             prepared: false,
             cache_hit: false,
         }
@@ -73,7 +75,7 @@ impl Output {
     fn remesh(mut volume: Volume, remaining: &mut usize) -> Result<Self, &'static str> {
         let tiles = volume.rebuild_with_budget(remaining)?;
         Ok(Self {
-            tiles: tiles.into(),
+            tiles: BACKLOG.track(tiles),
             ..Self::new(volume)
         })
     }
@@ -89,7 +91,9 @@ pub struct RivenVolumeGD {
     pending: Option<Receiver<Reply>>,
     error: String,
     prepare_us: i64,
+    prepare_wait_us: i64,
     mesh_us: i64,
+    mesh_wait_us: i64,
     cache_hit: bool,
 }
 
@@ -103,7 +107,9 @@ impl IRefCounted for RivenVolumeGD {
             pending: None,
             error: String::new(),
             prepare_us: 0,
+            prepare_wait_us: 0,
             mesh_us: 0,
+            mesh_wait_us: 0,
             cache_hit: false,
         }
     }
@@ -125,10 +131,13 @@ impl RivenVolumeGD {
             Ok(output) => {
                 if output.prepared {
                     self.prepare_us = output.elapsed_us;
+                    self.prepare_wait_us = output.wait_us;
+                    self.mesh_wait_us = 0;
                     self.mesh_us = 0;
                     self.cache_hit = output.cache_hit;
                 } else {
                     self.mesh_us = output.elapsed_us;
+                    self.mesh_wait_us = output.wait_us;
                 }
                 self.current = Some(output);
                 self.error.clear();
@@ -152,7 +161,13 @@ impl RivenVolumeGD {
         self.error.clear();
         let start = Instant::now();
         let timed = move || {
+            let wait_us = if threaded {
+                start.elapsed().as_micros() as i64
+            } else {
+                0
+            };
             let mut out = job()?;
+            out.wait_us = wait_us;
             out.elapsed_us = start.elapsed().as_micros() as i64;
             Ok(out)
         };
@@ -471,11 +486,48 @@ impl RivenVolumeGD {
             }
         }
     }
+    /// Pool counters include asynchronous requests. The mesh payload also
+    /// covers synchronous remeshes and survives take_fragments ownership moves.
+    #[func]
+    fn worker_stats() -> VarDictionary {
+        let jobs = WORKERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(Workers::stats)
+            .unwrap_or_default();
+        let mesh = BACKLOG.stats();
+        let mut out = VarDictionary::new();
+        out.set("threads", jobs.threads as i64);
+        out.set("queued", jobs.queued as i64);
+        out.set("running", jobs.running as i64);
+        out.set("input_bytes", jobs.input_bytes as i64);
+        out.set("peak_queued", jobs.peak_queued as i64);
+        out.set("peak_running", jobs.peak_running as i64);
+        out.set("peak_input_bytes", jobs.peak_input_bytes as i64);
+        out.set("submitted", jobs.submitted as i64);
+        out.set("completed", jobs.completed as i64);
+        out.set("panicked", jobs.panicked as i64);
+        out.set("delivery_panics", jobs.delivery_panics as i64);
+        out.set("rejected_full", jobs.rejected_full as i64);
+        out.set("rejected_bytes", jobs.rejected_bytes as i64);
+        out.set("queue_wait_us", jobs.queue_wait.as_micros() as i64);
+        out.set("execution_us", jobs.execution.as_micros() as i64);
+        out.set("pending_mesh_bytes", mesh.pending_bytes as i64);
+        out.set("peak_pending_mesh_bytes", mesh.peak_bytes as i64);
+        out.set("produced_mesh_bytes", mesh.published_bytes as i64);
+        out.set("taken_mesh_bytes", mesh.taken_bytes as i64);
+        out.set("discarded_mesh_bytes", mesh.discarded_bytes as i64);
+        out
+    }
+
     #[func]
     fn stats(&self) -> VarDictionary {
         let mut out = VarDictionary::new();
         out.set("prepare_us", self.prepare_us);
         out.set("mesh_us", self.mesh_us);
+        out.set("prepare_wait_us", self.prepare_wait_us);
+        out.set("mesh_wait_us", self.mesh_wait_us);
         out.set("cache_hit", self.cache_hit);
         if let Some(output) = &self.current {
             out.set("impact_pieces", output.impact_pieces as i64);
@@ -637,10 +689,10 @@ impl RivenVolumeGD {
             return out;
         }
         if let Some(state) = &mut self.current {
-            for tile in state
-                .tiles
-                .drain(..(limit.max(0) as usize).min(state.tiles.len()))
-            {
+            for _ in 0..limit {
+                let Some(tile) = state.tiles.pop_front() else {
+                    break;
+                };
                 out.push(&upload(tile, collision).to_variant());
             }
         }

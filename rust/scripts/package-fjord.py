@@ -40,6 +40,7 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),
             (["--script", "res://tools/impact_check.gd"], "IMPACT PASS"),
             (["--script", "res://tools/damage_check.gd"], "DAMAGE PASS"),
+            (["--script", "res://tools/workers_check.gd"], "WORKERS PASS"),
             (["--script", "res://tools/load_check.gd"], "LOAD PASS"),
             (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
             (["--script", "res://tools/import_check.gd", "--",
