@@ -1344,10 +1344,29 @@ func _exercise_color_brush() -> void:
 	_ok(buffer.edit_color_sphere(Vector3.ONE * 0.5, 0.25, 4).size() == 1, "the default brush includes the first cell")
 
 
+func _exercise_volume() -> void:
+	var field := RivenVolume.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(3, 3, 1)
+	_ok(field.prepare(box, Vector3.ONE, 0.125, 1, false, false), "prepare native destruction grid")
+	var original := field.solid_count()
+	_ok(field.edit(0, 1, Vector3.ZERO, Vector3(3, 0.2, 1), Vector3.ZERO, 1, null) > 0, "cut support band")
+	field.invalidate_all()
+	_ok(field.rebuild(false, 4, 8, 1, []), "prepare unsupported island")
+	_ok(not field.rebuild(false, 4, 8, 1, []), "preserve pending output until drained")
+	_ok(field.take_tiles(1000).size() > 0, "publish static tiles")
+	_ok(not field.rebuild(false, 4, 8, 1, []), "unclaimed islands survive repeated rebuild requests")
+	var pieces := field.take_fragments()
+	_ok(pieces.size() == 1 and pieces[0].solid_count() > 0, "detach a real solid")
+	_ok(field.rebuild(false, 4, 8, 1, []) and field.solid_count() < original, "rebuild after drain")
+	_ok(field.take_fragments().is_empty(), "islands are delivered once")
+
+
 func _run() -> void:
 	print("=== voxel tools: buffer, terrain, LOD terrain and blocky terrain ===")
 	_exercise_buffer_tool()
 	_exercise_color_brush()
+	_exercise_volume()
 	_exercise_graph_sphere_bakes()
 	await _exercise_mesh_sdf()
 	await _exercise_terrain_tool(false)

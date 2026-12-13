@@ -18,6 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
+		"RivenVolume",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",

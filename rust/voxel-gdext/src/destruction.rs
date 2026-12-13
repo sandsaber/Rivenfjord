@@ -1,0 +1,549 @@
+//! CPU-only volume snapshots cross the worker boundary. Poll and publish
+//! results on Godot's main thread, including all ArrayMesh construction.
+mod geometry;
+use geometry::{core, extract, gd, upload};
+use godot::classes::Mesh;
+use godot::prelude::*;
+use std::collections::VecDeque;
+use std::sync::{
+    mpsc::{Receiver, TryRecvError},
+    Arc, Mutex,
+};
+use std::time::Instant;
+use voxel_core::destruction::{
+    archive::fingerprint,
+    mesh::Tile,
+    service::{Templates, Workers},
+    source::SourceMesh,
+    support::{support_graph, SupportConfig},
+    volume::{Blueprint, Brush, Mode, Operation, Volume},
+};
+use voxel_core::math::{
+    conv::{ceil_to_int, floor_to_int},
+    Box3i,
+};
+
+static WORKERS: Mutex<Option<Workers>> = Mutex::new(None);
+static TEMPLATES: std::sync::LazyLock<Arc<Templates>> = std::sync::LazyLock::new(Default::default);
+pub(crate) fn shutdown() {
+    let pool = WORKERS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(pool);
+    TEMPLATES.clear();
+}
+
+struct Output {
+    volume: Volume,
+    tiles: VecDeque<Tile>,
+    fragments: Vec<Output>,
+    elapsed_us: i64,
+    prepared: bool,
+    cache_hit: bool,
+}
+
+impl Output {
+    fn new(volume: Volume) -> Self {
+        Self {
+            volume,
+            tiles: VecDeque::new(),
+            fragments: Vec::new(),
+            elapsed_us: 0,
+            prepared: false,
+            cache_hit: false,
+        }
+    }
+    fn remesh(mut volume: Volume, remaining: &mut usize) -> Result<Self, &'static str> {
+        let tiles = volume.rebuild_with_budget(remaining)?;
+        Ok(Self {
+            tiles: tiles.into(),
+            ..Self::new(volume)
+        })
+    }
+}
+type Reply = Result<Output, &'static str>;
+
+#[derive(GodotClass)]
+#[class(base=RefCounted, tool, rename = RivenVolume)]
+pub struct RivenVolumeGD {
+    base: Base<RefCounted>,
+    current: Option<Output>,
+    pending: Option<Receiver<Reply>>,
+    error: String,
+    prepare_us: i64,
+    mesh_us: i64,
+    cache_hit: bool,
+}
+
+#[godot_api]
+impl IRefCounted for RivenVolumeGD {
+    fn init(base: Base<RefCounted>) -> Self {
+        Self {
+            base,
+            current: None,
+            pending: None,
+            error: String::new(),
+            prepare_us: 0,
+            mesh_us: 0,
+            cache_hit: false,
+        }
+    }
+}
+
+impl RivenVolumeGD {
+    fn from_output(current: Output) -> Gd<Self> {
+        Gd::from_init_fn(|base| Self {
+            current: Some(current),
+            ..Self::init(base)
+        })
+    }
+    fn fail(&mut self, reason: &str) -> bool {
+        self.error = reason.to_owned();
+        false
+    }
+    fn publish(&mut self, reply: Reply) -> bool {
+        match reply {
+            Ok(output) => {
+                if output.prepared {
+                    self.prepare_us = output.elapsed_us;
+                    self.mesh_us = 0;
+                    self.cache_hit = output.cache_hit;
+                } else {
+                    self.mesh_us = output.elapsed_us;
+                }
+                self.current = Some(output);
+                self.error.clear();
+                true
+            }
+            Err(reason) => self.fail(reason),
+        }
+    }
+    fn dispatch(
+        &mut self,
+        threaded: bool,
+        bytes: usize,
+        job: impl FnOnce() -> Reply + Send + 'static,
+    ) -> bool {
+        if self.pending.is_some() {
+            return self.fail("volume already busy");
+        }
+        if self.has_pending_output() {
+            return self.fail("drain tiles and fragments first");
+        }
+        self.error.clear();
+        let start = Instant::now();
+        let timed = move || {
+            let mut out = job()?;
+            out.elapsed_us = start.elapsed().as_micros() as i64;
+            Ok(out)
+        };
+        if !threaded {
+            return self.publish(timed());
+        }
+        let mut pool = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        if pool.is_none() {
+            match Workers::new(voxel_core::engine::thread_count().clamp(1, 4) as usize) {
+                Ok(workers) => *pool = Some(workers),
+                Err(message) => return self.fail(message),
+            }
+        }
+        let Some(workers) = pool.as_ref() else {
+            return self.fail("workers unavailable");
+        };
+        match workers.submit_sized(bytes, timed) {
+            Ok(rx) => {
+                self.pending = Some(rx);
+                true
+            }
+            Err(message) => self.fail(message),
+        }
+    }
+    fn has_pending_output(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|o| !o.tiles.is_empty() || !o.fragments.is_empty())
+    }
+    fn volume(&self) -> Option<&Volume> {
+        self.current.as_ref().map(|o| &o.volume)
+    }
+}
+
+#[godot_api]
+impl RivenVolumeGD {
+    #[func]
+    fn prepare(
+        &mut self,
+        mesh: Option<Gd<Mesh>>,
+        scale: Vector3,
+        pitch: f32,
+        margin: i32,
+        adaptive: bool,
+        threaded: bool,
+    ) -> bool {
+        let Some(mesh) = mesh else {
+            return self.fail("missing mesh");
+        };
+        let faces = match extract(&mesh, scale) {
+            Ok(faces) => faces,
+            Err(msg) => return self.fail(msg),
+        };
+        let cache = Arc::clone(&TEMPLATES);
+        self.dispatch(
+            threaded,
+            std::mem::size_of_val(faces.as_slice()),
+            move || {
+                let (base, hit) = cache.prepare(faces, pitch, margin, adaptive)?;
+                Ok(Output {
+                    prepared: true,
+                    cache_hit: hit,
+                    ..Output::new(base.instance(Mode::Smooth))
+                })
+            },
+        )
+    }
+
+    #[func]
+    fn load_prepared(
+        &mut self,
+        mesh: Option<Gd<Mesh>>,
+        scale: Vector3,
+        bytes: PackedByteArray,
+    ) -> bool {
+        let Some(mesh) = mesh else {
+            return self.fail("missing mesh");
+        };
+        let faces = match extract(&mesh, scale) {
+            Ok(faces) => faces,
+            Err(msg) => return self.fail(msg),
+        };
+        let data = bytes.as_slice().to_vec();
+        self.dispatch(false, 0, move || {
+            let hash = fingerprint(&faces);
+            let source = Arc::new(SourceMesh::new(faces)?);
+            let base = Arc::new(Blueprint::load_prepared(source, hash, &data)?);
+            Ok(Output {
+                prepared: true,
+                ..Output::new(base.instance(Mode::Smooth))
+            })
+        })
+    }
+
+    #[func]
+    fn poll(&mut self) -> i32 {
+        if let Some(rx) = self.pending.as_ref() {
+            let reply = match rx.try_recv() {
+                Ok(reply) => reply,
+                Err(TryRecvError::Empty) => return 0,
+                Err(TryRecvError::Disconnected) => Err("destruction worker stopped"),
+            };
+            self.pending = None;
+            self.publish(reply);
+        }
+        if self.current.is_some() && self.error.is_empty() {
+            1
+        } else {
+            -1
+        }
+    }
+    #[func]
+    fn is_ready(&self) -> bool {
+        self.current.is_some() && self.pending.is_none()
+    }
+    #[func]
+    fn error_message(&self) -> GString {
+        self.error.as_str().into()
+    }
+    #[func]
+    fn actual_pitch(&self) -> f32 {
+        self.volume().map_or(0.0, |v| v.blueprint().pitch())
+    }
+    #[func]
+    fn revision(&self) -> i64 {
+        self.volume().map_or(0, |v| v.revision() as i64)
+    }
+    #[func]
+    fn solid_count(&self) -> i64 {
+        self.volume().map_or(0, |v| v.solid_count() as i64)
+    }
+    #[func]
+    fn contact_lost(&self, area: Aabb) -> bool {
+        self.volume()
+            .is_some_and(|v| v.contact_lost(core(area.position), core(area.position + area.size)))
+    }
+    #[func]
+    fn get_mode(&self) -> i32 {
+        self.volume()
+            .map_or(0, |v| i32::from(v.mode() == Mode::Cubes))
+    }
+    #[func]
+    fn set_mode(&mut self, mode: i32) -> bool {
+        if !self.is_ready() {
+            return self.fail("volume unavailable");
+        }
+        let mode = match mode {
+            0 => Mode::Smooth,
+            1 => Mode::Cubes,
+            _ => return self.fail("invalid mesh mode"),
+        };
+        if let Some(current) = &mut self.current {
+            current.volume.set_mode(mode);
+        }
+        true
+    }
+    #[func]
+    fn invalidate_all(&mut self) {
+        if self.pending.is_none() {
+            if let Some(out) = &mut self.current {
+                out.volume.invalidate_all();
+            }
+        }
+    }
+    #[func]
+    fn stats(&self) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        out.set("prepare_us", self.prepare_us);
+        out.set("mesh_us", self.mesh_us);
+        out.set("cache_hit", self.cache_hit);
+        if let Some(v) = self.volume() {
+            let s = v.size();
+            out.set("size", Vector3i::new(s.x, s.y, s.z));
+            out.set("dirty", v.dirty_count() as i64);
+            out.set("fragment", v.is_fragment());
+        }
+        out
+    }
+
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn edit(
+        &mut self,
+        operation: i32,
+        shape: i32,
+        center: Vector3,
+        extent: Vector3,
+        end: Vector3,
+        material: i32,
+        stamp: Option<Gd<Mesh>>,
+    ) -> i64 {
+        let result = (|| -> Result<usize, &'static str> {
+            if !self.is_ready() {
+                return Err("volume unavailable");
+            }
+            let op = match operation {
+                0 => Operation::Cut,
+                1 => Operation::Build(u8::try_from(material).map_err(|_| "invalid material")?),
+                2 => Operation::Restore,
+                _ => return Err("invalid brush operation"),
+            };
+            let mesh;
+            let brush = match shape {
+                0 => Brush::Sphere(extent.x),
+                1 => Brush::Box(core(extent)),
+                2 => Brush::Capsule {
+                    end: core(end),
+                    radius: extent.x,
+                },
+                3 => {
+                    mesh = SourceMesh::new(extract(&stamp.ok_or("missing mesh stamp")?, extent)?)?;
+                    Brush::Stamp(&mesh)
+                }
+                _ => return Err("invalid brush shape"),
+            };
+            self.current
+                .as_mut()
+                .ok_or("missing field")?
+                .volume
+                .edit(core(center), brush, op)
+        })();
+        match result {
+            Ok(n) => {
+                self.error.clear();
+                n as i64
+            }
+            Err(message) => {
+                self.fail(message);
+                -1
+            }
+        }
+    }
+
+    #[func]
+    fn rebuild(
+        &mut self,
+        threaded: bool,
+        support_faces: i32,
+        max_fragments: i32,
+        min_samples: i32,
+        anchors: VarArray,
+    ) -> bool {
+        let Some(mut volume) = self.volume().cloned() else {
+            return self.fail("missing field");
+        };
+        if !(-1..=64).contains(&support_faces)
+            || !(0..=256).contains(&max_fragments)
+            || min_samples < 0
+            || anchors.len() > 256
+        {
+            return self.fail("invalid structure settings");
+        }
+        let mut boxes = Vec::new();
+        for entry in anchors.iter_shared() {
+            let Ok(a) = entry.try_to::<Aabb>() else {
+                return self.fail("anchor must be AABB");
+            };
+            let lo = (core(a.position) - volume.origin()) / volume.blueprint().pitch();
+            let hi = lo + core(a.size) / volume.blueprint().pitch();
+            if (0..3).any(|i| {
+                !lo[i].is_finite()
+                    || !hi[i].is_finite()
+                    || lo[i] >= hi[i]
+                    || lo[i].abs() > 1e8
+                    || hi[i].abs() > 1e8
+            }) {
+                return self.fail("invalid anchor bounds");
+            }
+            boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
+        }
+        self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
+            let parts = if support_faces >= 0 && max_fragments > 0 {
+                volume.detach(
+                    &boxes,
+                    SupportConfig {
+                        faces: (support_faces as u8) & 63,
+                        keep_largest: support_faces == 64,
+                        min_samples: min_samples as usize,
+                        max_fragments: max_fragments as usize,
+                        ..Default::default()
+                    },
+                )?
+            } else {
+                Vec::new()
+            };
+            let mut remaining = 3_000_000;
+            let mut out = Output::remesh(volume, &mut remaining)?;
+            for part in parts {
+                out.fragments.push(Output::remesh(part, &mut remaining)?);
+            }
+            Ok(out)
+        })
+    }
+
+    #[func]
+    fn tiles_left(&self) -> i64 {
+        self.current.as_ref().map_or(0, |o| o.tiles.len() as i64)
+    }
+    #[func]
+    fn take_tiles(&mut self, limit: i32) -> VarArray {
+        let mut out = VarArray::new();
+        if self.pending.is_some() {
+            return out;
+        }
+        if let Some(state) = &mut self.current {
+            for tile in state
+                .tiles
+                .drain(..(limit.max(0) as usize).min(state.tiles.len()))
+            {
+                out.push(&upload(tile).to_variant());
+            }
+        }
+        out
+    }
+    #[func]
+    fn take_fragments(&mut self) -> VarArray {
+        let mut out = VarArray::new();
+        if self.pending.is_some() {
+            return out;
+        }
+        if let Some(state) = &mut self.current {
+            for part in state.fragments.drain(..) {
+                out.push(&Self::from_output(part).to_variant());
+            }
+        }
+        out
+    }
+
+    #[func]
+    fn mass_boxes(&self, #[opt(default = 32)] budget: i32) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if let Some(v) = self.volume() {
+            let props = v.mass_boxes(budget.clamp(1, 256) as usize);
+            let mut boxes = VarArray::new();
+            for (lo, hi) in props.boxes {
+                boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());
+            }
+            out.set("boxes", &boxes);
+            out.set("center", gd(props.center));
+            out.set("inertia", gd(props.inertia));
+        }
+        out
+    }
+
+    #[func]
+    fn delta(&self) -> PackedByteArray {
+        if self.pending.is_some() {
+            return PackedByteArray::new();
+        }
+        self.volume()
+            .map(|v| PackedByteArray::from(v.delta().as_slice()))
+            .unwrap_or_default()
+    }
+    #[func]
+    fn prepared_data(&self) -> PackedByteArray {
+        self.volume()
+            .map(|v| PackedByteArray::from(v.blueprint().prepared_data().as_slice()))
+            .unwrap_or_default()
+    }
+    #[func]
+    fn fork_edit(&self) -> Option<Gd<Self>> {
+        if !self.is_ready() {
+            return None;
+        }
+        self.volume()
+            .cloned()
+            .map(|v| Self::from_output(Output::new(v)))
+    }
+    #[func]
+    fn fork_delta(&self, bytes: PackedByteArray) -> Option<Gd<Self>> {
+        let v = self.volume()?.fork_delta(bytes.as_slice()).ok()?;
+        Some(Self::from_output(Output::new(v)))
+    }
+    #[func]
+    fn restore_delta(&mut self, bytes: PackedByteArray) -> bool {
+        if self.pending.is_some() || self.has_pending_output() {
+            return self.fail("volume busy or results not drained");
+        }
+        let Some(v) = self.volume() else {
+            return self.fail("missing field");
+        };
+        self.publish(v.fork_delta(bytes.as_slice()).map(Output::new))
+    }
+    #[func]
+    fn support_waves(
+        node_count: i32,
+        foundations: PackedInt32Array,
+        links: PackedInt32Array,
+        removed: PackedInt32Array,
+    ) -> VarArray {
+        let mut out = VarArray::new();
+        if !links.len().is_multiple_of(2) {
+            return out;
+        }
+        let nodes =
+            |a: PackedInt32Array| a.as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
+        let pairs: Vec<_> = links
+            .as_slice()
+            .chunks_exact(2)
+            .map(|p| (p[0] as usize, p[1] as usize))
+            .collect();
+        if let Ok(graph) = support_graph(
+            node_count as usize,
+            &nodes(foundations),
+            &pairs,
+            &nodes(removed),
+        ) {
+            for wave in graph.collapse {
+                let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
+                out.push(&ids.to_variant());
+            }
+        }
+        out
+    }
+}

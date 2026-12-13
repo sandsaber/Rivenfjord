@@ -1335,6 +1335,11 @@
    "name": "VoxelTerrainReplicator",
    "reason": "This port's own node, with no counterpart upstream: the edited blocks of a `VoxelTerrain`, to the other players of a game. A server sets where each peer watches with `set_peer_area`, which puts a viewer asking for no mesh on the terrain so it loads the blocks of that area, and `poll_outbound` gives the snapshots of the edited blocks in it, each revision once and at most 128 a call. A client takes the frames with `receive_frame`: a block it holds is written in place, one it does not hold is kept, within 16384 blocks and 64 MB, and served when the terrain loads it. The frames are bytes for a script to carry over any transport; there are no sockets here.",
    "source_path": "rust/voxel-gdext/src/terrain.rs"
+  },
+  {
+   "name": "RivenVolume",
+   "source_path": "rust/voxel-gdext/src/destruction.rs",
+   "reason": "Editable static mesh fields, async preparation, material projection, structural islands and versioned deltas for Shattered Coast."
   }
  ]
 }
