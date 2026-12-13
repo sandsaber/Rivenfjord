@@ -2,7 +2,7 @@
 
 **Voxel Godot Rust Engine**
 
-[Documentation](doc/source/index.md) · [Playable demo](doc/source/demo.md) · [Class reference](doc/source/api/class_reference.md) · [Roadmap](ROADMAP.md) · [MIT license](LICENSE.md)
+[Documentation](doc/source/index.md) · [Playable demo](doc/source/demo.md) · [Class reference](doc/source/api/class_reference.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE.md)
 
 ![A timber cabin on a pine-covered ridge above the fjord, rendered in Godot](doc/source/images/ridge.webp)
 
@@ -89,7 +89,8 @@ cargo fmt --all -- --check
 
 Godot API compatibility is partial. Check [current coverage](doc/source/status.md)
 and the [per-class manifest](rust/voxel-gdext/api/port_status.json) before
-migrating an existing game. The [contributor guide](doc/source/contributing.md)
+migrating an existing game. To propose a change, see
+[Contributing to Rivenfjord](CONTRIBUTING.md). The [development guide](doc/source/contributing.md)
 covers the reference data, smoke suite and documentation build.
 
 ## Credits

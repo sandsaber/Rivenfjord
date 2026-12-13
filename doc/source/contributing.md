@@ -1,5 +1,9 @@
 # Contributing to Rivenfjord
 
+For your first patch, see [how to contribute](https://github.com/sandsaber/Rivenfjord/blob/master/CONTRIBUTING.md)
+for branch setup and pull request guidance. This page covers local development
+and verification.
+
 Start with the [architecture](concepts/architecture.md) and
 [feature matrix](status.md). The repository's
 [development guide](https://github.com/sandsaber/Rivenfjord/blob/master/AGENTS.md)
