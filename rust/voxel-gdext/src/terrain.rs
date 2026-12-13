@@ -367,6 +367,21 @@ impl PendingCollisionGeometry {
         self.indices.is_empty() || self.vertices.is_empty()
     }
 
+    /// Expand indexed triangles directly into Godot's packed storage. Keep
+    /// the winding and skip invalid indices just as the append loop did.
+    fn write_faces(&self, faces: &mut [Vector3]) -> usize {
+        debug_assert_eq!(faces.len(), self.indices.len());
+        let mut written = 0;
+        for &index in &self.indices {
+            let vertex_index = usize::try_from(index).unwrap_or(usize::MAX);
+            if let Some(&vertex) = self.vertices.get(vertex_index) {
+                faces[written] = vertex;
+                written += 1;
+            }
+        }
+        written
+    }
+
     /// Resolves the collision geometry from a mesher output. When the mesher
     /// produced an explicit collision surface it is copied verbatim. Otherwise,
     /// when the mesher reports a sub-surface prefix of the first visual
@@ -2158,6 +2173,20 @@ mod render_state_tests {
         state.accept(key(Vector3i::zero(), 0, 1));
         state.accept(key(Vector3i::zero(), 1, 2));
         assert_eq!(state.len(), 2);
+    }
+
+    #[test]
+    fn collision_faces_preserve_winding_and_skip_invalid_indices() {
+        let a = Vector3::new(1.0, 0.0, 0.0);
+        let b = Vector3::new(0.0, 1.0, 0.0);
+        let c = Vector3::new(0.0, 0.0, 1.0);
+        let collision = PendingCollisionGeometry {
+            vertices: vec![a, b, c],
+            indices: vec![2, 0, 1, -1, 1, 3, 0, 2],
+        };
+        let mut faces = [Vector3::ZERO; 8];
+        let written = collision.write_faces(&mut faces);
+        assert_eq!(&faces[..written], &[c, a, b, b, a, c]);
     }
 
     #[test]
@@ -4130,7 +4159,8 @@ pub(crate) fn is_generator_resource(resource: &Gd<Resource>) -> bool {
         VoxelGeneratorFlat, VoxelGeneratorHeightmap, VoxelGeneratorImage, VoxelGeneratorNoise,
         VoxelGeneratorNoise2D, VoxelGeneratorWaves,
     };
-    resource.clone().try_cast::<VoxelGeneratorWaves>().is_ok()
+    resource.is_class("VoxelGeneratorFjord")
+        || resource.clone().try_cast::<VoxelGeneratorWaves>().is_ok()
         || resource.clone().try_cast::<VoxelGeneratorFlat>().is_ok()
         || resource.clone().try_cast::<VoxelGeneratorNoise>().is_ok()
         || resource
@@ -4171,6 +4201,12 @@ pub(crate) fn resolve_core_generator(
     use crate::voxel_buffer::VoxelGeneratorGraphGD;
 
     if let Some(res) = resource {
+        if let Ok(fjord) = res
+            .clone()
+            .try_cast::<crate::generators::VoxelGeneratorFjord>()
+        {
+            return fjord.bind().create_core_generator();
+        }
         if let Ok(waves) = res.clone().try_cast::<VoxelGeneratorWaves>() {
             return waves.bind().create_core_generator();
         }
@@ -4203,7 +4239,7 @@ pub(crate) fn resolve_core_generator(
             return script.bind().create_core_generator(&script);
         }
         godot_error!(
-            "generator must be VoxelGeneratorWaves, Flat, Noise, Noise2D, Heightmap, Image, Graph{}; \
+            "generator must be VoxelGeneratorWaves, Fjord, Flat, Noise, Noise2D, Heightmap, Image, Graph{}; \
              falling back to Waves",
             if cfg!(feature = "script-callbacks") {
                 " or VoxelGeneratorScript"
@@ -5090,14 +5126,12 @@ pub(crate) fn set_block_collision(
         return;
     };
     let mut shape = ConcavePolygonShape3D::new_gd();
-    // ConcavePolygonShape3D wants a flat triangle soup: one Vector3 per
-    // corner, three corners per triangle.
+    // Reserve all triangle corners in one call to avoid a Godot call per index.
     let mut faces = PackedVector3Array::new();
-    for &index in &collision.indices {
-        let vertex_index = usize::try_from(index).unwrap_or(usize::MAX);
-        if let Some(vertex) = collision.vertices.get(vertex_index) {
-            faces.push(*vertex);
-        }
+    faces.resize(collision.indices.len());
+    let written = collision.write_faces(faces.as_mut_slice());
+    if written != collision.indices.len() {
+        faces.resize(written);
     }
     shape.set_faces(&faces);
     shape.set_margin(settings.margin);

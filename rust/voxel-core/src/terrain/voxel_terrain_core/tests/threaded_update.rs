@@ -124,3 +124,47 @@ fn stationary_viewer_retries_transient_load_failures_after_loading_resumes() {
             .is_some());
     }
 }
+
+#[test]
+fn limited_ticks_keep_fifo_ownership_and_finish_the_same_frontier() {
+    let mut core = generated_core();
+    core.set_mesh_upload_budget(2);
+    let mut total = 0;
+    for _ in 0..200 {
+        let events = core.try_process(&[viewer()]).unwrap();
+        let uploads = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    VoxelTerrainEvent::MeshBlockEntered(_) | VoxelTerrainEvent::MeshBlockUpdated(_)
+                )
+            })
+            .count();
+        assert!(uploads <= 2);
+        total += uploads;
+        core.wait_for_pending_tasks();
+        // Idle workers can still have unpublished results. Demand is
+        // settled only after the owner received the last mesh as well.
+        if core.pending_task_count() == 0
+            && core
+                .mesh_maps
+                .iter()
+                .flatten()
+                .all(|(_, entry)| entry.accepted_upload.is_some())
+            && events.is_empty()
+        {
+            break;
+        }
+    }
+    assert!(total > 2);
+    assert!(core
+        .mesh_maps
+        .iter()
+        .flatten()
+        .all(|(_, entry)| entry.accepted_upload.is_some()));
+    assert_eq!(core.pending_task_count(), 0);
+    assert!(core.mesh_maps[0][&Vector3i::zero()].visual_active);
+    core.try_process(&[]).unwrap();
+    core.shutdown_and_flush().unwrap();
+}

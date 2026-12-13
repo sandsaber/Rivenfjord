@@ -1262,6 +1262,11 @@
    "reason": "Rust-port helper registered outside the pinned documented public API."
   },
   {
+   "name": "VoxelGeneratorFjord",
+   "source_path": "rust/voxel-gdext/src/generators.rs",
+   "reason": "Seeded coast and cave generator used by the Rivenfjord demo."
+  },
+  {
    "name": "VoxelGeneratorMultipass",
    "source_path": "rust/voxel-gdext/src/resources2.rs",
    "reason": "Noncanonical placeholder name; it is not the deferred upstream VoxelGeneratorMultipassCB API."

@@ -1050,6 +1050,7 @@ pub struct VoxelLodTerrainGD {
     cache_generated_blocks_value: bool,
     full_load_mode_enabled_value: bool,
     threaded_update_enabled_value: bool,
+    mesh_upload_budget: u32,
     use_gpu_generation_value: bool,
     streaming_system_value: i32,
     process_callback_value: i32,
@@ -1357,6 +1358,7 @@ impl INode3D for VoxelLodTerrainGD {
             cache_generated_blocks_value: false,
             full_load_mode_enabled_value: false,
             threaded_update_enabled_value: false,
+            mesh_upload_budget: 0,
             use_gpu_generation_value: false,
             streaming_system_value: 1,
             process_callback_value: 0,
@@ -1618,6 +1620,7 @@ impl INode3D for VoxelLodTerrainGD {
 
 impl VoxelLodTerrainGD {
     fn install_core(&mut self, mut core: voxel_core::terrain::VoxelTerrainCore) {
+        core.set_mesh_upload_budget(self.mesh_upload_budget as usize);
         // A full-load worker owns its original settings. Reconcile changes
         // made in the inspector while the unpublished world was loading.
         if let Err(error) = core.try_set_mesh_block_size(self.mesh_block_size_value) {
@@ -2782,6 +2785,20 @@ impl VoxelLodTerrainGD {
             }
         }
         self.threaded_update_enabled_value = enabled;
+    }
+
+    /// Optional per-tick limit for expensive uploads and collider builds.
+    #[func]
+    fn set_mesh_upload_budget(&mut self, uploads: u32) {
+        self.mesh_upload_budget = uploads;
+        if let Some(core) = &mut self.core {
+            core.set_mesh_upload_budget(uploads as usize);
+        }
+    }
+
+    #[func]
+    fn get_mesh_upload_budget(&self) -> u32 {
+        self.mesh_upload_budget
     }
 
     /// Whether blocks are generated on the GPU. The GPU path is deferred,

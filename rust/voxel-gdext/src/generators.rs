@@ -2599,3 +2599,68 @@ mod generator_contract_tests {
         );
     }
 }
+
+/// Seeded terrain used by the Rivenfjord demo. The queries and the paging
+/// workers share the same immutable field, including the cliff openings.
+#[derive(GodotClass)]
+#[class(base = Resource, tool)]
+pub struct VoxelGeneratorFjord {
+    base: Base<Resource>,
+    #[export]
+    #[var(get = get_seed, set = set_seed)]
+    seed: i32,
+    field: Arc<voxel_core::generators::fjord::Fjord>,
+}
+
+#[godot_api]
+impl IResource for VoxelGeneratorFjord {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            seed: 731,
+            field: Arc::new(voxel_core::generators::fjord::Fjord::new(731)),
+        }
+    }
+}
+
+impl VoxelGeneratorFjord {
+    pub(crate) fn create_core_generator(&self) -> SharedVoxelGenerator {
+        self.field.clone()
+    }
+}
+
+#[godot_api]
+impl VoxelGeneratorFjord {
+    #[func]
+    fn get_seed(&self) -> i32 {
+        self.seed
+    }
+
+    #[func]
+    fn set_seed(&mut self, seed: i32) {
+        if seed != self.seed {
+            self.field = Arc::new(voxel_core::generators::fjord::Fjord::new(seed));
+            self.seed = seed;
+        }
+    }
+
+    #[func]
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.field.height(x, z)
+    }
+
+    #[func]
+    fn sdf_at(&self, x: f32, y: f32, z: f32) -> f32 {
+        self.field.sdf(x, y, z)
+    }
+
+    #[func]
+    fn generate_block(
+        &self,
+        mut out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        origin_in_voxels: Vector3,
+        lod: i32,
+    ) {
+        generate_core_block_into_gd(self.field.as_ref(), &mut out_buffer, origin_in_voxels, lod);
+    }
+}
