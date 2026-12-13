@@ -18,17 +18,18 @@ static SLAB_HELPERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 struct SlabPermit(usize);
 
 impl SlabPermit {
-    fn reserve(count: usize, columns: usize) -> Self {
+    fn reserve(count: usize, columns: usize, complex: bool) -> Self {
         use std::sync::atomic::Ordering;
-        if count <= 65_536 || columns < 2 || cfg!(target_arch = "wasm32") {
+        let grain = if complex { 8_192 } else { 32_768 };
+        if count <= grain * 2 || columns <= 8 || cfg!(target_arch = "wasm32") {
             return Self(0);
         }
         let cap = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .div_ceil(2)
-            .min(8)
+            .min(if complex { 12 } else { 8 })
             - 1;
-        let wanted = (count / 32_768).min(columns).saturating_sub(1);
+        let wanted = count.div_ceil(grain).min(columns.div_ceil(8)) - 1;
         let mut added = 0;
         let _ = SLAB_HELPERS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
             added = cap.saturating_sub(used).min(wanted);
@@ -268,31 +269,37 @@ impl SourceMesh {
             .map_err(|_| "cannot allocate voxel grid")?;
         result.resize(count, 0);
         let columns = count / sy as usize;
-        let permits = SlabPermit::reserve(count, columns);
+        // A detailed source costs more per sample even on a small grid.
+        // Device validation only needs occasional exact distances.
+        let complex = self.triangles.len() >= 256 && device.is_none();
+        let permits = SlabPermit::reserve(count, columns, complex);
         if permits.0 == 0 {
             self.fill_columns(origin, pitch, size, 0, &mut result, device)?;
         } else {
-            // Derive coordinates from the global sample index, preserving
-            // the exact rounding and ordering of a single-threaded bake.
-            let stride = columns.div_ceil(permits.0 + 1) * sy as usize;
+            // BVH cost varies across the grid. Share small contiguous batches
+            // and release the iterator lock before processing each batch.
+            let stride = (columns / ((permits.0 + 1) * 8)).max(8) * sy as usize;
+            let chunks = std::sync::Mutex::new(result.chunks_mut(stride).enumerate());
+            let run = || -> Result<(), &'static str> {
+                loop {
+                    let chunk = chunks.lock().unwrap_or_else(|e| e.into_inner()).next();
+                    let Some((index, output)) = chunk else {
+                        return Ok(());
+                    };
+                    self.fill_columns(origin, pitch, size, index * stride, output, device)?;
+                }
+            };
             std::thread::scope(|scope| -> Result<(), &'static str> {
-                let mut chunks = result.chunks_mut(stride);
-                let Some(first) = chunks.next() else {
-                    return Err("empty object grid");
-                };
-                let mut jobs = Vec::new();
-                for (n, chunk) in chunks.enumerate() {
-                    let offset = (n + 1) * stride;
+                let mut jobs = Vec::with_capacity(permits.0);
+                for _ in 0..permits.0 {
                     jobs.push(
                         std::thread::Builder::new()
                             .name("RivenGrid".to_owned())
-                            .spawn_scoped(scope, move || {
-                                self.fill_columns(origin, pitch, size, offset, chunk, device)
-                            })
+                            .spawn_scoped(scope, run)
                             .map_err(|_| "could not start a grid worker")?,
                     );
                 }
-                self.fill_columns(origin, pitch, size, 0, first, device)?;
+                run()?;
                 for job in jobs {
                     job.join().map_err(|_| "grid worker stopped")??;
                 }
@@ -364,9 +371,9 @@ impl SourceMesh {
                         return Err("device distance validation failed");
                     }
                 }
-                let hit = self.tree.nearest(&self.triangles, p, limit);
-                let magnitude = (hit.squared.sqrt() * scale).round() as i16;
-                *sample = if winding != 0 && hit.squared > 0.0 {
+                let squared = self.tree.squared_distance(&self.triangles, p, limit);
+                let magnitude = (squared.sqrt() * scale).round() as i16;
+                *sample = if winding != 0 && squared > 0.0 {
                     -magnitude.max(1)
                 } else {
                     magnitude

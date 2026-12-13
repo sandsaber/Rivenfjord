@@ -1,5 +1,5 @@
-//! Median-split tree. Both traversals recurse only through the balanced tree
-//! (at most 19 levels at the source limit), with no heap traversal stack.
+//! Spatial splits with a median fallback. Each child has at most three
+//! quarters of its parent's triangles, bounding the recursive traversal.
 
 use super::{cross, dot, wide, SourceTriangle};
 use crate::math::{vector3::math as v3, Vector3d, Vector3f};
@@ -83,10 +83,22 @@ impl Bvh {
             let [a, b, c] = faces[i as usize].vertices;
             f64::from(a.axis(axis)) + f64::from(b.axis(axis)) + f64::from(c.axis(axis))
         };
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |&i, &j| {
-            center(i).total_cmp(&center(j)).then(i.cmp(&j))
-        });
+        // Prefer a geometric split to reduce overlap on curved meshes.
+        // Compare sums of three vertex coordinates, as in center().
+        let plane = (f64::from(lo.axis(axis)) + f64::from(hi.axis(axis))) * 1.5;
+        let mut mid = 0;
+        for i in 0..order.len() {
+            if center(order[i]) < plane {
+                order.swap(i, mid);
+                mid += 1;
+            }
+        }
+        if mid.min(order.len() - mid) < order.len().div_ceil(4) {
+            mid = order.len() / 2;
+            order.select_nth_unstable_by(mid, |&i, &j| {
+                center(i).total_cmp(&center(j)).then(i.cmp(&j))
+            });
+        }
         let (left, right) = order.split_at_mut(mid);
         Self::build(faces, nodes, left, start);
         nodes[parent].count = 0;
@@ -114,11 +126,23 @@ impl Bvh {
             weights: [0.0; 3],
             squared: limit,
         };
-        self.search(0, faces, wide(p), &mut best, &accept);
+        self.search::<true>(0, faces, wide(p), &mut best, &accept);
         best
     }
 
-    fn search(
+    /// Dense grid sampling only consumes the distance. Avoid materializing
+    /// barycentric weights and resolving ties for every grid point.
+    pub fn squared_distance(&self, faces: &[SourceTriangle], p: Vector3f, limit: f64) -> f64 {
+        let mut best = Hit {
+            index: u32::MAX,
+            weights: [0.0; 3],
+            squared: limit,
+        };
+        self.search::<false>(0, faces, wide(p), &mut best, &|_| true);
+        best.squared
+    }
+
+    fn search<const ATTRIBUTES: bool>(
         &self,
         id: usize,
         faces: &[SourceTriangle],
@@ -138,10 +162,10 @@ impl Bvh {
                 ((r, right), (l, left))
             };
             if near.0 <= best.squared {
-                self.search(near.1, faces, p, best, accept);
+                self.search::<ATTRIBUTES>(near.1, faces, p, best, accept);
             }
             if far.0 <= best.squared {
-                self.search(far.1, faces, p, best, accept);
+                self.search::<ATTRIBUTES>(far.1, faces, p, best, accept);
             }
         } else {
             for &index in &self.order[node.start as usize..(node.start + node.count) as usize] {
@@ -149,7 +173,12 @@ impl Bvh {
                     continue;
                 }
                 let (squared, weights) = closest(p, faces[index as usize].vertices.map(wide));
-                if squared < best.squared || (squared == best.squared && index < best.index) {
+                if !ATTRIBUTES {
+                    if squared < best.squared {
+                        best.squared = squared;
+                    }
+                } else if squared < best.squared || (squared == best.squared && index < best.index)
+                {
                     *best = Hit {
                         index,
                         weights,
@@ -215,6 +244,7 @@ fn crossing(p: Vector3d, [a, b, c]: [Vector3d; 3]) -> Option<Crossing> {
 
 /// Squared distance and barycentric coordinates of the closest point. For
 /// exterior projections only the edges facing the query can be closest.
+#[inline(always)]
 pub(super) fn closest(p: Vector3d, [a, b, c]: [Vector3d; 3]) -> (f64, [f64; 3]) {
     let ab = b - a;
     let ac = c - a;
