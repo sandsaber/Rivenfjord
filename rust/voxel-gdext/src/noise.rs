@@ -1609,6 +1609,9 @@ impl FastNoise2GD {
         };
         let (w, h) = (width as u32, height as u32);
         if stride != 0 && !image.has_mipmaps() {
+            // Image.set_pixel switched from truncation to rounding for
+            // byte channels in Godot 4.8. Both runtimes load the same library.
+            let round_bytes = godot::init::GdextBuild::since_api("4.8");
             let mut bytes = PackedByteArray::new();
             bytes.resize(pixel_count as usize * stride);
             let dst = bytes.as_mut_slice();
@@ -1618,7 +1621,9 @@ impl FastNoise2GD {
                 if format == Format::RF {
                     pixel.copy_from_slice(&gray.to_ne_bytes());
                 } else {
-                    pixel.fill((gray * 255.0) as u8);
+                    let scaled = gray * 255.0;
+                    let channel = if round_bytes { scaled.round() } else { scaled };
+                    pixel.fill(channel as u8);
                     if stride == 4 {
                         pixel[3] = 255;
                     }
