@@ -1,11 +1,19 @@
 # Performance
 
-The tests use Godot 4.7.2 on Linux x86-64, a Ryzen AI Max+ 395 and a
+The tests use Godot 4.7.2 and 4.8 on Linux x86-64, a Ryzen AI Max+ 395 and a
 release GDExtension. Choose the workload closest to your game. Loading a
 mesh for the first time, applying a brush to a prepared grid and simulating
 a pile of loose masonry stress different parts of the engine.
 
 ## Rendering the fortress
+
+The [Godot 4.8 measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/godot-4.8/README.md)
+use the release at `2d7b2509` with Godot Physics, Vulkan Mobile and Smooth
+surfaces. Each route runs for 36 seconds after warm-up. The report
+includes the 218.56 ms frame observed during one shared-load wall edit
+trial. That stall did not recur on the second pass.
+
+### Earlier resolution comparison
 
 The hardware measurements below used the Radeon 8060S, Mesa RADV 26.3.2,
 Vulkan Mobile, Xwayland, seed 731 and revision `54b2881f`. The demo kept
@@ -38,8 +46,8 @@ includes the frame-time distribution and the cost of adding the fortress.
 The third interruption occurred during a ten-minute 1080p Smooth test of
 the default Linux archive at `98d6c9b2`. About 324 seconds after launching
 the test script, AMDGPU reported a graphics queue timeout. The monitor
-stopped the test. Godot wrote no final report, so the frame rate and
-long-term stability of this build remain unverified on the Radeon.
+stopped the test. Godot wrote no final report. The later short trials
+on `2d7b2509` still leave long-term Radeon stability unverified.
 The [incident record](measurements/radeon-endurance.json) contains the
 launch arguments, checksums and kernel timeline. The
 [40 host samples](measurements/radeon-endurance.csv) cover only the interval
