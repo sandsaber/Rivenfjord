@@ -127,7 +127,6 @@ func _sample(world, now: int, phase: String) -> void:
 		"loads": terrain.blocks_loaded, "unloads": terrain.blocks_unloaded,
 		"meshes": terrain.meshes_built, "tasks": engine.thread_pools.general.tasks,
 		"workers": engine.thread_pools.general.active_threads,
-		"voxel_bytes": engine.memory_pools.voxel_used,
 		"fortress": world.fortress.stats()
 	}
 	if now > _sample_us and frames.size() > _sample_index:
@@ -217,6 +216,7 @@ func finish(world) -> Dictionary:
 		"adapter": RenderingServer.get_video_adapter_name(),
 		"viewport": str(world.get_viewport().size), "godot": Engine.get_version_info().string,
 		"cpu": OS.get_processor_name(), "logical_cpus": OS.get_processor_count(), "host_cpus": _host_cpus,
+		"physics_backend": world.get_world_3d().direct_space_state.get_class(),
 		"gpu_utilization_file": _gpu_file, "vsync_mode": DisplayServer.window_get_vsync_mode(),
 		"max_fps": Engine.max_fps, "wall_seconds": elapsed, "frames": frames.size(),
 		"drawn": Engine.get_frames_drawn() - _first_draw,
@@ -227,6 +227,8 @@ func finish(world) -> Dictionary:
 		"gpu_ms_p50_p95_p99_p999_max": quantiles(gpu), "gpu_samples": gpu.size(),
 		"render_cpu_ms_p50_p95_p99_p999_max": quantiles(cpu), "render_cpu_samples": cpu.size(),
 		"sample_p50_p95_p99_p999_max": info, "phases": _phases,
+		"loads_per_second": (terrain.blocks_loaded - _initial_terrain.blocks_loaded) / maxf(elapsed, .001),
+		"meshes_per_second": (terrain.meshes_built - _initial_terrain.meshes_built) / maxf(elapsed, .001),
 		"blocks_loaded": terrain.blocks_loaded - _initial_terrain.blocks_loaded,
 		"blocks_unloaded": terrain.blocks_unloaded - _initial_terrain.blocks_unloaded,
 		"meshes_built": terrain.meshes_built - _initial_terrain.meshes_built,

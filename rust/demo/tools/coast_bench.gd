@@ -331,14 +331,17 @@ func _collapse(t: float, draining: bool) -> void:
 		if t >= until or draining:
 			_stage = "idle"
 			if not draining and _seconds - t > (2.0 if staggered else 1.0):
+				_phase = "reset"
 				_stage = "reset"
 				fort.reset()
 			else:
 				_stage = "idle" if draining else "last_wave"
 		elif _phase != "impact":
 			_phase = "settling"
-	if _stage == "last_wave" and draining:
-		_stage = "idle"
+	if _stage == "last_wave":
+		_phase = "settling"
+		if draining:
+			_stage = "idle"
 
 
 func _track_bodies(debris, damage: bool) -> void:

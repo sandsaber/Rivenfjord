@@ -31,7 +31,7 @@ var _saved := {}
 var _resident := true
 var _loading_error := false
 var _retries := {}
-var _stats := {"edits": 0, "collapsed": 0, "prepared": 0, "cache_hits": 0,
+var _stats := {"peak_queued": 0, "edits": 0, "collapsed": 0, "prepared": 0, "cache_hits": 0,
 	"failed": 0, "prepare_us": 0, "mesh_us": 0, "apply_us": 0, "collider_us": 0,
 	"visible_us": 0, "unloads": 0, "loads": 0}
 
@@ -89,6 +89,7 @@ func _schedule(id: String) -> void:
 	if not _pending.has(id):
 		_pending[id] = true
 		_times[id] = Time.get_ticks_usec()
+		_stats.peak_queued = maxi(_stats.peak_queued, _pending.size() + _falling.size())
 
 
 func _actor_failed(reason: String, id: String) -> void:
@@ -188,6 +189,7 @@ func _pump() -> void:
 	if _recheck and _in_flight.is_empty() and _pending.is_empty():
 		_recheck = false
 		_falling = _graph.newly_unsupported()
+		_stats.peak_queued = maxi(_stats.peak_queued, _pending.size() + _falling.size())
 	# Revalidate unsent requests when a new repair changes the support graph.
 	if _pending.size() > _in_flight.size():
 		return
