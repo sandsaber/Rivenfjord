@@ -33,7 +33,12 @@ through the masonry, restore it, then fly down to the bridge and remove
 both supports of a span. The engine finds detached pieces and hands
 them to Godot as editable rigid bodies.
 
-![In-game recording of towers and bridge sections losing support](doc/source/images/shattered/collapse.webp)
+![Four falling rocks punch through the north wall and bring down the tower roof](doc/source/images/shattered/collapse.webp)
+
+or [run the rockfall example](doc/source/shattered-coast.md#record-the-rockfall).
+Jolt supplies the contacts. Each impact cuts the piece it actually hits.
+When the supports give way, intact sections carry their original trim
+and flags as they fall.
 
 | Smooth cut | Cube cut |
 | --- | --- |

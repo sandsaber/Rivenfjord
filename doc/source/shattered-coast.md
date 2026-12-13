@@ -60,7 +60,12 @@ explains how to apply the same tools to your own models.
 
 ## Watch a structure lose support
 
-![A live simulation of the north wall and two towers collapsing after cuts to their foundations](images/shattered/collapse.webp)
+![The first rock opens a window-sized hole. Three more strikes release parts of the north curtain and towers.](images/shattered/collapse.webp)
+
+The first rock
+opens a hole in the curtain wall. The other three hits damage the two
+towers and the masonry below the windows. The clip uses Jolt Physics.
+The animated preview blends the end back into the opening over 0.4 seconds.
 
 To try the bridge, fly below it and cut through **both** piers that hold
 up the middle span. A small hole leaves a load path around it. Extend
@@ -71,11 +76,6 @@ the physics simulation in waves.
 | Before foundation cuts | After the fall begins |
 | --- | --- |
 | ![The intact curtain and bridge](images/shattered/intact.webp) | ![The towers and span drop away from the curtain](images/shattered/fallen.webp) |
-
-The animation records Godot stepping the actual physics simulation at
-30 frames per second. The capture script submits six box cuts, then records
-the response. It supplies no fragment trajectories. Timing measurements
-use a separate uncapped run.
 
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
@@ -89,6 +89,39 @@ wall changes its own field. It does not recall pieces already in flight.
 The pool defaults to 64 bodies and a 90-second lifetime. When full, it
 retires sleeping or older pieces to make room. A limited number of boxes
 can bridge small holes in a moving piece.
+
+## Record the rockfall
+
+The [capture script](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/capture-rockfall.gd)
+loads the existing world in an isolated test session. Its four rocks
+start at different edges of the camera view. Godot integrates their
+motion and reports the first contact. The script sends a capsule cut
+into the struck actor from that point. Larger rocks get wider brushes.
+Dust and stone chips mark the impact while the mesh rebuilds.
+
+The example passes part of the rock's momentum to newly released pieces
+near the contact. Intact pieces use their original meshes and decorations
+on the moving bodies. Directly damaged pieces use rebuilt surfaces.
+The brush sizes and impulse limits are gameplay choices. The script
+does not prescribe which pieces detach or their subsequent paths.
+
+From `rust/`, use the Jolt demo archive and a fresh data folder on Linux.
+The recording takes one image per physics tick. Allow space for 516 PNGs.
+
+```sh
+python3 scripts/package-fjord.py --jolt
+work=$(mktemp -d)
+unzip -q target/packages/Rivenfjord-linux-x86_64-jolt.zip -d "$work"
+XDG_DATA_HOME="$work/data" bash "$work/Rivenfjord/start.sh" \
+    --resolution 1280x720 --fixed-fps 60 --script "$PWD/scripts/capture-rockfall.gd"
+bash scripts/encode-rockfall.sh "$work/data/godot/app_userdata/Rivenfjord/rockfall" "$work/video"
+```
+
+For a contact and motion check without saving frames, add `--headless`
+to the Godot invocation and skip encoding. Require `ROCKFALL PASS` and
+a clean exit. The recorded run released 19 bodies. Scheduling and contact
+order can change the final pile. This fixed-step capture is separate from
+the [uncapped performance measurements](performance.md).
 
 ## Leave and return
 
