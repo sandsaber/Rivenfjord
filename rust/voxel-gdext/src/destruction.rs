@@ -431,7 +431,7 @@ impl RivenVolumeGD {
         self.current.as_ref().map_or(0, |o| o.tiles.len() as i64)
     }
     #[func]
-    fn take_tiles(&mut self, limit: i32) -> VarArray {
+    fn take_tiles(&mut self, limit: i32, #[opt(default = false)] collision: bool) -> VarArray {
         let mut out = VarArray::new();
         if self.pending.is_some() {
             return out;
@@ -441,7 +441,7 @@ impl RivenVolumeGD {
                 .tiles
                 .drain(..(limit.max(0) as usize).min(state.tiles.len()))
             {
-                out.push(&upload(tile).to_variant());
+                out.push(&upload(tile, collision).to_variant());
             }
         }
         out

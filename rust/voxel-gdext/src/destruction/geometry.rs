@@ -95,7 +95,7 @@ pub(super) fn extract(
     Ok(faces)
 }
 
-pub(super) fn upload(tile: Tile) -> VarDictionary {
+pub(super) fn upload(tile: Tile, collision: bool) -> VarDictionary {
     let mut out = VarDictionary::new();
     let c = tile.coordinate;
     out.set("coord", Vector3i::new(c.x, c.y, c.z));
@@ -104,8 +104,14 @@ pub(super) fn upload(tile: Tile) -> VarDictionary {
         out.set("mesh", &Variant::nil());
     } else {
         let mut mesh = ArrayMesh::new_gd();
+        let mut faces = PackedVector3Array::new();
         for (slot, vertices) in tile.surfaces {
             let positions: PackedVector3Array = vertices.iter().map(|v| gd(v.position)).collect();
+            // Static collision consumes the same unindexed triangle list.
+            // Retain CPU positions before upload to avoid a GPU readback.
+            if collision {
+                faces.extend_array(&positions);
+            }
             let normals: PackedVector3Array = vertices.iter().map(|v| gd(v.normal)).collect();
             let tangents: PackedFloat32Array = vertices.iter().flat_map(|v| v.tangent).collect();
             let colors: PackedColorArray = vertices
@@ -138,6 +144,9 @@ pub(super) fn upload(tile: Tile) -> VarDictionary {
             });
         }
         out.set("mesh", &mesh);
+        if collision {
+            out.set("faces", &faces);
+        }
     }
     out.set("slots", &slots);
     out

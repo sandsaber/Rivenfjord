@@ -1,0 +1,445 @@
+@tool
+extends Node3D
+## A static destructible actor. Assign source_mesh in the Inspector, or add
+## the actor to the tree and call setup() once. All public distances are metres.
+
+const Template = preload("fracture_template.gd")
+const Tiles = preload("fracture_tiles.gd")
+const Effects = preload("fracture_effects.gd")
+const MAX_STROKES := 128
+
+enum Phase { COLD, PREPARING, READY, MESHING, APPLYING }
+enum Activation { FIRST_HIT, EAGER, MANUAL }
+
+signal prepared
+signal scheduled
+signal changed
+signal failed(reason: String)
+signal fragments_ready(parts: Array)
+
+@export var source_mesh: MeshInstance3D
+## Select the shapes belonging to this mesh on a shared StaticBody3D.
+@export var source_shapes: Array[CollisionShape3D]
+@export_flags_3d_physics var layer := 8
+@export_enum("Smooth", "Cubes") var mode := 0
+@export_enum("First hit", "Eager", "Manual") var activation := 0
+@export_range(0.00001, 100000.0, 0.00001, "exp", "suffix:m") var pitch := 0.25
+@export_range(0, 32) var margin := 0
+@export var adaptive := true
+@export var threaded := true
+@export var prepared_resource: Template
+@export_tool_button("Bake source grid", "Mesh") var bake = _editor_bake
+
+@export_group("Structure")
+## Face mask -X=1, +X=2, -Y=4, +Y=8, -Z=16, +Z=32. -1 disables splitting.
+@export_range(-1, 63) var support_faces := 4
+@export var anchors: Array[AABB]
+@export_range(0, 128) var max_fragments := 12
+@export_range(1, 65536) var min_samples := 8
+
+@export_group("Finish")
+@export_enum("Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6") var material_id := 1
+@export var interior_material: Material
+## Optional overrides in the order Stone, Wood, Brick, Concrete, Metal, Glass.
+@export var build_materials: Array[Material]
+
+@export_group("Frame budgets")
+## Soft budget. One tile always finishes its geometry and collision together.
+@export_range(1, 50000, 1, "suffix:us") var apply_budget_us := 1400
+@export_range(1, 128) var tiles_per_frame := 8
+@export_range(0, 10000, 1, "suffix:us") var effect_budget_us := 400
+@export_range(0, 64) var dust_count := 9
+@export_range(0, 64) var chip_count := 12
+@export_range(0, 32) var max_emitters := 6
+
+## An external scheduler can share one main-thread budget across many actors.
+var managed := false
+var volume
+var initial_solid_count := -1
+var _phase := Phase.COLD
+var _source_scale := Vector3.ONE
+var _slots: Array[Material] = []
+var _tiles: Tiles
+var _pending: Array[Array] = []
+var _saved := PackedByteArray()
+var _rollback
+var _visible_grid := false
+var _encoded := ""
+var _redraw := false
+var _pumping := false
+var _release_once := false
+var _last_error := ""
+var _bursts: Array[Array] = []
+var _particles: Node3D
+var _stats := {"prepare_us": 0, "mesh_us": 0, "cache_hit": false, "collider_us": 0,
+	"apply_us": 0, "tiles": 0, "effects_us": 0, "prepared_resource": false}
+
+
+func _ready() -> void:
+	set_process(false)
+	if not Engine.is_editor_hint() and source_mesh and not _tiles:
+		setup(source_mesh)
+
+
+func _exit_tree() -> void:
+	_release()
+
+
+func _release() -> void:
+	if _tiles:
+		_tiles.release()
+	_tiles = null
+	_slots.clear()
+	_pending.clear()
+	_bursts.clear()
+	_saved.clear()
+	_visible_grid = false
+	_redraw = false
+	_rollback = null
+	volume = null
+	initial_solid_count = -1
+	if is_instance_valid(_particles):
+		_particles.queue_free()
+		_particles = null
+	_phase = Phase.COLD
+
+
+func _error(reason: String) -> bool:
+	_last_error = reason
+	failed.emit(reason)
+	return false
+
+
+static func _scale_of(pose: Transform3D) -> Vector3:
+	if not pose.is_finite():
+		return Vector3.ZERO
+	var size := pose.basis.get_scale().abs()
+	if size[size.min_axis_index()] < 0.000001:
+		return Vector3.ZERO
+	if pose.basis.determinant() < 0:
+		size.x = -size.x
+	var rotation := pose.basis * Basis.from_scale(Vector3.ONE / size)
+	if not rotation.is_equal_approx(rotation.orthonormalized()):
+		return Vector3.ZERO
+	return size
+
+
+func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
+	if _tiles or not is_inside_tree() or not is_instance_valid(source) or not source.is_inside_tree() \
+			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
+		return _error("Expected a live static source outside the actor and a valid layer")
+	if not ClassDB.class_exists("RivenVolume"):
+		return _error("The RivenVolume extension is unavailable")
+	_source_scale = _scale_of(source.global_transform)
+	if _source_scale == Vector3.ZERO:
+		return _error("The source transform is singular or sheared")
+	_saved.clear()
+	if not saved.is_empty():
+		var encoded: Variant = saved.get("delta")
+		if not encoded is String or encoded.is_empty() or encoded.length() > 64 * 1024 * 1024:
+			return _error("Invalid destruction snapshot")
+		_saved = Marshalls.base64_to_raw(encoded)
+		if _saved.is_empty() or saved.get("mode", mode) not in [0, 1, 0.0, 1.0]:
+			return _error("Invalid delta or mesh mode")
+		mode = int(saved.get("mode", mode))
+	top_level = true
+	global_transform = source.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / _source_scale), Vector3.ZERO)
+	var tiles := Tiles.new()
+	var reason := tiles.attach(self, source, _source_scale, layer, source_shapes)
+	if not reason.is_empty():
+		return _error(reason)
+	_tiles = tiles
+	source_mesh = source
+	for i in source.mesh.get_surface_count():
+		_slots.append(source.get_active_material(i))
+	if activation == Activation.EAGER or not _saved.is_empty():
+		if not prepare():
+			_release()
+			return false
+	return true
+
+
+func material_count() -> int:
+	return _slots.size()
+
+
+func material_for(slot: int) -> Material:
+	if slot >= 0:
+		return _slots[slot] if slot < _slots.size() else null
+	if slot == -1 and interior_material:
+		return interior_material
+	var id := material_id if slot == -1 else -slot - 1
+	if id < 1 or id > 6:
+		return null
+	if id <= build_materials.size() and build_materials[id - 1]:
+		return build_materials[id - 1]
+	return Effects.finish(id)
+
+
+func stats() -> Dictionary:
+	return _stats.duplicate()
+
+
+func is_busy() -> bool:
+	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING] or not _pending.is_empty() or _redraw
+
+
+func solid_count() -> int:
+	if not volume or _phase == Phase.PREPARING:
+		return -1
+	return volume.solid_count()
+
+
+func snapshot() -> Dictionary:
+	if not _visible_grid or is_busy():
+		return {}
+	return {"delta": _encoded, "mode": mode}
+
+
+func bake_resource(source: MeshInstance3D) -> Template:
+	if not is_instance_valid(source) or not source.mesh or not source.is_inside_tree() \
+			or not ClassDB.class_exists("RivenVolume"):
+		_error("Baking requires RivenVolume and a live mesh source")
+		return null
+	var size := _scale_of(source.global_transform)
+	var baker = ClassDB.instantiate("RivenVolume")
+	if size == Vector3.ZERO or not baker.prepare(source.mesh, size, pitch, margin, adaptive, false) or baker.poll() != 1:
+		_error("Could not bake mesh. " + baker.error_message())
+		return null
+	var resource := Template.new()
+	resource.data = baker.prepared_data()
+	if resource.data.is_empty():
+		_error(baker.error_message())
+		return null
+	resource.pitch = pitch
+	resource.margin = margin
+	resource.adaptive = adaptive
+	return resource
+
+
+func _editor_bake() -> void:
+	var resource := bake_resource(source_mesh)
+	if not resource:
+		push_error(_last_error)
+		return
+	prepared_resource = resource
+	notify_property_list_changed()
+	if Engine.is_editor_hint() and Engine.has_singleton("EditorInterface"):
+		Engine.get_singleton("EditorInterface").mark_scene_as_unsaved()
+
+
+func prepare() -> bool:
+	if not _tiles or not is_instance_valid(source_mesh) or not source_mesh.mesh:
+		return _abort("Call setup with a static mesh first")
+	if _phase != Phase.COLD:
+		return true
+	volume = ClassDB.instantiate("RivenVolume")
+	var cached := prepared_resource
+	if cached and cached.pitch == pitch and cached.margin == margin and cached.adaptive == adaptive:
+		if not volume.load_prepared(source_mesh.mesh, _source_scale, cached.data):
+			return _abort(volume.error_message())
+		_stats.prepared_resource = true
+	elif not volume.prepare(source_mesh.mesh, _source_scale, pitch, margin, adaptive, threaded):
+		return _abort(volume.error_message())
+	_phase = Phase.PREPARING
+	return _advance()
+
+
+func sculpt(world_hit: Vector3, normal: Vector3, radius: float, add: bool) -> bool:
+	if not normal.is_normalized():
+		return false
+	var step := pitch
+	if volume and _phase == Phase.READY:
+		step = volume.actual_pitch()
+	var offset := normal * minf(step * 0.5, radius * 0.5)
+	return stroke(1 if add else 0, world_hit + (offset if add else -offset), Vector3.ONE * radius)
+
+
+## Operations: cut, build, restore. Shapes: sphere, box, capsule, mesh stamp.
+## Box half-extents and stamp scales follow the actor axes.
+func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 0,
+		world_end: Vector3 = Vector3.ZERO, stamp: Mesh = null) -> bool:
+	if not _tiles or operation not in [0, 1, 2] or shape not in [0, 1, 2, 3] \
+			or not world_point.is_finite() or not world_end.is_finite() or not extent.is_finite() \
+			or extent.x <= 0 or (shape in [1, 3] and (extent.y <= 0 or extent.z <= 0)) \
+			or (shape == 3 and not stamp) or material_id < 1 or material_id > 6:
+		return false
+	if _phase == Phase.COLD and activation == Activation.MANUAL:
+		return _error("Manual activation requires prepare() before editing")
+	if _pending.size() >= MAX_STROKES:
+		return _error("Stroke queue is full")
+	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material_id, stamp])
+	if _phase == Phase.COLD:
+		return prepare()
+	return _advance() if _phase == Phase.READY else true
+
+
+func switch_mode(new_mode: int) -> bool:
+	if new_mode not in [0, 1]:
+		return false
+	mode = new_mode
+	if _phase == Phase.READY and volume.get_mode() != mode:
+		_redraw = _visible_grid
+		return _advance()
+	return true
+
+
+func _abort(reason: String) -> bool:
+	_release_once = false
+	_pending.clear()
+	_bursts.clear()
+	_redraw = false
+	set_process(false)
+	if _rollback:
+		volume = _rollback
+		_rollback = null
+		mode = volume.get_mode()
+		_phase = Phase.READY
+	elif not _visible_grid:
+		volume = null
+		_phase = Phase.COLD
+	else:
+		_phase = Phase.READY
+	return _error(reason)
+
+
+func release_supports() -> bool:
+	if is_busy() or not _tiles:
+		return false
+	_release_once = true
+	_redraw = true
+	if _phase == Phase.COLD:
+		return prepare()
+	return _advance()
+
+
+func advance_work() -> void:
+	if managed and is_busy():
+		_advance()
+
+
+func _process(_delta: float) -> void:
+	_advance()
+
+
+func _advance() -> bool:
+	if _pumping:
+		return true
+	_pumping = true
+	var ok := _step()
+	_pumping = false
+	set_process(not managed and is_busy())
+	if managed and is_busy():
+		scheduled.emit()
+	return ok
+
+
+func _step() -> bool:
+	if not is_instance_valid(source_mesh):
+		return _abort("Source mesh was freed")
+	if _phase == Phase.PREPARING or _phase == Phase.MESHING:
+		var result: int = volume.poll()
+		if result < 0:
+			return _abort(volume.error_message())
+		if result == 0:
+			return true
+		_stats.merge(volume.stats(), true)
+		if _phase == Phase.PREPARING:
+			_phase = Phase.READY
+			initial_solid_count = volume.solid_count()
+			if not _saved.is_empty():
+				if not volume.restore_delta(_saved):
+					return _abort(volume.error_message())
+				_saved.clear()
+				_redraw = true
+			prepared.emit()
+		else:
+			_phase = Phase.APPLYING
+			_tiles.stage(self)
+			_stats.apply_us = 0
+			_stats.collider_us = 0
+			_stats.tiles = 0
+	if _phase == Phase.APPLYING:
+		if not _apply_tiles():
+			return true
+		_visible_grid = true
+		_encoded = Marshalls.raw_to_base64(volume.delta())
+		_rollback = null
+		_phase = Phase.READY
+		_redraw = volume.get_mode() != mode
+		var parts: Array = volume.take_fragments()
+		if not parts.is_empty():
+			fragments_ready.emit(parts)
+		_emit_effects()
+		changed.emit()
+		return true
+	if _phase != Phase.READY:
+		return true
+	if _visible_grid and (not _pending.is_empty() or volume.get_mode() != mode):
+		_rollback = volume.fork_edit()
+		if not _rollback:
+			return _abort(volume.error_message())
+	if volume.get_mode() != mode:
+		if not volume.set_mode(mode):
+			return _abort(volume.error_message())
+		_redraw = _visible_grid or _redraw
+	for request in _pending:
+		var count: int = volume.callv("edit", request)
+		if count < 0:
+			return _abort(volume.error_message())
+		if count > 0:
+			_redraw = true
+			if request[0] == 0 and _bursts.size() < max_emitters:
+				_bursts.append([to_global(request[2]), request[5], request[3].x])
+	_pending.clear()
+	if _redraw:
+		if not _visible_grid:
+			volume.invalidate_all()
+		var boxes := []
+		if not _release_once:
+			boxes.assign(anchors)
+		var faces := 0 if _release_once else support_faces
+		_release_once = false
+		if not volume.rebuild(threaded, faces, max_fragments, min_samples, boxes):
+			return _abort(volume.error_message())
+		_phase = Phase.MESHING
+		_redraw = false
+		if not threaded:
+			return _step()
+	else:
+		_rollback = null
+	return true
+
+
+func _apply_tiles() -> bool:
+	var start := Time.get_ticks_usec()
+	for i in maxi(1, tiles_per_frame):
+		if volume.tiles_left() == 0:
+			break
+		for tile in volume.take_tiles(1, true):
+			_stats.collider_us += _tiles.apply(tile, material_for)
+			_stats.tiles += 1
+		if Time.get_ticks_usec() - start >= apply_budget_us:
+			break
+	var finished: bool = volume.tiles_left() == 0
+	if finished:
+		_tiles.publish()
+	_stats.apply_us += Time.get_ticks_usec() - start
+	return finished
+
+
+func _emit_effects() -> void:
+	var start := Time.get_ticks_usec()
+	if effect_budget_us > 0 and not _bursts.is_empty() and not _particles:
+		_particles = Node3D.new()
+		_particles.name = "Impacts"
+		add_child(_particles)
+	for burst in _bursts:
+		for dust in [true, false]:
+			if Time.get_ticks_usec() - start >= effect_budget_us or _particles.get_child_count() >= max_emitters:
+				break
+			var count := dust_count if dust else chip_count
+			if count > 0:
+				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust)
+	_bursts.clear()
+	_stats.effects_us = Time.get_ticks_usec() - start
