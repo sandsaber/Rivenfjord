@@ -7,3 +7,5 @@ extends Resource
 @export_storage var pitch: float
 @export_storage var margin: int
 @export_storage var adaptive: bool
+## Exact signed scale passed to the native baker. Older resources omit it.
+@export_storage var baked_scale := Vector3.ZERO
