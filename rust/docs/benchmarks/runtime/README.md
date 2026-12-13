@@ -70,6 +70,36 @@ trajectories of different solvers. A separate 1920 × 720 software Vulkan
 capture of the imported panel on 4.7.2 matched the earlier image pixel
 for pixel. On 4.8 the cut counts matched, with small rendering differences.
 
+## Impact collider preparation
+
+The [collider timing check](../../../voxel-core/src/destruction/debris.rs)
+builds 64 real chips from 16 independent contacts on the same wall
+template. It measures the Rust calls `mass_boxes(32)` and `impact_hull`
+on all 64 fragments. Fracture, scene upload, collision solving, rendering
+and frame pacing are outside the timed section.
+
+| Median per 64 pieces | Before | One mask scan | Speedup |
+| --- | ---: | ---: | ---: |
+| Five pairs | 389.123 µs | 143.382 µs | 2.71× |
+| Five more pairs | 392.994 µs | 146.413 µs | 2.68× |
+
+The [raw observations](../../../../doc/source/measurements/impact-colliders.csv)
+are nanoseconds per batch. Each process reports the median of 11 groups
+of 100 batches. Both series ran the baseline first in each pair with
+the process pinned to logical CPU 10 on the same Linux host. The baseline
+uses the collider from `12f473c7` with the timing fixture added. The new
+implementation in `a8a9360e` checks all three axes for gaps during a
+single pass over the occupancy mask. It shares that mask with island
+analysis. That trades a small scratch buffer for fewer field reads.
+
+Run from `rust/` with the release profile. For an A/B comparison, build
+both versions first, pin their test executables to the same CPU and run
+the same ignored test on each.
+
+```sh
+cargo test --locked --release -p voxel-core --lib impact_collider_batch -- --ignored --nocapture
+```
+
 ## Physical debris in Godot
 
 ![Measured time between physics callbacks for Godot Physics and Jolt](../../../../doc/source/images/performance/physics.svg)

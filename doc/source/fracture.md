@@ -166,6 +166,113 @@ connection for brush-only workflows. Remove the manual spawn callback
 when assigning `debris_pool` to avoid creating duplicate bodies. See the
 [five-stone example](shattered-coast.md#record-the-rockfall).
 
+## Use energy and material strength
+
+Use `wall.collide(contact, inward, 900.0, 20.0, 0.85, 6)` in place of
+the explicit impact in the example above. The values describe an incoming
+mass of 900 kg, normal closing speed of 20 m/s, maximum radius of 0.85 m
+and a limit of six direct chips. Supply a unit vector pointing into the
+surface. Project the incoming relative velocity onto that vector before
+the solver applies the rebound. A glancing hit should carry less energy
+than a head-on hit. A separating contact has no closing speed.
+
+Set `structural_material` on the actor to keep the substrate independent
+of the construction brush. Zero follows `material_id`. The fortress pins
+the original substrate when it instantiates a piece. A metal patch changes
+the finish of the new samples. The whole piece still uses its assigned
+structural profile.
+
+| ID | Material | Onset (J) | Work coefficient (J/m³) | Depth / radius | Section capacity (MPa) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Stone | 1,400 | 160,000 | 1.65 | 1.60 |
+| 2 | Wood | 340 | 65,000 | 2.00 | 0.70 |
+| 3 | Brick | 850 | 100,000 | 1.50 | 0.95 |
+| 4 | Concrete | 2,500 | 240,000 | 1.40 | 2.50 |
+| 5 | Metal | 8,000 | 600,000 | 0.80 | 5.00 |
+| 6 | Glass | 35 | 20,000 | 1.00 | 0.22 |
+
+These values tune gameplay. They have no engineering safety rating.
+`RivenVolume.impact_response(material, mass_kg, closing_m_s, limit_m)`
+returns an empty dictionary for invalid or sub-threshold inputs. Otherwise
+it reports `energy_j`, `momentum`, `radius`, `depth` and `pieces`.
+The normal energy is half the mass times the squared speed. The fracture
+radius is the cube root of the energy above onset divided by the work
+coefficient, capped at the supplied radius. The initial translational
+and rotational energy assigned to the struck chips is bounded by the
+incident energy. Subsequent contacts and gravity are simulated by Godot.
+
+### Compare six panels
+
+![Jolt sends identical balls into six panels, with a different fracture on each](images/shattered/materials.webp)
+
+Six identical
+3.65 × 2.10 × 0.34 m panels use a grid pitch of 0.065 m. Each ball has
+a mass of 200 kg and closes at 20 m/s along the normal. The script checks
+the actual collider and measured speed at contact. All six panels share
+one pool with secondary damage off. This isolates the first contact.
+
+| Panel | Directly struck samples | Moving pieces |
+| --- | ---: | ---: |
+| Glass | 6,215 | 11 |
+| Wood | 2,869 | 6 |
+| Brick | 2,085 | 5 |
+| Stone | 1,467 | 4 |
+| Concrete | 1,059 | 4 |
+| Metal | 509 | 3 |
+
+The [comparison script](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/capture-materials.gd)
+uses synchronous preparation to align the hits. It checks every panel's
+sample balance and counts the actual pieces. From `rust/` on Linux,
+run it against the extracted Jolt project.
+
+```sh
+python3 scripts/package-fjord.py --jolt
+work=$(mktemp -d)
+unzip -q target/packages/Rivenfjord-linux-x86_64-jolt.zip -d "$work"
+XDG_DATA_HOME="$work/data" bash "$work/Rivenfjord/start.sh" \
+    --resolution 1600x900 --fixed-fps 60 --script "$PWD/scripts/capture-materials.gd"
+bash scripts/encode-materials.sh "$work/data/godot/app_userdata/Rivenfjord/materials" "$work/video"
+```
+
+Add `--headless` to the Godot command and skip encoding to check the
+simulation alone. Expect `MATERIALS PASS`. The movie uses the same fixed
+time step as the [fortress capture](shattered-coast.md#record-the-rockfall).
+
+## Chain impacts and overload
+
+Give each actor a distinct `debris_source_id` and assign the same
+`debris_pool`. Set `pool.chain_depth = 2` before spawning bodies to enable
+two generations of secondary impacts. The add-on default is zero.
+The fortress enables two generations in normal play. The pool monitors
+moving fragments for contact with another static actor in that pool.
+It ignores the source, tangential motion, closing speeds at or below
+0.75 m/s and contacts below the target's energy threshold.
+
+One qualifying contact spends the body's chance to transfer damage.
+A quarter of its normal kinetic energy is available for the next fracture,
+with up to three direct pieces and a default radius limit of 1.1 m.
+The pool keeps at most eight pending targets, retains the strongest
+queued hit per target and submits one automatic fracture at a time.
+Busy targets and hits that cannot fit the body budget can be skipped.
+`secondary_hit(source_id, target_id, generation)` reports a published
+fracture. Ordinary rigid-body contacts continue after the depth limit.
+
+The fortress shares the weight of each piece equally among surviving
+supports. After an edit, `wall.load_ratio(carried_kg)` checks the remaining
+horizontal cross-sections along local Y. The load includes the actor's
+own material above each section. The argument supplies only the mass
+from other pieces. Each damaged section's capacity is its remaining area
+times the material's capacity. An intact profile is trusted. A complete
+gap is handled by connectivity.
+
+Above a ratio of one, the fortress allows 0.18–1.2 seconds of simulation
+time for the support to fail. A more severe overload shortens the delay.
+Repairing the neck or relieving its load can cancel the collapse. For a
+custom structure, call `wall.crush_overload(carried_kg)` on an idle actor
+after the delay. The worker rechecks the load, transfers the weakest
+layer into up to three chips and detaches the unsupported top. The model
+assumes upright actors and omits bending, shear and cumulative fatigue.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to
@@ -494,7 +601,10 @@ It checks the checksum, sample bounds and record kind. Restoration also
 checks the actual source fingerprint and grid resolution. The pool saves
 source IDs, volume deltas, transforms, velocities, sleep state, remaining
 lifetime, paint IDs and a collision hint. Older records without `impact_hull`
-use compound boxes. Store scene placement, model revisions, material
+use compound boxes. The optional `generation` and `spent` fields preserve
+the chain limit and prevent a previously consumed contact from firing on
+reload. Older bodies start at generation zero with an unused contact.
+Store scene placement, model revisions, material
 resources and preparation settings with your game data. Validate external
 JSON before indexing it. Write and verify a new checkpoint before removing
 the previous one or unloading its scene. Terrain changes use the separate
@@ -532,13 +642,18 @@ extension. The import check loads an external Blender-exported GLB with
 bash rust/demo/start.sh --headless --script res://tools/fracture_check.gd
 bash rust/demo/start.sh --headless --script res://tools/debris_check.gd
 bash rust/demo/start.sh --headless --script res://tools/impact_check.gd
+bash rust/demo/start.sh --headless --script res://tools/damage_check.gd
+bash rust/demo/start.sh --headless --script res://tools/load_check.gd
 bash rust/demo/start.sh --headless --script res://tools/import_check.gd -- \
     "$PWD/rust/voxel-gdext/tests/fixtures/panel.glb"
 ```
 
 Look for `FRACTURE PASS`, `DEBRIS PASS`, `IMPACT PASS` and `IMPORT PASS`.
 The impact check stages one body per frame, hits the same wall twice,
-checks both holes with physics rays and exercises rollback. The GLB check
+checks both holes with physics rays and exercises rollback. `DAMAGE PASS`
+covers a real block falling onto another actor and a restored contact.
+`LOAD PASS` checks both repair and delayed failure on the same pier.
+The GLB check
 exercises two source materials, an embedded texture, UV coverage, cut
 collision and reload in both mesh modes. It checks the imported data and
 physics. Review the rendered result separately with your own lighting,

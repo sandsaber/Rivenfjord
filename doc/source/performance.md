@@ -105,6 +105,15 @@ the initial bake, mesh output and physics. A cut spanning the whole object
 can change every page. The [replay check](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#replay-across-releases)
 compares geometry, compound boxes and saves across the storage change.
 
+## Preparing impact colliders
+
+The Rust check on 64 chips from 16 wall impacts took **146 µs** per
+batch in the repeat series, down from **393 µs**. It checks all three
+axes for gaps during one scan of the occupancy mask. This timing covers
+box decomposition and convex hull input generation. It excludes Godot
+and the actual physics step. See the [five pairs in each series](measurements/impact-colliders.csv)
+and the [measurement protocol](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#impact-collider-preparation).
+
 ## Falling debris
 
 ![Time per simulation update for a pile of detached panels](images/performance/physics.svg)

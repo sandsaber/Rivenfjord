@@ -18,6 +18,9 @@ source until the first edit, then publishes visual and collision geometry.
 struck material into editable bodies. The pool prepares the bodies before
 the static surface changes. The [rockfall](doc/source/shattered-coast.md#record-the-rockfall)
 checks the material balance and follows a fifth stone into a moving roof.
+[Chain impacts](doc/source/fracture.md#chain-impacts-and-overload) use
+six material profiles. A damaged support can fail under its own weight
+and the load of the pieces it carries.
 
 See the [architecture audit](rust/docs/ARCHITECTURE_AUDIT.md), [device bake
 experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST_BENCH.md).
@@ -33,8 +36,8 @@ to keep other Godot processes out of the comparison.
 
 The current support model tests contact and connectivity. Open questions
 include streaming the source field of a single large asset, sharper texture
-seams at low resolution, fracture patterns tied to the material and more
-accurate moving collision under a fixed body budget.
+seams at low resolution, mixed-material strength within one actor, bending
+and more accurate moving collision under a fixed body budget.
 
 ## R9 — Canonical API compatibility
 

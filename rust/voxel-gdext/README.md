@@ -165,6 +165,18 @@ means no sample was found within four grid pitches. A batch larger than
 4096 points returns an empty array. Compare the same points across the
 parent and children to reassign decorations without a query per fastener.
 
+`impact_response(material, mass_kg, closing_m_s, limit_m)` evaluates the
+normal impact energy without preparing a volume. The [actor guide](../../doc/source/fracture.md#use-energy-and-material-strength)
+lists all six profiles and explains the caps.
+
+`carried_loads(masses, links)` takes mass in kg and directed pairs of
+support and dependent indices. The returned array excludes each node's
+own weight. Each surviving parent receives an equal share. Cycles or
+invalid inputs return an empty array. `load_ratio(material, density, carried_kg)`
+returns the peak ratio on a damaged upright volume, or -1 on invalid
+input. `rebuild_overload` follows the usual rebuild protocol and rechecks
+the load before extracting the weakest layer. Drain both result queues.
+
 `support_waves` schedules collapse
 across separate objects from foundation IDs, directed pairs of supporting
 and supported IDs, and a set of removed IDs. The caller decides when to

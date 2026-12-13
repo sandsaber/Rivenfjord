@@ -88,8 +88,12 @@ the physics simulation in waves.
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the
-load. This model simulates disconnection and rigid motion. It does not
-estimate stress, fatigue or the breaking strength of a beam.
+load. A narrow, connected pier can still fail if the weight above it
+exceeds the capacity of a damaged layer. In the [bridge regression](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/tools/load_check.gd),
+a timely repair saves the pier. The same cuts left alone cause the
+narrowest overloaded layer to crumble and the capital above it to fall.
+This [upright support model](fracture.md#chain-impacts-and-overload)
+omits bending and fatigue.
 
 Moving pieces have [convex or compound collision](physics_collision.md#rigid-debris),
 gravity, rotation and a finite lifetime. You can cut them again with a
@@ -105,13 +109,21 @@ The [capture script](https://github.com/sandsaber/Rivenfjord/blob/master/rust/sc
 loads the playable world with a separate test save. It gives each stone
 an initial position and velocity. Jolt supplies the contact point and the
 struck object. A hit on a static actor starts a rough capsule fracture
-along the inward contact direction. The impulse budget comes from the
-stone's mass and change in velocity. The stone stays in the simulation.
+along the inward contact direction. The stone stays in the simulation.
+
+The default recording isolates the initial contacts. Its impulse budget
+comes from the stone's mass and change in velocity. Append `-- --cascade`
+to the Godot command below to use the normal closing speed, material
+profiles, compression checks and two generations of secondary impacts.
+The cascade recording allows 128 bodies so the earlier pieces can stay
+in view. Normal play enables both secondary impacts and overload with
+the usual limit of 64.
 
 The actor prepares the changed tiles and rigid bodies together. Each
 direct hit logs its sample count before the fracture and checks the sum
 of the remaining field and the bodies visible at handoff. Dust and small
-cosmetic chips are separate. Here are the four transfers in the recording.
+cosmetic chips are separate. Both recordings produced the same four
+direct transfers.
 
 | Hit | Before | Still attached | Transferred | Bodies at handoff |
 | --- | ---: | ---: | ---: | ---: |
@@ -123,34 +135,54 @@ cosmetic chips are separate. Here are the four transfers in the recording.
 
 Of those 44 bodies, 39 came from the contact regions and five from
 sections that lost support within the hit objects. Seven more parts
-detached in subsequent support waves. Whole sections can retain their
+detached in subsequent support waves in the original comparison.
+Whole sections can retain their
 original mesh. Shutters, trim and flags follow the nearest remaining
 attachment points. Fracture radius, splitting planes and the distribution
 of impulse between pieces are gameplay approximations.
 
-In the recorded run, the four contacts occurred on frames 99, 171, 239
+In the original comparison, the four contacts occurred on frames 99, 171, 239
 and 290. The old surfaces held until frames 104, 178, 246 and 297, when
 the new walls and their debris became visible together. The fifth contact
 on frame 362 moved the loose spire without creating another hole.
 The frame numbers describe this recording. Interactive latency requires
 a separate measurement.
 
+In the cascade recording, the first piece from Beacon hit the adjacent
+wall on frame 182. At frame 453, the fallen spire struck the bridge
+railing. The [event log](measurements/cascade.csv) records the source,
+target, generation, sample counts and body count at each handoff.
+
+| Cause | Releases | Occupied samples transferred | Moving bodies |
+| --- | ---: | ---: | ---: |
+| Stone against static masonry | 4 | 33,833 | 44 |
+| Structural support lost | 7 | 16,039 | 7 |
+| Debris against other structures | 20 | 1,095 | 39 |
+| **Total** | **31** | **50,967** | **90** |
+
+Of the 20 secondary releases, 14 came from the first generation and six
+from the second. No body expired or was evicted. The fifth stone made
+contact with the already moving roof and produced no new voxel release.
+These counts belong to the recorded run. Different contact orders can
+change the result.
+
 From `rust/`, use the Jolt demo archive and a fresh data folder on Linux.
 The recording takes one image per physics tick. Allow space for 516 PNGs.
+Omit the last two arguments on the Godot line for the original comparison.
 
 ```sh
 python3 scripts/package-fjord.py --jolt
 work=$(mktemp -d)
 unzip -q target/packages/Rivenfjord-linux-x86_64-jolt.zip -d "$work"
 XDG_DATA_HOME="$work/data" bash "$work/Rivenfjord/start.sh" \
-    --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd
+    --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd -- --cascade
 bash scripts/encode-rockfall.sh "$work/data/godot/app_userdata/Rivenfjord/rockfall" "$work/video"
 ```
 
 For a contact and motion check without saving frames, add `--headless`
 to the Godot invocation and skip encoding. Require `ROCKFALL PASS` and
-a clean exit. The packaged Jolt check runs that same headless path.
-The published clip used Godot 4.8, Jolt and the llvmpipe software Vulkan
+a clean exit. The packaged Jolt check runs both variants headlessly.
+The published clips used Godot 4.8, Jolt and the llvmpipe software Vulkan
 renderer. Each of the 516 frames corresponds to one simulation step.
 Scheduling and contact order can change the final pile. The playback
 rate is independent of [uncapped performance measurements](performance.md).

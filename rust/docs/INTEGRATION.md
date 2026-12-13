@@ -214,14 +214,18 @@ directory. A game using the desktop ZIP already has its own descriptor.
 After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
 The default build includes this class. Neither optional Cargo feature is
 required for the CPU destruction path. The current actor checks for
-`ClassDB.class_has_method("RivenVolume", "rebuild_impact")` at setup.
+`ClassDB.class_has_method("RivenVolume", "rebuild_overload")` at setup.
 
 To use [physical impacts](../../doc/source/fracture.md#knock-material-loose),
 assign `debris_pool` and a stable `debris_source_id` to the actor. Remove
 any existing `fragments_ready` callback that sends the same parts to
 `spawn()`. For a brush-only game the manual signal route remains available.
 The `RVD1` format is unchanged. The optional boolean `impact_hull` in
-version 1 body records defaults to false for older saves.
+version 1 body records defaults to false for older saves. `generation`
+and `spent` default to zero and false. Existing pools have secondary
+damage off until you assign a positive `chain_depth`. Use a stable,
+distinct source ID per static actor. See the [contact and load guide](../../doc/source/fracture.md#chain-impacts-and-overload)
+before enabling the feature in an existing scene.
 
 Include `fracture_compute.gd` even when **Compute Bake** is off. The actor
 uses its transform helper on every platform. Only an explicit compute bake
