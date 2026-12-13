@@ -2,6 +2,10 @@
 
 [Launch, controls and save format](../demo/README.md)
 
+For the fortress build, see the [uncapped Shattered Coast results](benchmarks/README.md)
+and [reproduction guide](COAST_BENCH.md). The capped tests below cover
+earlier versions of the demo.
+
 ## Reproduction
 
 Build the demo from the Rust workspace with `python3 scripts/package-fjord.py`.

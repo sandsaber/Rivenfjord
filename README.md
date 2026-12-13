@@ -48,6 +48,11 @@ The add-on can keep the original model until the first edit, transfer
 UVs and materials to its voxel surface, and use a different finish
 inside the cut.
 
+On the Radeon 8060S, the uncapped 1080p Smooth collapse test averaged
+471 FPS across two runs. The slowest rolling second reached 348 FPS.
+The [performance report](rust/docs/benchmarks/README.md) includes
+frame-time distributions, 4K results and two GPU resets during other tests.
+
 ### Smooth voxel terrain
 
 Fly out from the jetty to the wooded island. The two views below show
