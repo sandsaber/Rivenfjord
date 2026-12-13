@@ -63,7 +63,9 @@ for timing, collision shape counts and the effect of sleeping.
 On the Radeon 8060S, revision `54b2881f` averaged 471 FPS across two
 uncapped 1080p Smooth collapse runs. The slowest rolling second reached 348 FPS.
 The [performance report](rust/docs/benchmarks/README.md) includes
-frame-time distributions, 4K results and two GPU resets during other tests.
+frame-time distributions and 4K results. Three [GPU resets](rust/docs/benchmarks/README.md#device-interruptions)
+interrupted other trials, including the ten-minute test of `98d6c9b2`.
+That build has no verified Radeon endurance result.
 The [later CPU checks](rust/docs/benchmarks/runtime/README.md) cover
 faster first-hit preparation, memory use and interrupted saves.
 

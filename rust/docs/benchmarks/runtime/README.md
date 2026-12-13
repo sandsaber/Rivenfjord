@@ -2,7 +2,8 @@
 
 These tests use the same Ryzen AI Max+ 395 host, Linux x86-64, Rust
 1.96.1 and Godot 4.7.2. The [Radeon tables](../README.md) refer to the
-earlier release at `54b2881f`. The two system GPU resets remain unresolved.
+earlier release at `54b2881f`. The cause of the three
+[system GPU resets](../README.md#device-interruptions) remains unresolved.
 The tests here cover CPU preparation, storage, streaming and software
 rendering. Keep them separate from hardware frame-rate comparisons.
 The [source measurements](measurements.zip) include per-process JSON,

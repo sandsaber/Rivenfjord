@@ -29,10 +29,19 @@ The [full report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/
 includes the frame-time distribution and the cost of adding the fortress.
 
 !!! warning "Limits of the hardware results"
-    The desktop GPU reset during two other runs. The driver recovered, but
-    the cause remains unknown. These measurements predate the later CPU,
-    material, storage and streaming changes. Long stability on the Radeon
-    remains unverified. Software Vulkan runs are excluded from the FPS table.
+    Three other trials ended in desktop GPU resets. The driver recovered
+    each time. The cause remains unknown. The FPS table predates the later
+    CPU, material, storage and streaming changes and excludes software Vulkan.
+
+The third interruption occurred during a ten-minute 1080p Smooth test of
+the default Linux archive at `98d6c9b2`. About 324 seconds after launching
+the test script, AMDGPU reported a graphics queue timeout. The monitor
+stopped the test. Godot wrote no final report, so the frame rate and
+long-term stability of this build remain unverified on the Radeon.
+The [incident record](measurements/radeon-endurance.json) contains the
+launch arguments, checksums and kernel timeline. The
+[40 host samples](measurements/radeon-endurance.csv) cover only the interval
+from 127.2 to 322.3 seconds after launch.
 
 ## Preparing an imported mesh
 

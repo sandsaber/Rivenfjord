@@ -7,14 +7,15 @@ wall-clock intervals. A fixed simulation step is used only for recording
 
 [Later runtime checks](runtime/README.md) cover the updated sampler,
 checkpoint writer, mesh materials, streaming and physics. The Radeon
-tables below remain tied to the measured archive at `54b2881f`. The two
-GPU resets interrupted hardware validation of later revisions.
+tables below remain tied to the measured archive at `54b2881f`. Three GPU
+resets interrupted other trials, including a later endurance test of
+`98d6c9b2`.
 
 ## Packaged results
 
 The [full tables](shattered/report.md) cover 33 successful packaged
-trials and six original route runs. Two additional processes lost the
-Vulkan device. See [device interruptions](#device-interruptions) for
+trials and six original route runs. Two additional processes in that
+matrix lost the Vulkan device. See [device interruptions](#device-interruptions) for
 the failed attempts and the limits of the stability evidence.
 
 | Workload | Resolution | Mean FPS | Worst second | 1% low | 0.1% low | p99 ms | Max ms | Frames over 16.67 ms |
@@ -174,9 +175,38 @@ remains a failed run and is recorded alongside the successful reports.
 At 14:35:35 EET the second 1080p legacy comparison lost the device.
 The kernel again reported a timeout on the compositor queue and a
 successful reset at 14:35:42. Godot aborted before producing a report.
-GPU testing stopped. The second legacy pass at 1440p and 2160p and the
-600-second rendered endurance run remain unverified. The runner now stops
-the entire matrix on a lost device or timeout even with `--keep-going`.
+The matrix stopped before the second legacy pass at 1440p and 2160p.
+
+### Interrupted endurance test
+
+The only subsequent hardware trial used the default Godot Physics archive
+at `98d6c9b2`, Smooth mode and 1920 × 1080. The launcher requested 600
+seconds with a two-second warm-up, VSync off and no frame cap. Godot
+reported a playable world in 660.822 ms and began the endurance workload.
+
+| Time on 13 December 2026 (EET) | Observation |
+|---|---|
+| 18:11:57 | The shell started the display wrapper and test. |
+| 18:17:21 | AMDGPU reported a timeout on `gfx_0.1.0` and named `kwin_wayland` again. |
+| 18:17:23 | The queue reset failed. The driver began a full GPU reset. |
+| 18:17:27 | The driver reported successful recovery, followed by a device-wedged message. |
+| 18:17:28 | The benchmark harness exited with status 1. |
+
+The monitor detected the fault and stopped the child. **No frame-rate
+or completed-circuit result is available.** The 324 seconds to the
+timeout include display setup, loading and warm-up. The
+[incident record](../../../doc/source/measurements/radeon-endurance.json)
+contains UTC events, console excerpts and hashes for the archive,
+library and demo. The [host samples](../../../doc/source/measurements/radeon-endurance.csv)
+cover only 127.2–322.3 seconds after launch. These 40 readings show
+61–80% device-wide GPU utilisation, a GPU edge temperature of 54–61 °C,
+Godot RSS rising from 690.8 to 699.6 MiB and zero process swap.
+
+All three timeouts named the same queue and process. The evidence does
+not identify a cause or establish leak behaviour. The private compositor
+shared the desktop GPU. Investigate the resets before further stress
+testing on that host. The current build still needs a successful hardware
+endurance run and fresh performance measurements.
 
 ## Headless endurance and memory
 
@@ -239,7 +269,9 @@ See `cpu/rapid-failure.txt`. The shipped launcher does not load jemalloc.
 Download the [measurement archive](gpu-runs.zip) for the original route
 (`baseline`), final matrix (`final`), paired trials (`trial`, `repeated`
 and `paired`), intermediate experiments and device probes. The failure
-notes are in `final/device-interruptions.txt`. The early instrumentation
+notes for the first two interruptions are in `final/device-interruptions.txt`.
+The third attempt is recorded separately [above](#interrupted-endurance-test).
+The early instrumentation
 did not measure voxel allocation size. Ignore its zero `voxel_bytes`
 field. The packaged reporter omits that field.
 

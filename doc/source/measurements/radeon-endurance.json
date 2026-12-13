@@ -1,0 +1,102 @@
+{
+  "success": false,
+  "scenario": "endurance",
+  "mode": "smooth",
+  "requested_seconds": 600,
+  "warmup_seconds": 2,
+  "outcome": "The host monitor stopped the process after an AMDGPU timeout. No Godot benchmark report was written.",
+  "launcher_started_utc": "2026-12-13T16:11:57Z",
+  "launcher_ended_utc": "2026-12-13T16:17:28Z",
+  "harness_exit": 1,
+  "run": {
+    "revision": "98d6c9b2458b7ec9e55ce475a60869350cc511ac",
+    "archive": "Rivenfjord-linux-x86_64.zip",
+    "archive_sha256": "92c2dd7dd9dff3636ef8ca5b9e8f310641dada8a5e2ddd4165718e6fbeb3a2fe",
+    "demo_sha256": "1fa316961b84d6ee328973830114e8e7b5bf79bdec13aa87cfb749fbebaa5405",
+    "library_sha256": "f2369e7bf0e1d4019229a3a9c7b64bf94f80f26f2b2f70089e65ee909761498d",
+    "args": [
+      "--display-driver",
+      "x11",
+      "--audio-driver",
+      "Dummy",
+      "--resolution",
+      "1920x1080",
+      "--disable-vsync",
+      "--max-fps",
+      "0",
+      "--",
+      "--coast-bench",
+      "--scenario=endurance",
+      "--seconds=600.0",
+      "--warmup=2",
+      "--mode=smooth"
+    ],
+    "kernel": "7.3.8-1-cachyos",
+    "mesa": "26.3.2",
+    "cpu": "AMD Ryzen AI MAX+ 395",
+    "governor": "powersave",
+    "display": "Xwayland on a private Weston compositor on the shared desktop GPU",
+    "demo_variant": "Godot Physics"
+  },
+  "console_excerpt": [
+    "Godot Engine v4.7.2.stable.arch_linux.ed1daf0bf (2026-08-17 01:18:38 UTC) - https://godotengine.org",
+    "Vulkan 1.4.363 - Forward Mobile - Using Device #0: AMD - AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+    "RIVENFJORD AMD Radeon 8060S Graphics (RADV STRIX_HALO) (1920, 1080)",
+    "PLAYING 660.822 ms, blocks 1212 meshes 200",
+    "COAST BEGIN endurance mode=0 duration=600.0 warmup=2.0",
+    "AMDGPU error since the start of this batch. Stopping."
+  ],
+  "amdgpu_events": [
+    {
+      "utc": "2026-12-13T16:17:21.560854Z",
+      "message": "ring gfx_0.1.0 timeout"
+    },
+    {
+      "utc": "2026-12-13T16:17:21.560912Z",
+      "message": "Process kwin_wayland"
+    },
+    {
+      "utc": "2026-12-13T16:17:23.561141Z",
+      "message": "MES failed to respond to msg=RESET"
+    },
+    {
+      "utc": "2026-12-13T16:17:23.561532Z",
+      "message": "failed to reset legacy queue"
+    },
+    {
+      "utc": "2026-12-13T16:17:23.561656Z",
+      "message": "Ring gfx_0.1.0 reset failed"
+    },
+    {
+      "utc": "2026-12-13T16:17:23.561756Z",
+      "message": "GPU reset begin!. Source:  1"
+    },
+    {
+      "utc": "2026-12-13T16:17:25.598319Z",
+      "message": "failed to unmap legacy queue"
+    },
+    {
+      "utc": "2026-12-13T16:17:27.598369Z",
+      "message": "failed to unmap legacy queue"
+    },
+    {
+      "utc": "2026-12-13T16:17:27.868245Z",
+      "message": "GPU reset succeeded, trying to resume"
+    },
+    {
+      "utc": "2026-12-13T16:17:27.961143Z",
+      "message": "GPU reset(3) succeeded!"
+    },
+    {
+      "utc": "2026-12-13T16:17:27.961412Z",
+      "message": "[drm] device wedged, but no recovery needed"
+    }
+  ],
+  "host_observations": {
+    "file": "radeon-endurance.csv",
+    "sha256": "faa265ef07cc4f82be173b86fb8c8b4a94f570466424e9ec2d7327b07037706c",
+    "count": 40,
+    "time_origin": "Shell launch, before compositor setup and warm-up",
+    "scope": "Partial samples of device-wide GPU load and edge temperature with Godot process RSS and swap"
+  }
+}
