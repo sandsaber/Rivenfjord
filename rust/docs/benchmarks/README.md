@@ -5,11 +5,15 @@ checks and timers. Measurements use the real renderer and uncapped
 wall-clock intervals. A fixed simulation step is used only for recording
 [the animation](../../../doc/source/images/shattered/collapse.webp).
 
-[Later runtime checks](runtime/README.md) cover the updated sampler,
-checkpoint writer, mesh materials, streaming and physics. The Radeon
-tables below remain tied to the measured archive at `a6cb35be`. Three GPU
-resets interrupted other trials, including a later endurance test of
-`03ed0d85`.
+The [Godot 4.8 report](godot-4.8/README.md) covers the `629c412c` Linux
+release at 1920 × 1080. It records individual runs, frame-time tails,
+brush latency and physical collapses. The [runtime checks](runtime/README.md)
+cover the updated sampler, checkpoint writer, mesh materials, streaming
+and physics.
+
+The Godot 4.7.2 tables below remain tied to the earlier archive at
+`a6cb35be`. Three GPU resets interrupted other trials, including a later
+endurance test of `03ed0d85`.
 
 **Desktop load was uncontrolled.** Other Godot work was reported on
 the same host. The original runs did not log concurrent Godot processes,
@@ -186,7 +190,7 @@ The matrix stopped before the second legacy pass at 1440p and 2160p.
 
 ### Interrupted endurance test
 
-The only subsequent hardware trial used the default Godot Physics archive
+The next hardware trial used the default Godot Physics archive
 at `03ed0d85`, Smooth mode and 1920 × 1080. The launcher requested 600
 seconds with a two-second warm-up, VSync off and no frame cap. Godot
 reported a playable world in 660.822 ms and began the endurance workload.
@@ -212,8 +216,8 @@ Godot RSS rising from 690.8 to 699.6 MiB and zero process swap.
 All three timeouts named the same queue and process. The evidence does
 not identify a cause or establish leak behaviour. The private compositor
 shared the desktop GPU. Investigate the resets before further stress
-testing on that host. The current build still needs a successful hardware
-endurance run and fresh performance measurements.
+testing on that host. The [short 1080p trials](godot-4.8/README.md)
+on a newer build do not establish long-term GPU stability.
 
 At 18:35:18 EET, outside any Rivenfjord hardware trial, the same host
 logged a timeout on `gfx_0.0.0` with a different process. The fourth
