@@ -73,6 +73,12 @@ paths and the optional `script-callbacks` and `zstd` features.
 
 ![A small boat moored at the jetty across the water from the forest](doc/source/images/jetty.webp)
 
+## Games made with Rivenfjord
+
+Using Rivenfjord in your game? We’d love to see it! If you’d like us to
+feature it here, [send us a pull request](https://github.com/sandsaber/Rivenfjord/edit/master/README.md)
+with the title and a public link to your game. Works in progress are welcome too.
+
 ## Develop and verify
 
 The [Rust workspace](rust/) separates the engine-independent
