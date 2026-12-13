@@ -2,6 +2,7 @@
 pub mod archive;
 pub mod debris;
 mod field;
+mod impact;
 pub mod mesh;
 mod parallel;
 pub mod service;

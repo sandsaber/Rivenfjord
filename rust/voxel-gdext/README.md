@@ -141,8 +141,31 @@ adapter can follow the same sequence directly.
    Finish consuming both queues before starting another job or restoring
    a delta.
 
-`mass_boxes(budget)` supplies local collision boxes, the centre of mass
-and diagonal inertia per unit mass. `support_waves` schedules collapse
+For a physical hit, replace steps 3 and 4 with
+`rebuild_impact(center, end, radius, pieces, threaded, support_faces, max_fragments, min_samples, anchors)`.
+Call `invalidate_all()` before the first full view. The endpoints are in the
+scaled model frame. A point impact uses identical endpoints. Request 1–16
+pieces and at least one sample per piece. A hit smaller than this minimum
+still releases one piece. The worker splits the struck material first, then
+tests the remainder for loss of support. Both sets share the mesh budget.
+A miss yields no tiles or fragments. Check `stats().impact_pieces` and
+`stats().impact_samples` for direct hits. The first `impact_pieces` entries
+in `take_fragments()` contain the displaced material. Additional entries
+are unsupported islands. On failure the previous volume remains available.
+
+`mass_boxes(budget, prefer_hull)` supplies collision boxes, the centre of
+mass and diagonal inertia per unit mass. The defaults remain 32 and
+`false`. Set `prefer_hull` for fresh chips and use the optional `hull` points
+to create one convex shape when present. Fall back to the boxes otherwise.
+
+`matches_source()` checks whether a detached piece can still use the
+original model. `attachment_distances(points)` returns the nearest solid
+sample distance in metres for each model-space point. An infinite distance
+means no sample was found within four grid pitches. A batch larger than
+4096 points returns an empty array. Compare the same points across the
+parent and children to reassign decorations without a query per fastener.
+
+`support_waves` schedules collapse
 across separate objects from foundation IDs, directed pairs of supporting
 and supported IDs, and a set of removed IDs. The caller decides when to
 release each wave.

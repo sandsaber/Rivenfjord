@@ -48,7 +48,7 @@ fn finite(p: Vector3f) -> bool {
 }
 
 impl Brush<'_> {
-    fn bounds(&self, center: Vector3f) -> Result<(Vector3f, Vector3f), &'static str> {
+    pub(super) fn bounds(&self, center: Vector3f) -> Result<(Vector3f, Vector3f), &'static str> {
         let (lo, hi) = match *self {
             Self::Sphere(r) => (center - Vector3f::splat(r), center + Vector3f::splat(r)),
             Self::Box(e) => (center - e, center + e),
@@ -79,7 +79,7 @@ impl Brush<'_> {
         Ok((lo, hi))
     }
 
-    fn distance(&self, p: Vector3f, center: Vector3f) -> f32 {
+    pub(super) fn distance(&self, p: Vector3f, center: Vector3f) -> f32 {
         let q = p - center;
         match *self {
             Self::Sphere(radius) => v::length(q) - radius,
@@ -330,6 +330,48 @@ impl Volume {
     pub fn solid_count(&self) -> usize {
         self.field.solid_count()
     }
+    /// An intact piece can keep the original visual, including thin details
+    /// that fall between samples. Matching the count alone can hide a repair
+    /// built somewhere else on a previously damaged object.
+    pub fn matches_source(&self) -> bool {
+        if self.solid_count() != self.base.solids {
+            return false;
+        }
+        if !self.fragment {
+            return self.field.change_count() == 0;
+        }
+        // The positive halo moves the interpolated surface even when
+        // every negative sample still matches.
+        self.field.iter().enumerate().all(|(i, &d)| {
+            let p = self.offset + position(i, self.size);
+            self.field.paint(i) == 0 && self.base.samples[index(p, self.base.size)] == d
+        })
+    }
+
+    /// Distance in metres to the closest solid sample within four pitches.
+    /// Use the same model-space point for the parent and each child to find
+    /// the new owner of a surface attachment after a fracture.
+    pub fn attachment_distance(&self, point: Vector3f) -> Option<f32> {
+        let local = (point - self.origin()) / self.base.pitch;
+        let radius = Vector3f::splat(4.0);
+        if !finite(local) || self.solid_count() == 0 {
+            return None;
+        }
+        let lo = ceil_to_int(local - radius).max(Vector3i::zero());
+        let hi = floor_to_int(local + radius).min(self.size - Vector3i::splat(1));
+        if (0..3).any(|axis| hi[axis] < lo[axis]) {
+            return None;
+        }
+        let area = Box3i::from_min_max(lo, hi + Vector3i::splat(1));
+        let mut closest = f32::INFINITY;
+        for p in area.iter_cells_zxy() {
+            if self.field[index(p, self.size)] < 0 {
+                closest = closest.min(v::length_squared(local - float(p)));
+            }
+        }
+        (closest <= 16.0).then(|| closest.sqrt() * self.base.pitch)
+    }
+
     /// Test a load-bearing contact in model-local metres. Only contact
     /// regions occupied in the original model can lose support through edits.
     pub fn contact_lost(&self, lo: Vector3f, hi: Vector3f) -> bool {
@@ -461,23 +503,39 @@ impl Volume {
             || self.field.occupancy(),
         )
         .map_err(|_| "invalid support parameters")?;
+        let groups: Vec<_> = report
+            .fragments
+            .iter()
+            .map(|part| (part.bounds, part.indices.as_slice()))
+            .collect();
+        self.extract(&groups, &mut membership, false)
+    }
+
+    /// Direct fractures cut across solid material. Unsupported islands already
+    /// have air between them, so they keep the original outer halo unchanged.
+    pub(super) fn extract(
+        &mut self,
+        groups: &[(Box3i, &[u32])],
+        membership: &mut [u8],
+        fracture: bool,
+    ) -> Result<Vec<Volume>, &'static str> {
         // Validate every crop before touching the parent. Selected solids are
         // disjoint even if two fragments share the same bounding box.
         let mut remaining = MAX_SAMPLES * 4;
         let size = self.size;
         let crop = |bounds: Box3i| bounds.padded(GUARD).clipped_to_size(size);
-        for part in &report.fragments {
+        for &(bounds, _) in groups {
             remaining = remaining
-                .checked_sub(count(crop(part.bounds).size)?)
+                .checked_sub(count(crop(bounds).size)?)
                 .ok_or("fragment grid budget exceeded")?;
         }
-        let mut fragments = Vec::with_capacity(report.fragments.len());
-        for part in report.fragments {
-            let area = crop(part.bounds);
+        let mut fragments = Vec::with_capacity(groups.len());
+        for &(bounds, indices) in groups {
+            let area = crop(bounds);
             let mut field = Field::air(area.size.volume_u64() as usize);
             // The flood visits adjacent columns in wave order. Transfer in
             // storage order instead, keeping the positive halo for normals.
-            for i in part.indices {
+            for &i in indices {
                 membership[i as usize] = 1;
             }
             let mut child_samples = field.writer();
@@ -488,14 +546,17 @@ impl Volume {
                 if membership[i] != 0 {
                     membership[i] = 0;
                     child_samples.set(j, d, ink);
-                    parent.set(i, AIR, 0);
-                } else if d >= 0 && d != AIR {
-                    child_samples.set(j, d, 0);
+                    // Negating both endpoints across a new shared edge
+                    // keeps the smooth zero crossing on the same point in
+                    // either mesh. No air gap or displacement at handoff.
+                    parent.set(i, if fracture { -d } else { AIR }, 0);
+                } else if d != AIR && (d >= 0 || fracture) {
+                    child_samples.set(j, d.abs(), 0);
                 }
             }
             drop(parent);
             drop(child_samples);
-            self.mark(part.bounds);
+            self.mark(bounds);
             let mut child = Volume {
                 base: self.base.clone(),
                 offset: self.offset + area.position,

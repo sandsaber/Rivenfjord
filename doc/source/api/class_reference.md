@@ -41,11 +41,12 @@ See [contributing](../contributing.md#regenerate-the-class-reference) for the ge
 
 Inherits `RefCounted`. **Rivenfjord extension**.
 
-Prepares an editable mesh field, remeshes damaged tiles and extracts unsupported pieces. Call `poll()` until an asynchronous request completes before draining results.
+Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck material into fragments, or `edit()` and `rebuild()` for a brush stroke. Call `poll()` until an asynchronous request completes before draining results.
 
 **Methods**
 
 - `actual_pitch() -> float`
+- `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`
 - `delta() -> PackedByteArray`
 - `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
@@ -58,12 +59,14 @@ Prepares an editable mesh field, remeshes damaged tiles and extracts unsupported
 - `invalidate_all()`
 - `is_ready() -> bool`
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
-- `mass_boxes(budget: int) -> Dictionary`
+- `mass_boxes(budget: int, prefer_hull: bool) -> Dictionary`
+- `matches_source() -> bool`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
 - `prepare(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool, threaded: bool) -> bool`
 - `prepared_data() -> PackedByteArray`
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
+- `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
 - `set_mode(mode: int) -> bool`
