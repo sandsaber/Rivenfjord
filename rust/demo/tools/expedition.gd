@@ -256,6 +256,7 @@ func finish() -> void:
 			lowest = mini(lowest,i-first+1)
 	var result := {
 		"adapter":RenderingServer.get_video_adapter_name(),"viewport":str(get_viewport().size),
+		"software_renderer":RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
 		"edit_to_mesh_ms":edit_ms, "godot":Engine.get_version_info().string,
 		"startup_ms":boot_ms,"wall_seconds":sum/1000.0,"frames":count,
 		"drawn":Engine.get_frames_drawn()-begin_frame,"average_fps":count*1000.0/sum,

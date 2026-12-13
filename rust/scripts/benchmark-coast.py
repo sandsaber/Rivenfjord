@@ -122,6 +122,8 @@ def command(args, scenario, size, demo):
 
 
 def validate(args, data, log, scenario, size, code):
+    if data.get("software_renderer"):
+        raise ValueError("A software viewport cannot establish GPU performance")
     legacy = scenario == "legacy"
     marker = "PASS rendering measured" if legacy else f"COAST PASS {scenario} "
     if code != 0 or marker not in log or re.search(r"ERROR:|panicked at|leaked at exit|COAST FAIL|SCRIPT ERROR", log):
@@ -161,6 +163,8 @@ def run_case(args, demo, metadata, scenario, size, repeat):
         prefix = "Report " if legacy else "COAST REPORT "
         reports = [line[len(prefix):].strip() for line in log.splitlines() if line.startswith(prefix)]
         expected = "stress.json" if legacy else f"coast-{scenario}.json"
+        if "COAST SOFTWARE " in log:
+            raise ValueError("A software viewport cannot establish GPU performance")
         if len(reports) != 1 or Path(reports[0]).name != expected:
             raise ValueError(f"Missing or ambiguous {expected} report")
         path = Path(reports[0])

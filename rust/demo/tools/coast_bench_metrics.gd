@@ -17,6 +17,7 @@ var _sample_index := 0
 var _previous_cpu := PackedInt64Array()
 var _host_cpus := 0
 var _gpu_file := ""
+var _software := false
 var _slow := 0
 var _phase := ""
 var _phases := []
@@ -33,8 +34,14 @@ func configure(view: Viewport, card: String) -> void:
 		proc.get_line()
 		while proc.get_line().begins_with("cpu"):
 			_host_cpus += 1
+	_software = RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU
+	if _software:
+		return
+	var drm := DirAccess.open("/sys/class/drm")
+	if not drm:
+		return
 	var candidates := []
-	for device in DirAccess.get_directories_at("/sys/class/drm"):
+	for device in drm.get_directories():
 		if not device.begins_with("card") or not device.substr(4).is_valid_int():
 			continue
 		var path := "/sys/class/drm/%s/device/gpu_busy_percent" % device
@@ -139,10 +146,14 @@ func _sample(world, now: int, phase: String) -> void:
 		row.gpu_pct = busy.to_int()
 	var proc := FileAccess.open("/proc/self/status", FileAccess.READ)
 	if proc:
-		for i in 64:
+		while not proc.eof_reached():
 			var line := proc.get_line()
 			if line.begins_with("VmRSS:"):
 				row.rss_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("VmHWM:"):
+				row.peak_rss_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("VmSwap:"):
+				row.swap_bytes = line.get_slice(":", 1).to_int() * 1024
 				break
 	samples.append(row)
 
@@ -214,6 +225,7 @@ func finish(world) -> Dictionary:
 	var elapsed := (_last_us - begin_us) * .000001
 	return {
 		"adapter": RenderingServer.get_video_adapter_name(),
+		"software_renderer": _software,
 		"viewport": str(world.get_viewport().size), "godot": Engine.get_version_info().string,
 		"cpu": OS.get_processor_name(), "logical_cpus": OS.get_processor_count(), "host_cpus": _host_cpus,
 		"physics_backend": world.get_world_3d().direct_space_state.get_class(),
