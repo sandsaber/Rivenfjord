@@ -81,6 +81,15 @@ It finishes the last cycle even if that takes longer than the requested
 duration. Check for `SOAK PASS`, a zero exit status and an empty JSON error.
 Keep this result separate from the rendered endurance workload.
 
+For a fixed number of district transitions, replace `--seconds=600` with
+`--rapid-cycles=80`. This option shortens the wall edit window to 120 ms,
+the trip away to 700 ms and the post-reset wait to 450 ms. It keeps the
+same checks on committed data and returning geometry. A cycle can end
+after a single wall cut. Use the longer test to exercise repeated repairs.
+For a Linux allocator comparison, repeat with a fresh data directory and
+prefix only that process with `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072`.
+Keep the allocator fixed for performance comparisons.
+
 ## Workloads
 
 | Name | Operation and evidence |

@@ -12,6 +12,7 @@ var strokes := 0
 var cycles := 0
 var writes := 0
 var seconds := 600
+var rapid_cycles := 0
 
 
 func _initialize() -> void:
@@ -55,7 +56,7 @@ func _cycle() -> String:
 	var wall = w.fortress.actor("NorthWall1")
 	if not wall or not wall.switch_mode(cycles % 2):
 		return "missing wall"
-	var until := Time.get_ticks_msec() + 4800
+	var until := Time.get_ticks_msec() + (120 if rapid_cycles else 4800)
 	var count := 0
 	while Time.get_ticks_msec() < until or count % 2 == 0:
 		var op := 0 if count % 2 == 0 else 2
@@ -78,7 +79,7 @@ func _cycle() -> String:
 	if disk.serial != w.archive.serial or disk.restored.get("fortress", {}).get("bodies", []).is_empty():
 		return "disk checkpoint did not include debris"
 	w.explorer.place(Vector3(820,120,-100), Vector3(810,75,-120))
-	await create_timer(2.0, true, false, true).timeout
+	await create_timer(0.7 if rapid_cycles else 2.0, true, false, true).timeout
 	if w.fortress.stats().resident:
 		return "district did not unload"
 	w.travel(8)
@@ -93,7 +94,7 @@ func _cycle() -> String:
 	w.fortress.reset()
 	if not await _wait_idle():
 		return "reset timeout"
-	await create_timer(1.0, true, false, true).timeout
+	await create_timer(0.45 if rapid_cycles else 1.0, true, false, true).timeout
 	if not await _wait_idle() or w.fortress.debris.active_count() != 0:
 		return "pool did not drain"
 	cycles += 1
@@ -108,6 +109,8 @@ func _run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seconds="):
 			seconds = clampi(int(arg.trim_prefix("--seconds=")), 1, 7200)
+		if arg.begins_with("--rapid-cycles="):
+			rapid_cycles = clampi(int(arg.trim_prefix("--rapid-cycles=")), 1, 1000)
 	w = World.instantiate()
 	w.set_meta("test_controls", true)
 	w.args = PackedStringArray()
@@ -118,7 +121,7 @@ func _run() -> void:
 		quit(1)
 		return
 	started = Time.get_ticks_msec()
-	while Time.get_ticks_msec() - started < seconds * 1000:
+	while (cycles < rapid_cycles if rapid_cycles else Time.get_ticks_msec() - started < seconds * 1000):
 		failed = await _cycle()
 		if not failed.is_empty():
 			break
