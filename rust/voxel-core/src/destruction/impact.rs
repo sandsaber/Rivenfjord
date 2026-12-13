@@ -51,6 +51,15 @@ impl Volume {
                 hit.push(i as u32);
             }
         }
+        self.split_samples(hit, pieces, min_samples)
+    }
+
+    pub(super) fn split_samples(
+        &mut self,
+        mut hit: Vec<u32>,
+        pieces: usize,
+        min_samples: usize,
+    ) -> Result<Vec<Volume>, &'static str> {
         if hit.is_empty() {
             return Ok(Vec::new());
         }

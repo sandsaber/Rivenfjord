@@ -12,6 +12,7 @@ use std::sync::{
 use std::time::Instant;
 use voxel_core::destruction::{
     archive::fingerprint,
+    damage::{carried_masses, Material as DamageMaterial},
     mesh::Tile,
     service::{Templates, Workers},
     source::SourceMesh,
@@ -31,11 +32,18 @@ pub(crate) fn shutdown() {
     TEMPLATES.clear();
 }
 
-struct Impact {
-    center: Vector3f,
-    end: Vector3f,
-    radius: f32,
-    pieces: usize,
+enum Impact {
+    Contact {
+        center: Vector3f,
+        end: Vector3f,
+        radius: f32,
+        pieces: usize,
+    },
+    Overload {
+        density: f32,
+        capacity_pa: f32,
+        carried_kg: f32,
+    },
 }
 
 struct Output {
@@ -209,13 +217,24 @@ impl RivenVolumeGD {
         self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
             let mut parts = Vec::new();
             if let Some(hit) = impact {
-                parts = volume.impact(
-                    hit.center,
-                    hit.end,
-                    hit.radius,
-                    hit.pieces,
-                    min_samples as usize,
-                )?;
+                parts = match hit {
+                    Impact::Contact {
+                        center,
+                        end,
+                        radius,
+                        pieces,
+                    } => volume.impact(center, end, radius, pieces, min_samples as usize)?,
+                    Impact::Overload {
+                        density,
+                        capacity_pa,
+                        carried_kg,
+                    } => volume.crush_overload(
+                        density,
+                        capacity_pa,
+                        carried_kg,
+                        min_samples as usize,
+                    )?,
+                };
                 if parts.is_empty() {
                     return Ok(Output::new(volume));
                 }
@@ -560,7 +579,7 @@ impl RivenVolumeGD {
         min_samples: i32,
         anchors: VarArray,
     ) -> bool {
-        let hit = Impact {
+        let hit = Impact::Contact {
             center: core(center),
             end: core(end),
             radius,
@@ -573,6 +592,37 @@ impl RivenVolumeGD {
             min_samples,
             anchors,
             Some(hit),
+        )
+    }
+
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_overload(
+        &mut self,
+        material: i32,
+        density: f32,
+        carried_kg: f32,
+        threaded: bool,
+        support_faces: i32,
+        max_fragments: i32,
+        min_samples: i32,
+        anchors: VarArray,
+    ) -> bool {
+        let Some(profile) = DamageMaterial::from_id(material) else {
+            return self.fail("invalid structural material");
+        };
+        let request = Impact::Overload {
+            density,
+            capacity_pa: profile.capacity_pa,
+            carried_kg,
+        };
+        self.rebuild_field(
+            threaded,
+            support_faces,
+            max_fragments,
+            min_samples,
+            anchors,
+            Some(request),
         )
     }
 
@@ -608,6 +658,55 @@ impl RivenVolumeGD {
             }
         }
         out
+    }
+
+    #[func]
+    fn impact_response(
+        material: i32,
+        mass_kg: f32,
+        closing_m_s: f32,
+        limit_m: f32,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if let Some(hit) = DamageMaterial::from_id(material)
+            .and_then(|profile| profile.response(mass_kg, closing_m_s, limit_m))
+        {
+            out.set("energy_j", hit.energy_j);
+            out.set("momentum", hit.momentum);
+            out.set("radius", hit.radius);
+            out.set("depth", hit.depth);
+            out.set("pieces", hit.pieces);
+        }
+        out
+    }
+
+    #[func]
+    fn load_ratio(&self, material: i32, density: f32, carried_kg: f32) -> f32 {
+        self.volume()
+            .zip(DamageMaterial::from_id(material))
+            .and_then(|(volume, profile)| {
+                volume
+                    .load_ratio(density, profile.capacity_pa, carried_kg)
+                    .ok()
+            })
+            .unwrap_or(-1.)
+    }
+
+    #[func]
+    fn carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array {
+        if !links.len().is_multiple_of(2)
+            || links.len() / 2 > voxel_core::destruction::support::MAX_SUPPORT_LINKS
+        {
+            return PackedFloat32Array::new();
+        }
+        let pairs: Vec<_> = links
+            .as_slice()
+            .chunks_exact(2)
+            .map(|pair| (pair[0] as usize, pair[1] as usize))
+            .collect();
+        carried_masses(masses.as_slice(), &pairs)
+            .map(|kg| PackedFloat32Array::from(kg.as_slice()))
+            .unwrap_or_default()
     }
 
     #[func]
