@@ -69,7 +69,18 @@ def verify(archive, expected_scripts):
         shutil.copy(SMOKE / "runtime_process.gd", project)
         # Test the shipped scripts with only the native add-on installed.
         (project / "tools").mkdir()
-        shutil.copy(DEMO / "tools/destructible_check.gd", project / "tools")
+        probes = {"destructible": "DESTRUCTIBLE PASS", "fracture": "FRACTURE PASS",
+                  "debris": "DEBRIS PASS", "import": "IMPORT PASS"}
+        shutil.copy(DEMO / "tools/compute_probe.gd", project / "tools")
+        probes["compute"] = "COMPUTE_CHECK "
+        commands = []
+        for name, marker in probes.items():
+            script = f"tools/{name}_check.gd"
+            shutil.copy(DEMO / script, project / "tools")
+            args = ["--script", f"res://{script}"]
+            if name == "import":
+                args.extend(["--", str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")])
+            commands.append((args, marker))
         # No explicit GDExtension resource. The editor must discover the
         # packaged descriptor, then a separate game process must load it.
         (project / "main.tscn").write_text(
@@ -88,9 +99,10 @@ def verify(archive, expected_scripts):
         # On Godot 4.7.2 an immediate headless exit on first discovery can
         # crash even with one empty RefCounted extension class. Allow the
         # editor to finish initialization before also checking --import.
-        for args in (["--editor", "--quit-after", "60"], ["--import"],
-                     ["--script", "check.gd"], ["main.tscn"],
-                     ["--script", "res://tools/destructible_check.gd"]):
+        checks = [(["--editor", "--quit-after", "60"], "VoxelGraphEditor: plugin entered tree"),
+                  (["--import"], None), (["--script", "check.gd"], None),
+                  (["main.tscn"], "[runtime] DONE with 0 failure(s)")]
+        for args, marker in checks + commands:
             result = subprocess.run(
                 [os.getenv("GODOT", "godot"), "--headless", "--path", directory, *args],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
@@ -99,16 +111,10 @@ def verify(archive, expected_scripts):
                 "ERROR:", "panicked at", "ObjectDB instances leaked", "[runtime] FAIL",
             )):
                 raise SystemExit(f"Godot {args} exited {result.returncode}\n{result.stdout}")
-            if args[0] == "--editor" and "VoxelGraphEditor: plugin entered tree" not in result.stdout:
-                raise SystemExit("Graph editor did not initialize\n" + result.stdout)
-            if args[-1] == "res://tools/destructible_check.gd":
-                if "DESTRUCTIBLE PASS" not in result.stdout:
-                    raise SystemExit(result.stdout)
-                print("DESTRUCTIBLE PASS")
-            if args == ["main.tscn"]:
-                if "[runtime] DONE with 0 failure(s)" not in result.stdout:
-                    raise SystemExit(result.stdout)
-                print(result.stdout.strip())
+            if marker:
+                if marker not in result.stdout:
+                    raise SystemExit(f"Missing {marker} in Godot output\n{result.stdout}")
+                print(marker)
 
 
 def main():
