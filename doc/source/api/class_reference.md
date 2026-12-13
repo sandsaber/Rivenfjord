@@ -48,6 +48,7 @@ Prepares an editable mesh field, remeshes damaged tiles and extracts unsupported
 - `actual_pitch() -> float`
 - `contact_lost(area: AABB) -> bool`
 - `delta() -> PackedByteArray`
+- `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
 - `edit(operation: int, shape: int, center: Vector3, extent: Vector3, end: Vector3, material: int, stamp: Mesh) -> int`
 - `error_message() -> String`
 - `finish_gpu(values: PackedFloat32Array) -> bool`
