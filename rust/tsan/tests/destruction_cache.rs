@@ -111,3 +111,54 @@ fn parallel_tile_builds_keep_readers_and_rollback_pages_isolated() {
     assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(field.delta(), saved);
 }
+
+#[test]
+fn concurrent_submission_and_drain_balance_jobs_and_tile_payload() {
+    use voxel_core::destruction::publication::TileBacklog;
+    let (base, _) = Templates::default()
+        .prepare(fixture::cube(V::splat(1.)), 0.125, 0, false)
+        .unwrap();
+    let pool = Workers::new(4).unwrap();
+    let backlog = TileBacklog::default();
+    let start = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for lane in 0..4 {
+            let base = base.clone();
+            let producer = backlog.clone();
+            let pool = &pool;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for i in 0..6 {
+                    let output = producer.clone();
+                    let mut volume = base.instance(Mode::Smooth);
+                    let handle = pool
+                        .submit_sized(2 * base.sample_count(), move || {
+                            volume.invalidate_all();
+                            output.track(volume.rebuild().unwrap())
+                        })
+                        .unwrap();
+                    let jobs = pool.stats();
+                    assert_eq!(
+                        jobs.submitted - jobs.completed,
+                        (jobs.queued + jobs.running) as u64
+                    );
+                    let memory = producer.stats();
+                    assert_eq!(
+                        memory.published_bytes,
+                        memory.pending_bytes + memory.taken_bytes + memory.discarded_bytes
+                    );
+                    if (lane + i) % 3 != 0 {
+                        let mut tiles = handle.recv_timeout(Duration::from_secs(30)).unwrap();
+                        while tiles.pop_front().is_some() {}
+                    }
+                }
+            });
+        }
+    });
+    drop(pool);
+    let stats = backlog.stats();
+    assert_eq!(stats.pending_bytes, 0);
+    assert!(stats.taken_bytes > 0);
+    assert_eq!(stats.taken_bytes, 2 * stats.discarded_bytes);
+}
