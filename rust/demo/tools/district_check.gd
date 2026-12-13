@@ -83,6 +83,7 @@ func _write() -> void:
 	world.travel(8)
 	await process_frame
 	await process_frame
+	_assert(world.fortress.is_busy() and not world.fortress.can_edit(), "incomplete restore blocks edits")
 	await _wait_idle()
 	actor = world.fortress.actor(NORTH)
 	_assert(actor.solid_count() == sample and _wall_hit().is_empty(), "same cut after paging")
@@ -93,12 +94,16 @@ func _write() -> void:
 	while world.ticket and Time.get_ticks_msec()<deadline:
 		await process_frame
 	_assert(world.archive.serial == 1 and not world.save_failed, "checkpoint written asynchronously")
+	# A second F5 is in flight when the player starts editing and closes.
+	world.save_world(true)
+	_assert(world.ticket != null, "previous checkpoint still active")
+	world.hud.muted = not world.hud.muted
 	_assert(actor.switch_mode(1) and actor.stroke(0, Vector3(-53.4,31,-66), Vector3.ONE * 0.8), "edit queued during mode switch")
 	world._command("exit")
 	_assert(world.pending_exit and not world.exiting, "close waits for outstanding edit")
 	while not world.exiting and Time.get_ticks_msec()<deadline:
 		await process_frame
-	_assert(world.archive.serial >= 2 and world.exiting, "final generation includes queued edit")
+	_assert(world.archive.serial >= 3 and world.exiting, "final generation includes queued edit")
 	if not broken:
 		print("DISTRICT WRITE PASS")
 	else:
@@ -106,7 +111,7 @@ func _write() -> void:
 
 
 func _read() -> void:
-	_assert(world.archive.serial >= 2, "latest district generation selected")
+	_assert(world.archive.serial >= 3 and world.hud.muted, "latest district generation and audio setting selected")
 	var actor = world.fortress.actor(NORTH)
 	_assert(actor.mode == 1 and actor.solid_count() > 0 and _wall_hit().is_empty(), "blocky wall damage survived process restart")
 	_assert(world.fortress.actor("Span1").solid_count() == 0, "detached span stays absent")

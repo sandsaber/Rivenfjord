@@ -27,6 +27,14 @@ def verify(archive):
             (["--", "--verify-read"], "VERIFY PASS"),
             (["--script", "res://tools/controls.gd"], "PASS close checkpoint"),
             (["--script", "res://tools/destructible_check.gd"], "DESTRUCTIBLE PASS"),
+            (["--script", "res://tools/fracture_check.gd"], "FRACTURE PASS"),
+            (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),
+            (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
+            (["--script", "res://tools/import_check.gd", "--",
+              str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),
+            (["--fixed-fps", "60", "--script", "res://fortress/check.gd"], "CITADEL PASS"),
+            (["--script", "res://tools/district_check.gd", "--", "--write"], "DISTRICT WRITE PASS"),
+            (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
         ]:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],

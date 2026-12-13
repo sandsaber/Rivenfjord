@@ -1,4 +1,4 @@
-"""Generate an original two-material GLB for the destruction integration test.
+"""Generate an original two-material glTF or GLB for the destruction integration test.
 
 Run in a separate Blender process with --background --factory-startup
 --python-exit-code 1 --python scripts/export-fracture-fixture.py -- /path/panel.glb.
@@ -68,8 +68,9 @@ def export_selected(obj, dest):
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
+    form = {".glb": "GLB", ".gltf": "GLTF_SEPARATE"}[dest.suffix.lower()]
     result = bpy.ops.export_scene.gltf(
-        filepath=str(dest), export_format="GLB", use_selection=True,
+        filepath=str(dest), export_format=form, use_selection=True,
         export_texcoords=True, export_materials="EXPORT", export_normals=True
     )
     assert result == {"FINISHED"} and dest.is_file()

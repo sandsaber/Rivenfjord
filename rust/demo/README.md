@@ -1,4 +1,4 @@
-# Rivenfjord demo
+# Rivenfjord · Shattered Coast
 
 Explore a procedural Nordic coast with the Rivenfjord GDExtension for Godot 4.7+.
 The terrain is 16,384 metres on each horizontal axis. Five levels of detail
@@ -34,6 +34,9 @@ copies in `bin/` atomically. The packaged demo runs without Cargo.
 | Left / right mouse | Remove / add material at the reticle |
 | Wheel | Change brush radius |
 | 0 / 1 / 2 / 3 / 4 | Overview / cabin / jetty / cave / summit |
+| 5 / 6 / 7 / 8 / 9 | Fortress overlook / bridge / hall / north wall / harbour |
+| V / B | Switch Smooth and Cubes / cycle sphere, box, capsule and mesh stamp |
+| C / R | Cycle build materials / toggle restoration with the left button |
 | L / M | Toggle lamp / mute |
 | H / F3 | Hide the interface / show live statistics |
 | F5 | Save |
@@ -56,6 +59,24 @@ collapse and debris simulation are outside this example. The jetty, boat and
 crystals are scenery. The deck is walkable. Foliage is visual and clears
 around edits. Water is animated and supports swimming, without a fluid solver.
 
+## Shattered Coast
+
+Press **8** to face the north wall. With a large sphere brush, cut through
+the stone between the arched windows. Switch to **V** for the other mesher.
+Press **R** and left-click an edge to restore the original material within
+your brush. Right-click adds the selected material. These controls apply
+to the fortress. The terrain and the original cabin retain their own tools.
+
+Press **6** and fly below the bridge. Cut across both piers beneath the
+central span to break its load paths. Try a second cut on the falling pieces.
+The bridge, stairways, towers, hall and harbour use 175 named structural
+parts. Decorative trim and flags follow their owner. Detached pieces have
+a finite lifetime and a separate collision budget.
+
+See the [fortress walkthrough](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/shattered-coast.md)
+and [actor guide](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/fracture.md)
+for material transfer, baking and the support model.
+
 ## Reuse the destructible object
 
 The cabin extends `addons/rivenfjord/destructible.gd`. The desktop ZIP
@@ -73,8 +94,13 @@ two-surface wall converted, cut, saved, recreated and repaired.
 The normal save lives in `user://fjord-v1/`. The Linux default is
 `~/.local/share/godot/app_userdata/Rivenfjord/fjord-v1/`.
 The terrain stream stores modified blocks and LOD parents in region files.
-Two alternating JSON files store the camera, house changes, cleared vegetation
-and sound preference. The game selects the newest valid metadata file.
+Two alternating JSON files store the camera, cabin edits, vegetation,
+sound, fortress changes and moving fragments. The new reader accepts
+version 1 files and writes version 2. Keep a backup before opening a save
+with an older build. The district uses compressed deltas relative to its
+source models. The game checks the metadata and the district checksum
+before choosing a generation. It refuses to overwrite a district that
+cannot be restored.
 Autosave runs two seconds after the last edit. F5 and a normal window close
 also save. Wait for writes to finish before copying the folder. Keep a single
 process per save. Region writes and player metadata are separate operations,
@@ -92,7 +118,14 @@ bash start.sh --headless -- --verify-read
 bash start.sh --headless --script res://tools/controls.gd
 bash start.sh --headless --script res://tools/wall_benchmark.gd
 bash start.sh --headless --script res://tools/destructible_check.gd
-bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 120 -- --stress --seconds=120
+bash start.sh --headless --script res://tools/fracture_check.gd
+bash start.sh --headless --script res://tools/debris_check.gd
+bash start.sh --headless --script res://tools/compute_check.gd
+bash start.sh --headless --fixed-fps 60 --script res://fortress/check.gd
+bash start.sh --headless --script res://tools/district_check.gd -- --write
+bash start.sh --headless --script res://tools/district_check.gd -- --read
+bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 0 -- --stress --seconds=120
+bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 0 -- --coast-bench --scenario=collapse --seconds=30
 bash start.sh --resolution 1920x1080 -- --capture
 ```
 
@@ -110,3 +143,24 @@ GPU name, viewport, drawn frames, timing percentiles, every frame over
 The test requires at least 60 frames in each full rolling second and a
 99th-percentile frame time at or below 16.67 ms. Capture saves seven PNGs
 under `user://`. Neither mode uses the player save.
+
+## Capture the fortress
+
+Use separate data directories for footage and timing runs. These capture
+commands use a fixed simulation step. Both record actual edits on the live
+world. They write PNGs to `user://shattered/` and print the absolute path.
+
+```sh
+bash start.sh --resolution 1920x1080 --fixed-fps 30 --script res://tools/coast_capture.gd
+bash start.sh --resolution 1280x720 --fixed-fps 30 --script res://tools/coast_capture.gd -- --movie
+```
+
+From the output directory, encode the sequence with FFmpeg.
+
+```sh
+ffmpeg -framerate 30 -i fall-%04d.png -c:v libx264 -crf 17 -pix_fmt yuv420p Shattered-Coast.mp4
+```
+
+The [benchmark protocol](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COAST_BENCH.md)
+covers the eight uncapped workloads. The [compute report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COMPUTE_PROBE.md)
+explains how to validate hardware baking on a compatible Vulkan device.
