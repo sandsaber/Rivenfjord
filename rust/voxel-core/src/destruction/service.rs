@@ -1,6 +1,6 @@
 //! Bounded CPU work queue and immutable mesh template cache. No engine objects
 //! cross the queue. Dropping the service drains workers before library unload.
-use super::archive::fingerprint;
+use super::archive::{fingerprint, secondary_uv_key};
 use super::source::{SourceMesh, SourceTriangle};
 use super::volume::Blueprint;
 use std::collections::{HashMap, VecDeque};
@@ -89,6 +89,7 @@ impl Drop for Workers {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
     hash: u64,
+    secondary_uv: u64,
     pitch: u32,
     margin: i32,
     adaptive: bool,
@@ -177,6 +178,7 @@ impl Templates {
     ) -> Result<(Arc<Blueprint>, bool), &'static str> {
         let key = Key {
             hash: fingerprint(&triangles),
+            secondary_uv: secondary_uv_key(&triangles),
             pitch: pitch.to_bits(),
             margin,
             adaptive,
@@ -227,6 +229,7 @@ mod tests {
 
     const KEY: Key = Key {
         hash: 1,
+        secondary_uv: 0,
         pitch: 0.1f32.to_bits(),
         margin: 0,
         adaptive: false,

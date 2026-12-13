@@ -8,9 +8,14 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<f64, &'static s
     if faces.len() > MAX_SOURCE_TRIANGLES {
         return Err("source triangle limit exceeded");
     }
+    let mut second_uv = HashMap::new();
     for face in faces.iter() {
+        if *second_uv.entry(face.surface).or_insert(face.uv2.is_some()) != face.uv2.is_some() {
+            return Err("inconsistent secondary UV attributes within a surface");
+        }
         if !face.vertices.into_iter().all(finite)
             || !face.uv.iter().flatten().all(|v| v.is_finite())
+            || !face.uv2.iter().flatten().flatten().all(|v| v.is_finite())
             || !face.colors.iter().flatten().all(|v| v.is_finite())
         {
             return Err("non-finite source mesh attribute");

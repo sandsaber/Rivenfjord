@@ -21,6 +21,13 @@ pub enum Slot {
     Built(u8),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Finish {
+    Source,
+    Interior,
+    Built(u8),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
     pub position: Vector3f,
@@ -35,6 +42,8 @@ pub struct Tile {
     pub coordinate: Vector3i,
     /// Non-indexed triangles. Attributes may differ across a texture seam.
     pub surfaces: BTreeMap<Slot, Vec<Vertex>>,
+    /// Allocated only for source surfaces that actually carry a second chart.
+    pub secondary_uv: BTreeMap<Slot, Vec<[f32; 2]>>,
 }
 
 struct Grid {
@@ -60,6 +69,53 @@ impl RegularMesherInput for Grid {
 }
 
 impl Volume {
+    // Trace an actual solid/air transition. Proximity to the source plane
+    // alone mistakes rounded edges for cuts and shallow cuts for exterior.
+    fn edge_finish(&self, mut solid: Vector3i, mut air: Vector3i) -> Finish {
+        if self.sdf[index(solid, self.size)] >= 0 {
+            std::mem::swap(&mut solid, &mut air);
+        }
+        let ink = self.paint[index(solid, self.size)];
+        if ink != 0 {
+            return Finish::Built(ink);
+        }
+        // A fragment has a tight local grid, but still uses the original
+        // source field for its material mapping.
+        let original = |p| self.base.samples[index(self.offset + p, self.base.size)] < 0;
+        if original(solid) && !original(air) {
+            Finish::Source
+        } else {
+            Finish::Interior
+        }
+    }
+
+    fn finish(&self, grid: [Vector3f; 3], normal: Vector3f) -> Finish {
+        if self.mode == Mode::Cubes {
+            let center = (grid[0] + grid[1] + grid[2]) / 3.0;
+            return self.edge_finish(
+                round_to_int(center - normal * 0.5),
+                round_to_int(center + normal * 0.5),
+            );
+        }
+        // Transvoxel clamps each crossing inside a lattice edge. Exactly
+        // one component is fractional apart from interpolation roundoff.
+        let crossing = |point: Vector3f| {
+            let a = round_to_int(point);
+            let diff = point - float(a);
+            let axis = v::get_longest_axis(diff).as_index();
+            let mut b = a;
+            b[axis] += if diff[axis] > 0.0 { 1 } else { -1 };
+            self.edge_finish(a, b)
+        };
+        let a = crossing(grid[0]);
+        let b = crossing(grid[1]);
+        if a == b || a == crossing(grid[2]) {
+            a
+        } else {
+            b
+        }
+    }
+
     /// Upload empty tiles too, so a deleted wall loses both mesh and collision.
     pub fn rebuild(&mut self) -> Result<Vec<Tile>, &'static str> {
         self.rebuild_with_budget(&mut 3_000_000)
@@ -92,6 +148,7 @@ impl Volume {
         let mut tile = Tile {
             coordinate,
             surfaces: BTreeMap::new(),
+            secondary_uv: BTreeMap::new(),
         };
         let smooth = self.mode == Mode::Smooth;
         let size = (self.size - start).min(Vector3i::splat(TILE))
@@ -173,27 +230,29 @@ impl Volume {
             if v::length_squared(face) < 0.5 {
                 continue;
             }
-            let probe = round_to_int((grid[0] + grid[1] + grid[2]) / 3.0 - face * 0.5)
-                .clamp(Vector3i::zero(), self.size - Vector3i::splat(1));
-            let ink = self.paint[index(probe, self.size)];
-            let projection = self.base.source.project_face(points);
-            let tolerance = if smooth { 0.45 } else { 0.88 };
-            let slot = if ink != 0 {
-                Slot::Built(ink)
-            } else if projection
-                .iter()
-                .all(|s| s.distance.abs() <= tolerance * self.base.pitch)
-                && v::dot(projection[0].normal, face) > 0.15
-            {
-                Slot::Original(projection[0].surface)
-            } else {
-                Slot::Interior
-            };
-            let original = matches!(slot, Slot::Original(_));
-            let uv = if original {
-                projection.map(|s| s.uv)
-            } else {
-                points.map(|p| cut_uv(p, face))
+            let finish = self.finish(grid, face);
+            let (slot, uv, colors) = match finish {
+                Finish::Source => {
+                    let samples = self
+                        .base
+                        .source
+                        .project_oriented(points, face, self.base.pitch);
+                    let slot = Slot::Original(samples[0].surface);
+                    if let [Some(a), Some(b), Some(c)] = samples.map(|s| s.uv2) {
+                        tile.secondary_uv.entry(slot).or_default().extend([a, b, c]);
+                    }
+                    (slot, samples.map(|s| s.uv), samples.map(|s| s.color))
+                }
+                Finish::Built(id) => (
+                    Slot::Built(id),
+                    points.map(|p| cut_uv(p, face)),
+                    [[1.0; 4]; 3],
+                ),
+                Finish::Interior => (
+                    Slot::Interior,
+                    points.map(|p| cut_uv(p, face)),
+                    [[1.0; 4]; 3],
+                ),
             };
             let vertices = tile.surfaces.entry(slot).or_default();
             let (tangent, bitangent) = tangents(points, uv);
@@ -221,11 +280,7 @@ impl Volume {
                     position: points[i],
                     normal,
                     uv: uv[i],
-                    color: if original {
-                        projection[i].color
-                    } else {
-                        [1.0; 4]
-                    },
+                    color: colors[i],
                     tangent: [t.x, t.y, t.z, hand],
                 });
             }

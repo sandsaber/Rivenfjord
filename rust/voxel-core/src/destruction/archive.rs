@@ -37,6 +37,21 @@ pub fn fingerprint(triangles: &[SourceTriangle]) -> u64 {
     key
 }
 
+/// Secondary UVs affect rendering. Keep their key separate from the
+/// original RVT1/RVD1 fingerprint so old fields and saves still load.
+pub(super) fn secondary_uv_key(triangles: &[SourceTriangle]) -> u64 {
+    let mut key = SEED;
+    for (i, face) in triangles.iter().enumerate() {
+        if let Some(uv) = face.uv2 {
+            key = hash(key, &(i as u64).to_le_bytes());
+            for value in uv.into_iter().flatten() {
+                key = hash(key, &value.to_le_bytes());
+            }
+        }
+    }
+    key
+}
+
 fn write_size(raw: &mut Vec<u8>, p: Vector3i) {
     for v in [p.x, p.y, p.z] {
         raw.extend((v as u16).to_le_bytes());

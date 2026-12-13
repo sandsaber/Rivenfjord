@@ -47,12 +47,16 @@ pub(super) fn extract(
         let uv = at(ArrayType::TEX_UV)
             .try_to::<PackedVector2Array>()
             .unwrap_or_default();
+        let uv2 = at(ArrayType::TEX_UV2)
+            .try_to::<PackedVector2Array>()
+            .unwrap_or_default();
         let colors = at(ArrayType::COLOR)
             .try_to::<PackedColorArray>()
             .unwrap_or_default();
         let positions = positions.as_slice();
         let indices = indices.as_slice();
         let uv = uv.as_slice();
+        let uv2 = uv2.as_slice();
         let colors = colors.as_slice();
         let len = if indices.is_empty() {
             positions.len()
@@ -63,6 +67,7 @@ pub(super) fn extract(
             || !len.is_multiple_of(3)
             || faces.len() + len / 3 > MAX_SOURCE_TRIANGLES
             || (!uv.is_empty() && uv.len() != positions.len())
+            || (!uv2.is_empty() && uv2.len() != positions.len())
             || (!colors.is_empty() && colors.len() != positions.len())
         {
             return Err("invalid or oversized triangle attributes");
@@ -74,6 +79,7 @@ pub(super) fn extract(
             let mut face = SourceTriangle {
                 vertices: [Vector3f::zero(); 3],
                 uv: [[0.0; 2]; 3],
+                uv2: (!uv2.is_empty()).then_some([[0.0; 2]; 3]),
                 colors: [[1.0; 4]; 3],
                 surface: surface as u16,
             };
@@ -84,6 +90,9 @@ pub(super) fn extract(
                 face.vertices[corner] = core(*p * scale);
                 if let Some(tex) = uv.get(i) {
                     face.uv[corner] = [tex.x, tex.y];
+                }
+                if let Some(values) = &mut face.uv2 {
+                    values[corner] = [uv2[i].x, uv2[i].y];
                 }
                 if let Some(c) = colors.get(i) {
                     face.colors[corner] = [c.r, c.g, c.b, c.a];
@@ -131,6 +140,11 @@ pub(super) fn upload(tile: Tile, collision: bool) -> VarDictionary {
                 uvs.to_variant(),
             ] {
                 arrays.push(&entry);
+            }
+            if let Some(values) = tile.secondary_uv.get(&slot) {
+                let uv2: PackedVector2Array =
+                    values.iter().map(|p| Vector2::new(p[0], p[1])).collect();
+                arrays.push(&uv2.to_variant());
             }
             while arrays.len() < ArrayType::MAX.ord() as usize {
                 arrays.push(&Variant::nil());

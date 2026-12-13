@@ -9,6 +9,7 @@ pub fn face(vertices: [V; 3], uv: [[f32; 2]; 3], surface: u16) -> SourceTriangle
     SourceTriangle {
         vertices,
         uv,
+        uv2: None,
         colors: uv.map(|[u, v]| [u, v, 1.0 - u, 0.25 + 0.5 * v]),
         surface,
     }

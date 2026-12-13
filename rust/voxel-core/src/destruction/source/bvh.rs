@@ -99,16 +99,33 @@ impl Bvh {
     }
 
     pub fn nearest(&self, faces: &[SourceTriangle], p: Vector3f, limit: f64) -> Hit {
+        self.nearest_where(faces, p, limit, |_| true)
+    }
+
+    pub fn nearest_where(
+        &self,
+        faces: &[SourceTriangle],
+        p: Vector3f,
+        limit: f64,
+        accept: impl Fn(&SourceTriangle) -> bool,
+    ) -> Hit {
         let mut best = Hit {
             index: u32::MAX,
             weights: [0.0; 3],
             squared: limit,
         };
-        self.search(0, faces, wide(p), &mut best);
+        self.search(0, faces, wide(p), &mut best, &accept);
         best
     }
 
-    fn search(&self, id: usize, faces: &[SourceTriangle], p: Vector3d, best: &mut Hit) {
+    fn search(
+        &self,
+        id: usize,
+        faces: &[SourceTriangle],
+        p: Vector3d,
+        best: &mut Hit,
+        accept: &impl Fn(&SourceTriangle) -> bool,
+    ) {
         let node = &self.nodes[id];
         if node.count == 0 {
             let left = id + 1;
@@ -121,13 +138,16 @@ impl Bvh {
                 ((r, right), (l, left))
             };
             if near.0 <= best.squared {
-                self.search(near.1, faces, p, best);
+                self.search(near.1, faces, p, best, accept);
             }
             if far.0 <= best.squared {
-                self.search(far.1, faces, p, best);
+                self.search(far.1, faces, p, best, accept);
             }
         } else {
             for &index in &self.order[node.start as usize..(node.start + node.count) as usize] {
+                if !accept(&faces[index as usize]) {
+                    continue;
+                }
                 let (squared, weights) = closest(p, faces[index as usize].vertices.map(wide));
                 if squared < best.squared || (squared == best.squared && index < best.index) {
                     *best = Hit {
