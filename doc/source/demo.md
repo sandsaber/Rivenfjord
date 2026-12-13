@@ -55,12 +55,14 @@ swimming. The jetty, boat and crystals are scenery.
 | ![Cabin exterior with a solid wall](images/wall.webp) | ![A player-sized opening into the room](images/breach.webp) |
 
 The [cabin](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/cabin.gd)
-has its own colour buffer at six cells per metre. A [palette brush](editing.md#cut-and-repair-a-coloured-object) reports the cells changed by a stroke. A cut rebuilds affected
+has its own colour buffer at six cells per metre. A [palette brush](editing.md#cut-and-repair-a-coloured-object)
+reports the cells changed by a stroke. A cut rebuilds affected
 24³ sections and their shared boundary faces, including collision.
-The [mesh stamp](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/mesh_stamp.gd)
+The [mesh stamp](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/addons/rivenfjord/mesh_stamp.gd)
 bakes a signed distance field from each gable mesh as the scene loads.
 
-This example expects one closed, consistently wound surface with at most
+The [reusable component](destructible.md) accepts a closed solid across one
+or more consistently wound triangle surfaces, with at most
 85 cells on its longest axis. Thin details can disappear. The cabin
 supplies a material palette. Animated meshes, automatic texture transfer,
 debris and structural collapse are outside this example.

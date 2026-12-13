@@ -14,6 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "voxel-gdext/smoke_test"
+DEMO = ROOT / "demo"
 
 
 def dependency_notices(features):
@@ -66,6 +67,9 @@ def verify(archive, expected_scripts):
             '[editor_plugins]\nenabled=PackedStringArray("res://addons/voxel_graph_editor/plugin.cfg")\n'
         )
         shutil.copy(SMOKE / "runtime_process.gd", project)
+        # Test the shipped scripts with only the native add-on installed.
+        (project / "tools").mkdir()
+        shutil.copy(DEMO / "tools/destructible_check.gd", project / "tools")
         # No explicit GDExtension resource. The editor must discover the
         # packaged descriptor, then a separate game process must load it.
         (project / "main.tscn").write_text(
@@ -85,7 +89,8 @@ def verify(archive, expected_scripts):
         # crash even with one empty RefCounted extension class. Allow the
         # editor to finish initialization before also checking --import.
         for args in (["--editor", "--quit-after", "60"], ["--import"],
-                     ["--script", "check.gd"], ["main.tscn"]):
+                     ["--script", "check.gd"], ["main.tscn"],
+                     ["--script", "res://tools/destructible_check.gd"]):
             result = subprocess.run(
                 [os.getenv("GODOT", "godot"), "--headless", "--path", directory, *args],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
@@ -96,6 +101,10 @@ def verify(archive, expected_scripts):
                 raise SystemExit(f"Godot {args} exited {result.returncode}\n{result.stdout}")
             if args[0] == "--editor" and "VoxelGraphEditor: plugin entered tree" not in result.stdout:
                 raise SystemExit("Graph editor did not initialize\n" + result.stdout)
+            if args[-1] == "res://tools/destructible_check.gd":
+                if "DESTRUCTIBLE PASS" not in result.stdout:
+                    raise SystemExit(result.stdout)
+                print("DESTRUCTIBLE PASS")
             if args == ["main.tscn"]:
                 if "[runtime] DONE with 0 failure(s)" not in result.stdout:
                     raise SystemExit(result.stdout)
@@ -140,6 +149,8 @@ def main():
             package.write(ROOT.parent / "LICENSE.md", "addons/voxel/LICENSE.md")
             package.write(ROOT.parent / "CREDITS.md", "addons/voxel/CREDITS.md")
             package.writestr("addons/voxel/THIRD_PARTY.txt", dependency_notices(feature_flags))
+            for file in sorted((DEMO / "addons/rivenfjord").glob("*.gd")):
+                package.write(file, file.relative_to(DEMO))
             for file in sorted((SMOKE / "addons/voxel_graph_editor").iterdir()):
                 if file.suffix in {".gd", ".cfg", ".uid"}:
                     package.write(file, file.relative_to(SMOKE))

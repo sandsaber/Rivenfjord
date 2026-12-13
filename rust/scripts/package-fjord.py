@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a playable Linux demo and verify the actual ZIP in three Godot processes."""
+"""Build a playable Linux demo and verify the actual ZIP in fresh Godot processes."""
 import hashlib
 import importlib.util
 import os
@@ -26,6 +26,7 @@ def verify(archive):
             (["--", "--verify-write"], "VERIFY PASS"),
             (["--", "--verify-read"], "VERIFY PASS"),
             (["--script", "res://tools/controls.gd"], "PASS close checkpoint"),
+            (["--script", "res://tools/destructible_check.gd"], "DESTRUCTIBLE PASS"),
         ]:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],

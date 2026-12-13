@@ -43,10 +43,17 @@ and macOS on x86_64 or arm64.
    Project Settings → Plugins**. The ZIP includes `addons/voxel_graph_editor/`.
    The native terrain classes also work without that plugin.
 
+For [destructible objects](../../doc/source/destructible.md), keep both
+scripts under `addons/rivenfjord/`. They use the native extension and
+require no editor plugin. Manual library installs can copy this directory
+from [the demo](../demo/addons/rivenfjord/).
+
 Before writing the final ZIP, the packager extracts it into a temporary
 project. It checks editor discovery, graph plugin initialization, class
 registration and the expected presence or absence of script callbacks.
 A separate game process must upload a terrain mesh and edit a voxel.
+Another creates a destructible wall, verifies collision through a cut,
+restores a JSON snapshot and repairs the wall.
 
 ### Optional features
 

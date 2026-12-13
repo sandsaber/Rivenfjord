@@ -1,6 +1,6 @@
 extends RefCounted
 
-const MeshStamp = preload("res://cabin/mesh_stamp.gd")
+const MeshStamp = preload("res://addons/rivenfjord/mesh_stamp.gd")
 const PITCH := 1.0 / 6.0
 const CHANNEL := VoxelBuffer.CHANNEL_COLOR
 enum {

@@ -59,6 +59,7 @@ nav:
       - Generators: generators.md
       - Meshers: meshers.md
       - Editing voxels: editing.md
+      - Destructible objects: destructible.md
       - Physics and collision: physics_collision.md
       - Streams and saves: streams.md
       - Instancing: instancing.md
