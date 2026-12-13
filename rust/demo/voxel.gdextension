@@ -1,0 +1,10 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://bin/libvoxel_gdext.so"
+linux.arm64 = "res://bin/libvoxel_gdext.so"
+windows.x86_64 = "res://bin/voxel_gdext.dll"
+macos = "res://bin/libvoxel_gdext.dylib"

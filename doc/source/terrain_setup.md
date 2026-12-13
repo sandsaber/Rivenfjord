@@ -190,6 +190,13 @@ the main thread. A change can appear one planning pass later. When edits
 invalidate a plan, the terrain can recompute it on the main thread to keep
 making progress. Turning the option off waits for the current plan to finish.
 
+Use `set_mesh_upload_budget(n)` to limit nonempty worker mesh completions
+per LOD terrain update. Zero is unlimited and remains the default. The
+Rivenfjord demo uses six. This spreads uploads and collision builds across
+frames while preserving FIFO order. A smaller value can delay new meshes
+and collisions. This setting does not cap the time of an individual mesh
+or change explicit save and shutdown barriers.
+
 `lod_fade_duration` sets the transition time in seconds, from 0 (off) to 1.
 With a current `Camera3D`, blocks in front of it fade as they enter, leave
 or change their transition mask. Colliders switch immediately. Standard

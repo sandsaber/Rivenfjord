@@ -1,0 +1,94 @@
+# Rivenfjord
+
+Explore a procedural Nordic coast in Godot 4.7 with the Rust Voxel Tools extension.
+The terrain is 16,384 metres on each horizontal axis. Five levels of detail
+stream around the player. A seed of 731 keeps the trail, cave mouths and
+building site in the same places on each visit.
+
+## Run on Linux
+
+You need a Vulkan-capable GPU and Godot 4.7 or later on PATH. The Linux
+archive includes the native extension and game source. Extract the whole
+folder and run this command inside it.
+
+```sh
+bash start.sh
+```
+
+Set `GODOT` to an absolute executable path if necessary. The first launch
+creates the native extension list. You can then open `project.godot` in the
+editor. From a source checkout, run `python3 scripts/package-fjord.py` from
+`rust/` to rebuild and test the ZIP. A source launch without a local library
+also builds one with Cargo. Do not mix in an older extension that lacks
+`VoxelGeneratorFjord`.
+
+## Explore and edit
+
+| Input | Action |
+|---|---|
+| Mouse, W A S D | Look and move |
+| Shift | Move quickly |
+| F | Switch between free flight and walking with collisions |
+| E / Q | Ascend / descend in flight |
+| Space | Jump on foot |
+| Left / right mouse | Remove / add material at the reticle |
+| Wheel | Change brush radius |
+| 0 / 1 / 2 / 3 / 4 | Overview / cabin / jetty / cave / summit |
+| L / M | Toggle lamp / mute |
+| H / F3 | Hide the interface / show live statistics |
+| F5 | Save |
+| Esc or F1 | Open the field guide, resume or save and quit |
+
+Press **1** to face the cabin. Scroll up to a radius of 1.20 m and remove
+a section of the wall. Switch to walking with **F** and jump over the sill.
+Aim at a surviving edge to build a patch. Right-click adds timber on the cabin
+and rock on terrain. Press **3** to enter the illuminated gallery and follow
+the blue crystals toward the skylight. The entrance also has a trail from
+the western side of the starting plateau.
+
+The house uses a local grid of six cells per metre. The two gables start as
+ordinary triangle meshes. `cabin/mesh_stamp.gd` bakes a signed distance field
+at startup and samples the enclosed volume. The example expects a closed,
+consistently wound single surface spanning at most 85 cells on its longest
+axis. Features thinner than one cell can vanish. Colour comes from the
+lodge palette. Skinned animation, automatic material transfer, structural
+collapse and debris simulation are outside this example. The jetty, boat and
+crystals are scenery. The deck is walkable. Foliage is visual and clears
+around edits. Water is animated and supports swimming, without a fluid solver.
+
+## Save layout
+
+The normal save lives in `user://fjord-v1/`. The Linux default is
+`~/.local/share/godot/app_userdata/Rivenfjord/fjord-v1/`.
+The terrain stream stores modified blocks and LOD parents in region files.
+Two alternating JSON files store the camera, house changes, cleared vegetation
+and sound preference. The game selects the newest valid metadata file.
+Autosave runs two seconds after the last edit. F5 and a normal window close
+also save. Wait for writes to finish before copying the folder. Keep a single
+process per save. Region writes and player metadata are separate operations,
+so the metadata fallback cannot roll back a region file.
+
+## Reproduce the checks
+
+Use a fresh save directory for verification. The two invocations must share
+it. The controls check uses its own test save.
+
+```sh
+export XDG_DATA_HOME="$(mktemp -d)"
+bash start.sh --headless -- --verify-write
+bash start.sh --headless -- --verify-read
+bash start.sh --headless --script res://tools/controls.gd
+bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 120 -- --stress --seconds=120
+bash start.sh --resolution 1920x1080 -- --capture
+```
+
+The stress route runs the actual renderer. It opens and repairs the house,
+sculpts the shore four times, saves, enters the cave, climbs above the bay
+and streams new terrain at up to 32 m/s. After 45 seconds it continues on
+a circular route. The startup and one second of warm-up are reported
+separately from wall-clock frame times. `user://stress.json` includes the
+GPU name, viewport, drawn frames, timing percentiles, every frame over
+16.67 ms, mesh replacement times, block counts and sampled memory use.
+The test requires at least 60 frames in each full rolling second and a
+99th-percentile frame time at or below 16.67 ms. Capture saves seven PNGs
+under `user://`. Neither mode uses the player save.

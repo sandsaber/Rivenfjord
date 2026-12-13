@@ -42,12 +42,19 @@ backends).
 2. [Load it in a Godot project](setup/loading_in_godot.md)
 3. [Set up a terrain](terrain_setup.md)
 
+## Rivenfjord demo
+
+On Linux, run `bash rust/demo/start.sh` from the checkout with Godot 4.7+
+and Vulkan. The extension streams a [seeded fjord](generators.md#voxelgeneratorfjord).
+The house uses a separate fine grid for its editable walls. Press Esc for
+controls. See `rust/demo/README.md` for the GPU benchmark and save checks.
+
 ## Project layout
 
 | Crate | Role |
 |---|---|
 | `voxel-core` | The engine: math, storage, meshing, generation, terrain paging, streams. No Godot dependency. |
-| `voxel-gdext` | Godot 4 GDExtension bindings (79 classes, 81 with the `script-callbacks` feature). The only crate touching the `godot` crate. |
+| `voxel-gdext` | Godot 4 GDExtension bindings (80 classes, 82 with the `script-callbacks` feature). The only crate touching the `godot` crate. |
 | `cpp-baseline` | C++ reference harness that regenerates parity golden data (not part of the runtime). |
 | `tsan` | ThreadSanitizer concurrency tests. |
 | `fuzz` | libFuzzer targets for byte-level parsers. |

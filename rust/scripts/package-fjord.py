@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Build a playable Linux demo and verify the actual ZIP in three Godot processes."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = ROOT / "demo"
+LIBRARY = "libvoxel_gdext.so"
+
+
+def verify(archive):
+    with tempfile.TemporaryDirectory(prefix="fjord-check-") as directory:
+        path = Path(directory)
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(path)
+        # Exercise first boot without any editor-generated files.
+        for args, marker in [
+            (["--", "--verify-write"], "VERIFY PASS"),
+            (["--", "--verify-read"], "VERIFY PASS"),
+            (["--script", "res://tools/controls.gd"], "PASS close checkpoint"),
+        ]:
+            result = subprocess.run(
+                ["bash", "start.sh", "--headless", *args],
+                cwd=path / "Rivenfjord", env={**os.environ, "XDG_DATA_HOME": str(path / "saves")},
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60, check=False,
+            )
+            print(result.stdout.strip())
+            if (result.returncode or marker not in result.stdout or
+                    any(error in result.stdout for error in ("ERROR:", "panicked at", "leaked at exit", "FAIL "))):
+                raise SystemExit(f"Godot verification failed in {args}")
+
+
+def main():
+    if platform.system() != "Linux":
+        raise SystemExit("This launcher targets a Linux host.")
+    spec = importlib.util.spec_from_file_location("desktop", ROOT / "scripts/package-desktop.py")
+    desktop = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(desktop)
+    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "voxel-gdext"], cwd=ROOT, check=True)
+    lib = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / LIBRARY
+    (DEMO / "bin").mkdir(exist_ok=True)
+    # Replace atomically so an already-running editor can keep its own mapping.
+    with tempfile.NamedTemporaryFile(dir=DEMO / "bin", delete=False) as out:
+        with lib.open("rb") as source:
+            shutil.copyfileobj(source, out)
+    Path(out.name).chmod(0o755)
+    Path(out.name).replace(DEMO / "bin" / LIBRARY)
+    target = ROOT / "target/packages"
+    target.mkdir(parents=True, exist_ok=True)
+    name = f"Rivenfjord-linux-{platform.machine()}.zip"
+    with tempfile.TemporaryDirectory(dir=target) as directory:
+        archive = Path(directory) / name
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
+            for file in sorted(DEMO.rglob("*")):
+                rel = file.relative_to(DEMO)
+                if (not file.is_file() or rel.parts[0] in {".godot", "bin"} or
+                        file.suffix not in {".gd", ".godot", ".tscn", ".gdextension", ".gdshader", ".md", ".sh"}):
+                    continue
+                package.write(file, "Rivenfjord/" + rel.as_posix())
+            package.write(lib, "Rivenfjord/bin/" + LIBRARY)
+            package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
+            package.writestr("Rivenfjord/THIRD_PARTY.txt", desktop.dependency_notices([]))
+        verify(archive)
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archive.replace(target / name)
+        (target / (name + ".sha256")).write_text(f"{sha}  {name}\n")
+        print(target / name, sha)
+
+
+if __name__ == "__main__":
+    main()

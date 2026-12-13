@@ -1,0 +1,89 @@
+# Rivenfjord performance and verification
+
+[Launch, controls and save format](../demo/README.md)
+
+## Reproduction
+
+Build the demo from the Rust workspace with `python3 scripts/package-fjord.py`.
+The packager runs the extracted Linux project in three independent Godot
+processes. Test GPU performance on a Vulkan desktop with no other intensive
+tasks. Use a fresh data directory to separate the benchmark from the
+player's saves and shader cache.
+
+```sh
+cd target/packages
+sha256sum -c Rivenfjord-linux-x86_64.zip.sha256
+unzip Rivenfjord-linux-x86_64.zip -d /tmp/fjord-check
+cd /tmp/fjord-check/Rivenfjord
+export XDG_DATA_HOME="$(mktemp -d)"
+bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 120 -- --stress --seconds=120
+```
+
+The game prints the path to `stress.json`. Copy the result before repeating
+the command. A run fails if its rolling one-second minimum is below 60 FPS,
+its p99 frame duration exceeds 16.67 ms, GPU timing samples are missing,
+or the edit and save checks fail. Check the process exit code and diagnostic
+output separately. The JSON is written before shutdown.
+
+## Local measurements
+
+Godot 4.7.2, Vulkan Mobile, AMD Radeon 8060S Graphics (RADV STRIX_HALO),
+Linux x86-64, release extension. The GPU rendered a 1920 × 1080 viewport
+in an isolated Weston session. Tests used dummy audio. Frame times use
+elapsed wall time, excluding scene initialization and one second of warm-up.
+GPU times come from RenderingServer. They do not measure display scanout.
+
+| Measurement | Fresh data directory | Repeat |
+|---|---:|---:|
+| Drawn frames / GPU samples | 14,400 / 14,400 | 14,400 / 14,400 |
+| Average / minimum rolling FPS | 120 / 120 | 120 / 120 |
+| Frame time p99 | 9.16 ms | 9.17 ms |
+| Slowest frame | 9.54 ms | 9.63 ms |
+| GPU time p99 | 2.08 ms | 2.03 ms |
+| Frames above 16.67 ms | 0 | 0 |
+| Scene initialization to play | 651 ms | 622 ms |
+| Four terrain edits to mesh replacement | 16.4–16.6 ms | 16.6–33.2 ms |
+| Peak process RSS | 619.3 MiB | 423.5 MiB |
+| Peak video memory reported by Godot | 80.2 MiB | 80.4 MiB |
+| Resident data block high-water mark | 2,376 | 2,376 |
+
+The first run produced the complete report but the process stalled after
+requesting exit. The test harness terminated it at the 155-second timeout.
+The repeat exited successfully. Both traversals loaded 21,402 blocks,
+released 19,572 and built 10,922 meshes. RSS stabilized on the circular
+part of the route. System and video memory can overlap on this integrated
+GPU. These measurements cover the tested route and configuration.
+
+Seven capture runs and two additional stress runs under a debugger exited
+normally. The 120-second diagnostic run used another fresh data directory.
+It rendered 14,401 frames with a worst frame of 9.36 ms. The earlier exit
+stall was not reproduced during these checks. Its cause is still unknown.
+
+## What changed
+
+- Terrain generation computes a terrain and cave profile once per XZ
+  column. Blocks wholly outside the elevation band use uniform SDF values.
+- The LOD terrain processes up to six nonempty mesh completions per
+  game tick. Coverage still changes in atomic groups. Collision faces are
+  written directly into packed arrays. A flight before these changes had
+  individual frames up to 30.7 ms.
+- The idle mesh cache ignores allocation-free uniform meshes and keeps
+  at most 128 reusable arrays per pool.
+- The vegetation renderer shares meshes, switches distant trees to simpler
+  silhouettes and spreads planting work across frames. Cleared plants
+  retain their absence after paging and reloading.
+- The cabin retains one colour volume. Only affected 24³ sections and
+  neighbors owning changed faces rebuild. Before this change, removing
+  and replacing a wall produced frames of 17.8 and 18.3 ms in a 120-second
+  run. The two measured runs in the table used section updates.
+
+## Functional coverage
+
+The save check cuts a wall, tests a player-sized capsule, digs into terrain,
+verifies the lower collider and writes the world. The next process checks
+the opening and the terrain values, repairs the wall and adds ground. The
+controls check sends input events, including a held click while resuming,
+and verifies a cut through the gable voxelized from triangle geometry. It
+also forces a write failure, retries through autosave, checks fallback to
+older metadata, visits the cave, walks, jumps, toggles sound and performance
+statistics and requests a window close.

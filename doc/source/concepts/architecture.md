@@ -5,7 +5,7 @@
 ```
 ┌────────────────────────────────────────────────────────────┐
 │ voxel-gdext  (Godot 4 GDExtension)                         │
-│ 79 classes: #[func]/#[var] wrappers, type conversion only. │
+│ 80 classes: #[func]/#[var] wrappers, type conversion only. │
 │ The ONLY crate that depends on the `godot` crate.          │
 └──────────────────────────┬─────────────────────────────────┘
                            │ delegates every call
