@@ -195,3 +195,54 @@ fn authored_color_breaks_remain_split_on_one_surface() {
     ];
     assert!(source.project_face(points).iter().all(|p| p.color == white));
 }
+
+#[test]
+fn material_boundaries_remain_watertight_across_tiles_and_crops() {
+    fn check(field: &mut Volume) -> BTreeMap<([u32; 3], [u32; 3]), i32> {
+        field.invalidate_all();
+        let key = |p: V| [p.x, p.y, p.z].map(|v| (v + 0.0).to_bits());
+        let mut edges = BTreeMap::new();
+        let mut slots = std::collections::BTreeSet::new();
+        for tile in field.rebuild().unwrap() {
+            for (slot, vertices) in &tile.surfaces {
+                slots.insert(*slot);
+                for tri in vertices.chunks_exact(3) {
+                    let p = [tri[0].position, tri[1].position, tri[2].position];
+                    assert!(v::length_squared(v::cross(p[1] - p[0], p[2] - p[0])) > 0.0);
+                    for i in 0..3 {
+                        *edges.entry((key(p[i]), key(p[(i + 1) % 3]))).or_default() += 1;
+                    }
+                }
+            }
+        }
+        assert!(slots.contains(&Slot::Built(4)) && slots.contains(&Slot::Interior));
+        for (&(a, b), &count) in &edges {
+            assert_eq!(count, 1, "overlap");
+            assert_eq!(edges.get(&(b, a)), Some(&1), "open boundary");
+        }
+        edges
+    }
+    let mut field = prepare(cube(V::new(1.9, 1.42, 0.26)), 0.113, Mode::Smooth);
+    field
+        .edit(V::new(-0.15, 0.09, 0.), Brush::Sphere(0.61), Operation::Cut)
+        .unwrap();
+    field
+        .edit(
+            V::new(0.37, 0.13, 0.06),
+            Brush::Sphere(0.28),
+            Operation::Build(4),
+        )
+        .unwrap();
+    let before = check(&mut field);
+    let mut fragments = field
+        .detach(
+            &[],
+            SupportConfig {
+                faces: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(fragments.len(), 1);
+    assert_eq!(check(&mut fragments[0]), before);
+}
