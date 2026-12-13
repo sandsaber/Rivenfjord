@@ -21,6 +21,15 @@ SCENARIOS = ("explore", "stream", "voxelize", "edit", "collapse", "debris", "sav
 LIBRARY = "libvoxel_gdext.so"
 
 
+class DeviceLost(RuntimeError):
+    """Further trials may disrupt the host desktop."""
+
+
+def check_device(log):
+    if re.search(r"VK_ERROR_DEVICE_LOST|device (?:was )?lost|radv/amdgpu: .*context is lost", log, re.I):
+        raise DeviceLost("GPU device lost, stopping all trials")
+
+
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", type=Path, default=ROOT / "demo",
@@ -43,7 +52,7 @@ def options():
     parser.add_argument("--warmup", type=float, default=2)
     parser.add_argument("--endurance-seconds", type=float, default=600)
     parser.add_argument("--legacy-seconds", type=float, default=60)
-    parser.add_argument("--keep-going", action="store_true", help="Continue running other cases after failure")
+    parser.add_argument("--keep-going", action="store_true", help="Continue after failures except GPU loss or timeout")
     args = parser.parse_args()
     args.scenarios = args.scenarios.split(",")
     args.resolutions = args.resolutions.split(",")
@@ -147,6 +156,7 @@ def run_case(args, demo, metadata, scenario, size, repeat):
         with log_path.open("x", encoding="utf-8") as output:
             result = subprocess.run(cmd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
         log = log_path.read_text(encoding="utf-8", errors="replace")
+        check_device(log)
         legacy = scenario == "legacy"
         prefix = "Report " if legacy else "COAST REPORT "
         reports = [line[len(prefix):].strip() for line in log.splitlines() if line.startswith(prefix)]
@@ -181,10 +191,10 @@ def main():
                 for scenario in args.scenarios:
                     try:
                         run_case(args, demo, metadata, scenario, size, repeat)
-                    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+                    except (OSError, ValueError, KeyError, TypeError, DeviceLost, subprocess.TimeoutExpired) as exc:
                         print(f"FAIL {scenario} {size} trial {repeat}: {exc}. See {args.output}", file=sys.stderr)
                         failures += 1
-                        if not args.keep_going:
+                        if not args.keep_going or isinstance(exc, (DeviceLost, subprocess.TimeoutExpired)):
                             return 1
     return int(bool(failures))
 
