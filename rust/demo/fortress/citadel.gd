@@ -28,6 +28,10 @@ func setup(field: VoxelGeneratorFjord) -> void:
 	_hall()
 
 
+func stone_core() -> Material:
+	return _finish.paint["rubble"]
+
+
 ## Supports point to earlier siblings. A part with no dependencies is bedded
 ## into the rock. Decorative children are local to the part they adorn.
 func _part(label: String, mesh: Mesh, position_m: Vector3, finish: String,
@@ -324,7 +328,9 @@ func _curtain(label: String, p: Vector3, length: float, yaw: float) -> void:
 		var h := panel.get_aabb().end.y
 		for y: float in [.16 - h, h - .18]:
 			for z: float in [-1.52, 1.52]:
-				_trim.beam(Vector3(-span * .5, y, z), Vector3(span * .5, y, z), .23, .29, Color("c2ae94"))
+				for lintel in 8:
+					var a := Vector3(span * (lintel / 8.0 - 0.5), y, z)
+					_trim.beam(a, a + X * (span / 8.0), .23, .29, Color("c2ae94"))
 		for j in 4:
 			var corbel := Vector3(span * ((j + .5) / 4 - .5), h - .23, -1.6)
 			_trim.beam(corbel, corbel - UP * .65, .35, .39, Color("877872"))

@@ -17,6 +17,7 @@ const VIEWS := [
 ]
 const NAMES := ["Сосновая бухта","Лесной дом","Северный плёс","Лазурный грот","Горный перевал",
 	"Северная крепость", "Каменный мост", "Большой зал", "Северная стена", "Гавань"]
+const IMPACT := -2
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 
@@ -194,6 +195,8 @@ func _input(event: InputEvent) -> void:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP: radius_index = mini(5,radius_index+1)
 			MOUSE_BUTTON_WHEEL_DOWN: radius_index = maxi(0,radius_index-1)
+			MOUSE_BUTTON_MIDDLE:
+				action = IMPACT
 			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT:
 				held = -1 if event.button_index == MOUSE_BUTTON_LEFT else 1
 				action = held
@@ -252,6 +255,8 @@ func _physics_process(delta: float) -> void:
 	if cooldown <= 0.0 and action != 0:
 		if hit.is_empty():
 			hud.notify("Подойдите ближе",.75)
+		elif action == IMPACT:
+			impact(hit, current_radius())
 		else:
 			sculpt(hit, action > 0, current_radius())
 		cooldown = .195
@@ -266,6 +271,31 @@ func current_radius() -> float:
 
 func on_cabin(contact: Dictionary) -> bool:
 	return not contact.is_empty() and is_instance_valid(contact.collider) and contact.collider.collision_layer == 2
+
+
+func impact(contact: Dictionary, radius: float) -> bool:
+	if exiting or pending_exit or not fortress.can_edit():
+		return false
+	var part := fortress.owner_of(contact.get("collider"))
+	if not part:
+		hud.notify("Для удара выберите стену крепости", 1.0)
+		return false
+	if part.is_busy():
+		return false
+	var point: Vector3 = contact.position
+	var inward: Vector3 = -contact.normal
+	# A player-controlled impulse scales with the volume of the brush.
+	var momentum := inward * (36000.0 * radius * radius * radius)
+	var previous_mode := part.mode
+	part.mode = sculptor.mode
+	var pieces := mini(6, fortress.debris.available_count())
+	if not part.impact(point, point + inward * (1.65 * radius), radius, pieces, momentum):
+		part.mode = previous_mode
+		hud.notify("Нет места для новых обломков", 1.0)
+		return false
+	_mark_dirty()
+	audio.strike(false, false)
+	return true
 
 
 func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:

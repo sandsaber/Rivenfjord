@@ -81,6 +81,13 @@ func _validate_parts() -> void:
 		if not seen.has(part.mesh):
 			_check(_closed(part.mesh), label + " open, degenerate or reversed surface")
 			seen[part.mesh] = true
+		for child in part.get_children():
+			if child.has_meta("original"):
+				var ends: PackedInt32Array = child.get_meta("ends")
+				var points: PackedVector3Array = child.get_meta("points")
+				_check(not ends.is_empty() and ends.size() == points.size()
+						and ends[-1] == child.mesh.surface_get_array_index_len(0),
+						label + " incomplete trim groups")
 		var body := StaticBody3D.new()
 		body.collision_layer = 2
 		part.add_child(body)

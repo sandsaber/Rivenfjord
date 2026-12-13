@@ -1,6 +1,6 @@
 extends RefCounted
-## Ornament is batched per structural owner. Lamps and pennants belong to the
-## same owner as their brackets, so they disappear with a fallen section.
+## Keep ornaments batched until their structural owner fractures. Record
+## index ranges and a fastening point for each beam or joined assembly.
 
 const Finish = preload("res://fortress/finishes.gd")
 const UP := Vector3.UP
@@ -11,6 +11,9 @@ var _finish: Finish
 var _tool := SurfaceTool.new()
 var _pennon: ArrayMesh
 var _owner: MeshInstance3D
+var _points := PackedVector3Array()
+var _ends := PackedInt32Array()
+var _count := 0
 
 
 func _init(materials: Finish) -> void:
@@ -20,6 +23,9 @@ func _init(materials: Finish) -> void:
 
 func begin(part: MeshInstance3D) -> void:
 	_owner = part
+	_points = PackedVector3Array()
+	_ends = PackedInt32Array()
+	_count = 0
 	_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_tool.set_smooth_group(-1)
 
@@ -27,7 +33,19 @@ func begin(part: MeshInstance3D) -> void:
 func end() -> void:
 	_tool.generate_normals()
 	_tool.index()
-	_child("Joinery", _tool.commit(), _finish.trim)
+	var trim := _child("Joinery", _tool.commit(), _finish.trim)
+	trim.set_meta("original", trim.mesh)
+	trim.set_meta("points", _points)
+	trim.set_meta("ends", _ends)
+
+
+func _pin(first: int, point: Vector3) -> void:
+	# A shutter, hanging or lantern is one assembly, even if its pieces
+	# span several cells. Keep all of its faces on the same body.
+	_points.resize(first)
+	_ends.resize(first)
+	_points.append(point)
+	_ends.append(_count)
 
 
 func _child(label: String, mesh: Mesh, material: Material) -> MeshInstance3D:
@@ -50,15 +68,18 @@ func beam(a: Vector3, b: Vector3, width: float, thickness: float, color: Color) 
 		_quad(a + u, b + u, b + v, a + v, color)
 	_quad(a + offsets[0], a + offsets[1], a + offsets[2], a + offsets[3], color)
 	_quad(b + offsets[3], b + offsets[2], b + offsets[1], b + offsets[0], color)
+	_pin(_points.size(), (a + b) * 0.5)
 
 
 func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
+	_count += 6
 	_tool.set_color(color)
 	for point in [a, b, c, c, d, a]:
 		_tool.add_vertex(point)
 
 
 func lantern(p: Vector3) -> void:
+	var first := _points.size()
 	beam(p - UP * .46, p - UP * .31, .76, .76, Finish.INK)
 	beam(p + UP * .31, p + UP * .46, .78, .78, Finish.INK)
 	beam(p + UP * .46, p + UP * .58, .48, .48, Finish.BRASS)
@@ -79,9 +100,12 @@ func lantern(p: Vector3) -> void:
 	lamp.distance_fade_begin = 44
 	lamp.distance_fade_length = 18
 	ember.add_child(lamp)
+	ember.set_meta("pin", p)
+	_pin(first, p)
 
 
 func banner(base: Vector3, yaw: float) -> void:
+	var first := _points.size()
 	var top := base + UP * 4.7
 	beam(base, top, .15, .15, Finish.TAR)
 	beam(top, top + UP * .28, .27, .27, Finish.BRASS)
@@ -89,6 +113,8 @@ func banner(base: Vector3, yaw: float) -> void:
 	flag.position = top - UP * .09
 	flag.rotation.y = yaw
 	flag.extra_cull_margin = .65
+	flag.set_meta("pin", base)
+	_pin(first, base)
 
 
 func _fabric() -> ArrayMesh:
@@ -113,6 +139,7 @@ func _fabric() -> ArrayMesh:
 ## Heraldic hangings are separate from the pennons above. A ridged fold in
 ## the cloth catches the sunlight. The centre carries the same lozenge.
 func standard(top: Vector3, normal: Vector3) -> void:
+	var first := _points.size()
 	var right := UP.cross(normal)
 	var crossbar := top + normal * .31
 	beam(crossbar - right * 1.24, crossbar + right * 1.24, .12, .12, Finish.INK)
@@ -138,6 +165,7 @@ func standard(top: Vector3, normal: Vector3) -> void:
 			var b := middle + right * .61 * sign_x
 			beam(a, b, .067, .14, Finish.IVORY)
 	beam(middle - UP * .34, middle + UP * .34, .18, .16, Finish.BRASS)
+	_pin(first, top)
 
 
 func belt(center: Vector3, radius: float, color: Color) -> void:
@@ -150,6 +178,7 @@ func belt(center: Vector3, radius: float, color: Color) -> void:
 
 ## A narrow, iron-shuttered slit set in dressed stone.
 func shutter(p: Vector3, radial: Vector3) -> void:
+	var first := _points.size()
 	var lateral := UP.cross(radial)
 	for side: int in [-1, 1]:
 		var lintel := p + UP * side * 1.06
@@ -160,3 +189,4 @@ func shutter(p: Vector3, radial: Vector3) -> void:
 	for h: float in [-.54, .54]:
 		var hinge := p + UP * h + radial * .119
 		beam(hinge - lateral * .23, hinge + lateral * .23, .072, .084, Finish.BRASS)
+	_pin(first, p)

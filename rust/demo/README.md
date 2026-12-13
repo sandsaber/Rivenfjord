@@ -38,7 +38,8 @@ variants use the same save folder. Close one before opening the other.
 | E / Q | Ascend / descend in flight |
 | Space | Jump on foot |
 | Left / right mouse | Remove / add material at the reticle |
-| Wheel | Change brush radius |
+| Scroll wheel | Change brush radius |
+| Middle click | Strike a fortress piece and release physical fragments |
 | 0 / 1 / 2 / 3 / 4 | Overview / cabin / jetty / cave / summit |
 | 5 / 6 / 7 / 8 / 9 | Fortress overlook / bridge / hall / north wall / harbour |
 | V / B | Switch Smooth and Cubes / cycle sphere, box, capsule and mesh stamp |
@@ -67,8 +68,11 @@ around edits. Water is animated and supports swimming, without a fluid solver.
 
 ## Shattered Coast
 
-Press **8** to face the north wall. With a large sphere brush, cut through
-the stone between the arched windows. Switch to **V** for the other mesher.
+Press **8** to face the north wall. Aim at the stone between two windows,
+scroll to set the radius and **middle-click** to knock material loose.
+Detached pieces collide with the world and can be cut again. If the pool
+is full, the impact leaves the wall intact. Left-click for a clean cut.
+Press **V** to switch between Smooth and Cubes.
 Press **R** and left-click an edge to restore the original material within
 your brush. Right-click adds the selected material. These controls apply
 to the fortress. The terrain and the original cabin retain their own tools.
@@ -78,6 +82,11 @@ central span to break its load paths. Try a second cut on the falling pieces.
 The bridge, stairways, towers, hall and harbour use 175 named structural
 parts. Decorative trim and flags follow their owner. Detached pieces have
 a finite lifetime and a separate collision budget.
+
+The Jolt package also includes the five-stone example. Run
+`bash start.sh --headless --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd`
+from the extracted directory to check the contacts and material balance.
+Remove `--headless` to record 516 frames in `user://rockfall/`.
 
 See the [fortress walkthrough](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/shattered-coast.md)
 and [actor guide](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/fracture.md)
@@ -132,6 +141,7 @@ bash start.sh --headless --script res://tools/wall_benchmark.gd
 bash start.sh --headless --script res://tools/destructible_check.gd
 bash start.sh --headless --script res://tools/fracture_check.gd
 bash start.sh --headless --script res://tools/debris_check.gd
+bash start.sh --headless --script res://tools/impact_check.gd
 bash start.sh --headless --script res://tools/compute_check.gd
 bash start.sh --headless --script res://tools/checkpoint_check.gd
 bash start.sh --headless --script res://tools/coverage_check.gd

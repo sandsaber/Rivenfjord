@@ -60,6 +60,20 @@ func _legacy() -> void:
 			"existing cabin and terrain metadata upgrades without a district")
 
 
+func _impact_balance() -> void:
+	var wall = world.fortress.actor("NorthWall0")
+	var samples: int = wall.solid_count()
+	var pieces := 0
+	var hulls := 0
+	for body in world.fortress.debris.get_children():
+		if body.source_id == "NorthWall0" and world.fortress.debris.owns(body):
+			pieces += 1
+			samples += body.volume.solid_count()
+			hulls += int(body.snapshot().impact_hull)
+	_assert(pieces > 1 and hulls > 0 and samples == wall.initial_solid_count,
+		"struck wall and saved bodies account for every solid sample")
+
+
 func _write() -> void:
 	_legacy()
 	_assert(world.archive.serial == 0, "fresh save")
@@ -70,6 +84,9 @@ func _write() -> void:
 	_assert(_wall_hit().is_empty(), "ray crosses a new opening")
 	var sample: int = actor.solid_count()
 	_assert(sample > 0 and sample < actor.initial_solid_count, "partial damage is retained")
+	_assert(world.impact(_wall_hit(-60.25), 1.0), "impact on a neighbouring wall")
+	await _wait_idle()
+	_impact_balance()
 	_assert(world.fortress.break_support("Pier1") and world.fortress.break_support("Pier2"), "cut both physical bridge piers")
 	await _wait_idle()
 	_assert(world.fortress.actor("Span1").solid_count() == 0, "unsupported span detached")
@@ -87,6 +104,7 @@ func _write() -> void:
 	await _wait_idle()
 	actor = world.fortress.actor(NORTH)
 	_assert(actor.solid_count() == sample and _wall_hit().is_empty(), "same cut after paging")
+	_impact_balance()
 	_assert(world.fortress.debris.active_count() == count, "all bodies paged back in")
 	_assert(world.fortress.debris.snapshot()[0].source_id == poses[0].source_id, "body source retained")
 	world.save_world(true)
@@ -111,6 +129,7 @@ func _write() -> void:
 
 
 func _read() -> void:
+	_impact_balance()
 	_assert(world.archive.serial >= 3 and world.hud.muted, "latest district generation and audio setting selected")
 	var actor = world.fortress.actor(NORTH)
 	_assert(actor.mode == 1 and actor.solid_count() > 0 and _wall_hit().is_empty(), "blocky wall damage survived process restart")
