@@ -29,7 +29,9 @@ The [full report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/
 includes the frame-time distribution and the cost of adding the fortress.
 
 !!! warning "Limits of the hardware results"
-    Three other trials ended in desktop GPU resets. The driver recovered
+    The original trials did not check for competing Godot processes on
+    the desktop. Their results need an isolated repeat. Three other
+    trials ended in desktop GPU resets. The driver recovered
     each time. The cause remains unknown. The FPS table predates the later
     CPU, material, storage and streaming changes and excludes software Vulkan.
 
@@ -42,6 +44,11 @@ The [incident record](measurements/radeon-endurance.json) contains the
 launch arguments, checksums and kernel timeline. The
 [40 host samples](measurements/radeon-endurance.csv) cover only the interval
 from 127.2 to 322.3 seconds after launch.
+
+The [Linux preflight](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
+checks for competing Godot processes without launching a game. The two
+benchmark runners now stop if another visible Godot session is detected.
+Reserve the machine for measurements even when this check passes.
 
 ## Preparing an imported mesh
 
@@ -58,6 +65,21 @@ for a door or floor that needs to respond immediately. For many identical
 objects, keep mesh data, scale and grid settings consistent to share one
 bake. Measure the time from the accepted input through the next frame
 after publication as well as the frame rate.
+
+## Local edits and rollback
+
+![Requested memory for a local cut, construction and replay of the saved delta](images/performance/edit-pages.svg)
+
+On a 128 × 128 × 64 object, keeping a rollback copy and cutting a small
+sphere requested 87,296 bytes with the new page storage. The previous
+implementation requested 2,097,336 bytes. Building inside the hole
+requested 53,712 bytes instead of 3,145,808. An untouched instance can
+reuse its prepared source without a new allocation.
+
+The [allocation counts](measurements/volume-allocations.csv) exclude
+the initial bake, mesh output and physics. A cut spanning the whole object
+can change every page. The [replay check](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#replay-across-releases)
+compares geometry, compound boxes and saves across the storage change.
 
 ## Falling debris
 

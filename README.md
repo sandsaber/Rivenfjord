@@ -60,12 +60,13 @@ with `python3 scripts/package-fjord.py --jolt` from `rust/`.
 See the [64-body comparison](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 for timing, collision shape counts and the effect of sleeping.
 
-On the Radeon 8060S, revision `54b2881f` averaged 471 FPS across two
-uncapped 1080p Smooth collapse runs. The slowest rolling second reached 348 FPS.
-The [performance report](rust/docs/benchmarks/README.md) includes
-frame-time distributions and 4K results. Three [GPU resets](rust/docs/benchmarks/README.md#device-interruptions)
+The [Radeon 8060S measurements](rust/docs/benchmarks/README.md) include
+uncapped 1080p, 1440p and 4K trials at `54b2881f`. The desktop load
+was uncontrolled. Three [GPU resets](rust/docs/benchmarks/README.md#device-interruptions)
 interrupted other trials, including the ten-minute test of `98d6c9b2`.
-That build has no verified Radeon endurance result.
+The latest build still needs an isolated hardware test.
+The [edit storage tests](rust/docs/benchmarks/runtime/README.md#local-edits-and-rollback)
+show how a one-million-sample object shares unchanged data across edits.
 The [later CPU checks](rust/docs/benchmarks/runtime/README.md) cover
 faster first-hit preparation, memory use and interrupted saves.
 

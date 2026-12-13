@@ -1,13 +1,73 @@
 # Runtime checks after the Radeon measurements
 
 These tests use the same Ryzen AI Max+ 395 host, Linux x86-64, Rust
-1.96.1 and Godot 4.7.2. The [Radeon tables](../README.md) refer to the
-earlier release at `54b2881f`. The cause of the three
+1.96.1 and Godot 4.7.2. The later compatibility checks also cover
+Godot 4.8. The [Radeon tables](../README.md) refer to the
+earlier release at `54b2881f`. The cause of the three in-trial
 [system GPU resets](../README.md#device-interruptions) remains unresolved.
 The tests here cover CPU preparation, storage, streaming and software
 rendering. Keep them separate from hardware frame-rate comparisons.
 The [source measurements](measurements.zip) include per-process JSON,
 CSV tables and the supporting memory and file-write probes.
+The historical timing runs did not check for competing Godot processes.
+Use the [current protocol](../../COAST_BENCH.md#check-for-other-godot-workloads)
+on a reserved machine for a controlled comparison.
+
+## Local edits and rollback
+
+![Allocator requests before and after paged edit storage](../../../../doc/source/images/performance/edit-pages.svg)
+
+The [allocation test](../../../voxel-core/tests/destruction_allocation_guard.rs)
+creates an instance of a prepared 128 × 128 × 64 field at a pitch of
+0.125 m. It retains an undo snapshot, cuts a sphere of radius 0.375 m,
+keeps that version too and builds with material 4 inside a 0.25 m sphere.
+It then loads the saved delta on a fresh instance. The restored record
+must match byte for byte.
+
+| Operation | Dense field at `38d48fdf` | Edit pages at `2d7b2509` |
+|---|---:|---:|
+| Create the instance | 1,048,616 B | 0 B |
+| Cut | 2,097,336 B | 87,296 B |
+| Build | 3,145,808 B | 53,712 B |
+| Replay the delta | 3,155,944 B | 113,672 B |
+
+The [raw counts](../../../../doc/source/measurements/volume-allocations.csv)
+measure successful Rust allocation requests in the test profile. The
+counter includes the full requested size of each reallocation. It excludes
+source preparation, meshing, physics and Godot. These numbers do not give
+peak RAM or a frame rate. The instance can allocate zero bytes because the
+source grid already exists. The original implementation failed the new
+allocation limit after printing the four counts.
+
+A separate check detaches an entire 128 × 16 × 128 slab. An intermediate
+implementation allocated a new reference-counted handle every time
+the flood revisited a page. The test recorded 28,019 requests. Reusing the
+page allocations and gathering fragments in storage order brought this
+to 501 requests. Changes spread over all pages can still approach dense
+storage costs. The initial source bake and the support mask cover the
+whole field.
+
+## Replay across releases
+
+The [replay check](../../../scripts/check-volume-replay.gd) applies a
+seeded sequence of sphere, box, capsule and mesh edits to three reflected
+boxes in both mesh modes. It checks rollback, mode changes, local remeshing
+and separation into moving pieces. Each digest includes delta bytes, mass
+properties, compound boxes, tile order, surface slots, triangle positions
+and mesh attributes. Use a standard-precision Linux x86-64 build.
+
+```sh
+# From rust/ with an extracted demo
+bash /path/to/Rivenfjord/start.sh --headless --script "$PWD/scripts/check-volume-replay.gd"
+```
+
+The reference comes from `98d6c9b2` on Godot 4.7.2. The default and
+Jolt archives at `2d7b2509` matched all six sequences on Godot 4.7.2 and
+4.8, covering 144 commands, 36 fragments and 485,316 emitted triangles per
+run. The test checks the inputs to physics. It does not compare the
+trajectories of different solvers. A separate 1920 × 720 software Vulkan
+capture of the imported panel on 4.7.2 matched the earlier image pixel
+for pixel. On 4.8 the cut counts matched, with small rendering differences.
 
 ## Physical debris in Godot
 
@@ -224,17 +284,43 @@ The host was also building libraries, so the two software runs cannot
 establish a difference in backend speed. The archive has a summary and
 per-circuit CSV for each attempt, including the rejected one.
 
-### Distribution checks
+## Distribution checks
+
+The `2d7b2509` build targets the Godot 4.7 API with godot-rust 0.5.6.
+The [compatibility notes](../../INTEGRATION.md#opening-a-47-project-in-godot-48)
+cover the startup failure with older bindings. The current FastNoise2
+image path follows the running engine's conversion to byte channels.
+Both Linux add-on variants passed editor discovery, Inspector baking,
+reopening a saved scene and game checks on Godot 4.7.2 and 4.8. Both
+demo variants passed import, destruction, persistence and streaming checks
+on both versions. The class reference generated on each version was
+byte-identical to the checked-in reference.
+
+The default workspace passed 2,905 tests and the all-feature configuration
+passed 2,907. Five timing and diagnostic tests are excluded from each
+count. The callback suite passed 156 tests. Each Godot version passed
+18 default and 19 optional-feature smoke checks plus 40 software Vulkan
+terrain coverage checks. ThreadSanitizer passed 11 tests. The archive
+fuzzer exercised 1,163,739 inputs over 76 seconds after the storage change.
+None of these checks establish hardware frame rates or long GPU stability.
+
+On this Linux toolchain the release link emitted
+`__cxa_thread_atexit_impl changed binding to STB_WEAK`. The resulting
+symbol was local and hidden in both libraries. The packaged extensions
+disable hot reload. The default library SHA-256 was
+`aa6fd59591b0e83d3353b5786b82828553c16a3483861de195b6d84fa0258dd6`.
+
+### Earlier distribution
 
 The two Linux demo ZIPs built from `98d6c9b2` contain the same native
 library and scripts. Only `project.godot` differs. The packager checked
 the same actions on both backends, including mesh import, wall edits,
 debris, short writes, camera travel and process restart. The 64-body
 physics test and two long follow-up tests above used the earlier
-`0fd6c0b3` build. Its Linux shared library and the shipped binary differ
+`0fd6c0b3` build. Its Linux shared library and the `98d6c9b2` binary differ
 only in the embedded commit and ELF build identifiers.
 
-The final workspace test runs passed 2,894 tests with default features
+That release's workspace test runs passed 2,894 tests with default features
 and 2,896 with all features. The five ignored timing or diagnostic tests
 passed separately. ThreadSanitizer passed ten tests, including concurrent
 cache clearing and abandoned mesh results. The [archive test target](../../../fuzz/README.md)
