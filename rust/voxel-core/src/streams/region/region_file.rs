@@ -16,7 +16,7 @@ use crate::io::voxel_file::{StdVoxelFile, VoxelFile};
 use crate::math::{Color8, Vector3i};
 use crate::storage::{ChannelDepth, VoxelBuffer};
 use crate::streams::region::format::{
-    RegionBlockInfo, RegionFormat, FORMAT_VERSION, MAGIC, MAGIC_AND_VERSION_SIZE,
+    RegionBlockInfo, RegionFormat, FORMAT_VERSION, MAGIC, MAGIC_AND_VERSION_SIZE, MAX_SECTOR_COUNT,
 };
 use crate::streams::{block_serializer, compressed_data, DecodeLimits};
 
@@ -88,11 +88,11 @@ struct Header {
 pub struct RegionFile<F: VoxelFile = StdVoxelFile> {
     file: Option<F>,
     header: Header,
-    /// Reverse map: `_sectors[i]` is the block position whose data lives at
-    /// sector `i`. Rebuilt on open. Not persisted.
-    sectors: Vec<Vector3i>,
-    /// Whether the in-memory header/LUT needs to be persisted.
-    header_dirty: bool,
+    /// One past the highest occupied sector. Imported regions may have gaps.
+    sector_end: u32,
+    /// The original LUT remains authoritative until the journal is removed.
+    /// A pending overwrite reads its original block from the journal.
+    pending: Option<usize>,
     /// Byte offset where block data begins (end of header + LUT).
     blocks_begin_offset: u64,
 }
@@ -120,8 +120,8 @@ impl<F: VoxelFile> RegionFile<F> {
                 format,
                 blocks: vec![RegionBlockInfo::EMPTY; block_count],
             },
-            sectors: Vec::new(),
-            header_dirty: false,
+            sector_end: 0,
+            pending: None,
             blocks_begin_offset: 0,
         }
     }
@@ -195,19 +195,8 @@ impl<F: VoxelFile> RegionFile<F> {
     // Header (de)serialization
     // -------------------------------------------------------------------
 
-    /// Write the header (magic + version + format + LUT) at offset 0.
-    fn save_header(&mut self) -> Result<(), RegionError> {
-        let file = self.file.as_mut().expect("file open");
-        file.seek(0).map_err(io)?;
-
-        // Build the header in a buffer, then write it in one go. This matches
-        // the C++ approach (sequential store_8/store_16/store_buffer) but is
-        // friendlier to the VoxelFile trait's bulk write.
-        let header_size = self
-            .header
-            .format
-            .header_size_v3_checked()
-            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
+    fn header_bytes(&self, blocks: &[RegionBlockInfo]) -> Vec<u8> {
+        let header_size = self.header.format.header_size_v3();
         let mut buf: Vec<u8> = Vec::with_capacity(header_size);
         buf.extend_from_slice(MAGIC);
         buf.push(self.header.version);
@@ -229,14 +218,20 @@ impl<F: VoxelFile> RegionFile<F> {
             None => buf.push(0x00),
         }
         // LUT: each RegionBlockInfo is a little-endian u32.
-        for bi in &self.header.blocks {
+        for bi in blocks {
             buf.extend_from_slice(&bi.data.to_le_bytes());
         }
 
         debug_assert_eq!(buf.len(), header_size);
-        file.write(&buf).map_err(io)?;
-        self.header_dirty = false;
-        Ok(())
+        buf
+    }
+
+    #[cfg(test)]
+    fn save_header(&mut self) -> Result<(), RegionError> {
+        let bytes = self.header_bytes(&self.header.blocks);
+        let file = self.file.as_mut().expect("file open");
+        file.seek(0).map_err(io)?;
+        file.write(&bytes).map_err(io)
     }
 
     /// Read the header from offset 0. On success, populates `self.header` and
@@ -353,12 +348,16 @@ impl<F: VoxelFile> RegionFile<F> {
             .collect();
         self.header.version = version;
         self.blocks_begin_offset = expected_header_size as u64;
+        let pending = self.read_journal(file_len)?;
         self.validate_lut(file_len)?;
-
-        // Rebuild the reverse sector map by scanning present blocks in order.
-        self.rebuild_sectors();
-        self.header_dirty = false;
-
+        self.pending = pending;
+        self.sector_end = self
+            .header
+            .blocks
+            .iter()
+            .map(|bi| bi.sector_index() + bi.sector_count())
+            .max()
+            .unwrap_or(0);
         Ok(())
     }
 
@@ -403,100 +402,110 @@ impl<F: VoxelFile> RegionFile<F> {
         Ok(())
     }
 
-    /// Rebuild `_sectors` from the LUT (present blocks, in sector order).
-    fn rebuild_sectors(&mut self) {
-        self.sectors.clear();
-        // Collect (sector_index, position) for present blocks.
-        let mut present: Vec<(u32, Vector3i)> = Vec::new();
-        for (i, bi) in self.header.blocks.iter().enumerate() {
-            if bi.is_present() {
-                present.push((bi.sector_index(), self.block_position_from_index(i as u32)));
-            }
-        }
-        present.sort_by_key(|(s, _)| *s);
-        for (_, pos) in &present {
-            let bi = self.header.blocks[self.block_index(*pos).unwrap()];
-            for _ in 0..bi.sector_count() {
-                self.sectors.push(*pos);
-            }
-        }
+    fn slot_offset(&self, slot: usize) -> u64 {
+        self.blocks_begin_offset - (self.header.blocks.len() - slot) as u64 * 4
     }
 
-    /// Pad the file up to the next sector boundary with zeros.
-    fn pad_to_sector_size(&mut self) -> Result<(), RegionError> {
-        let file = self.file.as_mut().expect("file open");
-        let pos = file.position().map_err(io)?;
-        let sector_size = self.header.format.sector_size as u64;
-        let rem = pos % sector_size;
-        if rem != 0 {
-            let pad = sector_size - rem;
-            let zeros = vec![0u8; pad as usize];
-            file.write(&zeros).map_err(io)?;
-        }
-        Ok(())
+    fn sector_offset(&self, sector: u32) -> u64 {
+        self.blocks_begin_offset + u64::from(sector) * u64::from(self.header.format.sector_size)
     }
 
-    /// Shift sectors `start..` left by `count`, updating the LUT. Used when a
-    /// block shrinks or is removed. Ported from `remove_sectors_from_block`.
-    fn remove_sectors_from_block(
-        &mut self,
-        block_pos: Vector3i,
-        count: u32,
-    ) -> Result<(), RegionError> {
-        let lut_index = self
-            .block_index(block_pos)
-            .ok_or(RegionError::InvalidBlockPosition)?;
-        let bi = &mut self.header.blocks[lut_index];
-        let old_index = bi.sector_index();
-        let old_count = bi.sector_count();
-
-        // Remove sectors from the end of this block, preserving its leading
-        // sectors, then shift all following blocks left.
-        let sector_size = self.header.format.sector_size as u64;
-        let src_start = self.blocks_begin_offset + (old_index + old_count) as u64 * sector_size;
-        let dst_start = src_start - count as u64 * sector_size;
-
-        // Read the tail that needs shifting.
+    /// The footer must follow one *additional* allocation, beyond all
+    /// committed sectors. Ordinary v3 payloads and padding can end in any
+    /// bytes, including the magic. Never interpret them as a rollback record.
+    fn read_journal(&mut self, len: u64) -> Result<Option<usize>, RegionError> {
+        if len < self.blocks_begin_offset + FOOTER_SIZE as u64 {
+            return Ok(None);
+        }
+        let offset = len - FOOTER_SIZE as u64;
+        let mut bytes = [0; FOOTER_SIZE];
         let file = self.file.as_mut().expect("file open");
-        let total_len = file.len().map_err(io)?;
-        let move_len = total_len.saturating_sub(src_start);
-        if move_len > 0 {
-            let mut tail = vec![0u8; move_len as usize];
-            file.seek(src_start).map_err(io)?;
-            let rn = file.read(&mut tail).map_err(io)?;
-            if rn != tail.len() {
-                return Err(RegionError::Io(format!(
-                    "short read during sector shift: {rn}/{}",
-                    tail.len()
-                )));
-            }
-            file.seek(dst_start).map_err(io)?;
-            file.write(&tail).map_err(io)?;
+        file.seek(offset).map_err(io)?;
+        read_exact(file, &mut bytes).map_err(io)?;
+        if !bytes.starts_with(JOURNAL_MAGIC) {
+            return Ok(None);
         }
-        // Truncate the freed trailing bytes (std::fs::File supports set_len).
-        let new_len = total_len - count as u64 * sector_size;
-        file.set_len(new_len).map_err(io)?;
+        let word = |i| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        let slot = word(16) as usize;
+        let old = RegionBlockInfo { data: word(20) };
+        let count = word(24);
+        let Some(&actual) = self.header.blocks.get(slot) else {
+            return Ok(None);
+        };
+        if !actual.is_present() || !(1..=MAX_SECTOR_COUNT).contains(&count) {
+            return Ok(None);
+        }
+        let prior_end = self
+            .header
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(index, bi)| if index == slot { old } else { *bi })
+            .map(|bi| bi.sector_index() + bi.sector_count())
+            .max()
+            .unwrap_or(0);
+        if self.sector_offset(prior_end + count) != offset {
+            return Ok(None);
+        }
+        let mut backup = Vec::new();
+        if old.is_present() {
+            if old != actual || old.sector_count() != count {
+                return Ok(None);
+            }
+            let start = self.sector_offset(prior_end);
+            backup.resize((offset - start) as usize, 0);
+            let file = self.file.as_mut().expect("file open");
+            file.seek(start).map_err(io)?;
+            read_exact(file, &mut backup).map_err(io)?;
+        } else {
+            let Ok(entry) = RegionBlockInfo::try_new(prior_end, count) else {
+                return Ok(None);
+            };
+            // Both the publication and the rollback can be short writes.
+            // Each byte must be either the old zero or its new value.
+            if actual
+                .data
+                .to_le_bytes()
+                .into_iter()
+                .zip(entry.data.to_le_bytes())
+                .any(|(byte, expected)| byte != 0 && byte != expected)
+            {
+                return Ok(None);
+            }
+        }
+        if bytes != journal_footer(slot, old, count, &backup) {
+            return Ok(None);
+        }
+        self.header.blocks[slot] = old;
+        Ok(Some(slot))
+    }
 
-        // Update the in-memory LUT: this block's count shrinks; later blocks
-        // shift their sector_index down by `count`.
-        let bi = &mut self.header.blocks[lut_index];
-        bi.try_set_sector_count(old_count - count)
-            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-        if bi.sector_count() == 0 {
-            self.header.blocks[lut_index] = RegionBlockInfo::EMPTY;
+    fn rollback(&mut self) -> Result<(), RegionError> {
+        let Some(slot) = self.pending else {
+            return Ok(());
+        };
+        let old = self.header.blocks[slot];
+        let end = self.sector_offset(self.sector_end);
+        let target = if old.is_present() {
+            self.sector_offset(old.sector_index())
+        } else {
+            self.slot_offset(slot)
+        };
+        let file = self.file.as_mut().expect("file open");
+        if old.is_present() {
+            let mut backup =
+                vec![0; (old.sector_count() * self.header.format.sector_size) as usize];
+            file.seek(end).map_err(io)?;
+            read_exact(file, &mut backup).map_err(io)?;
+            file.seek(target).map_err(io)?;
+            file.write(&backup).map_err(io)?;
+        } else {
+            file.seek(target).map_err(io)?;
+            file.write(&[0; 4]).map_err(io)?;
         }
-        for other in &mut self.header.blocks {
-            if other.is_present() && other.sector_index() > old_index {
-                other
-                    .try_set_sector_index(other.sector_index() - count)
-                    .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-            }
-        }
-        // Erase the removed sectors from the reverse map. They are the last
-        // `count` sectors of the current block, not necessarily the file tail.
-        let remove_start = (old_index + old_count - count) as usize;
-        let remove_end = (old_index + old_count) as usize;
-        self.sectors.drain(remove_start..remove_end);
+        file.flush().map_err(io)?;
+        file.set_len(end).map_err(io)?;
+        self.pending = None;
         Ok(())
     }
 
@@ -553,8 +562,11 @@ impl<F: VoxelFile> RegionFile<F> {
             out_block.set_channel_depth(ci, d);
         }
 
-        let sector_size = self.header.format.sector_size as u64;
-        let block_begin = self.blocks_begin_offset + bi.sector_index() as u64 * sector_size;
+        let block_begin = self.sector_offset(if self.pending == Some(lut_index) {
+            self.sector_end
+        } else {
+            bi.sector_index()
+        });
 
         // Now borrow the file — everything we needed from `self.header` is
         // already copied into locals.
@@ -601,19 +613,6 @@ impl<F: VoxelFile> RegionFile<F> {
         Ok((payload, status))
     }
 
-    /// Write the length-prefixed payload at `block_offset` and pad to a sector
-    /// boundary. Borrow-local helper so `save_block` can drop the file borrow
-    /// before mutating `self.header`/`self.sectors`.
-    fn write_payload(&mut self, block_offset: u64, payload: &[u8]) -> Result<(), RegionError> {
-        let file = self.file.as_mut().expect("file open");
-        file.seek(block_offset).map_err(io)?;
-        file.write(&(payload.len() as u32).to_le_bytes())
-            .map_err(io)?;
-        file.write(payload).map_err(io)?;
-        // File borrow ends here (NLL); pad_to_sector_size can take &mut self.
-        self.pad_to_sector_size()
-    }
-
     /// Save a block to disk, allocating/relocating sectors as needed.
     pub fn save_block(
         &mut self,
@@ -648,82 +647,158 @@ impl<F: VoxelFile> RegionFile<F> {
         let lut_index = self
             .block_index(position)
             .ok_or(RegionError::InvalidBlockPosition)?;
-        let written_size = 4 + payload.len();
-        let new_sector_count = self.sector_count_from_bytes(written_size);
         let existing = self.header.blocks[lut_index];
-        // Reject an oversized replacement before compacting away the old block.
-        let sector_index = if existing.is_present() && new_sector_count <= existing.sector_count() {
+        let count = self.sector_count_from_bytes(4 + payload.len());
+        let index = if existing.is_present() {
             existing.sector_index()
         } else {
-            (self.sectors.len() - existing.sector_count() as usize) as u32
+            self.sector_end
         };
-        RegionBlockInfo::try_new(sector_index, new_sector_count)
+        let next = RegionBlockInfo::try_new(index, count)
             .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-        let sector_size = self.header.format.sector_size as u64;
-
-        if !existing.is_present() {
-            // Append at end of the data area.
-            let block_offset = self.blocks_begin_offset + self.sectors.len() as u64 * sector_size;
-            self.write_payload(block_offset, payload)?;
-
-            let sector_index = ((block_offset - self.blocks_begin_offset) / sector_size) as u32;
-            self.header.blocks[lut_index] =
-                RegionBlockInfo::try_new(sector_index, new_sector_count)
-                    .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-            for _ in 0..new_sector_count {
-                self.sectors.push(position);
-            }
+        self.rollback()?;
+        if existing.is_present() && existing.sector_count() != count {
+            self.resize_block(lut_index, next, payload)
         } else {
-            let old_count = existing.sector_count();
-            if new_sector_count <= old_count {
-                // Fits in place; compact if smaller.
-                if new_sector_count < old_count {
-                    self.remove_sectors_from_block(position, old_count - new_sector_count)?;
-                }
-                let block_offset =
-                    self.blocks_begin_offset + existing.sector_index() as u64 * sector_size;
-                // In-place write: no padding needed (sector count unchanged or
-                // already compacted, so the tail fits within the old allocation).
-                let file = self.file.as_mut().expect("file open");
-                file.seek(block_offset).map_err(io)?;
-                file.write(&(payload.len() as u32).to_le_bytes())
-                    .map_err(io)?;
-                file.write(payload).map_err(io)?;
-            } else {
-                // Doesn't fit: remove old, append at end.
-                self.remove_sectors_from_block(position, old_count)?;
-                // Re-read sector_size in case (it can't change, but borrow
-                // discipline wants the read before the file borrow).
-                let sector_size = self.header.format.sector_size as u64;
-                let block_offset =
-                    self.blocks_begin_offset + self.sectors.len() as u64 * sector_size;
-                self.write_payload(block_offset, payload)?;
-                let sector_index = ((block_offset - self.blocks_begin_offset) / sector_size) as u32;
-                self.header.blocks[lut_index] =
-                    RegionBlockInfo::try_new(sector_index, new_sector_count)
-                        .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-                for _ in 0..new_sector_count {
-                    self.sectors.push(position);
-                }
-            }
+            self.journal_block(lut_index, next, payload)
         }
+    }
 
-        // REGION-2 parity: write the header immediately after data mutation
-        // (not deferred to flush). This ensures the on-disk LUT is consistent
-        // with the sector layout at all times — a crash between save_block
-        // and flush no longer leaves a stale LUT pointing at truncated sectors.
-        self.save_header()?;
-        if let Some(f) = &mut self.file {
-            f.flush().map_err(io)?;
+    /// Keep a one-block undo journal outside the live sector range.
+    /// Appends stage the new payload there and change one empty LUT slot.
+    /// Equal-sized overwrites back up the old payload there and leave the
+    /// LUT untouched. Truncating the journal commits either operation.
+    fn journal_block(
+        &mut self,
+        slot: usize,
+        entry: RegionBlockInfo,
+        payload: &[u8],
+    ) -> Result<(), RegionError> {
+        let old = self.header.blocks[slot];
+        let start = self.sector_offset(self.sector_end);
+        let count = entry.sector_count();
+        let end = self.sector_offset(self.sector_end + count);
+        let allocation = end - start;
+        let slot_offset = self.slot_offset(slot);
+        let block_offset = self.sector_offset(entry.sector_index());
+        let file = self.file.as_mut().expect("file open");
+        let length = file.len().map_err(io)?;
+        // A failed append or a legacy writer may have left unreferenced bytes.
+        if length > start {
+            file.set_len(start).map_err(io)?;
         }
+        let mut backup = Vec::new();
+        if old.is_present() {
+            backup.resize(allocation as usize, 0);
+            // The final sector of older files may omit its padding.
+            let used = length.saturating_sub(block_offset).min(allocation) as usize;
+            file.seek(block_offset).map_err(io)?;
+            read_exact(file, &mut backup[..used]).map_err(io)?;
+        }
+        // Reserve a zeroed footer before writing any user data. Otherwise
+        // a short write can leave a footer-shaped sequence from metadata at
+        // EOF and make the next open roll back an unrelated committed slot.
+        file.set_len(end + FOOTER_SIZE as u64).map_err(io)?;
+        file.seek(start).map_err(io)?;
+        if old.is_present() {
+            file.write(&backup).map_err(io)?;
+        } else {
+            write_payload(file, payload, allocation).map_err(io)?;
+        }
+        file.write(&journal_footer(slot, old, count, &backup))
+            .map_err(io)?;
+        file.flush().map_err(io)?;
+        self.pending = Some(slot);
+        let commit = if old.is_present() {
+            file.seek(block_offset)
+                .and_then(|()| write_payload(file, payload, allocation))
+        } else {
+            file.seek(slot_offset)
+                .and_then(|()| file.write(&entry.data.to_le_bytes()))
+        }
+        .and_then(|()| file.flush())
+        .and_then(|()| file.set_len(if old.is_present() { start } else { end }));
+        if let Err(failure) = commit {
+            // Leave the journal available if the device still refuses writes.
+            // Reads can still use it, and the next flush or save will retry.
+            let _ = self.rollback();
+            return Err(io(failure));
+        }
+        self.pending = None;
+        self.header.blocks[slot] = entry;
+        if !old.is_present() {
+            self.sector_end += count;
+        }
+        Ok(())
+    }
+
+    /// Build the complete next layout separately. Never shift live sectors:
+    /// failing to grow a block must leave its neighbours at their old offsets.
+    fn resize_block(
+        &mut self,
+        slot: usize,
+        entry: RegionBlockInfo,
+        payload: &[u8],
+    ) -> Result<(), RegionError> {
+        let old = &self.header.blocks;
+        // A sparse file can have one block near the 24-bit sector limit.
+        // Pack only occupied ranges, never materializing holes in the copy.
+        let mut order: Vec<_> = (0..old.len()).filter(|&i| old[i].is_present()).collect();
+        order.sort_unstable_by_key(|&i| old[i].sector_index());
+        let mut blocks = old.clone();
+        let mut split = 0;
+        let mut next = 0;
+        for (ordinal, &i) in order.iter().enumerate() {
+            let count = if i == slot {
+                split = ordinal;
+                entry.sector_count()
+            } else {
+                old[i].sector_count()
+            };
+            blocks[i] = RegionBlockInfo::try_new(next, count)
+                .map_err(|e| RegionError::BadHeader(e.to_string()))?;
+            next += count;
+        }
+        let header = self.header_bytes(&blocks);
+        let data = self.blocks_begin_offset;
+        let sector = u64::from(self.header.format.sector_size);
+        let file = self.file.as_mut().expect("file open");
+        file.replace_contents(|source, target| {
+            target.write(&header)?;
+            let length = source.len()?;
+            let mut scratch = vec![0; 64 * 1024];
+            // Batch neighbouring blocks into a single sequential copy.
+            let mut copy = |dst: &mut F, slots: &[usize]| -> std::io::Result<()> {
+                let mut entries = slots.iter().map(|&i| old[i]).peekable();
+                while let Some(first) = entries.next() {
+                    let start = data + u64::from(first.sector_index()) * sector;
+                    let mut end = first.sector_index() + first.sector_count();
+                    while let Some(next) = entries.next_if(|bi| bi.sector_index() == end) {
+                        end += next.sector_count();
+                    }
+                    // Older writers may omit final sector padding.
+                    let limit = (data + u64::from(end) * sector).min(length);
+                    let size = limit
+                        .checked_sub(start)
+                        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+                    copy_range(source, dst, start, size, &mut scratch)?;
+                }
+                Ok(())
+            };
+            copy(target, &order[..split])?;
+            write_payload(target, payload, u64::from(entry.sector_count()) * sector)?;
+            copy(target, &order[split + 1..])?;
+            target.flush()
+        })
+        .map_err(io)?;
+        self.header.blocks = blocks;
+        self.sector_end = next;
         Ok(())
     }
 
     /// Flush pending writes to the OS.
     pub fn flush(&mut self) -> Result<(), RegionError> {
-        if self.header_dirty && self.file.is_some() {
-            self.save_header()?;
-        }
+        self.rollback()?;
         if let Some(f) = &mut self.file {
             f.flush().map_err(io)?;
         }
@@ -764,14 +839,14 @@ impl RegionFile<StdVoxelFile> {
                 rf.load_header()?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_if_not_found => {
-                rf.file = Some(StdVoxelFile::create(path).map_err(io)?);
                 rf.blocks_begin_offset = rf
                     .header
                     .format
                     .header_size_v3_checked()
                     .map_err(|e| RegionError::BadHeader(e.to_string()))?
                     as u64;
-                rf.save_header()?;
+                let bytes = rf.header_bytes(&rf.header.blocks);
+                rf.file = Some(StdVoxelFile::publish(path, |file| file.write(&bytes)).map_err(io)?);
             }
             Err(error) => return Err(io(error)),
         }
@@ -779,18 +854,80 @@ impl RegionFile<StdVoxelFile> {
     }
 }
 
-impl<F: VoxelFile> Drop for RegionFile<F> {
-    fn drop(&mut self) {
-        // REGION-2 parity: surface close errors instead of silently ignoring.
-        if let Err(e) = self.close() {
-            eprintln!("RegionFile Drop: close() failed: {e:?}");
-        }
-    }
-}
+// No writes on Drop. The stream registry may already be opening a new
+// handle when the last shared reader is destroyed. An explicit flush,
+// close or subsequent save can finish a pending rollback under ownership.
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+const JOURNAL_MAGIC: &[u8; 16] = b"RivenVXRUndo0001";
+const FOOTER_SIZE: usize = 32;
+
+/// Bind the rollback address to its original bytes. Appends have no backup:
+/// their only undo operation is to clear the previously empty LUT cell.
+fn journal_footer(
+    slot: usize,
+    old: RegionBlockInfo,
+    count: u32,
+    backup: &[u8],
+) -> [u8; FOOTER_SIZE] {
+    let mut bytes = [0; FOOTER_SIZE];
+    bytes[..16].copy_from_slice(JOURNAL_MAGIC);
+    bytes[16..20].copy_from_slice(&(slot as u32).to_le_bytes());
+    bytes[20..24].copy_from_slice(&old.data.to_le_bytes());
+    bytes[24..28].copy_from_slice(&count.to_le_bytes());
+    let hash = bytes[..28]
+        .iter()
+        .chain(backup)
+        .fold(0x811c9dc5u32, |hash, byte| {
+            (hash ^ u32::from(*byte)).wrapping_mul(0x01000193)
+        });
+    bytes[28..].copy_from_slice(&hash.to_le_bytes());
+    bytes
+}
+
+fn read_exact(file: &mut impl VoxelFile, bytes: &mut [u8]) -> std::io::Result<()> {
+    if file.read(bytes)? != bytes.len() {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+}
+
+fn write_payload(
+    file: &mut impl VoxelFile,
+    payload: &[u8],
+    allocation: u64,
+) -> std::io::Result<()> {
+    file.write(&(payload.len() as u32).to_le_bytes())?;
+    file.write(payload)?;
+    let padding = allocation as usize - 4 - payload.len();
+    if padding != 0 {
+        file.write(&vec![0; padding])?;
+    }
+    Ok(())
+}
+
+fn copy_range(
+    file: &mut impl VoxelFile,
+    target: &mut impl VoxelFile,
+    start: u64,
+    mut len: u64,
+    scratch: &mut [u8],
+) -> std::io::Result<()> {
+    if len == 0 {
+        return Ok(());
+    }
+    file.seek(start)?;
+    while len > 0 {
+        let size = len.min(scratch.len() as u64) as usize;
+        read_exact(file, &mut scratch[..size])?;
+        target.write(&scratch[..size])?;
+        len -= size as u64;
+    }
+    Ok(())
+}
 
 /// Preserve filesystem absence separately from other I/O failures.
 fn io(e: std::io::Error) -> RegionError {
@@ -911,6 +1048,331 @@ mod tests {
         let mut b = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
         b.fill(value as u64, 0);
         b
+    }
+
+    /// Refuse all mutations from a chosen point onward, including attempts
+    /// to roll back. A failed write can already have changed its first byte.
+    struct FaultFile {
+        inner: MemoryFile,
+        remaining: std::rc::Rc<std::cell::Cell<usize>>,
+        short_write: usize,
+    }
+
+    impl FaultFile {
+        fn checkpoint(&self) -> std::io::Result<()> {
+            let left = self.remaining.get();
+            if left == 0 {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+            self.remaining.set(left - 1);
+            Ok(())
+        }
+    }
+
+    impl VoxelFile for FaultFile {
+        fn seek(&mut self, pos: u64) -> std::io::Result<()> {
+            self.inner.seek(pos)
+        }
+        fn position(&mut self) -> std::io::Result<u64> {
+            self.inner.position()
+        }
+        fn len(&self) -> std::io::Result<u64> {
+            self.inner.len()
+        }
+        fn read(&mut self, dst: &mut [u8]) -> std::io::Result<usize> {
+            self.inner.read(dst)
+        }
+        fn write(&mut self, src: &[u8]) -> std::io::Result<()> {
+            if let Err(e) = self.checkpoint() {
+                self.inner.write(&src[..self.short_write.min(src.len())])?;
+                return Err(e);
+            }
+            self.inner.write(src)
+        }
+        fn set_len(&mut self, len: u64) -> std::io::Result<()> {
+            self.checkpoint()?;
+            self.inner.set_len(len)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.checkpoint()
+        }
+        fn replace_contents(
+            &mut self,
+            build: impl FnOnce(&mut Self, &mut Self) -> std::io::Result<()>,
+        ) -> std::io::Result<()> {
+            let mut staged = Self {
+                inner: MemoryFile::new(),
+                remaining: self.remaining.clone(),
+                short_write: self.short_write,
+            };
+            build(self, &mut staged)?;
+            self.checkpoint()?;
+            *self = staged;
+            Ok(())
+        }
+    }
+
+    fn reopen(bytes: &[u8]) -> RegionFile<MemoryFile> {
+        let mut file = RegionFile::with_format(small_format());
+        file.file = Some(MemoryFile::with_data(bytes.to_vec()));
+        file.load_header().unwrap();
+        file
+    }
+
+    fn value<F: VoxelFile>(region: &mut RegionFile<F>, slot: u32) -> Option<u64> {
+        let mut block = VoxelBuffer::new(Allocator::Default);
+        let pos = region.block_position_from_index(slot);
+        match region.load_block(pos, &mut block) {
+            Ok(()) => Some(block.get_voxel(0, 0, 0, 0)),
+            Err(RegionError::BlockNotFound) => None,
+            Err(e) => panic!("slot {slot}: {e}"),
+        }
+    }
+
+    fn sized_block(v: u8, large: bool) -> VoxelBuffer {
+        let mut block = sample_block(v);
+        if large {
+            block.set_block_metadata(crate::storage::MetadataValue::Text("x".repeat(600)));
+        }
+        block
+    }
+
+    #[test]
+    fn failed_commits_keep_the_old_blocks_live_and_on_reopen() {
+        let codec = compressed_data::Compression::None;
+        // A middle block exercises both sides of the streaming copy.
+        for (original, large) in [
+            (None, false),
+            (Some(false), false),
+            (Some(false), true),
+            (Some(true), false),
+        ] {
+            let mut initial = open_memory(small_format());
+            for (i, size) in [Some(false), original, Some(false)].into_iter().enumerate() {
+                if let Some(size) = size {
+                    initial
+                        .save_block(
+                            initial.block_position_from_index(i as u32),
+                            &sized_block(42 + i as u8, size),
+                            codec,
+                        )
+                        .unwrap();
+                }
+            }
+            let bytes = initial.file.as_ref().unwrap().data();
+            let pos = initial.block_position_from_index(1);
+            let block = sized_block(90, large);
+            let mut completed = false;
+            for step in 0..32 {
+                let mut live = RegionFile::with_format(small_format());
+                live.file = Some(FaultFile {
+                    inner: MemoryFile::with_data(bytes.to_vec()),
+                    remaining: std::rc::Rc::new(std::cell::Cell::new(step)),
+                    short_write: 1,
+                });
+                live.load_header().unwrap();
+                let result = live.save_block(pos, &block, codec);
+                if live.pending.is_some() {
+                    assert!(live.flush().is_err());
+                }
+                let mut restarted = reopen(live.file.as_ref().unwrap().inner.data());
+                let expected = if result.is_ok() {
+                    Some(90)
+                } else {
+                    original.map(|_| 43)
+                };
+                for (i, v) in [Some(42), expected, Some(44)].into_iter().enumerate() {
+                    assert_eq!(value(&mut live, i as u32), v, "live after step {step}");
+                    assert_eq!(
+                        value(&mut restarted, i as u32),
+                        v,
+                        "restart after step {step}"
+                    );
+                }
+                live.file.as_ref().unwrap().remaining.set(usize::MAX);
+                if result.is_ok() {
+                    assert!(step >= 5);
+                    completed = true;
+                    break;
+                }
+                // Retry using both handles after the device accepts writes.
+                live.save_block(pos, &block, codec).unwrap();
+                restarted.save_block(pos, &block, codec).unwrap();
+                let mut again = reopen(live.file.as_ref().unwrap().inner.data());
+                for (i, v) in [42, 90, 44].into_iter().enumerate() {
+                    assert_eq!(value(&mut again, i as u32), Some(v));
+                    assert_eq!(value(&mut restarted, i as u32), Some(v));
+                }
+            }
+            assert!(completed);
+        }
+    }
+
+    #[test]
+    fn interrupted_append_never_interprets_metadata_as_a_journal() {
+        let mut initial = open_memory(small_format());
+        let codec = compressed_data::Compression::None;
+        for i in 0..2 {
+            initial
+                .save_block(
+                    initial.block_position_from_index(i),
+                    &sample_block(42 + i as u8),
+                    codec,
+                )
+                .unwrap();
+        }
+        let bytes = initial.file.as_ref().unwrap().data();
+        let footer = journal_footer(0, RegionBlockInfo::EMPTY, 1, &[]);
+        let mut metadata = vec![0; 23];
+        metadata.extend(footer);
+        metadata.extend([0; 16]);
+        let mut block = sample_block(44);
+        block.set_block_metadata(crate::storage::MetadataValue::Bytes(metadata));
+        let mut encoded = Vec::new();
+        block_serializer::serialize_and_compress(&block, &mut encoded, codec).unwrap();
+        // The size prefix and 60 bytes of payload put this metadata at
+        // a potential footer boundary after one extra sector.
+        assert_eq!(&encoded[60..92], footer);
+        let mut interrupted = false;
+        for step in 0..5 {
+            let mut live = RegionFile::with_format(small_format());
+            live.file = Some(FaultFile {
+                inner: MemoryFile::with_data(bytes.to_vec()),
+                remaining: std::rc::Rc::new(std::cell::Cell::new(step)),
+                short_write: 92,
+            });
+            live.load_header().unwrap();
+            let result = live.save_block(live.block_position_from_index(2), &block, codec);
+            let raw = live.file.as_ref().unwrap().inner.data();
+            interrupted |=
+                result.is_err() && raw.get(bytes.len() + 64..bytes.len() + 96) == Some(&footer[..]);
+            let mut restarted = reopen(raw);
+            assert_eq!(value(&mut restarted, 0), Some(42));
+            assert_eq!(value(&mut restarted, 1), Some(43));
+            assert_eq!(value(&mut restarted, 2), result.is_ok().then_some(44));
+        }
+        assert!(interrupted);
+    }
+
+    #[test]
+    fn dropping_a_reader_leaves_recovery_to_the_next_writer() {
+        let path = std::env::temp_dir().join(format!("riven-staged-{}.vxr", std::process::id()));
+        let mut initial = open_memory(small_format());
+        initial
+            .save_block(
+                Vector3i::zero(),
+                &sample_block(42),
+                compressed_data::Compression::None,
+            )
+            .unwrap();
+        let mut staged = initial.file.as_ref().unwrap().data().to_vec();
+        staged.extend(journal_footer(0, RegionBlockInfo::EMPTY, 1, &[]));
+        std::fs::write(&path, &staged).unwrap();
+        let mut reader = RegionFile::open(&path, false).unwrap();
+        assert_eq!(value(&mut reader, 0), None);
+        drop(reader);
+        assert_eq!(std::fs::read(&path).unwrap(), staged);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn journal_bytes_inside_sector_padding_do_not_hide_a_saved_block() {
+        let mut format = small_format();
+        format.sector_size = 512;
+        let mut file = open_memory(format);
+        file.save_block(
+            Vector3i::zero(),
+            &sample_block(41),
+            compressed_data::Compression::None,
+        )
+        .unwrap();
+        let mut bytes = file.file.as_ref().unwrap().data().to_vec();
+        let offset = bytes.len() - FOOTER_SIZE;
+        bytes[offset..].copy_from_slice(&journal_footer(0, RegionBlockInfo::EMPTY, 1, &[]));
+        let mut loaded = reopen(&bytes);
+        assert!(loaded.pending.is_none());
+        assert_eq!(value(&mut loaded, 0), Some(41));
+        loaded.flush().unwrap();
+        assert_eq!(loaded.file.as_ref().unwrap().data(), bytes);
+    }
+
+    #[test]
+    fn append_after_a_gap_never_reuses_an_occupied_sector() {
+        let mut initial = open_memory(small_format());
+        let codec = compressed_data::Compression::None;
+        initial
+            .save_block(Vector3i::zero(), &sample_block(42), codec)
+            .unwrap();
+        let mut bytes = initial.file.as_ref().unwrap().data().to_vec();
+        let lut = initial.slot_offset(0) as usize;
+        bytes[lut..lut + 4].copy_from_slice(&RegionBlockInfo::new(1, 1).data.to_le_bytes());
+        let start = initial.blocks_begin_offset as usize;
+        bytes.splice(start..start, [0; 64]);
+        let mut file = reopen(&bytes);
+        let pos = file.block_position_from_index(1);
+        file.save_block(pos, &sample_block(43), codec).unwrap();
+        let mut again = reopen(file.file.as_ref().unwrap().data());
+        assert_eq!(value(&mut again, 0), Some(42));
+        assert_eq!(value(&mut again, 1), Some(43));
+        // Resizing compacts holes while preserving all unrelated blocks.
+        again
+            .save_block(pos, &sized_block(44, true), codec)
+            .unwrap();
+        assert_eq!(again.header.blocks[0].sector_index(), 0);
+        assert_eq!(value(&mut again, 0), Some(42));
+        assert_eq!(value(&mut again, 1), Some(44));
+    }
+
+    #[test]
+    fn staged_append_stays_hidden_until_the_trailer_is_removed() {
+        let mut live = open_memory(small_format());
+        let codec = compressed_data::Compression::None;
+        for i in 0..2 {
+            live.save_block(
+                live.block_position_from_index(i),
+                &sample_block(42 + i as u8),
+                codec,
+            )
+            .unwrap();
+        }
+        let mut bytes = live.file.as_ref().unwrap().data().to_vec();
+        bytes.extend(journal_footer(1, RegionBlockInfo::EMPTY, 1, &[]));
+        let mut recovered = reopen(&bytes);
+        assert_eq!(value(&mut recovered, 0), Some(42));
+        assert_eq!(value(&mut recovered, 1), None);
+        recovered.flush().unwrap();
+        let mut restarted = reopen(recovered.file.as_ref().unwrap().data());
+        assert_eq!(value(&mut restarted, 0), Some(42));
+        assert_eq!(value(&mut restarted, 1), None);
+    }
+
+    #[test]
+    fn filesystem_resize_publishes_the_new_handle_and_preserves_its_neighbours() {
+        let path = std::env::temp_dir().join(format!("riven-resize-{}.vxr", std::process::id()));
+        let mut live = RegionFile::open_with_format(&path, true, small_format()).unwrap();
+        for (i, v) in [42, 43, 44].into_iter().enumerate() {
+            live.save_block(
+                live.block_position_from_index(i as u32),
+                &sample_block(v),
+                compressed_data::Compression::None,
+            )
+            .unwrap();
+        }
+        for (v, large) in [(45, true), (46, true), (47, false), (48, false)] {
+            live.save_block(
+                live.block_position_from_index(1),
+                &sized_block(v, large),
+                compressed_data::Compression::None,
+            )
+            .unwrap();
+            let mut disk = RegionFile::open(&path, false).unwrap();
+            for (i, x) in [42, v, 44].into_iter().enumerate() {
+                assert_eq!(value(&mut live, i as u32), Some(u64::from(x)));
+                assert_eq!(value(&mut disk, i as u32), Some(u64::from(x)));
+            }
+        }
+        live.close().unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -1149,7 +1611,7 @@ mod tests {
             compressed_data::Compression::None,
         )
         .unwrap();
-        let sectors_after_big = rf.sectors.len();
+        let sectors_after_big = rf.sector_end;
 
         // Second save: uniform block (tiny payload → fewer sectors).
         let small = sample_block(7);
@@ -1159,7 +1621,7 @@ mod tests {
             compressed_data::Compression::None,
         )
         .unwrap();
-        let sectors_after_small = rf.sectors.len();
+        let sectors_after_small = rf.sector_end;
         assert!(
             sectors_after_small <= sectors_after_big,
             "compaction should not grow sectors: {sectors_after_small} vs {sectors_after_big}"
