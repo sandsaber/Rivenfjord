@@ -134,3 +134,19 @@ run log and launch arguments.
   retains three 32-bit timing arrays, up to 12 bytes per frame before
   allocation overhead, plus the half-second samples. Account for that storage
   when checking RSS growth over a long endurance run.
+
+## Interpreting the worker counters
+
+`loads_per_second` and `meshes_per_second` use changes in completed terrain
+block and mesh counts over the measured interval. The `tasks` and `workers`
+values in each sample cover the terrain runner. Brief bursts can occur
+between samples. For object work, `fortress.peak_queued` tracks the highest
+sum of scheduled actors and pending structural releases at enqueue time.
+An actor can be waiting for a worker or for a main-thread upload. Debris
+activation and secondary edits have separate queue counts.
+
+The frame table reports the single longest interval across repeats.
+Slow frames sum all intervals above 16.67 ms. The throughput table compares
+only identical route, resolution, mode, duration and warm-up combinations.
+For the interaction latency measurements the clock starts at the accepted
+scripted brush request, after any player input or repeat delay.

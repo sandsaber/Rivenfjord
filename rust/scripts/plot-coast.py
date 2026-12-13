@@ -51,6 +51,9 @@ def read(paths):
         phases = data.get("phases", [])
         impacts = [p for p in phases if p["phase"] == "impact"]
         groups[key].append({
+            "slow_frames": data.get("over_16_67ms"),
+            "loads_s": data.get("loads_per_second"), "meshes_s": data.get("meshes_per_second"),
+            "queue_peak": data.get("fortress", {}).get("peak_queued"),
             "source": path.name, "fps": data["average_fps"], "low1": data.get("one_percent_low"),
             "low01": data.get("point_one_percent_low"), "min_1s": data["lowest_rolling_1s_fps"],
             "p50": frame[0], "p95": frame[1], "p99": frame[2], "p999": frame[3], "max": frame[4],
@@ -91,6 +94,10 @@ def aggregate(records):
             continue
         values = [record[key] for record in records if record[key] is not None]
         reducer = min if key in {"min_1s", "worst_impact_fps"} else median
+        if key in {"max", "rss_mib", "video_mib", "blocks", "peak_bodies", "peak_moving", "queue_peak"}:
+            reducer = max
+        elif key == "slow_frames":
+            reducer = sum
         out[key] = reducer(values) if values else None
     fps = [record["fps"] for record in records]
     return dict(out, n=len(fps), minimum=min(fps), maximum=max(fps))
@@ -201,7 +208,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Shattered Coast benchmark", "", f"{identity[0]} · Godot {identity[1]}", "",
              "Rows show the median of repeat measurements. The worst second and worst impact "
-             "show the lowest value across all trials. Missing counters appear as a dash. "
+             "show the lowest value across all trials. Maxima and peaks are the largest observed. "
+             "Slow frames count intervals above 16.67 ms across all repeats. Missing counters appear as a dash. "
              "Frame times include stalls. Low FPS values use the mean duration of the slowest frames.", "",
              "![FPS by route](throughput.svg)", "", "![Frame timings](latency.svg)", "",
              "## Repeat range", "", "| Route | Build | Runs | FPS | Min–max | Change |",
@@ -232,6 +240,8 @@ def main():
     table(lines, "Frame time in milliseconds", {"p50": "p50", "p95": "p95", "p99": "p99",
                                               "p999": "p99.9", "max": "Max", "gpu_p50": "GPU p50",
                                               "gpu_p99": "GPU p99", "render_cpu_p50": "Render CPU p50"}, rows)
+    table(lines, "Streaming and stalls", {"loads_s": "Blocks/s", "meshes_s": "Meshes/s",
+                                           "queue_peak": "Peak district queue", "slow_frames": "Slow frames"}, rows)
     table(lines, "Sampled resources", {"cpu_pct": "CPU %", "gpu_pct": "GPU %", "rss_mib": "Peak RSS MiB",
                                      "video_mib": "Peak video MiB", "draw_calls": "Draws",
                                      "visible_primitives": "Visible primitives", "blocks": "Peak blocks"}, rows)
