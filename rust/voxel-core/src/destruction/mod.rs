@@ -1,6 +1,7 @@
 //! Mesh-derived, editable objects. All positions are local metres unless noted.
 pub mod archive;
 pub mod debris;
+mod field;
 pub mod mesh;
 pub mod service;
 pub mod source;

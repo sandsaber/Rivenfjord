@@ -1,7 +1,8 @@
 //! An immutable source field shared by instances, with copy-on-write edits.
 //! Distances use 1/256 of a cell so smooth and cube meshing share one grid.
+use super::field::Field;
 use super::source::SourceMesh;
-use super::support::{analyze_support, SupportConfig};
+use super::support::{analyze_occupancy, SupportConfig};
 use crate::math::{
     conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
     vector3::math as v,
@@ -129,6 +130,7 @@ pub struct Blueprint {
     pub(super) pitch: f32,
     pub(super) padding: i32,
     pub(super) samples: Arc<Vec<i16>>,
+    pub(super) solids: usize,
     pub(super) identity: u64,
 }
 
@@ -232,7 +234,8 @@ impl BakePlan {
             identity,
         } = self;
         let samples = source.grid_with_distances(origin, pitch, size, device)?;
-        if !samples.iter().any(|d| *d < 0) {
+        let solids = samples.iter().filter(|d| **d < 0).count();
+        if solids == 0 {
             return Err("mesh contains no solid samples at this pitch");
         }
         Ok(Blueprint {
@@ -242,6 +245,7 @@ impl BakePlan {
             pitch,
             padding,
             samples: Arc::new(samples),
+            solids,
             identity,
         })
     }
@@ -281,8 +285,7 @@ impl Blueprint {
             base: self.clone(),
             offset: Vector3i::zero(),
             size: self.size,
-            sdf: self.samples.clone(),
-            paint: Arc::new(vec![0; self.samples.len()]),
+            field: Field::from_source(&self.samples, self.solids),
             fragment: false,
             mode,
             dirty: BTreeSet::new(),
@@ -292,14 +295,13 @@ impl Blueprint {
 }
 
 /// A worker can hold an immutable snapshot while the main thread applies
-/// another stroke. Each modified channel detaches on its first write.
+/// another stroke. Only modified pages detach on the first write.
 #[derive(Clone, Debug)]
 pub struct Volume {
     pub(super) base: Arc<Blueprint>,
     pub(super) offset: Vector3i,
     pub(super) size: Vector3i,
-    pub(super) sdf: Arc<Vec<i16>>,
-    pub(super) paint: Arc<Vec<u8>>,
+    pub(super) field: Field,
     pub(super) fragment: bool,
     pub(super) mode: Mode,
     pub(super) dirty: BTreeSet<[i32; 3]>,
@@ -326,7 +328,7 @@ impl Volume {
         self.fragment
     }
     pub fn solid_count(&self) -> usize {
-        self.sdf.iter().filter(|d| **d < 0).count()
+        self.field.solid_count()
     }
     /// Test a load-bearing contact in model-local metres. Only contact
     /// regions occupied in the original model can lose support through edits.
@@ -343,7 +345,7 @@ impl Volume {
         let mut had_material = false;
         for p in Box3i::from_min_max(low, high + Vector3i::splat(1)).iter_cells_zxy() {
             let i = index(p, self.size);
-            if self.sdf[i] < 0 {
+            if self.field[i] < 0 {
                 return false;
             }
             had_material |= self.base.samples[i] < 0;
@@ -357,7 +359,7 @@ impl Volume {
     pub fn signed_sample(&self, p: Vector3i) -> Option<i16> {
         Box3i::new(Vector3i::zero(), self.size)
             .contains_point(p)
-            .then(|| self.sdf[index(p, self.size)])
+            .then(|| self.field[index(p, self.size)])
     }
     pub fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
@@ -402,6 +404,7 @@ impl Volume {
         let mut first = hi;
         let mut last = lo;
         let mut changed = 0;
+        let mut writes = self.field.writer();
         for p in Box3i::from_min_max(lo, hi).iter_cells_zxy() {
             let i = index(p, self.size);
             let d = shape.distance(origin + float(p) * pitch, center) / pitch;
@@ -413,40 +416,29 @@ impl Volume {
             } else {
                 0
             };
-            let old = self.sdf[i];
+            let (old, old_paint) = writes.read(i);
             let (new, paint) = match op {
-                Operation::Cut if d < 2.0 && -q > old => {
-                    (-q, if q > 0 { self.paint[i] } else { 0 })
-                }
+                Operation::Cut if d < 2.0 && -q > old => (-q, if q > 0 { old_paint } else { 0 }),
                 Operation::Build(m) if d < 2.0 && q < old => {
-                    (q, if old >= 0 && q < 0 { m } else { self.paint[i] })
+                    (q, if old >= 0 && q < 0 { m } else { old_paint })
                 }
-                Operation::Restore if d <= 0.0 => (self.baseline(i), 0),
+                Operation::Restore if d <= 0.0 => (writes.baseline(i), 0),
                 _ => continue,
             };
-            if old == new && self.paint[i] == paint {
+            if old == new && old_paint == paint {
                 continue;
             }
-            Arc::make_mut(&mut self.sdf)[i] = new;
-            if self.paint[i] != paint {
-                Arc::make_mut(&mut self.paint)[i] = paint;
-            }
+            writes.set(i, new, paint);
             first = first.min(p);
             last = last.max(p);
             changed += 1;
         }
+        drop(writes);
         if changed > 0 {
             self.mark(Box3i::from_min_max(first, last + Vector3i::splat(1)));
             self.revision += 1;
         }
         Ok(changed)
-    }
-    pub(super) fn baseline(&self, i: usize) -> i16 {
-        if self.fragment {
-            AIR
-        } else {
-            self.base.samples[i]
-        }
     }
     /// Extract unsupported islands into tight grids in the same model frame.
     /// Each child preserves source UV projection and can be edited again.
@@ -461,37 +453,54 @@ impl Volume {
             self.base.padding
         };
         config.keep_largest |= self.fragment;
-        let report = analyze_support(self.size, &self.sdf, anchors, config)
-            .map_err(|_| "invalid support parameters")?;
-        let mut fragments = Vec::new();
-        let mut total = 0usize;
+        let (report, mut membership) = analyze_occupancy(
+            self.size,
+            self.size.volume_u64() as usize,
+            anchors,
+            config,
+            || self.field.occupancy(),
+        )
+        .map_err(|_| "invalid support parameters")?;
+        // Validate every crop before touching the parent. Selected solids are
+        // disjoint even if two fragments share the same bounding box.
+        let mut remaining = MAX_SAMPLES * 4;
+        let size = self.size;
+        let crop = |bounds: Box3i| bounds.padded(GUARD).clipped_to_size(size);
         for part in &report.fragments {
-            let area = part.bounds.padded(GUARD).clipped_to_size(self.size);
-            let len = count(area.size)?;
-            total += len;
-            if total > MAX_SAMPLES * 4 {
-                return Err("fragment grid budget exceeded");
+            remaining = remaining
+                .checked_sub(count(crop(part.bounds).size)?)
+                .ok_or("fragment grid budget exceeded")?;
+        }
+        let mut fragments = Vec::with_capacity(report.fragments.len());
+        for part in report.fragments {
+            let area = crop(part.bounds);
+            let mut field = Field::air(area.size.volume_u64() as usize);
+            // The flood visits adjacent columns in wave order. Transfer in
+            // storage order instead, keeping the positive halo for normals.
+            for i in part.indices {
+                membership[i as usize] = 1;
             }
-            // Keep two layers of positive distances. Both endpoints of the
-            // interpolated edge need central differences for their normals.
-            let mut sdf = Vec::with_capacity(len);
-            for p in area.iter_cells_zxy() {
-                let d = self.sdf[index(p, self.size)];
-                sdf.push(if d < 0 { AIR } else { d });
+            let mut child_samples = field.writer();
+            let mut parent = self.field.writer();
+            for (j, p) in area.iter_cells_zxy().enumerate() {
+                let i = index(p, size);
+                let (d, ink) = parent.read(i);
+                if membership[i] != 0 {
+                    membership[i] = 0;
+                    child_samples.set(j, d, ink);
+                    parent.set(i, AIR, 0);
+                } else if d >= 0 && d != AIR {
+                    child_samples.set(j, d, 0);
+                }
             }
-            let mut paint = vec![0; len];
-            for &n in &part.indices {
-                let p = position(n as usize, self.size);
-                let j = index(p - area.position, area.size);
-                sdf[j] = self.sdf[n as usize];
-                paint[j] = self.paint[n as usize];
-            }
+            drop(parent);
+            drop(child_samples);
+            self.mark(part.bounds);
             let mut child = Volume {
                 base: self.base.clone(),
                 offset: self.offset + area.position,
                 size: area.size,
-                sdf: Arc::new(sdf),
-                paint: Arc::new(paint),
+                field,
                 fragment: true,
                 mode: self.mode,
                 dirty: BTreeSet::new(),
@@ -501,15 +510,6 @@ impl Volume {
             fragments.push(child);
         }
         if !fragments.is_empty() {
-            for part in report.fragments {
-                self.mark(part.bounds);
-                let field = Arc::make_mut(&mut self.sdf);
-                let paints = Arc::make_mut(&mut self.paint);
-                for i in part.indices {
-                    field[i as usize] = AIR;
-                    paints[i as usize] = 0;
-                }
-            }
             self.revision += 1;
         }
         Ok(fragments)

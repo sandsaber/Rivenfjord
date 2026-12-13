@@ -38,12 +38,24 @@ keep fallback meshes and the target data halo alive through a topology
 change. Retiring the old mesh as soon as the first child arrives can leave
 holes. Keep the validation and publication of each topology group together.
 
-**Objects.** A bounded dense grid makes a local brush and its neighboring
-samples contiguous along Y. [Blueprint and Volume](../voxel-core/src/destruction/volume.rs)
-share the immutable field. With 2²² samples, the signed 16-bit field takes
-8 MiB and the byte material array takes 4 MiB. These are payload sizes.
-A first edit can copy the entire shared field even when a single tile
-changes. A rollback snapshot can also keep the old arrays alive.
+**Objects.** [Blueprint and Volume](../voxel-core/src/destruction/volume.rs)
+share a bounded dense source field, contiguous along Y. At 2²² samples
+the signed 16-bit distances take 8 MiB. A pristine instance inherits the
+source without allocating another field. The first changed sample creates
+a [page table](../voxel-core/src/destruction/field.rs) with at most 2,048
+entries. Each populated page holds up to 4 KiB of distances and a further
+2 KiB if painted. These figures exclude allocator and reference-count
+overhead. A fully painted field may approach the original 12 MiB payload
+and still hold older pages through rollback snapshots.
+
+An edit copies shared table entries and detaches the pages it changes.
+The writer owns one page for a run of samples. It returns the page when
+crossing a boundary or when its borrow ends. Once all distances and
+material overrides match the baseline, the entry can be dropped. A
+fragment inherits air and keeps the original model for surface projection.
+The delta encoder visits changed pages in Z-X-Y order and stores the same
+sample indices as before. Storage pages and 16³ mesh tiles have independent
+boundaries. A tile's normal halo can read across two pages in one row.
 
 The [object worker service](../voxel-core/src/destruction/service.rs)
 has 32 queue slots, a 256 MiB admission limit on declared job inputs and
@@ -62,7 +74,11 @@ depth. A fast worker can increase peak memory if uploads lag behind.
 connectivity. A thin bridge may carry a tower far from the brush.
 [Support analysis](../voxel-core/src/destruction/support.rs) walks runs of
 solid samples, merges small islands under a body budget and schedules
-unsupported cycles as units in the structural graph. Dynamic objects
+unsupported cycles as units in the structural graph. It returns a cleared
+occupancy mask to the fragment extractor. After validating all crop sizes,
+the extractor tags each fragment's samples in turn and transfers them in
+storage order. Overlapping crops retain the two positive layers used for
+normals. A solid sample can belong to only one body. Dynamic objects
 use [compound boxes](../voxel-core/src/destruction/debris.rs) and a
 diagonal inertia tensor in object axes. The collision budget can trade
 small openings for fewer shapes. Test rays through doorways as well as
@@ -145,7 +161,7 @@ the cause of a slow frame.
 
 | Candidate | Evidence to collect before changing the default |
 | --- | --- |
-| Tile-level copy-on-write or partial bakes | Compare bytes copied, edit latency and memory against dense grids on large, mostly empty objects. Verify halo equality and support across unloaded tiles before allowing local decisions. |
+| Partial source bakes | Edited instances already share unchanged pages. Compare initial bake time and memory for mostly empty objects. Verify halo equality and support across unloaded tiles before allowing local decisions. |
 | Worker scheduling and upload batching | Measure terrain runners, optional LOD planner, object queue wait, mesh upload and collision installation separately. The binding creates up to four shared object workers in addition to terrain pools. Track edit-to-visible latency as well as throughput. |
 | GPU sampling and rendering | Prototype batched distance evaluation through RenderingDevice only where sampling dominates. Include transfer, synchronization and CPU collision readback. Compare instance batching and culling on repeated geometry separately from unique damaged tiles. Keep the CPU implementation and compare occupancy, materials and seams at identical scene quality. |
 
@@ -204,10 +220,10 @@ with parallel sampling. The slab occupied 18,392 bytes and took 2.722 ms.
 Each slab value matched the full field across five repetitions.
 These figures cover sampling only. The slab alone cannot establish
 connectivity to a distant support. The actor therefore keeps a bounded
-whole grid, coarsens the pitch when requested and remeshes only dirty
-tiles. The fortress uses independently loaded structural pieces. A future
-sparse single-object implementation needs cross-tile connectivity and
-stable sample addresses for saves.
+whole source grid, coarsens the pitch when requested and remeshes only
+dirty tiles. Sparse edit pages preserve stable sample addresses for saves.
+The fortress uses independently loaded structural pieces. Streaming parts
+of a single source would also need connectivity across unloaded tiles.
 
 Run the CPU probes from `rust/` with other builds stopped.
 

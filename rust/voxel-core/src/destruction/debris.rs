@@ -1,5 +1,6 @@
 //! Compound box colliders for editable rigid bodies. Box limits affect only
 //! contact resolution. Mass properties always use the full occupied field.
+use super::field::Field;
 use super::volume::{index, position, Volume};
 use crate::math::{conv::vec3i_to_vec3f as float, Box3i, Vector3f, Vector3i};
 
@@ -20,7 +21,7 @@ impl Volume {
     /// but never discards material or expands beyond the occupied bounds.
     pub fn mass_boxes(&self, budget: usize) -> MassBoxes {
         decompose(
-            &self.sdf,
+            &self.field,
             self.size,
             self.origin(),
             self.base.pitch,
@@ -30,7 +31,7 @@ impl Volume {
 }
 
 fn decompose(
-    sdf: &[i16],
+    sdf: &Field,
     size: Vector3i,
     origin: Vector3f,
     pitch: f32,
@@ -39,14 +40,13 @@ fn decompose(
     let mut count = 0u64;
     let mut sum = [0u64; 3];
     let mut squares = [0u64; 3];
-    let mut occupied = Vec::with_capacity(sdf.len());
-    for (column, row) in sdf.chunks_exact(size.y as usize).enumerate() {
+    let mut occupied = sdf.occupancy();
+    for (column, row) in occupied.chunks_exact(size.y as usize).enumerate() {
         let x = (column % size.x as usize) as u64;
         let z = (column / size.x as usize) as u64;
         let mut n = 0;
         for (y, &s) in row.iter().enumerate() {
-            occupied.push(u8::from(s < 0));
-            if s < 0 {
+            if s != 0 {
                 n += 1;
                 sum[1] += y as u64;
                 squares[1] += (y * y) as u64;
@@ -150,6 +150,21 @@ fn greedy(mask: &mut [u8], size: Vector3i, budget: usize) -> Option<Vec<Box3i>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    fn decompose(
+        sdf: &[i16],
+        size: Vector3i,
+        origin: Vector3f,
+        pitch: f32,
+        budget: usize,
+    ) -> MassBoxes {
+        let field = Field::from_source(
+            &Arc::new(sdf.to_vec()),
+            sdf.iter().filter(|d| **d < 0).count(),
+        );
+        super::decompose(&field, size, origin, pitch, budget)
+    }
 
     #[test]
     fn rectangular_solid_has_analytic_inertia_and_offset() {

@@ -77,10 +77,10 @@ impl Volume {
     // Trace an actual solid/air transition. Proximity to the source plane
     // alone mistakes rounded edges for cuts and shallow cuts for exterior.
     fn edge_finish(&self, mut solid: Vector3i, mut air: Vector3i) -> Finish {
-        if self.sdf[index(solid, self.size)] >= 0 {
+        if self.field[index(solid, self.size)] >= 0 {
             std::mem::swap(&mut solid, &mut air);
         }
-        let ink = self.paint[index(solid, self.size)];
+        let ink = self.field.paint(index(solid, self.size));
         if ink != 0 {
             return Finish::Built(ink);
         }
@@ -107,8 +107,8 @@ impl Volume {
         b[axis] += 1;
         // Interpolate in the source grid so a crop or a different tile
         // origin cannot move shared vertices by a few floating-point bits.
-        let low = field_value(self.sdf[index(a, self.size)]);
-        let high = field_value(self.sdf[index(b, self.size)]);
+        let low = field_value(self.field[index(a, self.size)]);
+        let high = field_value(self.field[index(b, self.size)]);
         let t = (high / (high - low)).clamp(EDGE_MARGIN, 1.0 - EDGE_MARGIN);
         let mut p = float(a + self.offset);
         p[axis] += 1.0 - t;
@@ -179,7 +179,7 @@ impl Volume {
                 let lo = (-src.y).max(0);
                 let hi = size.y.min(self.size.y - src.y);
                 let k = index(src + Vector3i::new(0, lo, 0), self.size);
-                row[lo as usize..hi as usize].copy_from_slice(&self.sdf[k..k + (hi - lo) as usize]);
+                self.field.copy_row(k, &mut row[lo as usize..hi as usize]);
                 if lower.y == 1 {
                     row[0] = row[1];
                 }

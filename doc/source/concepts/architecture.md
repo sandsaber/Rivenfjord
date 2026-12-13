@@ -99,14 +99,16 @@ coarser size if the full grid would exceed the object budget.
    and colors and bakes the source scale into local coordinates. The core
    checks closure, builds a spatial index and samples signed distances.
    Instances can share the immutable source and grid through a `Blueprint`.
-2. **Edit the field.** Each `Volume` keeps distances and construction
-   materials in separate copy-on-write arrays. A brush marks affected
-   16³ tiles and neighbors that read the changed samples. Smooth meshes
+2. **Edit the field.** Each `Volume` inherits its distances from the source
+   and stores changes in copy-on-write pages of up to 2,048 samples.
+   Material overrides take space only on painted pages. A brush marks
+   affected 16³ tiles and neighbors that read the changed samples. Smooth meshes
    use Transvoxel. Blocky destruction uses Cubes. Both use the same solid
    samples and can switch display mode without another source bake.
 3. **Find support.** Face-connected solid samples form islands. Selected
    faces and local anchor boxes hold static islands in place. A moving
-   piece keeps its largest island. A separate directed graph computes
+   piece keeps its largest island. The native worker checks the combined
+   fragment budget before moving any samples out of the parent. A separate directed graph computes
    collapse waves between structural pieces whose support links the game
    supplies.
 4. **Publish results.** Poll the native job, then drain the tiles and

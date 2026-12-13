@@ -146,7 +146,7 @@ can disappear. Each axis uses `ceil(span / pitch) + 2 * (3 + margin)`
 samples, including padding. `margin` reserves 0–32 extra cells on each
 side for construction. Edits are clipped to the allocated field.
 
-The grid is dense, with a maximum of 512 samples per axis and 4,194,304
+The source grid is dense, with a maximum of 512 samples per axis and 4,194,304
 in total. With `adaptive` enabled, preparation can increase the pitch for
 the entire object to fit the budget. Disable it to reject oversized grids.
 If preserving the requested detail matters, split a large building into
@@ -154,6 +154,14 @@ smaller closed objects. Identical meshes with matching baked scale, pitch,
 margin and adaptive setting can share a cached source field. Concurrent
 requests for the same cold template share the first bake. Each instance
 keeps its own changes. A failed bake leaves the key available for a retry.
+
+An intact copy shares the source distances. Local edits allocate pages
+of up to 2,048 distances, with extra storage for painted samples. Snapshots
+share the unmodified pages. Restoring every distance and material on a
+page releases that override. A large cut can still touch most pages.
+Support checks examine the whole object so a distant anchor can hold
+the other end of a bridge. Existing `RVT1` resources and `RVD1` saves
+keep their sample order and format.
 
 Select the actor in the editor and click **Bake source grid**. Save the
 scene to embed **Prepared Resource**, or save the resource separately as

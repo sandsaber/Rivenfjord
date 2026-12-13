@@ -117,15 +117,30 @@ pub fn analyze_support(
     anchors: &[Box3i],
     config: SupportConfig,
 ) -> Result<SupportReport, SupportError> {
+    analyze_occupancy(size, sdf.len(), anchors, config, || {
+        sdf.iter().map(|&s| u8::from(s < 0)).collect()
+    })
+    .map(|(report, _)| report)
+}
+
+/// All solid runs are consumed, leaving a zeroed mask the caller can reuse
+/// for gathering fragments without another object-sized allocation.
+pub(super) fn analyze_occupancy(
+    size: Vector3i,
+    len: usize,
+    anchors: &[Box3i],
+    config: SupportConfig,
+    occupancy: impl FnOnce() -> Vec<u8>,
+) -> Result<(SupportReport, Vec<u8>), SupportError> {
     if size.x <= 0
         || size.y <= 0
         || size.z <= 0
-        || sdf.len() > MAX_SUPPORT_SAMPLES
+        || len > MAX_SUPPORT_SAMPLES
         || size
             .x
             .checked_mul(size.y)
             .and_then(|xy| xy.checked_mul(size.z))
-            != Some(sdf.len() as i32)
+            != Some(len as i32)
     {
         return Err(SupportError::InvalidGrid);
     }
@@ -139,14 +154,15 @@ pub fn analyze_support(
         return Err(SupportError::InvalidAnchors);
     }
 
-    let mut unvisited: Vec<u8> = sdf.iter().map(|&s| u8::from(s < 0)).collect();
+    let mut unvisited = occupancy();
+    debug_assert_eq!(unvisited.len(), len);
     let mut runs = Vec::new();
     let mut islands = Vec::new();
     let mut retained_samples = 0;
     let mut seed = 0;
     loop {
-        seed = skip_same(&unvisited, seed, sdf.len() as u32, 0);
-        if seed == sdf.len() as u32 {
+        seed = skip_same(&unvisited, seed, len as u32, 0);
+        if seed == len as u32 {
             break;
         }
         let first = runs.len();
@@ -191,7 +207,7 @@ pub fn analyze_support(
             });
         }
     }
-    drop(unvisited);
+    debug_assert!(unvisited.iter().all(|&b| b == 0));
 
     let priority = |island: &Island| (Reverse(island.samples), island.first);
     if config.keep_largest {
@@ -216,11 +232,14 @@ pub fn analyze_support(
             .max(1);
         build_fragments(size, &runs, &islands, seeds)
     };
-    Ok(SupportReport {
-        retained_samples,
-        detached_islands,
-        fragments,
-    })
+    Ok((
+        SupportReport {
+            retained_samples,
+            detached_islands,
+            fragments,
+        },
+        unvisited,
+    ))
 }
 
 // Long stretches of empty or already visited samples are common in every

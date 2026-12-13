@@ -26,7 +26,7 @@ interrupted hardware testing. Investigate the desktop resets before
 repeating the ten-minute test and the release matrix on that host.
 
 The current support model tests contact and connectivity. Open questions
-include sparse editing of very large individual assets, sharper texture
+include streaming the source field of a single large asset, sharper texture
 seams at low resolution and more accurate moving collision under a fixed
 body budget.
 

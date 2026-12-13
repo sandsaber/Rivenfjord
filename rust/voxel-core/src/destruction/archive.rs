@@ -1,9 +1,8 @@
 //! Versioned little-endian records for immutable fields and editable instances.
 //! Validate the complete record before publishing any part of a restored object.
+use super::field::Field;
 use super::source::{SourceMesh, SourceTriangle};
-use super::volume::{
-    count, position, Blueprint, Mode, Volume, AIR, GUARD, MAX_MATERIAL, MAX_SAMPLES,
-};
+use super::volume::{count, position, Blueprint, Mode, Volume, GUARD, MAX_MATERIAL, MAX_SAMPLES};
 use crate::math::{conv::vec3i_to_vec3f as float, Vector3f, Vector3i};
 use std::sync::Arc;
 
@@ -162,7 +161,8 @@ impl Blueprint {
             }
             samples.push(d);
         }
-        if !samples.iter().any(|d| *d < 0) {
+        let solids = samples.iter().filter(|d| **d < 0).count();
+        if solids == 0 {
             return Err(INVALID);
         }
         Ok(Self {
@@ -173,6 +173,7 @@ impl Blueprint {
             padding,
             identity,
             samples: Arc::new(samples),
+            solids,
         })
     }
 }
@@ -181,7 +182,7 @@ impl Volume {
     /// Store stable Z-X-Y indices, distances and material overrides only
     /// where they differ from the source (or from air for fragment crops).
     pub fn delta(&self) -> Vec<u8> {
-        let mut raw = Vec::new();
+        let mut raw = Vec::with_capacity(32 + 7 * self.field.change_count());
         raw.extend(self.base.identity.to_le_bytes());
         raw.extend(self.base.pitch.to_le_bytes());
         write_size(&mut raw, self.base.size);
@@ -189,13 +190,11 @@ impl Volume {
         write_size(&mut raw, self.size);
         raw.push(u8::from(self.fragment));
         raw.push(u8::from(self.mode == Mode::Cubes));
-        for (i, &d) in self.sdf.iter().enumerate() {
-            if d != self.baseline(i) || self.paint[i] != 0 {
-                raw.extend((i as u32).to_le_bytes());
-                raw.extend(d.to_le_bytes());
-                raw.push(self.paint[i]);
-            }
-        }
+        self.field.visit_changes(|i, d, ink| {
+            raw.extend((i as u32).to_le_bytes());
+            raw.extend(d.to_le_bytes());
+            raw.push(ink);
+        });
         pack(DELTA, &raw)
     }
 
@@ -224,18 +223,16 @@ impl Volume {
             fragment,
             mode,
             dirty: Default::default(),
-            sdf: if fragment {
-                Arc::new(vec![AIR; n])
+            field: if fragment {
+                Field::air(n)
             } else {
-                self.base.samples.clone()
+                Field::from_source(&self.base.samples, self.base.solids)
             },
-            paint: Arc::new(vec![0; n]),
             revision: self.revision.saturating_add(1),
         };
-        header.visit_changes(&mut r, |i, d, ink| {
-            Arc::make_mut(&mut result.sdf)[i] = d;
-            Arc::make_mut(&mut result.paint)[i] = ink;
-        })?;
+        let mut writes = result.field.writer();
+        header.visit_changes(&mut r, |i, d, ink| writes.set(i, d, ink))?;
+        drop(writes);
         result.invalidate_all();
         Ok(result)
     }
