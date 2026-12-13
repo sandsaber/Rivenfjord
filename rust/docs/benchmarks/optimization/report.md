@@ -2,6 +2,8 @@
 
 AMD Radeon 8060S Graphics (RADV STRIX_HALO) · Godot 4.7.2-stable (arch_linux)
 
+**Uncontrolled desktop load.** These trials did not check for competing Godot processes.
+
 Rows show the median of repeat measurements. The worst second and worst impact show the lowest value across all trials. Maxima and peaks are the largest observed. Slow frames count intervals above 16.67 ms across all repeats. Missing counters appear as a dash. Frame times include stalls. Low FPS values use the mean duration of the slowest frames.
 
 ![FPS by route](throughput.svg)

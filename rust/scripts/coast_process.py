@@ -1,0 +1,177 @@
+"""Linux trial supervision for the rendered and CPU-only Godot probes."""
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+
+AMDGPU_FAULT = (r"amdgpu.*(?:ring .*timeout|GPU reset|(?:queue|job).*timed out|(?:VM|page) fault|"
+                r"MES failed to respond to msg=RESET|failed to reset legacy queue)")
+GODOT_NAME = re.compile(rb"godot(?:$|[ ._-]|v?\d)", re.IGNORECASE)
+PROC = Path("/proc")
+stop_signal = None
+
+
+def request_stop(signum, _frame):
+    # Never interrupt child creation or group cleanup, even on a second signal.
+    global stop_signal
+    stop_signal = signum
+
+
+def install_handlers():
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, request_stop)
+
+
+def check_cancelled():
+    if stop_signal is not None:
+        raise SystemExit(128 + stop_signal)
+
+
+class BatchStopped(RuntimeError):
+    """Do not start another process, even with --keep-going."""
+
+
+class DeviceLost(BatchStopped):
+    """Further trials may disrupt the host desktop."""
+
+
+def check_device(log):
+    if re.search(r"VK_ERROR_DEVICE_LOST|device (?:was )?lost|radv/amdgpu: .*context is lost", log, re.I):
+        raise DeviceLost("GPU device lost, stopping all trials")
+    if re.search(AMDGPU_FAULT, log, re.I) or "AMDGPU error since the start of this batch" in log:
+        raise DeviceLost("AMDGPU fault reported, stopping all trials")
+
+
+def check_journal(since):
+    """Check only the current boot. Keep unrelated kernel messages out of trial logs."""
+    try:
+        result = subprocess.run(
+            ["journalctl", "--dmesg", "--quiet", "--no-pager", "--output=cat",
+             f"--since=@{since}", "--grep", "(?i)" + AMDGPU_FAULT],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        if result.stdout:
+            raise DeviceLost("AMDGPU fault in kernel journal, stopping all trials")
+        # A grep with no matches returns 1, including on some hosts without journal access.
+        if result.returncode == 1 and not result.stderr:
+            access = subprocess.run(
+                ["journalctl", "--dmesg", "--quiet", "--no-pager", "--output=cat", "-n", "1"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+            if access.returncode == 0 and access.stdout:
+                return
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise BatchStopped("AMDGPU journal monitor unavailable") from exc
+    raise BatchStopped("Cannot verify the kernel journal for AMDGPU faults")
+
+
+def process_options(parser):
+    def prefix(name):
+        encoded = os.fsencode(name).lower()
+        if not encoded.strip() or len(encoded) > 15:
+            raise ValueError("use a 1 to 15 byte process name prefix")
+        return encoded
+
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--allow-shared-godot", action="store_true",
+                       help="Skip competing process checks and mark the reports unchecked")
+    group.add_argument("--exclude-process", action="append", type=prefix, metavar="PREFIX", default=[],
+                       help="Also stop on this Linux process name prefix (1-15 bytes, repeatable)")
+
+
+def check_godot(trial_group=None, extra=()):
+    """Read Linux process names and groups only. Never signal other sessions."""
+    visible = False
+    prefixes = tuple(extra)
+    try:
+        for directory in PROC.iterdir():
+            if not directory.name.isdecimal():
+                continue
+            try:
+                # The command name may contain spaces and closing parentheses.
+                raw = (directory / "stat").read_bytes()
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Exited between directory enumeration and read.
+            prefix, sep, rest = raw.rpartition(b") ")
+            _, opening, name = prefix.partition(b" (")
+            if not sep or not opening:
+                raise BatchStopped("Unreadable Linux process metadata")
+            visible |= int(directory.name) == os.getpid()
+            godot = GODOT_NAME.match(name)
+            if not godot and not name.lower().startswith(prefixes):
+                continue
+            state, _, group, _ = rest.split(None, 3)
+            if state not in (b"Z", b"X") and int(group) != trial_group:
+                kind = "Godot" if godot else "excluded"
+                raise BatchStopped(f"Concurrent {kind} process detected. Leave the other session running and retry later")
+    except (OSError, ValueError) as exc:
+        raise BatchStopped("Unable to check for other Godot processes") from exc
+    if not visible:
+        raise BatchStopped("Linux process information is unavailable")
+
+
+def check_host(watch_since, exclusive, extra=(), trial_group=None):
+    if watch_since is not None:
+        check_journal(watch_since)
+    if exclusive:
+        check_godot(trial_group, extra)
+
+
+def exited(pid):
+    # Keep the group leader's PID reserved until the last signal to its group.
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def stop_group(process):
+    """Reap the launcher only after stopping any renderer left by the wrapper."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        deadline = time.monotonic() + 2
+        while not exited(process.pid) and time.monotonic() < deadline:
+            time.sleep(.05)
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        process.kill()
+        raise BatchStopped("Failed to stop the display process group") from exc
+    finally:
+        process.wait(timeout=5)
+
+
+def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=()):
+    with log_path.open("x", encoding="utf-8") as output, log_path.open(encoding="utf-8", errors="replace") as log:
+        check_cancelled()
+        check_host(watch_since, exclusive, extra)
+        check_cancelled()
+        process = subprocess.Popen(cmd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            deadline = time.monotonic() + timeout
+            next_check = time.monotonic() + 2
+            tail = ""
+            while not exited(process.pid):
+                check_cancelled()
+                now = time.monotonic()
+                if now >= deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                if now >= next_check:
+                    chunk = tail + log.read()
+                    check_device(chunk)
+                    tail = chunk[-256:]  # A driver message may span two reads.
+                    check_host(watch_since, exclusive, extra, process.pid)
+                    next_check = time.monotonic() + 2
+                time.sleep(min(.1, deadline - now))
+        finally:
+            stop_group(process)
+        check_cancelled()
+        log.seek(0)
+        text = log.read()
+        check_device(text)
+        check_host(watch_since, exclusive, extra)
+        if process.returncode == 75:
+            raise BatchStopped("Display runner requested a batch stop (exit 75)")
+        if process.returncode < 0 or 128 < process.returncode < 128 + signal.NSIG:
+            raise BatchStopped(f"Process interrupted (exit {process.returncode})")
+        return process.returncode, text

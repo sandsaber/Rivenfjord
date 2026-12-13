@@ -24,6 +24,8 @@ exposed a streaming failure on a return flight. The fixed terrain now
 checks coverage on every circuit. Three [Radeon resets](rust/docs/benchmarks/README.md#device-interruptions)
 interrupted hardware testing. Investigate the desktop resets before
 repeating the ten-minute test and the release matrix on that host.
+Reserve the machine and use the [workload checks](rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
+to keep other Godot processes out of the comparison.
 
 The current support model tests contact and connectivity. Open questions
 include streaming the source field of a single large asset, sharper texture

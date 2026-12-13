@@ -11,6 +11,36 @@ before running on a shared desktop. A private compositor still uses the
 same physical GPU. Investigate any system resets before applying more
 load to the affected machine.
 
+## Check for other Godot workloads
+
+Use the following preflight on Linux. It exits without building the
+library, opening the project or launching a renderer.
+
+```sh
+python3 scripts/benchmark-coast.py --check-host --watch-amdgpu
+```
+
+Both runners check for other Godot processes by default. They inspect
+visible Linux process names and groups before launch, about every two
+seconds during a trial and after exit. A conflict stops the batch even
+with `--keep-going`. The runner terminates only its own trial group.
+It does not record other applications' names, arguments or project paths.
+Wait for the other session to finish before starting a new batch.
+
+Exported games can have a different process name. Pass
+`--exclude-process ExampleGame` to either runner to include that name
+in the checks. The option accepts a Linux process name prefix of up to
+15 bytes and can be repeated. The report records only the number of
+additional checks. Use identical filters for both builds.
+
+These checks can miss short overlaps, processes in another PID namespace
+and games with unrecognised names. Other applications can also share the
+GPU. Reserve the host for comparisons and keep the software and power
+settings fixed. A successful preflight says nothing about driver health.
+For intentional shared-load experiments, `--allow-shared-godot` disables
+the process check and records `run.godot_process_check = false`. Device
+loss and timeout handling stay active.
+
 ## Run a matrix
 
 A checkout invocation builds the locked release library once. The harness
@@ -19,12 +49,12 @@ and isolates `XDG_DATA_HOME`. The demo also uses a separate test save. Existing
 result files are never overwritten by the runner.
 
 ```sh
-python3 scripts/benchmark-coast.py --output target/measure/current \
+python3 scripts/benchmark-coast.py --output target/measure/current --watch-amdgpu \
     --adapter-contains 8060S --scenarios legacy,explore,stream,voxelize,edit,collapse,debris,save,endurance \
     --resolutions 1920x1080,2560x1440,3840x2160 --repeats 2 \
     --seconds 30 --warmup 2 --legacy-seconds 60 --endurance-seconds 600
 
-python3 scripts/benchmark-coast.py --output target/measure/blocky \
+python3 scripts/benchmark-coast.py --output target/measure/blocky --watch-amdgpu \
     --mode blocky --scenarios edit,voxelize,save --resolutions 1920x1080
 ```
 
@@ -121,8 +151,21 @@ Keep the allocator fixed for performance comparisons.
 ## Profile edit snapshots
 
 The [volume probe](../scripts/bench-volume-edits.gd) runs entirely on
-the CPU. Use an extracted release and a separate data directory for each
-process. From `rust/`, run all three workloads on each build.
+the CPU. From `rust/`, [compare two trusted demo ZIPs](../scripts/compare-volume-edits.py)
+with a Godot version supported by both. Use a fresh output directory.
+
+```sh
+GODOT=/path/to/godot python3 scripts/compare-volume-edits.py \
+    --before /path/to/old/Rivenfjord-linux-x86_64.zip \
+    --after target/packages/Rivenfjord-linux-x86_64.zip \
+    --pairs 6 --output target/measure/object-edits
+```
+
+The script alternates build order, isolates user data per process and
+compares all non-timing rows, including geometry and save checksums.
+It writes one JSON file per process and a `timings.csv` with medians and
+nearest-rank p95 values across the individual operations. To inspect one
+extracted build manually, use the commands below.
 
 ```sh
 demo=/path/to/Rivenfjord
@@ -150,8 +193,8 @@ encodes both objects and reloads them. The final dense edit removes
 a fresh box without a support pass or mesh rebuild. The remesh workload
 cuts once, then rebuilds every tile in Smooth and Blocky. It times the
 native rebuild and the creation of Godot meshes and face arrays separately.
-All timers use
-microseconds. The probe does not install collision nodes or render frames.
+All timers use microseconds. The probe does not install collision nodes
+or render frames.
 
 Run `cargo test --locked -p voxel-core --test destruction_allocation_guard -- --nocapture`
 to measure allocation requests separately. The test counts the full size
@@ -219,7 +262,10 @@ python3 scripts/plot-coast.py --before target/measure/before \
     --after target/measure/current --output target/measure/comparison
 ```
 
-The plotter accepts individual raw reports or directories. It writes
+The plotter accepts individual raw reports or directories. It refuses to
+mix checked and unchecked trials, even across a before/after comparison.
+Use `--require-process-check` to reject all unchecked reports. Older
+reports without this field count as unchecked. The plotter writes
 `report.md`, `runs.csv`, `throughput.svg` and `latency.svg`. It keeps each
 scenario, mode, resolution, requested duration and warm-up separate. The
 reported change is the percentage change in median trial FPS between matching
