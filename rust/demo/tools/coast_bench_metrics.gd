@@ -23,6 +23,7 @@ var _phase := ""
 var _phases := []
 var _phase_start := 0
 var _initial_terrain := {}
+var _initial_workers := {}
 
 
 func configure(view: Viewport, card: String) -> void:
@@ -57,6 +58,7 @@ func begin(world, now: int) -> void:
 	_last_us = now
 	_first_draw = Engine.get_frames_drawn()
 	_initial_terrain = world.terrain.get_statistics()
+	_initial_workers = RivenVolume.worker_stats()
 	_sample(world, now, "start")
 
 
@@ -134,6 +136,7 @@ func _sample(world, now: int, phase: String) -> void:
 		"loads": terrain.blocks_loaded, "unloads": terrain.blocks_unloaded,
 		"meshes": terrain.meshes_built, "tasks": engine.thread_pools.general.tasks,
 		"workers": engine.thread_pools.general.active_threads,
+		"destruction": RivenVolume.worker_stats(),
 		"fortress": world.fortress.stats()
 	}
 	if now > _sample_us and frames.size() > _sample_index:
@@ -196,7 +199,24 @@ func _rolling() -> int:
 	return lowest if elapsed >= 1000 else -1
 
 
+# Cumulative counters include startup. Subtract the opening readings for
+# throughput, but keep both snapshots for open jobs and lifetime peaks.
+static func worker_window(before: Dictionary, after: Dictionary, seconds: float) -> Dictionary:
+	var counts := {}
+	for key in ["submitted", "completed", "panicked", "delivery_panics", "rejected_bytes",
+			"rejected_full", "queue_wait_us", "execution_us", "produced_mesh_bytes",
+			"taken_mesh_bytes", "discarded_mesh_bytes"]:
+		counts[key] = after[key] - before[key]
+	var finished: int = counts.completed + counts.panicked
+	return {"start": before, "end": after, "delta": counts,
+		"jobs_per_second": counts.completed / seconds if seconds > 0 else null,
+		"mesh_bytes_per_second": counts.taken_mesh_bytes / seconds if seconds > 0 else null,
+		"mean_queue_wait_us": float(counts.queue_wait_us) / finished if finished else null,
+		"mean_execution_us": float(counts.execution_us) / finished if finished else null}
+
+
 func finish(world) -> Dictionary:
+	var last_workers := RivenVolume.worker_stats()
 	_end_phase()
 	# Sort work windows only after sampling stops. Preserve each collapse
 	# separately so settling time does not disguise a slow structural update.
@@ -244,5 +264,6 @@ func finish(world) -> Dictionary:
 		"blocks_loaded": terrain.blocks_loaded - _initial_terrain.blocks_loaded,
 		"blocks_unloaded": terrain.blocks_unloaded - _initial_terrain.blocks_unloaded,
 		"meshes_built": terrain.meshes_built - _initial_terrain.meshes_built,
+		"destruction": worker_window(_initial_workers, last_workers, elapsed),
 		"stats": terrain, "samples": samples
 	}
