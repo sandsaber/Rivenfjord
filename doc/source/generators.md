@@ -13,15 +13,14 @@ add_child(terrain)
 If nothing is assigned, `VoxelTerrain` falls back to a waves generator with
 pattern size 128 and height range 60.
 
-All six generators drive `VoxelTerrain` through the `generator` property.
+The generators below drive `VoxelTerrain` through the `generator` property.
 Flat/Waves/Noise/Heightmap write smooth SDF terrain (pairs with the
 transvoxel mesher); Image can also write blocky `Type` data (pairs with the
 cubes mesher); Graph produces SDF from a node graph you build in GDScript.
 See [Meshers](meshers.md) for choosing the mesher.
 
-Every generator answers the surface of `VoxelGenerator`: `generate_block(out_buffer,
-origin_in_voxels, lod)`, `get_used_channels_mask()` and, where upstream gives
-them to the generator, the properties `channel` (the channel written: `1` is
+Use `generate_block(out_buffer, origin_in_voxels, lod)` to sample a generator.
+Depending on the generator, its properties may include `channel` (the channel written: `1` is
 SDF, `0` is Type), `height_start` (world Y the heights start from), `height_range`
 (vertical extent), `iso_scale` and `offset`. The defaults below are upstream's.
 
@@ -35,6 +34,20 @@ A horizontal plane at a fixed height.
 | `height_int` | int | `0` | Integer alias of `height`. |
 | `channel` | int | `1` | Output channel: `0` = Type (blocky), `1` = SDF (smooth). |
 | `voxel_type` | int | `1` | Block type written into the Type channel. |
+
+## VoxelGeneratorFjord
+
+A Rust-specific generator for signed-distance terrain. The default `seed`
+is 731. Sea level is Y = 0. A sheltered bay and walkable gallery frame the
+starting area. Away from the bay, domain-warped noise creates islands,
+ridges and caves. Choose a seed before assigning the generator to a terrain.
+
+- `height_at(x, z)` returns the elevation before cave subtraction.
+- `sdf_at(x, y, z)` includes caves and is negative inside solid material.
+
+These queries describe the procedural source. To read changes made by a
+player, query the terrain's voxel tool instead. Rivenfjord checks the field
+beneath candidate plant roots and remembers which roots an edit removed.
 
 ## VoxelGeneratorWaves
 

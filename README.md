@@ -18,6 +18,25 @@ See [Status](doc/source/status.md) and [Roadmap](ROADMAP.md).
 ![Blocky screenshot](doc/source/images/blocky_screenshot.webp)
 ![Smooth screenshot](doc/source/images/smooth_screenshot.webp)
 
+Rivenfjord demo
+---------------
+
+Explore the [playable Godot project](rust/demo/README.md) on Linux with
+Godot 4.7+, Vulkan and a Rust toolchain. The launcher builds the extension
+if missing.
+
+```bash
+bash rust/demo/start.sh
+```
+
+Press **1** to visit the cabin, **2** for the jetty, **3** for the cave and
+**4** for the summit. Press **Esc** for controls. The demo streams a seeded
+coastline, voxelizes the cabin gables at startup and saves terrain, building
+and vegetation edits. To create a native demo ZIP and check it in three
+fresh Godot processes, run `python3 scripts/package-fjord.py` from `rust/`.
+See [GPU measurements and verification](rust/docs/RIVENFJORD.md) for the
+test route, measured frame times and limitations.
+
 Features
 ---------------------------
 
