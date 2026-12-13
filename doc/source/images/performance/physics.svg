@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="480" viewBox="0 0 1040 480" role="img" aria-labelledby="title description">
+<title id="title">64 falling wall sections with 1,536 collision shapes</title><desc id="description">Wall time between physics callbacks   ·   15-tick bins   ·   five headless simulations per engine</desc>
+<rect width="1040" height="480" fill="#f6f9fa"/>
+<g fill="#18324a" font-family="system-ui, sans-serif" font-size="15">
+<text x="34" y="46" font-weight="700" font-size="25">64 falling wall sections with 1,536 collision shapes</text>
+<text x="34" y="74" fill="#476074">Wall time between physics callbacks   ·   15-tick bins   ·   five headless simulations per engine</text>
+<circle cx="743" cy="38" fill="#697d9a" r="6"/><text x="757" y="43">Godot Physics</text>
+<circle cx="917" cy="38" fill="#057b70" r="6"/><text x="931" y="43">Jolt</text>
+<path d="M92.00 406.00 L980.00 406.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="76" y="411" text-anchor="end" fill="#476074">0 ms</text>
+<path d="M92.00 334.00 L980.00 334.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="76" y="339" text-anchor="end" fill="#476074">2 ms</text>
+<path d="M92.00 262.00 L980.00 262.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="76" y="267" text-anchor="end" fill="#476074">4 ms</text>
+<path d="M92.00 190.00 L980.00 190.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="76" y="195" text-anchor="end" fill="#476074">6 ms</text>
+<path d="M92.00 118.00 L980.00 118.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="76" y="123" text-anchor="end" fill="#476074">8 ms</text>
+<path d="M92.00 406.00 L92.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="92.00" y="437" text-anchor="middle" fill="#476074">0</text>
+<path d="M203.00 406.00 L203.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="203.00" y="437" text-anchor="middle" fill="#476074">60</text>
+<path d="M314.00 406.00 L314.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="314.00" y="437" text-anchor="middle" fill="#476074">120</text>
+<path d="M425.00 406.00 L425.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="425.00" y="437" text-anchor="middle" fill="#476074">180</text>
+<path d="M536.00 406.00 L536.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="536.00" y="437" text-anchor="middle" fill="#476074">240</text>
+<path d="M647.00 406.00 L647.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="647.00" y="437" text-anchor="middle" fill="#476074">300</text>
+<path d="M758.00 406.00 L758.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="758.00" y="437" text-anchor="middle" fill="#476074">360</text>
+<path d="M869.00 406.00 L869.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="869.00" y="437" text-anchor="middle" fill="#476074">420</text>
+<path d="M980.00 406.00 L980.00 413.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="980.00" y="437" text-anchor="middle" fill="#476074">480</text>
+<text x="536" y="464" font-size="14" text-anchor="middle">Physics tick at 60 simulation steps per second</text>
+<polyline points="105.88,391.17 133.62,383.46 161.38,373.64 189.12,360.78 216.88,336.56 244.62,278.88 272.38,246.92 300.12,262.54 327.88,207.68 355.62,229.28 383.38,233.13 411.12,221.82 438.88,208.47 466.62,219.70 494.38,222.58 522.12,227.15 549.88,230.61 577.62,216.42 605.38,252.24 633.12,260.70 660.88,250.70 688.62,255.99 716.38,261.39 744.12,264.77 771.88,286.62 799.62,364.74 827.38,405.28 855.12,405.28 882.88,405.28 910.62,405.28 938.38,405.28 966.12,405.28" stroke="#697d9a" fill="none" stroke-width="3" stroke-linejoin="round"/>
+<polyline points="105.88,391.82 133.62,392.28 161.38,392.57 189.12,391.42 216.88,389.58 244.62,387.17 272.38,386.02 300.12,386.88 327.88,385.73 355.62,383.18 383.38,383.43 411.12,382.46 438.88,380.91 466.62,381.52 494.38,380.33 522.12,382.24 549.88,381.02 577.62,379.04 605.38,379.11 633.12,379.97 660.88,380.22 688.62,379.65 716.38,380.44 744.12,379.18 771.88,379.58 799.62,378.42 827.38,381.16 855.12,379.61 882.88,379.22 910.62,379.11 938.38,379.50 966.12,405.24" stroke="#057b70" fill="none" stroke-width="3" stroke-linejoin="round"/>
+</g></svg>

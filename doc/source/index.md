@@ -17,6 +17,7 @@ the `voxel-core` crate independently.
 | Bring down a bridge | [Explore Shattered Coast](shattered-coast.md) and see what happens when a pier loses support. |
 | Build my own world | [Build](setup/building.md) and [load](setup/loading_in_godot.md) the add-on, then [create a terrain](terrain_setup.md). |
 | Turn a model into an editable wall | [Import a static mesh](fracture.md) and save a cut through it. |
+| Estimate the cost of a collapse | Compare [frame times, mesh preparation and physics](performance.md) on measured workloads. |
 | Find a class or method | Search the [class reference](api/class_reference.md) generated from a running Godot build. |
 | Work on the engine | Follow a block through the [runtime](concepts/architecture.md), then [run the tests](contributing.md). |
 

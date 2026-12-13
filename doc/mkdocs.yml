@@ -70,6 +70,7 @@ nav:
   - Reference:
       - Class reference: api/class_reference.md
       - Architecture: concepts/architecture.md
+      - Performance: performance.md
   - Project:
       - Status and roadmap: status.md
       - Contributing: contributing.md

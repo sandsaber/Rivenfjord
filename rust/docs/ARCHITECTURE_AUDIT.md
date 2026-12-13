@@ -53,6 +53,8 @@ resources add to these figures. One native rebuild shares a limit of
 three million non-indexed vertices across parent and fragments. The
 [vertex fields](../voxel-core/src/destruction/mesh.rs) total 64 bytes,
 or 192 MB of vertex payload at the limit, before upload copies.
+UV2 coordinates add eight bytes per vertex on the source surfaces that
+carry them. Mixed Smooth triangles split along shared material boundaries.
 Track completed output bytes waiting for the main thread alongside queue
 depth. A fast worker can increase peak memory if uploads lag behind.
 
@@ -82,9 +84,20 @@ must also preserve the source ID, material lookup and motion of each
 fragment. During unload, drain pending actors and debris, capture one
 generation and keep later edits dirty until their own save succeeds.
 The [demo sidecar](../demo/archive.gd) rotates generations independently
-of region-file writes. A successful rename alone cannot establish
-a single atomic commit across both stores. Exercise interrupted writes,
-retry and reload at that boundary.
+of region-file writes. Its writer verifies the closed staging file before
+renaming it. Region appends and same-size updates use an undo journal.
+Resized allocations stage a replacement using a 64 KiB transfer buffer.
+Only a writer or an explicit flush or close may finish recovery. Releasing
+the last reader cannot rewrite a file that a later handle may have opened.
+There is no atomic commit spanning all regions and the metadata file.
+
+**Coverage publication.** A variable-LOD mesh revision identifies one set
+of payloads. Demand can change while a request waits for its halo. Record
+the features actually dispatched and issue a new revision if a committed
+mesh needs more features. A resident coarse root retains collision readiness
+for returning descendants. Active collision still follows demand. The
+[viewer regression](../demo/tools/coverage_check.gd) requires a fresh
+visual and collision frontier after two circuits and a teleport.
 
 ## Binding split
 
@@ -132,7 +145,6 @@ the cause of a slow frame.
 
 | Candidate | Evidence to collect before changing the default |
 | --- | --- |
-| Deduplicate concurrent source bakes | Cache misses can bake the same mesh outside the lock. Count simultaneous misses, extraction time and peak resident memory with repeated models. Keep independent work parallel. |
 | Tile-level copy-on-write or partial bakes | Compare bytes copied, edit latency and memory against dense grids on large, mostly empty objects. Verify halo equality and support across unloaded tiles before allowing local decisions. |
 | Worker scheduling and upload batching | Measure terrain runners, optional LOD planner, object queue wait, mesh upload and collision installation separately. The binding creates up to four shared object workers in addition to terrain pools. Track edit-to-visible latency as well as throughput. |
 | GPU sampling and rendering | Prototype batched distance evaluation through RenderingDevice only where sampling dominates. Include transfer, synchronization and CPU collision readback. Compare instance batching and culling on repeated geometry separately from unique damaged tiles. Keep the CPU implementation and compare occupancy, materials and seams at identical scene quality. |
@@ -152,8 +164,14 @@ alongside average FPS.
   geometry changes. Pose and velocity still come from the live bodies at
   the checkpoint. A worker serializes, checksums and writes the sidecar.
   The main thread waits for that generation before acknowledging the save.
-- **Preparation.** A process-wide helper limit bounds parallel sampling of
-  large fields. [RenderingDevice baking](COMPUTE_PROBE.md) targets batches
+- **Preparation.** Concurrent misses for one key now share the first result.
+  Dropping the owner on failure wakes waiters. Clearing the cache detaches
+  pending results without letting old work replace a later request. A
+  process-wide permit counter bounds CPU helpers. For large inputs, each
+  bake can use up to eight threads including its caller, or twelve for
+  sources with at least 256 triangles, capped at half the logical CPUs
+  rounded up. Workers take column batches instead of fixed strips.
+  [RenderingDevice baking](COMPUTE_PROBE.md) targets batches
   of small meshes at loading time. First hits keep the CPU path. The
   support scan compares 16 mask bytes at a time without requiring alignment.
 - **Rendering.** Repeated vegetation already uses MultiMesh with distance
@@ -166,7 +184,9 @@ alongside average FPS.
 
 ### Whole fields and partial sampling
 
-Release CPU checks used a Ryzen AI Max+ 395 on Linux. The 64³ experiment
+The [follow-up CPU tests](benchmarks/runtime/README.md) cover the newer
+batch scheduler, memory retention, file failure cases and trade-offs.
+The earlier release checks below used a Ryzen AI Max+ 395 on Linux. The 64³ experiment
 included four complete bakes per input. The table gives the median of
 those four calls, excluding BVH construction. Solid counts and quantized
 field sums agreed. A separate test checks each parallel sample against a
@@ -198,7 +218,16 @@ cargo test --locked --release -p voxel-core --test destruction_source --test des
 ## Compatibility and provenance
 
 Keep canonical class names, property usage, defaults and serialized
-identifiers stable. [The manifest](../voxel-gdext/api/port_status.json)
+identifiers stable. For Rust object importers, add `uv2: None` to an
+existing `SourceTriangle` literal, or supply `Some([[u, v]; 3])` with
+the three actual secondary UV coordinates. Keep the presence of the
+second chart consistent across each surface. `SurfaceSample` also carries
+an optional `uv2`. `Tile.secondary_uv` maps each textured slot to a
+parallel array for the vertices in `Tile.surfaces`. Use an empty map for
+an untextured tile. Secondary UVs affect the live template cache key and
+leave earlier RVT1 and RVD1 identities intact.
+
+[The manifest](../voxel-gdext/api/port_status.json)
 tracks `RivenVolume` separately from the pinned C++ API. Regenerate the
 class reference from a script-enabled build. For a format change, keep a
 reader or migration for the prior version and test old saves against
@@ -206,8 +235,10 @@ the new implementation.
 
 Use the [isolated sanitizer crate](../tsan/) for shared storage and
 scheduling changes. The [fuzz targets](../fuzz/fuzz_targets/) exercise
-terrain and asset parsers. Add targets for both object record types and
-seed them from [round-trip tests](../voxel-core/tests/destruction_volume.rs).
+terrain and asset parsers. The [object record target](../fuzz/fuzz_targets/destruction_archive.rs)
+loads complete envelopes and rebuilds checksums around mutated bodies.
+The [seed tests](../fuzz/tests/destruction_archive.rs) protect the original
+template, edited source and detached fragment examples.
 Keep [actor](../demo/tools/fracture_check.gd) and
 [debris](../demo/tools/debris_check.gd) checks on the real Godot extension.
 

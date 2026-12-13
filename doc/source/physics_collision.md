@@ -7,6 +7,7 @@ an [edit](editing.md) before the next mesh upload.
 | Task | Use | Coordinates |
 |---|---|---|
 | Walk on smooth surfaces or drop rigid bodies | [Generated collision shapes](#generating-collision-shapes) | Godot physics world |
+| Detach and edit pieces of a building | [Rigid debris](#rigid-debris) | World hit, rigid body in the source model's frame |
 | Pick a voxel or aim a brush | [Tool raycast](#raycasting-against-terrain) | World ray, terrain-local cell IDs |
 | Slide a box along block models | [VoxelBoxMover](#voxelboxmover) | World position and displacement |
 | Route a walking agent through blocks | [VoxelAStarGrid3D](#voxelastargrid3d) | Terrain-local voxels |
@@ -42,6 +43,45 @@ add_child(terrain)
 - On `VoxelLodTerrain`, `collision_lod_count = 0` includes all levels.
   Set it to `1` for LOD 0 only. `collision_update_delay` controls the delay
   between collider updates in milliseconds, clamped to 0–4000.
+
+## Rigid debris
+
+The [fracture actor](fracture.md#detach-unsupported-sections) hands its
+unsupported sections to Godot as `RigidBody3D` nodes. Rust identifies the
+connected components and calculates mass properties from the occupied cells.
+Godot simulates motion, contacts and sleeping. Use a single physics world
+for terrain, players and debris. The add-on works with both Godot Physics
+and Jolt. To try the latter, select **Jolt Physics** under **Project Settings
+→ Physics → 3D → Physics Engine**, then restart the project.
+See [Godot's Jolt guide](https://docs.godotengine.org/en/stable/tutorials/physics/using_jolt_physics.html).
+
+Keep the debris pool under an unscaled node. The pool inherits the source
+collision layer on each fragment. Its mask controls which bodies it can
+hit. Include the terrain layer in that mask and the debris layer in
+player ray queries. A tool ray against voxel terrain cannot pick a moving
+piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
+`pool.sculpt(hit, radius, false)` on a successful hit.
+
+| Setting on the pool | Default | Effect |
+| --- | ---: | --- |
+| `density` | 1,600 kg/m³ | Mass equals density × occupied samples × pitch³, with a 0.01 kg minimum. Use different pools for materials with different densities. |
+| `shape_budget` | 32 | Upper bound on collision boxes per moving body. Fewer boxes can close small openings in the physical shape. |
+| `max_bodies` | 64 | Limits active bodies. At capacity, the pool retires a sleeping piece first when possible. |
+| `lifetime` | 90 s | Retires old debris. Use zero to keep pieces until retirement for another reason. |
+| `spawns_per_frame` | 4 | Limits new activations per update. |
+| `activation_budget_us` | 1,500 µs | Stops activating further pieces after the current activation crosses this time. |
+
+The static portion uses a triangle collider. On a moving piece the
+compound boxes approximate the shape, but the centre of mass and diagonal
+inertia still use the full occupied field. After another cut the new
+pieces inherit the velocity at their own centres, including the parent's
+rotational motion. The solver can settle the same pile differently on
+different backends. Save each body's pose, velocity and sleep state with
+its edits. The [complete example](fracture.md#save-a-wall-and-its-falling-pieces)
+restores both a damaged wall and its moving debris.
+
+See the [64-body comparison](performance.md#falling-debris) for a measured
+example of why shape count, contacts and sleeping matter.
 
 ## Raycasting against terrain
 
