@@ -4,6 +4,12 @@ Rivenfjord runs in Godot 4.7 or later as a native GDExtension. If you already
 have the add-on ZIP for your operating system and CPU, go straight to
 [Loading in Godot](loading_in_godot.md).
 
+For Godot 4.8, rebuild old add-ons with the current lockfile before
+opening the project. If startup reports a missing `foldingRange` method,
+check for an older copy of the native extension. The
+[integration guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/INTEGRATION.md#opening-a-47-project-in-godot-48)
+explains the binding change. The same build still targets the 4.7 API.
+
 ## Prerequisites
 
 - Install Git, Python 3 and [rustup](https://rustup.rs/). Run Cargo from
