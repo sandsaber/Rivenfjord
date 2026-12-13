@@ -148,3 +148,78 @@ fn reference_sequence_multi_viewer_partial_exit() {
         "one-viewer count ({one}) must not exceed two-viewer count ({both})"
     );
 }
+
+#[test]
+fn reenable_collision_after_a_visual_only_edit_uses_a_fresh_revision() {
+    fn settle(core: &mut VoxelTerrainCore, view: &ViewerUpdate) {
+        for _ in 0..16 {
+            pump(core, std::slice::from_ref(view));
+        }
+    }
+
+    for threaded in [false, true] {
+        let mut core = make_terrain();
+        core.set_threaded_update_enabled(threaded).unwrap();
+        let mut view = viewer(1, 0, 0);
+        view.demand.collisions = true;
+        let pos = Vector3i::zero();
+        settle(&mut core, &view);
+        let block = &core.mesh_blocks()[&pos];
+        assert!(block.accepted_upload().unwrap().features().collisions);
+
+        view.demand.collisions = false;
+        settle(&mut core, &view);
+        assert!(core
+            .try_edit_voxel(7, Vector3i::splat(1), 0)
+            .unwrap()
+            .is_some());
+        settle(&mut core, &view);
+        for lod in 0..3 {
+            assert!(core
+                .mesh_blocks_at_lod(lod)
+                .values()
+                .all(|block| !block.collision_active));
+        }
+        let root = core.mesh_blocks_at_lod(2)[&pos].accepted_upload().unwrap();
+        assert!(
+            root.features().collisions,
+            "live descendants still need a fallback"
+        );
+        let partial = core.mesh_blocks()[&pos].accepted_upload().unwrap();
+        assert!(!partial.features().collisions && partial.features().visuals);
+        let revision = partial.key().revision;
+
+        view.demand.collisions = true;
+        settle(&mut core, &view);
+        let restored = &core.mesh_blocks()[&pos];
+        let upload = restored.accepted_upload().unwrap();
+        assert!(upload.key().revision > revision);
+        assert!(upload.features().visuals && upload.features().collisions);
+        assert!(restored.visual_active && restored.collision_active);
+    }
+}
+
+#[test]
+fn rapid_return_preserves_visual_and_collision_coverage_with_a_small_upload_budget() {
+    let mut core = make_terrain();
+    core.set_threaded_update_enabled(true).unwrap();
+    core.set_mesh_upload_budget(6);
+    let mut scene = viewer(1, 0, 0);
+    scene.demand.collisions = true;
+    for tick in 0..96 {
+        // Cross the loaded and retained boxes with outstanding uploads,
+        // changing collision demand as the camera reverses direction.
+        let x = 16 * ((tick % 32_i32 - 16).abs() - 8);
+        let z = 16 * (((tick + 8) % 32_i32 - 16).abs() - 8);
+        scene.world_position_voxels = Vector3i::new(x, 0, z);
+        scene.demand.collisions = tick % 23 < 16;
+        pump(&mut core, std::slice::from_ref(&scene));
+    }
+    scene.world_position_voxels = Vector3i::zero();
+    scene.demand.collisions = true;
+    for _ in 0..100 {
+        pump(&mut core, std::slice::from_ref(&scene));
+    }
+    let here = &core.mesh_blocks()[&Vector3i::zero()];
+    assert!(here.visual_active && here.collision_active);
+}

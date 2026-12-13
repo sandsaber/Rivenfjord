@@ -128,6 +128,7 @@ bash start.sh --headless --script res://tools/fracture_check.gd
 bash start.sh --headless --script res://tools/debris_check.gd
 bash start.sh --headless --script res://tools/compute_check.gd
 bash start.sh --headless --script res://tools/checkpoint_check.gd
+bash start.sh --headless --script res://tools/coverage_check.gd
 bash start.sh --headless --fixed-fps 60 --script res://fortress/check.gd
 bash start.sh --headless --script res://tools/district_check.gd -- --write
 bash start.sh --headless --script res://tools/district_check.gd -- --read

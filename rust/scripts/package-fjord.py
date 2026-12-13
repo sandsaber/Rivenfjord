@@ -43,6 +43,7 @@ def verify(archive):
             (["--fixed-fps", "60", "--script", "res://fortress/check.gd"], "CITADEL PASS"),
             (["--script", "res://tools/checkpoint_check.gd"], "CHECKPOINT PASS"),
             (["--script", "res://tools/checkpoint_check.gd", "--", "--short-write"], "CHECKPOINT PASS"),
+            (["--script", "res://tools/coverage_check.gd"], "COVERAGE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--write"], "DISTRICT WRITE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
         ]:

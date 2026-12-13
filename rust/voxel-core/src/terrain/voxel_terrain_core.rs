@@ -183,6 +183,21 @@ impl MeshBlockEntry {
         self.collision_viewers > 0 || self.collision_coverage_holds > 0
     }
 
+    fn variable_task_collision(&mut self, root: bool) -> bool {
+        // A ready descendant may outlive collision demand on the root.
+        // Keep its coarse fallback ready while the root is resident, without
+        // activating collision for a viewer that no longer requests it.
+        let collisions = self.needs_collision() || (root && self.applied_features.collisions);
+        // Match MeshBlockTask::snapshot_output even if demand changed while
+        // the request was waiting for its data halo.
+        self.requested_features = MeshBuildFeatures {
+            visuals: true,
+            collisions,
+            variable_lod: true,
+        };
+        collisions
+    }
+
     // A previous upload remains drawable while an edit is being rebuilt.
     // It must not satisfy the newer request or cancel its physical task.
     fn has_current_upload(&self, required: MeshBuildFeatures) -> bool {
@@ -11708,7 +11723,13 @@ impl VoxelTerrainCore {
                 entry.physical_request = None;
                 continue;
             }
-            if entry.requested_revision.is_none() || !entry.requested_features.contains(required) {
+            // Readiness for an accepted revision is immutable. A block can
+            // finish a visual-only rebuild in the retention band and then
+            // need collision again when the viewer returns.
+            if entry.requested_revision.is_none()
+                || entry.requested_revision == entry.applied_revision
+                || !entry.requested_features.contains(required)
+            {
                 let revision = next_mesh_revision;
                 next_mesh_revision = revision
                     .checked_add(1)
@@ -11766,7 +11787,9 @@ impl VoxelTerrainCore {
                         },
                         data: self.data.clone(),
                         meshing_dependency: self.meshing_dependency.clone(),
-                        collision_hint: entry.needs_collision(),
+                        collision_hint: entry.variable_task_collision(
+                            shadow.location.lod_index + 1 == self.lod_count,
+                        ),
                         lod_hint: true,
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
@@ -16404,7 +16427,11 @@ impl VoxelTerrainCore {
                     key,
                     data: data.clone(),
                     meshing_dependency: meshing_dependency.clone(),
-                    collision_hint: entry.needs_collision(),
+                    collision_hint: if self.variable_lod.is_some() {
+                        entry.variable_task_collision(lod + 1 == usize::from(self.lod_count))
+                    } else {
+                        entry.needs_collision()
+                    },
                     lod_hint: self.variable_lod.is_some(),
                     mesh_arrays_pool: Some(mesh_arrays_pool.clone()),
                 })
@@ -17242,6 +17269,7 @@ impl VoxelTerrainCore {
         };
         let is_current = mesh_map.get(&bpos).is_some_and(|entry| {
             entry.requested_revision == Some(key.revision)
+                && entry.applied_revision != Some(key.revision)
                 && self.shutdown_epoch.is_none()
                 && (!require_physical_request
                     || entry.matches_physical_request(request_tag)
@@ -17303,6 +17331,7 @@ impl VoxelTerrainCore {
             let retired = entry.accepted_upload.replace(upload.clone());
             let retired_request = entry.physical_request.take();
             entry.applied_revision = Some(key.revision);
+            entry.requested_features = upload.features();
             entry.applied_features = upload.features();
             entry.has_geometry = has_visual_geometry;
             entry.is_loaded = true;

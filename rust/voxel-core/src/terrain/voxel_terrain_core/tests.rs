@@ -14167,6 +14167,26 @@ fn variable_mesh_completion_accepts_exact_upload_for_next_planner_pass() {
     assert!(entry.applied_features.visuals);
     assert!(entry.applied_features.variable_lod);
 
+    // A duplicate completion cannot change the features of this revision
+    // while the first result waits for coverage publication.
+    let first = accepted.clone();
+    let duplicate = pooled_mesh_output(
+        Arc::new(MeshArraysPool::new()),
+        key,
+        MeshBuildFeatures {
+            collisions: true,
+            ..features
+        },
+        1,
+        1,
+        false,
+    );
+    fixture.core.try_apply_mesh_output(duplicate).unwrap();
+    let entry = &fixture.core.mesh_maps[usize::from(fixture.parent.lod_index)]
+        [&fixture.parent.position_in_blocks];
+    assert!(Arc::ptr_eq(&first, entry.accepted_upload().unwrap()));
+    assert!(!entry.applied_features.collisions);
+
     // The next planner pass (replay) does NOT schedule a fresh mesh task
     // for the now-built parent: it is accepted and needs no rebuild.
     let mesh_revision_before = fixture.core.next_mesh_revision;
