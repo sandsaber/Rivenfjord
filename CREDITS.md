@@ -1,0 +1,36 @@
+# Rivenfjord credits
+
+[**Rivenfjord**](https://github.com/sandsaber/Rivenfjord) is an independent
+voxel terrain engine for Godot. Its Rust runtime, Godot bindings, test
+suites and playable fjord demo are maintained here. The Git history records
+[contributors](https://github.com/sandsaber/Rivenfjord/graphs/contributors)
+across the original project and the Rust work. Earlier reviews remain in the
+[development archive](https://github.com/sandsaber/godot_voxel_rust/pulls?q=is%3Apr).
+
+## Origins
+
+Marc Gilleron ([Zylann](https://github.com/Zylann)) and the contributors to
+[Voxel Tools for Godot](https://github.com/Zylann/godot_voxel) developed the
+original C++ engine. Rivenfjord builds on their terrain architecture, Godot
+API, formats, algorithms and tests. The original copyright and MIT terms
+are preserved in [LICENSE.md](LICENSE.md).
+
+Rivenfjord checks compatibility against
+[revision 44ef4bf1](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2).
+The reference harnesses compile selected C++ sources to generate test data.
+The runtime runs entirely in Rust with Godot bindings provided by
+[godot-rust](https://github.com/godot-rust/gdext).
+
+## Technology
+
+- The [Godot Engine](https://godotengine.org/) team and contributors provide
+  the editor, rendering, physics and GDExtension interface.
+- Eric Lengyel developed the [Transvoxel algorithm](https://transvoxel.org/)
+  for joining smooth voxel meshes at different resolutions.
+- Jordan Peck and contributors developed
+  [FastNoiseLite](https://github.com/Auburn/FastNoiseLite) and
+  [FastNoise2](https://github.com/Auburn/FastNoise2). Rivenfjord carries a
+  patched Rust FastNoiseLite crate and a scalar FastNoise2 implementation.
+
+The desktop add-on and demo archives include this file, the MIT license
+and dependency notices in `THIRD_PARTY.txt`.

@@ -1,4 +1,4 @@
-; Rivenfjord — a procedural world for Voxel Tools
+; Rivenfjord — Voxel Godot Rust Engine demo
 config_version=5
 
 [application]

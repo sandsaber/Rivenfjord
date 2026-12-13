@@ -1,6 +1,6 @@
-# Rivenfjord
+# Rivenfjord demo
 
-Explore a procedural Nordic coast in Godot 4.7 with the Rust Voxel Tools extension.
+Explore a procedural Nordic coast with the Rivenfjord GDExtension for Godot 4.7+.
 The terrain is 16,384 metres on each horizontal axis. Five levels of detail
 stream around the player. A seed of 731 keeps the trail, cave mouths and
 building site in the same places on each visit.
