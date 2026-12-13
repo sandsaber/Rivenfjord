@@ -138,6 +138,7 @@ def main():
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
             package.write(artifact, f"addons/voxel/{artifact.name}")
             package.write(ROOT.parent / "LICENSE.md", "addons/voxel/LICENSE.md")
+            package.write(ROOT.parent / "CREDITS.md", "addons/voxel/CREDITS.md")
             package.writestr("addons/voxel/THIRD_PARTY.txt", dependency_notices(feature_flags))
             for file in sorted((SMOKE / "addons/voxel_graph_editor").iterdir()):
                 if file.suffix in {".gd", ".cfg", ".uid"}:

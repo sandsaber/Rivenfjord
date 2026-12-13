@@ -152,7 +152,14 @@ def git_batch(objects: list[str]) -> bytes:
 
 
 def upstream_classes(commit: str) -> dict[str, ET.Element]:
-    names = git("ls-tree", "--name-only", commit, "doc/classes/").splitlines()
+    try:
+        names = git("ls-tree", "--name-only", commit, "doc/classes/").splitlines()
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(
+            f"Cannot read reference revision {commit}. "
+            "Follow rust/cpp-baseline/README.md to fetch the pinned C++ sources.\n"
+            f"{error.stderr.strip()}"
+        ) from error
     classes: dict[str, ET.Element] = {}
     for path in names:
         if not path.endswith(".xml"):

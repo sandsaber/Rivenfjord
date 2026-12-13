@@ -67,6 +67,7 @@ def main():
                 package.write(file, "Rivenfjord/" + rel.as_posix())
             package.write(lib, "Rivenfjord/bin/" + LIBRARY)
             package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
+            package.write(ROOT.parent / "CREDITS.md", "Rivenfjord/CREDITS.md")
             package.writestr("Rivenfjord/THIRD_PARTY.txt", desktop.dependency_notices([]))
         verify(archive)
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -10,9 +10,9 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["godot_voxel Rust migration"]
-repository = "https://github.com/sandsaber/godot_voxel_rust"
-description = "Rust port of godot_voxel core (engine-agnostic voxel engine)"
+authors = ["Rivenfjord contributors"]
+repository = "https://github.com/sandsaber/Rivenfjord"
+description = "Rivenfjord — Voxel Godot Rust Engine"
 
 [profile.release]
 # Aggressive optimizations matching voxel engine hot-paths

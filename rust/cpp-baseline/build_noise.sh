@@ -16,7 +16,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$HERE/../.." && pwd)"          # godot_voxel repo root
+REPO="$(cd "$HERE/../.." && pwd)"          # Rivenfjord repo root
 BUILD="$HERE/build"
 CXX="${CXX:-g++}"
 
@@ -30,7 +30,7 @@ PINNED_UPSTREAM="44ef4bf1e9914fed7c02b5577c494ff11342d2d2"
 UPSTREAM_HEADER_PATH="thirdparty/fast_noise/FastNoiseLite.h"
 if ! git cat-file -t "$PINNED_UPSTREAM" >/dev/null 2>&1; then
 	echo "ERROR: pinned upstream commit $PINNED_UPSTREAM is not present in the local clone." >&2
-	echo "       Run: git fetch upstream $PINNED_UPSTREAM (or clone with full history)." >&2
+	echo "       Run: git fetch --no-tags https://github.com/Zylann/godot_voxel.git $PINNED_UPSTREAM:refs/rivenfjord/reference/$PINNED_UPSTREAM" >&2
 	exit 1
 fi
 git cat-file -p "${PINNED_UPSTREAM}:${UPSTREAM_HEADER_PATH}" > "$BUILD/thirdparty/fast_noise/FastNoiseLite.h"

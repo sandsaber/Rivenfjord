@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Godot 4 GDExtension bindings for the Rust voxel engine (thin layer over voxel-core)"
+repository.workspace = true
+description.workspace = true
 
 [lib]
 name = "voxel_gdext"

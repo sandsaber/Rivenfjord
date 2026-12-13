@@ -3,7 +3,7 @@ name = "voxel-core-fuzz"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["godot_voxel Rust migration"]
+authors = ["Rivenfjord contributors"]
 description = "cargo-fuzz / libFuzzer targets for voxel-core byte-level parsers"
 publish = false
 
