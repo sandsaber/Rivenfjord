@@ -28,6 +28,10 @@ static func _pose(values: Array) -> Transform3D:
 static func valid_record(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("version") != 1:
 		return false
+	var depth = entry.get("generation", 0)
+	if not (depth is float or depth is int) or not is_finite(depth) or depth < 0 or depth > 4 \
+			or depth != int(depth) or not entry.get("spent", false) is bool:
+		return false
 	if not entry.get("source_id") is String or not entry.get("delta") is String \
 			or not entry.get("impact_hull", false) is bool \
 			or entry.delta.length() < 24 or entry.delta.length() > 64 * 1024 * 1024:
@@ -62,4 +66,5 @@ static func decode(entry: Variant, resolver: Callable) -> Dictionary:
 	return {"volume": field, "pose": pose, "materials": source.materials, "layer": source.layer,
 		"source_id": entry.source_id, "remaining": entry.remaining, "paint": int(entry.paint),
 		"linear": linear, "angular": angular, "sleeping": entry.sleeping,
-		"impact_hull": entry.get("impact_hull", false)}
+		"impact_hull": entry.get("impact_hull", false),
+		"generation": int(entry.get("generation", 0)), "spent": entry.get("spent", false)}

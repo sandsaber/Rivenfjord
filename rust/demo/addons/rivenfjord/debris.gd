@@ -8,6 +8,7 @@ const State = preload("res://addons/rivenfjord/debris_state.gd")
 signal failed(reason: String)
 signal retired(source_id: String, reason: String)
 signal body_changed(source_id: String)
+signal secondary_hit(source_id: String, target_id: String, generation: int)
 
 @export_range(1, 1024) var max_bodies := 64
 @export_range(0, 3600, 1, "suffix:s") var lifetime := 90.0
@@ -19,6 +20,9 @@ signal body_changed(source_id: String)
 @export_range(1, 20000, 1, "suffix:kg/m³") var density := 1600.0
 @export_flags_3d_physics var collision_mask := 0xffffffff
 @export var threaded := true
+## Zero disables damage from moving debris. Each piece gets one contact.
+@export_range(0, 4) var chain_depth := 0
+@export_range(0.1, 4.0, 0.1) var secondary_radius := 1.1
 
 # Prepared bodies remain frozen, invisible and outside all collision layers.
 # Only the actor that owns a batch may publish it alongside its static tiles.
@@ -30,15 +34,27 @@ class Batch:
 	func ready() -> bool:
 		return not cancelled and bodies.size() == jobs.size()
 
+	# A failing layer spreads laterally as the top drops by one pitch.
+	func crumble(count: int, pitch: float) -> void:
+		var center := Vector3.ZERO
+		for i in count:
+			center += bodies[i].center_of_mass
+		center /= count
+		for i in count:
+			var offset := bodies[i].center_of_mass - center
+			var axis := offset.normalized() if not offset.is_zero_approx() else Vector3.RIGHT
+			jobs[i].linear = bodies[i].global_basis * axis * sqrt(2.0 * 9.81 * pitch)
+
 	# Split a bounded impulse between the struck bodies by mass. Near-face
 	# spall comes back out, deeper material travels through the opening.
 	# Pieces released by lost support receive no artificial launch velocity.
-	func disperse(point: Vector3, end: Vector3, radius: float, momentum: Vector3, count: int) -> void:
+	func disperse(point: Vector3, end: Vector3, radius: float, momentum: Vector3, count: int, energy_j: float) -> void:
 		if momentum.is_zero_approx() or count == 0:
 			return
 		var mass := 0.0
 		for i in count:
 			mass += bodies[i].mass
+		var kinetic := 0.0
 		var speed := minf(12.0, momentum.length() / mass)
 		var axis := point.direction_to(end) if point != end else momentum.normalized()
 		for i in count:
@@ -50,8 +66,21 @@ class Batch:
 			var velocity := (normal + radial * 0.25).normalized() * speed
 			jobs[i].linear = velocity
 			jobs[i].angular = (velocity.cross(offset) / maxf(0.01, radius * radius)).limit_length(5.0)
+			var spin: Vector3 = body.global_basis.transposed() * jobs[i].angular
+			kinetic += 0.5 * (body.mass * velocity.length_squared() + body.inertia.dot(spin * spin))
+		# A slow heavy body can transfer a large impulse into a tiny chip.
+		# Limit both translation and rotation before enabling simulation.
+		if kinetic > energy_j:
+			var scale_down := sqrt(energy_j / kinetic)
+			for i in count:
+				jobs[i].linear *= scale_down
+				jobs[i].angular *= scale_down
 
 
+var _pending_hit := {}
+var _contact_slots := 0
+var _contacts := {}
+var _secondary_hits := 0
 var _batches: Array[Batch] = []
 var _staged := 0
 var _active: Array[Body] = []
@@ -73,12 +102,15 @@ func active_count() -> int:
 	return _active.size()
 
 
-func available_count() -> int:
-	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved - _staged)
+func available_count(for_actor: Node = null) -> int:
+	var held := _contact_slots
+	if for_actor and _pending_hit.get("id") == for_actor.get_instance_id():
+		held = 0
+	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved - _staged - held)
 
 
 func is_busy() -> bool:
-	return _editing > 0 or _staged > 0 or not _queued.is_empty()
+	return _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() or not _pending_hit.is_empty()
 
 
 func stats() -> Dictionary:
@@ -86,6 +118,7 @@ func stats() -> Dictionary:
 	for body in _active:
 		asleep += int(body.sleeping)
 	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
+		"contacts": _contacts.size(), "secondary_hits": _secondary_hits,
 		"queued": _queued.size(), "staged": _staged, "editing": _editing, "expired": _expired,
 		"evictions": _evictions, "install_us": _last_install_us}
 
@@ -103,8 +136,8 @@ func _palette(materials: Callable) -> Dictionary:
 
 
 func spawn(parts: Array, pose: Transform3D, materials: Callable, layer: int = 8,
-		source_id: String = "") -> void:
-	if not State.valid_pose(pose) or layer < 0 or layer > 0xffffffff:
+		source_id: String = "", generation: int = 0) -> void:
+	if not State.valid_pose(pose) or layer < 0 or layer > 0xffffffff or generation < 0 or generation > 4:
 		failed.emit("Debris needs a rigid world transform and a valid collision layer")
 		return
 	var colors := _palette(materials)
@@ -118,12 +151,14 @@ func spawn(parts: Array, pose: Transform3D, materials: Callable, layer: int = 8,
 			failed.emit("Cannot queue incomplete debris")
 			continue
 		_queue({"volume": part, "pose": pose, "palette": colors, "layer": layer,
-			"source_id": source_id, "remaining": maxf(0.0, lifetime), "paint": paint})
+			"source_id": source_id, "remaining": maxf(0.0, lifetime), "paint": paint, "generation": generation})
 
 
-func stage(parts: Array, actor: Node3D, source_id: String, strikes: int) -> Batch:
+func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generation: int = 0) -> Batch:
+	if _pending_hit.get("id") == actor.get_instance_id():
+		_contact_slots = 0
 	if parts.is_empty() or parts.size() > available_count() or not is_inside_tree() \
-			or strikes < 0 or strikes > parts.size() or actor.layer < 0 or actor.layer > 0xffffffff \
+			or generation < 0 or generation > 4 or strikes < 0 or strikes > parts.size() or actor.layer < 0 or actor.layer > 0xffffffff \
 			or not State.valid_pose(actor.global_transform):
 		return null
 	var batch := Batch.new()
@@ -134,7 +169,8 @@ func stage(parts: Array, actor: Node3D, source_id: String, strikes: int) -> Batc
 			return null
 		batch.jobs.append({"volume": part, "pose": actor.global_transform, "palette": colors,
 			"layer": actor.layer, "source_id": source_id, "remaining": maxf(0.0, lifetime),
-			"paint": clampi(actor.material_id, 1, 6), "impact_hull": batch.jobs.size() < strikes})
+			"paint": clampi(actor.material_id, 1, 6), "impact_hull": batch.jobs.size() < strikes,
+			"generation": generation})
 	_staged += parts.size()
 	_batches.append(batch)
 	return batch
@@ -203,6 +239,13 @@ func _evict() -> bool:
 
 
 func clear() -> void:
+	_contacts.clear()
+	_contact_slots = 0
+	if not _pending_hit.is_empty():
+		var target = instance_from_id(_pending_hit.id)
+		_pending_hit = {}
+		if is_instance_valid(target):
+			target.cancel_contact(self)
 	while not _batches.is_empty():
 		cancel(_batches.back())
 	_queued.clear()
@@ -251,6 +294,7 @@ func _enable(body: Body, job: Dictionary) -> void:
 	body.freeze = false
 	body.set_motion(job.get("linear", Vector3.ZERO), job.get("angular", Vector3.ZERO),
 		job.get("center", body.center_of_mass), job.get("sleeping", false))
+	body.arm(job.get("generation", 0), job.get("spent", false), chain_depth)
 	body.reset_physics_interpolation()
 	_active.append(body)
 
@@ -307,7 +351,8 @@ func _poll_edit(body: Body) -> void:
 		_queue({"volume": child, "pose": body.global_transform,
 			"palette": body.palette, "layer": body.collision_layer,
 			"source_id": body.source_id, "remaining": body.remaining, "paint": body.paint,
-			"linear": linear, "angular": angular, "center": old_center})
+			"linear": linear, "angular": angular, "center": old_center,
+			"generation": body.generation, "spent": body.spent})
 	var samples: int = field.solid_count()
 	if samples == 0:
 		_retire(body, "destroyed")
@@ -317,7 +362,66 @@ func _poll_edit(body: Body) -> void:
 	body_changed.emit(body.source_id)
 
 
+func contact_target(body: Body, collider: StaticBody3D, speed: float) -> Node:
+	var target := collider.get_parent()
+	if not target or not target.has_method("collide") or not "debris_pool" in target \
+			or target.debris_pool != self or target.debris_source_id == body.source_id \
+			or body.generation >= chain_depth or body.pending or body.spent or not owns(body):
+		return null
+	var response: Dictionary = ClassDB.class_call_static("RivenVolume", "impact_response",
+		target.substrate(), body.mass * 0.25, speed, secondary_radius)
+	return null if response.is_empty() else target
+
+
+# Retain only the strongest normal impact per target. A spent piece cannot
+# keep damaging a resting surface, even after a save or a secondary split.
+func queue_contact(body: Body, target: Node, point: Vector3, inward: Vector3, speed: float) -> bool:
+	var id := target.get_instance_id()
+	var energy := body.mass * speed * speed
+	if not _contacts.has(id) and _contacts.size() >= 8:
+		return false
+	if not _contacts.has(id) or _contacts[id].energy < energy:
+		_contacts[id] = {"id": id, "energy": energy, "point": point, "inward": inward, "speed": speed,
+			"mass": body.mass, "source": body.source_id, "generation": body.generation + 1}
+	return true
+
+
+func contact_published(target: Node) -> void:
+	if _pending_hit.get("id") != target.get_instance_id():
+		return
+	var hit := _pending_hit
+	_contact_slots = 0
+	_pending_hit = {}
+	_secondary_hits += 1
+	secondary_hit.emit(hit.source, target.debris_source_id, hit.generation)
+
+
+func _dispatch_contact() -> void:
+	if not _pending_hit.is_empty():
+		var previous = instance_from_id(_pending_hit.id)
+		if is_instance_valid(previous) and previous.is_busy():
+			return
+		_pending_hit = {}
+		_contact_slots = 0
+	if _contacts.is_empty():
+		return
+	var id: int = _contacts.keys()[0]
+	var hit: Dictionary = _contacts[id]
+	_contacts.erase(id)
+	var target = instance_from_id(id)
+	if not is_instance_valid(target) or not target.is_inside_tree() or target.debris_pool != self \
+			or target.is_busy() or hit.generation > chain_depth or available_count() < 3 + target.max_fragments:
+		return
+	# Serialize the asynchronous gap before the target reserves its batch.
+	_pending_hit = hit
+	_contact_slots = 3 + target.max_fragments
+	if not target.collide(hit.point, hit.inward, hit.mass * 0.25, hit.speed, secondary_radius, 3, hit.generation):
+		_pending_hit = {}
+		_contact_slots = 0
+
+
 func _process(delta: float) -> void:
+	_dispatch_contact()
 	for i in range(_active.size() - 1, -1, -1):
 		var body := _active[i]
 		if body.pending:
@@ -340,14 +444,22 @@ func _process(delta: float) -> void:
 				pending = batch
 				break
 		if pending:
-			var body := _install(pending.jobs[pending.bodies.size()])
+			var index := pending.bodies.size()
+			var job := pending.jobs[index]
+			if job.has("record"):
+				job = _decode(job.record, job.resolver)
+				if job.is_empty():
+					cancel(pending)
+					return
+				pending.jobs[index] = job
+			var body := _install(job)
 			if body:
 				pending.bodies.append(body)
 			else:
 				cancel(pending)
-		elif _queued.is_empty() or _staged >= max_bodies:
+		elif _queued.is_empty() or _staged + _contact_slots >= max_bodies:
 			break
-		elif _active.size() + _staged >= max_bodies and not _evict():
+		elif _active.size() + _staged + _contact_slots >= max_bodies and not _evict():
 			break
 		else:
 			_activate(_queued.pop_front())
@@ -368,6 +480,27 @@ func snapshot() -> Array:
 	return result
 
 
+func _decode(record: Variant, resolver: Callable) -> Dictionary:
+	var job := State.decode(record, resolver)
+	if not job.is_empty():
+		job.palette = _palette(job.materials)
+		job.erase("materials")
+	return job
+
+
+## The district can page bodies in over several frames. Start motion and
+## contact reporting only once all saved colliders have been installed.
+func stage_restore(saved: Array, resolver: Callable) -> Batch:
+	if is_busy() or saved.is_empty() or saved.size() > available_count():
+		return null
+	var batch := Batch.new()
+	for record in saved:
+		batch.jobs.append({"record": record, "resolver": resolver})
+	_staged += saved.size()
+	_batches.append(batch)
+	return batch
+
+
 ## Validate and rebuild the entire batch before altering the live pool.
 ## Set append to true to stream in another group without removing existing bodies.
 func restore(saved: Array, source_resolver: Callable, append: bool = false) -> bool:
@@ -375,11 +508,9 @@ func restore(saved: Array, source_resolver: Callable, append: bool = false) -> b
 		return false
 	var batch: Array[Dictionary] = []
 	for record in saved:
-		var job := State.decode(record, source_resolver)
+		var job := _decode(record, source_resolver)
 		if job.is_empty():
 			return false
-		job.palette = _palette(job.materials)
-		job.erase("materials")
 		batch.append(job)
 	if not append:
 		clear()
