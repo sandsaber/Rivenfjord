@@ -102,7 +102,7 @@ def verify(archive, expected_scripts):
         checks = [(["--editor", "--quit-after", "60"], "VoxelGraphEditor: plugin entered tree"),
                   (["--import"], None), (["--script", "check.gd"], None),
                   (["main.tscn"], "[runtime] DONE with 0 failure(s)")]
-        for args, marker in checks + commands:
+        def check(args, marker):
             result = subprocess.run(
                 [os.getenv("GODOT", "godot"), "--headless", "--path", directory, *args],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
@@ -115,6 +115,20 @@ def verify(archive, expected_scripts):
                 if marker not in result.stdout:
                     raise SystemExit(f"Missing {marker} in Godot output\n{result.stdout}")
                 print(marker)
+
+        for args, marker in checks + commands:
+            check(args, marker)
+
+        # Install the fixture only after the actual archive has passed clean
+        # discovery. Neither test plugin nor the generated grid ships to games.
+        shutil.copytree(ROOT / "voxel-gdext/tests/editor_bake", project / "addons/editor_bake")
+        (project / "project.godot").write_text(
+            'config_version=5\n[application]\nconfig/name="Voxel package check"\n'
+            '[editor_plugins]\nenabled=PackedStringArray("res://addons/editor_bake/plugin.cfg")\n'
+        )
+        check(["--editor", "--quit-after", "170", "res://addons/editor_bake/wall.tscn"],
+              "INSPECTOR BAKE PASS")
+        check(["--script", "res://addons/editor_bake/reopen.gd"], "BAKED SCENE PASS")
 
 
 def main():

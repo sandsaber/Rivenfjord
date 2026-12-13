@@ -1,0 +1,19 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://addons/rivenfjord/fracture.gd" id="1"]
+
+[sub_resource type="BoxMesh" id="Wall"]
+size = Vector3(4, 3, 0.5)
+
+[node name="WallDemo" type="Node3D"]
+
+[node name="Model" type="MeshInstance3D" parent="."]
+mesh = SubResource("Wall")
+
+[node name="Actor" type="Node3D" parent="." node_paths=PackedStringArray("source_mesh")]
+script = ExtResource("1")
+source_mesh = NodePath("../Model")
+pitch = 0.125
+margin = 1
+activation = 1
+support_faces = -1
