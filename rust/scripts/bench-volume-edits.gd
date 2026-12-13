@@ -3,6 +3,7 @@ extends SceneTree
 ## validation. Use the same synchronous CPU path and brush sizes on both grids.
 const OUTPUT := "user://volume-edits.json"
 const CYCLES := 8
+const SPLITS := 5
 const PITCH := 0.25
 const MARGIN := 2
 const OPERATIONS := ["cut", "build", "restore"]
@@ -123,11 +124,82 @@ func _measure(box_size: Vector3) -> Dictionary:
 		"samples":size.x * size.y * size.z, "initial_solid":initial, "totals":totals, "rows":rows}
 
 
+func _split(base: RivenVolume, span: Vector3) -> Dictionary:
+	var parent := base.fork_edit()
+	var start := Time.get_ticks_usec()
+	var stroke := parent.edit(0, 1, Vector3.ZERO, Vector3(span.x, 0.38, span.z), Vector3.ZERO, 1, null)
+	var cut_us := Time.get_ticks_usec() - start
+	var solids := parent.solid_count()
+	if stroke <= 0 or solids >= base.solid_count():
+		return {}
+	# Only the bottom is grounded. The cut across the middle releases the top.
+	start = Time.get_ticks_usec()
+	if not parent.rebuild(false, 4, 1, 1, []) or parent.poll() != 1:
+		return {}
+	var split_us := Time.get_ticks_usec() - start
+	var parts := parent.take_fragments()
+	if parts.size() != 1:
+		return {}
+	var child: RivenVolume = parts[0]
+	if child.solid_count() + parent.solid_count() != solids or child.solid_count() == 0:
+		return {}
+	start = Time.get_ticks_usec()
+	var shapes := child.mass_boxes(24)
+	var mass_us := Time.get_ticks_usec() - start
+	if shapes.boxes.is_empty() or shapes.boxes.size() > 24 or not shapes.center.is_finite():
+		return {}
+	start = Time.get_ticks_usec()
+	var wall := parent.delta()
+	var piece := child.delta()
+	var encoded_us := Time.get_ticks_usec() - start
+	start = Time.get_ticks_usec()
+	var reloaded := base.fork_delta(wall)
+	var fragment := base.fork_delta(piece)
+	var loaded_us := Time.get_ticks_usec() - start
+	if not reloaded or not fragment or reloaded.delta() != wall or fragment.delta() != piece:
+		return {}
+	if fragment.mass_boxes(24) != shapes:
+		return {}
+	# Exercise a dense edit separately, without meshing or a support pass.
+	var bulk := base.fork_edit()
+	start = Time.get_ticks_usec()
+	var removed := bulk.edit(0, 1, Vector3.ZERO, span, Vector3.ZERO, 1, null)
+	var whole_us := Time.get_ticks_usec() - start
+	if removed <= 0 or bulk.solid_count() != 0:
+		return {}
+	return {"cut_us":cut_us, "split_us":split_us, "mass_us":mass_us, "encoded_us":encoded_us,
+		"loaded_us":loaded_us, "whole_us":whole_us, "cells":removed, "stroke":stroke, "solids":solids,
+		"shapes":shapes.boxes.size(), "wall_sha256":_sha256(wall), "piece_sha256":_sha256(piece),
+		"collider_sha256":_sha256(var_to_bytes(shapes)), "bulk_sha256":_sha256(bulk.delta())}
+
+
+func _measure_split(span: Vector3) -> Dictionary:
+	var box := BoxMesh.new()
+	box.size = span
+	var base := RivenVolume.new()
+	if not base.prepare(box, Vector3.ONE, PITCH, MARGIN, false, false) or base.poll() != 1:
+		push_error(base.error_message())
+		return {}
+	var size: Vector3i = base.stats().size
+	var rows: Array[Dictionary] = []
+	for cycle in range(-1, SPLITS):
+		var row := _split(base, span)
+		if row.is_empty():
+			push_error("Split failed on %s at cycle %d" % [size, cycle])
+			return {}
+		if cycle >= 0:
+			row.cycle = cycle
+			rows.append(row)
+	return {"box":[span.x, span.y, span.z], "grid":[size.x, size.y, size.z],
+		"samples":size.x * size.y * size.z, "initial_solid":base.solid_count(), "rows":rows}
+
+
 func _run() -> void:
 	var cases: Array[Dictionary] = []
-	# EastReturn curtain wall in the citadel, then a 154³ grid.
-	for box in [Vector3(6, 6, 3), Vector3(36, 36, 36)]:
-		var result := _measure(box)
+	var split := OS.get_cmdline_user_args().has("--split")
+	# EastReturn curtain wall in the citadel, then a larger solid.
+	for box in [Vector3(6, 6, 3), Vector3.ONE * (20.0 if split else 36.0)]:
+		var result := _measure_split(box) if split else _measure(box)
 		if result.is_empty():
 			quit(1)
 			return
@@ -136,9 +208,12 @@ func _run() -> void:
 	if not file:
 		quit(1)
 		return
-	file.store_string(JSON.stringify({"godot":Engine.get_version_info().string,
+	var report := {"godot":Engine.get_version_info().string,
 		"cpu":OS.get_processor_name(), "headless":true, "pitch":PITCH, "margin":MARGIN,
-		"cycles":CYCLES, "radii":RADII, "material":MATERIAL, "cases":cases}, "", true, true))
+		"scenario":"split" if split else "local", "cycles":SPLITS if split else CYCLES, "cases":cases}
+	if not split:
+		report.merge({"radii":RADII, "material":MATERIAL})
+	file.store_string(JSON.stringify(report, "", true, true))
 	file.close()
 	print("VOLUME EDITS PASS ", ProjectSettings.globalize_path(OUTPUT))
 	quit()
