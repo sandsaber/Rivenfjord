@@ -4,87 +4,10 @@ use super::archive::{fingerprint, secondary_uv_key};
 use super::source::{SourceMesh, SourceTriangle};
 use super::volume::Blueprint;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::thread;
+use std::sync::{Arc, Mutex, OnceLock};
 
-const MAX_INPUT_BYTES: usize = 256 * 1024 * 1024;
-struct Reservation(Arc<AtomicUsize>, usize);
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.0.fetch_sub(self.1, Ordering::Relaxed);
-    }
-}
-
-type Job = Box<dyn FnOnce() + Send + 'static>;
-pub struct Workers {
-    sender: Option<mpsc::SyncSender<Job>>,
-    handles: Vec<thread::JoinHandle<()>>,
-    outstanding: Arc<AtomicUsize>,
-}
-
-impl Workers {
-    pub fn new(threads: usize) -> Result<Self, &'static str> {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(32);
-        let shared = Arc::new(Mutex::new(receiver));
-        let mut pool = Self {
-            sender: Some(sender),
-            handles: Vec::new(),
-            outstanding: Arc::default(),
-        };
-        for i in 0..threads.clamp(1, 8) {
-            let receiver = shared.clone();
-            let handle = thread::Builder::new()
-                .name(format!("RivenBake-{i}"))
-                .spawn(move || loop {
-                    let job = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                    let Ok(job) = job else {
-                        break;
-                    };
-                    job();
-                })
-                .map_err(|_| "could not start destruction worker")?;
-            pool.handles.push(handle);
-        }
-        Ok(pool)
-    }
-    pub fn submit<T: Send + 'static>(
-        &self,
-        job: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<mpsc::Receiver<T>, &'static str> {
-        self.submit_sized(0, job)
-    }
-    pub fn submit_sized<T: Send + 'static>(
-        &self,
-        bytes: usize,
-        job: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<mpsc::Receiver<T>, &'static str> {
-        self.outstanding
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                n.checked_add(bytes).filter(|v| *v <= MAX_INPUT_BYTES)
-            })
-            .map_err(|_| "destruction queue byte limit exceeded")?;
-        let lease = Reservation(self.outstanding.clone(), bytes);
-        let (tx, rx) = mpsc::channel();
-        self.sender
-            .as_ref()
-            .ok_or("pool stopped")?
-            .try_send(Box::new(move || {
-                let _lease = lease;
-                let _ = tx.send(job());
-            }))
-            .map_err(|_| "destruction queue full")?;
-        Ok(rx)
-    }
-}
-impl Drop for Workers {
-    fn drop(&mut self) {
-        self.sender.take();
-        for handle in self.handles.drain(..) {
-            let _ = handle.join();
-        }
-    }
-}
+mod workers;
+pub use workers::{WorkerStats, Workers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
@@ -226,6 +149,7 @@ impl Templates {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use std::{sync::mpsc, thread};
 
     const KEY: Key = Key {
         hash: 1,

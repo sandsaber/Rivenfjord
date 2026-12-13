@@ -7,6 +7,7 @@ mod impact;
 pub mod load;
 pub mod mesh;
 mod parallel;
+pub mod publication;
 pub mod service;
 pub mod source;
 pub mod support;
