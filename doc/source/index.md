@@ -15,6 +15,7 @@ the `voxel-core` crate independently.
 | --- | --- |
 | Explore a working world | [Run the demo](demo.md), take the trail to the cave and cut an opening in the cabin. |
 | Build my own world | [Build](setup/building.md) and [load](setup/loading_in_godot.md) the add-on, then [create a terrain](terrain_setup.md). |
+| Turn a model into an editable wall | [Import a static mesh](destructible.md) and save a cut through it. |
 | Find a class or method | Search the [class reference](api/class_reference.md) generated from a running Godot build. |
 | Work on the engine | Follow a block through the [runtime](concepts/architecture.md), then [run the tests](contributing.md). |
 

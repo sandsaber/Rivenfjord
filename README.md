@@ -32,8 +32,14 @@ surviving edge to rebuild. Press **F5** to save.
 | ![Intact timber wall beside the cabin windows](doc/source/images/wall.webp) | ![An opening through the timber wall reveals the cabin interior](doc/source/images/breach.webp) |
 
 The cabin uses six cells per metre. Its gables start as triangle meshes
-that the demo voxelizes at startup. The surrounding 16 × 16 km world
-streams at five levels of detail. Press **2** for the jetty, **3** for the
+that the demo voxelizes at startup. The desktop add-on ships the same
+[destructible object component](doc/source/destructible.md) for your own
+static models, including meshes split across material surfaces.
+
+![A smooth mesh, the resulting voxel object and a hole cut through it](doc/source/images/mesh-conversion.webp)
+
+The surrounding 16 × 16 km world streams at five levels of detail.
+Press **2** for the jetty, **3** for the
 cave, **4** for the summit or **Esc** for controls.
 
 [Demo walkthrough](doc/source/demo.md) · [Save format and controls](rust/demo/README.md) · [GPU measurements and limitations](rust/docs/RIVENFJORD.md)

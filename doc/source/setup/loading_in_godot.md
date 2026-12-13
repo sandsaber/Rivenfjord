@@ -12,6 +12,9 @@ Linux the project should contain these files.
 ```text
 project.godot
 addons/
+  rivenfjord/
+    destructible.gd
+    mesh_stamp.gd
   voxel/
     voxel_gdext.gdextension
     libvoxel_gdext.so

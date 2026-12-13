@@ -5,7 +5,7 @@
 ## Reproduction
 
 Build the demo from the Rust workspace with `python3 scripts/package-fjord.py`.
-The packager runs the extracted Linux project in three independent Godot
+The packager runs the extracted Linux project in four independent Godot
 processes. Test GPU performance on a Vulkan desktop with no other intensive
 tasks. Use a fresh data directory to separate the benchmark from the
 player's saves and shader cache.
@@ -118,3 +118,46 @@ matched the previous implementation's colour buffer and ordered save delta
 hashes. Restoring the snapshot reproduced the final buffer. The
 [core regression tests](../voxel-core/tests/color_brush.rs) check individual
 cells, padding, stroke order and invalid input against a full-volume scan.
+
+## Linux display and exit checks
+
+A short capture on Godot 4.7.2 with the native Wayland driver intermittently
+stalled after writing its image in a headless Weston session. A minimal
+control project with no GDExtension also stalled after writing a PNG and
+requesting exit. In a separate trace of the capture scene the main thread
+was waiting in `std::thread::join` and the Wayland event thread was in
+`poll`. The trace does not establish which thread the main thread was
+waiting for or whether the earlier stress-run stall had the same cause.
+
+On the same machine, six control runs and six destructible-object captures
+exited successfully using Godot's X11 driver through Xwayland. If the
+native Wayland process hangs on exit and Xwayland is available, try
+`bash start.sh --display-driver x11`. Check the process exit code in
+addition to the rendered frames and saved report.
+
+## Packaged destructible object check
+
+On 2026-12-13 the extracted Linux demo completed the 120-second route
+in Godot 4.7.2 with Vulkan Mobile on the Radeon 8060S at 1920 × 1080.
+This run used `--display-driver x11` under Xwayland in an isolated Weston
+session, dummy audio, disabled VSync and a 120 FPS cap. The process exited
+with code zero after confirming the edits and save.
+
+| Measurement | Result |
+|---|---:|
+| Drawn frames and GPU timing samples | 14,400 each |
+| Mean and minimum rolling one-second FPS | 120 each |
+| Frame time p99 and maximum | 9.164 ms and 11.035 ms |
+| Frames above 16.67 ms | 0 |
+| GPU time p99 | 2.895 ms |
+| Startup to play | 904.6 ms |
+| Four terrain edits to mesh replacement | 16.495–16.632 ms |
+| Peak process RSS | 568.2 MiB |
+| Peak video memory reported by Godot | 80.3 MiB |
+| Maximum resident data blocks | 2,376 |
+
+The demo packager also checked the mesh importer separately. A wall
+assembled from two triangle surfaces blocked a ray, opened under a brush,
+retained the opening through JSON serialization and blocked the ray again
+after repair. Both desktop add-on variants passed the same test in fresh
+projects.

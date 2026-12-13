@@ -47,14 +47,26 @@ the blue crystals toward the skylight. The entrance also has a trail from
 the western side of the starting plateau.
 
 The house uses a local grid of six cells per metre. The two gables start as
-ordinary triangle meshes. `cabin/mesh_stamp.gd` bakes a signed distance field
-at startup and samples the enclosed volume. The example expects a closed,
-consistently wound single surface spanning at most 85 cells on its longest
-axis. Features thinner than one cell can vanish. Colour comes from the
-lodge palette. Skinned animation, automatic material transfer, structural
+ordinary triangle meshes. `addons/rivenfjord/mesh_stamp.gd` bakes a signed
+distance field at startup and samples the enclosed volume. The example expects a closed,
+consistently wound solid spanning at most 85 cells on its longest
+axis. Triangle surfaces can meet along material seams. Features thinner
+than one cell can vanish. Colour comes from the lodge palette. Skinned animation, automatic material transfer, structural
 collapse and debris simulation are outside this example. The jetty, boat and
 crystals are scenery. The deck is walkable. Foliage is visual and clears
 around edits. Water is animated and supports swimming, without a fluid solver.
+
+## Reuse the destructible object
+
+The cabin extends `addons/rivenfjord/destructible.gd`. The desktop ZIP
+ships the same component. It can turn a closed static mesh into a
+single-colour editable object with collision. The cabin supplies its own
+coloured grid to the component. Both use the same brush, mesh sections,
+colliders and save format.
+
+Run `tools/destructible_check.gd` with the command below to see a
+two-surface wall converted, cut, saved, recreated and repaired.
+[Guide and example](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/destructible.md)
 
 ## Save layout
 
@@ -79,6 +91,7 @@ bash start.sh --headless -- --verify-write
 bash start.sh --headless -- --verify-read
 bash start.sh --headless --script res://tools/controls.gd
 bash start.sh --headless --script res://tools/wall_benchmark.gd
+bash start.sh --headless --script res://tools/destructible_check.gd
 bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 120 -- --stress --seconds=120
 bash start.sh --resolution 1920x1080 -- --capture
 ```
