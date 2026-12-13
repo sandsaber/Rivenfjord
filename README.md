@@ -75,9 +75,10 @@ paths and the optional `script-callbacks` and `zstd` features.
 
 ## Games made with Rivenfjord
 
-Using Rivenfjord in your game? We’d love to see it! If you’d like us to
-feature it here, [send us a pull request](https://github.com/sandsaber/Rivenfjord/edit/master/README.md)
-with the title and a public link to your game. Works in progress are welcome too.
+Using Rivenfjord in your game? We’d love to see it!
+[Share your game](https://github.com/sandsaber/Rivenfjord/issues/new?template=share_game.yml)
+with us. Send us the title and a public link, and we’ll add it to our list
+here. Works in progress are welcome too.
 
 ## Develop and verify
 

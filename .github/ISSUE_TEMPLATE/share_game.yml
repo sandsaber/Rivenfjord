@@ -1,0 +1,23 @@
+name: Share a game
+description: Tell us about a game made with Rivenfjord so we can feature it in the README.
+title: "[Game] "
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Game title
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Public link
+      description: A store page, project website, devlog or trailer is welcome.
+      placeholder: https://example.com/my-game
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: How are you using Rivenfjord?
+      description: Feel free to share a screenshot or tell us what you built.

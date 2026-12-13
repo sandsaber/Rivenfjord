@@ -37,5 +37,6 @@ If applicable, add screenshots to help explain your problem.
 **Environment**
 - OS: [e.g. iOS]
 - Graphics card (you can find out in Godot's console log)
-- Godot version [e.g. 4.1.1]
-- Version of the plugin: check About window in Terrain menu; is it an extension build or module build?
+- Godot version and renderer
+- Rivenfjord commit or ZIP filename
+- Enabled Cargo features, if you built the extension yourself

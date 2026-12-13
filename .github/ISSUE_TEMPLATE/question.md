@@ -1,18 +1,12 @@
 ---
 name: Question
-about: "Question about using the plugin (Note: a Discord server is also available at https://discord.gg/pkXmESmrAR)"
+about: Ask about using Rivenfjord in a Godot project
 title: ''
 labels: ''
 assignees: ''
 ---
 
-When applicable, please describe your setup:
-- Terrain type
-- Mesher
-- Generator
-- Stream
-- Scene structure
-- Plugin version (or where you got it)
-- Godot version
-- OS
-- ...
+What are you trying to build, and where did you get stuck?
+
+If relevant, include your Godot and Rivenfjord versions, operating system,
+scene tree and the terrain, mesher, generator and stream you use.
