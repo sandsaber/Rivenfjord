@@ -1,0 +1,251 @@
+//! Versioned little-endian records for immutable fields and editable instances.
+//! Validate the complete record before publishing any part of a restored object.
+use super::source::{SourceMesh, SourceTriangle};
+use super::volume::{
+    count, position, Blueprint, Mode, Volume, AIR, GUARD, MAX_MATERIAL, MAX_SAMPLES,
+};
+use crate::math::{conv::vec3i_to_vec3f as float, Vector3f, Vector3i};
+use std::sync::Arc;
+
+const DELTA: &[u8; 4] = b"RVD1";
+const TEMPLATE: &[u8; 4] = b"RVT1";
+const INVALID: &str = "corrupt or incompatible destruction record";
+const SEED: u64 = 0xcbf29ce484222325;
+
+fn hash(mut state: u64, bytes: &[u8]) -> u64 {
+    for b in bytes {
+        state = (state ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+    }
+    state
+}
+
+/// Content key for cache lookup and accidental source mismatch detection.
+/// Includes seams, materials and scale baked into vertex positions.
+pub fn fingerprint(triangles: &[SourceTriangle]) -> u64 {
+    let mut key = SEED;
+    for t in triangles {
+        key = hash(key, &t.surface.to_le_bytes());
+        for v in t.vertices {
+            for c in [v.x, v.y, v.z] {
+                key = hash(key, &c.to_le_bytes());
+            }
+        }
+        for f in t.uv.iter().flatten().chain(t.colors.iter().flatten()) {
+            key = hash(key, &f.to_le_bytes());
+        }
+    }
+    key
+}
+
+fn write_size(raw: &mut Vec<u8>, p: Vector3i) {
+    for v in [p.x, p.y, p.z] {
+        raw.extend((v as u16).to_le_bytes());
+    }
+}
+
+fn pack(magic: &[u8; 4], raw: &[u8]) -> Vec<u8> {
+    let mut bytes = magic.to_vec();
+    bytes.extend(hash(SEED, raw).to_le_bytes());
+    bytes.extend(lz4_flex::compress_prepend_size(raw));
+    bytes
+}
+
+fn unpack(magic: &[u8; 4], data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
+    if data.len() < 16 || data.len() > limit + limit / 255 + 64 || !data.starts_with(magic) {
+        return Err(INVALID);
+    }
+    let checksum = u64::from_le_bytes(data[4..12].try_into().map_err(|_| INVALID)?);
+    let len = u32::from_le_bytes(data[12..16].try_into().map_err(|_| INVALID)?) as usize;
+    if len > limit {
+        return Err(INVALID);
+    }
+    let mut raw = vec![0; len];
+    let actual = lz4_flex::decompress_into(&data[16..], &mut raw).map_err(|_| INVALID)?;
+    if actual != len || hash(SEED, &raw) != checksum {
+        return Err(INVALID);
+    }
+    Ok(raw)
+}
+
+struct Reader<'a>(&'a [u8]);
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], &'static str> {
+        let (first, rest) = self.0.split_at_checked(N).ok_or(INVALID)?;
+        self.0 = rest;
+        first.try_into().map_err(|_| INVALID)
+    }
+    fn size(&mut self) -> Result<Vector3i, &'static str> {
+        let mut next = || self.take().map(|b| i32::from(u16::from_le_bytes(b)));
+        Ok(Vector3i::new(next()?, next()?, next()?))
+    }
+    fn identity(&mut self) -> Result<u64, &'static str> {
+        Ok(u64::from_le_bytes(self.take()?))
+    }
+}
+
+fn valid_sample(d: i16, i: usize, size: Vector3i) -> bool {
+    if d == i16::MIN {
+        return false;
+    }
+    if d >= 0 {
+        return true;
+    }
+    let p = position(i, size);
+    (0..3).all(|axis| p[axis] >= GUARD && p[axis] < size[axis] - GUARD)
+}
+
+impl Blueprint {
+    pub fn prepared_data(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(32 + self.samples.len() * 2);
+        raw.extend(self.identity.to_le_bytes());
+        write_size(&mut raw, self.size);
+        raw.push(self.padding as u8);
+        for f in [self.pitch, self.origin.x, self.origin.y, self.origin.z] {
+            raw.extend(f.to_le_bytes());
+        }
+        for v in self.samples.iter() {
+            raw.extend(v.to_le_bytes());
+        }
+        pack(TEMPLATE, &raw)
+    }
+
+    pub fn load_prepared(
+        source: Arc<SourceMesh>,
+        identity: u64,
+        data: &[u8],
+    ) -> Result<Self, &'static str> {
+        let raw = unpack(TEMPLATE, data, 32 + MAX_SAMPLES * 2)?;
+        let mut r = Reader(&raw);
+        if r.identity()? != identity {
+            return Err("mesh does not match the prepared template");
+        }
+        let size = r.size()?;
+        let n = count(size)?;
+        let padding = i32::from(r.take::<1>()?[0]);
+        let mut next = || r.take().map(f32::from_le_bytes);
+        let pitch = next()?;
+        let origin = Vector3f::new(next()?, next()?, next()?);
+        let (lo, hi) = source.bounds();
+        let expected = lo + (hi - lo - float(size - Vector3i::splat(1)) * pitch) * 0.5;
+        if !(3..=35).contains(&padding)
+            || !pitch.is_finite()
+            || !(1.0e-5..=1.0e5).contains(&pitch)
+            || origin != expected
+            || r.0.len() != n * 2
+            || (0..3).any(|axis| {
+                let cells = size[axis] - 2 * padding;
+                cells <= 0 || ((hi[axis] - lo[axis]) / pitch).ceil() != cells as f32
+            })
+        {
+            return Err(INVALID);
+        }
+        let mut samples = Vec::with_capacity(n);
+        for i in 0..n {
+            let d = i16::from_le_bytes(r.take()?);
+            if !valid_sample(d, i, size) {
+                return Err(INVALID);
+            }
+            samples.push(d);
+        }
+        if !samples.iter().any(|d| *d < 0) {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            source,
+            origin,
+            size,
+            pitch,
+            padding,
+            identity,
+            samples: Arc::new(samples),
+        })
+    }
+}
+
+impl Volume {
+    /// Store stable Z-X-Y indices, distances and material overrides only
+    /// where they differ from the source (or from air for fragment crops).
+    pub fn delta(&self) -> Vec<u8> {
+        let mut raw = Vec::new();
+        raw.extend(self.base.identity.to_le_bytes());
+        raw.extend(self.base.pitch.to_le_bytes());
+        write_size(&mut raw, self.base.size);
+        write_size(&mut raw, self.offset);
+        write_size(&mut raw, self.size);
+        raw.push(u8::from(self.fragment));
+        raw.push(u8::from(self.mode == Mode::Cubes));
+        for (i, &d) in self.sdf.iter().enumerate() {
+            if d != self.baseline(i) || self.paint[i] != 0 {
+                raw.extend((i as u32).to_le_bytes());
+                raw.extend(d.to_le_bytes());
+                raw.push(self.paint[i]);
+            }
+        }
+        pack(DELTA, &raw)
+    }
+
+    pub fn fork_delta(&self, bytes: &[u8]) -> Result<Self, &'static str> {
+        let raw = unpack(DELTA, bytes, 32 + 7 * self.base.sample_count())?;
+        let mut r = Reader(&raw);
+        if r.identity()? != self.base.identity
+            || f32::from_le_bytes(r.take()?) != self.base.pitch
+            || r.size()? != self.base.size
+        {
+            return Err("wrong mesh or resolution for saved edits");
+        }
+        let offset = r.size()?;
+        let size = r.size()?;
+        let n = count(size)?;
+        let fragment = match r.take::<1>()?[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(INVALID),
+        };
+        let mode = match r.take::<1>()?[0] {
+            0 => Mode::Smooth,
+            1 => Mode::Cubes,
+            _ => return Err(INVALID),
+        };
+        if (0..3).any(|a| size[a] <= 2 * GUARD || offset[a] + size[a] > self.base.size[a])
+            || (!fragment && size != self.base.size)
+            || r.0.len() > n * 7
+            || !r.0.len().is_multiple_of(7)
+        {
+            return Err(INVALID);
+        }
+        let mut result = Self {
+            base: self.base.clone(),
+            offset,
+            size,
+            fragment,
+            mode,
+            dirty: Default::default(),
+            sdf: if fragment {
+                Arc::new(vec![AIR; n])
+            } else {
+                self.base.samples.clone()
+            },
+            paint: Arc::new(vec![0; n]),
+            revision: self.revision.saturating_add(1),
+        };
+        let mut next = 0;
+        while !r.0.is_empty() {
+            let i = u32::from_le_bytes(r.take()?) as usize;
+            let d = i16::from_le_bytes(r.take()?);
+            let ink = r.take::<1>()?[0];
+            if i < next
+                || i >= n
+                || ink > MAX_MATERIAL
+                || (ink != 0 && d >= 0)
+                || !valid_sample(d, i, size)
+            {
+                return Err(INVALID);
+            }
+            Arc::make_mut(&mut result.sdf)[i] = d;
+            Arc::make_mut(&mut result.paint)[i] = ink;
+            next = i + 1;
+        }
+        result.invalidate_all();
+        Ok(result)
+    }
+}
