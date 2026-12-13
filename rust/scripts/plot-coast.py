@@ -29,7 +29,7 @@ def read(paths):
             continue
         legacy = "scenario" not in data
         passed = data.get("saved") if legacy else data.get("success")
-        if (path.name.endswith(".failed.json") or not passed or data["frames"] < 2
+        if (path.name.endswith(".failed.json") or data.get("software_renderer") or not passed or data["frames"] < 2
                 or data["gpu_samples"] < data["frames"] * .9 or data["drawn"] < data["frames"] - 1
                 or data.get("max_fps", 0) != 0 or data.get("vsync_mode", 0) != 0):
             raise ValueError(f"{path} lacks a successful uncapped render with measured GPU times")

@@ -56,6 +56,7 @@ var _stage_us := 0
 var _wave_start := -1.0
 var _support := 0
 var _scan_at := 0.0
+var _lap_start := {}
 
 
 func begin(scene, elapsed: float) -> void:
@@ -162,6 +163,8 @@ func advance(_delta: float) -> void:
 		_meter.frame(world, now, _phase)
 	var t := (now - _meter.begin_us) * .000001
 	var draining := t >= _seconds
+	if _scenario == "endurance":
+		_check_lap(floori(t / 30.0))
 	if not draining:
 		_move(t)
 	if _request_us:
@@ -190,6 +193,22 @@ func advance(_delta: float) -> void:
 		if t > _seconds + 30:
 			_fail("Timed out draining " + _stage)
 			_finish()
+
+
+func _check_lap(lap: int) -> void:
+	if _lap_start.get("index", -1) == lap:
+		return
+	var terrain: Dictionary = world.terrain.get_statistics()
+	if not _lap_start.is_empty():
+		# Totals from a successful first flight must not hide a frozen viewer.
+		if lap != _lap_start.index + 1 or terrain.blocks_loaded <= _lap_start.loads \
+				or terrain.blocks_unloaded <= _lap_start.unloads or terrain.meshes_built <= _lap_start.meshes:
+			_fail("Terrain paging stalled on endurance circuit %d" % lap)
+		if _log.cuts <= _lap_start.cuts or _log.repairs <= _lap_start.repairs:
+			_fail("Missing edit or repair on endurance circuit %d" % lap)
+	_log.completed_circuits = lap
+	_lap_start = {"index":lap, "loads":terrain.blocks_loaded, "unloads":terrain.blocks_unloaded,
+		"meshes":terrain.meshes_built, "cuts":_log.cuts, "repairs":_log.repairs}
 
 
 func _observe(name_key: String, microseconds: int) -> void:
@@ -464,7 +483,8 @@ func _finish() -> void:
 		result.timings_ms[key] = {"n": _timings[key].size(), "p50_p95_p99_p999_max": Metrics.quantiles(_timings[key])}
 	result.success = _error.is_empty()
 	result.failure = _error
-	var path := "user://coast-%s.json" % _scenario
+	var prefix := "coast-software" if result.software_renderer else "coast"
+	var path := "user://%s-%s.json" % [prefix, _scenario]
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if not file:
 		_abort("Cannot open " + path)
@@ -477,6 +497,6 @@ func _finish() -> void:
 		_abort("Cannot write " + path)
 		return
 	print("COAST REPORT ", ProjectSettings.globalize_path(path))
-	print("COAST ", "PASS" if result.success else "FAIL", " ", _scenario, " ", _error,
+	print("COAST SOFTWARE " if result.software_renderer else "COAST ", "PASS" if result.success else "FAIL", " ", _scenario, " ", _error,
 		" frames=", result.frames, " fps=", snappedf(result.average_fps, .01), " work=", _log)
 	world.stop(0 if result.success else 1)
