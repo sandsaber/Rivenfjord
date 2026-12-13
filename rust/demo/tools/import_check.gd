@@ -57,8 +57,10 @@ func _run() -> void:
 	source.scale = Vector3(1.3, 1.0, 0.8)
 	_check(source.mesh.get_surface_count() == 2, "Two Blender material surfaces required")
 	var tile: BaseMaterial3D = source.get_active_material(0)
-	var trim := source.get_active_material(1)
+	var trim: BaseMaterial3D = source.get_active_material(1)
 	_check(tile != null and tile.albedo_texture != null, "Missing embedded Blender texture")
+	_check(trim != null and trim.albedo_color.r > trim.albedo_color.g and trim.albedo_color.g > trim.albedo_color.b
+			and trim.metallic > 0.3, "Missing ochre metal finish")
 	var inner := StandardMaterial3D.new()
 	inner.albedo_color = Color("734525")
 	for mode in [0, 1]:
