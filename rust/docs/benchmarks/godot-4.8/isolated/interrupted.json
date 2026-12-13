@@ -1,0 +1,71 @@
+{
+  "success": false,
+  "scenario": "collapse",
+  "sequence_started_utc": "2026-12-13T21:28:03Z",
+  "sequence_ended_utc": "2026-12-13T21:29:41Z",
+  "sequence_exit": 1,
+  "outcome": "The kernel monitor stopped the third process. Godot did not write a collapse report. The second pass never started.",
+  "mode": "smooth",
+  "requested_seconds": 36,
+  "warmup_seconds": 2,
+  "archive_sha256": "b3ee728d19183c91acdbe1a023768dc730b7f402e80ffe28a463c0a6441b7cef",
+  "library_sha256": "aa6fd59591b0e83d3353b5786b82828553c16a3483861de195b6d84fa0258dd6",
+  "demo_sha256": "1fa316961b84d6ee328973830114e8e7b5bf79bdec13aa87cfb749fbebaa5405",
+  "revision": "2d7b2509040eeb075c6190859b74c27bab9de359",
+  "godot_process_check": true,
+  "watch_amdgpu": true,
+  "console_excerpt": [
+    "Godot Engine v4.8.stable.arch_linux.6b1d9928d (2026-12-10 10:22:37 UTC) - https://godotengine.org",
+    "Vulkan 1.4.363 - Forward Mobile - Using Device #0: AMD - AMD Radeon 8060S Graphics (RADV STRIX_HALO)",
+    "RIVENFJORD AMD Radeon 8060S Graphics (RADV STRIX_HALO) (1920, 1080)",
+    "PLAYING 407.975 ms, blocks 1212 meshes 200",
+    "COAST BEGIN collapse mode=0 duration=36.0 warmup=2.0",
+    "COAST STOP AMDGPU fault in kernel journal, stopping all trials"
+  ],
+  "amdgpu_events": [
+    {
+      "utc": "2026-12-13T21:29:41.209393Z",
+      "message": "ring gfx_0.1.0 timeout"
+    },
+    {
+      "utc": "2026-12-13T21:29:41.209464Z",
+      "message": "Process kwin_wayland"
+    },
+    {
+      "utc": "2026-12-13T21:29:43.209165Z",
+      "message": "MES failed to respond to msg=RESET"
+    },
+    {
+      "utc": "2026-12-13T21:29:43.209588Z",
+      "message": "failed to reset legacy queue"
+    },
+    {
+      "utc": "2026-12-13T21:29:43.209683Z",
+      "message": "Ring gfx_0.1.0 reset failed"
+    },
+    {
+      "utc": "2026-12-13T21:29:43.209757Z",
+      "message": "GPU reset begin!. Source:  1"
+    },
+    {
+      "utc": "2026-12-13T21:29:45.239325Z",
+      "message": "failed to unmap legacy queue"
+    },
+    {
+      "utc": "2026-12-13T21:29:47.239326Z",
+      "message": "failed to unmap legacy queue"
+    },
+    {
+      "utc": "2026-12-13T21:29:47.509149Z",
+      "message": "GPU reset succeeded, trying to resume"
+    },
+    {
+      "utc": "2026-12-13T21:29:47.596127Z",
+      "message": "GPU reset(5) succeeded!"
+    },
+    {
+      "utc": "2026-12-13T21:29:47.596277Z",
+      "message": "[drm] device wedged, but no recovery needed"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ These tests use the same Ryzen AI Max+ 395 host, Linux x86-64, Rust
 1.96.1 and Godot 4.7.2. The later compatibility checks also cover
 Godot 4.8. The [original Radeon tables](../README.md) refer to the
 earlier release at `54b2881f`. The [Godot 4.8 measurements](../godot-4.8/README.md)
-cover `2d7b2509` at 1080p. The cause of the three in-trial
+cover `2d7b2509` at 1080p. The cause of the four in-trial
 [system GPU resets](../README.md#device-interruptions) remains unresolved.
 The tests here cover CPU preparation, storage, streaming and software
 rendering. Keep them separate from hardware frame-rate comparisons.

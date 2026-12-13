@@ -9,9 +9,25 @@ a pile of loose masonry stress different parts of the engine.
 
 The [Godot 4.8 measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/godot-4.8/README.md)
 use the release at `2d7b2509` with Godot Physics, Vulkan Mobile and Smooth
-surfaces. Each route runs for 36 seconds after warm-up. The report
-includes the 218.56 ms frame observed during one shared-load wall edit
-trial. That stall did not recur on the second pass.
+surfaces. Each route runs at 1920 × 1080 for 36 seconds after warm-up.
+The Radeon 8060S rendered uncapped with VSync off.
+
+| Workload | Reserved window, one run | Shared desktop, run 1 | Shared desktop, run 2 |
+|---|---:|---:|---:|
+| Explore | 748.0 FPS | 727.3 FPS | 742.8 FPS |
+| Cut and repair | 676.5 FPS | 610.6 FPS | 655.1 FPS |
+| Collapse | Interrupted | 452.3 FPS | 480.0 FPS |
+
+The shared trials ran with another Godot process active. The first
+wall test had one 218.56 ms frame. That stall did not recur on the
+second pass or during the reserved window. The cause is unknown.
+
+!!! warning "The reserved series stopped during collapse"
+    The other Godot process had exited. The kernel reported a graphics
+    queue timeout and GPU reset during collapse. The monitor stopped
+    the batch before Godot could save a collapse report. No second pass
+    ran. See the [incident record](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/godot-4.8/isolated/interrupted.json).
+    Keep the two series separate when comparing builds.
 
 ### Earlier resolution comparison
 
@@ -55,7 +71,7 @@ from 127.2 to 322.3 seconds after launch.
 
 The [Linux preflight](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
 checks for competing Godot processes without launching a game. The two
-benchmark runners now stop if another visible Godot session is detected.
+benchmark runners stop by default if another visible Godot session is detected.
 Reserve the machine for measurements even when this check passes.
 
 ## Preparing an imported mesh

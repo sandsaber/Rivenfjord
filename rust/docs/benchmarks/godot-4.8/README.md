@@ -7,6 +7,11 @@ parallel tile rebuilds. Keep these records separate from the
 [Godot 4.7.2 measurements](../README.md#packaged-results). The builds,
 runtime versions and some durations differ.
 
+**Two results have competing-process checks.** Exploration and wall
+editing completed once each in the reserved window. A GPU reset stopped
+the first collapse trial. The [shared desktop series](#shared-desktop)
+completed all six trials. Its collapse rate belongs only to that series.
+
 ## Protocol
 
 - Ryzen AI Max+ 395, Radeon 8060S, Mesa 26.3.2 RADV, Linux 7.3.8, CPU
@@ -20,14 +25,52 @@ runtime versions and some durations differ.
   two seconds of warm-up after loading. The 36-second measurement covers
   one full exploration circuit. Driver and OS caches can persist between
   trials.
-- The table gives both individual mean frame rates, their median, the
-  medians of both frame-time percentiles and lows, and the worst rolling
-  second and frame. The raw files include sampled CPU and GPU load, mesh
+- For repeated trials the table gives both individual mean frame rates,
+  their median, the medians of the frame-time percentiles and lows, and the
+  worst rolling second and frame. The raw files include sampled CPU and GPU load, mesh
   and block counts, resident memory and per-phase measurements.
 - Archive SHA-256
   `b3ee728d19183c91acdbe1a023768dc730b7f402e80ffe28a463c0a6441b7cef`.
   Native library SHA-256
   `aa6fd59591b0e83d3353b5786b82828553c16a3483861de195b6d84fa0258dd6`.
+
+## Reserved window
+
+The other Godot workload had exited. The process check passed before
+launch at 21:28:03 UTC on 13 December 2026. Monitoring stayed enabled
+throughout the batch, including checks for a renamed executable and
+kernel faults. Neither completed trial exceeded 16.67 ms for any frame.
+
+| Workload | Mean FPS | 1% low | 0.1% low | Worst second | p99 ms | Max ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Explore | 748.0 | 288.6 | 167.0 | 567 | 2.67 | 9.17 |
+| Cut and repair | 676.5 | 223.5 | 166.7 | 625 | 4.05 | 9.23 |
+| Collapse | — | — | — | — | — | — |
+
+![Single completed trials with competing-process checks](isolated/throughput.svg)
+
+The two completed trials produced 51,281 frames and 51,281 GPU timings.
+The wall completed 355 cuts and 355 repairs. The median time from an
+accepted edit to the next frame after publication was 20.33 ms. The
+95th percentile was 22.56 ms. The viewport CPU and GPU timing samples
+do not measure monitor scan-out.
+
+The third Godot process loaded the fortress and started the collapse
+workload. At 21:29:41 UTC the kernel reported a timeout on `gfx_0.1.0`
+and named `kwin_wayland`. The monitor stopped the batch before Godot
+could write a collapse report. The driver reported a successful GPU
+reset at 21:29:47. The second pass never started. This was the fourth
+reset during a Rivenfjord hardware trial and the fifth on the host.
+The log does not establish a cause. No concurrent Godot process was
+detected, so the earlier competing workload cannot by itself explain
+all the interruptions.
+
+The [incident record](isolated/interrupted.json) contains the launch and
+kernel timeline. The [19 host samples](isolated/host-samples.csv) cover
+7.5–97.5 seconds after the batch started. See the [complete tables](isolated/report.md),
+[per-trial values](isolated/runs.csv) and [two JSON reports](isolated/measurements.zip).
+There are too few observations to infer a speedup or estimate repeat
+variability for the reserved window.
 
 ## Shared desktop
 
@@ -78,9 +121,12 @@ python3 scripts/benchmark-coast.py --demo target/packages/Rivenfjord-linux-x86_6
     --resolutions 1920x1080 --repeats 2 --output target/measure/coast-48
 ```
 
-Regenerate the shared-load charts without launching Godot.
+Regenerate both sets of charts without launching Godot.
 
 ```sh
 unzip docs/benchmarks/godot-4.8/shared/measurements.zip -d target/radeon-48
-python3 scripts/plot-coast.py --after target/radeon-48/shared --output target/radeon-48/tables
+unzip docs/benchmarks/godot-4.8/isolated/measurements.zip -d target/radeon-48
+python3 scripts/plot-coast.py --after target/radeon-48/shared --output target/radeon-48/shared-charts
+python3 scripts/plot-coast.py --require-process-check --after target/radeon-48/isolated \
+    --output target/radeon-48/checked-charts
 ```

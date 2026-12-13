@@ -60,11 +60,12 @@ with `python3 scripts/package-fjord.py --jolt` from `rust/`.
 See the [64-body comparison](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 for timing, collision shape counts and the effect of sleeping.
 
-The [Radeon 8060S measurements](rust/docs/benchmarks/README.md) include
-uncapped 1080p, 1440p and 4K trials at `54b2881f`. The desktop load
-was uncontrolled. Three [GPU resets](rust/docs/benchmarks/README.md#device-interruptions)
-interrupted other trials, including the ten-minute test of `98d6c9b2`.
-The latest build still needs an isolated hardware test.
+The [Godot 4.8 report](rust/docs/benchmarks/godot-4.8/README.md)
+separates results with and without another Godot workload on a Radeon
+8060S. Two 1080p trials completed in the reserved window before a GPU
+reset interrupted the collapse test. Long-term stability remains open.
+The [earlier measurements](rust/docs/benchmarks/README.md) also cover 1440p and 4K.
+
 The [edit storage tests](rust/docs/benchmarks/runtime/README.md#local-edits-and-rollback)
 show how a one-million-sample object shares unchanged data across edits.
 The [later CPU checks](rust/docs/benchmarks/runtime/README.md) cover

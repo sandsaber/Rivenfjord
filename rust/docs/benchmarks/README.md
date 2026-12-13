@@ -12,8 +12,8 @@ cover the updated sampler, checkpoint writer, mesh materials, streaming
 and physics.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
-`54b2881f`. Three GPU resets interrupted other trials, including a later
-endurance test of `98d6c9b2`.
+`54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
+endurance test of `98d6c9b2`. A further reset interrupted a 4.8 trial.
 
 **Desktop load was uncontrolled.** Other Godot work was reported on
 the same host. The original runs did not log concurrent Godot processes,
@@ -224,6 +224,11 @@ logged a timeout on `gfx_0.0.0` with a different process. The fourth
 reset completed at 18:35:24. This event is excluded from the trial count.
 It shows that a reset also occurred without the benchmark running on
 the GPU. It does not explain the earlier interruptions.
+
+At 23:29:41 EET, a fifth host reset interrupted the
+[Godot 4.8 reserved window](godot-4.8/README.md#reserved-window) during
+collapse. Exploration and editing had already completed. The runner
+stopped immediately. No other Godot process had been detected.
 
 ## Headless endurance and memory
 
