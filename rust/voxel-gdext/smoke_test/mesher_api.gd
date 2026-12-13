@@ -22,11 +22,14 @@ func _ready() -> void:
 	print("=== voxel-gdext mesher API test ===")
 	base_mesher_padding_defaults()
 	transvoxel_build_mesh_and_transition_mesh()
+	transvoxel_texturing()
+	transvoxel_mesh_optimization()
 	cubes_materials_and_generate_mesh_from_image()
 	cubes_palette_mode_build_mesh()
 	cubes_generate_mesh_from_image_orientation()
 	blocky_build_mesh_with_library()
 	palette_properties_and_color_accessors()
+	vox_loader()
 	raycast_result_members()
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
@@ -75,9 +78,106 @@ func transvoxel_build_mesh_and_transition_mesh() -> void:
 	if transition:
 		_ok(transition.get_surface_count() >= 1, "transition mesh has a surface")
 		_ok(transition.surface_get_array_len(0) > 0, "transition mesh surface has vertices")
+	buffer.create(7, 7, 7)
+	buffer.fill_f(-1.0, VoxelBuffer.CHANNEL_SDF)
+	buffer.set_voxel_f(1.0, 5, 2, 2, VoxelBuffer.CHANNEL_SDF)
+	_ok(mesher.build_transition_mesh(buffer, 0) != null and mesher.build_transition_mesh(buffer, 1) == null,
+		"the public transition helper uses upstream +X then -X order")
 	# Out-of-range directions are rejected with null.
 	_ok(mesher.build_transition_mesh(buffer, 6) == null, "transition direction 6 rejected")
 	_ok(mesher.build_transition_mesh(buffer, -1) == null, "transition direction -1 rejected")
+
+
+## CUSTOM1 stores two bit-packed words per vertex. Decode the backing bytes
+## so values with a NaN float representation are checked bit for bit.
+func _check_transvoxel_texture(mesh: ArrayMesh, indices: int, weights: int, label: String) -> void:
+	_ok(mesh != null and mesh.get_surface_count() == 1, label + " has one surface")
+	if mesh == null or mesh.get_surface_count() != 1:
+		return
+	var format: int = (mesh.surface_get_format(0) >> Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) & Mesh.ARRAY_FORMAT_CUSTOM_MASK
+	_ok(format == Mesh.ARRAY_CUSTOM_RG_FLOAT, label + " uses CUSTOM1 RG_FLOAT")
+	var texture_data = mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1]
+	_ok(texture_data is PackedFloat32Array, label + " provides packed floats")
+	if not texture_data is PackedFloat32Array:
+		return
+	var bytes: PackedByteArray = texture_data.to_byte_array()
+	var count: int = mesh.surface_get_array_len(0)
+	var matches: bool = count > 0 and bytes.size() == count * 8
+	if matches:
+		for i in count:
+			if bytes.decode_u32(8 * i) != indices or bytes.decode_u32(8 * i + 4) != weights:
+				matches = false
+				break
+	_ok(matches, label + " preserves the packed indices and weights of every vertex")
+
+
+func transvoxel_texturing() -> void:
+	var mesher: RefCounted = ClassDB.instantiate("VoxelMesherTransvoxel")
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(7, 7, 7)
+	var sdf := VoxelBuffer.CHANNEL_SDF
+	var indices := VoxelBuffer.CHANNEL_INDICES
+	var weights := VoxelBuffer.CHANNEL_WEIGHTS
+	buffer.set_channel_depth(sdf, VoxelBuffer.DEPTH_32_BIT)
+	for z in 7:
+		for x in 7:
+			for y in 7:
+				buffer.set_voxel_f(-1.0 if y < 3 else 1.0, x, y, z, sdf)
+	var plain: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(plain != null and plain.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1] == null,
+		"TEXTURES_NONE omits CUSTOM1")
+
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_MIXEL4_S4
+	buffer.fill(0x9876, indices) # per-voxel indices [6, 7, 8, 9]
+	buffer.fill(0x000f, weights) # per-voxel weights [240, 0, 0, 0]
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0x09080706, 240, "Mixel4 regular")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0x09080706, 240, "Mixel4 transition")
+
+	mesher.textures_ignore_air_voxels = true
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0x09080706, 120, "Mixel4 regular ignoring air")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0x09080706, 120, "Mixel4 transition ignoring air")
+
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_SINGLE_S4
+	buffer.set_channel_depth(indices, VoxelBuffer.DEPTH_8_BIT)
+	buffer.fill(252, indices)
+	_check_transvoxel_texture(mesher.build_mesh(buffer, [], {}), 0xfffefdfc, 255, "Single S4 regular")
+	_check_transvoxel_texture(mesher.build_transition_mesh(buffer, 0), 0xfffefdfc, 255, "Single S4 transition")
+
+	buffer.set_channel_depth(indices, VoxelBuffer.DEPTH_16_BIT)
+	var fallback: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(fallback != null and fallback.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM1] == null,
+		"Single S4 falls back to geometry alone with an incompatible index depth")
+
+
+func transvoxel_mesh_optimization() -> void:
+	var mesher := VoxelMesherTransvoxel.new()
+	var buffer := VoxelBuffer.new()
+	buffer.create(19, 19, 19)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
+	buffer.set_channel_depth(VoxelBuffer.CHANNEL_INDICES, VoxelBuffer.DEPTH_8_BIT)
+	buffer.fill(252, VoxelBuffer.CHANNEL_INDICES)
+	mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_SINGLE_S4
+	for z in 19:
+		for x in 19:
+			for y in 19:
+				buffer.set_voxel_f(float(y) - 7.5, x, y, z, VoxelBuffer.CHANNEL_SDF)
+
+	mesher.mesh_optimization_error_threshold = 0.0 # The plane has zero geometric error.
+	mesher.mesh_optimization_target_ratio = 0.45
+	_ok(not mesher.mesh_optimization_enabled, "Transvoxel optimization defaults to disabled")
+	var original: ArrayMesh = mesher.build_mesh(buffer, [], {})
+	mesher.mesh_optimization_enabled = true
+	var optimized: ArrayMesh = mesher.build_mesh(buffer, [], {})
+	_check_transvoxel_texture(optimized, 0xfffefdfc, 255, "Optimized Single S4")
+	if original != null and optimized != null:
+		_ok(optimized.surface_get_array_index_len(0) < original.surface_get_array_index_len(0),
+			"Transvoxel optimization reduces regular triangles")
+		_ok(optimized.get_aabb().is_equal_approx(original.get_aabb()),
+			"Transvoxel optimization preserves the plane boundary")
+	mesher.mesh_optimization_target_ratio = 2.0
+	_ok(mesher.mesh_optimization_target_ratio == 1.0, "Transvoxel target ratio clamps to one")
+	mesher.mesh_optimization_error_threshold = -0.5
+	_ok(mesher.mesh_optimization_error_threshold == 0.0, "Transvoxel error threshold clamps to zero")
 
 
 ## Shared setup for the cubes palette/material checks: a 6x6x6 buffer on
@@ -86,9 +186,10 @@ func transvoxel_build_mesh_and_transition_mesh() -> void:
 func _make_cubes_palette_buffer() -> RefCounted:
 	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
 	buffer.create(6, 6, 6)
-	buffer.set_voxel(1, 1, 1, 2, 1) # value 1 — palette red (opaque)
-	buffer.set_voxel(4, 1, 1, 2, 2) # value 2 — palette green (opaque)
-	buffer.set_voxel(1, 4, 1, 2, 3) # value 3 — palette blue (half-transparent)
+	# Canonical argument order: value first, channel last.
+	buffer.set_voxel(1, 1, 1, 1, 2) # value 1 — palette red (opaque)
+	buffer.set_voxel(2, 4, 1, 1, 2) # value 2 — palette green (opaque)
+	buffer.set_voxel(3, 1, 4, 1, 2) # value 3 — palette blue (half-transparent)
 	return buffer
 
 
@@ -359,7 +460,7 @@ func blocky_build_mesh_with_library() -> void:
 	for z in range(2, 6):
 		for x in range(2, 6):
 			for y in range(2, 6):
-				buffer.set_voxel(x, y, z, 0, cube_id) # CHANNEL_TYPE
+				buffer.set_voxel(cube_id, x, y, z) # CHANNEL_TYPE
 
 	var mesh: Mesh = mesher.build_mesh(buffer, [], {})
 	_ok(mesh != null, "blocky build_mesh returned a Mesh")
@@ -400,6 +501,114 @@ func palette_properties_and_color_accessors() -> void:
 ## property names, with the upstream defaults (0.0 / zero vectors). The
 ## getters compose the writable scalar backing fields, and scripted sets on
 ## the read-only members must not change the values.
+## Appends a chunk of a vox file: its name, the size of what it holds, and
+## that of its children, which none has here.
+func _vox_chunk(bytes: PackedByteArray, tag: String, payload: PackedByteArray) -> void:
+	var at := bytes.size()
+	bytes.resize(at + 12 + payload.size())
+	for i in 4:
+		bytes[at + i] = tag.unicode_at(i)
+	bytes.encode_u32(at + 4, payload.size())
+	bytes.encode_u32(at + 8, 0)
+	for i in payload.size():
+		bytes[at + 12 + i] = payload[i]
+
+
+## The loader reads the first model of a vox file into a buffer of the
+## model's size, through Godot's file access, and refuses what it cannot
+## load. (The model is 2 by 3 by 4 with one voxel, (1, 2, 3), of color 7; the
+## palette is 0x80 on every component.)
+func vox_loader() -> void:
+	var path := "user://smoke_vox_loader.vox"
+	var bytes := PackedByteArray()
+	for i in 4:
+		bytes.append("VOX ".unicode_at(i))
+	bytes.append_array([150, 0, 0, 0])
+	var size := PackedByteArray()
+	size.resize(12)
+	size.encode_u32(0, 2)
+	size.encode_u32(4, 3)
+	size.encode_u32(8, 4)
+	_vox_chunk(bytes, "SIZE", size)
+	_vox_chunk(bytes, "XYZI", PackedByteArray([1, 0, 0, 0, 1, 2, 3, 7]))
+	var colors := PackedByteArray()
+	colors.resize(1024)
+	for i in 255:
+		for component in 4:
+			colors[i * 4 + component] = 0x80
+	_vox_chunk(bytes, "RGBA", colors)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+	_ok(ClassDB.get_parent_class("VoxelVoxLoader") == "RefCounted", "the loader is a RefCounted, as upstream's")
+	# A static method: no instance is needed. The palette is an argument like
+	# any other, `null` when the voxels are to be their colors, and the buffer
+	# takes the model's size in the file's axes.
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	var result: int = VoxelVoxLoader.load_from_file(path, buffer, null)
+	_ok(result == OK, "the first model loads from a file Godot names: %d" % result)
+	_ok(
+		buffer.get_size() == Vector3i(3, 4, 2),
+		"into a buffer of the model's size, 2 by 3 by 4: %s" % buffer.get_size()
+	)
+	_ok(
+		int(buffer.get_voxel(2, 3, 1, 2)) == 0b10101010 and int(buffer.get_voxel(0, 0, 0, 2)) == 0,
+		"without a palette a voxel is its color, 2 bits a component"
+	)
+	var wide: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	wide.set_channel_depth(2, 1)
+	result = VoxelVoxLoader.load_from_file(path, wide, null)
+	_ok(
+		result == OK and int(wide.get_voxel(2, 3, 1, 2)) == 0x8888,
+		"a color is packed into 4 bits a component where the channel holds 16"
+	)
+
+	# With a palette the voxels are their indexes, and it takes the file's.
+	var palette: RefCounted = ClassDB.instantiate("VoxelColorPalette")
+	var indexed: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	result = VoxelVoxLoader.load_from_file(path, indexed, palette)
+	_ok(
+		result == OK and int(indexed.get_voxel(2, 3, 1, 2)) == 7,
+		"with a palette a voxel is its index"
+	)
+	_ok(
+		palette.get_color(7).is_equal_approx(Color8(0x80, 0x80, 0x80, 0x80))
+		and palette.get_color(0) == Color(0, 0, 0, 0)
+		and not palette.get_color(1).is_equal_approx(Color(0, 0, 0, 1)),
+		"and the palette is the file's, index 0 clear"
+	)
+	var typed: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	result = VoxelVoxLoader.load_from_file(path, typed, palette, 0)
+	_ok(
+		result == OK and int(typed.get_channel_depth(0)) == 1 and int(typed.get_voxel(2, 3, 1, 0)) == 7,
+		"a channel given takes the voxels, an index widened where it holds 16 bits"
+	)
+
+	# What is refused, with the error code for it.
+	var refused: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	refused.set_channel_depth(2, 2)
+	result = VoxelVoxLoader.load_from_file(path, refused, null)
+	_ok(
+		result == ERR_INVALID_PARAMETER and refused.get_size() == Vector3i(3, 4, 2),
+		"a channel of 32 bits is refused, once the buffer has the model's size: %d" % result
+	)
+	result = VoxelVoxLoader.load_from_file(path, buffer, null, 8)
+	_ok(result == ERR_INVALID_PARAMETER, "a channel that is none is refused: %d" % result)
+	result = VoxelVoxLoader.load_from_file(path, null, null)
+	_ok(result == ERR_INVALID_PARAMETER, "no buffer is refused: %d" % result)
+	result = VoxelVoxLoader.load_from_file("user://no_such_vox_model_81723.vox", buffer, null)
+	_ok(result == ERR_FILE_NOT_FOUND, "a missing file gives its error: %d" % result)
+	var junk := "user://smoke_vox_loader_junk.vox"
+	var junk_file := FileAccess.open(junk, FileAccess.WRITE)
+	junk_file.store_string("NOPE")
+	junk_file.close()
+	result = VoxelVoxLoader.load_from_file(junk, buffer, null)
+	_ok(result == ERR_PARSE_ERROR, "a file that is no vox file is refused: %d" % result)
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(junk)
+
+
 func raycast_result_members() -> void:
 	var result: RefCounted = ClassDB.instantiate("VoxelRaycastResult")
 	_ok(result != null, "VoxelRaycastResult instantiated")
@@ -424,25 +633,7 @@ func raycast_result_members() -> void:
 	)
 	_ok(!bool(result.did_hit()), "default result reports no hit")
 
-	# The writable scalar backing fields compose the pinned getters.
-	result.hit_x = 3
-	result.hit_y = -2
-	result.hit_z = 5
-	result.prev_x = 2
-	result.prev_y = -2
-	result.prev_z = 5
-	result.normal_x = -1
-	_ok(result.get_position() == Vector3i(3, -2, 5), "get_position() composes hit_x/y/z")
-	_ok(
-		result.get_previous_position() == Vector3i(2, -2, 5),
-		"get_previous_position() composes prev_x/y/z"
-	)
-	_ok(result.get_normal() == Vector3(-1.0, 0.0, 0.0), "get_normal() composes normal_x/y/z")
-	_ok(
-		result.get("position") == Vector3i(3, -2, 5),
-		"`position` property tracks the backing fields"
-	)
-
+	# A raycast fills the members; voxel_tool.tscn checks real hits.
 	# Read-only members: a scripted set must not change the pinned values.
 	# (The engine prints an error for the missing setter; the point here is
 	# that the member does not silently accept the write.)
@@ -450,6 +641,6 @@ func raycast_result_members() -> void:
 	_ok(absf(float(result.get("distance"))) < 0.0001, "`distance` stays read-only after set()")
 	result.set("position", Vector3i(9, 9, 9))
 	_ok(
-		result.get("position") == Vector3i(3, -2, 5),
+		result.get("position") == Vector3i(0, 0, 0),
 		"`position` stays read-only after set()"
 	)

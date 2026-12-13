@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde_json::{Map, Value};
 
-const PINNED_UPSTREAM_COMMIT: &str = "5828cbeba19050033f550485abc5f8c3586b1bf5";
+const PINNED_UPSTREAM_COMMIT: &str = "44ef4bf1e9914fed7c02b5577c494ff11342d2d2";
 const TOP_LEVEL_KEYS: [&str; 6] = [
     "schema_version",
     "upstream",
@@ -455,16 +455,15 @@ fn validate_behavioral_reference(reference: &str) -> Result<(), String> {
 
 fn validate_complete_behavioral_tests(manifest: &Value) -> Result<(), String> {
     for class in array(field(manifest, "classes")) {
-        if string(field(class, "status")) != "complete" {
-            continue;
-        }
         let tests = array(field(class, "behavioral_tests"));
-        if tests.is_empty() {
+        if string(field(class, "status")) == "complete" && tests.is_empty() {
             return Err(format!(
                 "{} is complete but has no executable behavioral test",
                 string(field(class, "name"))
             ));
         }
+        // Every reference resolves, whatever the status of the class: a test
+        // that is named and is not there says nothing.
         for test in tests {
             let reference = string(test);
             validate_behavioral_reference(reference)?;
@@ -630,7 +629,6 @@ fn intentionally_omitted_subsystems_remain_deferred() {
         "VoxelGeneratorMultipassCB",
         "VoxelToolMultipassGenerator",
         "VoxelStreamSQLite",
-        "VoxelInstancerRigidBody",
     ] {
         assert_eq!(statuses.get(name), Some(&"deferred"), "{name}");
     }

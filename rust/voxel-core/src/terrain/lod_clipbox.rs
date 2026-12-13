@@ -28,26 +28,9 @@ pub struct LodClipboxSettings {
 
 impl LodClipboxSettings {
     pub fn validate_for(&self, data: &VoxelData) -> Result<(), LodMathError> {
-        self.validate_block_sizes()?;
-
-        let voxel_data_block_size =
+        let data_block_size =
             i32::try_from(data.block_size()).map_err(|_| LodMathError::CoordinateOverflow)?;
-        if self.data_block_size != voxel_data_block_size {
-            return Err(LodMathError::DataBlockSizeMismatch {
-                settings: self.data_block_size,
-                voxel_data: voxel_data_block_size,
-            });
-        }
-        if self.mesh_block_size != self.data_block_size {
-            return Err(LodMathError::UnsupportedMeshToDataFactor {
-                mesh: self.mesh_block_size,
-                data: self.data_block_size,
-            });
-        }
-
-        self.validate_lod_and_distances()?;
-        self.validate_bounds_alignment(data.bounds())?;
-        Ok(())
+        self.validate_for_bounds(data_block_size, data.bounds())
     }
 
     /// Validate settings against an already-constructed volume.
@@ -56,40 +39,18 @@ impl LodClipboxSettings {
         data_block_size: i32,
         bounds: Box3i,
     ) -> Result<(), LodMathError> {
-        self.validate_block_sizes()?;
+        if self.data_block_size <= 0 || self.mesh_block_size <= 0 {
+            return Err(LodMathError::InvalidBlockSize);
+        }
         if self.data_block_size != data_block_size {
             return Err(LodMathError::DataBlockSizeMismatch {
                 settings: self.data_block_size,
                 voxel_data: data_block_size,
             });
         }
-        if self.mesh_block_size != self.data_block_size {
-            return Err(LodMathError::UnsupportedMeshToDataFactor {
-                mesh: self.mesh_block_size,
-                data: self.data_block_size,
-            });
-        }
+        mesh_to_data_factor(self.data_block_size, self.mesh_block_size)?;
         self.validate_lod_and_distances()?;
-        self.validate_bounds_alignment(bounds)?;
-        Ok(())
-    }
-
-    fn validate_for_math(&self) -> Result<(), LodMathError> {
-        self.validate_block_sizes()?;
-        if self.mesh_block_size != self.data_block_size {
-            return Err(LodMathError::UnsupportedMeshToDataFactor {
-                mesh: self.mesh_block_size,
-                data: self.data_block_size,
-            });
-        }
-        self.validate_lod_and_distances()
-    }
-
-    fn validate_block_sizes(&self) -> Result<(), LodMathError> {
-        if self.data_block_size <= 0 || self.mesh_block_size <= 0 {
-            return Err(LodMathError::InvalidBlockSize);
-        }
-        Ok(())
+        self.validate_bounds_alignment(bounds)
     }
 
     fn validate_lod_and_distances(&self) -> Result<(), LodMathError> {
@@ -182,9 +143,41 @@ pub fn bounds_in_lod_blocks(
     checked_box3i(block_min, block_max)
 }
 
+pub(crate) fn mesh_to_data_factor(
+    data_block_size: i32,
+    mesh_block_size: i32,
+) -> Result<i32, LodMathError> {
+    if data_block_size <= 0 || mesh_block_size <= 0 {
+        return Err(LodMathError::InvalidBlockSize);
+    }
+    if mesh_block_size == data_block_size {
+        Ok(1)
+    } else if data_block_size.checked_mul(2) == Some(mesh_block_size) {
+        Ok(2)
+    } else {
+        Err(LodMathError::UnsupportedMeshToDataFactor {
+            mesh: mesh_block_size,
+            data: data_block_size,
+        })
+    }
+}
+
+/// Data halo for equal-sized mesh and data blocks.
 pub fn clipped_meshing_data_box(
     location: MeshBlockLocation,
     block_size: i32,
+    padding: i32,
+    bounds_voxels: Box3i,
+) -> Result<Box3i, LodMathError> {
+    clipped_meshing_data_box_for_sizes(location, block_size, block_size, padding, bounds_voxels)
+}
+
+/// Resolve a mesh location to a finite data-block box. Padding counts data
+/// blocks on each side, even when the mesh spans two data blocks per axis.
+pub fn clipped_meshing_data_box_for_sizes(
+    location: MeshBlockLocation,
+    data_block_size: i32,
+    mesh_block_size: i32,
     padding: i32,
     bounds_voxels: Box3i,
 ) -> Result<Box3i, LodMathError> {
@@ -192,12 +185,16 @@ pub fn clipped_meshing_data_box(
         return Err(LodMathError::NegativeDistance);
     }
 
-    let bounds_in_blocks = bounds_in_lod_blocks(bounds_voxels, block_size, location.lod_index)?;
-    if !bounds_in_blocks.contains_point(location.position_in_blocks) {
+    let factor = mesh_to_data_factor(data_block_size, mesh_block_size)?;
+    let stride = i64::from(lod_block_stride(mesh_block_size, location.lod_index)?);
+    let data_bounds = bounds_in_lod_blocks(bounds_voxels, data_block_size, location.lod_index)?;
+    if data_bounds.is_empty() {
         return Ok(Box3i::default());
     }
 
-    let stride = i64::from(lod_block_stride(block_size, location.lod_index)?);
+    // Reject a mesh outside the world even if its padding would overlap.
+    // Test in voxels so only the data grid needs a rounded bounds conversion.
+    let (world_min, world_max) = box_min_max(bounds_voxels)?;
     let block_position = vector_to_i64(location.position_in_blocks);
     let mut voxel_min = [0; 3];
     let mut voxel_max = [0; 3];
@@ -208,29 +205,17 @@ pub fn clipped_meshing_data_box(
         voxel_max[axis] = voxel_min[axis]
             .checked_add(stride)
             .ok_or(LodMathError::CoordinateOverflow)?;
+        if voxel_max[axis] <= world_min[axis] || voxel_min[axis] >= world_max[axis] {
+            return Ok(Box3i::default());
+        }
     }
     checked_box3i(voxel_min, voxel_max)?;
 
-    let padding = i64::from(padding);
-    let mut halo_min = [0; 3];
-    let mut halo_max = [0; 3];
-    for axis in 0..3 {
-        halo_min[axis] = block_position[axis]
-            .checked_sub(padding)
-            .ok_or(LodMathError::CoordinateOverflow)?;
-        halo_max[axis] = block_position[axis]
-            .checked_add(1)
-            .and_then(|value| value.checked_add(padding))
-            .ok_or(LodMathError::CoordinateOverflow)?;
-    }
-    checked_box3i(halo_min, halo_max)?;
-
-    let (bounds_min, bounds_max) = box_min_max(bounds_in_blocks)?;
-    for axis in 0..3 {
-        halo_min[axis] = halo_min[axis].max(bounds_min[axis]);
-        halo_max[axis] = halo_max[axis].min(bounds_max[axis]);
-    }
-    checked_box3i(halo_min, halo_max)
+    let mesh_box = Box3i::new(location.position_in_blocks, Vector3i::splat(1));
+    checked_box_intersection(
+        scaled_padded_box(mesh_box, factor, i64::from(padding))?,
+        data_bounds,
+    )
 }
 
 pub fn compute_lod_clipboxes(
@@ -239,7 +224,8 @@ pub fn compute_lod_clipboxes(
     bounds_voxels: Box3i,
     settings: LodClipboxSettings,
 ) -> Result<LodClipboxes, LodMathError> {
-    settings.validate_for_math()?;
+    let factor = mesh_to_data_factor(settings.data_block_size, settings.mesh_block_size)?;
+    settings.validate_lod_and_distances()?;
     settings.validate_bounds_alignment(bounds_voxels)?;
     if view_distance_voxels.x < 0 || view_distance_voxels.y < 0 || view_distance_voxels.z < 0 {
         return Err(LodMathError::NegativeDistance);
@@ -295,18 +281,29 @@ pub fn compute_lod_clipboxes(
         mesh_load.push(checked_box_intersection(mesh_box, bounds)?);
     }
 
-    let mut data_load = Vec::with_capacity(lod_count);
-    for (mesh_box, bounds) in mesh_load
-        .iter()
-        .copied()
-        .zip(bounds_per_lod.iter().copied())
-    {
-        data_load.push(checked_box_intersection(padded_box(mesh_box, 1)?, bounds)?);
-    }
-
     let retain_padding = i64::from(settings.unload_hysteresis_blocks);
     let mesh_retain = build_retain_boxes(&mesh_load, &bounds_per_lod, retain_padding, true)?;
-    let data_retain = build_retain_boxes(&data_load, &bounds_per_lod, retain_padding, false)?;
+
+    // Bounds are aligned to the coarsest mesh stride. Convert to data
+    // coordinates before adding the one-data-block meshing border.
+    let data_boxes = |mesh_boxes: &[Box3i]| {
+        mesh_boxes
+            .iter()
+            .zip(&bounds_per_lod)
+            .map(|(&mesh_box, bounds)| {
+                let halo = scaled_padded_box(mesh_box, factor, 1)?;
+                checked_box_intersection(halo, bounds.scaled(factor))
+            })
+            .collect::<Result<Vec<_>, LodMathError>>()
+    };
+    let data_load = data_boxes(&mesh_load)?;
+    let data_retain = if factor == 1 {
+        build_retain_boxes(&data_load, &bounds_per_lod, retain_padding, false)?
+    } else {
+        // Hysteresis counts mesh blocks. Keep the entire halo of each
+        // retained mesh, including parents expanded for nested coverage.
+        data_boxes(&mesh_retain)?
+    };
 
     Ok(LodClipboxes {
         mesh_load,
@@ -402,7 +399,7 @@ fn build_retain_boxes(
 ) -> Result<Vec<Box3i>, LodMathError> {
     let mut retain_boxes = Vec::with_capacity(load_boxes.len());
     for (lod, (&load_box, &bounds)) in load_boxes.iter().zip(bounds_per_lod.iter()).enumerate() {
-        let mut retain = padded_box(load_box, padding)?;
+        let mut retain = scaled_padded_box(load_box, 1, padding)?;
         if let Some(child) = retain_boxes.last().copied() {
             let make_even = preserve_even_mesh_topology && lod + 1 != load_boxes.len();
             retain = merge_boxes(retain, minimal_parent_box(child, make_even)?)?;
@@ -425,16 +422,16 @@ fn round_outward_to_even(min: &mut [i64; 3], max: &mut [i64; 3]) -> Result<(), L
     Ok(())
 }
 
-fn padded_box(value: Box3i, padding: i64) -> Result<Box3i, LodMathError> {
+fn scaled_padded_box(value: Box3i, factor: i32, padding: i64) -> Result<Box3i, LodMathError> {
     if value.is_empty() {
         return Ok(Box3i::default());
     }
     let (mut min, mut max) = box_min_max(value)?;
     for axis in 0..3 {
-        min[axis] = min[axis]
+        min[axis] = (min[axis] * i64::from(factor))
             .checked_sub(padding)
             .ok_or(LodMathError::CoordinateOverflow)?;
-        max[axis] = max[axis]
+        max[axis] = (max[axis] * i64::from(factor))
             .checked_add(padding)
             .ok_or(LodMathError::CoordinateOverflow)?;
     }
@@ -544,8 +541,9 @@ fn div_ceil_nonnegative(value: i64, divisor: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounds_in_lod_blocks, clipped_meshing_data_box, compute_lod_clipboxes, lod_block_stride,
-        LodClipboxSettings, LodMathError,
+        bounds_in_lod_blocks, clipped_meshing_data_box, clipped_meshing_data_box_for_sizes,
+        compute_lod_clipboxes, lod_block_stride, mesh_to_data_factor, LodClipboxSettings,
+        LodMathError,
     };
     use crate::math::{Box3i, Vector3i};
     use crate::meshers::MeshBlockLocation;
@@ -845,15 +843,102 @@ mod tests {
     }
 
     #[test]
-    fn phase2_rejects_mesh_to_data_factor_other_than_one() {
-        let mut data = VoxelData::new();
-        data.set_lod_count(3).unwrap();
+    fn accepts_only_exact_mesh_to_data_factors_one_and_two() {
+        let data = VoxelData::new();
         let mut settings = LodClipboxSettings::test_three_lods();
         settings.mesh_block_size = 32;
+        assert_eq!(settings.validate_for(&data), Ok(()));
         assert_eq!(
-            settings.validate_for(&data),
-            Err(LodMathError::UnsupportedMeshToDataFactor { mesh: 32, data: 16 })
+            settings.validate_for_bounds(16, Box3i::new(Vector3i::zero(), Vector3i::splat(64))),
+            Err(LodMathError::UnalignedBounds { stride: 128 })
         );
+        for mesh in [8, 24, 33, 48] {
+            settings.mesh_block_size = mesh;
+            assert_eq!(
+                settings.validate_for(&data),
+                Err(LodMathError::UnsupportedMeshToDataFactor { mesh, data: 16 })
+            );
+        }
+        assert_eq!(mesh_to_data_factor(i32::MAX, i32::MAX), Ok(1));
+        assert!(mesh_to_data_factor(i32::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn double_size_mesh_boxes_keep_data_halos_through_hysteresis_and_clipping() {
+        let settings = LodClipboxSettings {
+            mesh_block_size: 32,
+            unload_hysteresis_blocks: 1,
+            ..LodClipboxSettings::test_three_lods()
+        };
+        let bounds = Box3i::new(Vector3i::splat(-512), Vector3i::splat(1024));
+        for viewer in [Vector3i::new(-1, 0, 37), Vector3i::new(-512, 511, -199)] {
+            let boxes =
+                compute_lod_clipboxes(viewer, Vector3i::splat(96), bounds, settings).unwrap();
+            for lod in 0..3 {
+                let data_bounds = bounds_in_lod_blocks(bounds, 16, lod as u8).unwrap();
+                for (mesh, data) in [
+                    (boxes.mesh_load[lod], boxes.data_load[lod]),
+                    (boxes.mesh_retain[lod], boxes.data_retain[lod]),
+                ] {
+                    assert_eq!(data, mesh.scaled(2).padded(1).clipped(data_bounds));
+                }
+                assert!(boxes.data_retain[lod].contains_box(boxes.data_load[lod]));
+            }
+        }
+    }
+
+    #[test]
+    fn double_size_mesh_halos_clip_in_data_units_on_every_face() {
+        let bounds = Box3i::new(Vector3i::splat(-512), Vector3i::splat(1024));
+        for lod in 0..3 {
+            let half = 16 >> lod;
+            let data_bounds = bounds_in_lod_blocks(bounds, 16, lod).unwrap();
+            for edge in [-half, half - 1] {
+                for pos in [
+                    Vector3i::new(edge, -1, 1),
+                    Vector3i::new(1, edge, -1),
+                    Vector3i::new(-1, 1, edge),
+                ] {
+                    let location = MeshBlockLocation::new(pos, lod);
+                    let halo =
+                        clipped_meshing_data_box_for_sizes(location, 16, 32, 1, bounds).unwrap();
+                    let expected = Box3i::new(pos * 2 - Vector3i::splat(1), Vector3i::splat(4));
+                    assert_eq!(halo, expected.clipped(data_bounds));
+                    assert_eq!(halo.size.volume_u64(), 48);
+                }
+            }
+            let outside = MeshBlockLocation::new(Vector3i::splat(-half - 1), lod);
+            assert!(
+                clipped_meshing_data_box_for_sizes(outside, 16, 32, 1, bounds)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        let location = MeshBlockLocation::new(Vector3i::splat(-1), 0);
+        assert_eq!(
+            clipped_meshing_data_box_for_sizes(location, 16, 32, 0, bounds).unwrap(),
+            Box3i::new(Vector3i::splat(-2), Vector3i::splat(2))
+        );
+        assert_eq!(
+            clipped_meshing_data_box_for_sizes(location, 16, 32, i32::MAX, bounds),
+            Err(LodMathError::CoordinateOverflow)
+        );
+    }
+
+    #[test]
+    fn double_size_mesh_clips_partial_blocks_and_rejects_outside_padding() {
+        let bounds = Box3i::new(Vector3i::splat(-7), Vector3i::splat(22));
+        let halo = |x| {
+            let location = MeshBlockLocation::new(Vector3i::new(x, 0, 0), 0);
+            clipped_meshing_data_box_for_sizes(location, 16, 32, 1, bounds).unwrap()
+        };
+        let expected = Box3i::new(Vector3i::splat(-1), Vector3i::splat(2));
+        assert_eq!(halo(-1), expected);
+        assert_eq!(halo(0), expected);
+        for x in [i32::MIN, -2, 1, i32::MAX] {
+            assert!(halo(x).is_empty());
+        }
     }
 
     #[test]

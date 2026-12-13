@@ -11,10 +11,9 @@
 //! - [`region_file`] — [`region_file::RegionFile`] with header save/load,
 //!   sector allocation, `load_block`/`save_block`.
 //! - [`region_files_stream`] — thread-safe, LOD-aware filesystem stream with
-//!   one synchronized handle per open region.
+//!   one synchronized handle per open region and a bounded LRU cache.
 //!
 //! ## Deferred
-//! - **LRU eviction** of open region handles.
 //! - **v2→v3 legacy migration**: needs `FileAccess::insert_bytes` (grow-file-
 //!   in-place); only relevant for reading old saves.
 //! - **Cross-process file locking** (`file_utils.h`).

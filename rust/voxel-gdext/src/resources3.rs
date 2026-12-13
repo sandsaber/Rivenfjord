@@ -3,31 +3,32 @@
 //! Presence in this module does not imply canonical upstream API completeness;
 //! see `../api/port_status.json` for the audited compatibility status.
 
+use godot::builtin::{StringName, VarArray};
+use godot::classes::{
+    CollisionShape3D, FileAccess, Material, Mesh, MeshInstance3D, PhysicsBody3D, Shape3D,
+};
 use godot::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use voxel_core::fastnoise_lite::FastNoiseLite as NoiseSampler;
+use voxel_core::format::vox::{VoxError, VoxelValues, WriteModelError};
+use voxel_core::generators::fast_noise2::{Source as FastNoise2Source, Tree as FastNoise2Tree};
+use voxel_core::generators::noise::NoiseSampler as CoreNoiseSampler;
+use voxel_core::generators::noise::WarpConfig;
+use voxel_core::generators::simple::NoiseConfig;
+use voxel_core::generators::spot_noise::{
+    spot_centers_in_aabb, spot_centers_in_rect, spot_grid_noise_2d, spot_grid_noise_3d,
+    SpotGridConfig, MAX_SPOT_GRID_CELLS,
+};
+use voxel_core::storage::ChannelDepth;
 
 /// Maximum number of baked curve samples accepted from one script call.
 /// Matches the general GDExt script-item allocation budget.
 const MAX_CURVE_POINTS: usize = 65_536;
-/// Maximum number of cells visited synchronously by `count_spots`.
-const MAX_SPOT_GRID_CELLS: u64 = 65_536;
 /// Maximum number of pixels written synchronously by `generate_image`.
 /// Shared with `VoxelGeneratorGraph.generate_image_from_sdf`
 /// (`voxel_buffer.rs`) so both image-writing entry points enforce the same
 /// script workload budget.
 pub(crate) const MAX_GENERATED_IMAGE_PIXELS: i64 = 65_536;
-
-/// Whether the `generate_image` tiling warning has been emitted already.
-static TILING_WARNING_EMITTED: AtomicBool = AtomicBool::new(false);
-
-/// Emit the "tileable is unsupported" warning once per process.
-fn warn_tiling_unsupported_once() {
-    if !TILING_WARNING_EMITTED.swap(true, Ordering::Relaxed) {
-        godot_warn!(
-            "FastNoise2.generate_image: tileable noise is not supported by the pure-Rust backend; the generated image will not tile"
-        );
-    }
-}
 
 fn validate_finite_float(value: f32) -> Result<f32, &'static str> {
     if !value.is_finite() {
@@ -111,11 +112,10 @@ fn validate_spot_coordinate_work(grid_size: i32, radius: f32) -> Result<(), &'st
 // over plain data. The `#[func]` methods delegate to these so script-visible
 // behavior and tested behavior cannot diverge.
 
-/// Engine-free snapshot of the pinned `ZN_FastNoiseLite` configuration.
-///
-/// Mirrors the class's GDScript-facing properties (enum values use the pinned
-/// integer constants) and knows how to apply them to a fresh
-/// `fastnoise_lite::FastNoiseLite` sampler.
+/// Engine-free snapshot of the pinned `ZN_FastNoiseLite` properties (enum
+/// values use the pinned integer constants). The core turns one into a
+/// sampler; nothing here depends on the engine, so the defaults the class
+/// starts with are pinned in plain `cargo test`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct FastNoiseLiteConfig {
     /// Deterministic seed.
@@ -173,140 +173,31 @@ impl FastNoiseLiteConfig {
         }
     }
 
-    /// Build a fresh fastnoise-lite sampler configured from this snapshot.
-    fn build_sampler(&self) -> voxel_core::fastnoise_lite::FastNoiseLite {
-        use voxel_core::fastnoise_lite::{
-            CellularDistanceFunction, CellularReturnType, FastNoiseLite, FractalType, NoiseType,
-            RotationType3D,
+    /// These properties as the core reads them, every setting a sampler takes.
+    fn to_core(self) -> NoiseConfig {
+        use crate::generators::{
+            cellular_distance_from_godot_enum, cellular_return_from_godot_enum,
+            fractal_type_from_godot_enum, noise_type_from_godot_enum, rotation_from_godot_enum,
         };
-        let mut noise = FastNoiseLite::new();
-        noise.set_seed(Some(self.seed));
-        noise.set_frequency(Some(self.frequency));
-        noise.set_noise_type(Some(match self.noise_type {
-            1 => NoiseType::OpenSimplex2S,
-            2 => NoiseType::Cellular,
-            3 => NoiseType::Perlin,
-            4 => NoiseType::ValueCubic,
-            5 => NoiseType::Value,
-            _ => NoiseType::OpenSimplex2,
-        }));
-        noise.set_rotation_type_3d(Some(match self.rotation_type_3d {
-            1 => RotationType3D::ImproveXYPlanes,
-            2 => RotationType3D::ImproveXZPlanes,
-            _ => RotationType3D::None,
-        }));
-        noise.set_fractal_type(Some(match self.fractal_type {
-            0 => FractalType::None,
-            2 => FractalType::Ridged,
-            3 => FractalType::PingPong,
-            _ => FractalType::FBm,
-        }));
-        noise.set_fractal_octaves(Some(self.fractal_octaves.max(1)));
-        noise.set_fractal_lacunarity(Some(self.fractal_lacunarity));
-        noise.set_fractal_gain(Some(self.fractal_gain));
-        noise.set_fractal_weighted_strength(Some(self.fractal_weighted_strength));
-        noise.set_fractal_ping_pong_strength(Some(self.fractal_ping_pong_strength));
-        noise.set_cellular_distance_function(Some(match self.cellular_distance_function {
-            0 => CellularDistanceFunction::Euclidean,
-            2 => CellularDistanceFunction::Manhattan,
-            3 => CellularDistanceFunction::Hybrid,
-            _ => CellularDistanceFunction::EuclideanSq,
-        }));
-        noise.set_cellular_return_type(Some(match self.cellular_return_type {
-            0 => CellularReturnType::CellValue,
-            2 => CellularReturnType::Distance2,
-            3 => CellularReturnType::Distance2Add,
-            4 => CellularReturnType::Distance2Sub,
-            5 => CellularReturnType::Distance2Mul,
-            6 => CellularReturnType::Distance2Div,
-            _ => CellularReturnType::Distance,
-        }));
-        noise.set_cellular_jitter(Some(self.cellular_jitter));
-        noise
+        NoiseConfig {
+            seed: Some(self.seed),
+            frequency: Some(self.frequency),
+            noise_type: noise_type_from_godot_enum(self.noise_type),
+            fractal_type: fractal_type_from_godot_enum(self.fractal_type),
+            fractal_octaves: Some(self.fractal_octaves.max(1)),
+            fractal_lacunarity: Some(self.fractal_lacunarity),
+            fractal_gain: Some(self.fractal_gain),
+            fractal_weighted_strength: Some(self.fractal_weighted_strength),
+            fractal_ping_pong_strength: Some(self.fractal_ping_pong_strength),
+            rotation_type_3d: rotation_from_godot_enum(self.rotation_type_3d),
+            cellular_distance_function: cellular_distance_from_godot_enum(
+                self.cellular_distance_function,
+            ),
+            cellular_return_type: cellular_return_from_godot_enum(self.cellular_return_type),
+            cellular_jitter: Some(self.cellular_jitter),
+            ..NoiseConfig::default()
+        }
     }
-
-    /// True 2D noise sample at `(x, y)` via the crate's `get_noise_2d`
-    /// (not a 3D `(x, 0, y)` slice).
-    fn sample_2d(&self, x: f32, y: f32) -> f32 {
-        self.build_sampler().get_noise_2d(x, y)
-    }
-
-    /// 3D noise sample at `(x, y, z)`.
-    fn sample_3d(&self, x: f32, y: f32, z: f32) -> f32 {
-        self.build_sampler().get_noise_3d(x, y, z)
-    }
-
-    /// Production path of the pinned `get_noise_3dv`: a `Vector3` position
-    /// is sampled component-wise through `sample_3d` (same code the
-    /// `#[func]` delegates to).
-    fn sample_3dv(&self, position: (f32, f32, f32)) -> f32 {
-        self.sample_3d(position.0, position.1, position.2)
-    }
-
-    /// Production path of the pinned `get_noise_2dv` (see `sample_3dv`).
-    fn sample_2dv(&self, position: (f32, f32)) -> f32 {
-        self.sample_2d(position.0, position.1)
-    }
-}
-
-/// FastNoise2 `Remap` transform: linear map of `[min_in, max_in]` onto
-/// `[min_out, max_out]`, without clamping (upstream's `Remap::GenT` computes
-/// `to_min + (source - from_min) / (from_max - from_min) * (to_max - to_min)`).
-/// A degenerate input range (`min_in == max_in`) is a passthrough instead of
-/// the upstream division by zero, so the transform can never produce NaN.
-fn apply_remap(v: f32, min_in: f32, max_in: f32, min_out: f32, max_out: f32, enabled: bool) -> f32 {
-    if !enabled || min_in == max_in {
-        return v;
-    }
-    (v - min_in) / (max_in - min_in) * (max_out - min_out) + min_out
-}
-
-/// Normalize a sampled batch value to a `[0, 1]` grayscale level using the
-/// batch's *observed* minimum and maximum, rather than an assumed `[-1, 1]`
-/// range (the terrace/remap output transforms may move the range). A
-/// degenerate batch (`min == max`, or non-finite bounds) maps to mid-gray
-/// 0.5. Free function so the normalization is pinnable in plain `cargo test`.
-fn normalize_gray(value: f32, min: f32, max: f32) -> f32 {
-    if min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
-        // Covers min == max and non-finite bounds: mid-gray, never NaN.
-        return 0.5;
-    }
-    ((value - min) / (max - min)).clamp(0.0, 1.0)
-}
-
-/// FastNoise2 `Terrace` transform.
-///
-/// Follows upstream's `Terrace::GenT` construction (Modifiers.inl): the input
-/// is scaled by the step count (`multiplier`), rounded to the nearest step,
-/// and a smooth transition band is restored around each step boundary. The
-/// `smoothness` parameter is normalized to `[0, 1]` — `0.0` snaps to hard
-/// steps, `1.0` is exactly the identity — corresponding to upstream's raw
-/// smoothness `s / (1 - s)` (upstream reaches identity only in the limit).
-fn apply_terrace(v: f32, multiplier: f32, smoothness: f32, enabled: bool) -> f32 {
-    if !enabled {
-        return v;
-    }
-    if !multiplier.is_finite() || multiplier == 0.0 {
-        // Degenerate step count: passthrough (avoids division by zero).
-        return v;
-    }
-    let smoothness = if smoothness.is_finite() {
-        smoothness.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let scaled = v * multiplier;
-    let rounded = scaled.round();
-    if smoothness == 0.0 {
-        return rounded / multiplier;
-    }
-    // Distance from the step boundary, in step-width units (`band` in
-    // `[0, 0.5]`); widen it by `1 / smoothness`, saturating at half a step.
-    let diff = rounded - scaled;
-    let band = (0.5 - diff.abs()) / smoothness;
-    let band = if band > 0.5 { 0.5 } else { band };
-    let adjusted = if diff < 0.0 { 0.5 - band } else { band - 0.5 };
-    (rounded + adjusted) / multiplier
 }
 
 // === Noise Resources (5) ===
@@ -357,49 +248,75 @@ pub struct FastNoiseLiteGD {
     /// Period (backing field; strictly positive finite). Upstream exposes
     /// `period` instead of `frequency`; `frequency == 1/period`.
     period_value: f32,
+    /// Gradient moving sampled positions (backing field of `warp_noise`).
+    warp_noise_resource: Option<Gd<FastNoiseLiteGradientGD>>,
+    /// The sampler built from the properties with the settings it was built
+    /// for. Rebuilt only when a setting changed since the last sample.
+    sampler_cache: Mutex<Option<(NoiseConfig, Arc<CoreNoiseSampler>)>>,
+    /// The pinned GDScript-facing `noise_type` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "OpenSimplex2,OpenSimplex2S,Cellular,Perlin,ValueCubic,Value", get = get_noise_type, set = set_noise_type)]
+    noise_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `seed` property.
+    #[export]
     #[var(get = get_seed, set = set_seed)]
     seed: PhantomVar<i32>,
+    /// The pinned GDScript-facing `period` property (upstream's name for
+    /// `1/frequency`). Updating `period` updates `frequency` and vice versa.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0001,10000.0,0.1,or_greater,exp", get = get_period, set = set_period)]
+    period: PhantomVar<f32>,
+    /// The pinned GDScript-facing `warp_noise` property.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "ZN_FastNoiseLiteGradient", get = get_warp_noise, set = set_warp_noise)]
+    warp_noise: PhantomVar<Option<Gd<FastNoiseLiteGradientGD>>>,
     /// The pinned GDScript-facing `frequency` property.
+    #[export]
     #[var(get = get_frequency, set = set_frequency)]
     frequency: PhantomVar<f32>,
-    /// The pinned GDScript-facing `noise_type` property.
-    #[var(get = get_noise_type, set = set_noise_type)]
-    noise_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_type` property.
-    #[var(get = get_fractal_type, set = set_fractal_type)]
+    #[export_group(name = "Fractal")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,FBm,Ridged,PingPong", get = get_fractal_type, set = set_fractal_type)]
     fractal_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_octaves` property.
-    #[var(get = get_fractal_octaves, set = set_fractal_octaves)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "1,32,1", get = get_fractal_octaves, set = set_fractal_octaves)]
     fractal_octaves: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_lacunarity` property.
+    #[export]
     #[var(get = get_fractal_lacunarity, set = set_fractal_lacunarity)]
     fractal_lacunarity: PhantomVar<f32>,
     /// The pinned GDScript-facing `fractal_gain` property.
-    #[var(get = get_fractal_gain, set = set_fractal_gain)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,1.0,0.01", get = get_fractal_gain, set = set_fractal_gain)]
     fractal_gain: PhantomVar<f32>,
-    /// The pinned GDScript-facing `fractal_weighted_strength` property.
-    #[var(get = get_fractal_weighted_strength, set = set_fractal_weighted_strength)]
-    fractal_weighted_strength: PhantomVar<f32>,
     /// The pinned GDScript-facing `fractal_ping_pong_strength` property.
+    #[export]
     #[var(get = get_fractal_ping_pong_strength, set = set_fractal_ping_pong_strength)]
     fractal_ping_pong_strength: PhantomVar<f32>,
+    /// The pinned GDScript-facing `fractal_weighted_strength` property.
+    #[export]
+    #[var(get = get_fractal_weighted_strength, set = set_fractal_weighted_strength)]
+    fractal_weighted_strength: PhantomVar<f32>,
     /// The pinned GDScript-facing `cellular_distance_function` property.
-    #[var(get = get_cellular_distance_function, set = set_cellular_distance_function)]
+    #[export_group(name = "Cellular")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "DistanceEuclidean,DistanceEuclideanSq,Manhattan,Hybrid", get = get_cellular_distance_function, set = set_cellular_distance_function)]
     cellular_distance_function: PhantomVar<i32>,
-    /// The pinned GDScript-facing `cellular_jitter` property.
-    #[var(get = get_cellular_jitter, set = set_cellular_jitter)]
-    cellular_jitter: PhantomVar<f32>,
     /// The pinned GDScript-facing `cellular_return_type` property.
-    #[var(get = get_cellular_return_type, set = set_cellular_return_type)]
+    #[export]
+    #[var(hint = ENUM, hint_string = "CellValue,Distance,Distance2,Distance2Add,Distance2Sub,Distance2Mul,Distance2Div", get = get_cellular_return_type, set = set_cellular_return_type)]
     cellular_return_type: PhantomVar<i32>,
+    /// The pinned GDScript-facing `cellular_jitter` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,1.0,0.01", get = get_cellular_jitter, set = set_cellular_jitter)]
+    cellular_jitter: PhantomVar<f32>,
     /// The pinned GDScript-facing `rotation_type_3d` property.
-    #[var(get = get_rotation_type_3d, set = set_rotation_type_3d)]
+    #[export_group(name = "Advanced")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,ImproveXYPlanes,ImproveXZPlanes", get = get_rotation_type_3d, set = set_rotation_type_3d)]
     rotation_type_3d: PhantomVar<i32>,
-    /// The pinned GDScript-facing `period` property (upstream's name for
-    /// `1/frequency`). Updating `period` updates `frequency` and vice versa.
-    #[var(get = get_period, set = set_period)]
-    period: PhantomVar<f32>,
 }
 #[godot_api]
 impl IResource for FastNoiseLiteGD {
@@ -423,6 +340,8 @@ impl IResource for FastNoiseLiteGD {
             cellular_return_type_value: defaults.cellular_return_type,
             rotation_type_3d_value: defaults.rotation_type_3d,
             period_value: 1.0 / defaults.frequency,
+            warp_noise_resource: None,
+            sampler_cache: Mutex::new(None),
             seed: PhantomVar::default(),
             frequency: PhantomVar::default(),
             noise_type: PhantomVar::default(),
@@ -437,6 +356,7 @@ impl IResource for FastNoiseLiteGD {
             cellular_return_type: PhantomVar::default(),
             rotation_type_3d: PhantomVar::default(),
             period: PhantomVar::default(),
+            warp_noise: PhantomVar::default(),
         }
     }
 }
@@ -460,44 +380,95 @@ impl FastNoiseLiteGD {
             rotation_type_3d: self.rotation_type_3d_value,
         }
     }
+
+    /// Every setting of the resource as the core reads it, its warp included.
+    pub(crate) fn core_config(&self) -> NoiseConfig {
+        let mut config = self.config().to_core();
+        config.warp = self
+            .warp_noise_resource
+            .as_ref()
+            .map(|warp| Box::new(warp.bind().core_warp_config()));
+        config
+    }
+
+    /// The sampler of the resource's settings, rebuilt when they changed.
+    fn sampler(&self) -> Arc<CoreNoiseSampler> {
+        let config = self.core_config();
+        let mut cache = self
+            .sampler_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some((cached, sampler)) = cache.as_ref() {
+            if *cached == config {
+                return Arc::clone(sampler);
+            }
+        }
+        let sampler = Arc::new(config.sampler());
+        *cache = Some((config, Arc::clone(&sampler)));
+        sampler
+    }
 }
 
 #[godot_api]
-#[allow(dead_code)] // script-facing enum constants
 impl FastNoiseLiteGD {
     // Pinned `NoiseType` enum constants (see upstream ZN_FastNoiseLite.xml).
+    #[constant]
     const TYPE_OPEN_SIMPLEX_2: i64 = 0;
+    #[constant]
     const TYPE_OPEN_SIMPLEX_2S: i64 = 1;
+    #[constant]
     const TYPE_CELLULAR: i64 = 2;
+    #[constant]
     const TYPE_PERLIN: i64 = 3;
+    #[constant]
     const TYPE_VALUE_CUBIC: i64 = 4;
+    #[constant]
     const TYPE_VALUE: i64 = 5;
     // Pinned `FractalType` enum constants.
+    #[constant]
     const FRACTAL_NONE: i64 = 0;
+    #[constant]
     const FRACTAL_FBM: i64 = 1;
+    #[constant]
     const FRACTAL_RIDGED: i64 = 2;
+    #[constant]
     const FRACTAL_PING_PONG: i64 = 3;
     // Pinned `RotationType3D` enum constants.
+    #[constant]
     const ROTATION_3D_NONE: i64 = 0;
+    #[constant]
     const ROTATION_3D_IMPROVE_XY_PLANES: i64 = 1;
+    #[constant]
     const ROTATION_3D_IMPROVE_XZ_PLANES: i64 = 2;
     // Pinned `CellularDistanceFunction` enum constants.
+    #[constant]
     const CELLULAR_DISTANCE_EUCLIDEAN: i64 = 0;
+    #[constant]
     const CELLULAR_DISTANCE_EUCLIDEAN_SQ: i64 = 1;
+    #[constant]
     const CELLULAR_DISTANCE_MANHATTAN: i64 = 2;
+    #[constant]
     const CELLULAR_DISTANCE_HYBRID: i64 = 3;
     // Pinned `CellularReturnType` enum constants.
+    #[constant]
     const CELLULAR_RETURN_CELL_VALUE: i64 = 0;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE: i64 = 1;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE_2: i64 = 2;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE_2_ADD: i64 = 3;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE_2_SUB: i64 = 4;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE_2_MUL: i64 = 5;
+    #[constant]
     const CELLULAR_RETURN_DISTANCE_2_DIV: i64 = 6;
 
-    /// Sample the raw 3D noise at world point `(x,y,z)`, configured from this
-    /// resource's seed/frequency/noise_type. Returns a value in roughly
-    /// `[-1, 1]`. The result is deterministic for a fixed configuration.
+    /// Noise of the 3D position `(x,y,z)`: every setting of the resource,
+    /// and where a `warp_noise` is assigned, the position it moved before the
+    /// noise samples it. Returns a value in roughly `[-1, 1]`, deterministic
+    /// for a fixed configuration.
     #[func]
     fn sample_3d(&self, x: f32, y: f32, z: f32) -> f32 {
         if validate_positive_finite_float(self.frequency_value).is_err()
@@ -506,12 +477,11 @@ impl FastNoiseLiteGD {
             godot_error!("ZN_FastNoiseLite.sample_3d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        self.config().sample_3d(x, y, z)
+        self.sampler().get_noise_3d(x, y, z)
     }
 
-    /// Sample the raw 2D noise at `(x,y)` using the crate's true 2D sampler
-    /// (`get_noise_2d`), configured from this resource's properties. Returns a
-    /// value in roughly `[-1, 1]`, deterministic for a fixed configuration.
+    /// Noise of the 2D position `(x,y)`: every setting of the resource, as
+    /// `sample_3d` applies them, through the library's 2D sampler.
     #[func]
     fn sample_2d(&self, x: f32, y: f32) -> f32 {
         if validate_positive_finite_float(self.frequency_value).is_err()
@@ -520,7 +490,19 @@ impl FastNoiseLiteGD {
             godot_error!("ZN_FastNoiseLite.sample_2d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        self.config().sample_2d(x, y)
+        self.sampler().get_noise_2d(x, y)
+    }
+
+    /// The gradient moving sampled positions, or `None` when positions are
+    /// sampled as they are.
+    #[func]
+    fn get_warp_noise(&self) -> Option<Gd<FastNoiseLiteGradientGD>> {
+        self.warp_noise_resource.clone()
+    }
+
+    #[func]
+    fn set_warp_noise(&mut self, warp_noise: Option<Gd<FastNoiseLiteGradientGD>>) {
+        self.warp_noise_resource = warp_noise;
     }
 
     /// Frequency (higher = more detail; strictly positive finite). Updating
@@ -551,45 +533,27 @@ impl FastNoiseLiteGD {
         self.sample_3d(x, y, z)
     }
 
-    /// Get the raw 3D noise value at `position`. Matches upstream's pinned
-    /// `get_noise_3dv(Vector3)` signature. Delegates to the same engine-free
-    /// `sample_3dv` helper exercised by the unit tests (after the same
-    /// validation `get_noise_3d` applies).
-    #[func]
-    fn get_noise_3dv(&self, position: Vector3) -> f32 {
-        if validate_positive_finite_float(self.frequency_value).is_err()
-            || [position.x, position.y, position.z]
-                .iter()
-                .any(|value| !value.is_finite())
-        {
-            godot_error!("ZN_FastNoiseLite.get_noise_3dv: frequency must be positive and all coordinates must be finite");
-            return 0.0;
-        }
-        self.config()
-            .sample_3dv((position.x, position.y, position.z))
-    }
-
-    /// Get the raw 2D noise value at `(x,y)`, sampled with the crate's true
+    /// Get the raw 2D noise value at `(x,y)`, sampled with the library's true
     /// 2D sampler. Matches upstream's pinned `get_noise_2d`.
     #[func]
     fn get_noise_2d(&self, x: f32, y: f32) -> f32 {
         self.sample_2d(x, y)
     }
 
+    /// Get the raw 3D noise value at `position`. Matches upstream's pinned
+    /// `get_noise_3dv(Vector3)`: the same sample `get_noise_3d` gives the
+    /// three coordinates of `position`.
+    #[func]
+    fn get_noise_3dv(&self, position: Vector3) -> f32 {
+        self.get_noise_3d(position.x, position.y, position.z)
+    }
+
     /// Get the raw 2D noise value at `position`. Matches upstream's pinned
-    /// `get_noise_2dv`. Delegates to the same engine-free `sample_2dv` helper
-    /// exercised by the unit tests.
+    /// `get_noise_2dv`: the same sample `get_noise_2d` gives the two
+    /// coordinates of `position`.
     #[func]
     fn get_noise_2dv(&self, position: Vector2) -> f32 {
-        if validate_positive_finite_float(self.frequency_value).is_err()
-            || [position.x, position.y]
-                .iter()
-                .any(|value| !value.is_finite())
-        {
-            godot_error!("ZN_FastNoiseLite.get_noise_2dv: frequency must be positive and all coordinates must be finite");
-            return 0.0;
-        }
-        self.config().sample_2dv((position.x, position.y))
+        self.get_noise_2d(position.x, position.y)
     }
 
     // -----------------------------------------------------------------
@@ -768,16 +732,306 @@ impl FastNoiseLiteGD {
     }
 }
 
-/// FastNoise2 noise resource. The upstream FastNoise2 is a C++ library (not
-/// ported to Rust); this binding delegates to the same `fastnoise-lite`
-/// sampler used by voxel-core's `Noise` generator so noise sampling is
-/// functional through the binding. `sample_3d` returns the 3D noise value at a
-/// world point, configured from the resource's seed/frequency, with the
-/// terrace and remap output transforms applied when enabled.
-///
-/// The pinned GDScript-facing properties mirror upstream `FastNoise2`. They are
-/// stored faithfully so GDScript reads round-trip and applied to a
-/// freshly-built sampler in `sample_*`/`get_noise_*_single`.
+type SamplerSettings = [i64; 13];
+
+fn setting(value: f32) -> i64 {
+    i64::from(value.to_bits())
+}
+
+/// The sampler built from `settings`, when `cache` holds it for these settings.
+fn cached_sampler(
+    cache: &Mutex<Option<(SamplerSettings, Arc<NoiseSampler>)>>,
+    settings: SamplerSettings,
+    build: impl FnOnce() -> NoiseSampler,
+) -> Arc<NoiseSampler> {
+    let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((cached_settings, sampler)) = cache.as_ref() {
+        if *cached_settings == settings {
+            return Arc::clone(sampler);
+        }
+    }
+    let sampler = Arc::new(build());
+    *cache = Some((settings, Arc::clone(&sampler)));
+    sampler
+}
+
+// ---------------------------------------------------------------------------
+// FastNoiseLiteGradientGD — ZN_FastNoiseLiteGradient
+// ---------------------------------------------------------------------------
+
+/// The settings of `ZN_FastNoiseLiteGradient` as plain values, as
+/// `FastNoiseLiteConfig` is for `ZN_FastNoiseLite`: the defaults the class
+/// starts with are pinned in plain `cargo test`, and the core turns one into
+/// a domain warp.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FastNoiseLiteGradientConfig {
+    seed: i32,
+    /// Size in voxels of one noise unit: the frequency is its reciprocal.
+    period: f32,
+    /// One of the `TYPE_*` constants (0..=2).
+    noise_type: i32,
+    /// One of the `FRACTAL_*` constants (0..=2).
+    fractal_type: i32,
+    /// Fractal octaves (at least 1).
+    fractal_octaves: i32,
+    fractal_lacunarity: f32,
+    fractal_gain: f32,
+    /// Maximum distance a position is moved.
+    amplitude: f32,
+    /// One of the `ROTATION_3D_*` constants (0..=2).
+    rotation_type_3d: i32,
+}
+
+impl FastNoiseLiteGradientConfig {
+    /// Pinned upstream defaults (ZN_FastNoiseLiteGradient.xml): seed=0,
+    /// noise_type=Value(2), fractal_type=None(0), fractal_octaves=3,
+    /// fractal_lacunarity=2.0, fractal_gain=0.5, period=64.0,
+    /// rotation_type_3d=None(0), amplitude=30.0.
+    fn pinned_defaults() -> Self {
+        Self {
+            seed: 0,
+            period: 64.0,
+            noise_type: 2,
+            fractal_type: 0,
+            fractal_octaves: 3,
+            fractal_lacunarity: 2.0,
+            fractal_gain: 0.5,
+            amplitude: 30.0,
+            rotation_type_3d: 0,
+        }
+    }
+
+    /// These properties as the core reads them, every setting a domain warp
+    /// takes. The period is the reciprocal of the frequency, as upstream sets
+    /// it, and below its least value that one is taken.
+    fn to_core(self) -> WarpConfig {
+        use crate::generators::{
+            rotation_from_godot_enum, warp_fractal_from_godot_enum, warp_type_from_godot_enum,
+        };
+        WarpConfig {
+            noise_type: warp_type_from_godot_enum(self.noise_type),
+            seed: Some(self.seed),
+            frequency: Some(1.0 / self.period.max(0.0001)),
+            amplitude: Some(self.amplitude),
+            fractal_type: warp_fractal_from_godot_enum(self.fractal_type),
+            fractal_octaves: Some(self.fractal_octaves.max(1)),
+            fractal_lacunarity: Some(self.fractal_lacunarity),
+            fractal_gain: Some(self.fractal_gain),
+            rotation_type_3d: rotation_from_godot_enum(self.rotation_type_3d),
+        }
+    }
+}
+
+/// Coherent and fractal noise gradients, used to perturb positions before
+/// they are sampled with a `ZN_FastNoiseLite`. Matches upstream
+/// `ZN_FastNoiseLiteGradient`: a thin wrapper over FastNoiseLite's domain warp.
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = ZN_FastNoiseLiteGradient)]
+pub struct FastNoiseLiteGradientGD {
+    base: Base<Resource>,
+    /// One of the `TYPE_*` constants.
+    #[export]
+    #[var(hint = ENUM, hint_string = "OpenSimplex2,OpenSimplex2Reduced,Value")]
+    noise_type: i32,
+    #[export]
+    seed: i32,
+    /// Size in voxels of one noise unit (`1/frequency`). Upstream default 64.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0001,10000.0,0.1,or_greater,exp")]
+    period: f32,
+    /// Maximum distance a position is moved.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0001,10000.0,0.1,exp")]
+    amplitude: f32,
+    /// One of the `FRACTAL_*` constants.
+    #[export_group(name = "Fractal")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,DomainWarpProgressive,DomainWarpIndependent")]
+    fractal_type: i32,
+    #[export]
+    #[var(hint = RANGE, hint_string = "1,32,1")]
+    fractal_octaves: i32,
+    #[export]
+    fractal_lacunarity: f32,
+    #[export]
+    fractal_gain: f32,
+    /// One of the `ROTATION_3D_*` constants.
+    #[export_group(name = "Advanced")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,ImproveXYPlanes,ImproveXZPlanes")]
+    rotation_type_3d: i32,
+    /// The sampler built from the properties, with the settings it was built
+    /// for. Rebuilt only when a setting changed since the last warp.
+    sampler_cache: Mutex<Option<(SamplerSettings, Arc<NoiseSampler>)>>,
+}
+
+#[godot_api]
+impl IResource for FastNoiseLiteGradientGD {
+    fn init(base: Base<Resource>) -> Self {
+        let pinned = FastNoiseLiteGradientConfig::pinned_defaults();
+        Self {
+            base,
+            amplitude: pinned.amplitude,
+            fractal_gain: pinned.fractal_gain,
+            fractal_lacunarity: pinned.fractal_lacunarity,
+            fractal_octaves: pinned.fractal_octaves,
+            fractal_type: pinned.fractal_type,
+            noise_type: pinned.noise_type,
+            period: pinned.period,
+            rotation_type_3d: pinned.rotation_type_3d,
+            seed: pinned.seed,
+            sampler_cache: Mutex::new(None),
+        }
+    }
+}
+
+#[godot_api]
+impl FastNoiseLiteGradientGD {
+    /// OpenSimplex2 gradient.
+    #[constant]
+    const TYPE_OPEN_SIMPLEX_2: i64 = 0;
+    /// OpenSimplex2 with a wider, smoother gradient.
+    #[constant]
+    const TYPE_OPEN_SIMPLEX_2_REDUCED: i64 = 1;
+    /// Value gradient.
+    #[constant]
+    const TYPE_VALUE: i64 = 2;
+
+    /// A single gradient.
+    #[constant]
+    const FRACTAL_NONE: i64 = 0;
+    /// Each octave warps the position the previous ones moved to.
+    #[constant]
+    const FRACTAL_DOMAIN_WARP_PROGRESSIVE: i64 = 1;
+    /// Each octave warps the original position.
+    #[constant]
+    const FRACTAL_DOMAIN_WARP_INDEPENDENT: i64 = 2;
+
+    /// No rotation.
+    #[constant]
+    const ROTATION_3D_NONE: i64 = 0;
+    /// For noise mostly seen from above (terrain).
+    #[constant]
+    const ROTATION_3D_IMPROVE_XY_PLANES: i64 = 1;
+    /// For noise mostly seen from the side.
+    #[constant]
+    const ROTATION_3D_IMPROVE_XZ_PLANES: i64 = 2;
+
+    /// Where the warp moves `position`: the 2D position once the gradient
+    /// has moved it, as upstream's `warp_2d` returns it in place.
+    #[func]
+    fn warp_2d(&self, position: Vector2) -> Vector2 {
+        if !position.x.is_finite() || !position.y.is_finite() {
+            godot_error!("ZN_FastNoiseLiteGradient.warp_2d: position must be finite");
+            return Vector2::ZERO;
+        }
+        let (x, y) = self.sampler().domain_warp_2d(position.x, position.y);
+        Vector2::new(x, y)
+    }
+
+    /// Where the warp moves `position`: the 3D position once the gradient
+    /// has moved it, as upstream's `warp_3d` returns it in place.
+    #[func]
+    fn warp_3d(&self, position: Vector3) -> Vector3 {
+        if !position.x.is_finite() || !position.y.is_finite() || !position.z.is_finite() {
+            godot_error!("ZN_FastNoiseLiteGradient.warp_3d: position must be finite");
+            return Vector3::ZERO;
+        }
+        let (x, y, z) = self
+            .sampler()
+            .domain_warp_3d(position.x, position.y, position.z);
+        Vector3::new(x, y, z)
+    }
+}
+
+impl FastNoiseLiteGradientGD {
+    fn sampler_settings(&self) -> SamplerSettings {
+        [
+            i64::from(self.seed),
+            setting(self.period),
+            i64::from(self.noise_type),
+            i64::from(self.fractal_type),
+            i64::from(self.fractal_octaves),
+            setting(self.fractal_lacunarity),
+            setting(self.fractal_gain),
+            setting(self.amplitude),
+            i64::from(self.rotation_type_3d),
+            0,
+            0,
+            0,
+            0,
+        ]
+    }
+
+    /// The domain warp's settings, as the core reads them.
+    pub(crate) fn core_warp_config(&self) -> WarpConfig {
+        FastNoiseLiteGradientConfig {
+            seed: self.seed,
+            period: self.period,
+            noise_type: self.noise_type,
+            fractal_type: self.fractal_type,
+            fractal_octaves: self.fractal_octaves,
+            fractal_lacunarity: self.fractal_lacunarity,
+            fractal_gain: self.fractal_gain,
+            amplitude: self.amplitude,
+            rotation_type_3d: self.rotation_type_3d,
+        }
+        .to_core()
+    }
+
+    /// The domain warp sampler configured from the properties.
+    fn sampler(&self) -> Arc<NoiseSampler> {
+        cached_sampler(&self.sampler_cache, self.sampler_settings(), || {
+            self.core_warp_config().build()
+        })
+    }
+
+    /// A gradient resource holding a domain warp of the engine: for a node the
+    /// port's first model brought, which holds a warp no script ever handed
+    /// over. A setting the warp leaves out is the library's own, as it was
+    /// sampled.
+    pub(crate) fn from_warp(warp: &WarpConfig) -> Gd<Self> {
+        use voxel_core::fastnoise_lite::{
+            DomainWarpType, FastNoiseLite, FractalType, RotationType3D,
+        };
+        let library = FastNoiseLite::default();
+        let mut resource = Self::new_gd();
+        {
+            let mut bound = resource.bind_mut();
+            bound.noise_type = match warp.noise_type.unwrap_or(library.domain_warp_type) {
+                DomainWarpType::OpenSimplex2 => Self::TYPE_OPEN_SIMPLEX_2,
+                DomainWarpType::OpenSimplex2Reduced => Self::TYPE_OPEN_SIMPLEX_2_REDUCED,
+                DomainWarpType::BasicGrid => Self::TYPE_VALUE,
+            } as i32;
+            bound.seed = warp.seed.unwrap_or(library.seed);
+            bound.period = 1.0 / warp.frequency.unwrap_or(library.frequency).max(0.0001);
+            bound.amplitude = warp.amplitude.unwrap_or(library.domain_warp_amp);
+            bound.fractal_type = match warp.fractal_type.unwrap_or(library.fractal_type) {
+                FractalType::None => Self::FRACTAL_NONE,
+                FractalType::FBm | FractalType::Ridged | FractalType::PingPong => {
+                    Self::FRACTAL_DOMAIN_WARP_PROGRESSIVE
+                }
+                FractalType::DomainWarpProgressive => Self::FRACTAL_DOMAIN_WARP_PROGRESSIVE,
+                FractalType::DomainWarpIndependent => Self::FRACTAL_DOMAIN_WARP_INDEPENDENT,
+            } as i32;
+            bound.fractal_octaves = warp.fractal_octaves.unwrap_or(library.octaves);
+            bound.fractal_lacunarity = warp.fractal_lacunarity.unwrap_or(library.lacunarity);
+            bound.fractal_gain = warp.fractal_gain.unwrap_or(library.gain);
+            bound.rotation_type_3d = match warp.rotation_type_3d.unwrap_or(library.rotation_type_3d)
+            {
+                RotationType3D::None => Self::ROTATION_3D_NONE,
+                RotationType3D::ImproveXYPlanes => Self::ROTATION_3D_IMPROVE_XY_PLANES,
+                RotationType3D::ImproveXZPlanes => Self::ROTATION_3D_IMPROVE_XZ_PLANES,
+            } as i32;
+            // The properties were set past their setters: no sampler was built
+            // for them.
+            *bound.sampler_cache.get_mut().unwrap() = None;
+        }
+        resource
+    }
+}
+
+/// FastNoise2 built-in sources and encoded trees shared with the generators and graph.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = FastNoise2)]
 pub struct FastNoise2GD {
@@ -786,9 +1040,7 @@ pub struct FastNoise2GD {
     seed_value: i32,
     /// Frequency (backing field; strictly positive finite).
     frequency_value: f32,
-    /// Noise type (0..=6). FastNoise2 maps onto fastnoise-lite's 0..=5 plus
-    /// sentinel values 5 (encoded node tree) and 6 (cellular value) that fall
-    /// back to OpenSimplex2 here.
+    /// FastNoise2.NoiseType (0..=6).
     noise_type_value: i32,
     /// Fractal type (0..=3).
     fractal_type_value: i32,
@@ -813,9 +1065,9 @@ pub struct FastNoise2GD {
     /// Period (`1/frequency`; strictly positive finite). Upstream exposes
     /// `period` instead of `frequency`.
     period_value: f32,
-    /// Encoded FastNoise2 node-tree (base64). Stored but not applied (the
-    /// Rust binding does not decode node trees — documented partial).
+    /// Preserve the source text independently from its decoded, immutable graph.
     encoded_node_tree_value: GString,
+    decoded_tree: Result<Arc<FastNoise2Tree>, &'static str>,
     /// Remap toggle (gates the linear output remap in `sample_*`).
     remap_enabled_value: bool,
     /// Remap input minimum (finite).
@@ -832,105 +1084,128 @@ pub struct FastNoise2GD {
     terrace_multiplier_value: f32,
     /// Terrace smoothness in `[0,1]` (0 = hard steps, 1 = identity).
     terrace_smoothness_value: f32,
+    /// The pinned GDScript-facing `noise_type` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "OpenSimplex2,Simplex,Perlin,Value,Cellular,EncodedNodeTree,CellularValue", get = get_noise_type, set = set_noise_type)]
+    noise_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `seed` property.
+    #[export]
     #[var(get = get_seed, set = set_seed)]
     seed: PhantomVar<i32>,
+    /// The pinned GDScript-facing `period` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0001,10000.0,0.1,or_greater,exp", get = get_period, set = set_period)]
+    period: PhantomVar<f32>,
     /// The pinned GDScript-facing `frequency` property.
+    #[export]
     #[var(get = get_frequency, set = set_frequency)]
     frequency: PhantomVar<f32>,
-    /// The pinned GDScript-facing `noise_type` property.
-    #[var(get = get_noise_type, set = set_noise_type)]
-    noise_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_type` property.
-    #[var(get = get_fractal_type, set = set_fractal_type)]
+    #[export_group(name = "Fractal")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,FBm,Ridged,PingPong", get = get_fractal_type, set = set_fractal_type)]
     fractal_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_octaves` property.
-    #[var(get = get_fractal_octaves, set = set_fractal_octaves)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "1,32,1", get = get_fractal_octaves, set = set_fractal_octaves)]
     fractal_octaves: PhantomVar<i32>,
     /// The pinned GDScript-facing `fractal_lacunarity` property.
+    #[export]
     #[var(get = get_fractal_lacunarity, set = set_fractal_lacunarity)]
     fractal_lacunarity: PhantomVar<f32>,
     /// The pinned GDScript-facing `fractal_gain` property.
+    #[export]
     #[var(get = get_fractal_gain, set = set_fractal_gain)]
     fractal_gain: PhantomVar<f32>,
     /// The pinned GDScript-facing `fractal_ping_pong_strength` property.
+    #[export]
     #[var(get = get_fractal_ping_pong_strength, set = set_fractal_ping_pong_strength)]
     fractal_ping_pong_strength: PhantomVar<f32>,
     /// The pinned GDScript-facing `cellular_distance_function` property.
-    #[var(get = get_cellular_distance_function, set = set_cellular_distance_function)]
+    #[export_group(name = "Cellular")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "Euclidean,EuclideanSq,Manhattan,Hybrid,MaxAxis", get = get_cellular_distance_function, set = set_cellular_distance_function)]
     cellular_distance_function: PhantomVar<i32>,
-    /// The pinned GDScript-facing `cellular_jitter` property.
-    #[var(get = get_cellular_jitter, set = set_cellular_jitter)]
-    cellular_jitter: PhantomVar<f32>,
     /// The pinned GDScript-facing `cellular_return_type` property.
-    #[var(get = get_cellular_return_type, set = set_cellular_return_type)]
+    #[export]
+    #[var(hint = ENUM, hint_string = "Index0,Index0Add1,Index0Sub1,Index0Mul1,Index0Div1", get = get_cellular_return_type, set = set_cellular_return_type)]
     cellular_return_type: PhantomVar<i32>,
     /// The pinned GDScript-facing `cellular_index0` property.
+    #[export]
     #[var(get = get_cellular_index0, set = set_cellular_index0)]
     cellular_index0: PhantomVar<i32>,
     /// The pinned GDScript-facing `cellular_index1` property.
+    #[export]
     #[var(get = get_cellular_index1, set = set_cellular_index1)]
     cellular_index1: PhantomVar<i32>,
-    /// The pinned GDScript-facing `period` property.
-    #[var(get = get_period, set = set_period)]
-    period: PhantomVar<f32>,
-    /// The pinned GDScript-facing `encoded_node_tree` property.
-    #[var(get = get_encoded_node_tree, set = set_encoded_node_tree)]
-    encoded_node_tree: PhantomVar<GString>,
-    /// The pinned GDScript-facing `remap_enabled` property.
-    #[var(get = is_remap_enabled, set = set_remap_enabled)]
-    remap_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `remap_input_min` property.
-    #[var(get = get_remap_input_min, set = set_remap_input_min)]
-    remap_input_min: PhantomVar<f32>,
-    /// The pinned GDScript-facing `remap_input_max` property.
-    #[var(get = get_remap_input_max, set = set_remap_input_max)]
-    remap_input_max: PhantomVar<f32>,
-    /// The pinned GDScript-facing `remap_output_min` property.
-    #[var(get = get_remap_output_min, set = set_remap_output_min)]
-    remap_output_min: PhantomVar<f32>,
-    /// The pinned GDScript-facing `remap_output_max` property.
-    #[var(get = get_remap_output_max, set = set_remap_output_max)]
-    remap_output_max: PhantomVar<f32>,
+    /// The pinned GDScript-facing `cellular_jitter` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,1.0,0.01", get = get_cellular_jitter, set = set_cellular_jitter)]
+    cellular_jitter: PhantomVar<f32>,
     /// The pinned GDScript-facing `terrace_enabled` property.
+    #[export_group(name = "Terrace")]
+    #[export]
     #[var(get = is_terrace_enabled, set = set_terrace_enabled)]
     terrace_enabled: PhantomVar<bool>,
     /// The pinned GDScript-facing `terrace_multiplier` property.
-    #[var(get = get_terrace_multiplier, set = set_terrace_multiplier)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,100.0,0.1", get = get_terrace_multiplier, set = set_terrace_multiplier)]
     terrace_multiplier: PhantomVar<f32>,
     /// The pinned GDScript-facing `terrace_smoothness` property.
-    #[var(get = get_terrace_smoothness, set = set_terrace_smoothness)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,1.0,0.01", get = get_terrace_smoothness, set = set_terrace_smoothness)]
     terrace_smoothness: PhantomVar<f32>,
+    /// The pinned GDScript-facing `remap_enabled` property.
+    #[export_group(name = "Remap")]
+    #[export]
+    #[var(get = is_remap_enabled, set = set_remap_enabled)]
+    remap_enabled: PhantomVar<bool>,
+    /// The pinned GDScript-facing `remap_input_min` property.
+    #[export]
+    #[var(get = get_remap_input_min, set = set_remap_input_min)]
+    remap_input_min: PhantomVar<f32>,
+    /// The pinned GDScript-facing `remap_input_max` property.
+    #[export]
+    #[var(get = get_remap_input_max, set = set_remap_input_max)]
+    remap_input_max: PhantomVar<f32>,
+    /// The pinned GDScript-facing `remap_output_min` property.
+    #[export]
+    #[var(get = get_remap_output_min, set = set_remap_output_min)]
+    remap_output_min: PhantomVar<f32>,
+    /// The pinned GDScript-facing `remap_output_max` property.
+    #[export]
+    #[var(get = get_remap_output_max, set = set_remap_output_max)]
+    remap_output_max: PhantomVar<f32>,
+    /// The pinned GDScript-facing `encoded_node_tree` property.
+    #[export_group(name = "Advanced")]
+    #[export]
+    #[var(get = get_encoded_node_tree, set = set_encoded_node_tree)]
+    encoded_node_tree: PhantomVar<GString>,
 }
 #[godot_api]
 impl IResource for FastNoise2GD {
     fn init(base: Base<Resource>) -> Self {
-        // Upstream defaults: seed=1337, noise_type=OpenSimplex2(0),
-        // fractal_type=None(0), fractal_octaves=3, fractal_lacunarity=2.0,
-        // fractal_gain=0.5, fractal_ping_pong_strength=2.0,
-        // cellular_distance_function=Euclidean(0), cellular_jitter=1.0,
-        // cellular_return_type=Index0(0), cellular_index0=0, cellular_index1=1,
-        // period=64.0, remap_enabled=false, remap_input_min=-1.0,
-        // remap_input_max=1.0, remap_output_min=-1.0, remap_output_max=1.0,
-        // terrace_enabled=false, terrace_multiplier=1.0, terrace_smoothness=0.0.
-        let period = 64.0_f32;
+        // Created as upstream creates it: every default in one place, with
+        // the settings the generators read from the resource.
+        let config = FastNoise2Config::pinned_defaults();
         Self {
             base,
-            seed_value: 1337,
-            frequency_value: 1.0 / period,
-            noise_type_value: 0,
-            fractal_type_value: 0,
-            fractal_octaves_value: 3,
-            fractal_lacunarity_value: 2.0,
-            fractal_gain_value: 0.5,
-            fractal_ping_pong_strength_value: 2.0,
-            cellular_distance_function_value: 0,
-            cellular_jitter_value: 1.0,
-            cellular_return_type_value: 0,
-            cellular_index0_value: 0,
-            cellular_index1_value: 1,
-            period_value: period,
+            seed_value: config.seed,
+            frequency_value: config.frequency,
+            noise_type_value: config.noise_type,
+            fractal_type_value: config.fractal_type,
+            fractal_octaves_value: config.fractal_octaves,
+            fractal_lacunarity_value: config.fractal_lacunarity,
+            fractal_gain_value: config.fractal_gain,
+            fractal_ping_pong_strength_value: config.fractal_ping_pong_strength,
+            cellular_distance_function_value: config.cellular_distance_function,
+            cellular_jitter_value: config.cellular_jitter,
+            cellular_return_type_value: config.cellular_return_type,
+            cellular_index0_value: config.cellular_indices[0],
+            cellular_index1_value: config.cellular_indices[1],
+            period_value: 1.0 / config.frequency,
             encoded_node_tree_value: GString::new(),
+            decoded_tree: Err("empty encoded tree"),
             remap_enabled_value: false,
             remap_input_min_value: -1.0,
             remap_input_max_value: 1.0,
@@ -966,126 +1241,237 @@ impl IResource for FastNoise2GD {
     }
 }
 
-impl FastNoise2GD {
-    /// Build a fresh fastnoise-lite sampler configured from this resource's
-    /// pinned properties. Used by `sample_*`/`get_noise_*_single` so the noise
-    /// reflects the configured fractal/cellular settings.
-    fn build_sampler(&self) -> voxel_core::fastnoise_lite::FastNoiseLite {
-        use voxel_core::fastnoise_lite::{
-            CellularDistanceFunction, CellularReturnType, FastNoiseLite, FractalType, NoiseType,
+/// The settings of a FastNoise2 resource, in its own enum order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FastNoise2Config {
+    pub seed: i32,
+    pub frequency: f32,
+    /// `FastNoise2.NoiseType`, `0..=6`.
+    pub noise_type: i32,
+    /// `FastNoise2.FractalType`, `0..=3`.
+    pub fractal_type: i32,
+    pub fractal_octaves: i32,
+    pub fractal_lacunarity: f32,
+    pub fractal_gain: f32,
+    pub fractal_ping_pong_strength: f32,
+    /// `FastNoise2.CellularDistanceFunction`, `0..=4`.
+    pub cellular_distance_function: i32,
+    pub cellular_jitter: f32,
+    /// `FastNoise2.CellularReturnType`, `0..=4`.
+    pub cellular_return_type: i32,
+    pub cellular_indices: [i32; 2],
+    /// The remap, when enabled: input minimum and maximum, output minimum and
+    /// maximum.
+    pub remap: Option<[f32; 4]>,
+    /// The terrace, when enabled: its multiplier and its smoothness.
+    pub terrace: Option<[f32; 2]>,
+}
+
+impl FastNoise2Config {
+    /// The settings the resource is created with.
+    pub(crate) fn pinned_defaults() -> Self {
+        Self {
+            seed: 1337,
+            frequency: 1.0 / 64.0,
+            noise_type: 0,
+            fractal_type: 0,
+            fractal_octaves: 3,
+            fractal_lacunarity: 2.0,
+            fractal_gain: 0.5,
+            fractal_ping_pong_strength: 2.0,
+            cellular_distance_function: 0,
+            cellular_jitter: 1.0,
+            cellular_return_type: 0,
+            cellular_indices: [0, 1],
+            remap: None,
+            terrace: None,
+        }
+    }
+
+    fn to_core(self) -> Option<NoiseConfig> {
+        use voxel_core::generators::fast_noise2::{
+            cellular_distance_from_fastnoise2, cellular_return_from_fastnoise2,
+            fractal_type_from_fastnoise2, noise_type_from_fastnoise2, Remap, Terrace,
         };
-        let mut noise = FastNoiseLite::new();
-        noise.set_seed(Some(self.seed_value));
-        noise.set_frequency(Some(self.frequency_value));
-        // FastNoise2 noise types 1/2/3/4 map onto fastnoise-lite's
-        // SIMPLEX/PERLIN/VALUE/CELLULAR. Sentinel values 5 (encoded node tree)
-        // and 6 (cellular value) currently fall back to OpenSimplex2.
-        noise.set_noise_type(Some(match self.noise_type_value {
-            1 => NoiseType::OpenSimplex2S,
-            2 => NoiseType::Perlin,
-            3 => NoiseType::Value,
-            4 => NoiseType::Cellular,
-            _ => NoiseType::OpenSimplex2,
-        }));
-        noise.set_fractal_type(Some(match self.fractal_type_value {
-            0 => FractalType::None,
-            2 => FractalType::Ridged,
-            3 => FractalType::PingPong,
-            _ => FractalType::FBm,
-        }));
-        noise.set_fractal_octaves(Some(self.fractal_octaves_value.max(1)));
-        noise.set_fractal_lacunarity(Some(self.fractal_lacunarity_value));
-        noise.set_fractal_gain(Some(self.fractal_gain_value));
-        noise.set_fractal_ping_pong_strength(Some(self.fractal_ping_pong_strength_value));
-        noise.set_cellular_distance_function(Some(match self.cellular_distance_function_value {
-            1 => CellularDistanceFunction::EuclideanSq,
-            2 => CellularDistanceFunction::Manhattan,
-            3 => CellularDistanceFunction::Hybrid,
-            _ => CellularDistanceFunction::Euclidean,
-        }));
-        // FastNoise2's return-type enum (0..=4) maps onto fastnoise-lite's
-        // 7-value enum by treating values >=1 as Distance2-family.
-        noise.set_cellular_return_type(Some(match self.cellular_return_type_value {
-            0 => CellularReturnType::CellValue,
-            1 => CellularReturnType::Distance2Add,
-            2 => CellularReturnType::Distance2Sub,
-            3 => CellularReturnType::Distance2Mul,
-            4 => CellularReturnType::Distance2Div,
-            _ => CellularReturnType::Distance,
-        }));
-        noise.set_cellular_jitter(Some(self.cellular_jitter_value));
-        noise
+        Some(NoiseConfig {
+            fast_noise2: Some(FastNoise2Source::from_resource(
+                self.noise_type,
+                self.cellular_distance_function,
+                self.cellular_return_type,
+                self.cellular_indices,
+            )?),
+            seed: Some(self.seed),
+            frequency: Some(self.frequency),
+            noise_type: noise_type_from_fastnoise2(self.noise_type),
+            fractal_type: fractal_type_from_fastnoise2(self.fractal_type),
+            fractal_octaves: Some(self.fractal_octaves.max(1)),
+            fractal_lacunarity: Some(self.fractal_lacunarity),
+            fractal_gain: Some(self.fractal_gain),
+            fractal_weighted_strength: None,
+            fractal_ping_pong_strength: Some(self.fractal_ping_pong_strength),
+            rotation_type_3d: None,
+            cellular_distance_function: cellular_distance_from_fastnoise2(
+                self.cellular_distance_function,
+            ),
+            cellular_return_type: cellular_return_from_fastnoise2(self.cellular_return_type),
+            cellular_jitter: Some(self.cellular_jitter),
+            offset: [0.0; 3],
+            warp: None,
+            terrace: self.terrace.map(|[multiplier, smoothness]| Terrace {
+                multiplier,
+                smoothness,
+            }),
+            remap: self.remap.map(|[in_min, in_max, out_min, out_max]| Remap {
+                in_min,
+                in_max,
+                out_min,
+                out_max,
+            }),
+        })
     }
 }
 
 impl FastNoise2GD {
-    /// Apply the pinned output transforms to a raw sample, in the adopted
-    /// chain order `raw -> terrace -> remap` (terrace shapes the noise, remap
-    /// rescales the final range — matching how upstream chains the nodes).
-    fn transform_output(&self, raw: f32) -> f32 {
-        let terraced = apply_terrace(
-            raw,
-            self.terrace_multiplier_value,
-            self.terrace_smoothness_value,
-            self.terrace_enabled_value,
-        );
-        apply_remap(
-            terraced,
-            self.remap_input_min_value,
-            self.remap_input_max_value,
-            self.remap_output_min_value,
-            self.remap_output_max_value,
-            self.remap_enabled_value,
-        )
+    /// The resource's settings, as the pinned properties hold them.
+    pub(crate) fn config(&self) -> FastNoise2Config {
+        FastNoise2Config {
+            seed: self.seed_value,
+            frequency: self.frequency_value,
+            noise_type: self.noise_type_value,
+            fractal_type: self.fractal_type_value,
+            fractal_octaves: self.fractal_octaves_value,
+            fractal_lacunarity: self.fractal_lacunarity_value,
+            fractal_gain: self.fractal_gain_value,
+            fractal_ping_pong_strength: self.fractal_ping_pong_strength_value,
+            cellular_distance_function: self.cellular_distance_function_value,
+            cellular_jitter: self.cellular_jitter_value,
+            cellular_return_type: self.cellular_return_type_value,
+            cellular_indices: [self.cellular_index0_value, self.cellular_index1_value],
+            remap: self.remap_enabled_value.then_some([
+                self.remap_input_min_value,
+                self.remap_input_max_value,
+                self.remap_output_min_value,
+                self.remap_output_max_value,
+            ]),
+            terrace: self
+                .terrace_enabled_value
+                .then_some([self.terrace_multiplier_value, self.terrace_smoothness_value]),
+        }
+    }
+
+    pub(crate) fn core_config(&self) -> Option<NoiseConfig> {
+        if i64::from(self.noise_type_value) != Self::TYPE_ENCODED_NODE_TREE {
+            return self.config().to_core();
+        }
+        let tree = match &self.decoded_tree {
+            Ok(tree) => Arc::clone(tree),
+            Err(error) => {
+                godot_error!("FastNoise2: {error}");
+                return None;
+            }
+        };
+        // Encoded graphs specify their own domain scale and transforms.
+        // Keep the period available to the terrain SDF height conversion.
+        Some(NoiseConfig {
+            fast_noise2: Some(FastNoise2Source::Encoded(tree)),
+            seed: Some(self.seed_value),
+            frequency: Some(self.frequency_value),
+            ..Default::default()
+        })
+    }
+
+    fn decode_tree(&mut self) {
+        self.decoded_tree = if self.encoded_node_tree_value.len() > FastNoise2Tree::MAX_ENCODED_LEN
+        {
+            Err("invalid encoded tree length")
+        } else {
+            FastNoise2Tree::decode(&self.encoded_node_tree_value.to_string()).map(Arc::new)
+        };
+    }
+
+    fn sampler(&self) -> Option<CoreNoiseSampler> {
+        Some(self.core_config()?.sampler())
     }
 }
 
 #[godot_api]
-#[allow(dead_code)] // script-facing enum constants
 impl FastNoise2GD {
     // Pinned `NoiseType` enum constants (see upstream FastNoise2.xml).
+    #[constant]
     const TYPE_OPEN_SIMPLEX_2: i64 = 0;
+    #[constant]
     const TYPE_SIMPLEX: i64 = 1;
+    #[constant]
     const TYPE_PERLIN: i64 = 2;
+    #[constant]
     const TYPE_VALUE: i64 = 3;
+    #[constant]
     const TYPE_CELLULAR: i64 = 4;
+    #[constant]
     const TYPE_ENCODED_NODE_TREE: i64 = 5;
+    #[constant]
     const TYPE_CELLULAR_VALUE: i64 = 6;
     // Pinned `FractalType` enum constants.
+    #[constant]
     const FRACTAL_NONE: i64 = 0;
+    #[constant]
     const FRACTAL_FBM: i64 = 1;
+    #[constant]
     const FRACTAL_RIDGED: i64 = 2;
+    #[constant]
     const FRACTAL_PING_PONG: i64 = 3;
     // Pinned `CellularDistanceFunction` enum constants.
+    #[constant]
     const CELLULAR_DISTANCE_EUCLIDEAN: i64 = 0;
+    #[constant]
     const CELLULAR_DISTANCE_EUCLIDEAN_SQ: i64 = 1;
+    #[constant]
     const CELLULAR_DISTANCE_MANHATTAN: i64 = 2;
+    #[constant]
     const CELLULAR_DISTANCE_HYBRID: i64 = 3;
+    #[constant]
     const CELLULAR_DISTANCE_MAX_AXIS: i64 = 4;
     // Pinned `CellularReturnType` enum constants.
+    #[constant]
     const CELLULAR_RETURN_INDEX_0: i64 = 0;
+    #[constant]
     const CELLULAR_RETURN_INDEX_0_ADD_1: i64 = 1;
+    #[constant]
     const CELLULAR_RETURN_INDEX_0_SUB_1: i64 = 2;
+    #[constant]
     const CELLULAR_RETURN_INDEX_0_MUL_1: i64 = 3;
+    #[constant]
     const CELLULAR_RETURN_INDEX_0_DIV_1: i64 = 4;
 
     // Pinned `SIMDLevel` enum constants (see upstream FastNoise2.xml).
+    #[constant]
     const SIMD_NULL: i64 = 0;
+    #[constant]
     const SIMD_SCALAR: i64 = 1;
+    #[constant]
     const SIMD_SSE: i64 = 2;
+    #[constant]
     const SIMD_SSE2: i64 = 4;
+    #[constant]
     const SIMD_SSE3: i64 = 8;
+    #[constant]
     const SIMD_SSSE3: i64 = 16;
+    #[constant]
     const SIMD_SSE41: i64 = 32;
+    #[constant]
     const SIMD_SSE42: i64 = 64;
+    #[constant]
     const SIMD_AVX: i64 = 128;
+    #[constant]
     const SIMD_AVX2: i64 = 256;
+    #[constant]
     const SIMD_AVX512: i64 = 512;
+    #[constant]
     const SIMD_NEON: i64 = 65_536;
 
-    /// Sample the raw 3D noise at world point `(x,y,z)`, then apply the
-    /// terrace/remap output transforms. Deterministic for a fixed
-    /// seed/frequency. Delegates to the `fastnoise-lite` sampler.
+    /// Sample the 3D noise at world point `(x,y,z)`, with the terrace and the
+    /// remap applied when the resource enables them. Deterministic for a fixed
+    /// seed and frequency.
     #[func]
     fn sample_3d(&self, x: f32, y: f32, z: f32) -> f32 {
         if validate_positive_finite_float(self.frequency_value).is_err()
@@ -1094,22 +1480,21 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.sample_3d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        let raw = self.build_sampler().get_noise_3d(x, y, z);
-        self.transform_output(raw)
+        self.sampler().map_or(0.0, |s| s.get_noise_3d(x, y, z))
     }
 
-    /// Sample raw 2D noise at `(x, z)` (Y = 0), then apply the terrace/remap
-    /// output transforms. Useful for heightmap-style use.
+    /// Sample the 2D noise at `(x, y)`: the 2D noise of the resource's
+    /// settings, which is what a generator using the resource samples too (not
+    /// its 3D noise at `y = 0`). Useful for heightmap-style use.
     #[func]
-    fn sample_2d(&self, x: f32, z: f32) -> f32 {
+    fn sample_2d(&self, x: f32, y: f32) -> f32 {
         if validate_positive_finite_float(self.frequency_value).is_err()
-            || [x, z].iter().any(|value| !value.is_finite())
+            || [x, y].iter().any(|value| !value.is_finite())
         {
             godot_error!("FastNoise2.sample_2d: frequency must be positive and all coordinates must be finite");
             return 0.0;
         }
-        let raw = self.build_sampler().get_noise_3d(x, 0.0, z);
-        self.transform_output(raw)
+        self.sampler().map_or(0.0, |s| s.get_noise_2d(x, y))
     }
 
     /// Frequency (strictly positive finite). Updating `frequency` keeps
@@ -1133,32 +1518,42 @@ impl FastNoise2GD {
     // Pinned FastNoise2 methods.
     // -----------------------------------------------------------------
 
-    /// Generate a single value of 3D noise at `position`. Matches upstream's
+    /// Generate a single value of 3D noise at `pos`. Matches upstream's
     /// pinned `get_noise_3d_single` signature.
     #[func]
-    fn get_noise_3d_single(&self, position: Vector3) -> f32 {
-        self.sample_3d(position.x, position.y, position.z)
+    fn get_noise_3d_single(&self, pos: Vector3) -> f32 {
+        self.sample_3d(pos.x, pos.y, pos.z)
     }
 
-    /// Generate a single value of 2D noise at `position` (Y = 0). Matches
-    /// upstream's pinned `get_noise_2d_single` signature.
+    /// Generate a single value of 2D noise at `pos`. Matches upstream's
+    /// pinned `get_noise_2d_single` signature.
     #[func]
-    fn get_noise_2d_single(&self, position: Vector2) -> f32 {
-        self.sample_2d(position.x, position.y)
+    fn get_noise_2d_single(&self, pos: Vector2) -> f32 {
+        self.sample_2d(pos.x, pos.y)
     }
 
-    /// Rebuild the internal noise generator after property changes. The Rust
-    /// binding rebuilds the sampler on every `sample_*` call, so this is a
-    /// no-op kept for API compatibility.
+    /// Property setters already update the scalar sources. Recompile a
+    /// selected encoded tree and report invalid input immediately.
     #[func]
-    fn update_generator(&mut self) {}
+    fn update_generator(&mut self) {
+        if i64::from(self.noise_type_value) == Self::TYPE_ENCODED_NODE_TREE {
+            self.decode_tree();
+            if let Err(error) = &self.decoded_tree {
+                godot_error!("FastNoise2.update_generator: {error}");
+            }
+        }
+    }
 
-    /// Which SIMD level the library detected. The Rust binding does not use
-    /// SIMD (it delegates to the scalar `fastnoise-lite` crate); always reports
-    /// `SIMD_SCALAR` (1).
+    /// This backend implements the scalar kernels.
     #[func]
     fn get_simd_level(&self) -> i64 {
-        Self::SIMD_SCALAR
+        if i64::from(self.noise_type_value) == Self::TYPE_ENCODED_NODE_TREE
+            && self.decoded_tree.is_err()
+        {
+            Self::SIMD_NULL
+        } else {
+            Self::SIMD_SCALAR
+        }
     }
 
     /// Human-readable name of a SIMD level. Matches upstream's pinned static
@@ -1166,8 +1561,8 @@ impl FastNoise2GD {
     #[func]
     fn get_simd_level_name(level: i64) -> GString {
         match level {
-            x if x == Self::SIMD_NULL => "null",
-            x if x == Self::SIMD_SCALAR => "scalar",
+            x if x == Self::SIMD_NULL => "Null",
+            x if x == Self::SIMD_SCALAR => "Scalar",
             x if x == Self::SIMD_SSE => "SSE",
             x if x == Self::SIMD_SSE2 => "SSE2",
             x if x == Self::SIMD_SSE3 => "SSE3",
@@ -1178,20 +1573,13 @@ impl FastNoise2GD {
             x if x == Self::SIMD_AVX2 => "AVX2",
             x if x == Self::SIMD_AVX512 => "AVX512",
             x if x == Self::SIMD_NEON => "NEON",
-            _ => "unknown",
+            _ => "Error",
         }
         .to_godot()
     }
 
-    /// Fill a greyscale `image` with noise values, sized to the image's
-    /// current dimensions. Samples the resource's configured sampler (with the
-    /// terrace/remap output transforms applied) at integer pixel coordinates,
-    /// mirroring `voxel_core`'s row-major `generate_image_2d` layout. Pixels
-    /// are normalized from the batch's *observed* minimum/maximum to
-    /// `[0, 1]` (the remap transform may move the raw `[-1, 1]` range); a
-    /// constant batch writes mid-gray. The image must not be compressed.
-    /// `tileable = true` is not supported by the pure-Rust backend: a one-time
-    /// warning is emitted and the non-tileable image is still produced.
+    /// Sample the image with the same fixed intensity conversion as upstream.
+    /// Tileable images use two circular axes in a four-dimensional domain.
     #[func]
     fn generate_image(&self, image: Gd<godot::classes::Image>, tileable: bool) {
         let mut image = image;
@@ -1214,33 +1602,56 @@ impl FastNoise2GD {
             );
             return;
         }
-        if tileable {
-            warn_tiling_unsupported_once();
-        }
-        // Sample the whole batch first so normalization can use the observed
-        // min/max (a plain [-1, 1] assumption breaks when remap is enabled).
-        let sampler = self.build_sampler();
-        let mut samples = Vec::with_capacity(pixel_count as usize);
-        for y in 0..height {
-            for x in 0..width {
-                let raw = sampler.get_noise_3d(x as f32, 0.0, y as f32);
-                samples.push(self.transform_output(raw));
+        let Some(sampler) = self.sampler() else {
+            return;
+        };
+        // A single upload replaces up to 65,536 Godot calls. Keep the
+        // engine conversion for packed/half formats and existing mip chains.
+        use godot::classes::image::Format;
+        let format = image.get_format();
+        let stride = match format {
+            Format::R8 => 1,
+            Format::RG8 => 2,
+            Format::RGB8 => 3,
+            Format::RGBA8 | Format::RF => 4,
+            _ => 0,
+        };
+        let (w, h) = (width as u32, height as u32);
+        if stride != 0 && !image.has_mipmaps() {
+            let mut bytes = PackedByteArray::new();
+            bytes.resize(pixel_count as usize * stride);
+            let dst = bytes.as_mut_slice();
+            let mut at = 0;
+            let ok = sampler.sample_image(w, h, tileable, |gray| {
+                let pixel = &mut dst[at..at + stride];
+                if format == Format::RF {
+                    pixel.copy_from_slice(&gray.to_ne_bytes());
+                } else {
+                    pixel.fill((gray * 255.0) as u8);
+                    if stride == 4 {
+                        pixel[3] = 255;
+                    }
+                }
+                at += stride;
+            });
+            if ok {
+                image.set_data(width, height, false, format, &bytes);
+                return;
             }
-        }
-        let mut min = f32::INFINITY;
-        let mut max = f32::NEG_INFINITY;
-        for &sample in &samples {
-            min = min.min(sample);
-            max = max.max(sample);
-        }
-        let mut index = 0;
-        for y in 0..height {
-            for x in 0..width {
-                let gray = normalize_gray(samples[index], min, max);
+        } else {
+            let mut index = 0;
+            if sampler.sample_image(w, h, tileable, |gray| {
+                image.set_pixel(
+                    index % width,
+                    index / width,
+                    Color::from_rgba(gray, gray, gray, 1.0),
+                );
                 index += 1;
-                image.set_pixel(x, y, Color::from_rgba(gray, gray, gray, 1.0));
+            }) {
+                return;
             }
         }
+        godot_error!("FastNoise2.generate_image: could not sample the image");
     }
 
     // -----------------------------------------------------------------
@@ -1288,7 +1699,11 @@ impl FastNoise2GD {
 
     #[func]
     fn set_fractal_octaves(&mut self, value: i32) {
-        self.fractal_octaves_value = value.max(1);
+        if value <= 0 {
+            godot_error!("FastNoise2.set_fractal_octaves: value must be positive");
+            return;
+        }
+        self.fractal_octaves_value = value.min(32);
     }
 
     /// Fractal lacunarity (finite).
@@ -1359,7 +1774,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_cellular_jitter: value must be finite");
             return;
         }
-        self.cellular_jitter_value = value;
+        self.cellular_jitter_value = value.clamp(0.0, 1.0);
     }
 
     /// Cellular return type enum value (0..=4).
@@ -1381,7 +1796,7 @@ impl FastNoise2GD {
 
     #[func]
     fn set_cellular_index0(&mut self, value: i32) {
-        self.cellular_index0_value = value.max(0);
+        self.cellular_index0_value = value.clamp(0, 3);
     }
 
     /// Second N-th closest cell index used in some cellular calculations.
@@ -1392,7 +1807,7 @@ impl FastNoise2GD {
 
     #[func]
     fn set_cellular_index1(&mut self, value: i32) {
-        self.cellular_index1_value = value.max(0);
+        self.cellular_index1_value = value.clamp(0, 3);
     }
 
     /// Period (`1/frequency`; strictly positive finite). Updating `period`
@@ -1404,16 +1819,16 @@ impl FastNoise2GD {
 
     #[func]
     fn set_period(&mut self, value: f32) {
-        if validate_positive_finite_float(value).is_err() {
-            godot_error!("FastNoise2.set_period: value must be finite and positive");
+        if !value.is_finite() {
+            godot_error!("FastNoise2.set_period: value must be finite");
             return;
         }
+        let value = value.max(0.0001);
         self.period_value = value;
         self.frequency_value = 1.0 / value;
     }
 
-    /// Encoded FastNoise2 node-tree string. Stored faithfully; the Rust
-    /// binding does not yet decode node trees.
+    /// Encoded FastNoise2 node tree in the pinned base64 wire format.
     #[func]
     fn get_encoded_node_tree(&self) -> GString {
         self.encoded_node_tree_value.clone()
@@ -1422,6 +1837,7 @@ impl FastNoise2GD {
     #[func]
     fn set_encoded_node_tree(&mut self, value: GString) {
         self.encoded_node_tree_value = value;
+        self.decode_tree();
     }
 
     /// Whether remapping of output values is enabled.
@@ -1518,7 +1934,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_terrace_multiplier: value must be finite");
             return;
         }
-        self.terrace_multiplier_value = value;
+        self.terrace_multiplier_value = value.max(0.0);
     }
 
     /// Terrace smoothness (finite).
@@ -1533,7 +1949,7 @@ impl FastNoise2GD {
             godot_error!("FastNoise2.set_terrace_smoothness: value must be finite");
             return;
         }
-        self.terrace_smoothness_value = value;
+        self.terrace_smoothness_value = value.max(0.0);
     }
 }
 
@@ -1572,19 +1988,25 @@ pub struct SpotNoiseGD {
     /// default 3.0.
     spot_radius_value: f32,
     /// The pinned GDScript-facing `seed` property.
+    #[export]
     #[var(get = get_seed, set = set_seed)]
     seed: PhantomVar<i32>,
+    /// The pinned GDScript-facing `spot_radius` property.
+    #[export]
+    #[var(get = get_spot_radius, set = set_spot_radius)]
+    spot_radius: PhantomVar<f32>,
     /// The pinned GDScript-facing `cell_size` property.
+    #[export]
     #[var(get = get_cell_size, set = set_cell_size)]
     cell_size: PhantomVar<f32>,
     /// The pinned GDScript-facing `jitter` property.
-    #[var(get = get_jitter, set = set_jitter)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0,1.0,0.01", get = get_jitter, set = set_jitter)]
     jitter: PhantomVar<f32>,
-    /// The pinned GDScript-facing `spot_radius` property.
-    #[var(get = get_spot_radius, set = set_spot_radius)]
-    spot_radius: PhantomVar<f32>,
+    #[export]
     #[var(get = get_density, set = set_density)]
     density: PhantomVar<f32>,
+    #[export]
     #[var(get = get_radius, set = set_radius)]
     radius: PhantomVar<f32>,
 }
@@ -1886,288 +2308,6 @@ impl SpotNoiseGD {
     }
 }
 
-// === Upstream SpotNoise model (mirrors zylann's math/spot_noise.h) ===
-//
-// The integer hash (including its PRIME constants and multiplier), the
-// hash-to-jitter decoding and the containing-cell distance test are
-// replicated exactly, so spot positions are numerically upstream-identical.
-// Upstream relies on wrapping 32-bit int arithmetic; Rust needs explicit
-// wrapping ops to reproduce it.
-
-/// Upstream `PRIME_X` constant.
-const SPOT_PRIME_X: i32 = 501_125_321;
-/// Upstream `PRIME_Y` constant.
-const SPOT_PRIME_Y: i32 = 1_136_930_381;
-/// Upstream `PRIME_Z` constant.
-const SPOT_PRIME_Z: i32 = 1_720_413_743;
-/// Upstream hash multiplier (`hash *= 0x27d4eb2d`).
-const SPOT_HASH_MULTIPLIER: i32 = 0x27d4eb2d;
-
-/// Upstream `hash2`, derived from FastNoiseLite's cellular noise:
-/// `hash = seed ^ (p.x * PRIME_X) ^ (p.y * PRIME_Y); hash *= 0x27d4eb2d`.
-fn spot_hash_2d(cell_x: i32, cell_y: i32, seed: i32) -> i32 {
-    let hash = seed ^ cell_x.wrapping_mul(SPOT_PRIME_X) ^ cell_y.wrapping_mul(SPOT_PRIME_Y);
-    hash.wrapping_mul(SPOT_HASH_MULTIPLIER)
-}
-
-/// Upstream `hash3`: the 3-component construction with `PRIME_Z`.
-fn spot_hash_3d(cell_x: i32, cell_y: i32, cell_z: i32, seed: i32) -> i32 {
-    let hash = seed
-        ^ cell_x.wrapping_mul(SPOT_PRIME_X)
-        ^ cell_y.wrapping_mul(SPOT_PRIME_Y)
-        ^ cell_z.wrapping_mul(SPOT_PRIME_Z);
-    hash.wrapping_mul(SPOT_HASH_MULTIPLIER)
-}
-
-/// Upstream `hash_to_vec2`: the two 16-bit lanes of the hash mapped into
-/// `[0, 1]` (65536 possible locations along each axis).
-fn spot_hash_to_vec2(h: i32) -> (f32, f32) {
-    (
-        (h & 0xffff) as f32 / 65535.0,
-        ((h >> 16) & 0xffff) as f32 / 65535.0,
-    )
-}
-
-/// Upstream `hash_to_vec3`: three 10-bit lanes mapped into `[0, 1]`
-/// (1024 possible locations along each axis).
-fn spot_hash_to_vec3(h: i32) -> (f32, f32, f32) {
-    (
-        (h & 0x3ff) as f32 / 1024.0,
-        ((h >> 10) & 0x3ff) as f32 / 1024.0,
-        ((h >> 20) & 0x3ff) as f32 / 1024.0,
-    )
-}
-
-/// Upstream `get_spot_position_2d_norm`: the spot position within its cell,
-/// in normalized `[0, 1]` cell coordinates — `lerp(0.5, hash_to_vec2(h),
-/// jitter)`. `jitter = 0` pins the spot to the cell center; any valid jitter
-/// keeps it inside its own cell.
-fn spot_position_norm_2d(cell_x: i32, cell_y: i32, jitter: f32, seed: i32) -> (f32, f32) {
-    let (hx, hy) = spot_hash_to_vec2(spot_hash_2d(cell_x, cell_y, seed));
-    (0.5 + (hx - 0.5) * jitter, 0.5 + (hy - 0.5) * jitter)
-}
-
-/// Upstream `get_spot_position_3d_norm` (see `spot_position_norm_2d`).
-fn spot_position_norm_3d(
-    cell_x: i32,
-    cell_y: i32,
-    cell_z: i32,
-    jitter: f32,
-    seed: i32,
-) -> (f32, f32, f32) {
-    let (hx, hy, hz) = spot_hash_to_vec3(spot_hash_3d(cell_x, cell_y, cell_z, seed));
-    (
-        0.5 + (hx - 0.5) * jitter,
-        0.5 + (hy - 0.5) * jitter,
-        0.5 + (hz - 0.5) * jitter,
-    )
-}
-
-/// Engine-free snapshot of the pinned `ZN_SpotNoise` spot-grid configuration.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct SpotGridConfig {
-    /// Grid cell size (strictly positive finite).
-    cell_size: f32,
-    /// Per-cell center jitter (unit float in `[0, 1]`).
-    jitter: f32,
-    /// Spot radius (strictly positive finite).
-    spot_radius: f32,
-    /// Deterministic seed.
-    seed: i32,
-}
-
-impl SpotGridConfig {
-    /// Validate the pinned property constraints.
-    fn new(cell_size: f32, jitter: f32, spot_radius: f32, seed: i32) -> Result<Self, &'static str> {
-        validate_positive_finite_float(cell_size)?;
-        validate_unit_float(jitter)?;
-        validate_positive_finite_float(spot_radius)?;
-        Ok(Self {
-            cell_size,
-            jitter,
-            spot_radius,
-            seed,
-        })
-    }
-}
-
-/// World-space center of the spot owned by 2D cell `(cell_x, cell_y)` —
-/// upstream `spot_noise_2d`'s `(cell_origin_norm + spot_pos_norm) *
-/// cell_size`. Pure and engine-free; the noise evaluation and the area
-/// enumeration both use it, so they cannot disagree about where spots are.
-fn spot_center_2d(cfg: SpotGridConfig, cell_x: i32, cell_y: i32) -> (f32, f32) {
-    let (nx, ny) = spot_position_norm_2d(cell_x, cell_y, cfg.jitter, cfg.seed);
-    (
-        (cell_x as f32 + nx) * cfg.cell_size,
-        (cell_y as f32 + ny) * cfg.cell_size,
-    )
-}
-
-/// World-space center of the spot owned by 3D cell `(cell_x, cell_y, cell_z)`
-/// (upstream `spot_noise_3d`).
-fn spot_center_3d(cfg: SpotGridConfig, cell_x: i32, cell_y: i32, cell_z: i32) -> (f32, f32, f32) {
-    let (nx, ny, nz) = spot_position_norm_3d(cell_x, cell_y, cell_z, cfg.jitter, cfg.seed);
-    (
-        (cell_x as f32 + nx) * cfg.cell_size,
-        (cell_y as f32 + ny) * cfg.cell_size,
-        (cell_z as f32 + nz) * cfg.cell_size,
-    )
-}
-
-/// 2D spot-noise field value at `(x, y)` — upstream `spot_noise_2d`: 1.0 when
-/// the squared distance to the containing cell's spot center is below
-/// `spot_radius`², 0.0 otherwise. Only the containing cell is checked;
-/// upstream documents border clipping at high jitter as expected.
-fn spot_grid_noise_2d(cfg: SpotGridConfig, x: f32, y: f32) -> f32 {
-    let cell_x = (x / cfg.cell_size).floor() as i32;
-    let cell_y = (y / cfg.cell_size).floor() as i32;
-    let (center_x, center_y) = spot_center_2d(cfg, cell_x, cell_y);
-    let dx = center_x - x;
-    let dy = center_y - y;
-    if dx * dx + dy * dy < cfg.spot_radius * cfg.spot_radius {
-        1.0
-    } else {
-        0.0
-    }
-}
-
-/// 3D spot-noise field value at `(x, y, z)` — upstream `spot_noise_3d`: true
-/// 3D cells (floor on all three axes), a 3-component cell hash and a 3D
-/// squared-distance test against `spot_radius`².
-fn spot_grid_noise_3d(cfg: SpotGridConfig, x: f32, y: f32, z: f32) -> f32 {
-    let cell_x = (x / cfg.cell_size).floor() as i32;
-    let cell_y = (y / cfg.cell_size).floor() as i32;
-    let cell_z = (z / cfg.cell_size).floor() as i32;
-    let (center_x, center_y, center_z) = spot_center_3d(cfg, cell_x, cell_y, cell_z);
-    let dx = center_x - x;
-    let dy = center_y - y;
-    let dz = center_z - z;
-    if dx * dx + dy * dy + dz * dz < cfg.spot_radius * cfg.spot_radius {
-        1.0
-    } else {
-        0.0
-    }
-}
-
-/// Inclusive cell-index range covering `[axis_min, axis_max]` — exactly the
-/// cells whose own spot center can lie inside the interval, because the
-/// jittered center never leaves its cell (`lerp(0.5, hash, jitter)` stays in
-/// `[0, 1]`). The `f32 → i32` cast saturates; over-large spans are rejected
-/// by the workload bound instead.
-fn spot_cell_index_range(axis_min: f32, axis_max: f32, cell_size: f32) -> (i32, i32) {
-    (
-        (axis_min / cell_size).floor() as i32,
-        (axis_max / cell_size).floor() as i32,
-    )
-}
-
-/// Number of cells covered by an index range (always >= 1), with overflow
-/// surfaced as an error.
-fn spot_cell_axis_work(first: i32, last: i32) -> Result<u64, &'static str> {
-    let span =
-        u64::try_from(last.saturating_sub(first)).map_err(|_| "grid cell count overflowed")?;
-    span.checked_add(1).ok_or("grid cell count overflowed")
-}
-
-/// Enumerate the spot centers (exactly one per grid cell) whose jittered
-/// center lies inside `rect = (min_x, min_y, max_x, max_y)`. Inverted or
-/// non-finite rects are errors/empty; the visited-cell count is bounded by
-/// [`MAX_SPOT_GRID_CELLS`].
-fn spot_centers_in_rect(
-    cfg: SpotGridConfig,
-    rect: (f32, f32, f32, f32),
-) -> Result<Vec<(f32, f32)>, &'static str> {
-    let (min_x, min_y, max_x, max_y) = rect;
-    if ![min_x, min_y, max_x, max_y].iter().all(|v| v.is_finite()) {
-        return Err("rect bounds must be finite");
-    }
-    if min_x > max_x || min_y > max_y {
-        return Ok(Vec::new());
-    }
-    let (x_first, x_last) = spot_cell_index_range(min_x, max_x, cfg.cell_size);
-    let (y_first, y_last) = spot_cell_index_range(min_y, max_y, cfg.cell_size);
-    let work = spot_cell_axis_work(x_first, x_last)?
-        .checked_mul(spot_cell_axis_work(y_first, y_last)?)
-        .ok_or("grid cell count overflowed")?;
-    if work > MAX_SPOT_GRID_CELLS {
-        return Err("grid cell count exceeds the script workload limit");
-    }
-    let mut centers = Vec::new();
-    for cell_y in y_first..=y_last {
-        for cell_x in x_first..=x_last {
-            let (center_x, center_y) = spot_center_2d(cfg, cell_x, cell_y);
-            // End-exclusive containment, matching upstream's Rect2::has_point
-            // filter in get_spot_positions_in_area_2d: adjacent rects
-            // partitioning an area report each boundary spot exactly once.
-            if center_x.is_finite()
-                && center_y.is_finite()
-                && center_x >= min_x
-                && center_x < max_x
-                && center_y >= min_y
-                && center_y < max_y
-            {
-                centers.push((center_x, center_y));
-            }
-        }
-    }
-    Ok(centers)
-}
-
-/// Enumerate the spot centers (exactly one per 3D grid cell) whose jittered
-/// center lies inside `aabb = (min_x, min_y, min_z, max_x, max_y, max_z)` —
-/// true 3D cells, matching the 3D noise field (see [`spot_grid_noise_3d`]).
-/// Inverted or non-finite aabbs are errors/empty; the visited
-/// `X * Y * Z` cell count is bounded by [`MAX_SPOT_GRID_CELLS`].
-fn spot_centers_in_aabb(
-    cfg: SpotGridConfig,
-    aabb: (f32, f32, f32, f32, f32, f32),
-) -> Result<Vec<(f32, f32, f32)>, &'static str> {
-    let (min_x, min_y, min_z, max_x, max_y, max_z) = aabb;
-    if ![min_x, min_y, min_z, max_x, max_y, max_z]
-        .iter()
-        .all(|v| v.is_finite())
-    {
-        return Err("aabb bounds must be finite");
-    }
-    if min_x > max_x || min_y > max_y || min_z > max_z {
-        return Ok(Vec::new());
-    }
-    let (x_first, x_last) = spot_cell_index_range(min_x, max_x, cfg.cell_size);
-    let (y_first, y_last) = spot_cell_index_range(min_y, max_y, cfg.cell_size);
-    let (z_first, z_last) = spot_cell_index_range(min_z, max_z, cfg.cell_size);
-    let z_work = spot_cell_axis_work(z_first, z_last)?;
-    let work = spot_cell_axis_work(x_first, x_last)?
-        .checked_mul(spot_cell_axis_work(y_first, y_last)?)
-        .and_then(|xy| xy.checked_mul(z_work))
-        .ok_or("grid cell count overflowed")?;
-    if work > MAX_SPOT_GRID_CELLS {
-        return Err("grid cell count exceeds the script workload limit");
-    }
-    let mut positions = Vec::new();
-    for cell_z in z_first..=z_last {
-        for cell_y in y_first..=y_last {
-            for cell_x in x_first..=x_last {
-                let (center_x, center_y, center_z) = spot_center_3d(cfg, cell_x, cell_y, cell_z);
-                // End-exclusive containment, matching upstream's
-                // AABB::has_point filter (see the 2D variant).
-                if center_x.is_finite()
-                    && center_y.is_finite()
-                    && center_z.is_finite()
-                    && center_x >= min_x
-                    && center_x < max_x
-                    && center_y >= min_y
-                    && center_y < max_y
-                    && center_z >= min_z
-                    && center_z < max_z
-                {
-                    positions.push((center_x, center_y, center_z));
-                }
-            }
-        }
-    }
-    Ok(positions)
-}
-
 /// A 2D noise pattern resource. `sample_2d` returns the raw noise value at a
 /// `(x, z)` point scaled by the resource's `scale`, delegating to the
 /// voxel-core noise sampler.
@@ -2178,8 +2318,9 @@ pub struct NoisePattern2DGD {
     /// Scale (backing field; strictly positive finite).
     scale_value: f32,
     /// Deterministic seed.
-    #[var]
+    #[export]
     seed: i32,
+    #[export]
     #[var(get = get_scale, set = set_scale)]
     scale: PhantomVar<f32>,
 }
@@ -2244,6 +2385,13 @@ pub struct CurveGD {
     /// The real baked curve.
     curve: voxel_core::generators::simple::Curve,
 }
+impl CurveGD {
+    /// A copy of the baked curve for a core generator.
+    pub fn core_curve(&self) -> voxel_core::generators::simple::Curve {
+        self.curve.clone()
+    }
+}
+
 #[godot_api]
 impl IResource for CurveGD {
     fn init(base: Base<Resource>) -> Self {
@@ -2303,629 +2451,6 @@ impl CurveGD {
     }
 }
 
-// === Blocky model variants (5) ===
-
-/// A cube-shaped blocky model. Wraps [`voxel_core::meshers::blocky::BakedModel`]
-/// — `to_baked_model` produces a real solid cube model (empty=false,
-/// culls_neighbors=true) with the configured color, ready for the blocky mesher.
-///
-/// The pinned GDScript-facing properties (`atlas_size_in_tiles`,
-/// `collision_aabbs`, `height`, `mesh_ortho_rotation_index`) and methods
-/// (`get_tile`, `set_tile`) mirror upstream `VoxelBlockyModelCube`
-/// (5828cbeb). They are stored faithfully so GDScript reads round-trip.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyModelCube)]
-pub struct VoxelBlockyModelCubeGD {
-    base: Base<Resource>,
-    #[var]
-    r: f32,
-    #[var]
-    g: f32,
-    #[var]
-    b: f32,
-    #[var]
-    a: f32,
-    /// Pinned `atlas_size_in_tiles` (backing field). Upstream default (16, 16).
-    atlas_size_in_tiles_value: Vector2i,
-    /// Pinned `collision_aabbs` (backing field). Upstream default
-    /// `[AABB(0, 0, 0, 1, 1, 1)]`.
-    collision_aabbs_value: Array<Aabb>,
-    /// Pinned `height` (backing field). Upstream default 1.0.
-    height_value: f32,
-    /// Pinned `mesh_ortho_rotation_index` (backing field). Upstream default 0.
-    mesh_ortho_rotation_index_value: i32,
-    /// The pinned GDScript-facing `atlas_size_in_tiles` property.
-    #[var(get = get_atlas_size_in_tiles, set = set_atlas_size_in_tiles)]
-    atlas_size_in_tiles: PhantomVar<Vector2i>,
-    /// The pinned GDScript-facing `collision_aabbs` property.
-    #[var(get = get_collision_aabbs, set = set_collision_aabbs)]
-    collision_aabbs: PhantomVar<Array<Aabb>>,
-    /// The pinned GDScript-facing `height` property.
-    #[var(get = get_height, set = set_height)]
-    height: PhantomVar<f32>,
-    /// The pinned GDScript-facing `mesh_ortho_rotation_index` property.
-    #[var(get = get_mesh_ortho_rotation_index, set = set_mesh_ortho_rotation_index)]
-    mesh_ortho_rotation_index: PhantomVar<i32>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyModelCubeGD {
-    fn init(base: Base<Resource>) -> Self {
-        // Upstream default collision_aabbs = [AABB(0,0,0,1,1,1)].
-        let mut collision_aabbs_value = Array::new();
-        collision_aabbs_value.push(Aabb::new(
-            Vector3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 1.0, 1.0),
-        ));
-        Self {
-            base,
-            r: 0.5,
-            g: 0.5,
-            b: 0.5,
-            a: 1.0,
-            atlas_size_in_tiles_value: Vector2i::new(16, 16),
-            collision_aabbs_value,
-            height_value: 1.0,
-            mesh_ortho_rotation_index_value: 0,
-            atlas_size_in_tiles: PhantomVar::default(),
-            collision_aabbs: PhantomVar::default(),
-            height: PhantomVar::default(),
-            mesh_ortho_rotation_index: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyModelCubeGD {
-    /// Build a real `BakedModel` for this cube (solid, opaque, culls neighbors).
-    #[func]
-    fn is_solid(&self) -> bool {
-        self.a >= 0.5
-    }
-
-    /// Set the RGBA color.
-    #[func]
-    pub(crate) fn set_color(&mut self, r: f32, g: f32, b: f32, a: f32) {
-        self.r = r;
-        self.g = g;
-        self.b = b;
-        self.a = a;
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyModelCube methods
-    // (upstream 5828cbeb: VoxelBlockyModelCube.xml).
-    // -----------------------------------------------------------------
-
-    /// Get the tile position assigned to `side` in the texture atlas. The Rust
-    /// binding does not yet store per-side tiles; the call is a faithful stub
-    /// returning the default tile (0, 0). Matches upstream's pinned `get_tile`.
-    #[func]
-    fn get_tile(&self, _side: i32) -> Vector2i {
-        Vector2i::ZERO
-    }
-
-    /// Assign a tile position to `side`. The Rust binding does not yet store
-    /// per-side tiles; the call is a faithful no-op stub. Matches upstream's
-    /// pinned `set_tile`.
-    #[func]
-    fn set_tile(&mut self, _side: i32, _position: Vector2i) {
-        // TODO(port): store per-side tile positions and feed them into the
-        // baked model. Currently a no-op so GDScript round-trips correctly.
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyModelCube properties
-    // (upstream 5828cbeb: VoxelBlockyModelCube.xml).
-    // -----------------------------------------------------------------
-
-    /// Reference size of the texture atlas, in tiles (upstream default 16x16).
-    #[func]
-    fn get_atlas_size_in_tiles(&self) -> Vector2i {
-        self.atlas_size_in_tiles_value
-    }
-
-    #[func]
-    fn set_atlas_size_in_tiles(&mut self, size: Vector2i) {
-        self.atlas_size_in_tiles_value = size;
-    }
-
-    /// Collision AABBs of the cube (upstream default `[AABB(0,0,0,1,1,1)]`).
-    #[func]
-    fn get_collision_aabbs(&self) -> Array<Aabb> {
-        self.collision_aabbs_value.clone()
-    }
-
-    #[func]
-    fn set_collision_aabbs(&mut self, aabbs: Array<Aabb>) {
-        self.collision_aabbs_value = aabbs;
-    }
-
-    /// Height of the cube model (upstream default 1.0).
-    #[func]
-    fn get_height(&self) -> f32 {
-        self.height_value
-    }
-
-    #[func]
-    fn set_height(&mut self, height: f32) {
-        self.height_value = height;
-    }
-
-    /// Orthogonal rotation index applied to the mesh when baking
-    /// (upstream default 0).
-    #[func]
-    fn get_mesh_ortho_rotation_index(&self) -> i32 {
-        self.mesh_ortho_rotation_index_value
-    }
-
-    #[func]
-    fn set_mesh_ortho_rotation_index(&mut self, index: i32) {
-        self.mesh_ortho_rotation_index_value = index;
-    }
-}
-
-impl VoxelBlockyModelCubeGD {
-    /// Produce the engine-agnostic [`BakedModel`] for this cube. Used by the
-    /// blocky library binding to assemble a real model table.
-    #[allow(dead_code)]
-    pub fn to_baked_model(&self) -> voxel_core::meshers::blocky::BakedModel {
-        let color = voxel_core::math::Color::new(self.r, self.g, self.b, self.a);
-        let cube = voxel_core::meshers::blocky::solid_cube_model(color);
-        voxel_core::meshers::blocky::apply_ortho_rotation(
-            cube,
-            usize::try_from(self.mesh_ortho_rotation_index_value.max(0)).unwrap_or(0),
-        )
-    }
-}
-
-/// An empty (air) blocky model. `to_baked_model` produces the default empty
-/// model (empty=true, no geometry), the sentinel for passable cells.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyModelEmpty)]
-pub struct VoxelBlockyModelEmptyGD {
-    base: Base<Resource>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyModelEmptyGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self { base }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyModelEmptyGD {
-    /// Whether this model represents air (always true for the empty model).
-    #[func]
-    fn is_air(&self) -> bool {
-        true
-    }
-}
-
-impl VoxelBlockyModelEmptyGD {
-    /// Produce the engine-agnostic empty [`BakedModel`] (air sentinel).
-    #[allow(dead_code)]
-    pub fn to_baked_model(&self) -> voxel_core::meshers::blocky::BakedModel {
-        voxel_core::meshers::blocky::BakedModel::default() // empty == true
-    }
-}
-
-/// A mesh-based blocky model. `to_baked_model` produces a solid model with
-/// the configured transparency and color, ready for the blocky mesher.
-///
-/// The pinned GDScript-facing properties (`mesh`, `mesh_ortho_rotation_index`,
-/// `side_cutout_enabled`, `side_vertex_tolerance`) mirror upstream
-/// `VoxelBlockyModelMesh` (5828cbeb). They are stored faithfully so GDScript
-/// reads round-trip.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyModelMesh)]
-pub struct VoxelBlockyModelMeshGD {
-    base: Base<Resource>,
-    #[var]
-    r: f32,
-    #[var]
-    g: f32,
-    #[var]
-    b: f32,
-    #[var]
-    transparent: bool,
-    /// Pinned `mesh` resource (backing field; `None` until assigned).
-    mesh_resource: Option<Gd<godot::classes::Mesh>>,
-    /// Pinned `mesh_ortho_rotation_index` (backing field). Upstream default 0.
-    mesh_ortho_rotation_index_value: i32,
-    /// Pinned `side_cutout_enabled` (backing field). Upstream default false.
-    side_cutout_enabled_value: bool,
-    /// Pinned `side_vertex_tolerance` (backing field). Upstream default 0.001.
-    side_vertex_tolerance_value: f32,
-    /// The pinned GDScript-facing `mesh` property.
-    #[var(get = get_mesh, set = set_mesh)]
-    mesh: PhantomVar<Option<Gd<godot::classes::Mesh>>>,
-    /// The pinned GDScript-facing `mesh_ortho_rotation_index` property.
-    #[var(get = get_mesh_ortho_rotation_index, set = set_mesh_ortho_rotation_index)]
-    mesh_ortho_rotation_index: PhantomVar<i32>,
-    /// The pinned GDScript-facing `side_cutout_enabled` property.
-    #[var(get = is_side_cutout_enabled, set = set_side_cutout_enabled)]
-    side_cutout_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `side_vertex_tolerance` property.
-    #[var(get = get_side_vertex_tolerance, set = set_side_vertex_tolerance)]
-    side_vertex_tolerance: PhantomVar<f32>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyModelMeshGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            r: 0.7,
-            g: 0.7,
-            b: 0.7,
-            transparent: false,
-            mesh_resource: None,
-            mesh_ortho_rotation_index_value: 0,
-            side_cutout_enabled_value: false,
-            side_vertex_tolerance_value: 0.001,
-            mesh: PhantomVar::default(),
-            mesh_ortho_rotation_index: PhantomVar::default(),
-            side_cutout_enabled: PhantomVar::default(),
-            side_vertex_tolerance: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyModelMeshGD {
-    /// Whether this mesh model is transparent.
-    #[func]
-    fn is_transparent(&self) -> bool {
-        self.transparent
-    }
-
-    #[func]
-    fn set_color(&mut self, r: f32, g: f32, b: f32) {
-        self.r = r;
-        self.g = g;
-        self.b = b;
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyModelMesh properties
-    // (upstream 5828cbeb: VoxelBlockyModelMesh.xml).
-    // -----------------------------------------------------------------
-
-    /// Mesh used by this model (`None` until assigned).
-    #[func]
-    fn get_mesh(&self) -> Option<Gd<godot::classes::Mesh>> {
-        self.mesh_resource.clone()
-    }
-
-    #[func]
-    fn set_mesh(&mut self, mesh: Option<Gd<godot::classes::Mesh>>) {
-        self.mesh_resource = mesh;
-    }
-
-    /// Orthogonal rotation applied to the mesh when baking (upstream default 0).
-    #[func]
-    fn get_mesh_ortho_rotation_index(&self) -> i32 {
-        self.mesh_ortho_rotation_index_value
-    }
-
-    #[func]
-    fn set_mesh_ortho_rotation_index(&mut self, index: i32) {
-        self.mesh_ortho_rotation_index_value = index;
-    }
-
-    /// When enabled, occluded side geometry is cut away (upstream default false).
-    #[func]
-    fn is_side_cutout_enabled(&self) -> bool {
-        self.side_cutout_enabled_value
-    }
-
-    #[func]
-    fn set_side_cutout_enabled(&mut self, enabled: bool) {
-        self.side_cutout_enabled_value = enabled;
-    }
-
-    /// Margin below which triangles near a voxel side are considered on it
-    /// (upstream default 0.001).
-    #[func]
-    fn get_side_vertex_tolerance(&self) -> f32 {
-        self.side_vertex_tolerance_value
-    }
-
-    #[func]
-    fn set_side_vertex_tolerance(&mut self, tolerance: f32) {
-        self.side_vertex_tolerance_value = tolerance;
-    }
-}
-
-impl VoxelBlockyModelMeshGD {
-    /// Produce the engine-agnostic [`BakedModel`]. Assigned Godot mesh
-    /// triangles become the interior surface; otherwise a solid cube.
-    pub fn to_baked_model(&self) -> voxel_core::meshers::blocky::BakedModel {
-        let color = voxel_core::math::Color::from_rgb(self.r, self.g, self.b);
-        let ortho = usize::try_from(self.mesh_ortho_rotation_index_value.max(0)).unwrap_or(0);
-        let mut m = if let Some(geometry) = self
-            .mesh_resource
-            .as_ref()
-            .and_then(extract_blocky_mesh_geometry)
-        {
-            let mut model = voxel_core::meshers::blocky::bake_mesh_model(
-                &geometry,
-                ortho,
-                self.side_vertex_tolerance_value,
-                self.side_cutout_enabled_value,
-            );
-            model.color = color;
-            model
-        } else {
-            let cube = voxel_core::meshers::blocky::solid_cube_model(color);
-            let mut model = voxel_core::meshers::blocky::apply_ortho_rotation(cube, ortho);
-            model.cutout_sides_enabled = self.side_cutout_enabled_value;
-            model
-        };
-        m.is_transparent = self.transparent;
-        m.culls_neighbors = !self.transparent;
-        m.cutout_sides_enabled = self.side_cutout_enabled_value;
-        if self.transparent {
-            m.transparency_index = 1;
-        }
-        m
-    }
-}
-
-const MAX_BAKED_MESH_VERTICES: usize = 65_536;
-
-fn extract_blocky_mesh_geometry(
-    mesh: &Gd<godot::classes::Mesh>,
-) -> Option<voxel_core::meshers::blocky::MeshGeometry> {
-    use godot::classes::mesh::ArrayType;
-    if mesh.get_surface_count() <= 0 {
-        return None;
-    }
-    let arrays = mesh.surface_get_arrays(0);
-    let array_index = |kind: ArrayType| usize::try_from(kind.ord()).unwrap_or(0);
-    let vertices = arrays
-        .get(array_index(ArrayType::VERTEX))?
-        .try_to::<PackedVector3Array>()
-        .ok()?;
-    if vertices.is_empty() || vertices.len() > MAX_BAKED_MESH_VERTICES {
-        return None;
-    }
-    let normals = arrays
-        .get(array_index(ArrayType::NORMAL))
-        .and_then(|value| value.try_to::<PackedVector3Array>().ok())
-        .unwrap_or_default();
-    let uvs = arrays
-        .get(array_index(ArrayType::TEX_UV))
-        .and_then(|value| value.try_to::<PackedVector2Array>().ok())
-        .unwrap_or_default();
-    let indices = arrays
-        .get(array_index(ArrayType::INDEX))
-        .and_then(|value| value.try_to::<PackedInt32Array>().ok())
-        .unwrap_or_default();
-    let mut geometry = voxel_core::meshers::blocky::MeshGeometry::default();
-    for vertex in vertices.as_slice() {
-        geometry.positions.push(voxel_core::math::Vector3f::new(
-            vertex.x, vertex.y, vertex.z,
-        ));
-    }
-    if normals.len() == vertices.len() {
-        for normal in normals.as_slice() {
-            geometry.normals.push(voxel_core::math::Vector3f::new(
-                normal.x, normal.y, normal.z,
-            ));
-        }
-    }
-    if uvs.len() == vertices.len() {
-        for uv in uvs.as_slice() {
-            geometry
-                .uvs
-                .push(voxel_core::math::Vector2f::new(uv.x, uv.y));
-        }
-    }
-    if indices.is_empty() {
-        geometry.indices = (0..i32::try_from(vertices.len()).unwrap_or(0)).collect();
-    } else {
-        geometry.indices.extend_from_slice(indices.as_slice());
-    }
-    Some(geometry)
-}
-
-/// A fluid blocky model (water/lava). `to_baked_model` produces a model
-/// flagged as fluid with the given fluid level and flow parameters.
-///
-/// The pinned GDScript-facing properties (`fluid`, `level`) and the
-/// `MAX_LEVELS` constant mirror upstream `VoxelBlockyModelFluid` (5828cbeb).
-/// They are stored faithfully so GDScript reads round-trip.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyModelFluid)]
-pub struct VoxelBlockyModelFluidGD {
-    base: Base<Resource>,
-    /// Fluid level (0-8). Plain field exposed via get/set_fluid_level #[func]s.
-    fluid_level: i32,
-    /// Pinned `fluid` resource (backing field; `None` until assigned).
-    fluid_resource: Option<Gd<VoxelBlockyFluidGD>>,
-    /// Pinned `level` (backing field). Upstream default 0.
-    level_value: i32,
-    /// The pinned GDScript-facing `fluid` property.
-    #[var(get = get_fluid, set = set_fluid)]
-    fluid: PhantomVar<Option<Gd<VoxelBlockyFluidGD>>>,
-    /// The pinned GDScript-facing `level` property.
-    #[var(get = get_level, set = set_level)]
-    level: PhantomVar<i32>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyModelFluidGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            fluid_level: 8,
-            fluid_resource: None,
-            level_value: 0,
-            fluid: PhantomVar::default(),
-            level: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyModelFluidGD {
-    /// Maximum amount of supported fluid levels (canonical `MAX_LEVELS`).
-    #[constant]
-    const MAX_LEVELS: i64 = 256;
-
-    /// Get the fluid level (0-8).
-    #[func]
-    fn get_fluid_level(&self) -> i32 {
-        self.fluid_level
-    }
-
-    /// Set the fluid level (clamped 0-8).
-    #[func]
-    fn set_fluid_level(&mut self, level: i32) {
-        self.fluid_level = level.clamp(0, 8);
-    }
-
-    /// Whether this is a fluid model.
-    #[func]
-    fn is_fluid(&self) -> bool {
-        true
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyModelFluid properties
-    // (upstream 5828cbeb: VoxelBlockyModelFluid.xml).
-    // -----------------------------------------------------------------
-
-    /// Which fluid this model is part of (`None` until assigned).
-    #[func]
-    fn get_fluid(&self) -> Option<Gd<VoxelBlockyFluidGD>> {
-        self.fluid_resource.clone()
-    }
-
-    #[func]
-    fn set_fluid(&mut self, fluid: Option<Gd<VoxelBlockyFluidGD>>) {
-        self.fluid_resource = fluid;
-    }
-
-    /// Fluid level, usually how much fluid the model contains. Levels should
-    /// start from 0 and must be lower than 256 (upstream default 0).
-    #[func]
-    fn get_level(&self) -> i32 {
-        self.level_value
-    }
-
-    #[func]
-    fn set_level(&mut self, level: i32) {
-        // Upstream contract: levels must be lower than MAX_LEVELS (256).
-        self.level_value = level.clamp(0, 255);
-    }
-}
-
-impl VoxelBlockyModelFluidGD {
-    /// Produce the engine-agnostic fluid-flagged [`BakedModel`].
-    #[allow(dead_code)]
-    pub fn to_baked_model(&self) -> voxel_core::meshers::blocky::BakedModel {
-        voxel_core::meshers::blocky::BakedModel {
-            color: voxel_core::math::Color::from_rgb(0.2, 0.4, 0.8),
-            empty: false,
-            is_transparent: true,
-            transparency_index: 1,
-            fluid_index: 0,
-            fluid_level: self.fluid_level.clamp(0, 255) as u8,
-            ..voxel_core::meshers::blocky::BakedModel::default()
-        }
-    }
-}
-
-/// A fluid type for blocky terrain. The functional API reports flow state.
-///
-/// The pinned GDScript-facing properties (`dip_when_flowing_down`,
-/// `material`) mirror upstream `VoxelBlockyFluid` (5828cbeb). They are stored
-/// faithfully so GDScript reads round-trip.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyFluid)]
-pub struct VoxelBlockyFluidGD {
-    base: Base<Resource>,
-    flowing: bool,
-    flow_level: i32,
-    /// Pinned `dip_when_flowing_down` (backing field). Upstream default false.
-    dip_when_flowing_down_value: bool,
-    /// Pinned `material` resource (backing field; `None` until assigned).
-    material_resource: Option<Gd<godot::classes::Material>>,
-    /// The pinned GDScript-facing `dip_when_flowing_down` property.
-    #[var(get = get_dip_when_flowing_down, set = set_dip_when_flowing_down)]
-    dip_when_flowing_down: PhantomVar<bool>,
-    /// The pinned GDScript-facing `material` property.
-    #[var(get = get_material, set = set_material)]
-    material: PhantomVar<Option<Gd<godot::classes::Material>>>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyFluidGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            flowing: false,
-            flow_level: 8,
-            dip_when_flowing_down_value: false,
-            material_resource: None,
-            dip_when_flowing_down: PhantomVar::default(),
-            material: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyFluidGD {
-    /// Whether this fluid is currently flowing (spreading).
-    #[func]
-    fn is_flowing(&self) -> bool {
-        self.flowing
-    }
-
-    #[func]
-    fn set_flowing(&mut self, flowing: bool) {
-        self.flowing = flowing;
-    }
-
-    /// The flow level (0-8, 8 = full block).
-    #[func]
-    fn get_flow_level(&self) -> i32 {
-        self.flow_level
-    }
-
-    #[func]
-    fn set_flow_level(&mut self, level: i32) {
-        self.flow_level = level.clamp(0, 8);
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyFluid properties
-    // (upstream 5828cbeb: VoxelBlockyFluid.xml).
-    // -----------------------------------------------------------------
-
-    /// When enabled, fluid voxels flowing downwards take a "pushed down" shape
-    /// with steeper slopes (upstream default false).
-    #[func]
-    fn get_dip_when_flowing_down(&self) -> bool {
-        self.dip_when_flowing_down_value
-    }
-
-    #[func]
-    fn set_dip_when_flowing_down(&mut self, enabled: bool) {
-        self.dip_when_flowing_down_value = enabled;
-    }
-
-    /// Material used by all states of the fluid (`None` until assigned).
-    #[func]
-    fn get_material(&self) -> Option<Gd<godot::classes::Material>> {
-        self.material_resource.clone()
-    }
-
-    #[func]
-    fn set_material(&mut self, material: Option<Gd<godot::classes::Material>>) {
-        self.material_resource = material;
-    }
-}
-
 // === Graph editor resources (5) ===
 
 /// A graph node descriptor. The functional API validates the node type name
@@ -2934,7 +2459,7 @@ impl VoxelBlockyFluidGD {
 #[class(base = Resource, tool, rename = VoxelGraphNode)]
 pub struct VoxelGraphNodeGD {
     base: Base<Resource>,
-    #[var]
+    #[export]
     node_type: GString,
 }
 #[godot_api]
@@ -3010,7 +2535,7 @@ impl VoxelGraphConnectionGD {
 #[class(base = Resource, tool, rename = VoxelGraphPreview)]
 pub struct VoxelGraphPreviewGD {
     base: Base<Resource>,
-    #[var]
+    #[export]
     resolution: i32,
 }
 #[godot_api]
@@ -3129,7 +2654,8 @@ impl VoxelGraphEditorWindowGD {
 #[class(base = Resource, tool, rename = VoxelStreamSQLite)]
 pub struct VoxelStreamSQLiteGD {
     base: Base<Resource>,
-    #[var]
+    #[export]
+    #[var(hint = FILE)]
     database_path: GString,
 }
 #[godot_api]
@@ -3137,7 +2663,7 @@ impl IResource for VoxelStreamSQLiteGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            database_path: "res://data/voxels.db".to_godot(),
+            database_path: GString::new(),
         }
     }
 }
@@ -3151,222 +2677,1003 @@ impl VoxelStreamSQLiteGD {
     }
 }
 
-/// MagicaVoxel `.vox` loader. The functional API reports format support.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelVoxLoader)]
-pub struct VoxelVoxLoaderGD {
-    base: Base<Resource>,
+/// Reads the first model of the vox file in `bytes` into `voxels`, each
+/// voxel as `values` tells (see [`voxel_core::format::vox::write_model`]).
+/// What `load_from_file` does once the file is read, with the parsed file
+/// back for its palette.
+fn load_vox_model(
+    bytes: &[u8],
+    voxels: &mut voxel_core::storage::VoxelBuffer,
+    channel: usize,
+    values: VoxelValues,
+) -> Result<voxel_core::format::vox::Data, VoxLoadFailure> {
+    let data = voxel_core::format::vox::parse(bytes).map_err(VoxLoadFailure::Parse)?;
+    voxel_core::format::vox::write_model(&data, voxels, channel, values).map_err(
+        |WriteModelError::UnsupportedDepth(depth)| VoxLoadFailure::UnsupportedDepth(depth),
+    )?;
+    Ok(data)
 }
+
+/// Why a vox file did not become a buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VoxLoadFailure {
+    /// The file is not one the parser reads.
+    Parse(VoxError),
+    /// The channel holds 32 or 64 bits a voxel.
+    UnsupportedDepth(ChannelDepth),
+}
+
+impl VoxLoadFailure {
+    /// The `Error` code `load_from_file` returns for it.
+    fn code(&self) -> godot::global::Error {
+        match self {
+            Self::Parse(VoxError::BadHeader) | Self::Parse(VoxError::UnexpectedEof) => {
+                godot::global::Error::ERR_PARSE_ERROR
+            }
+            Self::Parse(_) => godot::global::Error::ERR_INVALID_DATA,
+            Self::UnsupportedDepth(_) => godot::global::Error::ERR_INVALID_PARAMETER,
+        }
+    }
+}
+
+/// Loads the first model of a MagicaVoxel `.vox` file into a `VoxelBuffer`.
+#[derive(GodotClass)]
+#[class(base = RefCounted, tool, rename = VoxelVoxLoader)]
+pub struct VoxelVoxLoaderGD {
+    base: Base<RefCounted>,
+}
+
 #[godot_api]
-impl IResource for VoxelVoxLoaderGD {
-    fn init(base: Base<Resource>) -> Self {
+impl IRefCounted for VoxelVoxLoaderGD {
+    fn init(base: Base<RefCounted>) -> Self {
         Self { base }
     }
 }
 
 #[godot_api]
 impl VoxelVoxLoaderGD {
-    /// Whether this loader supports the given file extension (`.vox`).
+    /// Whether this loader supports the given file extension (`.vox`). Not
+    /// upstream's.
     #[func]
     fn supports_extension(&self, ext: GString) -> bool {
         ext.to_string().eq_ignore_ascii_case("vox")
     }
 
-    // -----------------------------------------------------------------
-    // Pinned VoxelVoxLoader method
-    // (upstream 5828cbeb: VoxelVoxLoader.xml).
-    // -----------------------------------------------------------------
-
-    /// Loads voxels from the first model found in a `.vox` file and stores it
-    /// in a single [VoxelBuffer] (canonical `load_from_file`). Other models
-    /// are not loaded. Returns a Godot `Error` enum code: `OK` (0) on success,
-    /// or an `ERR_*` code on failure.
+    /// Loads the voxels of the first model in the `.vox` file at `fpath` into
+    /// `voxels`, which takes the model's size and loses what it held. The
+    /// other models of the file are not loaded, and the transform of this
+    /// one is not considered.
     ///
-    /// `dst_channel` defaults to 2 (the `Type` channel) matching upstream.
+    /// The voxels go to `dst_channel`, the color channel by default. With a
+    /// `palette`, each voxel is its index in the palette of the file, which
+    /// the palette then holds. Without one, each voxel is its color, packed
+    /// into 2 bits a component where the channel holds 8 bits, and 4 where
+    /// it holds 16. A channel of another depth is refused.
+    ///
+    /// Returns an `Error` code, `OK` once the model is loaded.
     #[func]
     fn load_from_file(
         fpath: GString,
-        mut voxels: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        voxels: Option<Gd<crate::voxel_buffer::VoxelBufferGD>>,
         palette: Option<Gd<crate::resources::VoxelColorPaletteGD>>,
-        dst_channel: i32,
+        #[opt(default = 2)] dst_channel: i32,
     ) -> i32 {
         use godot::obj::EngineEnum;
-        let path_str = fpath.to_string();
-        if path_str.is_empty() {
-            godot_error!("VoxelVoxLoader.load_from_file: path must not be empty");
-            return godot::global::Error::FAILED.ord();
-        }
-        let bytes = match std::fs::read(&path_str) {
-            Ok(b) => b,
-            Err(err) => {
-                godot_error!("VoxelVoxLoader.load_from_file: could not read '{path_str}' ({err})");
-                return godot::global::Error::ERR_FILE_CANT_OPEN.ord();
-            }
-        };
-        let data = match voxel_core::format::vox::parse(&bytes) {
-            Ok(d) => d,
-            Err(err) => {
-                godot_error!(
-                    "VoxelVoxLoader.load_from_file: failed to parse '{path_str}' ({err:?})"
-                );
-                return godot::global::Error::ERR_PARSE_ERROR.ord();
-            }
-        };
-        if data.model_count() == 0 {
-            godot_error!("VoxelVoxLoader.load_from_file: no models found in '{path_str}'");
-            return godot::global::Error::ERR_FILE_CORRUPT.ord();
-        }
-        let model = data.model(0);
-        let Ok(channel) = crate::voxel_buffer::validate_channel(dst_channel) else {
-            godot_error!(
-                "VoxelVoxLoader.load_from_file: invalid destination channel ({dst_channel})"
-            );
+        let Some(mut voxels) = voxels else {
+            godot_error!("VoxelVoxLoader.load_from_file: `voxels` is needed");
             return godot::global::Error::ERR_INVALID_PARAMETER.ord();
         };
-        // Write the first model's voxels into the buffer at its origin. The
-        // model's `color_indexes` are laid out in ZXY order
-        // (`y + sy*(x + sx*z)`); iterate the model's own dimensions and clamp
-        // against the buffer size.
-        let msize = model.size;
-        let mut bound = voxels.bind_mut();
-        let core = bound.core_buffer_mut();
-        let bsize = core.size();
-        let max_x = msize.x.min(bsize.x).max(0);
-        let max_y = msize.y.min(bsize.y).max(0);
-        let max_z = msize.z.min(bsize.z).max(0);
-        for z in 0..max_z {
-            for x in 0..max_x {
-                for y in 0..max_y {
-                    let idx =
-                        voxel_core::math::Vector3i::zxy_index_scalars(x, y, z, msize.x, msize.y)
-                            as usize;
-                    if idx >= model.color_indexes.len() {
-                        continue;
-                    }
-                    let color_index = model.color_indexes[idx];
-                    // MagicaVoxel palette index 0 is unused; the parser maps
-                    // other indices to 0-based slots. Store the index directly.
-                    if color_index == 0 {
-                        continue;
-                    }
-                    let value = u64::from(color_index);
-                    core.set_voxel(value, x, y, z, channel);
+        let Ok(channel) = crate::voxel_buffer::validate_channel(dst_channel) else {
+            godot_error!("VoxelVoxLoader.load_from_file: {dst_channel} is no channel");
+            return godot::global::Error::ERR_INVALID_PARAMETER.ord();
+        };
+        let Some(mut file) = FileAccess::open(&fpath, godot::classes::file_access::ModeFlags::READ)
+        else {
+            let error = FileAccess::get_open_error();
+            godot_error!(
+                "VoxelVoxLoader.load_from_file: '{fpath}' could not be opened ({error:?})"
+            );
+            return error.ord();
+        };
+        let length = i64::try_from(file.get_length()).unwrap_or(i64::MAX);
+        let bytes = file.get_buffer(length);
+
+        let values = if palette.is_some() {
+            VoxelValues::Index
+        } else {
+            VoxelValues::PackedColor
+        };
+        let data = {
+            let mut bound = voxels.bind_mut();
+            match load_vox_model(bytes.as_slice(), bound.core_buffer_mut(), channel, values) {
+                Ok(data) => data,
+                Err(error) => {
+                    let message = match &error {
+                        VoxLoadFailure::Parse(error) => format!("{error}"),
+                        VoxLoadFailure::UnsupportedDepth(depth) => {
+                            format!("the channel holds {depth:?}, where 8 or 16 bits are needed")
+                        }
+                    };
+                    godot_error!(
+                        "VoxelVoxLoader.load_from_file: '{fpath}' was not loaded: {message}"
+                    );
+                    return error.code().ord();
                 }
             }
-        }
-        drop(bound);
-        // Palette handling: when provided, copy the file palette into the
-        // VoxelColorPalette resource so GDScript reads round-trip.
-        if let Some(mut palette_gd) = palette {
-            let mut palette_gd = palette_gd.bind_mut();
-            for (i, color) in data.palette().iter().enumerate() {
-                palette_gd.set_color8(i, *color);
+        };
+        // The palette takes the colors of the file.
+        if let Some(mut palette) = palette {
+            let palette = &mut *palette.bind_mut();
+            for (index, color) in data.palette().iter().enumerate() {
+                palette.set_color8(index, *color);
             }
         }
         godot::global::Error::OK.ord()
     }
 }
 
-// === Instance subtypes (3) ===
+// === Instance library items with a look of their own ===
 
+/// Levels of detail the meshes of an item can have.
+pub(crate) const MAX_MESH_LODS: usize = 4;
+
+/// An item shown with a `MultiMesh`: one mesh drawn once per instance, with
+/// coarser meshes for distant ones. Upstream derives it from
+/// `VoxelInstanceLibraryItem`, a sibling class here, so it holds the same
+/// surface.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = VoxelInstanceLibraryMultiMeshItem)]
 pub struct VoxelInstanceLibraryMultiMeshItemGD {
     base: Base<Resource>,
-    #[var]
-    mesh_instance_count: i32,
+    pub(crate) common: crate::resources::InstanceItemCommon,
+    /// The meshes of the levels of detail, the finest first.
+    pub(crate) meshes: [Option<Gd<Mesh>>; MAX_MESH_LODS],
+    /// How far from the viewer each mesh takes over, as a share of the view
+    /// distance.
+    pub(crate) distance_ratios: [f32; MAX_MESH_LODS],
+    pub(crate) material_override_value: Option<Gd<Material>>,
+    pub(crate) render_layer_value: i64,
+    pub(crate) cast_shadow_value: i64,
+    pub(crate) gi_mode_value: i64,
+    pub(crate) hide_beyond_max_lod_value: bool,
+    pub(crate) removal_behavior_value: i64,
+    pub(crate) removal_scene_value: Option<Gd<PackedScene>>,
+    /// The scene the item was set up from, when it was.
+    pub(crate) scene_value: Option<Gd<PackedScene>>,
+    /// How far from a viewer the instances have colliders: within that
+    /// distance, at every distance when negative, never when zero.
+    pub(crate) collision_distance_value: f32,
+    pub(crate) collision_layer_value: i64,
+    pub(crate) collision_mask_value: i64,
+    /// Each collision shape of an instance, and its transform on the
+    /// instance.
+    pub(crate) collision_shape_list: Vec<(Gd<Shape3D>, Transform3D)>,
+    /// The groups the collider nodes of the instances join.
+    pub(crate) collider_group_names: Vec<StringName>,
+    /// Name of the item, by which the library finds it.
+    #[export]
+    #[var(get = get_item_name, set = set_item_name)]
+    name: PhantomVar<GString>,
+    /// LOD index of the terrain blocks the item spawns in.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0,8,1", get = get_lod_index, set = set_lod_index)]
+    lod_index: PhantomVar<i32>,
+    /// Generator picking where the item spawns.
+    #[export]
+    #[var(get = get_generator, set = set_generator)]
+    generator: PhantomVar<Option<Gd<Resource>>>,
+    /// Whether the item is saved across sessions.
+    #[export]
+    #[var(get = is_persistent, set = set_persistent)]
+    persistent: PhantomVar<bool>,
+    /// Threshold above which the SDF counts as air for the floating check.
+    #[export_group(name = "Auto-removal detection")]
+    #[export]
+    #[var(get = get_floating_sdf_threshold, set = set_floating_sdf_threshold)]
+    floating_sdf_threshold: PhantomVar<f32>,
+    /// Offset along the instance's upward axis for the floating check.
+    #[export]
+    #[var(
+        get = get_floating_sdf_offset_along_normal,
+        set = set_floating_sdf_offset_along_normal
+    )]
+    floating_sdf_offset_along_normal: PhantomVar<f32>,
+    /// The scene the item was set up from: its meshes and look are taken
+    /// from it when it is assigned.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "PackedScene", get = get_scene, set = set_scene)]
+    scene: PhantomVar<Option<Gd<PackedScene>>>,
+    /// How far from a viewer the instances have colliders: within that
+    /// distance, at every distance when negative, never when zero.
+    #[export]
+    #[var(get = get_collision_distance, set = set_collision_distance)]
+    collision_distance: PhantomVar<f32>,
+    /// The mesh of the finest level of detail.
+    #[export_group(name = "Manual settings")]
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Mesh", get = _get_mesh_lod0, set = _set_mesh_lod0)]
+    mesh: PhantomVar<Option<Gd<Mesh>>>,
+    /// The mesh of the second level of detail.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Mesh", get = _get_mesh_lod1, set = _set_mesh_lod1)]
+    mesh_lod1: PhantomVar<Option<Gd<Mesh>>>,
+    /// The mesh of the third level of detail.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Mesh", get = _get_mesh_lod2, set = _set_mesh_lod2)]
+    mesh_lod2: PhantomVar<Option<Gd<Mesh>>>,
+    /// The mesh of the fourth level of detail.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Mesh", get = _get_mesh_lod3, set = _set_mesh_lod3)]
+    mesh_lod3: PhantomVar<Option<Gd<Mesh>>>,
+    /// Render layer the instances are drawn on, as a bitmask.
+    #[export]
+    #[var(hint = LAYERS_3D_RENDER, get = get_render_layer, set = set_render_layer)]
+    render_layer: PhantomVar<i64>,
+    /// Material drawn instead of the meshes' own.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Material", get = get_material_override, set = set_material_override)]
+    material_override: PhantomVar<Option<Gd<Material>>>,
+    /// How the instances cast shadows: off, on, double-sided or shadows
+    /// only.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Off,On,Double-Sided,Shadows Only", get = get_cast_shadows_setting, set = set_cast_shadows_setting)]
+    cast_shadow: PhantomVar<i64>,
+    /// How the instances take global illumination.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Disabled,Static (VoxelGI/SDFGI/LightmapGI),Dynamic (VoxelGI only)", get = get_gi_mode, set = set_gi_mode)]
+    gi_mode: PhantomVar<i64>,
+    /// The physics layers the colliders of the instances are on, as a bitmask.
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_layer, set = set_collision_layer)]
+    collision_layer: PhantomVar<i64>,
+    /// The physics layers the colliders of the instances collide with, as a
+    /// bitmask.
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_mask, set = set_collision_mask)]
+    collision_mask: PhantomVar<i64>,
+    /// The collision shapes of an instance and where each sits on it: a
+    /// shape, then its transform relative to the instance. An instance whose
+    /// item has none gets no collider.
+    #[export]
+    #[var(get = get_collision_shapes, set = set_collision_shapes)]
+    collision_shapes: PhantomVar<VarArray>,
+    /// How far the finest mesh stays, as a share of the view distance.
+    #[export_group(name = "Mesh LOD settings")]
+    #[export]
+    #[var(usage_flags = [EDITOR], get = _get_mesh_lod0_distance_ratio, set = _set_mesh_lod0_distance_ratio)]
+    mesh_lod0_distance_ratio: PhantomVar<f32>,
+    /// How far the second mesh stays, as a share of the view distance.
+    #[export]
+    #[var(usage_flags = [EDITOR], get = _get_mesh_lod1_distance_ratio, set = _set_mesh_lod1_distance_ratio)]
+    mesh_lod1_distance_ratio: PhantomVar<f32>,
+    /// How far the third mesh stays, as a share of the view distance.
+    #[export]
+    #[var(usage_flags = [EDITOR], get = _get_mesh_lod2_distance_ratio, set = _set_mesh_lod2_distance_ratio)]
+    mesh_lod2_distance_ratio: PhantomVar<f32>,
+    /// How far the fourth mesh stays, as a share of the view distance.
+    #[export]
+    #[var(usage_flags = [EDITOR], get = _get_mesh_lod3_distance_ratio, set = _set_mesh_lod3_distance_ratio)]
+    mesh_lod3_distance_ratio: PhantomVar<f32>,
+    /// The four distances at which the meshes take over.
+    #[export]
+    #[var(
+        usage_flags = [STORAGE],
+        get = _get_mesh_lod_distance_ratios,
+        set = _set_mesh_lod_distance_ratios
+    )]
+    _mesh_lod_distance_ratios: PhantomVar<PackedFloat32Array>,
+    /// Whether instances beyond the coarsest mesh are not drawn at all.
+    #[export]
+    #[var(get = get_hide_beyond_max_lod, set = set_hide_beyond_max_lod)]
+    hide_beyond_max_lod: PhantomVar<bool>,
+    /// What takes the place of a removed instance: none, a scene, or a call
+    /// of `_on_instance_removed`.
+    #[export_group(name = "Removal")]
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,Instantiate,Callback", get = get_removal_behavior, set = set_removal_behavior)]
+    removal_behavior: PhantomVar<i64>,
+    /// The scene instantiated in place of a removed instance, for
+    /// `REMOVAL_BEHAVIOR_INSTANTIATE`.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "PackedScene", get = get_removal_scene, set = set_removal_scene)]
+    removal_scene: PhantomVar<Option<Gd<PackedScene>>>,
+    /// Placement density.
+    #[export]
+    #[var(get = get_density, set = set_density)]
+    density: PhantomVar<f32>,
+    /// Minimum random scale.
+    #[export]
+    #[var(get = get_min_scale, set = set_min_scale)]
+    min_scale: PhantomVar<f32>,
+    /// Maximum random scale.
+    #[export]
+    #[var(get = get_max_scale, set = set_max_scale)]
+    max_scale: PhantomVar<f32>,
+    /// Whether instances follow the slope they stand on.
+    #[export]
+    #[var(get = get_snap_to_normal, set = set_snap_to_normal)]
+    snap_to_normal: PhantomVar<bool>,
 }
+
 #[godot_api]
 impl IResource for VoxelInstanceLibraryMultiMeshItemGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            mesh_instance_count: 100,
+            common: Default::default(),
+            meshes: [const { None }; MAX_MESH_LODS],
+            distance_ratios: [0.2, 0.35, 0.6, 1.0],
+            material_override_value: None,
+            render_layer_value: 1,
+            cast_shadow_value: 1,
+            gi_mode_value: 1,
+            hide_beyond_max_lod_value: false,
+            removal_behavior_value: 0,
+            removal_scene_value: None,
+            scene_value: None,
+            collision_distance_value: -1.0,
+            collision_layer_value: 1,
+            collision_mask_value: 1,
+            collision_shape_list: Vec::new(),
+            collider_group_names: Vec::new(),
+            density: PhantomVar::default(),
+            min_scale: PhantomVar::default(),
+            max_scale: PhantomVar::default(),
+            snap_to_normal: PhantomVar::default(),
+            floating_sdf_offset_along_normal: PhantomVar::default(),
+            floating_sdf_threshold: PhantomVar::default(),
+            generator: PhantomVar::default(),
+            lod_index: PhantomVar::default(),
+            name: PhantomVar::default(),
+            persistent: PhantomVar::default(),
+            mesh: PhantomVar::default(),
+            mesh_lod1: PhantomVar::default(),
+            mesh_lod2: PhantomVar::default(),
+            mesh_lod3: PhantomVar::default(),
+            mesh_lod0_distance_ratio: PhantomVar::default(),
+            mesh_lod1_distance_ratio: PhantomVar::default(),
+            mesh_lod2_distance_ratio: PhantomVar::default(),
+            mesh_lod3_distance_ratio: PhantomVar::default(),
+            _mesh_lod_distance_ratios: PhantomVar::default(),
+            material_override: PhantomVar::default(),
+            render_layer: PhantomVar::default(),
+            cast_shadow: PhantomVar::default(),
+            gi_mode: PhantomVar::default(),
+            hide_beyond_max_lod: PhantomVar::default(),
+            removal_behavior: PhantomVar::default(),
+            removal_scene: PhantomVar::default(),
+            scene: PhantomVar::default(),
+            collision_distance: PhantomVar::default(),
+            collision_layer: PhantomVar::default(),
+            collision_mask: PhantomVar::default(),
+            collision_shapes: PhantomVar::default(),
         }
     }
 }
 
-#[godot_api]
-impl VoxelInstanceLibraryMultiMeshItemGD {
-    /// Whether the multimesh item has any instances configured.
+crate::resources::instance_item_impl!(VoxelInstanceLibraryMultiMeshItemGD, common, {
+    /// Levels of detail the meshes of an item can have.
+    #[constant]
+    const MAX_MESH_LODS: i64 = 4;
+    /// Removed instances just disappear.
+    #[constant]
+    const REMOVAL_BEHAVIOR_NONE: i64 = 0;
+    /// A scene takes the place of each removed instance.
+    #[constant]
+    const REMOVAL_BEHAVIOR_INSTANTIATE: i64 = 1;
+    /// `_on_instance_removed` is called for each removed instance.
+    #[constant]
+    const REMOVAL_BEHAVIOR_CALLBACK: i64 = 2;
+
+    /// The mesh of a level of detail, the finest first.
     #[func]
-    fn has_instances(&self) -> bool {
-        self.mesh_instance_count > 0
+    fn get_mesh(&self, mesh_lod_index: i64) -> Option<Gd<Mesh>> {
+        usize::try_from(mesh_lod_index)
+            .ok()
+            .and_then(|index| self.meshes.get(index).cloned().flatten())
+    }
+
+    #[func]
+    fn set_mesh(&mut self, mesh: Option<Gd<Mesh>>, mesh_lod_index: i64) {
+        match usize::try_from(mesh_lod_index) {
+            Ok(index) if index < MAX_MESH_LODS => self.meshes[index] = mesh,
+            _ => {
+                godot_error!(
+    "VoxelInstanceLibraryMultiMeshItem.set_mesh: the level of detail must be in 0..{}",
+    MAX_MESH_LODS - 1
+    );
+            }
+        }
+    }
+
+    #[func]
+    fn _get_mesh_lod0(&self) -> Option<Gd<Mesh>> {
+        self.get_mesh(0)
+    }
+
+    #[func]
+    fn _set_mesh_lod0(&mut self, mesh: Option<Gd<Mesh>>) {
+        self.set_mesh(mesh, 0);
+    }
+
+    #[func]
+    fn _get_mesh_lod1(&self) -> Option<Gd<Mesh>> {
+        self.get_mesh(1)
+    }
+
+    #[func]
+    fn _set_mesh_lod1(&mut self, mesh: Option<Gd<Mesh>>) {
+        self.set_mesh(mesh, 1);
+    }
+
+    #[func]
+    fn _get_mesh_lod2(&self) -> Option<Gd<Mesh>> {
+        self.get_mesh(2)
+    }
+
+    #[func]
+    fn _set_mesh_lod2(&mut self, mesh: Option<Gd<Mesh>>) {
+        self.set_mesh(mesh, 2);
+    }
+
+    #[func]
+    fn _get_mesh_lod3(&self) -> Option<Gd<Mesh>> {
+        self.get_mesh(3)
+    }
+
+    #[func]
+    fn _set_mesh_lod3(&mut self, mesh: Option<Gd<Mesh>>) {
+        self.set_mesh(mesh, 3);
+    }
+
+    /// How far from the viewer a level of detail stays, as a share of the
+    /// view distance.
+    #[func]
+    fn set_mesh_lod_distance_ratio(&mut self, mesh_lod_index: i64, ratio: f32) {
+        match usize::try_from(mesh_lod_index) {
+            Ok(index) if index < MAX_MESH_LODS && ratio.is_finite() && ratio > 0.0 => {
+                self.distance_ratios[index] = ratio;
+            }
+            _ => {
+                godot_error!(
+    "VoxelInstanceLibraryMultiMeshItem.set_mesh_lod_distance_ratio: the level must be in 0..{} and the ratio a positive number",
+    MAX_MESH_LODS - 1
+    );
+            }
+        }
+    }
+
+    #[func]
+    fn get_mesh_lod_distance_ratio(&self, mesh_lod_index: i64) -> f32 {
+        usize::try_from(mesh_lod_index)
+            .ok()
+            .and_then(|index| self.distance_ratios.get(index).copied())
+            .unwrap_or(f32::NAN)
+    }
+
+    #[func]
+    fn _get_mesh_lod0_distance_ratio(&self) -> f32 {
+        self.distance_ratios[0]
+    }
+
+    #[func]
+    fn _set_mesh_lod0_distance_ratio(&mut self, ratio: f32) {
+        self.set_mesh_lod_distance_ratio(0, ratio);
+    }
+
+    #[func]
+    fn _get_mesh_lod1_distance_ratio(&self) -> f32 {
+        self.distance_ratios[1]
+    }
+
+    #[func]
+    fn _set_mesh_lod1_distance_ratio(&mut self, ratio: f32) {
+        self.set_mesh_lod_distance_ratio(1, ratio);
+    }
+
+    #[func]
+    fn _get_mesh_lod2_distance_ratio(&self) -> f32 {
+        self.distance_ratios[2]
+    }
+
+    #[func]
+    fn _set_mesh_lod2_distance_ratio(&mut self, ratio: f32) {
+        self.set_mesh_lod_distance_ratio(2, ratio);
+    }
+
+    #[func]
+    fn _get_mesh_lod3_distance_ratio(&self) -> f32 {
+        self.distance_ratios[3]
+    }
+
+    #[func]
+    fn _set_mesh_lod3_distance_ratio(&mut self, ratio: f32) {
+        self.set_mesh_lod_distance_ratio(3, ratio);
+    }
+
+    #[func]
+    fn _get_mesh_lod_distance_ratios(&self) -> PackedFloat32Array {
+        self.distance_ratios.into()
+    }
+
+    #[func]
+    fn _set_mesh_lod_distance_ratios(&mut self, ratios: PackedFloat32Array) {
+        for (index, ratio) in ratios.as_slice().iter().enumerate().take(MAX_MESH_LODS) {
+            self.set_mesh_lod_distance_ratio(index as i64, *ratio);
+        }
+    }
+
+    #[func]
+    fn get_material_override(&self) -> Option<Gd<Material>> {
+        self.material_override_value.clone()
+    }
+
+    #[func]
+    fn set_material_override(&mut self, material: Option<Gd<Material>>) {
+        self.material_override_value = material;
+    }
+
+    #[func]
+    fn get_render_layer(&self) -> i64 {
+        self.render_layer_value
+    }
+
+    #[func]
+    fn set_render_layer(&mut self, render_layer: i64) {
+        self.render_layer_value = render_layer;
+    }
+
+    #[func]
+    fn get_cast_shadows_setting(&self) -> i64 {
+        self.cast_shadow_value
+    }
+
+    #[func]
+    fn set_cast_shadows_setting(&mut self, mode: i64) {
+        if (0..=3).contains(&mode) {
+            self.cast_shadow_value = mode;
+        } else {
+            godot_error!(
+                "VoxelInstanceLibraryMultiMeshItem.set_cast_shadows_setting: the setting must be in 0..=3"
+            );
+        }
+    }
+
+    #[func]
+    fn get_gi_mode(&self) -> i64 {
+        self.gi_mode_value
+    }
+
+    #[func]
+    fn set_gi_mode(&mut self, mode: i64) {
+        if (0..=3).contains(&mode) {
+            self.gi_mode_value = mode;
+        } else {
+            godot_error!(
+                "VoxelInstanceLibraryMultiMeshItem.set_gi_mode: the mode must be in 0..=3"
+            );
+        }
+    }
+
+    /// How far from a viewer the instances have colliders: within that
+    /// distance, at every distance when negative, never when zero.
+    #[func]
+    fn get_collision_distance(&self) -> f32 {
+        self.collision_distance_value
+    }
+
+    /// Decide how far from a viewer the instances have colliders: within
+    /// `distance`, at every distance when it is negative, never when zero.
+    /// Colliders are made and removed per block, from the distance of the
+    /// block's box, so there are fewer of them while the instances can still
+    /// be seen far away.
+    #[func]
+    fn set_collision_distance(&mut self, distance: f32) {
+        self.collision_distance_value = distance;
+    }
+
+    /// The physics layers the colliders of the instances are on, as a bitmask.
+    #[func]
+    fn get_collision_layer(&self) -> i64 {
+        self.collision_layer_value
+    }
+
+    #[func]
+    fn set_collision_layer(&mut self, collision_layer: i64) {
+        self.collision_layer_value = collision_layer;
+    }
+
+    /// The physics layers the colliders of the instances collide with, as a
+    /// bitmask.
+    #[func]
+    fn get_collision_mask(&self) -> i64 {
+        self.collision_mask_value
+    }
+
+    #[func]
+    fn set_collision_mask(&mut self, collision_mask: i64) {
+        self.collision_mask_value = collision_mask;
+    }
+
+    /// The collision shapes of an instance and where each sits on it: a
+    /// shape, then its transform relative to the instance.
+    #[func]
+    fn get_collision_shapes(&self) -> VarArray {
+        let mut shape_infos = VarArray::new();
+        for (shape, transform) in &self.collision_shape_list {
+            shape_infos.push(&shape.to_variant());
+            shape_infos.push(&transform.to_variant());
+        }
+        shape_infos
+    }
+
+    /// Take the collision shapes of an instance and where each sits on it: a
+    /// shape, then its transform relative to the instance. A list of odd
+    /// length, or with an entry that is neither, is refused as a whole.
+    #[func]
+    fn set_collision_shapes(&mut self, shape_infos: VarArray) {
+        let entries: Vec<Variant> = shape_infos.iter_shared().collect();
+        if let Some(shapes) = parse_collision_shapes(&entries) {
+            self.collision_shape_list = shapes;
+        } else {
+            godot_error!(
+                "VoxelInstanceLibraryMultiMeshItem.set_collision_shapes: the list must alternate a Shape3D and the Transform3D of that shape on the instance"
+            );
+        }
+    }
+
+    /// The groups the collider nodes of the instances join.
+    #[func]
+    fn get_collider_group_names(&self) -> Array<StringName> {
+        Array::from_iter(self.collider_group_names.iter().cloned())
+    }
+
+    /// The groups the collider nodes of the instances join. An empty name is
+    /// left out.
+    #[func]
+    fn set_collider_group_names(&mut self, names: VarArray) {
+        self.collider_group_names = group_names(&names.iter_shared().collect::<Vec<_>>());
+    }
+
+    #[func]
+    fn get_hide_beyond_max_lod(&self) -> bool {
+        self.hide_beyond_max_lod_value
+    }
+
+    #[func]
+    fn set_hide_beyond_max_lod(&mut self, enabled: bool) {
+        self.hide_beyond_max_lod_value = enabled;
+    }
+
+    #[func]
+    fn get_removal_behavior(&self) -> i64 {
+        self.removal_behavior_value
+    }
+
+    #[func]
+    fn set_removal_behavior(&mut self, behavior: i64) {
+        if (0..=2).contains(&behavior) {
+            self.removal_behavior_value = behavior;
+        } else {
+            godot_error!(
+                "VoxelInstanceLibraryMultiMeshItem.set_removal_behavior: the behavior must be in 0..=2"
+            );
+        }
+    }
+
+    #[func]
+    fn get_removal_scene(&self) -> Option<Gd<PackedScene>> {
+        self.removal_scene_value.clone()
+    }
+
+    #[func]
+    fn set_removal_scene(&mut self, scene: Option<Gd<PackedScene>>) {
+        self.removal_scene_value = scene;
+    }
+
+    #[func]
+    fn get_scene(&self) -> Option<Gd<PackedScene>> {
+        self.scene_value.clone()
+    }
+
+    /// Keep the scene, and take the meshes and the look from it: the item
+    /// then shows what the scene shows.
+    #[func]
+    fn set_scene(&mut self, scene: Option<Gd<PackedScene>>) {
+        self.scene_value = scene.clone();
+        let Some(scene) = scene else {
+            return;
+        };
+        let Some(root) = scene.instantiate() else {
+            godot_error!(
+                "VoxelInstanceLibraryMultiMeshItem: the scene could not be instantiated, so its meshes were not taken"
+            );
+            return;
+        };
+        self.setup_from_template(root.clone());
+        root.free();
+    }
+
+    /// Take the meshes and the look from the children of `node`: every
+    /// `MeshInstance3D` gives a mesh, in the level of detail its name ends
+    /// with (`LOD1`, `LOD2` or `LOD3`, else the finest), and the last one
+    /// gives its material, render layer, shadows and global illumination.
+    #[func]
+    fn setup_from_template(&mut self, node: Gd<Node>) {
+        // A physics body for a root gives what the colliders use: its layers,
+        // a shape per `CollisionShape3D` child of it, and its groups.
+        self.collision_shape_list.clear();
+        self.collider_group_names.clear();
+        if let Ok(body) = node.clone().try_cast::<PhysicsBody3D>() {
+            self.collision_layer_value = i64::from(body.get_collision_layer());
+            self.collision_mask_value = i64::from(body.get_collision_mask());
+            for group in node.get_groups().iter_shared() {
+                self.collider_group_names.push(group);
+            }
+            for child in node.get_children().iter_shared() {
+                if let Ok(shape) = child.clone().try_cast::<CollisionShape3D>() {
+                    if let Some(resource) = shape.get_shape() {
+                        self.collision_shape_list
+                            .push((resource, shape.get_transform()));
+                    }
+                }
+            }
+        }
+        for child in node.get_children().iter_shared() {
+            let Ok(instance) = child.clone().try_cast::<MeshInstance3D>() else {
+                continue;
+            };
+            let name = instance.get_name().to_string();
+            // The level a name tells is what follows its `LOD`; a name
+            // that tells none is of the finest mesh.
+            let lod = match name.split_once("LOD") {
+                Some((_, digits)) => match digits.parse::<usize>() {
+                    Ok(lod) if lod < MAX_MESH_LODS => Some(lod),
+                    Ok(_) => {
+                        godot_error!(
+                            "VoxelInstanceLibraryMultiMeshItem.setup_from_template: '{name}' names a level past the last one, which is {}",
+                            MAX_MESH_LODS - 1
+                        );
+                        continue;
+                    }
+                    Err(_) => None,
+                },
+                None => None,
+            }
+            .unwrap_or(0);
+            self.meshes[lod] = instance.get_mesh();
+            self.render_layer_value = i64::from(instance.get_layer_mask());
+            self.material_override_value = instance.get_material_override();
+            self.cast_shadow_value = i64::from(instance.get_cast_shadows_setting().ord());
+            self.gi_mode_value = i64::from(instance.get_gi_mode().ord());
+        }
+    }
+});
+
+/// The group names in `entries`: strings and string names. An empty name,
+/// or an entry of another type, is left out.
+fn group_names(entries: &[Variant]) -> Vec<StringName> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            if let Ok(name) = entry.try_to::<StringName>() {
+                return Some(name);
+            }
+            entry
+                .try_to::<GString>()
+                .ok()
+                .map(|text| StringName::from(text.to_string().as_str()))
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The collision shapes in `entries`: a `Shape3D` and the `Transform3D` of
+/// it on an instance, alternating. `None` when the list has an odd length, or
+/// an entry of another type.
+fn parse_collision_shapes(entries: &[Variant]) -> Option<Vec<(Gd<Shape3D>, Transform3D)>> {
+    if !entries.len().is_multiple_of(2) {
+        return None;
+    }
+    entries
+        .chunks_exact(2)
+        .map(|pair| {
+            Some((
+                pair[0].try_to::<Gd<Shape3D>>().ok()?,
+                pair[1].try_to::<Transform3D>().ok()?,
+            ))
+        })
+        .collect()
+}
+
+// A virtual method cannot come out of the macro above: the dispatch it
+// needs is built by the `#[godot_api]` attribute itself, so it has a block
+// of its own.
+#[godot_api(secondary)]
+impl VoxelInstanceLibraryMultiMeshItemGD {
+    /// Called for each removed instance while `removal_behavior` is
+    /// `REMOVAL_BEHAVIOR_CALLBACK`, with the instancer and where the instance
+    /// stood. Override in a script as `_on_instance_removed`; the base
+    /// implementation does nothing.
+    #[func(virtual)]
+    fn on_instance_removed(
+        &mut self,
+        _instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
+        _transform: Transform3D,
+    ) {
     }
 }
 
-/// A scene-based instance library item (places PackedScenes, not multimesh).
-///
-/// The pinned GDScript-facing `scene` property mirrors upstream
-/// `VoxelInstanceLibrarySceneItem` (5828cbeb).
+impl VoxelInstanceLibraryMultiMeshItemGD {
+    /// Tell the item, or the script on it, that an instance of it went.
+    pub(crate) fn announce_removed_instance(
+        &mut self,
+        instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
+        transform: Transform3D,
+    ) {
+        self.on_instance_removed(instancer, transform);
+    }
+}
+
+/// An item shown with a scene: one tree of nodes per instance. Upstream
+/// derives it from `VoxelInstanceLibraryItem`, a sibling class here, so it
+/// holds the same surface.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = VoxelInstanceLibrarySceneItem)]
 pub struct VoxelInstanceLibrarySceneItemGD {
     base: Base<Resource>,
-    scene_path: GString,
-    /// Pinned `scene` resource (backing field; `None` until assigned).
-    scene_resource: Option<Gd<godot::classes::PackedScene>>,
-    /// The pinned GDScript-facing `scene` property.
-    #[var(get = get_scene, set = set_scene)]
-    scene: PhantomVar<Option<Gd<godot::classes::PackedScene>>>,
+    pub(crate) common: crate::resources::InstanceItemCommon,
+    pub(crate) scene_value: Option<Gd<PackedScene>>,
+    /// Name of the item, by which the library finds it.
+    #[export]
+    #[var(get = get_item_name, set = set_item_name)]
+    name: PhantomVar<GString>,
+    /// LOD index of the terrain blocks the item spawns in.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0,8,1", get = get_lod_index, set = set_lod_index)]
+    lod_index: PhantomVar<i32>,
+    /// Generator picking where the item spawns.
+    #[export]
+    #[var(get = get_generator, set = set_generator)]
+    generator: PhantomVar<Option<Gd<Resource>>>,
+    /// Whether the item is saved across sessions.
+    #[export]
+    #[var(get = is_persistent, set = set_persistent)]
+    persistent: PhantomVar<bool>,
+    /// Threshold above which the SDF counts as air for the floating check.
+    #[export_group(name = "Auto-removal detection")]
+    #[export]
+    #[var(get = get_floating_sdf_threshold, set = set_floating_sdf_threshold)]
+    floating_sdf_threshold: PhantomVar<f32>,
+    /// Offset along the instance's upward axis for the floating check.
+    #[export]
+    #[var(
+        get = get_floating_sdf_offset_along_normal,
+        set = set_floating_sdf_offset_along_normal
+    )]
+    floating_sdf_offset_along_normal: PhantomVar<f32>,
+    /// The scene instantiated once per instance.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "PackedScene", get = get_scene, set = set_scene)]
+    scene: PhantomVar<Option<Gd<PackedScene>>>,
+    /// Placement density.
+    #[export]
+    #[var(get = get_density, set = set_density)]
+    density: PhantomVar<f32>,
+    /// Minimum random scale.
+    #[export]
+    #[var(get = get_min_scale, set = set_min_scale)]
+    min_scale: PhantomVar<f32>,
+    /// Maximum random scale.
+    #[export]
+    #[var(get = get_max_scale, set = set_max_scale)]
+    max_scale: PhantomVar<f32>,
+    /// Whether instances follow the slope they stand on.
+    #[export]
+    #[var(get = get_snap_to_normal, set = set_snap_to_normal)]
+    snap_to_normal: PhantomVar<bool>,
 }
+
 #[godot_api]
 impl IResource for VoxelInstanceLibrarySceneItemGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            scene_path: "".to_godot(),
-            scene_resource: None,
+            common: Default::default(),
+            scene_value: None,
+            density: PhantomVar::default(),
+            min_scale: PhantomVar::default(),
+            max_scale: PhantomVar::default(),
+            snap_to_normal: PhantomVar::default(),
+            floating_sdf_offset_along_normal: PhantomVar::default(),
+            floating_sdf_threshold: PhantomVar::default(),
+            generator: PhantomVar::default(),
+            lod_index: PhantomVar::default(),
+            name: PhantomVar::default(),
+            persistent: PhantomVar::default(),
             scene: PhantomVar::default(),
         }
     }
 }
 
-#[godot_api]
-impl VoxelInstanceLibrarySceneItemGD {
-    /// Whether a scene path has been assigned.
+crate::resources::instance_item_impl!(VoxelInstanceLibrarySceneItemGD, common, {
+    /// The scene instantiated once per instance.
     #[func]
-    fn has_scene(&self) -> bool {
-        !self.scene_path.is_empty()
-    }
-
-    // -----------------------------------------------------------------
-    // Pinned VoxelInstanceLibrarySceneItem properties
-    // (upstream 5828cbeb: VoxelInstanceLibrarySceneItem.xml).
-    // -----------------------------------------------------------------
-
-    /// The `PackedScene` spawned for each instance (`None` until assigned).
-    #[func]
-    fn get_scene(&self) -> Option<Gd<godot::classes::PackedScene>> {
-        self.scene_resource.clone()
+    fn get_scene(&self) -> Option<Gd<PackedScene>> {
+        self.scene_value.clone()
     }
 
     #[func]
-    fn set_scene(&mut self, scene: Option<Gd<godot::classes::PackedScene>>) {
-        self.scene_resource = scene;
+    fn set_scene(&mut self, scene: Option<Gd<PackedScene>>) {
+        self.scene_value = scene;
     }
-}
+});
 
-/// An instance component attached to a node for scatter rendering. Stores a
-/// single visibility flag (upstream `VoxelInstanceComponent`, which has no
-/// engine-agnostic counterpart in `voxel-core`); the default and the
-/// `is_visible`/`set_visible` accessor pair are pinned by tests below.
+/// A direct child of a streamed scene root. The instancer reuses a component
+/// in the packed scene or supplies one before the scene enters the tree.
 #[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelInstanceComponent)]
+#[class(base = Node, tool, rename = VoxelInstanceComponent)]
 pub struct VoxelInstanceComponentGD {
-    base: Base<Resource>,
+    base: Base<Node>,
+    /// Wake the owning instancer without borrowing it from a tree callback.
+    changed: Option<Arc<std::sync::atomic::AtomicBool>>,
+    // The Rust port's original visibility helpers are kept for compatibility.
     visible: bool,
 }
-/// Default visibility of [`VoxelInstanceComponentGD`] (upstream default:
-/// visible). Named constant so the pinned default and `init` cannot diverge.
+
 const INSTANCE_COMPONENT_DEFAULT_VISIBLE: bool = true;
+
 #[godot_api]
-impl IResource for VoxelInstanceComponentGD {
-    fn init(base: Base<Resource>) -> Self {
+impl INode for VoxelInstanceComponentGD {
+    fn init(base: Base<Node>) -> Self {
         Self {
             base,
+            changed: None,
             visible: INSTANCE_COMPONENT_DEFAULT_VISIBLE,
         }
+    }
+
+    fn on_notification(&mut self, what: godot::classes::notify::NodeNotification) {
+        use godot::classes::notify::NodeNotification;
+        if matches!(
+            what,
+            NodeNotification::EXIT_TREE | NodeNotification::UNPARENTED
+        ) {
+            if let Some(changed) = &self.changed {
+                changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Leaving the tree with the whole terrain is not a removal.
+            if what == NodeNotification::UNPARENTED {
+                self.changed = None;
+            }
+        }
+    }
+}
+
+impl VoxelInstanceComponentGD {
+    pub(crate) fn attach(
+        root: &mut Gd<Node3D>,
+        changed: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Gd<Self> {
+        let mut component = root
+            .get_children()
+            .iter_shared()
+            .find_map(|child| child.try_cast::<Self>().ok())
+            .unwrap_or_else(|| {
+                let node = Self::new_alloc();
+                root.add_child(&node);
+                node
+            });
+        component.bind_mut().changed = Some(changed.clone());
+        component
+    }
+
+    pub(crate) fn is_attached(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    pub(crate) fn detach(&mut self) {
+        self.changed = None;
     }
 }
 
@@ -3395,7 +3702,7 @@ impl VoxelInstanceComponentGD {
 #[class(base = RefCounted, tool, rename = VoxelTaskIndicator)]
 pub struct VoxelTaskIndicatorGD {
     base: Base<RefCounted>,
-    #[var]
+    #[export]
     task_count: i32,
 }
 #[godot_api]
@@ -3750,8 +4057,121 @@ mod input_validation_tests {
 /// engine-free helpers that the `#[func]` methods delegate to (mirroring
 /// `input_validation_tests`).
 #[cfg(test)]
+mod vox_loader_tests {
+    use super::{load_vox_model, VoxLoadFailure};
+    use voxel_core::format::vox::{VoxError, VoxelValues};
+    use voxel_core::math::Vector3i;
+    use voxel_core::storage::{ChannelDepth, ChannelId, VoxelBuffer};
+
+    /// A vox file with one model, 2 by 3 by 4, with one voxel of color 7,
+    /// and a palette whose colors are 0x80 on every component.
+    fn model_file() -> Vec<u8> {
+        let mut bytes = b"VOX ".to_vec();
+        bytes.extend_from_slice(&150u32.to_le_bytes());
+        let mut chunk = |tag: &[u8; 4], payload: &[u8]| {
+            bytes.extend_from_slice(tag);
+            bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(payload);
+        };
+        let size = [2u32, 3, 4]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        chunk(b"SIZE", &size);
+        chunk(b"XYZI", &[1, 0, 0, 0, 1, 2, 3, 7]);
+        let mut palette = Vec::new();
+        for _ in 1..256 {
+            palette.extend_from_slice(&[0x80; 4]);
+        }
+        palette.extend_from_slice(&[0; 4]);
+        chunk(b"RGBA", &palette);
+        bytes
+    }
+
+    /// The voxel (1, 2, 3) of the file, in the axes of the buffer.
+    const VOXEL: (i32, i32, i32) = (2, 3, 1);
+
+    #[test]
+    fn the_first_model_goes_into_a_buffer_of_its_size() {
+        let bytes = model_file();
+        let color = ChannelId::Color.index();
+
+        // Without a palette a voxel is its color, 2 bits a component.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(9));
+        load_vox_model(&bytes, &mut voxels, color, VoxelValues::PackedColor).unwrap();
+        assert_eq!(voxels.size(), Vector3i::new(3, 4, 2));
+        assert_eq!(
+            voxels.get_voxel(VOXEL.0, VOXEL.1, VOXEL.2, color),
+            0b10101010
+        );
+        assert_eq!(voxels.get_voxel(0, 0, 0, color), 0);
+
+        // With one a voxel is its index, widened where the channel holds 16 bits.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
+        load_vox_model(&bytes, &mut voxels, color, VoxelValues::Index).unwrap();
+        assert_eq!(voxels.get_voxel(VOXEL.0, VOXEL.1, VOXEL.2, color), 7);
+        load_vox_model(
+            &bytes,
+            &mut voxels,
+            ChannelId::Type.index(),
+            VoxelValues::Index,
+        )
+        .unwrap();
+        assert_eq!(
+            voxels.get_voxel(VOXEL.0, VOXEL.1, VOXEL.2, ChannelId::Type.index()),
+            7
+        );
+    }
+
+    #[test]
+    fn what_is_refused_gives_its_error_code() {
+        use godot::global::Error;
+        let bytes = model_file();
+
+        // A channel of 32 bits, once the buffer has the model's size.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(9));
+        let sdf = ChannelId::Sdf.index();
+        voxels.set_channel_depth(sdf, ChannelDepth::Bit32);
+        assert_eq!(
+            load_vox_model(&bytes, &mut voxels, sdf, VoxelValues::Index).err(),
+            Some(VoxLoadFailure::UnsupportedDepth(ChannelDepth::Bit32))
+        );
+        assert_eq!(voxels.size(), Vector3i::new(3, 4, 2));
+        assert_eq!(
+            VoxLoadFailure::UnsupportedDepth(ChannelDepth::Bit32).code(),
+            Error::ERR_INVALID_PARAMETER
+        );
+
+        // A file that is no vox file, or one that stops in the middle.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(9));
+        assert_eq!(
+            load_vox_model(b"NOPE", &mut voxels, 0, VoxelValues::Index).err(),
+            Some(VoxLoadFailure::Parse(VoxError::BadHeader))
+        );
+        assert_eq!(
+            VoxLoadFailure::Parse(VoxError::BadHeader).code(),
+            Error::ERR_PARSE_ERROR
+        );
+        assert_eq!(
+            VoxLoadFailure::Parse(VoxError::UnexpectedEof).code(),
+            Error::ERR_PARSE_ERROR
+        );
+        assert_eq!(
+            VoxLoadFailure::Parse(VoxError::InvalidData("duplicate".into())).code(),
+            Error::ERR_INVALID_DATA
+        );
+    }
+}
+
+#[cfg(test)]
 mod noise_behavioral_tests {
     use super::*;
+    use voxel_core::generators::spot_noise::{
+        spot_center_2d, spot_center_3d, spot_hash_2d, spot_hash_3d, spot_hash_to_vec2,
+        spot_hash_to_vec3, spot_position_norm_2d, spot_position_norm_3d, SPOT_HASH_MULTIPLIER,
+        SPOT_PRIME_X, SPOT_PRIME_Y, SPOT_PRIME_Z,
+    };
 
     // === ZN_SpotNoise: spot-grid enumeration (upstream model) ===
 
@@ -4003,11 +4423,17 @@ mod noise_behavioral_tests {
     fn fast_noise_lite_get_noise_3dv_equivalent_to_get_noise_3d() {
         let cfg = FastNoiseLiteConfig::pinned_defaults();
         for &(x, y, z) in &[(0.0, 0.0, 0.0), (12.5, -3.25, 7.0), (-100.0, 55.5, 0.25)] {
-            assert_eq!(cfg.sample_3dv((x, y, z)), cfg.sample_3d(x, y, z));
+            assert_eq!(
+                cfg.to_core().sample_3d(x, y, z),
+                cfg.to_core().sampler().get_noise_3d(x, y, z)
+            );
         }
         // The 2D overload pairs the same way.
         for &(x, y) in &[(0.0, 0.0), (31.7, -4.2)] {
-            assert_eq!(cfg.sample_2dv((x, y)), cfg.sample_2d(x, y));
+            assert_eq!(
+                cfg.to_core().sample_2d(x, y),
+                cfg.to_core().sampler().get_noise_2d(x, y)
+            );
         }
     }
 
@@ -4039,7 +4465,7 @@ mod noise_behavioral_tests {
         for y in 0..8i32 {
             for x in 0..8i32 {
                 let (px, py) = (x as f32 * 71.3, y as f32 * 33.7);
-                let v2 = cfg.sample_2d(px, py);
+                let v2 = cfg.to_core().sampler().get_noise_2d(px, py);
                 assert_eq!(v2, reference.get_noise_2d(px, py), "true 2D at ({px},{py})");
                 differs_from_3d_slice |= v2 != reference.get_noise_3d(px, 0.0, py);
             }
@@ -4103,6 +4529,153 @@ mod noise_behavioral_tests {
         assert!((1.0 / d.frequency - 64.0).abs() < 1e-4);
     }
 
+    // === ZN_FastNoiseLiteGradient ===
+
+    #[test]
+    fn fast_noise_lite_gradient_defaults_match_pinned_xml() {
+        let d = FastNoiseLiteGradientConfig::pinned_defaults();
+        assert_eq!(d.seed, 0);
+        assert_eq!(d.noise_type, 2); // Value
+        assert_eq!(d.fractal_type, 0); // None
+        assert_eq!(d.fractal_octaves, 3);
+        assert_eq!(d.fractal_lacunarity, 2.0);
+        assert_eq!(d.fractal_gain, 0.5);
+        assert_eq!(d.period, 64.0);
+        assert_eq!(d.rotation_type_3d, 0); // None
+        assert_eq!(d.amplitude, 30.0);
+    }
+
+    #[test]
+    fn fast_noise_lite_gradient_constants_match_pinned_enum_values() {
+        use FastNoiseLiteGradientGD as C;
+        // NoiseType (3).
+        assert_eq!(C::TYPE_OPEN_SIMPLEX_2, 0);
+        assert_eq!(C::TYPE_OPEN_SIMPLEX_2_REDUCED, 1);
+        assert_eq!(C::TYPE_VALUE, 2);
+        // FractalType (3).
+        assert_eq!(C::FRACTAL_NONE, 0);
+        assert_eq!(C::FRACTAL_DOMAIN_WARP_PROGRESSIVE, 1);
+        assert_eq!(C::FRACTAL_DOMAIN_WARP_INDEPENDENT, 2);
+        // RotationType3D (3).
+        assert_eq!(C::ROTATION_3D_NONE, 0);
+        assert_eq!(C::ROTATION_3D_IMPROVE_XY_PLANES, 1);
+        assert_eq!(C::ROTATION_3D_IMPROVE_XZ_PLANES, 2);
+    }
+
+    #[test]
+    fn fast_noise_lite_gradient_is_the_domain_warp_of_its_settings() {
+        use voxel_core::fastnoise_lite::{
+            DomainWarpType, FastNoiseLite, FractalType, RotationType3D,
+        };
+        // A warp of each type with each fractal and each rotation. The
+        // reference is built straight from the crate, the way upstream builds
+        // its own from the same properties.
+        let warps: [(DomainWarpType, FractalType, RotationType3D, i32, i32, i32); 3] = [
+            (
+                DomainWarpType::OpenSimplex2,
+                FractalType::None,
+                RotationType3D::None,
+                0,
+                0,
+                0,
+            ),
+            (
+                DomainWarpType::OpenSimplex2Reduced,
+                FractalType::DomainWarpProgressive,
+                RotationType3D::ImproveXYPlanes,
+                1,
+                1,
+                1,
+            ),
+            (
+                DomainWarpType::BasicGrid,
+                FractalType::DomainWarpIndependent,
+                RotationType3D::ImproveXZPlanes,
+                2,
+                2,
+                2,
+            ),
+        ];
+        for (warp_type, fractal_type, rotation, noise_type, fractal, turned) in warps {
+            let config = FastNoiseLiteGradientConfig {
+                seed: 8,
+                period: 20.0,
+                noise_type,
+                fractal_type: fractal,
+                fractal_octaves: 4,
+                fractal_lacunarity: 5.5,
+                fractal_gain: 0.45,
+                amplitude: 25.0,
+                rotation_type_3d: turned,
+            };
+            let mut reference = FastNoiseLite::new();
+            reference.set_domain_warp_type(Some(warp_type));
+            reference.set_seed(Some(8));
+            reference.set_frequency(Some(1.0 / 20.0));
+            reference.set_domain_warp_amp(Some(25.0));
+            reference.set_fractal_type(Some(fractal_type));
+            reference.set_fractal_octaves(Some(4));
+            reference.set_fractal_lacunarity(Some(5.5));
+            reference.set_fractal_gain(Some(0.45));
+            reference.set_rotation_type_3d(Some(rotation));
+            let port = config.to_core().build();
+            for step in 0..40 {
+                let (x, y, z) = (
+                    step as f32 * 71.3 - 1400.0,
+                    step as f32 * 33.7 - 500.0,
+                    1000.0 - step as f32 * 12.25,
+                );
+                assert_eq!(
+                    port.domain_warp_2d(x, y),
+                    reference.domain_warp_2d(x, y),
+                    "2D: {warp_type:?} {fractal_type:?}"
+                );
+                assert_eq!(
+                    port.domain_warp_3d(x, y, z),
+                    reference.domain_warp_3d(x, y, z),
+                    "3D: {warp_type:?} {fractal_type:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fast_noise_lite_gradient_keeps_its_settings_within_their_bounds() {
+        let base = FastNoiseLiteGradientConfig::pinned_defaults();
+        // A period below its least value is that value, as upstream's setter
+        // has it: the frequency is at most 1 / 0.0001.
+        let tiny = FastNoiseLiteGradientConfig {
+            period: 0.0,
+            ..base
+        }
+        .to_core();
+        assert_eq!(tiny.frequency, Some(1.0 / 0.0001));
+        let none = FastNoiseLiteGradientConfig {
+            fractal_octaves: 0,
+            ..base
+        }
+        .to_core();
+        assert_eq!(none.fractal_octaves, Some(1));
+        // A value the enums do not count is left to the library.
+        let unknown = FastNoiseLiteGradientConfig {
+            noise_type: 7,
+            fractal_type: 9,
+            rotation_type_3d: 4,
+            ..base
+        }
+        .to_core();
+        assert_eq!(unknown.noise_type, None);
+        assert_eq!(unknown.fractal_type, None);
+        assert_eq!(unknown.rotation_type_3d, None);
+        // The defaults are read as they are.
+        let defaults = base.to_core();
+        assert_eq!(defaults.frequency, Some(1.0 / 64.0));
+        assert_eq!(defaults.amplitude, Some(30.0));
+        assert_eq!(defaults.fractal_lacunarity, Some(2.0));
+        assert_eq!(defaults.fractal_gain, Some(0.5));
+        assert_eq!(defaults.fractal_octaves, Some(3));
+    }
+
     // === FastNoise2 ===
 
     #[test]
@@ -4149,87 +4722,122 @@ mod noise_behavioral_tests {
     }
 
     #[test]
-    fn fastnoise2_remap_transforms_output_range() {
-        // [-1, 1] -> [0, 1].
-        assert_eq!(apply_remap(-1.0, -1.0, 1.0, 0.0, 1.0, true), 0.0);
-        assert_eq!(apply_remap(0.0, -1.0, 1.0, 0.0, 1.0, true), 0.5);
-        assert_eq!(apply_remap(1.0, -1.0, 1.0, 0.0, 1.0, true), 1.0);
-        assert_eq!(apply_remap(0.25, -1.0, 1.0, 0.0, 1.0, true), 0.625);
-        // Unclamped linear extrapolation, matching upstream's Remap node.
-        assert_eq!(apply_remap(3.0, -1.0, 1.0, 0.0, 1.0, true), 2.0);
-        // A whole noise range maps inside the output range.
-        for step in -20..=20i32 {
-            let v = step as f32 * 0.05;
-            let out = apply_remap(v, -1.0, 1.0, 0.0, 1.0, true);
-            assert!((0.0..=1.0).contains(&out), "{v} -> {out}");
+    fn fastnoise2_config_carries_every_setting_to_the_engine() {
+        use voxel_core::fastnoise_lite::{
+            CellularDistanceFunction, CellularReturnType, FractalType, NoiseType,
+        };
+        use voxel_core::generators::fast_noise2::{Remap, Terrace};
+        let mut config = FastNoise2Config::pinned_defaults();
+        // Created as upstream creates it: a period of 64 and nothing else.
+        let core = config.to_core().unwrap();
+        assert_eq!(core.seed, Some(1337));
+        assert!((core.frequency.unwrap() * 64.0 - 1.0).abs() < 1.0e-4);
+        assert_eq!(core.noise_type, Some(NoiseType::OpenSimplex2));
+        assert_eq!(core.fractal_type, Some(FractalType::None));
+        assert_eq!(core.fractal_octaves, Some(3));
+        assert_eq!(core.fractal_ping_pong_strength, Some(2.0));
+        assert_eq!(
+            core.cellular_distance_function,
+            Some(CellularDistanceFunction::Euclidean)
+        );
+        assert_eq!(
+            core.cellular_return_type,
+            Some(CellularReturnType::CellValue)
+        );
+        assert_eq!(core.cellular_jitter, Some(1.0));
+        assert_eq!((core.remap, core.terrace), (None, None));
+        // Every kind the resource counts, as the engine counts it.
+        for (of_resource, of_engine) in [
+            (0, NoiseType::OpenSimplex2),
+            (1, NoiseType::OpenSimplex2S),
+            (2, NoiseType::Perlin),
+            (3, NoiseType::Value),
+            (4, NoiseType::Cellular),
+            (6, NoiseType::Cellular),
+        ] {
+            config.noise_type = of_resource;
+            assert_eq!(config.to_core().unwrap().noise_type, Some(of_engine));
         }
-        // Disabled = identity.
-        assert_eq!(apply_remap(0.25, -1.0, 1.0, 0.0, 1.0, false), 0.25);
-        // Degenerate input range = safe passthrough (never NaN from division).
-        assert_eq!(apply_remap(0.7, 2.0, 2.0, 0.0, 1.0, true), 0.7);
-        assert!(apply_remap(0.7, 2.0, 2.0, 0.0, 1.0, true).is_finite());
-    }
-
-    #[test]
-    fn fastnoise2_generate_image_normalization_uses_observed_range() {
-        // generate_image normalizes pixels with the batch's observed min/max
-        // instead of assuming [-1, 1]: the batch extremes map to 0 and 1 no
-        // matter where the raw range sits (remap may move it).
-        assert_eq!(normalize_gray(0.25, 0.25, 0.75), 0.0);
-        assert_eq!(normalize_gray(0.75, 0.25, 0.75), 1.0);
-        assert_eq!(normalize_gray(0.5, 0.25, 0.75), 0.5);
-        // A remap-moved range like [0.2, 0.6] still spans the full grayscale.
-        assert_eq!(normalize_gray(0.2, 0.2, 0.6), 0.0);
-        assert_eq!(normalize_gray(0.6, 0.2, 0.6), 1.0);
-        // Degenerate (constant) batch writes mid-gray, never NaN.
-        assert_eq!(normalize_gray(0.3, 0.3, 0.3), 0.5);
-        assert_eq!(normalize_gray(f32::NAN, f32::NAN, f32::NAN), 0.5);
-        // Clamped so any input yields a valid color component.
-        assert_eq!(normalize_gray(2.0, 0.0, 1.0), 1.0);
-        assert_eq!(normalize_gray(-1.0, 0.0, 1.0), 0.0);
-    }
-
-    #[test]
-    fn fastnoise2_terrace_smoothness_extremes() {
-        let multiplier = 4.0_f32;
-        // smoothness = 1.0 ≈ identity across the noise range.
-        for step in 0..=40i32 {
-            let v = -1.0 + step as f32 * 0.05;
-            let out = apply_terrace(v, multiplier, 1.0, true);
-            assert!(
-                (out - v).abs() < 1e-6,
-                "smoothness 1.0 must be the identity at {v}, got {out}"
+        config.noise_type = 5;
+        assert!(config.to_core().is_none());
+        config.noise_type = 0;
+        for (of_resource, of_engine) in [
+            (0, FractalType::None),
+            (1, FractalType::FBm),
+            (2, FractalType::Ridged),
+            (3, FractalType::PingPong),
+        ] {
+            config.fractal_type = of_resource;
+            assert_eq!(config.to_core().unwrap().fractal_type, Some(of_engine));
+        }
+        for (of_resource, of_engine) in [
+            (0, CellularDistanceFunction::Euclidean),
+            (1, CellularDistanceFunction::EuclideanSq),
+            (2, CellularDistanceFunction::Manhattan),
+            (3, CellularDistanceFunction::Hybrid),
+            (4, CellularDistanceFunction::Euclidean),
+        ] {
+            config.cellular_distance_function = of_resource;
+            assert_eq!(
+                config.to_core().unwrap().cellular_distance_function,
+                Some(of_engine)
             );
         }
-        // smoothness = 0.0 = hard steps onto multiples of 1/multiplier.
-        for step in 0..=40i32 {
-            let v = -1.0 + step as f32 * 0.05;
-            let stepped = apply_terrace(v, multiplier, 0.0, true);
-            assert_eq!(stepped, (v * multiplier).round() / multiplier);
-            let levels = stepped * multiplier;
-            assert!(
-                (levels - levels.round()).abs() < 1e-5,
-                "stepped output must sit on a level: {stepped}"
+        for (of_resource, of_engine) in [
+            (0, CellularReturnType::CellValue),
+            (1, CellularReturnType::Distance2Add),
+            (2, CellularReturnType::Distance2Sub),
+            (3, CellularReturnType::Distance2Mul),
+            (4, CellularReturnType::Distance2Div),
+        ] {
+            config.cellular_return_type = of_resource;
+            assert_eq!(
+                config.to_core().unwrap().cellular_return_type,
+                Some(of_engine)
             );
         }
-        // Intermediate smoothness stays monotone and within one step width.
-        let mut previous = f32::NEG_INFINITY;
-        for step in 0..=200i32 {
-            let v = -2.0 + step as f32 * 0.02;
-            let out = apply_terrace(v, multiplier, 0.5, true);
-            assert!(
-                out >= previous,
-                "terrace must be monotone at {v}, got {out}"
-            );
-            assert!(
-                (out - v).abs() <= 0.25 / multiplier + 1e-5,
-                "terrace must stay within one step width at {v}, got {out}"
-            );
-            previous = out;
+        // The two transforms, once the resource enables them, and applied by
+        // what samples the engine: a remap onto 0..100 lands every value there.
+        config.remap = Some([-1.0, 1.0, 0.0, 100.0]);
+        config.terrace = Some([6.0, 0.25]);
+        let core = config.to_core().unwrap();
+        assert_eq!(
+            core.remap,
+            Some(Remap {
+                in_min: -1.0,
+                in_max: 1.0,
+                out_min: 0.0,
+                out_max: 100.0,
+            })
+        );
+        assert_eq!(
+            core.terrace,
+            Some(Terrace {
+                multiplier: 6.0,
+                smoothness: 0.25,
+            })
+        );
+        let sampler = core.sampler();
+        let plain = FastNoise2Config::pinned_defaults()
+            .to_core()
+            .unwrap()
+            .sampler();
+        let mut differed = false;
+        for index in 0..400 {
+            let (x, y) = (index as f32 * 3.7 - 700.0, index as f32 * 1.9);
+            let value = sampler.get_noise_2d(x, y);
+            assert!((0.0..=100.0).contains(&value), "{value} at ({x}, {y})");
+            differed |= value != (plain.get_noise_2d(x, y) + 1.0) * 50.0;
         }
-        // Disabled and degenerate multiplier are safe passthroughs.
-        assert_eq!(apply_terrace(0.37, 4.0, 0.5, false), 0.37);
-        assert_eq!(apply_terrace(0.37, 0.0, 0.5, true), 0.37);
-        assert!(apply_terrace(0.37, f32::NAN, 0.5, true).is_finite());
+        assert!(differed, "the terrace never changed a value");
+        // The sampler a generator builds from the resource is the same one.
+        assert_eq!(
+            config
+                .to_core()
+                .unwrap()
+                .sampler()
+                .get_noise_3d(1.5, -2.25, 3.0),
+            sampler.get_noise_3d(1.5, -2.25, 3.0)
+        );
     }
 }

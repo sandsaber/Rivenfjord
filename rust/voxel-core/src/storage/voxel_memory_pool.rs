@@ -1,16 +1,14 @@
-//! Power-of-two byte-block pool for `VoxelBuffer` allocations.
+//! Thread-safe, power-of-two storage for voxel channels.
 //!
-//! Ported from `storage/voxel_memory_pool.{h,cpp}`. The C++ pool hands out raw
-//! `uint8_t*` blocks and recycles them by power-of-two size (up to 2²⁰ = 1 MiB);
-//! larger allocations fall back to `malloc`. The scenario: most `VoxelBuffer`s
-//! use the same power-of-two size, so recycling avoids realloc churn.
-//!
-//! This Rust port keeps the *semantics* (21 power-of-two buckets, thread-safe
-//! recycle, fallback for oversized) but is idiomatic and safe: it pools owned
-//! `Vec<u8>` blocks rather than raw pointers, so there is no manual free or
-//! leak surface. Callers get a `Vec<u8>` back; "recycling" returns it to the
-//! bucket for the next `allocate` of the same power-of-two to reuse.
+//! Each depth has its own buckets so a recycled vector keeps its element
+//! type and alignment. The public byte API shares the 8-bit channel buckets.
+//! Counters include reserved capacity, even when only part of a block is used.
 
+use super::depth::ChannelDepth;
+use super::voxel_buffer::ChannelData;
+use std::collections::TryReserveError;
+use std::mem::size_of;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Maximum power-of-two block size the pool handles: 2²⁰ = 1,048,576 bytes.
@@ -33,182 +31,191 @@ fn pool_index_from_size(size: usize) -> usize {
         size <= HIGHEST_SUPPORTED_SIZE,
         "VoxelMemoryPool: size {size} exceeds pooled max {HIGHEST_SUPPORTED_SIZE}"
     );
-    // Smallest k such that (1 << k) >= size == position of the highest set bit,
-    // rounded up. Equivalent to the C++ get_next_power_of_two_32 + shift.
-    let pot = crate::math::funcs::get_next_power_of_two_32(size as u32);
-    crate::math::funcs::get_shift_from_power_of_two_32(pot) as usize
+    size.next_power_of_two().trailing_zeros() as usize
 }
 
-/// A thread-safe pool of recyclable byte buffers, bucketed by power-of-two size.
-///
-/// Mirrors `VoxelMemoryPool`. Not a singleton in Rust (the engine uses one
-/// process-global instance; here callers own a `VoxelMemoryPool` and may wrap it
-/// in a `lazy_static`/`OnceLock` if they want singleton behaviour).
+type Buckets<T> = [Mutex<Vec<Vec<T>>>; POT_COUNT];
+
+/// A caller-owned pool. Share it between buffers with an `Arc`.
+#[derive(Default)]
 pub struct VoxelMemoryPool {
-    /// One bucket per power-of-two exponent. `buckets[i]` recycles blocks of
-    /// `1 << i` bytes.
-    buckets: [Mutex<Vec<Vec<u8>>>; POT_COUNT],
-    /// Live (allocated, not yet recycled) block count — matches `_used_blocks`.
-    used_blocks: std::sync::atomic::AtomicU32,
-    /// Bytes currently handed out — matches `_used_memory`.
-    used_memory: std::sync::atomic::AtomicU64,
-    /// Total bytes managed (used + idle in the pool) — matches `_total_memory`.
-    total_memory: std::sync::atomic::AtomicU64,
-}
-
-impl Default for VoxelMemoryPool {
-    fn default() -> Self {
-        Self::new()
-    }
+    u8_blocks: Buckets<u8>,
+    u16_blocks: Buckets<u16>,
+    u32_blocks: Buckets<u32>,
+    u64_blocks: Buckets<u64>,
+    used_blocks: AtomicU32,
+    used_memory: AtomicU64,
+    total_memory: AtomicU64,
 }
 
 impl VoxelMemoryPool {
     pub fn new() -> Self {
-        // Each bucket starts empty. An array of length 21 of `Mutex<Vec<_>>`
-        // can't derive `Default`, so use an inline const block (stable since
-        // Rust 1.79) to repeat the const `Mutex::new(Vec::new())` initializer.
-        Self {
-            buckets: [const { Mutex::new(Vec::new()) }; POT_COUNT],
-            used_blocks: std::sync::atomic::AtomicU32::new(0),
-            used_memory: std::sync::atomic::AtomicU64::new(0),
-            total_memory: std::sync::atomic::AtomicU64::new(0),
-        }
+        Self::default()
     }
 
-    /// Allocate `size` bytes. If a recycled block of the matching power-of-two
-    /// is available it is reused; otherwise a fresh `Vec` is allocated. The
-    /// returned Vec has `len() == capacity() == next_pow2(size)` (the bucket
-    /// size), which is `>= size`. Matches `allocate`.
-    ///
-    /// `size == 0` returns an empty Vec (the C++ version asserts and returns
-    /// null; in Rust an empty Vec is the natural empty allocation).
-    pub fn allocate(&self, size: usize) -> Vec<u8> {
-        use std::sync::atomic::Ordering;
-        if size == 0 {
-            return Vec::new();
+    /// Return an empty vector with enough capacity to initialize without
+    /// further allocation. Only account a new block after reservation succeeds.
+    fn try_take<T>(&self, buckets: &Buckets<T>, len: usize) -> Result<Vec<T>, TryReserveError> {
+        if len == 0 {
+            return Ok(Vec::new());
         }
-        let block = if size > HIGHEST_SUPPORTED_SIZE {
-            // Oversized: bypass the pool (matches the C++ fallback path).
-            self.total_memory.fetch_add(size as u64, Ordering::Relaxed);
-            vec![0u8; size]
+        let (reused, capacity) = if len <= HIGHEST_SUPPORTED_SIZE / size_of::<T>() {
+            let i = pool_index_from_size(len * size_of::<T>());
+            let block = buckets[i].lock().unwrap_or_else(|e| e.into_inner()).pop();
+            (block, (1 << i) / size_of::<T>())
         } else {
-            let i = pool_index_from_size(size);
-            let capacity = 1usize << i;
-            // Try to reuse a recycled block. We account for memory by the
-            // *capacity* actually occupied (the bucket size), which is stable
-            // across allocate/recycle — the C++ accounts by the caller-requested
-            // `size`, but since Rust recycles an owned Vec we lose that original
-            // size, so capacity is the consistent metric.
-            // Recover from mutex poisoning (a panic in another thread while
-            // holding the bucket lock) rather than propagating it: a poisoned
-            // pool bucket still contains valid recyclable blocks. Matches the
-            // pattern used across the engine (voxel_data, terrain_core, ...).
-            let reused = {
-                self.buckets[i]
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pop()
-            };
-            match reused {
-                Some(block) => block,
-                None => {
-                    self.total_memory
-                        .fetch_add(capacity as u64, Ordering::Relaxed);
-                    vec![0u8; capacity]
-                }
+            (None, len)
+        };
+        let block = match reused {
+            Some(block) => block,
+            None => {
+                let mut block = Vec::new();
+                block.try_reserve_exact(capacity)?;
+                self.total_memory.fetch_add(
+                    (block.capacity() * size_of::<T>()) as u64,
+                    Ordering::Relaxed,
+                );
+                block
             }
         };
-        // Account by the bytes actually occupied (block.len() == capacity here).
-        let occupied = block.len() as u64;
         self.used_blocks.fetch_add(1, Ordering::Relaxed);
-        self.used_memory.fetch_add(occupied, Ordering::Relaxed);
+        self.used_memory.fetch_add(
+            (block.capacity() * size_of::<T>()) as u64,
+            Ordering::Relaxed,
+        );
+        Ok(block)
+    }
+
+    fn put<T>(&self, buckets: &Buckets<T>, mut block: Vec<T>) {
+        let bytes = block.capacity() * size_of::<T>();
+        if bytes == 0 {
+            return;
+        }
+        self.used_blocks.fetch_sub(1, Ordering::Relaxed);
+        self.used_memory.fetch_sub(bytes as u64, Ordering::Relaxed);
+        if bytes <= HIGHEST_SUPPORTED_SIZE && bytes.is_power_of_two() {
+            let mut bucket = buckets[pool_index_from_size(bytes)]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            // Drop may be unwinding a failed fallible clone. If growing the
+            // free list fails as well, release the allocation to the system.
+            if bucket.try_reserve(1).is_ok() {
+                block.clear();
+                bucket.push(block);
+                return;
+            }
+        }
+        self.total_memory.fetch_sub(bytes as u64, Ordering::Relaxed);
+    }
+
+    /// Allocate a whole byte block, rounded up to the bucket size. Oversized
+    /// requests get their exact length and bypass recycling.
+    pub fn allocate(&self, size: usize) -> Vec<u8> {
+        let mut block = self
+            .try_take(&self.u8_blocks, size)
+            .unwrap_or_else(|err| panic!("byte block allocation failed: {err}"));
+        block.resize(block.capacity(), 0);
         block
     }
 
-    /// Return a previously-`allocate`d block to the pool for reuse. Matches
-    /// `recycle`. The block's capacity must match a power-of-two bucket
-    /// (debug-asserted); oversized blocks are simply dropped (they were not
-    /// pooled to begin with).
+    /// Return a block from this pool's [`Self::allocate`] without changing its capacity.
     pub fn recycle(&self, block: Vec<u8>) {
-        use std::sync::atomic::Ordering;
-        if block.is_empty() {
-            // Mirrors the C++ `block == nullptr && size == 0` early return.
-            return;
-        }
-        let occupied = block.len() as u64;
-        let capacity = block.capacity().max(block.len());
-        self.used_blocks.fetch_sub(1, Ordering::Relaxed);
-        self.used_memory.fetch_sub(occupied, Ordering::Relaxed);
-        if capacity > HIGHEST_SUPPORTED_SIZE {
-            // Oversized: was never pooled; freeing it. Account against
-            // total_memory (mirrors the C++ ZN_FREE + _total_memory -= size path).
-            self.total_memory.fetch_sub(occupied, Ordering::Relaxed);
-            drop(block);
-        } else {
-            debug_assert!(
-                crate::math::funcs::is_power_of_two(capacity),
-                "recycled block capacity {capacity} is not a power of two"
-            );
-            let i = pool_index_from_size(capacity);
-            // Only recycle if the capacity matches the bucket size exactly;
-            // otherwise (e.g. Vec grew beyond its bucket) drop it to avoid
-            // mismatched capacities confusing the pool.
-            if capacity == 1usize << i {
-                self.buckets[i]
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(block);
-            } else {
-                // Doesn't match a bucket; free it.
-                self.total_memory.fetch_sub(occupied, Ordering::Relaxed);
-                drop(block);
+        self.put(&self.u8_blocks, block);
+    }
+
+    fn filled<T: Copy>(&self, buckets: &Buckets<T>, len: usize, value: T) -> Vec<T> {
+        let mut block = self
+            .try_take(buckets, len)
+            .unwrap_or_else(|err| panic!("channel allocation failed: {err}"));
+        block.resize(len, value);
+        block
+    }
+
+    pub(super) fn allocate_channel(
+        &self,
+        depth: ChannelDepth,
+        len: usize,
+        value: u64,
+    ) -> ChannelData {
+        match depth {
+            ChannelDepth::Bit8 => ChannelData::U8(self.filled(&self.u8_blocks, len, value as u8)),
+            ChannelDepth::Bit16 => {
+                ChannelData::U16(self.filled(&self.u16_blocks, len, value as u16))
             }
+            ChannelDepth::Bit32 => {
+                ChannelData::U32(self.filled(&self.u32_blocks, len, value as u32))
+            }
+            ChannelDepth::Bit64 => ChannelData::U64(self.filled(&self.u64_blocks, len, value)),
         }
     }
 
-    /// Drop all recycled (idle) blocks, freeing their memory. Blocks currently
-    /// handed out are unaffected. Matches `clear_unused_blocks`.
-    pub fn clear_unused_blocks(&self) {
-        use std::sync::atomic::Ordering;
-        for (i, bucket) in self.buckets.iter().enumerate() {
-            let mut b = bucket.lock().unwrap_or_else(|e| e.into_inner());
-            let n = b.len();
-            self.total_memory
-                .fetch_sub(((1usize << i) * n) as u64, Ordering::Relaxed);
-            b.clear();
+    pub(super) fn try_clone_channel(
+        &self,
+        source: &ChannelData,
+    ) -> Result<ChannelData, TryReserveError> {
+        fn copy<T: Copy>(
+            pool: &VoxelMemoryPool,
+            buckets: &Buckets<T>,
+            values: &[T],
+        ) -> Result<Vec<T>, TryReserveError> {
+            let mut block = pool.try_take(buckets, values.len())?;
+            block.extend_from_slice(values);
+            Ok(block)
         }
+        Ok(match source {
+            ChannelData::U8(v) => ChannelData::U8(copy(self, &self.u8_blocks, v)?),
+            ChannelData::U16(v) => ChannelData::U16(copy(self, &self.u16_blocks, v)?),
+            ChannelData::U32(v) => ChannelData::U32(copy(self, &self.u32_blocks, v)?),
+            ChannelData::U64(v) => ChannelData::U64(copy(self, &self.u64_blocks, v)?),
+        })
+    }
+
+    pub(super) fn recycle_channel(&self, data: ChannelData) {
+        match data {
+            ChannelData::U8(v) => self.put(&self.u8_blocks, v),
+            ChannelData::U16(v) => self.put(&self.u16_blocks, v),
+            ChannelData::U32(v) => self.put(&self.u32_blocks, v),
+            ChannelData::U64(v) => self.put(&self.u64_blocks, v),
+        }
+    }
+
+    /// Release idle blocks. Outstanding blocks remain accounted until returned.
+    pub fn clear_unused_blocks(&self) {
+        fn clear<T>(pool: &VoxelMemoryPool, buckets: &Buckets<T>) {
+            for (i, bucket) in buckets.iter().enumerate() {
+                let mut blocks = bucket.lock().unwrap_or_else(|e| e.into_inner());
+                pool.total_memory
+                    .fetch_sub((blocks.len() as u64) << i, Ordering::Relaxed);
+                blocks.clear();
+            }
+        }
+        clear(self, &self.u8_blocks);
+        clear(self, &self.u16_blocks);
+        clear(self, &self.u32_blocks);
+        clear(self, &self.u64_blocks);
+    }
+
+    /// Clear the pool at shutdown. Safe even if buffers still hold live blocks.
+    pub fn clear(&self) {
+        self.clear_unused_blocks();
     }
 
     /// Live (allocated, not recycled) block count. Matches `debug_get_used_blocks`.
     #[inline]
     pub fn used_blocks(&self) -> u32 {
-        self.used_blocks.load(std::sync::atomic::Ordering::Relaxed)
+        self.used_blocks.load(Ordering::Relaxed)
     }
 
     /// Bytes currently handed out. Matches `debug_get_used_memory`.
     #[inline]
     pub fn used_memory(&self) -> u64 {
-        self.used_memory.load(std::sync::atomic::Ordering::Relaxed)
+        self.used_memory.load(Ordering::Relaxed)
     }
 
     /// Total bytes managed (used + idle). Matches `debug_get_total_memory`.
     #[inline]
     pub fn total_memory(&self) -> u64 {
-        self.total_memory.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-impl VoxelMemoryPool {
-    /// Reset all counters and drop every pooled block. Matches `clear`. Used in
-    /// tests; in the engine this runs at module shutdown.
-    pub fn clear(&self) {
-        use std::sync::atomic::Ordering;
-        for bucket in self.buckets.iter() {
-            bucket.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        }
-        self.used_blocks.store(0, Ordering::Relaxed);
-        self.used_memory.store(0, Ordering::Relaxed);
-        self.total_memory.store(0, Ordering::Relaxed);
+        self.total_memory.load(Ordering::Relaxed)
     }
 }
 
@@ -291,6 +298,45 @@ mod tests {
         pool.clear_unused_blocks();
         // After clearing, total_memory reflects only live blocks (none here).
         assert_eq!(pool.used_blocks(), 0);
+    }
+
+    #[test]
+    fn byte_api_shares_u8_capacity_without_exposing_old_values() {
+        let pool = VoxelMemoryPool::new();
+        let data = pool.allocate_channel(ChannelDepth::Bit8, 5, 23);
+        let ptr = data.as_bytes().as_ptr();
+        pool.recycle_channel(data);
+        let mut block = pool.allocate(7);
+        assert_eq!(block.as_ptr(), ptr);
+        assert_eq!(block, [0; 8]);
+        block.clear();
+        pool.recycle(block);
+        let data = pool.allocate_channel(ChannelDepth::Bit8, 6, 55);
+        assert_eq!(data.as_bytes(), [55; 6]);
+        assert_eq!(pool.used_memory(), 8);
+        assert_eq!(pool.total_memory(), 8);
+        pool.recycle_channel(data);
+        assert_eq!(pool.used_memory(), 0);
+    }
+
+    #[test]
+    fn typed_limit_and_reservation_failure_preserve_counters() {
+        let pool = VoxelMemoryPool::new();
+        let n = HIGHEST_SUPPORTED_SIZE / size_of::<u64>();
+        let max = pool.allocate_channel(ChannelDepth::Bit64, n, 5);
+        let oversized = pool.allocate_channel(ChannelDepth::Bit64, n + 1, 6);
+        assert_eq!(oversized.len(), n + 1);
+        assert_eq!(pool.used_memory(), (2 * HIGHEST_SUPPORTED_SIZE + 8) as u64);
+        pool.recycle_channel(oversized);
+        assert!(pool.try_take(&pool.u64_blocks, usize::MAX).is_err());
+        assert_eq!(pool.used_blocks(), 1);
+        assert_eq!(pool.used_memory(), HIGHEST_SUPPORTED_SIZE as u64);
+        assert_eq!(pool.total_memory(), HIGHEST_SUPPORTED_SIZE as u64);
+        pool.recycle_channel(max);
+        assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.total_memory(), HIGHEST_SUPPORTED_SIZE as u64);
+        pool.clear();
+        assert_eq!(pool.total_memory(), 0);
     }
 
     #[test]

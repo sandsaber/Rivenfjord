@@ -9,7 +9,9 @@
 use crate::constants::cube_tables::{Side, SIDE_NORMALS};
 use crate::math::ortho_basis::{ORTHOGONAL_BASIS_IDENTITY_INDEX, ORTHO_BASES};
 use crate::math::{Color, Vector2f, Vector3f};
-use crate::meshers::blocky::baked_library::{BakedModel, ModelSurface, SideSurface, MAX_SURFACES};
+use crate::meshers::blocky::baked_library::{
+    BakedModel, BakedModelMesh, ModelSurface, SideSurface, MAX_SURFACES,
+};
 use std::collections::HashMap;
 
 /// Indexed triangle mesh used as input to [`bake_mesh_model`].
@@ -117,6 +119,116 @@ pub fn bake_mesh_model(
     model.empty = model.model.surfaces[0].indices.is_empty()
         && (0..Side::COUNT).all(|side| model.model.sides_surfaces[side][0].indices.is_empty());
     model
+}
+
+/// Bake the surfaces of a multi-surface mesh, at most [`MAX_SURFACES`] of
+/// them: surface `i` of the result is the single surface of
+/// [`bake_mesh_model`] over `surfaces[i]`. An empty list gives an empty
+/// model, as a mesh with no geometry does.
+pub fn bake_mesh_surfaces(
+    surfaces: &[&MeshGeometry],
+    ortho_rotation: usize,
+    side_vertex_tolerance: f32,
+    cutout_sides_enabled: bool,
+) -> BakedModel {
+    let parts: Vec<BakedModel> = surfaces
+        .iter()
+        .take(MAX_SURFACES)
+        .map(|geometry| {
+            bake_mesh_model(
+                geometry,
+                ortho_rotation,
+                side_vertex_tolerance,
+                cutout_sides_enabled,
+            )
+        })
+        .collect();
+    let mut merged = BakedModel {
+        cutout_sides_enabled,
+        culls_neighbors: true,
+        contributes_to_ao: true,
+        ..BakedModel::default()
+    };
+    merged.model.surface_count = parts.len() as u32;
+    for (surface_index, part) in parts.iter().enumerate() {
+        merged.model.surfaces[surface_index] = part.model.surfaces[0].clone();
+        for side in 0..Side::COUNT {
+            merged.model.sides_surfaces[side][surface_index] =
+                part.model.sides_surfaces[side][0].clone();
+        }
+    }
+    merged.empty = parts.iter().all(|part| part.empty);
+    merged
+}
+
+/// Turn the side geometry of `mesh` by the orthogonal rotation `index`,
+/// about the center of the voxel: each face moves to the face it now faces,
+/// keeping its texture coordinates. Matches upstream `rotate_ortho`
+/// (`meshers/blocky/voxel_blocky_model_cube.cpp`), which cubes use instead of
+/// re-baking a rotated mesh.
+pub fn rotate_model_ortho(mesh: &mut BakedModelMesh, index: usize) {
+    if index == ORTHOGONAL_BASIS_IDENTITY_INDEX || index >= ORTHO_BASES.len() {
+        return;
+    }
+    let basis = ORTHO_BASES[index];
+    let mut rotated = BakedModelMesh {
+        surfaces: std::mem::take(&mut mesh.surfaces),
+        surface_count: mesh.surface_count,
+        ..Default::default()
+    };
+    // Geometry inside the voxel turns too.
+    for surface in &mut rotated.surfaces {
+        for position in &mut surface.positions {
+            *position = basis.xform_f(*position - Vector3f::splat(0.5)) + Vector3f::splat(0.5);
+        }
+        for normal in &mut surface.normals {
+            *normal = basis.xform_f(*normal);
+        }
+        for tangent in surface.tangents.chunks_exact_mut(4) {
+            let turned = basis.xform_f(Vector3f::new(tangent[0], tangent[1], tangent[2]));
+            tangent[0] = turned.x;
+            tangent[1] = turned.y;
+            tangent[2] = turned.z;
+        }
+    }
+    for (side, normal) in SIDE_NORMALS.iter().enumerate().take(Side::COUNT) {
+        let destination = SIDE_NORMALS
+            .iter()
+            .position(|&destination_normal| basis.xform(*normal) == destination_normal)
+            .unwrap_or(side);
+        for surface_index in 0..MAX_SURFACES {
+            let mut surface = std::mem::take(&mut mesh.sides_surfaces[side][surface_index]);
+            // The baked mesh spans 0..1: move it to its center to turn it.
+            for position in &mut surface.positions {
+                *position = basis.xform_f(*position - Vector3f::splat(0.5)) + Vector3f::splat(0.5);
+            }
+            for tangent in surface.tangents.chunks_exact_mut(4) {
+                let turned = basis.xform_f(Vector3f::new(tangent[0], tangent[1], tangent[2]));
+                tangent[0] = turned.x;
+                tangent[1] = turned.y;
+                tangent[2] = turned.z;
+            }
+            rotated.sides_surfaces[destination][surface_index] = surface;
+        }
+    }
+    *mesh = rotated;
+}
+
+/// Turn a baked model by the orthogonal rotation `index`, about the center of
+/// the voxel: its geometry, side and inner, and its collision boxes. The
+/// cutout sides a bake derives are dropped, for the next bake to derive
+/// again. This is what a type does to its model for each rotation of its
+/// rotation attribute.
+pub fn rotate_baked_model(model: &mut BakedModel, index: usize) {
+    if index == ORTHOGONAL_BASIS_IDENTITY_INDEX || index >= ORTHO_BASES.len() {
+        return;
+    }
+    let basis = ORTHO_BASES[index];
+    rotate_model_ortho(&mut model.model, index);
+    for aabb in &mut model.box_collision_aabbs {
+        *aabb = aabb.rotated_around_voxel_center(&basis);
+    }
+    model.cutout_side_surfaces.clear();
 }
 
 /// Rotate an already-baked model's geometry by an ortho index. Identity is a
@@ -326,7 +438,7 @@ mod tests {
     use super::*;
     use crate::constants::cube_tables::Side;
     use crate::math::ortho_basis::OrthoRotationId;
-    use crate::meshers::blocky::{bake_library, solid_cube_model, BakedLibrary};
+    use crate::meshers::blocky::{bake_library, solid_cube_model, Aabb, BakedLibrary};
 
     fn quad_on_positive_x() -> MeshGeometry {
         // Two triangles covering x=1, y/z in [0,1].
@@ -422,5 +534,43 @@ mod tests {
         bake_library(&mut lib);
         assert_eq!(lib.models[1].model.empty_sides_mask, 0);
         assert_eq!(lib.models[1].model.full_sides_mask, 0b0011_1111);
+    }
+
+    #[test]
+    fn a_turned_model_turns_its_box_and_inner_geometry() {
+        // A slab on the floor of the voxel, a quarter high, with a box.
+        let mut model = BakedModel {
+            empty: false,
+            box_collision_aabbs: vec![Aabb::new(
+                Vector3f::new(0.0, 0.0, 0.0),
+                Vector3f::new(1.0, 0.25, 1.0),
+            )],
+            ..BakedModel::default()
+        };
+        model.model.surface_count = 1;
+        model.model.surfaces[0].positions = vec![Vector3f::new(0.25, 0.5, 0.25)];
+        model.model.surfaces[0].normals = vec![Vector3f::new(1.0, 0.0, 0.0)];
+        let basis = ORTHO_BASES[OrthoRotationId::X90 as usize];
+        rotate_baked_model(&mut model, OrthoRotationId::X90 as usize);
+
+        // Looking up turns the floor into a wall: the slab is a quarter thick
+        // along Z, and whole along Y.
+        let [box_] = model.box_collision_aabbs[..] else {
+            panic!("one box")
+        };
+        assert!((box_.max.y - box_.min.y - 1.0).abs() < 1e-6);
+        assert!((box_.max.z - box_.min.z - 0.25).abs() < 1e-6);
+        assert!((box_.max.x - box_.min.x - 1.0).abs() < 1e-6);
+        assert_eq!(
+            model.model.surfaces[0].positions,
+            vec![
+                basis.xform_f(Vector3f::new(0.25, 0.5, 0.25) - Vector3f::splat(0.5))
+                    + Vector3f::splat(0.5),
+            ]
+        );
+        assert_eq!(
+            model.model.surfaces[0].normals,
+            vec![basis.xform_f(Vector3f::new(1.0, 0.0, 0.0))]
+        );
     }
 }

@@ -3,9 +3,8 @@
 //! Ported from `storage/voxel_buffer.{h,cpp}`. Up to 8 channels of variable
 //! bit-depth (8/16/32/64-bit), two compression modes (`NONE` — fully allocated,
 //! `UNIFORM` — single default value, no allocation), ZXY memory layout
-//! (`index = y + sy*(x + sx*z)`, Y innermost). The C++ class has two allocators
-//! (DEFAULT = malloc, POOL = `VoxelMemoryPool`); in Rust both map to `Vec<u8>`,
-//! and the pool is opt-in via [`VoxelMemoryPool`].
+//! (`index = y + sy*(x + sx*z)`, Y innermost). Channels own typed vectors
+//! and can optionally recycle them through a shared [`VoxelMemoryPool`].
 //!
 //! ## `QUANTIZED_SDF_*` constants
 //!
@@ -17,7 +16,7 @@
 use super::depth::ChannelDepth;
 use super::funcs;
 use super::voxel_memory_pool::VoxelMemoryPool;
-use crate::math::Vector3i;
+use crate::math::{Box3i, Vector3i};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -50,8 +49,7 @@ pub const SDF_FAR_INSIDE: f32 = -100.0;
 /// `f64`, `Text` UTF-8, `Bytes` arbitrary binary. Entries live with the
 /// buffer: one buffer-wide value plus a sparse map keyed by local voxel
 /// position; both survive copy/paste/edit transactions and persist through
-/// the v4 block serializer. C++ saves carrying Godot `Variant` payloads
-/// (Dictionary/Object) cannot be represented until the wide codec lands.
+/// the v4 block serializer, Godot `Variant` payloads included.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum MetadataValue {
     /// Empty / cleared entry. Matches a Godot `nil` Variant.
@@ -124,7 +122,7 @@ impl ChannelId {
 
     /// Convert to the channel index `0..MAX_CHANNELS`.
     #[inline]
-    pub fn index(self) -> usize {
+    pub const fn index(self) -> usize {
         self as usize
     }
 }
@@ -139,8 +137,7 @@ pub enum Compression {
     Uniform = 1,
 }
 
-/// Allocator strategy. Matches `Allocator`. In Rust both use `Vec<u8>`; `Pool`
-/// routes fresh allocations through an optional [`VoxelMemoryPool`].
+/// Allocator strategy for typed channel storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Allocator {
@@ -148,6 +145,15 @@ pub enum Allocator {
     Default = 0,
     /// [`VoxelMemoryPool`] recycling (faster for many same-sized buffers).
     Pool = 1,
+}
+
+impl Allocator {
+    fn active_pool(self, pool: &Option<Arc<VoxelMemoryPool>>) -> Option<&VoxelMemoryPool> {
+        match self {
+            Self::Default => None,
+            Self::Pool => pool.as_deref(),
+        }
+    }
 }
 
 impl ChannelDepth {
@@ -180,6 +186,15 @@ pub fn get_default_raw_value(channel: ChannelId, depth: ChannelDepth) -> u64 {
         ChannelId::Indices => get_default_indices_raw_value(depth),
         ChannelId::Weights => MIXEL4_DEFAULT_WEIGHTS,
         ChannelId::Color | ChannelId::Data5 | ChannelId::Data6 | ChannelId::Data7 => 0,
+    }
+}
+
+/// Bits a raw value keeps at `depth`.
+fn raw_value_mask(depth: ChannelDepth) -> u64 {
+    if depth.bit_count() >= u64::BITS {
+        u64::MAX
+    } else {
+        (1u64 << depth.bit_count()) - 1
     }
 }
 
@@ -285,14 +300,20 @@ impl ChannelData {
     }
 
     /// Allocate a typed buffer of `len` voxels for `depth`, zero-initialised.
-    /// Used when decompressing a uniform channel into a full array.
     #[inline]
     pub fn new_for_depth(depth: ChannelDepth, len: usize) -> Self {
+        Self::filled(depth, len, 0, None)
+    }
+
+    fn filled(depth: ChannelDepth, len: usize, value: u64, pool: Option<&VoxelMemoryPool>) -> Self {
+        if let Some(pool) = pool {
+            return pool.allocate_channel(depth, len, value);
+        }
         match depth {
-            ChannelDepth::Bit8 => Self::U8(vec![0u8; len]),
-            ChannelDepth::Bit16 => Self::U16(vec![0u16; len]),
-            ChannelDepth::Bit32 => Self::U32(vec![0u32; len]),
-            ChannelDepth::Bit64 => Self::U64(vec![0u64; len]),
+            ChannelDepth::Bit8 => Self::U8(vec![value as u8; len]),
+            ChannelDepth::Bit16 => Self::U16(vec![value as u16; len]),
+            ChannelDepth::Bit32 => Self::U32(vec![value as u32; len]),
+            ChannelDepth::Bit64 => Self::U64(vec![value; len]),
         }
     }
 
@@ -472,9 +493,61 @@ impl VoxelBuffer {
     }
 
     /// Attach a memory pool for `Allocator::Pool`. Has no effect for `Default`.
+    /// When changing pools, migrate any dense channels before releasing their
+    /// previous storage. This keeps one owner for every allocation in a buffer.
     pub fn with_pool(mut self, pool: Arc<VoxelMemoryPool>) -> Self {
+        if self.allocator == Allocator::Pool
+            && !self
+                .pool
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, &pool))
+            && self.channels.iter().any(|ch| !ch.data.is_empty())
+        {
+            let mut migrated = Self::new(self.allocator);
+            migrated.pool = Some(pool);
+            self.copy_to(&mut migrated);
+            return migrated;
+        }
         self.pool = Some(pool);
         self
+    }
+
+    /// Take the channel depths, the allocator and the memory pool of `other`.
+    /// Matches C++ `copy_format`, which a new buffer goes through before it is
+    /// [`create`](Self::create)d at the format of a buffer it stands in for.
+    /// The size does not change. A channel that holds voxels is reset to its
+    /// default when its depth changes, since its bytes would not fit the new
+    /// one, or when the heap it was allocated on changes.
+    pub fn copy_format(&mut self, other: &Self) {
+        let same_pool = match (&self.pool, &other.pool) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        let other_heap = self.allocator != other.allocator || !same_pool;
+        for (index, (channel, other_channel)) in self
+            .channels
+            .iter_mut()
+            .zip(other.channels.iter())
+            .enumerate()
+        {
+            let depth_changes = channel.depth != other_channel.depth;
+            // A channel that holds no data can stay as it is on another heap.
+            let heap_changes = other_heap && channel.compression != Compression::Uniform;
+            if !depth_changes && !heap_changes {
+                continue;
+            }
+            // Freed on the heap it was allocated on.
+            free_channel_data(self.allocator.active_pool(&self.pool), channel);
+            channel.compression = Compression::Uniform;
+            if depth_changes {
+                channel.depth = other_channel.depth;
+            }
+            channel.defval =
+                get_default_raw_value(channel_id_from_index(index).unwrap(), channel.depth);
+        }
+        self.allocator = other.allocator;
+        self.pool = other.pool.clone();
     }
 
     /// (Re)allocate to `size` voxels. Every channel is reset to uniform at the
@@ -489,13 +562,27 @@ impl VoxelBuffer {
                 && (size.z as u32) <= MAX_SIZE
         );
         self.size = size;
+        self.reset_channels();
+        self.block_metadata = MetadataValue::Nil;
+        self.voxel_metadata.clear();
+    }
+
+    /// Erase every voxel and leave no size, as upstream's `clear` does: each
+    /// channel goes back to its uniform default at the depth it has, and the
+    /// voxel metadata goes. The channel depths and the block metadata stay.
+    pub fn clear(&mut self) {
+        self.size = Vector3i::zero();
+        self.reset_channels();
+        self.voxel_metadata.clear();
+    }
+
+    /// Free what the channels hold and set each to its default value.
+    fn reset_channels(&mut self) {
         for (i, ch) in self.channels.iter_mut().enumerate() {
-            free_channel_data(self.allocator, self.pool.as_ref(), ch);
+            free_channel_data(self.allocator.active_pool(&self.pool), ch);
             ch.compression = Compression::Uniform;
             ch.defval = get_default_raw_value(channel_id_from_index(i).unwrap(), ch.depth);
         }
-        self.block_metadata = MetadataValue::Nil;
-        self.voxel_metadata.clear();
     }
 
     /// Size in voxels.
@@ -531,7 +618,7 @@ impl VoxelBuffer {
         }
         let channel_id = channel_id_from_index(channel_index).unwrap();
         let ch = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.depth = depth;
         ch.defval = get_default_raw_value(channel_id, depth);
         ch.compression = Compression::Uniform;
@@ -547,7 +634,7 @@ impl VoxelBuffer {
     /// Matches `clear_channel`.
     pub fn clear_channel(&mut self, channel_index: usize, clear_value: u64) {
         let ch = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.defval = clear_value;
         ch.compression = Compression::Uniform;
     }
@@ -602,7 +689,7 @@ impl VoxelBuffer {
         // Otherwise: become uniform with this value (the simplest faithful fill
         // — the C++ also leaves uniform channels uniform when fill == defval,
         // and only allocates for non-uniform fills via the per-voxel loop).
-        free_channel_data(self.allocator, self.pool.as_ref(), ch);
+        free_channel_data(self.allocator.active_pool(&self.pool), ch);
         ch.defval = value;
         ch.compression = Compression::Uniform;
     }
@@ -795,25 +882,24 @@ impl VoxelBuffer {
         }
     }
 
-    /// Decompress a channel (allocate and fill with its default). No-op if
-    /// already `NONE`. Matches `decompress_channel`.
+    /// Materialize a uniform channel, filling it with its default value.
+    /// Empty buffers stay uniform and do not acquire a block.
     pub fn decompress_channel(&mut self, channel_index: usize) {
-        // Snapshot the channel's immutable fields before the mutable borrow, to
-        // avoid holding `&mut channel` across the allocation.
-        let (compression, depth, defval) = {
-            let ch = &self.channels[channel_index];
-            (ch.compression, ch.depth, ch.defval)
-        };
-        if compression == Compression::None {
+        let ch = &mut self.channels[channel_index];
+        if ch.compression == Compression::None {
             return;
         }
-        let volume = Channel::size_in_bytes_for_volume(self.size, depth);
-        let voxel_count = (self.size.volume_u64()) as usize;
-        let mut data = self.alloc_typed(depth, voxel_count);
-        data.fill_u64(defval);
-        let ch = &mut self.channels[channel_index];
-        ch.data = data;
-        ch.size_in_bytes = volume as u32;
+        let voxel_count = self.size.volume_u64() as usize;
+        if voxel_count == 0 {
+            return;
+        }
+        ch.data = ChannelData::filled(
+            ch.depth,
+            voxel_count,
+            ch.defval,
+            self.allocator.active_pool(&self.pool),
+        );
+        ch.size_in_bytes = ch.data.as_bytes().len() as u32;
         ch.compression = Compression::None;
     }
 
@@ -824,7 +910,7 @@ impl VoxelBuffer {
             if self.channels[ci].compression == Compression::None && self.is_uniform(ci) {
                 let defval = self.channels[ci].data.get_u64(0);
                 let ch = &mut self.channels[ci];
-                free_channel_data(self.allocator, self.pool.as_ref(), ch);
+                free_channel_data(self.allocator.active_pool(&self.pool), ch);
                 ch.defval = defval;
                 ch.compression = Compression::Uniform;
             }
@@ -971,6 +1057,122 @@ impl VoxelBuffer {
         }
     }
 
+    /// Mirror the whole buffer along `axis` (0=X, 1=Y, 2=Z): every channel
+    /// and every per-voxel metadata position.
+    pub fn mirror_all(&mut self, axis: usize) {
+        let axis = axis.min(2);
+        for channel in 0..MAX_CHANNELS {
+            self.mirror(channel, axis);
+        }
+        let size = self.size;
+        self.voxel_metadata = std::mem::take(&mut self.voxel_metadata)
+            .into_iter()
+            .map(|(mut position, value)| {
+                match axis {
+                    0 => position.x = size.x - 1 - position.x,
+                    1 => position.y = size.y - 1 - position.y,
+                    _ => position.z = size.z - 1 - position.z,
+                }
+                (position, value)
+            })
+            .collect();
+    }
+
+    /// Rotate the whole buffer by `turns` quarter turns around `axis` (0=X,
+    /// 1=Y, 2=Z); positive turns are clockwise. An odd number of turns swaps
+    /// the extents of the other two axes, so non-cubic buffers change size.
+    /// Every channel and every per-voxel metadata position moves; channel
+    /// depths and uniform defaults are kept. Matches upstream
+    /// `rotate_90(axis, turns)`.
+    pub fn rotate_90_all(&mut self, axis: usize, turns: i32) {
+        let axis = axis.min(2);
+        // Four turns bring the buffer back, so only the remainder matters.
+        // Negative turns are three clockwise ones each.
+        for _ in 0..turns.rem_euclid(4) {
+            self.rotate_quarter_turn(axis, true);
+        }
+    }
+
+    fn rotate_quarter_turn(&mut self, axis: usize, clockwise: bool) {
+        let size = self.size;
+        // Where each old coordinate ends up, and the resulting size.
+        let (new_size, map): (Vector3i, Box<dyn Fn(Vector3i) -> Vector3i + '_>) = match axis {
+            0 => {
+                let new_size = Vector3i::new(size.x, size.z, size.y);
+                let map = move |p: Vector3i| {
+                    if clockwise {
+                        Vector3i::new(p.x, size.z - 1 - p.z, p.y)
+                    } else {
+                        Vector3i::new(p.x, p.z, size.y - 1 - p.y)
+                    }
+                };
+                (new_size, Box::new(map))
+            }
+            1 => {
+                let new_size = Vector3i::new(size.z, size.y, size.x);
+                let map = move |p: Vector3i| {
+                    if clockwise {
+                        Vector3i::new(size.z - 1 - p.z, p.y, p.x)
+                    } else {
+                        Vector3i::new(p.z, p.y, size.x - 1 - p.x)
+                    }
+                };
+                (new_size, Box::new(map))
+            }
+            _ => {
+                let new_size = Vector3i::new(size.y, size.x, size.z);
+                let map = move |p: Vector3i| {
+                    if clockwise {
+                        Vector3i::new(size.y - 1 - p.y, p.x, p.z)
+                    } else {
+                        Vector3i::new(p.y, size.x - 1 - p.x, p.z)
+                    }
+                };
+                (new_size, Box::new(map))
+            }
+        };
+        if new_size.volume_u64() == 0 {
+            self.size = new_size;
+            return;
+        }
+        let pool = self.allocator.active_pool(&self.pool);
+        for channel in &mut self.channels {
+            if channel.compression == Compression::Uniform {
+                continue;
+            }
+            let mut rotated =
+                ChannelData::filled(channel.depth, new_size.volume_u64() as usize, 0, pool);
+            for z in 0..size.z {
+                for y in 0..size.y {
+                    for x in 0..size.x {
+                        let value = channel
+                            .data
+                            .get_u64(voxel_index(size, x as usize, y as usize, z as usize));
+                        let target = map(Vector3i::new(x, y, z));
+                        rotated.set_u64(
+                            voxel_index(
+                                new_size,
+                                target.x as usize,
+                                target.y as usize,
+                                target.z as usize,
+                            ),
+                            value,
+                        );
+                    }
+                }
+            }
+            free_channel_data(pool, channel);
+            channel.data = rotated;
+            channel.size_in_bytes =
+                Channel::size_in_bytes_for_volume(new_size, channel.depth) as u32;
+        }
+        self.size = new_size;
+        self.voxel_metadata = std::mem::take(&mut self.voxel_metadata)
+            .into_iter()
+            .map(|(position, value)| (map(position), value))
+            .collect();
+    }
+
     /// Buffer-level op: add another buffer's values to this one (per-channel).
     /// Matches upstream `op_add_buffer_f`.
     pub fn op_add_buffer_f(&mut self, other: &VoxelBuffer, channel_index: usize) {
@@ -1017,6 +1219,115 @@ impl VoxelBuffer {
                     let a = raw_voxel_to_real(data.get_u64(i), depth);
                     let b = other.get_voxel_f(x as i32, y as i32, z as i32, channel_index);
                     data.set_u64(i, real_to_raw_voxel(a - b, depth));
+                }
+            }
+        }
+    }
+
+    /// Buffer-level op: multiply by another buffer's values.
+    pub fn op_mul_buffer_f(&mut self, other: &VoxelBuffer, channel_index: usize) {
+        if self.size != other.size {
+            return;
+        }
+        let depth = self.channels[channel_index].depth;
+        if self.channel_compression(channel_index) == Compression::Uniform
+            && other.channel_compression(channel_index) == Compression::Uniform
+        {
+            let a = raw_voxel_to_real(self.channels[channel_index].defval, depth);
+            let b = raw_voxel_to_real(other.channels[channel_index].defval, depth);
+            self.channels[channel_index].defval = real_to_raw_voxel(a * b, depth);
+            return;
+        }
+        self.decompress_channel(channel_index);
+        let (sx, sy, sz) = (
+            self.size.x as usize,
+            self.size.y as usize,
+            self.size.z as usize,
+        );
+        for z in 0..sz {
+            for y in 0..sy {
+                for x in 0..sx {
+                    let i = voxel_index(self.size, x, y, z);
+                    let a = raw_voxel_to_real(self.channels[channel_index].data.get_u64(i), depth);
+                    let b = other.get_voxel_f(x as i32, y as i32, z as i32, channel_index);
+                    self.channels[channel_index]
+                        .data
+                        .set_u64(i, real_to_raw_voxel(a * b, depth));
+                }
+            }
+        }
+    }
+
+    /// Buffer-level op: multiply every voxel by `scale`.
+    pub fn op_mul_value_f(&mut self, scale: f32, channel_index: usize) {
+        let depth = self.channels[channel_index].depth;
+        if self.channel_compression(channel_index) == Compression::Uniform {
+            let a = raw_voxel_to_real(self.channels[channel_index].defval, depth);
+            self.channels[channel_index].defval = real_to_raw_voxel(a * scale, depth);
+            return;
+        }
+        self.decompress_channel(channel_index);
+        let data = &mut self.channels[channel_index].data;
+        for i in 0..data.len() {
+            let a = raw_voxel_to_real(data.get_u64(i), depth);
+            data.set_u64(i, real_to_raw_voxel(a * scale, depth));
+        }
+    }
+
+    /// Write `value_if_less` into `dst_channel` wherever the corresponding
+    /// voxel of `src`'s `src_channel` (read as a float) is below `threshold`,
+    /// and `value_if_more` everywhere else. Values are clamped to what the
+    /// destination depth can hold. Does nothing when the sizes differ.
+    pub fn op_select_less_src_f_dst_i_values(
+        &mut self,
+        src: &VoxelBuffer,
+        src_channel: usize,
+        threshold: f32,
+        value_if_less: i64,
+        value_if_more: i64,
+        dst_channel: usize,
+    ) {
+        if self.size != src.size {
+            return;
+        }
+        let clamp_to_depth = |value: i64| -> u64 {
+            let depth = self.channels[dst_channel].depth;
+            let bits = depth.bit_count();
+            let mask = if bits >= 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            };
+            // Negative values wrap like the C++ integer conversion.
+            (value as u64) & mask
+        };
+        let (less, more) = (clamp_to_depth(value_if_less), clamp_to_depth(value_if_more));
+        if src.channel_compression(src_channel) == Compression::Uniform {
+            let value = if src.get_voxel_f(0, 0, 0, src_channel) < threshold {
+                less
+            } else {
+                more
+            };
+            self.fill(value, dst_channel);
+            return;
+        }
+        self.decompress_channel(dst_channel);
+        let (sx, sy, sz) = (
+            self.size.x as usize,
+            self.size.y as usize,
+            self.size.z as usize,
+        );
+        for z in 0..sz {
+            for y in 0..sy {
+                for x in 0..sx {
+                    let i = voxel_index(self.size, x, y, z);
+                    let value =
+                        if src.get_voxel_f(x as i32, y as i32, z as i32, src_channel) < threshold {
+                            less
+                        } else {
+                            more
+                        };
+                    self.channels[dst_channel].data.set_u64(i, value);
                 }
             }
         }
@@ -1131,6 +1442,24 @@ impl VoxelBuffer {
         self.channels[channel_index].data.as_bytes()
     }
 
+    /// The channel as the bytes it would hold stored in full, in the layout
+    /// of [`channel_bytes`](Self::channel_bytes). A channel kept as one value
+    /// gives that value at every voxel and stays as it is: upstream's
+    /// `get_channel_as_byte_array` reads such a channel without decompressing
+    /// the buffer.
+    pub fn channel_bytes_in_full(&self, channel_index: usize) -> std::borrow::Cow<'_, [u8]> {
+        let ch = &self.channels[channel_index];
+        if ch.compression != Compression::Uniform {
+            return std::borrow::Cow::Borrowed(ch.data.as_bytes());
+        }
+        let item = ch.depth.byte_count() as usize;
+        let mut bytes = vec![0u8; self.size.volume_u64() as usize * item];
+        for voxel in bytes.chunks_exact_mut(item) {
+            voxel.copy_from_slice(&ch.defval.to_le_bytes()[..item]);
+        }
+        std::borrow::Cow::Owned(bytes)
+    }
+
     /// Typed voxel data of a channel (read-only). For a `Compression::Uniform`
     /// channel the returned [`ChannelData`] is empty — callers should use
     /// [`channel_default`](Self::channel_default) in that case. For a
@@ -1193,22 +1522,24 @@ impl VoxelBuffer {
             "copy_channel_from requires equal channel depths"
         );
 
-        if src.compression == Compression::None {
-            // Clone the typed storage directly (same depth ⇒ same variant).
-            let data = src.data.clone();
-            let dst = &mut self.channels[channel_index];
-            free_channel_data(self.allocator, self.pool.as_ref(), dst);
-            dst.defval = src.defval;
-            dst.compression = Compression::None;
-            dst.size_in_bytes = src.size_in_bytes;
-            dst.data = data;
-            return;
-        }
-
+        let pool = self.allocator.active_pool(&self.pool);
         let dst = &mut self.channels[channel_index];
-        free_channel_data(self.allocator, self.pool.as_ref(), dst);
+        if src.compression == Compression::Uniform {
+            free_channel_data(pool, dst);
+        } else if dst.compression == Compression::None {
+            // Equal extent and depth allow overwriting the existing vector.
+            dst.data.as_bytes_mut().copy_from_slice(src.data.as_bytes());
+        } else {
+            dst.data = match pool {
+                Some(pool) => pool
+                    .try_clone_channel(&src.data)
+                    .unwrap_or_else(|err| panic!("channel copy failed: {err}")),
+                None => src.data.clone(),
+            };
+        }
         dst.defval = src.defval;
-        dst.compression = Compression::Uniform;
+        dst.compression = src.compression;
+        dst.size_in_bytes = src.size_in_bytes;
     }
 
     /// Copy all voxel data, channel depths, and in-memory metadata into `dst`.
@@ -1224,25 +1555,26 @@ impl VoxelBuffer {
 
     pub fn copy_to_owned(&self) -> VoxelBuffer {
         let mut dst = VoxelBuffer::new(self.allocator);
-        if let Some(pool) = &self.pool {
-            dst = dst.with_pool(pool.clone());
-        }
+        dst.pool = self.pool.clone();
         self.copy_to(&mut dst);
         dst
     }
 
     /// Fallible deep copy used by transactional persistence preparation.
-    /// Every dense channel reserves its exact typed element count before any
-    /// source bytes are copied, so allocation failure remains a recoverable
-    /// pre-publication error instead of aborting the process.
+    /// Reserve each channel before copying its values. On failure, dropping
+    /// the partial destination also returns any previously acquired blocks.
     pub(crate) fn try_copy_to_owned(
         &self,
     ) -> Result<VoxelBuffer, std::collections::TryReserveError> {
         let mut dst = VoxelBuffer::new(self.allocator);
         dst.size = self.size;
         dst.pool = self.pool.clone();
+        let pool = self.allocator.active_pool(&self.pool);
         for (source, target) in self.channels.iter().zip(dst.channels.iter_mut()) {
-            target.data = source.data.try_clone()?;
+            target.data = match pool {
+                Some(pool) => pool.try_clone_channel(&source.data)?,
+                None => source.data.try_clone()?,
+            };
             target.defval = source.defval;
             target.depth = source.depth;
             target.compression = source.compression;
@@ -1251,6 +1583,112 @@ impl VoxelBuffer {
         dst.block_metadata = self.block_metadata.clone();
         dst.voxel_metadata.clone_from(&self.voxel_metadata);
         Ok(dst)
+    }
+
+    /// Inclusive `min` and `max`, in local voxel coordinates, of the voxels
+    /// whose value differs between `self` and `other` in any channel; `None`
+    /// when both hold the same voxels. Buffers of different sizes differ over
+    /// both. Voxel metadata is not compared.
+    ///
+    /// Equal rows of equal layout are skipped with one comparison, so a buffer
+    /// that changed in one corner costs a few comparisons per channel.
+    pub fn difference_bounds(&self, other: &VoxelBuffer) -> Option<(Vector3i, Vector3i)> {
+        if self.size != other.size {
+            let largest = self.size.max(other.size) - Vector3i::splat(1);
+            if largest.x < 0 || largest.y < 0 || largest.z < 0 {
+                return None;
+            }
+            return Some((Vector3i::zero(), largest));
+        }
+        let size = self.size;
+        if size.x <= 0 || size.y <= 0 || size.z <= 0 {
+            return None;
+        }
+        let (sx, sy, sz) = (size.x as usize, size.y as usize, size.z as usize);
+        let mut minimum = Vector3i::splat(i32::MAX);
+        let mut maximum = Vector3i::splat(i32::MIN);
+        for channel in 0..MAX_CHANNELS {
+            let a = &self.channels[channel];
+            let b = &other.channels[channel];
+            let a_uniform = a.compression != Compression::None;
+            let b_uniform = b.compression != Compression::None;
+            if a_uniform && b_uniform {
+                if a.defval != b.defval {
+                    return Some((Vector3i::zero(), size - Vector3i::splat(1)));
+                }
+                continue;
+            }
+            if a.depth != b.depth {
+                // Same values at different widths: compare decoded.
+                for x in 0..sx {
+                    for y in 0..sy {
+                        for z in 0..sz {
+                            if self.get_voxel(x as i32, y as i32, z as i32, channel)
+                                != other.get_voxel(x as i32, y as i32, z as i32, channel)
+                            {
+                                minimum = minimum.min(Vector3i::new(x as i32, y as i32, z as i32));
+                                maximum = maximum.max(Vector3i::new(x as i32, y as i32, z as i32));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let width = a.depth.byte_count() as usize;
+            // A uniform channel is a row of one voxel.
+            let a_uniform_bytes = a.defval.to_le_bytes();
+            let b_uniform_bytes = b.defval.to_le_bytes();
+            let a_bytes: &[u8] = if a_uniform {
+                &a_uniform_bytes[..width]
+            } else {
+                a.data.as_bytes()
+            };
+            let b_bytes: &[u8] = if b_uniform {
+                &b_uniform_bytes[..width]
+            } else {
+                b.data.as_bytes()
+            };
+            let a_stride = if a_uniform { 0 } else { width };
+            let b_stride = if b_uniform { 0 } else { width };
+            let row_bytes = sy * width;
+            for z in 0..sz {
+                for x in 0..sx {
+                    let base = sy * (x + sx * z);
+                    // Equal materialized rows are the common case.
+                    if !a_uniform
+                        && !b_uniform
+                        && a_bytes[base * width..][..row_bytes]
+                            == b_bytes[base * width..][..row_bytes]
+                    {
+                        continue;
+                    }
+                    let a_row = &a_bytes[base * a_stride..];
+                    let b_row = &b_bytes[base * b_stride..];
+                    let mut span: Option<(usize, usize)> = None;
+                    for y in 0..sy {
+                        if a_row[y * a_stride..].starts_with(&b_row[y * b_stride..][..width]) {
+                            continue;
+                        }
+                        span = Some(match span {
+                            Some((first, _)) => (first, y),
+                            None => (y, y),
+                        });
+                    }
+                    if let Some((first, last)) = span {
+                        for y in [first, last] {
+                            let voxel = Vector3i::new(x as i32, y as i32, z as i32);
+                            minimum = minimum.min(voxel);
+                            maximum = maximum.max(voxel);
+                        }
+                    }
+                }
+            }
+            if minimum == Vector3i::zero() && maximum == size - Vector3i::splat(1) {
+                // Nothing outside remains.
+                break;
+            }
+        }
+        (minimum != Vector3i::splat(i32::MAX)).then_some((minimum, maximum))
     }
 
     /// Copy a rectangular area of one channel from `other`. Matches the C++
@@ -1409,6 +1847,13 @@ impl VoxelBuffer {
         self.voxel_metadata.clear();
     }
 
+    /// Iterate over every per-voxel metadata entry.
+    pub fn voxel_metadata_entries(&self) -> impl Iterator<Item = (Vector3i, &MetadataValue)> {
+        self.voxel_metadata
+            .iter()
+            .map(|(position, value)| (*position, value))
+    }
+
     /// True when at least one voxel carries metadata.
     pub fn has_voxel_metadata(&self) -> bool {
         !self.voxel_metadata.is_empty()
@@ -1495,44 +1940,103 @@ impl VoxelBuffer {
         }
     }
 
-    // ---- internal helpers ----
+    /// Copy channel `channel_index` of `other` (same size) into this buffer,
+    /// which keeps its own depth for that channel. Signed distance values keep
+    /// their meaning across depths; other channels keep their raw value,
+    /// masked to the new depth. Returns whether a conversion happened.
+    pub fn copy_channel_converting(&mut self, other: &VoxelBuffer, channel_index: usize) -> bool {
+        assert_eq!(
+            self.size, other.size,
+            "copy_channel_converting requires equal buffer sizes"
+        );
+        let (source_depth, depth) = (
+            other.channel_depth(channel_index),
+            self.channel_depth(channel_index),
+        );
+        if source_depth == depth {
+            self.copy_channel_from(other, channel_index);
+            return false;
+        }
+        let convert = |raw: u64| match channel_id_from_index(channel_index) {
+            Some(ChannelId::Sdf) => real_to_raw_voxel(raw_voxel_to_real(raw, source_depth), depth),
+            _ => raw & raw_value_mask(depth),
+        };
+        if other.is_uniform(channel_index) {
+            self.fill(
+                convert(other.get_voxel(0, 0, 0, channel_index)),
+                channel_index,
+            );
+            return true;
+        }
+        let size = self.size;
+        for x in 0..size.x {
+            for y in 0..size.y {
+                for z in 0..size.z {
+                    let value = convert(other.get_voxel(x, y, z, channel_index));
+                    self.set_voxel(value, x, y, z, channel_index);
+                }
+            }
+        }
+        true
+    }
+    /// Make this buffer's metadata a copy of `src`'s, replacing its own:
+    /// the whole-buffer value and every per-voxel value alike.
+    pub fn clone_metadata_from(&mut self, src: &VoxelBuffer) {
+        self.block_metadata.clone_from(&src.block_metadata);
+        self.voxel_metadata.clone_from(&src.voxel_metadata);
+    }
 
-    /// Allocate a typed voxel buffer of `voxel_count` elements for `depth`.
-    ///
-    /// Pool recycling for typed storage is deferred (the byte-oriented
-    /// `VoxelMemoryPool` is test-only in the Rust port today — no production
-    /// path selects `Allocator::Pool`). The `Allocator::Pool` API surface is
-    /// kept for C++ parity; when a production caller wires one up (likely the
-    /// Phase 5 FFI bridge), `VoxelMemoryPool` should grow per-depth typed
-    /// buckets. See audit §9.6-D7 / §11.2 M1.B.
-    fn alloc_typed(&self, depth: ChannelDepth, voxel_count: usize) -> ChannelData {
-        let _ = (self.allocator, &self.pool);
-        ChannelData::new_for_depth(depth, voxel_count)
+    /// Remove the per-voxel values whose position lies inside `area`. The
+    /// whole-buffer value is kept.
+    pub fn clear_voxel_metadata_in_area(&mut self, area: &Box3i) {
+        self.voxel_metadata
+            .retain(|position, _| !area.contains_point(*position));
+    }
+
+    /// Adopt the per-voxel values of `src` that lie inside `src_box`, moved
+    /// by `dst_origin` (`dst = src position + dst_origin`). Positions that
+    /// land outside this buffer are dropped.
+    pub fn copy_voxel_metadata_in_area(
+        &mut self,
+        src: &VoxelBuffer,
+        src_box: Box3i,
+        dst_origin: Vector3i,
+    ) {
+        let size = self.size;
+        for (position, value) in &src.voxel_metadata {
+            if !src_box.contains_point(*position) {
+                continue;
+            }
+            let dst = *position + dst_origin;
+            if dst.x >= 0
+                && dst.y >= 0
+                && dst.z >= 0
+                && dst.x < size.x
+                && dst.y < size.y
+                && dst.z < size.z
+            {
+                self.voxel_metadata.insert(dst, value.clone());
+            }
+        }
     }
 }
 
-/// Free a channel's data. Pool recycling for typed storage is deferred (see
-/// [`VoxelBuffer::alloc_typed`]); today this just drops the typed buffer. Free
-/// function (not a method) to avoid borrow conflicts when called while holding
-/// `&mut self.channels[i]`.
-fn free_channel_data(allocator: Allocator, pool: Option<&Arc<VoxelMemoryPool>>, ch: &mut Channel) {
-    let _ = (allocator, pool);
-    if ch.data.is_empty() {
-        ch.size_in_bytes = 0;
-        return;
+fn free_channel_data(pool: Option<&VoxelMemoryPool>, ch: &mut Channel) {
+    if !ch.data.is_empty() {
+        let data = std::mem::take(&mut ch.data);
+        if let Some(pool) = pool {
+            pool.recycle_channel(data);
+        }
     }
-    ch.data = ChannelData::default();
     ch.size_in_bytes = 0;
 }
 
 impl Drop for VoxelBuffer {
     fn drop(&mut self) {
-        // Pool recycling for typed storage is deferred (see `alloc_typed`);
-        // typed buffers are dropped normally. Kept for parity with the future
-        // pool integration.
-        let _ = (&self.allocator, &self.pool);
-        for ch in &mut self.channels {
-            ch.data = ChannelData::default();
+        if let Some(pool) = self.allocator.active_pool(&self.pool) {
+            for ch in &mut self.channels {
+                free_channel_data(Some(pool), ch);
+            }
         }
     }
 }
@@ -1770,6 +2274,97 @@ mod tests {
     }
 
     #[test]
+    fn clear_leaves_no_size_and_keeps_the_depths_and_the_block_metadata() {
+        let sdf = ChannelId::Sdf.index();
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(4, 4, 4));
+        vb.set_channel_depth(sdf, ChannelDepth::Bit32);
+        vb.set_block_metadata(MetadataValue::Int(7));
+        vb.set_voxel_metadata(Vector3i::new(1, 1, 1), MetadataValue::Int(3));
+        vb.clear_channel_f(sdf, 1.5);
+        vb.clear();
+        assert_eq!(vb.size(), Vector3i::zero());
+        assert_eq!(vb.channel_depth(sdf), ChannelDepth::Bit32);
+        assert_eq!(*vb.block_metadata(), MetadataValue::Int(7));
+        assert!(vb.voxel_metadata(Vector3i::new(1, 1, 1)).is_none());
+        assert_eq!(vb.channel_compression(sdf), Compression::Uniform);
+        assert_eq!(vb.get_voxel_f(0, 0, 0, sdf), SDF_FAR_OUTSIDE);
+        // A `create` after it starts from the depth the channel kept.
+        vb.create(Vector3i::splat(2));
+        assert_eq!(vb.channel_depth(sdf), ChannelDepth::Bit32);
+        assert!(vb.block_metadata().is_nil());
+    }
+
+    #[test]
+    fn channel_bytes_in_full_reads_a_uniform_channel_and_leaves_it_so() {
+        let (kind, sdf) = (ChannelId::Type.index(), ChannelId::Sdf.index());
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
+        let pair = |value: u16| Vec::from(value.to_le_bytes()).repeat(8);
+        assert_eq!(vb.channel_bytes_in_full(sdf).as_ref(), pair(32767));
+        vb.fill(0x0102, kind);
+        assert_eq!(vb.channel_bytes_in_full(kind).as_ref(), pair(0x0102));
+        for ci in [kind, sdf] {
+            assert_eq!(vb.channel_compression(ci), Compression::Uniform);
+        }
+        vb.set_voxel(5, 0, 0, 0, kind);
+        assert!(matches!(
+            vb.channel_bytes_in_full(kind),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(&vb.channel_bytes_in_full(kind).as_ref()[..2], &[5, 0]);
+        vb.clear();
+        assert!(vb.channel_bytes_in_full(sdf).is_empty());
+    }
+
+    #[test]
+    fn copy_format_gives_a_new_buffer_the_depths_and_heap_of_its_model() {
+        let mut model = VoxelBuffer::with_size(Vector3i::splat(2));
+        model.set_channel_depth(ChannelId::Sdf.index(), ChannelDepth::Bit32);
+        model.set_channel_depth(ChannelId::Color.index(), ChannelDepth::Bit16);
+        let mut buffer = VoxelBuffer::new(Allocator::Default);
+
+        buffer.copy_format(&model);
+
+        assert_eq!(buffer.size(), Vector3i::zero());
+        for ci in 0..MAX_CHANNELS {
+            assert_eq!(buffer.channel_depth(ci), model.channel_depth(ci));
+        }
+        assert_eq!(buffer.allocator(), model.allocator());
+
+        buffer.create(Vector3i::splat(3));
+        assert_eq!(buffer.size(), Vector3i::splat(3));
+        for ci in 0..MAX_CHANNELS {
+            assert_eq!(buffer.channel_default(ci), model.channel_default(ci));
+        }
+    }
+
+    #[test]
+    fn copy_format_resets_voxels_that_could_not_fit_the_copied_format() {
+        let mut model = VoxelBuffer::with_size(Vector3i::splat(2));
+        model.set_channel_depth(ChannelId::Sdf.index(), ChannelDepth::Bit32);
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(2));
+        buffer.set_voxel(7, 0, 0, 0, ChannelId::Type.index());
+        buffer.set_voxel_f(-0.25, 1, 1, 1, ChannelId::Sdf.index());
+
+        buffer.copy_format(&model);
+
+        // The SDF depth changed: that channel starts over at the default of
+        // its new depth. The type channel kept its depth, and its voxels.
+        assert_eq!(
+            buffer.channel_depth(ChannelId::Sdf.index()),
+            ChannelDepth::Bit32
+        );
+        assert_eq!(
+            buffer.channel_compression(ChannelId::Sdf.index()),
+            Compression::Uniform
+        );
+        assert_eq!(
+            buffer.get_voxel(1, 1, 1, ChannelId::Sdf.index()),
+            buffer.channel_default(ChannelId::Sdf.index())
+        );
+        assert_eq!(buffer.get_voxel(0, 0, 0, ChannelId::Type.index()), 7);
+    }
+
+    #[test]
     fn new_initializes_channel_defaults_before_create() {
         let vb = VoxelBuffer::new(Allocator::Default);
         assert_eq!(vb.size(), Vector3i::zero());
@@ -1900,6 +2495,118 @@ mod tests {
     }
 
     #[test]
+    fn difference_bounds_follows_the_changed_voxels() {
+        let size = Vector3i::new(4, 5, 6);
+        let reference = VoxelBuffer::with_size(size);
+        let type_channel = ChannelId::Type.index();
+        assert_eq!(reference.difference_bounds(&reference), None);
+
+        // One voxel of a materialized channel.
+        let mut changed = reference.copy_to_owned();
+        changed.set_voxel(3, 1, 2, 3, type_channel);
+        assert_eq!(
+            changed.difference_bounds(&reference),
+            Some((Vector3i::new(1, 2, 3), Vector3i::new(1, 2, 3)))
+        );
+        assert_eq!(
+            reference.difference_bounds(&changed),
+            Some((Vector3i::new(1, 2, 3), Vector3i::new(1, 2, 3))),
+            "the comparison goes both ways"
+        );
+
+        // Two channels: the bounds enclose every changed voxel.
+        changed.set_voxel_f(1.0, 3, 0, 0, ChannelId::Sdf.index());
+        assert_eq!(
+            changed.difference_bounds(&reference),
+            Some((Vector3i::new(1, 0, 0), Vector3i::new(3, 2, 3)))
+        );
+    }
+
+    #[test]
+    fn difference_bounds_compares_uniform_channels_by_value() {
+        let reference = VoxelBuffer::with_size(Vector3i::new(3, 3, 3));
+        let type_channel = ChannelId::Type.index();
+
+        // Same values, one side materialized.
+        let mut same = reference.copy_to_owned();
+        same.decompress_channel(type_channel);
+        assert_eq!(same.channel_compression(type_channel), Compression::None);
+        assert_eq!(same.difference_bounds(&reference), None);
+
+        // One voxel written back as the default is still no difference.
+        same.set_voxel(0, 2, 1, 0, type_channel);
+        assert_eq!(same.difference_bounds(&reference), None);
+
+        // A differing voxel against the uniform value.
+        same.set_voxel(4, 2, 2, 2, type_channel);
+        assert_eq!(
+            same.difference_bounds(&reference),
+            Some((Vector3i::new(2, 2, 2), Vector3i::new(2, 2, 2)))
+        );
+
+        // Two uniform values that differ: the whole buffer.
+        let mut other = VoxelBuffer::with_size(Vector3i::new(3, 3, 3));
+        other.clear_channel(type_channel, 9);
+        assert_eq!(
+            other.difference_bounds(&reference),
+            Some((Vector3i::zero(), Vector3i::splat(2)))
+        );
+    }
+
+    #[test]
+    fn difference_bounds_handles_other_widths_and_sizes() {
+        // Two uniform defaults agree whatever the depth.
+        let mut narrow = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
+        narrow.set_channel_depth(ChannelId::Type.index(), ChannelDepth::Bit8);
+        let mut wide = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
+        wide.set_channel_depth(ChannelId::Type.index(), ChannelDepth::Bit32);
+        assert_eq!(wide.difference_bounds(&narrow), None);
+
+        wide.set_voxel(300, 1, 1, 0, ChannelId::Type.index());
+        assert_eq!(
+            wide.difference_bounds(&narrow),
+            Some((Vector3i::new(1, 1, 0), Vector3i::new(1, 1, 0)))
+        );
+        // Same bytes, another value: the narrow side lost the high byte.
+        narrow.set_voxel(300, 1, 1, 0, ChannelId::Type.index());
+        assert_eq!(narrow.get_voxel(1, 1, 0, ChannelId::Type.index()), 44);
+        assert_eq!(
+            wide.difference_bounds(&narrow),
+            Some((Vector3i::new(1, 1, 0), Vector3i::new(1, 1, 0)))
+        );
+        wide.set_voxel(44, 1, 1, 0, ChannelId::Type.index());
+        assert_eq!(wide.difference_bounds(&narrow), None);
+
+        // Buffers of different sizes differ over both.
+        let bigger = VoxelBuffer::with_size(Vector3i::new(4, 1, 2));
+        assert_eq!(
+            bigger.difference_bounds(&narrow),
+            Some((Vector3i::zero(), Vector3i::new(3, 1, 1)))
+        );
+    }
+
+    #[test]
+    fn difference_bounds_finds_changes_far_apart_in_a_large_block() {
+        // Rows that are the same are skipped whole: a change in the first row
+        // and one in the last are both found between them.
+        let size = Vector3i::splat(32);
+        let sdf = ChannelId::Sdf.index();
+        let mut block = VoxelBuffer::with_size(size);
+        let bytes = block.channel_bytes_mut(sdf);
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = (i % 251) as u8;
+        }
+        let mut changed = block.copy_to_owned();
+        assert_eq!(changed.difference_bounds(&block), None);
+        changed.set_voxel(7, 0, 1, 0, ChannelId::Type.index());
+        changed.set_voxel(7, 31, 30, 31, ChannelId::Type.index());
+        assert_eq!(
+            changed.difference_bounds(&block),
+            Some((Vector3i::new(0, 1, 0), Vector3i::new(31, 30, 31)))
+        );
+    }
+
+    #[test]
     fn sdf_float_roundtrip_32bit() {
         let mut vb = VoxelBuffer::with_size(Vector3i::new(1, 1, 1));
         // Force 32-bit on the SDF channel.
@@ -2006,14 +2713,7 @@ mod tests {
         assert_eq!(b.get_voxel(0, 0, 0, ChannelId::Type.index()), 11);
     }
 
-    // Pool recycling for typed channel storage (`ChannelData`) is deferred —
-    // see audit §9.6-D7 / §11.2 M1.B and `VoxelBuffer::alloc_typed`. The byte-
-    // oriented `VoxelMemoryPool` no longer intercepts typed allocations, so
-    // these three `Allocator::Pool` round-trip tests would under-count. They
-    // are re-enabled once `VoxelMemoryPool` grows per-depth typed buckets (or a
-    // production caller wires a pool up, likely in Phase 5).
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
     fn copy_channel_from_allocates_through_destination_pool() {
         let mut src = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
         src.set_voxel(11, 0, 0, 0, ChannelId::Type.index());
@@ -2213,7 +2913,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
     fn pool_allocator_round_trip() {
         let pool = Arc::new(VoxelMemoryPool::new());
         {
@@ -2223,12 +2922,149 @@ mod tests {
             assert_eq!(vb.get_voxel(0, 0, 0, ChannelId::Type.index()), 1);
             // Drop returns the allocation to the pool.
         }
-        // Pool should have some memory after the drop (used_blocks back to 0).
         assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.used_memory(), 0);
+        assert_eq!(pool.total_memory(), 128);
     }
 
     #[test]
-    #[ignore = "pool recycling for typed ChannelData storage deferred (D7)"]
+    fn empty_buffer_never_acquires_a_block() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        vb.decompress_channel(0);
+        vb.compress_uniform_channels();
+        assert_eq!(vb.channel_compression(0), Compression::Uniform);
+        assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
+    fn typed_pool_keeps_depths_separate_and_reuses_capacity_without_padding() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        let ci = ChannelId::Type.index();
+        // Every request rounds up to 32 bytes but requires its own element type.
+        for (i, depth) in [
+            ChannelDepth::Bit8,
+            ChannelDepth::Bit16,
+            ChannelDepth::Bit32,
+            ChannelDepth::Bit64,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let width = depth.byte_size();
+            let count = 16 / width + 1;
+            vb.create(Vector3i::new(count as i32, 1, 1));
+            vb.set_channel_depth(ci, depth);
+            vb.set_voxel(42, 0, 0, 0, ci);
+            let ptr = vb.channel_bytes(ci).as_ptr();
+            assert_eq!(vb.channel_data(ci).depth(), depth);
+            assert_eq!(vb.channel_bytes(ci).len(), count * width);
+            assert_eq!(pool.used_memory(), 32);
+            assert_eq!(pool.total_memory(), (i as u64 + 1) * 32);
+
+            vb.create(Vector3i::new((32 / width) as i32, 1, 1));
+            vb.clear_channel(ci, 13);
+            vb.decompress_channel(ci);
+            assert_eq!(vb.channel_bytes(ci).as_ptr(), ptr);
+            assert_eq!(vb.channel_bytes(ci).len(), 32);
+            assert!(vb.is_uniform(ci));
+            assert_eq!(vb.get_voxel(0, 0, 0, ci), 13);
+            vb.compress_uniform_channels();
+            assert_eq!(pool.used_blocks(), 0);
+            assert_eq!(pool.used_memory(), 0);
+        }
+        pool.clear_unused_blocks();
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
+    fn changing_pools_preserves_values_and_releases_to_the_original_pool() {
+        let a = Arc::new(VoxelMemoryPool::new());
+        let b = Arc::new(VoxelMemoryPool::new());
+        let ci = ChannelId::Type.index();
+        let size = Vector3i::new(2, 3, 5);
+        let mut source = VoxelBuffer::new(Allocator::Pool);
+        source.create(size);
+        source.set_voxel(55, 1, 2, 4, ci);
+        source.set_block_metadata(MetadataValue::Int(7));
+        let source = source.with_pool(a.clone());
+        assert_eq!(a.used_memory(), 64);
+        let ptr = source.channel_bytes(ci).as_ptr();
+        let source = source.with_pool(a.clone());
+        assert_eq!(source.channel_bytes(ci).as_ptr(), ptr);
+        let mut source = source.with_pool(b.clone());
+        assert_eq!(a.used_blocks(), 0);
+        assert_eq!(b.used_memory(), 64);
+        assert_eq!(source.get_voxel(1, 2, 4, ci), 55);
+        assert_eq!(source.block_metadata(), &MetadataValue::Int(7));
+
+        let mut dst = VoxelBuffer::new(Allocator::Pool).with_pool(a.clone());
+        dst.create(size);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(dst.channel_bytes(ci).as_ptr(), ptr);
+        source.set_voxel(99, 1, 2, 4, ci);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(dst.channel_bytes(ci).as_ptr(), ptr);
+        assert_eq!(dst.get_voxel(1, 2, 4, ci), 99);
+        dst.copy_format(&source);
+        assert_eq!(a.used_blocks(), 0);
+        assert_eq!(dst.channel_compression(ci), Compression::Uniform);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(b.used_blocks(), 2);
+        source.fill(17, ci);
+        dst.copy_channel_from(&source, ci);
+        assert_eq!(b.used_blocks(), 0);
+        assert_eq!(dst.channel_default(ci), 17);
+    }
+
+    #[test]
+    fn pooled_copy_rotation_and_fallible_clone_account_live_channels() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
+        vb.create(Vector3i::new(2, 3, 1));
+        for ci in 0..4 {
+            vb.set_channel_depth(ci, ChannelDepth::from_index(ci as u8).unwrap());
+            vb.set_voxel(19, 0, 0, 0, ci);
+        }
+        let mut clone = vb.try_copy_to_owned().unwrap();
+        assert_eq!(pool.used_blocks(), 8);
+        assert_eq!(pool.used_memory(), 2 * 8 * (1 + 2 + 4 + 8));
+        assert_eq!(vb.difference_bounds(&clone), None);
+        clone.rotate_90_all(2, 1);
+        assert_eq!(pool.used_blocks(), 8);
+        clone.rotate_90_all(2, -1);
+        assert_eq!(vb.difference_bounds(&clone), None);
+        clone.clear();
+        assert_eq!(pool.used_blocks(), 4);
+        let copy = vb.copy_to_owned();
+        assert_eq!(pool.used_blocks(), 8);
+        pool.clear();
+        assert_eq!(pool.total_memory(), 240);
+        assert_eq!(pool.used_memory(), 240);
+        std::thread::spawn(move || drop(copy)).join().unwrap();
+        assert_eq!(pool.used_blocks(), 4);
+        vb.set_channel_depth(0, ChannelDepth::Bit16);
+        assert_eq!(pool.used_memory(), 112);
+        drop(vb);
+        assert_eq!(pool.used_blocks(), 0);
+        assert_eq!(pool.used_memory(), 0);
+    }
+
+    #[test]
+    fn default_allocator_never_charges_an_attached_pool() {
+        let pool = Arc::new(VoxelMemoryPool::new());
+        let mut vb = VoxelBuffer::with_size(Vector3i::splat(3)).with_pool(pool.clone());
+        vb.set_voxel(15, 0, 0, 0, 0);
+        let copy = vb.try_copy_to_owned().unwrap();
+        assert_eq!(pool.used_blocks(), 0);
+        drop(copy);
+        drop(vb);
+        assert_eq!(pool.total_memory(), 0);
+    }
+
+    #[test]
     fn create_recycles_existing_pooled_channel_data() {
         let pool = Arc::new(VoxelMemoryPool::new());
         let mut vb = VoxelBuffer::new(Allocator::Pool).with_pool(pool.clone());
@@ -2406,5 +3242,159 @@ mod tests {
             !source.contains(&old_downscale_write),
             "downscale_to should write through the depth-hoisted area helper"
         );
+    }
+    #[test]
+    fn whole_buffer_rotations_handle_non_cubic_sizes() {
+        let channel = ChannelId::Type.index();
+        // 1 x 2 x 4: x in 0..1, y in 0..2, z in 0..4.
+        let mut buffer = VoxelBuffer::with_size(Vector3i::new(1, 2, 4));
+        buffer.set_channel_depth(channel, ChannelDepth::Bit16);
+        for z in 0..4 {
+            for y in 0..2 {
+                // Encode (y, z) so a misplaced voxel is detectable.
+                buffer.set_voxel(u64::from((y * 16 + z) as u16), 0, y, z, channel);
+            }
+        }
+        buffer.set_voxel_metadata(Vector3i::new(0, 0, 3), MetadataValue::Int(1));
+        buffer.mirror_all(2);
+        assert_eq!(
+            buffer.get_voxel(0, 0, 0, channel),
+            3,
+            "mirror maps z to 3 - z"
+        );
+        assert_eq!(
+            buffer.voxel_metadata(Vector3i::new(0, 0, 0)),
+            Some(&MetadataValue::Int(1))
+        );
+
+        buffer.rotate_90_all(1, 1);
+        // Rotating about Y swaps the X and Z extents.
+        assert_eq!(buffer.size(), Vector3i::new(4, 2, 1));
+        // The voxel now at the corner came from (z = 3 after the mirror).
+        assert_eq!(buffer.get_voxel(0, 1, 0, channel), 16);
+        // Three more turns complete the cycle.
+        let once = buffer.copy_to_owned();
+        buffer.rotate_90_all(1, 3);
+        assert_eq!(buffer.size(), Vector3i::new(1, 2, 4));
+        buffer.rotate_90_all(1, 1);
+        assert_eq!(buffer.size(), once.size());
+        for z in 0..once.size().z {
+            for y in 0..once.size().y {
+                for x in 0..once.size().x {
+                    assert_eq!(
+                        buffer.get_voxel(x, y, z, channel),
+                        once.get_voxel(x, y, z, channel)
+                    );
+                }
+            }
+        }
+        buffer.rotate_90_all(1, 4);
+        assert_eq!(buffer.size(), once.size());
+        // An empty buffer is never indexed.
+        let mut empty = VoxelBuffer::with_size(Vector3i::new(0, 2, 2));
+        empty.rotate_90_all(0, 1);
+        assert_eq!(empty.size(), Vector3i::new(0, 2, 2));
+    }
+
+    #[test]
+    fn float_ops_multiply_and_select() {
+        let channel = ChannelId::Sdf.index();
+        let make = |value: f32| {
+            let mut buffer = VoxelBuffer::with_size(Vector3i::splat(2));
+            buffer.set_channel_depth(channel, ChannelDepth::Bit32);
+            buffer.clear_channel_f(channel, value);
+            buffer
+        };
+        let mut product = make(3.0);
+        product.op_mul_buffer_f(&make(2.0), channel);
+        assert_eq!(product.get_voxel_f(0, 0, 0, channel), 6.0);
+        product.op_mul_value_f(0.5, channel);
+        assert_eq!(product.get_voxel_f(1, 1, 1, channel), 3.0);
+        // A uniform channel stays uniform.
+        assert_eq!(product.channel_compression(channel), Compression::Uniform);
+
+        let mut selected = VoxelBuffer::with_size(Vector3i::splat(2));
+        selected.set_channel_depth(ChannelId::Type.index(), ChannelDepth::Bit16);
+        let mut src = make(0.0);
+        src.set_voxel_f(-1.0, 0, 0, 0, channel);
+        selected.op_select_less_src_f_dst_i_values(
+            &src,
+            channel,
+            0.0,
+            7,
+            9,
+            ChannelId::Type.index(),
+        );
+        assert_eq!(selected.get_voxel(0, 0, 0, ChannelId::Type.index()), 7);
+        assert_eq!(selected.get_voxel(1, 1, 1, ChannelId::Type.index()), 9);
+        // A uniform source decides the whole destination at once.
+        selected.op_select_less_src_f_dst_i_values(
+            &make(-5.0),
+            channel,
+            0.0,
+            1,
+            2,
+            ChannelId::Type.index(),
+        );
+        assert_eq!(
+            selected.channel_compression(ChannelId::Type.index()),
+            Compression::Uniform
+        );
+        assert_eq!(selected.get_voxel(1, 0, 1, ChannelId::Type.index()), 1);
+        // Values are clamped to the destination depth.
+        selected.op_select_less_src_f_dst_i_values(
+            &make(5.0),
+            channel,
+            0.0,
+            -1,
+            70000,
+            ChannelId::Type.index(),
+        );
+        assert_eq!(
+            selected.get_voxel(0, 0, 0, ChannelId::Type.index()),
+            70000 & 0xffff
+        );
+    }
+
+    #[test]
+    fn channel_copy_converts_depths() {
+        let sdf = ChannelId::Sdf.index();
+        let types = ChannelId::Type.index();
+        let mut source = VoxelBuffer::with_size(Vector3i::new(2, 2, 1));
+        source.set_channel_depth(sdf, ChannelDepth::Bit8);
+        source.set_voxel_f(-3.0, 0, 0, 0, sdf);
+        source.set_voxel_f(5.0, 1, 0, 0, sdf);
+        source.fill(0x1_2345, types);
+
+        let mut target = VoxelBuffer::with_size(Vector3i::new(2, 2, 1));
+        target.set_channel_depth(sdf, ChannelDepth::Bit16);
+        target.set_channel_depth(types, ChannelDepth::Bit8);
+        assert!(target.copy_channel_converting(&source, sdf));
+        // Uniform integer channels keep their value, masked to the new depth.
+        assert!(target.copy_channel_converting(&source, types));
+        assert!(!target.copy_channel_converting(&source, ChannelId::Color.index()));
+        // Distances keep their meaning within a step of the target depth.
+        let step = QUANTIZED_SDF_16_BITS_SCALE_INV / 32767.0;
+        for x in [0, 1] {
+            assert!(
+                (target.get_voxel_f(x, 0, 0, sdf) - source.get_voxel_f(x, 0, 0, sdf)).abs() <= step
+            );
+        }
+        assert!(target.is_uniform(types));
+        assert_eq!(target.get_voxel(0, 0, 0, types), 0x45);
+
+        // Float depths are exact in both directions, give or take the step of
+        // the quantized side.
+        let mut floats = VoxelBuffer::with_size(Vector3i::new(2, 2, 1));
+        floats.set_channel_depth(sdf, ChannelDepth::Bit32);
+        assert!(floats.copy_channel_converting(&source, sdf));
+        assert_eq!(
+            floats.get_voxel_f(1, 0, 0, sdf),
+            source.get_voxel_f(1, 0, 0, sdf)
+        );
+        let mut back = VoxelBuffer::with_size(Vector3i::new(2, 2, 1));
+        back.set_channel_depth(sdf, ChannelDepth::Bit8);
+        assert!(back.copy_channel_converting(&floats, sdf));
+        assert_eq!(back.get_voxel(1, 0, 0, sdf), source.get_voxel(1, 0, 0, sdf));
     }
 }

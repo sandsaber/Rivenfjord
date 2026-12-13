@@ -8,8 +8,7 @@
 //!
 //! Not thread-safe (the C++ version isn't either). The
 //! [`RegionFilesStream`](super::RegionFilesStream) wrapper synchronizes one
-//! handle per region. Forest metadata, LRU eviction, and v2→v3 legacy
-//! migration remain deferred — see [`crate::streams::region`].
+//! handle per region. Legacy container migration remains deferred.
 
 use std::path::Path;
 
@@ -523,6 +522,18 @@ impl<F: VoxelFile> RegionFile<F> {
         out_block: &mut VoxelBuffer,
         limits: DecodeLimits,
     ) -> Result<(), RegionError> {
+        self.load_block_payload(position, out_block, limits)
+            .map(drop)
+    }
+
+    /// Keep the original payload during layout conversion, including metadata
+    /// that this version of the decoder cannot represent.
+    pub(super) fn load_block_payload(
+        &mut self,
+        position: Vector3i,
+        out_block: &mut VoxelBuffer,
+        limits: DecodeLimits,
+    ) -> Result<(Vec<u8>, block_serializer::DeserializeStatus), RegionError> {
         // A caller-ordering mistake must not panic; surface it like any other
         // failure so FFI callers never unwind across the Godot C ABI.
         if self.file.is_none() {
@@ -587,12 +598,7 @@ impl<F: VoxelFile> RegionFile<F> {
         let status =
             block_serializer::decompress_and_deserialize_with_limits(&payload, out_block, limits)
                 .map_err(RegionError::BlockSerializer)?;
-        // META-1 parity: our MetadataValue entries decode in full; MetadataLost
-        // now means the section held foreign C++ custom/Variant entries or was
-        // corrupt. Upstream C++ ignores `deserialize_metadata` failures, so the
-        // voxel data is still loaded and the loss is accepted here too.
-        let _ = status;
-        Ok(())
+        Ok((payload, status))
     }
 
     /// Write the length-prefixed payload at `block_offset` and pad to a sector
@@ -628,17 +634,37 @@ impl<F: VoxelFile> RegionFile<F> {
         // Serialize + compress the block into a fresh payload.
         let mut payload = Vec::new();
         block_serializer::serialize_and_compress(block, &mut payload, compression_mode)?;
-        let written_size = 4 + payload.len(); // length prefix + payload
-        let new_sector_count = self.sector_count_from_bytes(written_size);
+        self.save_block_payload(position, &payload)
+    }
 
-        let lut_index = self.block_index(position).unwrap();
+    pub(super) fn save_block_payload(
+        &mut self,
+        position: Vector3i,
+        payload: &[u8],
+    ) -> Result<(), RegionError> {
+        if self.file.is_none() {
+            return Err(RegionError::Io("save_block: file not open".into()));
+        }
+        let lut_index = self
+            .block_index(position)
+            .ok_or(RegionError::InvalidBlockPosition)?;
+        let written_size = 4 + payload.len();
+        let new_sector_count = self.sector_count_from_bytes(written_size);
         let existing = self.header.blocks[lut_index];
+        // Reject an oversized replacement before compacting away the old block.
+        let sector_index = if existing.is_present() && new_sector_count <= existing.sector_count() {
+            existing.sector_index()
+        } else {
+            (self.sectors.len() - existing.sector_count() as usize) as u32
+        };
+        RegionBlockInfo::try_new(sector_index, new_sector_count)
+            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
         let sector_size = self.header.format.sector_size as u64;
 
         if !existing.is_present() {
             // Append at end of the data area.
             let block_offset = self.blocks_begin_offset + self.sectors.len() as u64 * sector_size;
-            self.write_payload(block_offset, &payload)?;
+            self.write_payload(block_offset, payload)?;
 
             let sector_index = ((block_offset - self.blocks_begin_offset) / sector_size) as u32;
             self.header.blocks[lut_index] =
@@ -662,7 +688,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 file.seek(block_offset).map_err(io)?;
                 file.write(&(payload.len() as u32).to_le_bytes())
                     .map_err(io)?;
-                file.write(&payload).map_err(io)?;
+                file.write(payload).map_err(io)?;
             } else {
                 // Doesn't fit: remove old, append at end.
                 self.remove_sectors_from_block(position, old_count)?;
@@ -671,7 +697,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 let sector_size = self.header.format.sector_size as u64;
                 let block_offset =
                     self.blocks_begin_offset + self.sectors.len() as u64 * sector_size;
-                self.write_payload(block_offset, &payload)?;
+                self.write_payload(block_offset, payload)?;
                 let sector_index = ((block_offset - self.blocks_begin_offset) / sector_size) as u32;
                 self.header.blocks[lut_index] =
                     RegionBlockInfo::try_new(sector_index, new_sector_count)
@@ -728,6 +754,9 @@ impl RegionFile<StdVoxelFile> {
         create_if_not_found: bool,
         format: RegionFormat,
     ) -> Result<Self, RegionError> {
+        format
+            .validate_result()
+            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
         let mut rf = Self::with_format(format);
         match StdVoxelFile::open_rw(path) {
             Ok(file) => {

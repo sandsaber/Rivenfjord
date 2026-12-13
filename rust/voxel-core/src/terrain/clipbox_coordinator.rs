@@ -1,4 +1,6 @@
-//! Transactional multi-viewer demand coordination for variable-LOD clipboxes.
+//! Transactional variable-LOD demand from multi-viewer clipboxes or a legacy octree forest.
+
+mod octree;
 
 use super::lod_clipbox::{compute_lod_clipboxes, LodClipboxSettings, LodClipboxes, LodMathError};
 use super::voxel_terrain_core::ViewerId;
@@ -84,6 +86,7 @@ pub enum CoordinatorError {
     LodMath(LodMathError),
     DuplicateViewerId(ViewerId),
     InvalidSplitLod,
+    OctreeDemandTooLarge,
     CoordinateOverflow,
     RefcountOverflow {
         key: ResidentBlockKey,
@@ -124,6 +127,10 @@ struct ViewerClipboxState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CoordinatorState {
+    // None forces a fresh diff against the entire published aggregate, even
+    // when the next frame has no viewers.
+    applied_settings: Option<LodClipboxSettings>,
+    octree_viewer: Option<ClipboxViewerUpdate>,
     revision: u64,
     viewers: OrdMap<ViewerId, Arc<ViewerClipboxState>>,
     aggregate: OrdMap<DemandKey, DemandCounts>,
@@ -266,6 +273,7 @@ pub(super) struct CoordinatorStateRetirement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipboxCoordinator {
     settings: LodClipboxSettings,
+    octree_view_distance: Option<i32>,
     bounds_voxels: Box3i,
     state: Arc<CoordinatorState>,
 }
@@ -280,8 +288,11 @@ impl ClipboxCoordinator {
         compute_lod_clipboxes(Vector3i::zero(), Vector3i::zero(), bounds_voxels, settings)?;
         Ok(Self {
             settings,
+            octree_view_distance: None,
             bounds_voxels,
             state: Arc::new(CoordinatorState {
+                applied_settings: Some(settings),
+                octree_viewer: None,
                 revision: 0,
                 viewers: OrdMap::new(),
                 aggregate: OrdMap::new(),
@@ -289,8 +300,93 @@ impl ClipboxCoordinator {
         })
     }
 
+    /// Reconcile the previous demand against the new distances on the
+    /// next update. Resetting the aggregate loses all outstanding exits.
+    pub(super) fn reconfigure(
+        &mut self,
+        settings: LodClipboxSettings,
+    ) -> Result<(), CoordinatorError> {
+        if settings == self.settings {
+            return Ok(());
+        }
+        if settings.lod_count != self.settings.lod_count {
+            return Err(LodMathError::InvalidLodCount.into());
+        }
+        compute_lod_clipboxes(
+            Vector3i::zero(),
+            Vector3i::zero(),
+            self.bounds_voxels,
+            settings,
+        )?;
+        // Persistent maps share their data. Invalidate drafts prepared
+        // against the old settings without discarding live ownership.
+        self.state = Arc::new((*self.state).clone());
+        self.settings = settings;
+        Ok(())
+    }
+
     pub fn revision(&self) -> u64 {
         self.state.revision
+    }
+
+    /// Reuse the exact admission check before discarding a live grid.
+    pub(super) fn validate_forest(
+        &self,
+        viewer: Vector3i,
+        settings: LodClipboxSettings,
+        distance: i32,
+    ) -> Result<(), CoordinatorError> {
+        octree::checked_roots(viewer, distance, settings, self.bounds_voxels).map(|_| ())
+    }
+
+    pub(super) fn set_octree_view_distance(&mut self, distance: Option<i32>) {
+        if self.octree_view_distance != distance {
+            self.octree_view_distance = distance;
+            // Invalidate outstanding worker plans. Preserve the old counts
+            // until the new mode can publish its entries and exits together.
+            let mut state = (*self.state).clone();
+            state.applied_settings = None;
+            self.state = Arc::new(state);
+        }
+    }
+
+    pub(super) fn octree_view_distance(&self) -> Option<i32> {
+        self.octree_view_distance
+    }
+
+    pub(super) fn octree_mesh_locations(&self) -> impl Iterator<Item = MeshBlockLocation> + '_ {
+        self.state.octree_viewer.iter().flat_map(|_| {
+            self.state.aggregate.keys().filter_map(|&key| {
+                let block = resident_key(key);
+                (block.kind == ResidentBlockKind::Mesh).then_some(block.location)
+            })
+        })
+    }
+
+    /// Retire the old mesh grid without dropping data ownership. The next
+    /// viewer snapshot must reconcile the new grid against those same data.
+    pub(super) fn prepare_mesh_reset(&self) -> Result<PreparedCoordinatorUpdate, CoordinatorError> {
+        let mut accumulator = TransitionAccumulator::default();
+        for (&key, &counts) in &self.state.aggregate {
+            if resident_key(key).kind == ResidentBlockKind::Mesh {
+                accumulator.counts.entry(key).or_default().exits = counts;
+            }
+        }
+        self.finish_update(accumulator, OrdMap::new(), None, None)
+    }
+
+    /// The box each viewer loads meshes in, per level: `(lod, box)`, in
+    /// blocks of that level. What the debug draw shows as viewer clipboxes.
+    pub fn viewer_mesh_boxes(&self) -> Vec<(u8, Box3i)> {
+        let mut boxes = Vec::new();
+        for state in self.state.viewers.values() {
+            for (lod, mesh_box) in state.clipboxes.mesh_load.iter().enumerate() {
+                if !mesh_box.is_empty() {
+                    boxes.push((lod as u8, *mesh_box));
+                }
+            }
+        }
+        boxes
     }
 
     pub fn data_demand(&self, location: MeshBlockLocation) -> DemandCounts {
@@ -321,7 +417,7 @@ impl ClipboxCoordinator {
         &self,
         viewers: &[ClipboxViewerUpdate],
     ) -> Result<PreparedCoordinatorUpdate, CoordinatorError> {
-        // Persistent state makes cloning the base O(1). Reconciliation costs
+        // Persistent state makes cloning the base O(1). Clipbox reconciliation costs
         // O(V^2 + S log N + D log D) work and O(S log N) allocation, where S
         // is the enumerated retain/load/feature shell and D is the number of
         // aggregate keys whose contributions may change. It is independent of
@@ -332,7 +428,8 @@ impl ClipboxCoordinator {
         // This path is deliberately allocation-free: Arc clones and an empty
         // Vec only adjust counters/store dangling capacity. It is also
         // replayable because base and next have the same identity.
-        if self.is_exact_viewer_snapshot(viewers) {
+        let settings_changed = self.state.applied_settings != Some(self.settings);
+        if !settings_changed && self.is_exact_viewer_snapshot(viewers) {
             return Ok(PreparedCoordinatorUpdate {
                 base: self.state.clone(),
                 next: self.state.clone(),
@@ -346,9 +443,63 @@ impl ClipboxCoordinator {
         }
 
         let mut accumulator = TransitionAccumulator::default();
-        let mut next_viewers = self.state.viewers.clone();
+        if let Some(distance) = self.octree_view_distance() {
+            // Upstream fits one forest to the last viewer. Coverage consumes
+            // these requests and gates activation on complete sibling groups.
+            if let Some(viewer) = viewers.last() {
+                if let Some(previous) = self
+                    .state
+                    .octree_viewer
+                    .as_ref()
+                    .filter(|_| !settings_changed)
+                {
+                    if octree::same_layout(
+                        previous,
+                        viewer,
+                        distance,
+                        self.settings,
+                        self.bounds_voxels,
+                    )? {
+                        return self.finish_update(
+                            accumulator,
+                            OrdMap::new(),
+                            Some(viewer.clone()),
+                            Some(self.settings),
+                        );
+                    }
+                }
+                octree::record_demand(
+                    viewer,
+                    distance,
+                    self.settings,
+                    self.bounds_voxels,
+                    &mut accumulator,
+                )?;
+            }
+        }
 
-        for (viewer_id, previous) in self.state.viewers.iter() {
+        let empty;
+        let previous_viewers =
+            if self.state.applied_settings.is_none() || self.octree_view_distance.is_some() {
+                for (&key, &counts) in &self.state.aggregate {
+                    accumulator.counts.entry(key).or_default().exits = counts;
+                }
+                if self.octree_view_distance.is_some() {
+                    return self.finish_update(
+                        accumulator,
+                        OrdMap::new(),
+                        viewers.last().cloned(),
+                        Some(self.settings),
+                    );
+                }
+                empty = OrdMap::new();
+                &empty
+            } else {
+                &self.state.viewers
+            };
+
+        let mut next_viewers = previous_viewers.clone();
+        for (viewer_id, previous) in previous_viewers {
             if viewers.iter().all(|viewer| viewer.id != *viewer_id) {
                 reconcile_viewer_transition(
                     Some(previous.as_ref()),
@@ -362,8 +513,8 @@ impl ClipboxCoordinator {
         }
 
         for viewer in viewers {
-            let previous = self.state.viewers.get(&viewer.id).map(Arc::as_ref);
-            if previous.is_some_and(|state| state.update == *viewer) {
+            let previous = previous_viewers.get(&viewer.id).map(Arc::as_ref);
+            if !settings_changed && previous.is_some_and(|state| state.update == *viewer) {
                 continue;
             }
             let next = reconcile_viewer_transition(
@@ -377,8 +528,17 @@ impl ClipboxCoordinator {
             next_viewers.insert(viewer.id, Arc::new(next));
         }
 
-        let (next_aggregate, changes) = accumulator.apply_to_aggregate(&self.state.aggregate)?;
+        self.finish_update(accumulator, next_viewers, None, Some(self.settings))
+    }
 
+    fn finish_update(
+        &self,
+        mut accumulator: TransitionAccumulator,
+        next_viewers: OrdMap<ViewerId, Arc<ViewerClipboxState>>,
+        octree_viewer: Option<ClipboxViewerUpdate>,
+        applied_settings: Option<LodClipboxSettings>,
+    ) -> Result<PreparedCoordinatorUpdate, CoordinatorError> {
+        let (next_aggregate, changes) = accumulator.apply_to_aggregate(&self.state.aggregate)?;
         let next_revision = if changes.is_empty() {
             self.state.revision
         } else {
@@ -391,6 +551,8 @@ impl ClipboxCoordinator {
         Ok(PreparedCoordinatorUpdate {
             base: self.state.clone(),
             next: Arc::new(CoordinatorState {
+                applied_settings,
+                octree_viewer,
                 revision: next_revision,
                 viewers: next_viewers,
                 aggregate: next_aggregate,
@@ -414,7 +576,14 @@ impl ClipboxCoordinator {
         Ok(delta)
     }
 
+    pub(super) fn matches_viewers(&self, viewers: &[ClipboxViewerUpdate]) -> bool {
+        self.state.applied_settings == Some(self.settings) && self.is_exact_viewer_snapshot(viewers)
+    }
+
     fn is_exact_viewer_snapshot(&self, viewers: &[ClipboxViewerUpdate]) -> bool {
+        if self.octree_view_distance.is_some() {
+            return self.state.octree_viewer.as_ref() == viewers.last();
+        }
         viewers.len() == self.state.viewers.len()
             && viewers.iter().all(|viewer| {
                 self.state
@@ -561,12 +730,41 @@ fn reconcile_viewer_transition(
 ) -> Result<Option<ViewerClipboxState>, CoordinatorError> {
     let lod_count = usize::from(settings.lod_count);
     let mut next_clipboxes = if let Some(update) = update {
-        compute_lod_clipboxes(
-            update.position_voxels,
-            update.view_distance_voxels,
-            bounds_voxels,
-            settings,
-        )?
+        if lod_count == 1 {
+            use super::lod_clipbox::{bounds_in_lod_blocks, checked_box_intersection};
+            let distance = update.view_distance_voxels;
+            if distance.x < 0 || distance.y < 0 || distance.z < 0 {
+                return Err(LodMathError::NegativeDistance.into());
+            }
+            let (data, mesh) = super::voxel_terrain_core::single_level_boxes(
+                update.position_voxels,
+                distance,
+                update.demand.any(),
+                settings.data_block_size,
+                settings.mesh_block_size,
+            );
+            let data = checked_box_intersection(
+                data,
+                bounds_in_lod_blocks(bounds_voxels, settings.data_block_size, 0)?,
+            )?;
+            let mesh = checked_box_intersection(
+                mesh,
+                bounds_in_lod_blocks(bounds_voxels, settings.mesh_block_size, 0)?,
+            )?;
+            LodClipboxes {
+                data_load: vec![data],
+                data_retain: vec![data],
+                mesh_load: vec![mesh],
+                mesh_retain: vec![mesh],
+            }
+        } else {
+            compute_lod_clipboxes(
+                update.position_voxels,
+                update.view_distance_voxels,
+                bounds_voxels,
+                settings,
+            )?
+        }
     } else {
         empty_clipboxes(lod_count)
     };
@@ -969,7 +1167,6 @@ fn count(counts: DemandCounts, field: DemandCountField) -> u32 {
     }
 }
 
-#[cfg(test)]
 fn checked_children(parent: MeshBlockLocation) -> Result<[MeshBlockLocation; 8], CoordinatorError> {
     let child_lod = parent
         .lod_index
@@ -1069,6 +1266,218 @@ mod tests {
 
     fn loc(position: Vector3i, lod_index: u8) -> MeshBlockLocation {
         MeshBlockLocation::new(position, lod_index)
+    }
+
+    #[test]
+    fn legacy_forest_splits_only_inside_radius_and_keeps_all_eight_children() {
+        let mut coordinator = test_coordinator();
+        coordinator.set_octree_view_distance(Some(0));
+        let viewers = [
+            viewer(1, Vector3i::splat(-300), true, false),
+            viewer(2, Vector3i::splat(32), false, true),
+        ];
+        let delta = coordinator.update_viewers(&viewers).unwrap();
+        assert!(coordinator.viewer_mesh_boxes().is_empty());
+        // Root stride 64. Only the root centered on the last viewer splits.
+        // Adjacent roots at exactly the threshold stay whole. All eight
+        // children are within 32 voxels and split into 64 grandchildren.
+        assert_eq!(coordinator.octree_mesh_locations().count(), 8 + 8 + 64);
+        let root = loc(Vector3i::zero(), 2);
+        let split = DemandCounts {
+            resident: 1,
+            collisions: 1,
+            collision_splits: 1,
+            ..DemandCounts::default()
+        };
+        assert_eq!(coordinator.mesh_demand(root), split);
+        assert_eq!(
+            coordinator
+                .mesh_demand(loc(Vector3i::new(1, 0, 0), 2))
+                .collision_splits,
+            0
+        );
+        for child in checked_children(root).unwrap() {
+            assert_eq!(coordinator.mesh_demand(child), split);
+            for leaf in checked_children(child).unwrap() {
+                assert_eq!(
+                    coordinator.mesh_demand(leaf),
+                    DemandCounts {
+                        collision_splits: 0,
+                        ..split
+                    }
+                );
+            }
+        }
+        assert!(delta.changes.iter().all(|c| c.new_counts.resident == 1));
+        assert!(coordinator
+            .update_viewers(&viewers)
+            .unwrap()
+            .changes
+            .is_empty());
+        coordinator.set_octree_view_distance(Some(64));
+        let expansion = coordinator.update_viewers(&viewers).unwrap();
+        assert_eq!(coordinator.octree_mesh_locations().count(), 64 + 8 + 64);
+        let exits = coordinator.update_viewers(&[]).unwrap();
+        assert_eq!(
+            exits.changes.len(),
+            delta.changes.len() + expansion.changes.len()
+        );
+        assert!(coordinator.state.aggregate.is_empty());
+    }
+
+    #[test]
+    fn short_legacy_moves_match_a_fresh_forest_through_thresholds() {
+        let mut rolling = test_coordinator();
+        rolling.set_octree_view_distance(Some(0));
+        let mut unchanged = 0;
+        let mut changed = 0;
+        for x in [
+            -65, -33, -32, -31, -30, -17, -16, -15, -1, 0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65,
+        ] {
+            let frame = [viewer(1, Vector3i::new(x, 0, 1), true, x < 17)];
+            let next = rolling.update_viewers(&frame).unwrap();
+            let mut fresh = test_coordinator();
+            fresh.set_octree_view_distance(Some(0));
+            fresh.update_viewers(&frame).unwrap();
+            assert_eq!(rolling.state.aggregate, fresh.state.aggregate, "x={x}");
+            assert!(rolling.matches_viewers(&frame));
+            if next.changes.is_empty() {
+                unchanged += 1;
+            } else {
+                changed += 1;
+            }
+        }
+        assert!(unchanged > 0 && changed > 0);
+    }
+
+    #[test]
+    fn legacy_negative_roots_clip_double_size_halos_and_keep_data_only_demand() {
+        let world = Box3i::new(Vector3i::splat(-128), Vector3i::splat(128));
+        let settings = LodClipboxSettings {
+            lod_count: 2,
+            mesh_block_size: 32,
+            ..settings()
+        };
+        let mut coordinator = ClipboxCoordinator::new(settings, world).unwrap();
+        coordinator.set_octree_view_distance(Some(0));
+        let mut eye = viewer(1, Vector3i::splat(-33), true, true);
+        coordinator.update_viewers(&[eye.clone()]).unwrap();
+        // (-33 + 32) div_euclid 64 == -1. Roots [-2, 0), only (-1,-1,-1) splits.
+        assert_eq!(coordinator.octree_mesh_locations().count(), 8 + 8);
+        assert_eq!(
+            coordinator
+                .data_demand(loc(Vector3i::splat(-5), 0))
+                .resident,
+            1
+        );
+        assert_eq!(
+            coordinator
+                .data_demand(loc(Vector3i::splat(-6), 0))
+                .resident,
+            0
+        );
+        assert_eq!(
+            coordinator.data_demand(loc(Vector3i::zero(), 0)).resident,
+            0
+        );
+        eye.demand = MeshDemand::default();
+        let exits = coordinator.update_viewers(&[eye]).unwrap();
+        assert_eq!(exits.changes.len(), 16);
+        assert_eq!(coordinator.octree_mesh_locations().count(), 0);
+        assert_eq!(
+            coordinator.state.aggregate.len(),
+            4_usize.pow(3) + 5_usize.pow(3)
+        );
+    }
+
+    #[test]
+    fn switching_modes_invalidates_drafts_and_recovers_exact_clipbox_ownership() {
+        let mut coordinator = test_coordinator();
+        let viewers = [
+            viewer(1, Vector3i::splat(-80), true, false),
+            viewer(2, Vector3i::splat(80), true, true),
+        ];
+        coordinator.update_viewers(&viewers).unwrap();
+        let original = coordinator.state.aggregate.clone();
+        let draft = coordinator.prepare_update(&viewers).unwrap();
+        coordinator.set_octree_view_distance(Some(0));
+        assert!(matches!(
+            draft.validate_for(&coordinator),
+            Err(CoordinatorError::StalePreparedIdentity)
+        ));
+        let forward = coordinator.update_viewers(&viewers).unwrap();
+        assert_ne!(coordinator.state.aggregate, original);
+        coordinator.set_octree_view_distance(None);
+        let reverse = coordinator.update_viewers(&viewers).unwrap();
+        assert_eq!(coordinator.state.aggregate, original);
+        assert_eq!(forward.changes.len(), reverse.changes.len());
+        for (a, b) in forward.changes.iter().zip(&reverse.changes) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.old_counts, b.new_counts);
+            assert_eq!(a.new_counts, b.old_counts);
+        }
+    }
+
+    #[test]
+    fn mesh_reset_reconciles_old_data_even_if_every_viewer_leaves() {
+        for mode in [None, Some(0)] {
+            let mut coordinator = test_coordinator();
+            coordinator.set_octree_view_distance(mode);
+            let viewers = [viewer(1, Vector3i::zero(), true, false)];
+            coordinator.update_viewers(&viewers).unwrap();
+            let data = coordinator.data_demand(loc(Vector3i::zero(), 0));
+            assert_eq!(data.resident, 1);
+            let reset = coordinator.prepare_mesh_reset().unwrap();
+            assert!(!reset.delta.changes.is_empty());
+            assert!(reset
+                .delta
+                .changes
+                .iter()
+                .all(|c| c.key.kind == ResidentBlockKind::Mesh
+                    && c.new_counts == DemandCounts::default()));
+            coordinator.apply_prepared(reset).unwrap();
+            assert_eq!(coordinator.data_demand(loc(Vector3i::zero(), 0)), data);
+            assert!(!coordinator.matches_viewers(&[]));
+            assert!(!coordinator.matches_viewers(&viewers));
+            let mut empty = coordinator.clone();
+            empty.update_viewers(&[]).unwrap();
+            assert!(empty.state.aggregate.is_empty());
+
+            let new_grid = LodClipboxSettings {
+                mesh_block_size: 32,
+                ..settings()
+            };
+            coordinator.reconfigure(new_grid).unwrap();
+            coordinator.update_viewers(&viewers).unwrap();
+            let mut fresh = ClipboxCoordinator::new(new_grid, bounds()).unwrap();
+            fresh.set_octree_view_distance(mode);
+            fresh.update_viewers(&viewers).unwrap();
+            assert_eq!(coordinator.state.aggregate, fresh.state.aggregate);
+        }
+    }
+
+    #[test]
+    fn legacy_oversized_roots_subtrees_and_halos_fail_without_publication() {
+        let world = Box3i::new(Vector3i::splat(-1_048_576), Vector3i::splat(2_097_152));
+        let viewers = [viewer(1, Vector3i::zero(), true, false)];
+        for (distance, lod_count, lod0_distance_voxels, mesh_block_size) in
+            [(i32::MAX, 2, 16, 16), (0, 6, 1024, 16), (576, 2, 0, 32)]
+        {
+            let settings = LodClipboxSettings {
+                lod_count,
+                lod0_distance_voxels,
+                mesh_block_size,
+                ..settings()
+            };
+            let mut coordinator = ClipboxCoordinator::new(settings, world).unwrap();
+            coordinator.set_octree_view_distance(Some(distance));
+            let before = coordinator.state.clone();
+            assert_eq!(
+                coordinator.update_viewers(&viewers),
+                Err(CoordinatorError::OctreeDemandTooLarge)
+            );
+            assert!(Arc::ptr_eq(&before, &coordinator.state));
+        }
     }
 
     #[derive(Clone)]
@@ -1554,6 +1963,44 @@ mod tests {
                 ..DemandCounts::default()
             }
         );
+    }
+
+    #[test]
+    fn double_size_mesh_retains_then_releases_the_full_data_halo() {
+        let settings = LodClipboxSettings {
+            mesh_block_size: 32,
+            ..settings()
+        };
+        let mut coordinator = ClipboxCoordinator::new(settings, bounds()).unwrap();
+        let mesh = loc(Vector3i::new(-2, 0, 0), 0);
+        let halo = Box3i::new(Vector3i::new(-5, -1, -1), Vector3i::splat(4));
+        for (x, resident, active) in [(0, 1, 1), (64, 1, 0), (128, 0, 0)] {
+            coordinator
+                .update_viewers(&[viewer(1, Vector3i::new(x, 0, 0), true, true)])
+                .unwrap();
+            assert_eq!(
+                coordinator.mesh_demand(mesh),
+                DemandCounts {
+                    resident,
+                    visuals: active,
+                    collisions: active,
+                    ..DemandCounts::default()
+                }
+            );
+            for position in halo.iter_cells_zxy() {
+                assert_eq!(
+                    coordinator.data_demand(loc(position, 0)).resident,
+                    resident,
+                    "{position:?} at {x}"
+                );
+            }
+            assert_eq!(
+                coordinator
+                    .data_demand(loc(Vector3i::new(-6, 0, 0), 0))
+                    .resident,
+                0
+            );
+        }
     }
 
     #[test]

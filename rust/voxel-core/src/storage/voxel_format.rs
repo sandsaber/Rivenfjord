@@ -5,12 +5,40 @@
 //! channel may use. Used to round-trip a buffer's "format" across save/load and
 //! to reconfigure a buffer in place.
 
-use super::depth::ChannelDepth;
+use super::depth::{ChannelDepth, DEPTH_COUNT};
 use super::voxel_buffer::{
     get_default_raw_value, ChannelId, VoxelBuffer, DEFAULT_CHANNEL_DEPTH,
     DEFAULT_INDICES_CHANNEL_DEPTH, DEFAULT_SDF_CHANNEL_DEPTH, DEFAULT_TYPE_CHANNEL_DEPTH,
     DEFAULT_WEIGHTS_CHANNEL_DEPTH, MAX_CHANNELS,
 };
+
+/// The version a saved format starts with. A format with another version is
+/// not read.
+pub const DATA_VERSION: i64 = 0;
+
+/// Entries in a saved format: the version, then the depth of each channel.
+pub const DATA_ENTRY_COUNT: usize = 1 + MAX_CHANNELS;
+
+/// Why a saved format was not read at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatDataError {
+    /// Not one entry.
+    Empty,
+    /// The first entry is this, where [`DATA_VERSION`] was expected.
+    UnsupportedVersion(i64),
+    /// This many entries, where [`DATA_ENTRY_COUNT`] were expected.
+    WrongEntryCount(usize),
+}
+
+impl std::fmt::Display for FormatDataError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(formatter, "it has no entry, where the version {DATA_VERSION} comes first"),
+            Self::UnsupportedVersion(version) => write!(formatter, "its version is {version}, where {DATA_VERSION} is the one that is read"),
+            Self::WrongEntryCount(count) => write!(formatter, "it has {count} entries, where {DATA_ENTRY_COUNT} were expected: the version, then a depth per channel"),
+        }
+    }
+}
 const CHANNEL_IDS: [ChannelId; MAX_CHANNELS] = [
     ChannelId::Type,
     ChannelId::Sdf,
@@ -96,6 +124,70 @@ impl VoxelFormat {
         }
     }
 
+    /// Whether `channel` can hold voxels of `depth`.
+    pub fn is_depth_supported(channel: ChannelId, depth: ChannelDepth) -> bool {
+        Self::supported_depths(channel).contains(depth)
+    }
+
+    /// Gives `channel` a depth, and tells whether the format changed. It does
+    /// not when the channel cannot hold that depth, nor when it already has
+    /// it. Matches the Godot class's `set_channel_depth`, which emits
+    /// `changed` when this returns `true`.
+    pub fn set_channel_depth(&mut self, channel: ChannelId, depth: ChannelDepth) -> bool {
+        if !Self::is_depth_supported(channel, depth) {
+            return false;
+        }
+        let slot = &mut self.depths[channel.index()];
+        if *slot == depth {
+            return false;
+        }
+        *slot = depth;
+        true
+    }
+
+    /// The form a format is saved in: the version, then the depth of each
+    /// channel. Matches the Godot class's `_get_data`.
+    pub fn to_data(&self) -> [i64; DATA_ENTRY_COUNT] {
+        let mut entries = [DATA_VERSION; DATA_ENTRY_COUNT];
+        for (depth, entry) in self.depths.iter().zip(entries.iter_mut().skip(1)) {
+            *entry = i64::from(*depth as u8);
+        }
+        entries
+    }
+
+    /// Reads the form [`to_data`](Self::to_data) writes into this format. A
+    /// depth that is none is left out, the channel it was for stays as it was,
+    /// and the returned list names such channels. Matches the Godot class's
+    /// `_set_data`.
+    pub fn apply_data(&mut self, entries: &[i64]) -> Result<Vec<usize>, FormatDataError> {
+        let depths: &[i64] = if entries.len() == MAX_CHANNELS {
+            // The form this port wrote before it had a version entry: depths.
+            entries
+        } else {
+            let (&version, depths) = entries.split_first().ok_or(FormatDataError::Empty)?;
+            if version != DATA_VERSION {
+                return Err(FormatDataError::UnsupportedVersion(version));
+            }
+            if depths.len() != MAX_CHANNELS {
+                return Err(FormatDataError::WrongEntryCount(entries.len()));
+            }
+            depths
+        };
+        let mut skipped = Vec::new();
+        for (index, &entry) in depths.iter().enumerate() {
+            let depth = u8::try_from(entry)
+                .ok()
+                .filter(|&value| value < DEPTH_COUNT)
+                .and_then(ChannelDepth::from_index);
+            let Some(depth) = depth else {
+                skipped.push(index);
+                continue;
+            };
+            self.depths[index] = depth;
+        }
+        Ok(skipped)
+    }
+
     /// Reconfigure `vb` to this format, preserving its size. Matches
     /// `configure_buffer`. Clears the buffer.
     pub fn configure_buffer(&self, vb: &mut VoxelBuffer) {
@@ -118,6 +210,7 @@ fn apply_format_depths(vb: &mut VoxelBuffer, format: &VoxelFormat) {
 mod tests {
     use super::*;
     use crate::math::Vector3i;
+    use crate::storage::voxel_buffer::channel_id_from_index;
     use ChannelDepth::*;
 
     #[test]
@@ -194,6 +287,95 @@ mod tests {
             vb.get_voxel_f(0, 0, 0, ChannelId::Sdf.index()),
             crate::storage::voxel_buffer::SDF_FAR_OUTSIDE
         );
+    }
+
+    #[test]
+    fn a_channel_takes_only_the_depths_it_supports() {
+        let mut f = VoxelFormat::new();
+        // The type channel holds 8 or 16 bits, the weights channel 16 only.
+        assert!(!f.set_channel_depth(ChannelId::Type, Bit32));
+        assert!(!f.set_channel_depth(ChannelId::Weights, Bit8));
+        assert_eq!(f, VoxelFormat::new());
+
+        // A channel that already has the depth does not change either.
+        assert!(!f.set_channel_depth(ChannelId::Type, Bit16));
+
+        assert!(f.set_channel_depth(ChannelId::Type, Bit8));
+        assert_eq!(f.depths[ChannelId::Type.index()], Bit8);
+        assert!(f.set_channel_depth(ChannelId::Sdf, Bit32));
+        assert!(f.set_channel_depth(ChannelId::Color, Bit32));
+    }
+
+    #[test]
+    fn every_channel_reports_the_depths_it_supports() {
+        for index in 0..MAX_CHANNELS {
+            let channel = channel_id_from_index(index).unwrap();
+            for depth in [Bit8, Bit16, Bit32, Bit64] {
+                assert_eq!(
+                    VoxelFormat::is_depth_supported(channel, depth),
+                    VoxelFormat::supported_depths(channel).contains(depth)
+                );
+                // No channel has 64 bits.
+                assert!(!VoxelFormat::is_depth_supported(channel, Bit64));
+            }
+        }
+    }
+
+    #[test]
+    fn the_saved_form_is_the_version_then_the_depths() {
+        let f = VoxelFormat::new();
+        assert_eq!(f.to_data(), [0, 1, 1, 0, 1, 1, 0, 0, 0]);
+
+        let mut read = VoxelFormat::new();
+        read.depths = [Bit32; MAX_CHANNELS];
+        assert_eq!(read.apply_data(&f.to_data()), Ok(Vec::new()));
+        assert_eq!(read, f);
+    }
+
+    #[test]
+    fn a_saved_form_of_another_version_or_length_is_not_read() {
+        let mut f = VoxelFormat::new();
+        let before = f;
+        assert_eq!(f.apply_data(&[]), Err(FormatDataError::Empty));
+        assert_eq!(
+            f.apply_data(&[1, 1, 1, 0, 1, 1, 0, 0, 0]),
+            Err(FormatDataError::UnsupportedVersion(1))
+        );
+        assert_eq!(
+            f.apply_data(&[0, 1, 1]),
+            Err(FormatDataError::WrongEntryCount(3))
+        );
+        assert_eq!(
+            f.apply_data(&[0, 1, 1, 0, 1, 1, 0, 0, 0, 0]),
+            Err(FormatDataError::WrongEntryCount(10))
+        );
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn a_depth_that_is_none_is_left_out_of_a_saved_form() {
+        let mut f = VoxelFormat::new();
+        f.depths[ChannelId::Color.index()] = Bit32;
+        f.depths[ChannelId::Data5.index()] = Bit16;
+        // The color and data5 channels keep theirs, the rest take the form's.
+        assert_eq!(f.apply_data(&[0, 0, 1, 9, 0, 1, -1, 1, 1]), Ok(vec![2, 5]));
+        assert_eq!(f.depths[ChannelId::Type.index()], Bit8);
+        assert_eq!(f.depths[ChannelId::Sdf.index()], Bit16);
+        assert_eq!(f.depths[ChannelId::Color.index()], Bit32);
+        assert_eq!(f.depths[ChannelId::Indices.index()], Bit8);
+        assert_eq!(f.depths[ChannelId::Data5.index()], Bit16);
+        assert_eq!(f.depths[ChannelId::Data6.index()], Bit16);
+        assert_eq!(f.depths[ChannelId::Data7.index()], Bit16);
+    }
+
+    #[test]
+    fn the_earlier_form_without_a_version_is_read() {
+        let mut f = VoxelFormat::new();
+        assert_eq!(f.apply_data(&[0, 1, 0, 1, 1, 0, 0, 0]), Ok(Vec::new()));
+        assert_eq!(f.depths[ChannelId::Type.index()], Bit8);
+        assert_eq!(f.depths[ChannelId::Sdf.index()], Bit16);
+        assert_eq!(f.depths[ChannelId::Indices.index()], Bit16);
+        assert_eq!(f.depths[ChannelId::Weights.index()], Bit16);
     }
 
     #[test]

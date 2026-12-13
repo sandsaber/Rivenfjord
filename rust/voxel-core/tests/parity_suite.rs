@@ -940,13 +940,12 @@ mod instancing_parity {
         assert_eq!(result.len(), 0, "density=0 should produce no instances");
     }
 
-    /// Golden test: scatter output count is deterministic for a fixed seed
-    /// and scales linearly with density. With the default `ScatterConfig`
-    /// (seed 0) and 100 surface points, density=1.0 yields exactly 100
-    /// instances and density=0.5 yields exactly 50. Pinned against the
-    /// current xorshift acceptance-sampling implementation.
+    /// Scatter output count is deterministic for a fixed seed, follows the
+    /// density, and does not depend on the order of the points. Each point
+    /// draws from where it is, so a density of 0.5 lets about half of them
+    /// through, give or take what the hash decides.
     #[test]
-    fn scatter_output_count_golden() {
+    fn scatter_output_count_follows_density() {
         let positions: Vec<_> = (0..100)
             .map(|i| Vector3f::new(i as f32 * 2.0, 10.0, 0.0))
             .collect();
@@ -968,7 +967,7 @@ mod instancing_parity {
             result_full.len()
         );
 
-        // density = 0.5 → exactly half accepted (deterministic PRNG).
+        // density = 0.5 → about half accepted (deterministic).
         let gen_half = RandomScatterGenerator {
             density: 0.5,
             min_scale: 0.5,
@@ -976,20 +975,23 @@ mod instancing_parity {
             snap_to_normal: true,
         };
         let result_half = gen_half.generate(&positions, &normals, 0, &config);
-        assert_eq!(
-            result_half.len(),
-            50,
-            "density=0.5 instance count regressed: {}",
+        assert!(
+            (35..=65).contains(&result_half.len()),
+            "density=0.5 should scatter about half of 100 points, got {}",
             result_half.len()
         );
 
-        // The count must be stable across repeated calls (deterministic).
+        // The count must be stable across repeated calls (deterministic), and
+        // the same for the same points in another order.
         let result_half2 = gen_half.generate(&positions, &normals, 0, &config);
         assert_eq!(
             result_half.len(),
             result_half2.len(),
             "scatter count is not deterministic"
         );
+        let reversed: Vec<_> = positions.iter().rev().copied().collect();
+        let result_reversed = gen_half.generate(&reversed, &normals, 0, &config);
+        assert_eq!(result_half.len(), result_reversed.len());
     }
 }
 
@@ -2820,31 +2822,48 @@ mod multi_item_scatter_parity {
         }
     }
 
-    /// The same surface with different item_index values produces the same
-    /// count when density/scale are identical (seed offsets by item_index).
+    /// The same surface gives every item its share: with the same density,
+    /// each item scatters about the same count. What two items scatter only
+    /// half coincides, since each draws from where it stands and from its
+    /// item.
     #[test]
-    fn same_surface_same_count_across_items() {
+    fn same_surface_gives_every_item_its_share() {
         let gen = RandomScatterGenerator {
             density: 0.5,
             min_scale: 1.0,
             max_scale: 1.0,
             snap_to_normal: false,
         };
-        let positions: Vec<_> = (0..50).map(|i| Vector3f::new(i as f32, 0.0, 0.0)).collect();
-        let normals = vec![Vector3f::new(0.0, 1.0, 0.0); 50];
+        let positions: Vec<_> = (0..2000)
+            .map(|i| Vector3f::new((i % 100) as f32, 0.0, (i / 100) as f32))
+            .collect();
+        let normals = vec![Vector3f::new(0.0, 1.0, 0.0); positions.len()];
         let config = ScatterConfig::default();
-        let mut counts = Vec::new();
+        let first = gen.generate(&positions, &normals, 0, &config);
         for item in 0..3u32 {
-            counts.push(gen.generate(&positions, &normals, item, &config).len());
+            let result = gen.generate(&positions, &normals, item, &config);
+            assert!(
+                (900..=1100).contains(&result.len()),
+                "item {item} scattered {} of 2000 points at density 0.5",
+                result.len()
+            );
+            if item != 0 {
+                // Half the points each: a quarter of them in common.
+                let shared = result
+                    .iter()
+                    .filter(|instance| {
+                        first
+                            .iter()
+                            .any(|other| other.position == instance.position)
+                    })
+                    .count();
+                assert!(
+                    shared * 100 >= result.len() * 40 && shared * 100 <= result.len() * 60,
+                    "items {item} and 0 share {shared} of {} points",
+                    result.len()
+                );
+            }
         }
-        // Counts should be close (same density, different seed offset only
-        // shifts acceptance slightly). Each within a small tolerance.
-        let max = *counts.iter().max().unwrap() as i32;
-        let min = *counts.iter().min().unwrap() as i32;
-        assert!(
-            max - min <= 3,
-            "counts vary too much across items: {counts:?}"
-        );
     }
 
     /// Higher density produces >= instances than lower density. Diff test.
@@ -3898,6 +3917,8 @@ mod scatter_transform_verify_parity {
     use voxel_core::instancing::ScatterConfig;
     use voxel_core::math::Vector3f;
 
+    /// Every point gets one instance, standing on it. The result is in the
+    /// order of the draws, not of the points, so it is read back as a set.
     #[test]
     fn scatter_positions_match_inputs() {
         let gen = RandomScatterGenerator {
@@ -3912,10 +3933,20 @@ mod scatter_transform_verify_parity {
         let normals = vec![Vector3f::new(0.0, 1.0, 0.0); 10];
         let result = gen.generate(&positions, &normals, 0, &ScatterConfig::default());
         assert_eq!(result.len(), positions.len());
-        for (inst, pos) in result.iter().zip(positions.iter()) {
-            assert!((inst.position.x - pos.x).abs() < 1e-4, "pos x mismatch");
-            assert!((inst.position.y - pos.y).abs() < 1e-4, "pos y mismatch");
-            assert!((inst.position.z - pos.z).abs() < 1e-4, "pos z mismatch");
+        let xyz = |position: &Vector3f| (position.x, position.y, position.z);
+        let order = |a: &(f32, f32, f32), b: &(f32, f32, f32)| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.total_cmp(&b.2))
+        };
+        let mut scattered: Vec<_> = result.iter().map(|i| xyz(&i.position)).collect();
+        scattered.sort_unstable_by(order);
+        let mut input: Vec<_> = positions.iter().map(xyz).collect();
+        input.sort_unstable_by(order);
+        for ((sx, sy, sz), (px, py, pz)) in scattered.iter().zip(input.iter()) {
+            assert!((sx - px).abs() < 1e-4, "pos x mismatch");
+            assert!((sy - py).abs() < 1e-4, "pos y mismatch");
+            assert!((sz - pz).abs() < 1e-4, "pos z mismatch");
         }
     }
 
@@ -7564,13 +7595,15 @@ mod graph_modifier_depth_parity {
         );
     }
 
-    /// A graph with SdfSmoothUnion at non-zero smoothness differs from hard union.
+    /// A graph with SdfSmoothUnion blends where its operands are within the
+    /// smoothness of each other, and is the hard union elsewhere: upstream's
+    /// `lerp(b, a, h) - s * h * (1 - h)` with `h = 0.5 + 0.5 * (b - a) / s`.
     #[test]
     fn smooth_union_nonzero_differs_from_hard() {
-        fn run_graph(smoothness: f32) -> f32 {
+        fn run_graph(a: f32, b: f32, smoothness: f32) -> f32 {
             let mut g = Graph::new();
-            let na = g.push(NodeKind::Constant(-1.0));
-            let nb = g.push(NodeKind::Constant(1.0));
+            let na = g.push(NodeKind::Constant(a));
+            let nb = g.push(NodeKind::Constant(b));
             let u = g.push(NodeKind::SdfSmoothUnion {
                 a: Some(GraphPort {
                     node: na,
@@ -7601,12 +7634,14 @@ mod graph_modifier_depth_parity {
                 .and_then(|(_, v)| v.into_iter().next())
                 .unwrap()
         }
-        let hard = run_graph(0.0);
-        let smooth = run_graph(1.0);
-        assert!(
-            (hard - smooth).abs() > 1e-6,
-            "smooth(1) should differ from hard: {hard} vs {smooth}"
-        );
+        // Within the smoothness: less than both. `h` is 0.75, so
+        // `0.25 - 0.5 * 0.75 - 0.75 * 0.25`.
+        let blended = run_graph(-0.25, 0.25, 1.0);
+        assert!((blended - -0.3125).abs() < 1e-6, "{blended}");
+        assert_eq!(run_graph(-0.25, 0.25, 0.0), -0.25);
+        // Further apart than the smoothness, or with none: the hard union.
+        assert_eq!(run_graph(-1.0, 1.0, 1.0), -1.0);
+        assert_eq!(run_graph(-1.0, 1.0, 0.0), -1.0);
     }
 }
 
@@ -8362,9 +8397,10 @@ mod graph_generator_block_parity {
         );
     }
 
-    /// A GraphGenerator with a constant SDF produces that constant everywhere.
+    /// A constant SDF that is far from the surface is clipped: upstream's
+    /// default fills the block with one value instead of sampling it.
     #[test]
-    fn graph_generator_constant_sdf() {
+    fn graph_generator_constant_sdf_is_clipped() {
         let mut g = Graph::new();
         let c = g.push(NodeKind::Constant(-5.0));
         g.push(NodeKind::OutputSdf {
@@ -8381,9 +8417,41 @@ mod graph_generator_block_parity {
             origin_in_voxels: Vector3i::zero(),
             lod: 0,
         };
-        let _ = gen.generate_block(query);
+        let result = gen.generate_block(query);
+        let v = buf.get_voxel_f(4, 4, 4, ChannelId::Sdf.index());
+        assert!(
+            (v - (-100.0)).abs() < 1e-5,
+            "a constant -5 is matter, so far that it is clipped: {v}"
+        );
+        assert!(result.max_lod_hint, "matter alone never shows the surface");
+    }
+
+    /// With clipping off, a constant SDF is that constant everywhere.
+    #[test]
+    fn graph_generator_constant_sdf() {
+        let mut g = Graph::new();
+        let c = g.push(NodeKind::Constant(-5.0));
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort { node: c, output: 0 }),
+        });
+        let gen = GraphGenerator::new(g);
+        gen.settings().set_sdf_clip_threshold(1.0e30);
+
+        let mut buf = VoxelBuffer::with_size(Vector3i::splat(8));
+        let mut fmt = VoxelFormat::new();
+        fmt.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
+        fmt.configure_buffer(&mut buf);
+        let query = VoxelQueryData {
+            buffer: &mut buf,
+            origin_in_voxels: Vector3i::zero(),
+            lod: 0,
+        };
+        let result = gen.generate_block(query);
         let v = buf.get_voxel_f(4, 4, 4, ChannelId::Sdf.index());
         assert!((v - (-5.0)).abs() < 1e-5, "constant SDF should be -5: {v}");
+        // One single value is still filled, never sampled, and the surface
+        // is not in the block.
+        assert!(result.max_lod_hint);
     }
 
     /// GraphGenerator::graph() returns the original graph.

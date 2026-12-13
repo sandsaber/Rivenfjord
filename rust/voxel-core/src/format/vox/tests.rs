@@ -12,11 +12,14 @@
 #![cfg(test)]
 
 use super::data::{Data, MaterialType, Node, PALETTE_SIZE};
+use super::loader::{write_model, VoxelValues};
 use super::parser::{
     default_palette, i32_from_u32, magica_to_opengl, parse, parse_basis, parse_with_limits,
     VoxError,
 };
+use super::WriteModelError;
 use crate::math::{Color8, Vector3i};
+use crate::storage::{ChannelDepth, ChannelId, VoxelBuffer};
 
 // ---- helper: little-endian encoders for building synthetic .vox streams ----
 
@@ -44,6 +47,145 @@ fn vox_file(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         out.extend_from_slice(payload);
     }
     out
+}
+
+// ===========================================================================
+// First model into a buffer
+// ===========================================================================
+
+/// A file with one model of the given size and voxels, and a palette of a
+/// color a component.
+fn model_file(size: (u32, u32, u32), voxels: &[(u8, u8, u8, u8)], colors: [u8; 4]) -> Vec<u8> {
+    let mut xyzi = u32_le(voxels.len() as u32).to_vec();
+    for &(x, y, z, c) in voxels {
+        xyzi.extend_from_slice(&[x, y, z, c]);
+    }
+    let mut rgba = Vec::new();
+    for _ in 1..256 {
+        rgba.extend_from_slice(&colors);
+    }
+    rgba.extend_from_slice(&[0; 4]);
+    vox_file(&[
+        (
+            b"SIZE",
+            [size.0, size.1, size.2]
+                .iter()
+                .flat_map(|v| u32_le(*v))
+                .collect(),
+        ),
+        (b"XYZI", xyzi),
+        (b"RGBA", rgba),
+    ])
+}
+
+/// Voxel (1, 2, 3) of MagicaVoxel, of color 7, in the axes of the buffer.
+const VOXEL: (i32, i32, i32) = (2, 3, 1);
+
+fn color_channel(voxels: &VoxelBuffer) -> u64 {
+    voxels.get_voxel(VOXEL.0, VOXEL.1, VOXEL.2, ChannelId::Color.index())
+}
+
+#[test]
+fn a_model_takes_its_size_and_its_axes_in_the_buffer() {
+    // The size is 2 by 3 by 4 in MagicaVoxel's axes.
+    let data = parse(&model_file((2, 3, 4), &[(1, 2, 3, 7)], [0x80; 4])).unwrap();
+    let mut voxels = VoxelBuffer::with_size(Vector3i::splat(5));
+    write_model(
+        &data,
+        &mut voxels,
+        ChannelId::Color.index(),
+        VoxelValues::PackedColor,
+    )
+    .unwrap();
+    assert_eq!(voxels.size(), Vector3i::new(3, 4, 2));
+    // A voxel is where its position is in the buffer: that one, of the color
+    // at index 7, which is 10 on every component. The others are clear.
+    assert_eq!(color_channel(&voxels), 0b10101010);
+    assert_eq!(voxels.get_voxel(0, 0, 0, ChannelId::Color.index()), 0);
+}
+
+#[test]
+fn without_a_palette_a_voxel_is_its_color_packed() {
+    let data = parse(&model_file(
+        (2, 3, 4),
+        &[(1, 2, 3, 7)],
+        [0x80, 0xff, 0x40, 0xc0],
+    ))
+    .unwrap();
+    let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
+    // 2 bits a component: 10 11 01 11.
+    write_model(
+        &data,
+        &mut voxels,
+        ChannelId::Color.index(),
+        VoxelValues::PackedColor,
+    )
+    .unwrap();
+    assert_eq!(color_channel(&voxels), 0b10110111);
+
+    // A channel of 16 bits has 4 a component.
+    voxels.set_channel_depth(ChannelId::Color.index(), ChannelDepth::Bit16);
+    write_model(
+        &data,
+        &mut voxels,
+        ChannelId::Color.index(),
+        VoxelValues::PackedColor,
+    )
+    .unwrap();
+    assert_eq!(color_channel(&voxels), 0x8f4c);
+}
+
+#[test]
+fn with_a_palette_a_voxel_is_its_index() {
+    let data = parse(&model_file(
+        (2, 3, 4),
+        &[(1, 2, 3, 7)],
+        [0x80, 0xff, 0x40, 0xc0],
+    ))
+    .unwrap();
+    let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
+    write_model(
+        &data,
+        &mut voxels,
+        ChannelId::Color.index(),
+        VoxelValues::Index,
+    )
+    .unwrap();
+    assert_eq!(color_channel(&voxels), 7);
+    // Only that voxel has an index: the last of the 3 by 4 by 2.
+    assert_eq!(
+        voxels.channel_bytes(ChannelId::Color.index()),
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]
+    );
+
+    // A channel of 16 bits, the default of the type channel, widens the index.
+    write_model(
+        &data,
+        &mut voxels,
+        ChannelId::Type.index(),
+        VoxelValues::Index,
+    )
+    .unwrap();
+    assert_eq!(
+        voxels.get_voxel(VOXEL.0, VOXEL.1, VOXEL.2, ChannelId::Type.index()),
+        7
+    );
+    assert_eq!(voxels.get_voxel(0, 0, 0, ChannelId::Type.index()), 0);
+}
+
+#[test]
+fn a_channel_of_32_bits_is_refused_once_the_buffer_is_resized() {
+    let data = parse(&model_file((2, 3, 4), &[(1, 2, 3, 7)], [0x80; 4])).unwrap();
+    for values in [VoxelValues::Index, VoxelValues::PackedColor] {
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(5));
+        voxels.set_channel_depth(ChannelId::Sdf.index(), ChannelDepth::Bit32);
+        let result = write_model(&data, &mut voxels, ChannelId::Sdf.index(), values);
+        assert_eq!(
+            result,
+            Err(WriteModelError::UnsupportedDepth(ChannelDepth::Bit32))
+        );
+        assert_eq!(voxels.size(), Vector3i::new(3, 4, 2));
+    }
 }
 
 // ===========================================================================

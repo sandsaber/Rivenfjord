@@ -21,12 +21,16 @@ use godot::classes::Object;
 use godot::prelude::*;
 use std::sync::Arc;
 
-use voxel_core::fastnoise_lite::{FractalType, NoiseType};
+use voxel_core::fastnoise_lite::{
+    CellularDistanceFunction, CellularReturnType, DomainWarpType, FractalType, NoiseType,
+    RotationType3D,
+};
 use voxel_core::generators::base::{
     HeightmapParams, VoxelGenerator as CoreVoxelGenerator, VoxelQueryData,
 };
+use voxel_core::generators::noise::WarpConfig;
 use voxel_core::generators::simple::{
-    Flat, HeightmapNoise, Image, ImageWrapMode, Noise, NoiseConfig, Waves,
+    Curve, Flat, HeightmapNoise, Image, ImageWrapMode, Noise, NoiseConfig, Waves,
 };
 use voxel_core::storage::voxel_buffer::channel_id_from_index;
 use voxel_core::storage::{ChannelId, SharedVoxelGenerator};
@@ -183,24 +187,34 @@ pub struct VoxelGeneratorWaves {
     frequency_value: f32,
     /// Deprecated legacy alias of `pattern_size` (both components).
     period_value: f32,
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7", get = get_channel, set = set_channel)]
+    channel: PhantomVar<i32>,
+    #[export]
     #[var(get = get_height_start, set = set_height_start)]
     height_start: PhantomVar<f32>,
+    #[export]
     #[var(get = get_height_range, set = set_height_range)]
     height_range: PhantomVar<f32>,
-    #[var(get = get_iso_scale, set = set_iso_scale)]
-    iso_scale: PhantomVar<f32>,
-    #[var(get = get_channel, set = set_channel)]
-    channel: PhantomVar<i32>,
+    #[export]
     #[var(get = get_offset, set = set_offset)]
     offset: PhantomVar<Vector2i>,
-    #[var(get = get_pattern_offset, set = set_pattern_offset)]
-    pattern_offset: PhantomVar<Vector2>,
+    #[export]
+    #[var(get = get_iso_scale, set = set_iso_scale)]
+    iso_scale: PhantomVar<f32>,
+    #[export]
     #[var(get = get_pattern_size, set = set_pattern_size)]
     pattern_size: PhantomVar<Vector2>,
+    #[export]
+    #[var(get = get_pattern_offset, set = set_pattern_offset)]
+    pattern_offset: PhantomVar<Vector2>,
+    #[export]
     #[var(get = get_amplitude, set = set_amplitude)]
     amplitude: PhantomVar<f32>,
+    #[export]
     #[var(get = get_frequency, set = set_frequency)]
     frequency: PhantomVar<f32>,
+    #[export]
     #[var(get = get_period, set = set_period)]
     period: PhantomVar<f32>,
 }
@@ -469,10 +483,9 @@ impl VoxelGeneratorWaves {
 #[class(base = Resource, tool)]
 pub struct VoxelGeneratorFlat {
     base: Base<Resource>,
-    /// Integer height of the flat surface (back-compat alias of the canonical
-    /// float `height`). Exposed as the `height_int` GDScript property.
-    #[var(get = get_height_int, set = set_height_int)]
-    pub height_int: i64,
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7", get = get_channel, set = set_channel)]
+    channel: PhantomVar<i32>,
     /// Canonical `height` (float) of the flat surface (backing field; finite).
     height_value: f32,
     /// Canonical `channel` (VoxelBuffer channel id 0..=7).
@@ -480,12 +493,17 @@ pub struct VoxelGeneratorFlat {
     /// Canonical `voxel_type` (block type / material id written into the
     /// channel; default 1).
     voxel_type_value: i32,
+    #[export]
     #[var(get = get_height, set = set_height)]
     height: PhantomVar<f32>,
-    #[var(get = get_channel, set = set_channel)]
-    channel: PhantomVar<i32>,
-    #[var(get = get_voxel_type, set = set_voxel_type)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0,65536,1", get = get_voxel_type, set = set_voxel_type)]
     voxel_type: PhantomVar<i32>,
+    /// Integer height of the flat surface (back-compat alias of the canonical
+    /// float `height`). Exposed as the `height_int` GDScript property.
+    #[export]
+    #[var(get = get_height_int, set = set_height_int)]
+    pub height_int: i64,
 }
 
 #[godot_api]
@@ -608,9 +626,9 @@ impl VoxelGeneratorFlat {
 #[class(base = Resource, tool)]
 pub struct VoxelGeneratorNoise {
     base: Base<Resource>,
-    /// Random seed for the noise.
-    #[var]
-    pub seed: i64,
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7", get = get_channel, set = set_channel)]
+    channel: PhantomVar<i32>,
     /// Noise frequency (backing field; strictly positive finite).
     frequency_value: f32,
     /// Bottom of the noise slab, world Y (backing field; finite).
@@ -621,16 +639,21 @@ pub struct VoxelGeneratorNoise {
     channel_value: i32,
     /// Canonical `noise` resource (typically a `ZN_FastNoiseLite`).
     noise_resource: Option<Gd<Resource>>,
-    #[var(get = get_frequency, set = set_frequency)]
-    frequency: PhantomVar<f32>,
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "FastNoiseLite", get = get_noise, set = set_noise)]
+    noise: PhantomVar<Option<Gd<Resource>>>,
+    #[export]
     #[var(get = get_height_start, set = set_height_start)]
     height_start: PhantomVar<f32>,
+    #[export]
     #[var(get = get_height_range, set = set_height_range)]
     height_range: PhantomVar<f32>,
-    #[var(get = get_channel, set = set_channel)]
-    channel: PhantomVar<i32>,
-    #[var(get = get_noise, set = set_noise)]
-    noise: PhantomVar<Option<Gd<Resource>>>,
+    /// Random seed for the noise.
+    #[export]
+    pub seed: i64,
+    #[export]
+    #[var(get = get_frequency, set = set_frequency)]
+    frequency: PhantomVar<f32>,
 }
 
 #[godot_api]
@@ -664,7 +687,7 @@ fn noise_generator_from_config(
 ) -> Noise {
     let channel = channel_id_from_index(channel as usize).unwrap_or(ChannelId::Sdf);
     Noise {
-        noise: config.build(),
+        sampler: config.sampler(),
         height_start,
         height_range,
         channel,
@@ -694,7 +717,7 @@ fn noise_generator_from_params(
 /// Map a pinned `ZN_FastNoiseLite.NoiseType` enum value (0..=5) onto the
 /// fastnoise-lite sampler enum. Unknown encodings fall back to `None` (the
 /// sampler default). Free function so the mapping is pinnable in tests.
-fn noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
+pub(crate) fn noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
     match value {
         0 => Some(NoiseType::OpenSimplex2),
         1 => Some(NoiseType::OpenSimplex2S),
@@ -706,27 +729,6 @@ fn noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
     }
 }
 
-/// Map a pinned `FastNoise2.NoiseType` enum value (0..=6) onto the
-/// fastnoise-lite sampler enum, mirroring `FastNoise2GD::build_sampler`:
-/// `TYPE_SIMPLEX`(1) maps to OpenSimplex2S, `TYPE_PERLIN`(2) to Perlin,
-/// `TYPE_VALUE`(3) to Value and `TYPE_CELLULAR`(4) to Cellular. The
-/// `TYPE_ENCODED_NODE_TREE`(5) and `TYPE_CELLULAR_VALUE`(6) sentinels have no
-/// fastnoise-lite equivalent and fall back to OpenSimplex2 there — mirrored
-/// here. NOTE: this encoding differs from `ZN_FastNoiseLite`'s for the same
-/// integers (e.g. 2 means Cellular there, Perlin here). Free function so the
-/// mapping is pinnable in tests.
-fn fastnoise2_noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
-    match value {
-        1 => Some(NoiseType::OpenSimplex2S),
-        2 => Some(NoiseType::Perlin),
-        3 => Some(NoiseType::Value),
-        4 => Some(NoiseType::Cellular),
-        // 0, 5 (encoded node tree) and 6 (cellular value): OpenSimplex2
-        // fallback, exactly like FastNoise2GD::build_sampler's catch-all.
-        _ => Some(NoiseType::OpenSimplex2),
-    }
-}
-
 /// Decode a resource's `get_noise_type` integer according to the resource's
 /// class: the two supported noise resources use different `NoiseType` enum
 /// encodings (see the two mapping functions). Any other class has no known
@@ -735,14 +737,89 @@ fn fastnoise2_noise_type_from_godot_enum(value: i32) -> Option<NoiseType> {
 fn noise_type_from_resource_enum(class_name: &str, value: i32) -> Option<NoiseType> {
     match class_name {
         "ZN_FastNoiseLite" => noise_type_from_godot_enum(value),
-        "FastNoise2" => fastnoise2_noise_type_from_godot_enum(value),
+        "FastNoiseLite" => builtin_fast_noise_lite_type(value),
+        _ => None,
+    }
+}
+
+/// Map Godot's builtin `FastNoiseLite.NoiseType` onto the port's sampler, as
+/// upstream's generators take that resource too. The kinds are the library's
+/// own, in its order: in Godot 4.7.2 a `FastNoiseLite` and the port's sampler
+/// give the same sample for the same settings, every kind and fractal of them.
+fn builtin_fast_noise_lite_type(value: i32) -> Option<NoiseType> {
+    match value {
+        0 => Some(NoiseType::OpenSimplex2),  // TYPE_SIMPLEX
+        1 => Some(NoiseType::OpenSimplex2S), // TYPE_SIMPLEX_SMOOTH
+        2 => Some(NoiseType::Cellular),
+        3 => Some(NoiseType::Perlin),
+        4 => Some(NoiseType::ValueCubic),
+        5 => Some(NoiseType::Value),
+        _ => None,
+    }
+}
+
+/// Map a `CellularDistanceFunction` of `ZN_FastNoiseLite` or of Godot's
+/// `FastNoiseLite`, which count them the same way.
+pub(crate) fn cellular_distance_from_godot_enum(value: i32) -> Option<CellularDistanceFunction> {
+    match value {
+        0 => Some(CellularDistanceFunction::Euclidean),
+        1 => Some(CellularDistanceFunction::EuclideanSq),
+        2 => Some(CellularDistanceFunction::Manhattan),
+        3 => Some(CellularDistanceFunction::Hybrid),
+        _ => None,
+    }
+}
+
+/// Map a `CellularReturnType` of `ZN_FastNoiseLite` or of Godot's
+/// `FastNoiseLite`, which count them the way the library does.
+pub(crate) fn cellular_return_from_godot_enum(value: i32) -> Option<CellularReturnType> {
+    match value {
+        0 => Some(CellularReturnType::CellValue),
+        1 => Some(CellularReturnType::Distance),
+        2 => Some(CellularReturnType::Distance2),
+        3 => Some(CellularReturnType::Distance2Add),
+        4 => Some(CellularReturnType::Distance2Sub),
+        5 => Some(CellularReturnType::Distance2Mul),
+        6 => Some(CellularReturnType::Distance2Div),
+        _ => None,
+    }
+}
+
+/// Map a `RotationType3D` of `ZN_FastNoiseLite`.
+pub(crate) fn rotation_from_godot_enum(value: i32) -> Option<RotationType3D> {
+    match value {
+        0 => Some(RotationType3D::None),
+        1 => Some(RotationType3D::ImproveXYPlanes),
+        2 => Some(RotationType3D::ImproveXZPlanes),
+        _ => None,
+    }
+}
+
+/// Map a domain warp kind: `ZN_FastNoiseLiteGradient.NoiseType` and Godot's
+/// `DomainWarpType` count them the same way.
+pub(crate) fn warp_type_from_godot_enum(value: i32) -> Option<DomainWarpType> {
+    match value {
+        0 => Some(DomainWarpType::OpenSimplex2),
+        1 => Some(DomainWarpType::OpenSimplex2Reduced),
+        2 => Some(DomainWarpType::BasicGrid),
+        _ => None,
+    }
+}
+
+/// Map a domain warp fractal: `ZN_FastNoiseLiteGradient.FractalType` and
+/// Godot's `DomainWarpFractalType`.
+pub(crate) fn warp_fractal_from_godot_enum(value: i32) -> Option<FractalType> {
+    match value {
+        0 => Some(FractalType::None),
+        1 => Some(FractalType::DomainWarpProgressive),
+        2 => Some(FractalType::DomainWarpIndependent),
         _ => None,
     }
 }
 
 /// Map a pinned `ZN_FastNoiseLite.FractalType` enum value (0..=3) onto the
 /// fastnoise-lite sampler enum. Unknown encodings fall back to `None`.
-fn fractal_type_from_godot_enum(value: i32) -> Option<FractalType> {
+pub(crate) fn fractal_type_from_godot_enum(value: i32) -> Option<FractalType> {
     match value {
         0 => Some(FractalType::None),
         1 => Some(FractalType::FBm),
@@ -755,7 +832,7 @@ fn fractal_type_from_godot_enum(value: i32) -> Option<FractalType> {
 /// Pure parameter bundle extracted from an assigned noise resource; converts
 /// into a [`NoiseConfig`]. Kept separate from the (engine-dependent)
 /// ClassDB calls so the mapping itself is pinnable in plain `cargo test`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct NoiseConfigParts {
     seed: i32,
     frequency: f32,
@@ -766,6 +843,12 @@ struct NoiseConfigParts {
     fractal_gain: Option<f32>,
     fractal_weighted_strength: Option<f32>,
     fractal_ping_pong_strength: Option<f32>,
+    rotation_type_3d: Option<RotationType3D>,
+    cellular_distance_function: Option<CellularDistanceFunction>,
+    cellular_return_type: Option<CellularReturnType>,
+    cellular_jitter: Option<f32>,
+    offset: [f32; 3],
+    warp: Option<WarpConfig>,
 }
 
 impl From<NoiseConfigParts> for NoiseConfig {
@@ -780,6 +863,13 @@ impl From<NoiseConfigParts> for NoiseConfig {
             fractal_gain: parts.fractal_gain,
             fractal_weighted_strength: parts.fractal_weighted_strength,
             fractal_ping_pong_strength: parts.fractal_ping_pong_strength,
+            rotation_type_3d: parts.rotation_type_3d,
+            cellular_distance_function: parts.cellular_distance_function,
+            cellular_return_type: parts.cellular_return_type,
+            cellular_jitter: parts.cellular_jitter,
+            offset: parts.offset,
+            warp: parts.warp.map(Box::new),
+            ..NoiseConfig::default()
         }
     }
 }
@@ -792,19 +882,33 @@ fn call_resource_get(resource: &Gd<Resource>, method: &str) -> Option<Variant> {
 }
 
 /// Read a complete noise configuration from the user-assigned `noise`
-/// resource by calling its pinned getters (`get_seed`, `get_frequency`,
-/// `get_noise_type`, `get_fractal_*`). Works for `ZN_FastNoiseLite` and
-/// `FastNoise2` resources — but note their `NoiseType` enums use *different*
-/// integer encodings, so `get_noise_type` is decoded per resource class (see
-/// [`noise_type_from_resource_enum`]). Any other resource class falls back to
-/// the sampler's default noise type (with an error logged). Returns `None`
-/// when the resource does not provide at least `get_seed` and
+/// resource by calling its getters: `get_seed`, `get_frequency`, the noise
+/// type, the fractal, and where the resource has them the cellular settings,
+/// the 3D rotation, the offset and the domain warp. The enum getters are
+/// decoded per resource class (`ZN_FastNoiseLite`, Godot's `FastNoiseLite` and
+/// `FastNoise2` do not all count their kinds the same way, see
+/// [`noise_type_from_resource_enum`]). A getter a resource does not have
+/// leaves the library's default; a resource of a class whose kinds are not
+/// known falls back to the default kind of noise, with an error logged.
+/// Returns `None` when the resource does not provide a usable `get_seed` and
 /// `get_frequency`.
 ///
 /// NOTE: `Gd` values cannot exist under plain `cargo test`, so this function
-/// is deliberately a thin shell — everything testable lives in
+/// is deliberately a thin shell: everything testable lives in
 /// [`NoiseConfigParts`] and the enum-mapping functions above.
-fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
+/// The domain warp a gradient resource holds, `None` where the resource is
+/// not one.
+pub(crate) fn is_gradient_resource(resource: &Gd<Resource>) -> bool {
+    resource.get_class() == "ZN_FastNoiseLiteGradient"
+}
+
+pub(crate) fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
+    if let Ok(noise) = resource
+        .clone()
+        .try_cast::<crate::resources3::FastNoise2GD>()
+    {
+        return noise.bind().core_config();
+    }
     let seed: i32 = call_resource_get(resource, "get_seed")?.try_to().ok()?;
     let frequency: f32 = call_resource_get(resource, "get_frequency")?
         .try_to()
@@ -831,6 +935,13 @@ fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
         }
         decoded
     });
+    // The two classes whose enums are the library's own have every setting.
+    let library_enums = matches!(class_name.as_str(), "ZN_FastNoiseLite" | "FastNoiseLite");
+    let warp = if library_enums {
+        warp_of_resource(resource, &class_name, seed, &read_i32, &read_f32)
+    } else {
+        None
+    };
     let parts = NoiseConfigParts {
         seed,
         frequency,
@@ -841,8 +952,101 @@ fn noise_config_from_resource(resource: &Gd<Resource>) -> Option<NoiseConfig> {
         fractal_gain: read_f32("get_fractal_gain"),
         fractal_weighted_strength: read_f32("get_fractal_weighted_strength"),
         fractal_ping_pong_strength: read_f32("get_fractal_ping_pong_strength"),
+        rotation_type_3d: if library_enums {
+            read_i32("get_rotation_type_3d").and_then(rotation_from_godot_enum)
+        } else {
+            None
+        },
+        cellular_distance_function: if library_enums {
+            read_i32("get_cellular_distance_function").and_then(cellular_distance_from_godot_enum)
+        } else {
+            None
+        },
+        cellular_return_type: if library_enums {
+            read_i32("get_cellular_return_type").and_then(cellular_return_from_godot_enum)
+        } else {
+            None
+        },
+        cellular_jitter: if library_enums {
+            read_f32("get_cellular_jitter")
+        } else {
+            None
+        },
+        offset: if library_enums {
+            call_resource_get(resource, "get_offset")
+                .and_then(|variant| variant.try_to::<Vector3>().ok())
+                .map(|offset| [offset.x, offset.y, offset.z])
+                .filter(|offset| offset.iter().all(|value| value.is_finite()))
+                .unwrap_or([0.0; 3])
+        } else {
+            [0.0; 3]
+        },
+        warp,
     };
     Some(parts.into())
+}
+
+/// The domain warp of a noise resource, when it has one. `ZN_FastNoiseLite`
+/// takes it from the `ZN_FastNoiseLiteGradient` assigned to its `warp_noise`;
+/// Godot's `FastNoiseLite` holds the settings of the warp itself.
+fn warp_of_resource(
+    resource: &Gd<Resource>,
+    class_name: &str,
+    seed: i32,
+    read_i32: &dyn Fn(&str) -> Option<i32>,
+    read_f32: &dyn Fn(&str) -> Option<f32>,
+) -> Option<WarpConfig> {
+    if class_name == "ZN_FastNoiseLite" {
+        let gradient = call_resource_get(resource, "get_warp_noise")
+            .and_then(|variant| variant.try_to::<Gd<Resource>>().ok())
+            .filter(|gradient| gradient.is_instance_valid())?;
+        return warp_config_from_resource(&gradient);
+    }
+    if !call_resource_get(resource, "is_domain_warp_enabled")
+        .and_then(|variant| variant.try_to::<bool>().ok())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    Some(WarpConfig {
+        noise_type: read_i32("get_domain_warp_type").and_then(warp_type_from_godot_enum),
+        seed: Some(seed),
+        frequency: read_f32("get_domain_warp_frequency"),
+        amplitude: read_f32("get_domain_warp_amplitude"),
+        fractal_type: read_i32("get_domain_warp_fractal_type")
+            .and_then(warp_fractal_from_godot_enum),
+        fractal_octaves: read_i32("get_domain_warp_fractal_octaves").map(|octaves| octaves.max(1)),
+        fractal_lacunarity: read_f32("get_domain_warp_fractal_lacunarity"),
+        fractal_gain: read_f32("get_domain_warp_fractal_gain"),
+        rotation_type_3d: None,
+    })
+}
+
+/// The settings of a `ZN_FastNoiseLiteGradient`, read through its getters.
+/// `None` when the resource does not have them. A period is turned into the
+/// frequency it stands for, and neither smaller than the least one upstream
+/// takes.
+pub(crate) fn warp_config_from_resource(resource: &Gd<Resource>) -> Option<WarpConfig> {
+    let read_i32 = |method: &str| -> Option<i32> {
+        call_resource_get(resource, method).and_then(|variant| variant.try_to::<i32>().ok())
+    };
+    let read_f32 = |method: &str| -> Option<f32> {
+        call_resource_get(resource, method)
+            .and_then(|variant| variant.try_to::<f32>().ok())
+            .filter(|value| value.is_finite())
+    };
+    let period = read_f32("get_period")?;
+    Some(WarpConfig {
+        noise_type: read_i32("get_noise_type").and_then(warp_type_from_godot_enum),
+        seed: read_i32("get_seed"),
+        frequency: Some(1.0 / period.max(0.0001)),
+        amplitude: read_f32("get_amplitude"),
+        fractal_type: read_i32("get_fractal_type").and_then(warp_fractal_from_godot_enum),
+        fractal_octaves: read_i32("get_fractal_octaves").map(|octaves| octaves.max(1)),
+        fractal_lacunarity: read_f32("get_fractal_lacunarity"),
+        fractal_gain: read_f32("get_fractal_gain"),
+        rotation_type_3d: read_i32("get_rotation_type_3d").and_then(rotation_from_godot_enum),
+    })
 }
 
 #[godot_api]
@@ -969,7 +1173,8 @@ impl VoxelGeneratorNoise {
         self.channel_value = value;
     }
 
-    /// Canonical `noise` resource (typically a `ZN_FastNoiseLite`).
+    /// The noise sampled to build the terrain slab (a `ZN_FastNoiseLite`).
+    /// When assigned, it replaces the `seed` and `frequency` properties.
     #[func]
     fn get_noise(&self) -> Option<Gd<Resource>> {
         self.noise_resource.clone()
@@ -992,9 +1197,9 @@ impl VoxelGeneratorNoise {
 #[class(base = Resource, tool)]
 pub struct VoxelGeneratorHeightmap {
     base: Base<Resource>,
-    /// Random seed.
-    #[var]
-    pub seed: i64,
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7", get = get_channel, set = set_channel)]
+    channel: PhantomVar<i32>,
     /// Noise frequency (backing field; strictly positive finite).
     frequency_value: f32,
     /// Height range of the terrain / amplitude (backing field; finite).
@@ -1007,18 +1212,24 @@ pub struct VoxelGeneratorHeightmap {
     channel_value: i32,
     /// Canonical `offset` (backing field).
     offset_value: Vector2i,
-    #[var(get = get_frequency, set = set_frequency)]
-    frequency: PhantomVar<f32>,
-    #[var(get = get_height_range, set = set_height_range)]
-    height_range: PhantomVar<f32>,
+    #[export]
     #[var(get = get_height_start, set = set_height_start)]
     height_start: PhantomVar<f32>,
-    #[var(get = get_iso_scale, set = set_iso_scale)]
-    iso_scale: PhantomVar<f32>,
-    #[var(get = get_channel, set = set_channel)]
-    channel: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_height_range, set = set_height_range)]
+    height_range: PhantomVar<f32>,
+    #[export]
     #[var(get = get_offset, set = set_offset)]
     offset: PhantomVar<Vector2i>,
+    #[export]
+    #[var(get = get_iso_scale, set = set_iso_scale)]
+    iso_scale: PhantomVar<f32>,
+    /// Random seed.
+    #[export]
+    pub seed: i64,
+    #[export]
+    #[var(get = get_frequency, set = set_frequency)]
+    frequency: PhantomVar<f32>,
 }
 
 #[godot_api]
@@ -1214,6 +1425,290 @@ impl VoxelGeneratorHeightmap {
         let n = noise.get_noise_2d(x, z);
         // Match HeightmapNoise's default (no curve): 0.5 + 0.5*noise → height_range.
         (0.5 + 0.5 * n) * self.height_range_value
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VoxelGeneratorNoise2D
+// ---------------------------------------------------------------------------
+
+/// Build the core generator of [`VoxelGeneratorNoise2D`] from its parts. Free
+/// function so the wiring is engine-free testable: the noise resource owns
+/// the sampler configuration, the curve remaps `[0,1]` to the height
+/// factor, and the heightmap parameters place the surface.
+fn noise_2d_generator_from_parts(
+    config: NoiseConfig,
+    curve: Option<Arc<Curve>>,
+    params: HeightmapParams,
+) -> HeightmapNoise {
+    HeightmapNoise {
+        noise_config: config,
+        curve,
+        heightmap: params,
+    }
+}
+
+/// The baked curve behind a curve resource assigned to
+/// `VoxelGeneratorNoise2D.curve`: Godot's `Curve`, sampled like upstream
+/// (`sample_baked` over its `[0,1]` domain), or the port's `ZN_Curve`.
+/// `None` for other resources.
+pub(crate) fn core_curve_from_resource(resource: &Gd<Resource>) -> Option<Curve> {
+    if let Ok(port_curve) = resource.clone().try_cast::<crate::resources3::CurveGD>() {
+        return Some(port_curve.bind().core_curve());
+    }
+    let Ok(curve) = resource.clone().try_cast::<godot::classes::Curve>() else {
+        godot_error!("VoxelGeneratorNoise2D.curve must be a Curve or a ZN_Curve resource");
+        return None;
+    };
+    // 16 samples per control point resolve the baked segments finely enough
+    // for the linear lookup of the core curve.
+    let samples = (curve.get_point_count().max(1) as usize * 16).clamp(2, 1024);
+    Some(Curve::from_points(
+        (0..samples)
+            .map(|index| curve.sample_baked(index as f32 / (samples - 1) as f32))
+            .collect(),
+    ))
+}
+
+/// 2D-noise heightmap generator whose noise comes from a `Noise` resource
+/// (upstream `VoxelGeneratorNoise2D`).
+///
+/// Upstream inherits `VoxelGeneratorHeightmap`; since gdext cannot inherit
+/// user classes (see the module-level note), the inherited pinned members
+/// are re-declared here. `noise` is required: it owns the seed, frequency,
+/// noise type and fractal settings. `curve` optionally alters the height
+/// distribution (domain `[0,1]`).
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = VoxelGeneratorNoise2D)]
+pub struct VoxelGeneratorNoise2D {
+    base: Base<Resource>,
+    channel_value: i32,
+    height_start_value: f32,
+    /// Pinned upstream default of `VoxelGeneratorNoise2D`: 200.0.
+    height_range_value: f32,
+    iso_scale_value: f32,
+    offset_value: Vector2i,
+    noise_resource: Option<Gd<Resource>>,
+    curve_resource: Option<Gd<Resource>>,
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7", get = get_channel, set = set_channel)]
+    channel: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_height_start, set = set_height_start)]
+    height_start: PhantomVar<f32>,
+    #[export]
+    #[var(get = get_height_range, set = set_height_range)]
+    height_range: PhantomVar<f32>,
+    #[export]
+    #[var(get = get_offset, set = set_offset)]
+    offset: PhantomVar<Vector2i>,
+    #[export]
+    #[var(get = get_iso_scale, set = set_iso_scale)]
+    iso_scale: PhantomVar<f32>,
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "FastNoiseLite", get = get_noise, set = set_noise)]
+    noise: PhantomVar<Option<Gd<Resource>>>,
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Curve", get = get_curve, set = set_curve)]
+    curve: PhantomVar<Option<Gd<Resource>>>,
+}
+
+#[godot_api]
+impl IResource for VoxelGeneratorNoise2D {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            channel_value: 1,
+            height_start_value: -50.0,
+            height_range_value: 200.0,
+            iso_scale_value: 1.0,
+            offset_value: Vector2i::new(0, 0),
+            noise_resource: None,
+            curve_resource: None,
+            channel: PhantomVar::default(),
+            height_range: PhantomVar::default(),
+            height_start: PhantomVar::default(),
+            iso_scale: PhantomVar::default(),
+            offset: PhantomVar::default(),
+            noise: PhantomVar::default(),
+            curve: PhantomVar::default(),
+        }
+    }
+}
+
+/// The generator behind a [`VoxelGeneratorNoise2D`], or `None` (reported)
+/// when its settings are invalid or no usable noise resource is assigned.
+fn core_generator_from_noise_2d(
+    channel: i32,
+    height_start: f32,
+    height_range: f32,
+    iso_scale: f32,
+    offset: Vector2i,
+    noise: Option<NoiseConfig>,
+    curve: Option<Arc<Curve>>,
+) -> Option<HeightmapNoise> {
+    if validate_finite_float(height_start).is_err()
+        || validate_finite_float(height_range).is_err()
+        || validate_positive_finite_float(iso_scale).is_err()
+    {
+        godot_error!(
+            "VoxelGeneratorNoise2D: iso_scale must be positive and heights must be finite"
+        );
+        return None;
+    }
+    // Upstream requires the noise resource: without one there is nothing to
+    // sample.
+    let config = noise?;
+    let params =
+        heightmap_params_from_godot(channel, height_start, height_range, iso_scale, offset);
+    Some(noise_2d_generator_from_parts(config, curve, params))
+}
+
+#[godot_api]
+impl VoxelGeneratorNoise2D {
+    /// The noise resource's sampler configuration, when one is assigned and
+    /// exposes the pinned getters.
+    fn noise_config(&self) -> Option<NoiseConfig> {
+        let resource = self.noise_resource.as_ref()?;
+        if !resource.is_instance_valid() {
+            return None;
+        }
+        noise_config_from_resource(resource)
+    }
+
+    fn try_core_generator(&self) -> Option<HeightmapNoise> {
+        let config = self.noise_config();
+        if config.is_none() {
+            godot_error!(
+                "VoxelGeneratorNoise2D: assign a `noise` resource exposing get_seed and get_frequency"
+            );
+        }
+        let curve = self
+            .curve_resource
+            .as_ref()
+            .filter(|curve| curve.is_instance_valid())
+            .and_then(core_curve_from_resource)
+            .map(Arc::new);
+        core_generator_from_noise_2d(
+            self.channel_value,
+            self.height_start_value,
+            self.height_range_value,
+            self.iso_scale_value,
+            self.offset_value,
+            config,
+            curve,
+        )
+    }
+
+    pub fn create_core_generator(&self) -> SharedVoxelGenerator {
+        Arc::new(self.try_core_generator().unwrap_or_default())
+    }
+
+    /// Generates a block of voxels within the specified world area (pinned
+    /// `generate_block` inherited from `VoxelGenerator`).
+    #[func]
+    fn generate_block(
+        &self,
+        mut out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        origin_in_voxels: Vector3,
+        lod: i32,
+    ) {
+        // Like upstream, an unusable generator writes nothing.
+        let Some(generator) = self.try_core_generator() else {
+            return;
+        };
+        generate_core_block_into_gd(&generator, &mut out_buffer, origin_in_voxels, lod);
+    }
+
+    #[func]
+    fn get_channel(&self) -> i32 {
+        self.channel_value
+    }
+
+    #[func]
+    fn set_channel(&mut self, value: i32) {
+        if validate_channel_id(value).is_err() {
+            godot_error!("VoxelGeneratorNoise2D.set_channel: must be a valid channel id (0..=7)");
+            return;
+        }
+        self.channel_value = value;
+    }
+
+    #[func]
+    fn get_height_range(&self) -> f32 {
+        self.height_range_value
+    }
+
+    #[func]
+    fn set_height_range(&mut self, value: f32) {
+        if validate_finite_float(value).is_err() {
+            godot_error!("VoxelGeneratorNoise2D.set_height_range: value must be finite");
+            return;
+        }
+        self.height_range_value = value;
+    }
+
+    #[func]
+    fn get_height_start(&self) -> f32 {
+        self.height_start_value
+    }
+
+    #[func]
+    fn set_height_start(&mut self, value: f32) {
+        if validate_finite_float(value).is_err() {
+            godot_error!("VoxelGeneratorNoise2D.set_height_start: value must be finite");
+            return;
+        }
+        self.height_start_value = value;
+    }
+
+    #[func]
+    fn get_iso_scale(&self) -> f32 {
+        self.iso_scale_value
+    }
+
+    #[func]
+    fn set_iso_scale(&mut self, value: f32) {
+        if validate_positive_finite_float(value).is_err() {
+            godot_error!("VoxelGeneratorNoise2D.set_iso_scale: value must be finite and positive");
+            return;
+        }
+        self.iso_scale_value = value;
+    }
+
+    #[func]
+    fn get_offset(&self) -> Vector2i {
+        self.offset_value
+    }
+
+    #[func]
+    fn set_offset(&mut self, value: Vector2i) {
+        self.offset_value = value;
+    }
+
+    /// The noise sampled for the heightmap. Required for the generator to
+    /// work: it owns seed, frequency, noise type and fractal settings.
+    #[func]
+    fn get_noise(&self) -> Option<Gd<Resource>> {
+        self.noise_resource.clone()
+    }
+
+    #[func]
+    fn set_noise(&mut self, value: Option<Gd<Resource>>) {
+        self.noise_resource = value;
+    }
+
+    /// When assigned, this curve alters the distribution of height
+    /// variations. It is sampled over `[0,1]`; by default that identity
+    /// remap is used.
+    #[func]
+    fn get_curve(&self) -> Option<Gd<Resource>> {
+        self.curve_resource.clone()
+    }
+
+    #[func]
+    fn set_curve(&mut self, value: Option<Gd<Resource>>) {
+        self.curve_resource = value;
     }
 }
 
@@ -1456,22 +1951,23 @@ fn image_generator_from_params(
 #[class(base = Resource, tool)]
 pub struct VoxelGeneratorImage {
     base: Base<Resource>,
+    /// Output channel: `0` = Type (blocky), `1` = Sdf (smooth).
+    #[export]
+    #[var(hint = ENUM, hint_string = "Type,Sdf,Color,Indices,Weights,Data5,Data6,Data7")]
+    pub channel: i32,
+    /// World Y that a black pixel (0) maps to.
+    #[export]
+    pub height_start: f32,
     /// Vertical extent of the terrain; pixel values `0..1` scale by this.
     /// Pinned subclass override default: 200 (base class default is 30).
-    #[var]
+    #[export]
     pub height_range: f32,
-    /// World Y that a black pixel (0) maps to.
-    #[var]
-    pub height_start: f32,
-    /// Output channel: `0` = Type (blocky), `1` = Sdf (smooth).
-    #[var]
-    pub channel: i32,
-    /// Tile the image beyond its edges (upstream repeats; default true).
-    #[var]
-    pub repeat: bool,
     /// Canonical `offset` (inherited from `VoxelGeneratorHeightmap`).
-    #[var]
+    #[export]
     pub offset: Vector2i,
+    #[export]
+    #[var(get = get_iso_scale, set = set_iso_scale)]
+    iso_scale: PhantomVar<f32>,
     /// Canonical `iso_scale` (backing field; strictly positive finite).
     iso_scale_value: f32,
     /// Canonical `blur_enabled` (backing field).
@@ -1482,12 +1978,15 @@ pub struct VoxelGeneratorImage {
     values: Vec<f32>,
     /// Image size: `[width, height]`.
     size: [i32; 2],
-    #[var(get = get_iso_scale, set = set_iso_scale)]
-    iso_scale: PhantomVar<f32>,
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Image", get = get_image, set = set_image)]
+    image: PhantomVar<Option<Gd<GodotImage>>>,
+    #[export]
     #[var(get = is_blur_enabled, set = set_blur_enabled)]
     blur_enabled: PhantomVar<bool>,
-    #[var(get = get_image, set = set_image)]
-    image: PhantomVar<Option<Gd<GodotImage>>>,
+    /// Tile the image beyond its edges (upstream repeats; default true).
+    #[export]
+    pub repeat: bool,
 }
 
 #[godot_api]
@@ -1660,6 +2159,59 @@ mod generator_contract_tests {
     use super::*;
     use voxel_core::storage::{ChannelDepth, VoxelBuffer};
 
+    /// `VoxelGeneratorNoise2D` wires all three of its parts: the noise
+    /// resource's sampler configuration, the optional curve, and the
+    /// inherited heightmap parameters.
+    #[test]
+    fn noise_2d_generator_wires_noise_curve_and_heightmap() {
+        use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
+        let sdf = ChannelId::Sdf.index();
+        let params = heightmap_params_from_godot(1, -50.0, 200.0, 1.0, Vector2i::new(0, 0));
+        let config = NoiseConfig {
+            seed: Some(3),
+            frequency: Some(0.05),
+            ..NoiseConfig::default()
+        };
+        let rolling = noise_2d_generator_from_parts(config.clone(), None, params);
+        assert!(rolling.curve.is_none());
+        let mut buffer = sdf_buffer(origin(16, 128, 16));
+        rolling.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin(0, -64, 0),
+            lod: 0,
+        });
+        let solid = (0..128).any(|y| buffer.get_voxel_f(0, y, 0, sdf) < 0.0);
+        let air = (0..128).any(|y| buffer.get_voxel_f(0, y, 0, sdf) > 0.0);
+        assert!(solid && air, "noise terrain has solid and air voxels");
+
+        // A constant curve flattens the terrain: two far apart columns share
+        // their surface height.
+        let flat_curve = voxel_core::generators::simple::Curve::from_points(vec![0.5; 8]);
+        let flat = noise_2d_generator_from_parts(config, Some(Arc::new(flat_curve)), params);
+        let mut a = sdf_buffer(origin(1, 128, 1));
+        let mut b = sdf_buffer(origin(1, 128, 1));
+        flat.generate_block(VoxelQueryData {
+            buffer: &mut a,
+            origin_in_voxels: origin(0, -64, 0),
+            lod: 0,
+        });
+        flat.generate_block(VoxelQueryData {
+            buffer: &mut b,
+            origin_in_voxels: origin(37, -64, -11),
+            lod: 0,
+        });
+        let surface = |buffer: &VoxelBuffer| {
+            (0..128)
+                .rev()
+                .find(|&y| buffer.get_voxel_f(0, y, 0, sdf) < 0.0)
+        };
+        assert_eq!(
+            surface(&a),
+            surface(&b),
+            "a constant curve gives every column the same surface"
+        );
+    }
+
     /// Fresh 32-bit-depth SDF buffer (Bit16 snorm would quantize to [-1,1]).
     fn sdf_buffer(size: voxel_core::math::Vector3i) -> VoxelBuffer {
         let mut buffer = VoxelBuffer::with_size(size);
@@ -1673,36 +2225,50 @@ mod generator_contract_tests {
 
     #[test]
     fn noise_type_decoding_is_per_resource_class() {
-        // ZN_FastNoiseLite and FastNoise2 use DIFFERENT NoiseType encodings:
-        // the same integer must decode to different fastnoise-lite types
-        // depending on the assigned resource's class.
-        for (value, lite, fastnoise2) in [
-            (2, NoiseType::Cellular, NoiseType::Perlin),
-            (3, NoiseType::Perlin, NoiseType::Value),
+        // FastNoise2 uses its own scalar kernel and enum decoder.
+        for (value, lite, source) in [
+            (
+                2,
+                NoiseType::Cellular,
+                voxel_core::generators::fast_noise2::Source::Perlin,
+            ),
+            (
+                3,
+                NoiseType::Perlin,
+                voxel_core::generators::fast_noise2::Source::Value,
+            ),
         ] {
             assert_eq!(
                 noise_type_from_resource_enum("ZN_FastNoiseLite", value),
                 Some(lite)
             );
             assert_eq!(
-                noise_type_from_resource_enum("FastNoise2", value),
-                Some(fastnoise2),
-                "same int {value} must decode differently per class"
+                voxel_core::generators::fast_noise2::Source::from_resource(value, 0, 0, [0, 1]),
+                Some(source)
             );
         }
-        // FastNoise2's sentinels mirror build_sampler's OpenSimplex2 fallback;
-        // ZN_FastNoiseLite rejects out-of-range encodings.
-        assert_eq!(
-            noise_type_from_resource_enum("FastNoise2", 5),
-            Some(NoiseType::OpenSimplex2)
-        );
         assert_eq!(
             noise_type_from_resource_enum("ZN_FastNoiseLite", 5),
             Some(NoiseType::Value)
         );
         assert_eq!(noise_type_from_resource_enum("ZN_FastNoiseLite", 9), None);
+        // Godot's builtin FastNoiseLite, which upstream's generators take too:
+        // its kinds are the library's own, in its order.
+        for (value, kind) in [
+            (0, NoiseType::OpenSimplex2),
+            (1, NoiseType::OpenSimplex2S),
+            (2, NoiseType::Cellular),
+            (3, NoiseType::Perlin),
+            (4, NoiseType::ValueCubic),
+            (5, NoiseType::Value),
+        ] {
+            assert_eq!(
+                noise_type_from_resource_enum("FastNoiseLite", value),
+                Some(kind)
+            );
+        }
+        assert_eq!(noise_type_from_resource_enum("FastNoiseLite", 6), None);
         // Unknown classes fall back to the sampler default.
-        assert_eq!(noise_type_from_resource_enum("FastNoiseLite", 0), None);
         assert_eq!(noise_type_from_resource_enum("Resource", 2), None);
     }
 
@@ -1811,6 +2377,7 @@ mod generator_contract_tests {
             fractal_gain: Some(0.5),
             fractal_weighted_strength: Some(0.0),
             fractal_ping_pong_strength: Some(2.0),
+            ..NoiseConfigParts::default()
         };
         // Pinned enum encodings map onto the sampler enums.
         assert_eq!(noise_type_from_godot_enum(2), Some(NoiseType::Cellular));
@@ -2030,5 +2597,70 @@ mod generator_contract_tests {
             core_origin_from_vector3(Vector3::new(-0.9, 0.9, -1.0)),
             origin(0, 0, -1)
         );
+    }
+}
+
+/// Seeded terrain used by the Rivenfjord demo. The queries and the paging
+/// workers share the same immutable field, including the cliff openings.
+#[derive(GodotClass)]
+#[class(base = Resource, tool)]
+pub struct VoxelGeneratorFjord {
+    base: Base<Resource>,
+    #[export]
+    #[var(get = get_seed, set = set_seed)]
+    seed: i32,
+    field: Arc<voxel_core::generators::fjord::Fjord>,
+}
+
+#[godot_api]
+impl IResource for VoxelGeneratorFjord {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            seed: 731,
+            field: Arc::new(voxel_core::generators::fjord::Fjord::new(731)),
+        }
+    }
+}
+
+impl VoxelGeneratorFjord {
+    pub(crate) fn create_core_generator(&self) -> SharedVoxelGenerator {
+        self.field.clone()
+    }
+}
+
+#[godot_api]
+impl VoxelGeneratorFjord {
+    #[func]
+    fn get_seed(&self) -> i32 {
+        self.seed
+    }
+
+    #[func]
+    fn set_seed(&mut self, seed: i32) {
+        if seed != self.seed {
+            self.field = Arc::new(voxel_core::generators::fjord::Fjord::new(seed));
+            self.seed = seed;
+        }
+    }
+
+    #[func]
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.field.height(x, z)
+    }
+
+    #[func]
+    fn sdf_at(&self, x: f32, y: f32, z: f32) -> f32 {
+        self.field.sdf(x, y, z)
+    }
+
+    #[func]
+    fn generate_block(
+        &self,
+        mut out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        origin_in_voxels: Vector3,
+        lod: i32,
+    ) {
+        generate_core_block_into_gd(self.field.as_ref(), &mut out_buffer, origin_in_voxels, lod);
     }
 }

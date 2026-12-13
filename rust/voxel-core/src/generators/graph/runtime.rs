@@ -10,6 +10,7 @@
 //! [`super::generator_graph::GraphGenerator`] adapter wires it into the
 //! [`crate::generators::base::VoxelGenerator`] trait.
 
+use crate::generators::graph::sphere_heightmap::ImageRangeGrid;
 use std::collections::HashMap;
 
 /// Identifies a node inside a [`Graph`]. The caller picks ids; they need not
@@ -62,6 +63,10 @@ pub enum NodeKind {
     InputY,
     /// World Z coordinate.
     InputZ,
+    /// Signed distance already stored at the voxel, for a graph used as a
+    /// brush over existing terrain. Matches upstream `NODE_INPUT_SDF`. It is
+    /// `0.0` when the graph generates.
+    InputSdf,
     /// Constant value. Carries the value as a parameter.
     Constant(f32),
     /// `a + b`.
@@ -178,6 +183,42 @@ pub enum NodeKind {
         z: Option<GraphPort>,
         noise: crate::generators::simple::NoiseConfig,
     },
+    /// Upstream `FastNoiseGradient2D`: where the domain warp `warp` moves
+    /// `(x, y)`, along `axis`. Upstream's node has one output per axis; the
+    /// port has one node per output.
+    NoiseGradient2D {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        axis: WarpAxis,
+        warp: Box<crate::generators::noise::WarpConfig>,
+    },
+    /// Upstream `FastNoiseGradient3D`: where the domain warp `warp` moves
+    /// `(x, y, z)`, along `axis`.
+    NoiseGradient3D {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        z: Option<GraphPort>,
+        axis: WarpAxis,
+        warp: Box<crate::generators::noise::WarpConfig>,
+    },
+    /// Upstream `Spots2D`: 1 within `radius` of the spot of the cell `(x, y)`
+    /// is in, 0 elsewhere. The grid is `spot`'s. An unconnected `radius`
+    /// reads 5, the port's default.
+    Spot2D {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        radius: Option<GraphPort>,
+        spot: crate::generators::spot_noise::SpotNoise,
+    },
+    /// Upstream `Spots3D`, in the cell `(x, y, z)`. An unconnected `radius`
+    /// reads 5.
+    Spot3D {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        z: Option<GraphPort>,
+        radius: Option<GraphPort>,
+        spot: crate::generators::spot_noise::SpotNoise,
+    },
     /// SDF of an axis-aligned plane at `height`. Equivalent to `y - height`.
     SdfPlane {
         y: Option<GraphPort>,
@@ -234,6 +275,15 @@ pub enum NodeKind {
     /// Output sink: writes its single input into the SDF channel of the
     /// destination `VoxelBuffer`. Treated as a leaf in topological order.
     OutputSdf { a: Option<GraphPort> },
+    /// Writes its single input, rounded, into the Type channel. Upstream
+    /// `NODE_OUTPUT_TYPE`.
+    OutputType { a: Option<GraphPort> },
+    /// Writes its single input into the Indices channel as the voxel's only
+    /// texture. Upstream `NODE_OUTPUT_SINGLE_TEXTURE`.
+    OutputSingleTexture { a: Option<GraphPort> },
+    /// Writes its single input as the weight of texture `layer`. Upstream
+    /// `NODE_OUTPUT_WEIGHT`.
+    OutputWeight { a: Option<GraphPort>, layer: u8 },
     /// Sample a 2D image at `(x, y)` with bilinear interpolation.
     Image2D {
         x: Option<GraphPort>,
@@ -247,6 +297,82 @@ pub enum NodeKind {
         z: Option<GraphPort>,
         expr: std::sync::Arc<crate::generators::graph::expression_node::ExpressionNode>,
     },
+    /// `snapped(x, step)`: with a nonzero `step`, `floor(x / step + 0.5) *
+    /// step`, else `x`. Upstream `NODE_STEPIFY`.
+    Stepify {
+        x: Option<GraphPort>,
+        step: Option<GraphPort>,
+    },
+    /// `x - length * floor(x / length)`, and `0.0` when `length` is zero.
+    /// Upstream `NODE_WRAP`.
+    Wrap {
+        x: Option<GraphPort>,
+        length: Option<GraphPort>,
+    },
+    /// `t < threshold ? a : b`. Upstream `NODE_SELECT`.
+    Select {
+        a: Option<GraphPort>,
+        b: Option<GraphPort>,
+        t: Option<GraphPort>,
+        threshold: f32,
+    },
+    /// `x` to a constant positive integer power, by multiplication.
+    /// Upstream `NODE_POWI`.
+    Powi { x: Option<GraphPort>, power: u32 },
+    /// Godot's `smoothstep(edge0, edge1, x)`: `edge0` itself where the two
+    /// edges are equal to within epsilon. Upstream `NODE_SMOOTHSTEP`.
+    Smoothstep {
+        x: Option<GraphPort>,
+        edge0: f32,
+        edge1: f32,
+    },
+    /// One of the four outputs of upstream `NODE_NORMALIZE_3D`: a component
+    /// of the unit vector, or the length it divides by. `0.0` where the
+    /// length is zero, as [`NodeKind::Normalize3D`] gives.
+    VectorComponent {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        z: Option<GraphPort>,
+        component: VectorComponent,
+    },
+    /// A sample of an image in pixel coordinates, repeated past its edges.
+    /// Upstream `NODE_IMAGE_2D`.
+    ImageRepeat {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        image: std::sync::Arc<crate::generators::graph::image::Image2D>,
+        filter: ImageFilter,
+    },
+    /// The signed distance to a sphere whose surface a heightmap lifts, read
+    /// in panoramic projection. Upstream `NODE_SDF_SPHERE_HEIGHTMAP`.
+    SphereHeightmap {
+        x: Option<GraphPort>,
+        y: Option<GraphPort>,
+        z: Option<GraphPort>,
+        heightmap: std::sync::Arc<crate::generators::graph::sphere_heightmap::SphereHeightmap>,
+    },
+    /// An expression with as many inputs as it has variables, each named.
+    /// Upstream `NODE_EXPRESSION`, whose inputs a script names.
+    ExpressionInputs {
+        inputs: Vec<Option<GraphPort>>,
+        expr: std::sync::Arc<crate::generators::graph::expression_node::ExpressionNode>,
+    },
+}
+
+/// What [`NodeKind::VectorComponent`] answers of a vector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorComponent {
+    X,
+    Y,
+    Z,
+    Length,
+}
+
+/// How [`NodeKind::ImageRepeat`] samples between pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFilter {
+    Nearest,
+    Bilinear,
 }
 
 impl NodeKind {
@@ -254,9 +380,11 @@ impl NodeKind {
     /// Used by the interpreter to schedule upstream evaluations.
     pub fn inputs(&self) -> Vec<Option<GraphPort>> {
         match self {
-            NodeKind::InputX | NodeKind::InputY | NodeKind::InputZ | NodeKind::Constant(_) => {
-                Vec::new()
-            }
+            NodeKind::InputX
+            | NodeKind::InputY
+            | NodeKind::InputZ
+            | NodeKind::InputSdf
+            | NodeKind::Constant(_) => Vec::new(),
             NodeKind::Add { a, b }
             | NodeKind::Subtract { a, b }
             | NodeKind::Multiply { a, b }
@@ -286,6 +414,12 @@ impl NodeKind {
             NodeKind::Curve { a, .. } => vec![*a],
             NodeKind::Noise2D { x, y, .. } => vec![*x, *y],
             NodeKind::Noise3D { x, y, z, .. } => vec![*x, *y, *z],
+            NodeKind::NoiseGradient2D { x, y, .. } => vec![*x, *y],
+            NodeKind::NoiseGradient3D { x, y, z, .. } => vec![*x, *y, *z],
+            NodeKind::Spot2D { x, y, radius, .. } => vec![*x, *y, *radius],
+            NodeKind::Spot3D {
+                x, y, z, radius, ..
+            } => vec![*x, *y, *z, *radius],
             NodeKind::SdfPlane { y, height } => vec![*y, *height],
             NodeKind::SdfBox { x, y, z, .. } => vec![*x, *y, *z],
             NodeKind::SdfSphere { x, y, z, radius } => vec![*x, *y, *z, *radius],
@@ -294,16 +428,48 @@ impl NodeKind {
             | NodeKind::SdfSubtract { a, b }
             | NodeKind::SdfSmoothUnion { a, b, .. }
             | NodeKind::SdfSmoothSubtract { a, b, .. } => vec![*a, *b],
-            NodeKind::OutputSdf { a } => vec![*a],
+            NodeKind::OutputSdf { a }
+            | NodeKind::OutputType { a }
+            | NodeKind::OutputSingleTexture { a }
+            | NodeKind::OutputWeight { a, .. } => vec![*a],
             NodeKind::Image2D { x, y, .. } => vec![*x, *y],
             NodeKind::Expression { x, y, z, .. } => vec![*x, *y, *z],
+            NodeKind::Stepify { x, step } => vec![*x, *step],
+            NodeKind::Wrap { x, length } => vec![*x, *length],
+            NodeKind::Select { a, b, t, .. } => vec![*a, *b, *t],
+            NodeKind::Powi { x, .. } => vec![*x],
+            NodeKind::Smoothstep { x, .. } => vec![*x],
+            NodeKind::VectorComponent { x, y, z, .. } => vec![*x, *y, *z],
+            NodeKind::ImageRepeat { x, y, .. } => vec![*x, *y],
+            NodeKind::SphereHeightmap { x, y, z, .. } => vec![*x, *y, *z],
+            NodeKind::ExpressionInputs { inputs, .. } => inputs.clone(),
         }
     }
 
-    /// `true` if this node is an output sink (no downstream consumer in the
-    /// graph itself; the runtime materialises its result into a channel).
+    /// Which output this node is, if it is one: an output sink has no
+    /// downstream consumer in the graph itself; the runtime materialises its
+    /// result into a channel.
+    pub fn output_kind(&self) -> Option<GraphOutput> {
+        match self {
+            NodeKind::OutputSdf { .. } => Some(GraphOutput::Sdf),
+            NodeKind::OutputType { .. } => Some(GraphOutput::Type),
+            NodeKind::OutputSingleTexture { .. } => Some(GraphOutput::SingleTexture),
+            NodeKind::OutputWeight { layer, .. } => Some(GraphOutput::Weight(*layer)),
+            _ => None,
+        }
+    }
+
+    /// `true` if this node is an output sink.
+    /// How many outputs the node has: four for `Normalize3D`, one otherwise.
+    pub fn output_count(&self) -> usize {
+        match self {
+            NodeKind::Normalize3D { .. } => MAX_OUTPUTS,
+            _ => 1,
+        }
+    }
+
     pub fn is_output(&self) -> bool {
-        matches!(self, NodeKind::OutputSdf { .. })
+        self.output_kind().is_some()
     }
 }
 
@@ -331,13 +497,19 @@ impl GraphNode {
     }
 }
 
-/// Where the runtime writes the result of an output node. Mirrors the C++
-/// `OutputInfo` mapping from a node to a destination channel — the current
-/// minimal port supports only the SDF channel.
+/// Where the runtime writes the result of an output node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphOutput {
-    /// Write the output node's result to the SDF channel.
+    /// The output node's result goes to the SDF channel.
     Sdf,
+    /// It goes, rounded, to the Type channel. Upstream `NODE_OUTPUT_TYPE`.
+    Type,
+    /// It goes to the Indices channel as the voxel's only texture. Upstream
+    /// `NODE_OUTPUT_SINGLE_TEXTURE`.
+    SingleTexture,
+    /// It is the weight of texture `layer`, one of the four a voxel blends.
+    /// Upstream `NODE_OUTPUT_WEIGHT`.
+    Weight(u8),
 }
 
 /// A procedural voxel graph. Built incrementally via [`Graph::add_node`].
@@ -460,6 +632,7 @@ impl Graph {
                 NodeKind::InputX => scratch.put(id, inputs.x.to_vec()),
                 NodeKind::InputY => scratch.put(id, vec![inputs.y; slice_size]),
                 NodeKind::InputZ => scratch.put(id, inputs.z.to_vec()),
+                NodeKind::InputSdf => scratch.put(id, vec![0.0; slice_size]),
                 NodeKind::Constant(v) => scratch.put(id, vec![*v; slice_size]),
                 NodeKind::Add { a, b } => {
                     let r = binop(scratch, a, b, slice_size, |x, y| x + y);
@@ -607,7 +780,7 @@ impl Graph {
                 }
                 NodeKind::Mix { a, b, t } => {
                     let r = ternary(scratch, a, b, t, slice_size, |a, b, t| {
-                        a * (1.0 - t) + b * t
+                        crate::math::funcs::lerp_f32(a, b, t)
                     });
                     scratch.put(id, r);
                 }
@@ -623,7 +796,7 @@ impl Graph {
                     scratch.put(id, r);
                 }
                 NodeKind::Noise2D { x, y, noise } => {
-                    let noise = noise.build();
+                    let noise = noise.sampler();
                     let r: Vec<f32> = (0..slice_size)
                         .map(|i| {
                             noise.get_noise_2d(
@@ -635,13 +808,85 @@ impl Graph {
                     scratch.put(id, r);
                 }
                 NodeKind::Noise3D { x, y, z, noise } => {
-                    let noise = noise.build();
+                    let noise = noise.sampler();
                     let r: Vec<f32> = (0..slice_size)
                         .map(|i| {
                             noise.get_noise_3d(
                                 value_at(scratch, x, i, 0.0),
                                 value_at(scratch, y, i, 0.0),
                                 value_at(scratch, z, i, 0.0),
+                            )
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::NoiseGradient2D { x, y, axis, warp } => {
+                    let warp = warp.build();
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            let (wx, wy) = warp.domain_warp_2d(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                            );
+                            match axis {
+                                WarpAxis::X => wx,
+                                WarpAxis::Y => wy,
+                                WarpAxis::Z => 0.0,
+                            }
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::NoiseGradient3D {
+                    x,
+                    y,
+                    z,
+                    axis,
+                    warp,
+                } => {
+                    let warp = warp.build();
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            let (wx, wy, wz) = warp.domain_warp_3d(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                                value_at(scratch, z, i, 0.0),
+                            );
+                            match axis {
+                                WarpAxis::X => wx,
+                                WarpAxis::Y => wy,
+                                WarpAxis::Z => wz,
+                            }
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::Spot2D { x, y, radius, spot } => {
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            spot.noise_2d(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                                value_at(scratch, radius, i, 5.0),
+                            )
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::Spot3D {
+                    x,
+                    y,
+                    z,
+                    radius,
+                    spot,
+                } => {
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            spot.noise_3d(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                                value_at(scratch, z, i, 0.0),
+                                value_at(scratch, radius, i, 5.0),
                             )
                         })
                         .collect();
@@ -760,9 +1005,102 @@ impl Graph {
                         .collect();
                     scratch.put(id, expr.evaluate_slice(&[&xs, &ys, &zs]));
                 }
-                NodeKind::OutputSdf { a } => {
+                NodeKind::Stepify { x, step } => {
+                    let r = binop(scratch, x, step, slice_size, crate::math::funcs::snappedf);
+                    scratch.put(id, r);
+                }
+                NodeKind::Wrap { x, length } => {
+                    let r = binop(
+                        scratch,
+                        x,
+                        length,
+                        slice_size,
+                        crate::math::funcs::wrapf_f32,
+                    );
+                    scratch.put(id, r);
+                }
+                NodeKind::Select { a, b, t, threshold } => {
+                    let threshold = *threshold;
+                    let r = ternary(scratch, a, b, t, slice_size, |a, b, t| {
+                        if t < threshold {
+                            a
+                        } else {
+                            b
+                        }
+                    });
+                    scratch.put(id, r);
+                }
+                NodeKind::Powi { x, power } => {
+                    let r = monop(scratch, x, slice_size, |v| power_of(v, *power));
+                    scratch.put(id, r);
+                }
+                NodeKind::Smoothstep { x, edge0, edge1 } => {
+                    let r = monop(scratch, x, slice_size, |v| {
+                        crate::math::funcs::smoothstep_f32(*edge0, *edge1, v)
+                    });
+                    scratch.put(id, r);
+                }
+                NodeKind::VectorComponent { x, y, z, component } => {
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            component_of(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                                value_at(scratch, z, i, 0.0),
+                                *component,
+                            )
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::ImageRepeat {
+                    x,
+                    y,
+                    image,
+                    filter,
+                } => {
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            sample_image(
+                                image,
+                                *filter,
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                            )
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::SphereHeightmap { x, y, z, heightmap } => {
+                    let r: Vec<f32> = (0..slice_size)
+                        .map(|i| {
+                            heightmap.sdf(
+                                value_at(scratch, x, i, 0.0),
+                                value_at(scratch, y, i, 0.0),
+                                value_at(scratch, z, i, 0.0),
+                            )
+                        })
+                        .collect();
+                    scratch.put(id, r);
+                }
+                NodeKind::ExpressionInputs { inputs, expr } => {
+                    let slices: Vec<Vec<f32>> = inputs
+                        .iter()
+                        .map(|port| {
+                            (0..slice_size)
+                                .map(|i| value_at(scratch, port, i, 0.0))
+                                .collect()
+                        })
+                        .collect();
+                    let refs: Vec<&[f32]> = slices.iter().map(|s| s.as_slice()).collect();
+                    scratch.put(id, expr.evaluate_slice(&refs));
+                }
+                NodeKind::OutputSdf { a }
+                | NodeKind::OutputType { a }
+                | NodeKind::OutputSingleTexture { a }
+                | NodeKind::OutputWeight { a, .. } => {
                     let r = monop(scratch, a, slice_size, |v| v);
-                    outputs.push((GraphOutput::Sdf, r));
+                    outputs.push((node.kind.output_kind().expect("an output"), r));
                 }
             }
         }
@@ -777,6 +1115,20 @@ pub fn optional_graph_port(id: i64) -> Option<GraphPort> {
     u32::try_from(id).ok().map(GraphPort::new)
 }
 
+/// The interval a spots node's radius covers: what feeds it, else the
+/// default of the port, 5.
+fn spot_radius_range<'a>(
+    radius: &Option<GraphPort>,
+    ranges: &'a [crate::math::Interval],
+    resolve: impl Fn(&'a [crate::math::Interval], &Option<GraphPort>) -> crate::math::Interval,
+) -> crate::math::Interval {
+    if radius.is_some() {
+        resolve(ranges, radius)
+    } else {
+        crate::math::Interval::single(5.0)
+    }
+}
+
 /// Build a [`NodeKind`] from the compact Godot `add_node(kind, a, b, c, d, value)`
 /// contract documented in `doc/source/generators.md`.
 pub fn node_kind_from_spec(
@@ -786,6 +1138,40 @@ pub fn node_kind_from_spec(
     c: i64,
     d: i64,
     value: f32,
+    value2: f32,
+) -> Option<NodeKind> {
+    node_kind_from_spec_with_ints(kind, a, b, c, d, value, value2, &[])
+}
+
+/// [`node_kind_from_spec`] with the integers the compact interchange writes
+/// as `"ints"`: the seed of a spots node, which is `42` when there is none.
+#[allow(clippy::too_many_arguments)]
+pub fn node_kind_from_spec_with_ints(
+    kind: &str,
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    value: f32,
+    value2: f32,
+    ints: &[i64],
+) -> Option<NodeKind> {
+    node_kind_from_spec_full(kind, a, b, c, d, value, value2, ints, &[])
+}
+
+/// [`node_kind_from_spec_with_ints`] with the numbers the compact interchange
+/// writes as `"floats"`: the settings of a domain warp that are not whole.
+#[allow(clippy::too_many_arguments)]
+pub fn node_kind_from_spec_full(
+    kind: &str,
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    value: f32,
+    value2: f32,
+    ints: &[i64],
+    floats: &[f32],
 ) -> Option<NodeKind> {
     let pa = optional_graph_port(a);
     let pb = optional_graph_port(b);
@@ -795,6 +1181,7 @@ pub fn node_kind_from_spec(
         "InputX" => NodeKind::InputX,
         "InputY" => NodeKind::InputY,
         "InputZ" => NodeKind::InputZ,
+        "InputSdf" => NodeKind::InputSdf,
         "Constant" => NodeKind::Constant(value),
         "Add" => NodeKind::Add { a: pa, b: pb },
         "Subtract" => NodeKind::Subtract { a: pa, b: pb },
@@ -857,7 +1244,53 @@ pub fn node_kind_from_spec(
             z: pc,
             noise: crate::generators::simple::NoiseConfig::default(),
         },
+        "NoiseGradient2D" => {
+            let (axis, warp) = warp_from_spec(ints, floats)?;
+            NodeKind::NoiseGradient2D {
+                x: pa,
+                y: pb,
+                axis,
+                warp: Box::new(warp),
+            }
+        }
+        "NoiseGradient3D" => {
+            let (axis, warp) = warp_from_spec(ints, floats)?;
+            NodeKind::NoiseGradient3D {
+                x: pa,
+                y: pb,
+                z: pc,
+                axis,
+                warp: Box::new(warp),
+            }
+        }
+        // `value` is the cell size and `value2` the jitter.
+        "Spots2D" => NodeKind::Spot2D {
+            x: pa,
+            y: pb,
+            radius: pc,
+            spot: spot_from_spec(ints, value, value2)?,
+        },
+        "Spots3D" => NodeKind::Spot3D {
+            x: pa,
+            y: pb,
+            z: pc,
+            radius: pd,
+            spot: spot_from_spec(ints, value, value2)?,
+        },
         "OutputSdf" => NodeKind::OutputSdf { a: pa },
+        "OutputType" => NodeKind::OutputType { a: pa },
+        "OutputSingleTexture" => NodeKind::OutputSingleTexture { a: pa },
+        // `value` is the layer. One a voxel has no slot for is not a node.
+        "OutputWeight" => {
+            let layer = value as i64;
+            if !(0..16).contains(&layer) {
+                return None;
+            }
+            NodeKind::OutputWeight {
+                a: pa,
+                layer: layer as u8,
+            }
+        }
         // Image2D round-trip: the pixel data is lost (only ports and a 1×1
         // fill survive the compact spec) — same limitation as Expression's
         // text field being carried separately via `expr`.
@@ -868,7 +1301,118 @@ pub fn node_kind_from_spec(
                 1, 1, value,
             )),
         },
+        // `value` is the radius and `value2` the factor. The image is lost,
+        // as an `ImageRepeat`'s is: the sphere is left.
+        "SphereHeightmap" => NodeKind::SphereHeightmap {
+            x: pa,
+            y: pb,
+            z: pc,
+            heightmap: std::sync::Arc::new(
+                crate::generators::graph::sphere_heightmap::SphereHeightmap::plain(value, value2),
+            ),
+        },
+        "Stepify" => NodeKind::Stepify { x: pa, step: pb },
+        "Wrap" => NodeKind::Wrap { x: pa, length: pb },
+        "Select" => NodeKind::Select {
+            a: pa,
+            b: pb,
+            t: pc,
+            threshold: value,
+        },
+        "Powi" => NodeKind::Powi {
+            x: pa,
+            power: value.max(0.0) as u32,
+        },
+        "NormalizeX" => NodeKind::VectorComponent {
+            x: pa,
+            y: pb,
+            z: pc,
+            component: VectorComponent::X,
+        },
+        "NormalizeY" => NodeKind::VectorComponent {
+            x: pa,
+            y: pb,
+            z: pc,
+            component: VectorComponent::Y,
+        },
+        "NormalizeZ" => NodeKind::VectorComponent {
+            x: pa,
+            y: pb,
+            z: pc,
+            component: VectorComponent::Z,
+        },
+        "Length3D" => NodeKind::VectorComponent {
+            x: pa,
+            y: pb,
+            z: pc,
+            component: VectorComponent::Length,
+        },
+        // `value` fills a 1×1 image; `value2` is the filter (0 nearest, 1 bilinear).
+        "ImageRepeat" => NodeKind::ImageRepeat {
+            x: pa,
+            y: pb,
+            image: std::sync::Arc::new(crate::generators::graph::image::Image2D::new_filled(
+                1, 1, value,
+            )),
+            filter: if value2 == 1.0 {
+                ImageFilter::Bilinear
+            } else {
+                ImageFilter::Nearest
+            },
+        },
+        "Smoothstep" => NodeKind::Smoothstep {
+            x: pa,
+            edge0: value,
+            edge1: value2,
+        },
         _ => return None,
+    })
+}
+
+/// The parameters of a spots node read back from a compact spec. The seed is
+/// the first integer, `value` the cell size and `value2` the jitter. A node
+/// with neither value is what `add_node` makes, with upstream's defaults;
+/// written out, both are read as they are, a jitter of zero included. A
+/// refused value gives no node.
+fn spot_from_spec(
+    ints: &[i64],
+    value: f32,
+    value2: f32,
+) -> Option<crate::generators::spot_noise::SpotNoise> {
+    let seed = i32::try_from(ints.first().copied().unwrap_or(42)).unwrap_or(42);
+    let (cell_size, jitter) = if value == 0.0 && value2 == 0.0 {
+        (32.0, 0.9)
+    } else {
+        (value, value2)
+    };
+    crate::generators::spot_noise::SpotNoise::new(seed, cell_size, jitter).ok()
+}
+
+/// The expression node of a compact-spec entry: `expr` over the named
+/// variables, each bound to the node `ports` gives it (`-1` for none).
+pub fn expression_inputs_from_spec(
+    expr: &str,
+    names: &[String],
+    ports: &[i64],
+) -> Result<NodeKind, String> {
+    if names.len() != ports.len() {
+        return Err("an expression needs as many variable names as input ports".into());
+    }
+    if let Some(name) = names
+        .iter()
+        .find(|name| !super::expression_node::is_valid_identifier(name))
+    {
+        return Err(format!("'{name}' is not a valid identifier"));
+    }
+    let variables: Vec<(&str, usize)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
+    let parsed = crate::generators::graph::expression_node::ExpressionNode::new(expr, &variables)?;
+    Ok(NodeKind::ExpressionInputs {
+        inputs: ports.iter().map(|p| optional_graph_port(*p)).collect(),
+        expr: std::sync::Arc::new(parsed),
     })
 }
 
@@ -882,6 +1426,116 @@ pub struct NodeSpec {
     pub d: i64,
     pub value: f32,
     pub expr: Option<String>,
+    /// Names of the variables of an expression, when they are not `x`, `y`
+    /// and `z`, and its input ports, when they are more than four.
+    pub vars: Vec<String>,
+    pub ports: Vec<i64>,
+    /// A second value, for the kinds that carry two: the upper edge of a
+    /// smoothstep.
+    pub value2: f32,
+    /// Integers a kind carries besides its values: the seed of a spots node,
+    /// or the axis and the settings of a domain warp.
+    pub ints: Vec<i64>,
+    /// Numbers a kind carries besides its values: the settings of a domain
+    /// warp that are not whole.
+    pub floats: Vec<f32>,
+}
+
+/// Which axis of a domain warp's displacement a gradient node gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WarpAxis {
+    #[default]
+    X,
+    Y,
+    Z,
+}
+
+/// A domain warp as the compact spec keeps it: its axis and whole settings in
+/// `ints`, the others in `floats`. A setting left unset is written as the
+/// library's own default, which is what the warp used anyway.
+fn warp_to_spec(
+    axis: WarpAxis,
+    warp: &crate::generators::noise::WarpConfig,
+) -> (Vec<i64>, Vec<f32>) {
+    use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, RotationType3D};
+    let library = FastNoiseLite::default();
+    let ints = vec![
+        axis as i64,
+        match warp.noise_type.unwrap_or(library.domain_warp_type) {
+            DomainWarpType::OpenSimplex2 => 0,
+            DomainWarpType::OpenSimplex2Reduced => 1,
+            DomainWarpType::BasicGrid => 2,
+        },
+        i64::from(warp.seed.unwrap_or(library.seed)),
+        match warp.fractal_type.unwrap_or(library.fractal_type) {
+            FractalType::None => 0,
+            FractalType::FBm => 1,
+            FractalType::Ridged => 2,
+            FractalType::PingPong => 3,
+            FractalType::DomainWarpProgressive => 4,
+            FractalType::DomainWarpIndependent => 5,
+        },
+        i64::from(warp.fractal_octaves.unwrap_or(library.octaves)),
+        match warp.rotation_type_3d.unwrap_or(library.rotation_type_3d) {
+            RotationType3D::None => 0,
+            RotationType3D::ImproveXYPlanes => 1,
+            RotationType3D::ImproveXZPlanes => 2,
+        },
+    ];
+    let floats = vec![
+        warp.frequency.unwrap_or(library.frequency),
+        warp.amplitude.unwrap_or(library.domain_warp_amp),
+        warp.fractal_lacunarity.unwrap_or(library.lacunarity),
+        warp.fractal_gain.unwrap_or(library.gain),
+    ];
+    (ints, floats)
+}
+
+/// The domain warp a compact-spec entry keeps, and its axis. `None` when an
+/// entry names no setting there is.
+fn warp_from_spec(
+    ints: &[i64],
+    floats: &[f32],
+) -> Option<(WarpAxis, crate::generators::noise::WarpConfig)> {
+    use fastnoise_lite::{DomainWarpType, FractalType, RotationType3D};
+    let int = |index: usize| i32::try_from(ints.get(index).copied()?).ok();
+    let float = |index: usize| floats.get(index).copied();
+    let axis = match int(0)? {
+        0 => WarpAxis::X,
+        1 => WarpAxis::Y,
+        2 => WarpAxis::Z,
+        _ => return None,
+    };
+    let warp = crate::generators::noise::WarpConfig {
+        noise_type: Some(match int(1)? {
+            0 => DomainWarpType::OpenSimplex2,
+            1 => DomainWarpType::OpenSimplex2Reduced,
+            2 => DomainWarpType::BasicGrid,
+            _ => return None,
+        }),
+        seed: int(2),
+        fractal_type: Some(match int(3)? {
+            0 => FractalType::None,
+            1 => FractalType::FBm,
+            2 => FractalType::Ridged,
+            3 => FractalType::PingPong,
+            4 => FractalType::DomainWarpProgressive,
+            5 => FractalType::DomainWarpIndependent,
+            _ => return None,
+        }),
+        fractal_octaves: int(4),
+        rotation_type_3d: Some(match int(5)? {
+            0 => RotationType3D::None,
+            1 => RotationType3D::ImproveXYPlanes,
+            2 => RotationType3D::ImproveXZPlanes,
+            _ => return None,
+        }),
+        frequency: float(0),
+        amplitude: float(1),
+        fractal_lacunarity: float(2),
+        fractal_gain: float(3),
+    };
+    Some((axis, warp))
 }
 
 fn port_id(port: Option<GraphPort>) -> i64 {
@@ -898,6 +1552,11 @@ pub fn node_kind_to_spec(kind: &NodeKind) -> NodeSpec {
         d: -1,
         value: 0.0,
         expr: None,
+        vars: Vec::new(),
+        ports: Vec::new(),
+        floats: Vec::new(),
+        value2: 0.0,
+        ints: Vec::new(),
     };
     match kind {
         NodeKind::InputX => NodeSpec {
@@ -910,6 +1569,10 @@ pub fn node_kind_to_spec(kind: &NodeKind) -> NodeSpec {
         },
         NodeKind::InputZ => NodeSpec {
             kind: "InputZ".into(),
+            ..unset
+        },
+        NodeKind::InputSdf => NodeSpec {
+            kind: "InputSdf".into(),
             ..unset
         },
         NodeKind::Constant(value) => NodeSpec {
@@ -1066,9 +1729,81 @@ pub fn node_kind_to_spec(kind: &NodeKind) -> NodeSpec {
             c: port_id(*z),
             ..unset
         },
+        NodeKind::Spot2D { x, y, radius, spot } => NodeSpec {
+            kind: "Spots2D".into(),
+            a: port_id(*x),
+            b: port_id(*y),
+            c: port_id(*radius),
+            value: spot.cell_size(),
+            value2: spot.jitter(),
+            ints: vec![i64::from(spot.seed())],
+            ..unset
+        },
+        NodeKind::Spot3D {
+            x,
+            y,
+            z,
+            radius,
+            spot,
+        } => NodeSpec {
+            kind: "Spots3D".into(),
+            a: port_id(*x),
+            b: port_id(*y),
+            c: port_id(*z),
+            d: port_id(*radius),
+            value: spot.cell_size(),
+            value2: spot.jitter(),
+            ints: vec![i64::from(spot.seed())],
+            ..unset
+        },
+        NodeKind::NoiseGradient2D { x, y, axis, warp } => {
+            let (ints, floats) = warp_to_spec(*axis, warp);
+            NodeSpec {
+                kind: "NoiseGradient2D".into(),
+                a: port_id(*x),
+                b: port_id(*y),
+                ints,
+                floats,
+                ..unset
+            }
+        }
+        NodeKind::NoiseGradient3D {
+            x,
+            y,
+            z,
+            axis,
+            warp,
+        } => {
+            let (ints, floats) = warp_to_spec(*axis, warp);
+            NodeSpec {
+                kind: "NoiseGradient3D".into(),
+                a: port_id(*x),
+                b: port_id(*y),
+                c: port_id(*z),
+                ints,
+                floats,
+                ..unset
+            }
+        }
         NodeKind::OutputSdf { a } => NodeSpec {
             kind: "OutputSdf".into(),
             a: port_id(*a),
+            ..unset
+        },
+        NodeKind::OutputType { a } => NodeSpec {
+            kind: "OutputType".into(),
+            a: port_id(*a),
+            ..unset
+        },
+        NodeKind::OutputSingleTexture { a } => NodeSpec {
+            kind: "OutputSingleTexture".into(),
+            a: port_id(*a),
+            ..unset
+        },
+        NodeKind::OutputWeight { a, layer } => NodeSpec {
+            kind: "OutputWeight".into(),
+            a: port_id(*a),
+            value: f32::from(*layer),
             ..unset
         },
         NodeKind::Image2D { x, y, .. } => NodeSpec {
@@ -1126,6 +1861,96 @@ pub fn node_kind_to_spec(kind: &NodeKind) -> NodeSpec {
             a: port_id(*a),
             ..unset
         },
+        NodeKind::Stepify { x, step } => NodeSpec {
+            kind: "Stepify".into(),
+            a: port_id(*x),
+            b: port_id(*step),
+            ..unset
+        },
+        NodeKind::Wrap { x, length } => NodeSpec {
+            kind: "Wrap".into(),
+            a: port_id(*x),
+            b: port_id(*length),
+            ..unset
+        },
+        NodeKind::Select { a, b, t, threshold } => NodeSpec {
+            kind: "Select".into(),
+            a: port_id(*a),
+            b: port_id(*b),
+            c: port_id(*t),
+            value: *threshold,
+            ..unset
+        },
+        NodeKind::Powi { x, power } => NodeSpec {
+            kind: "Powi".into(),
+            a: port_id(*x),
+            value: *power as f32,
+            ..unset
+        },
+        NodeKind::VectorComponent { x, y, z, component } => NodeSpec {
+            kind: match component {
+                VectorComponent::X => "NormalizeX",
+                VectorComponent::Y => "NormalizeY",
+                VectorComponent::Z => "NormalizeZ",
+                VectorComponent::Length => "Length3D",
+            }
+            .into(),
+            a: port_id(*x),
+            b: port_id(*y),
+            c: port_id(*z),
+            ..unset
+        },
+        NodeKind::ImageRepeat {
+            x,
+            y,
+            image,
+            filter,
+        } => {
+            // The compact spec keeps one value: the image's, when its pixels
+            // are all the same.
+            let (min, max) = image.value_range();
+            NodeSpec {
+                kind: "ImageRepeat".into(),
+                a: port_id(*x),
+                b: port_id(*y),
+                value: if min == max { min } else { 0.0 },
+                value2: f32::from(u8::from(matches!(filter, ImageFilter::Bilinear))),
+                ..unset
+            }
+        }
+        NodeKind::SphereHeightmap { x, y, z, heightmap } => NodeSpec {
+            kind: "SphereHeightmap".into(),
+            a: port_id(*x),
+            b: port_id(*y),
+            c: port_id(*z),
+            value: heightmap.radius(),
+            value2: heightmap.factor(),
+            ..unset
+        },
+        NodeKind::Smoothstep { x, edge0, edge1 } => NodeSpec {
+            kind: "Smoothstep".into(),
+            a: port_id(*x),
+            value: *edge0,
+            value2: *edge1,
+            ..unset
+        },
+        NodeKind::ExpressionInputs { inputs, expr } => {
+            let ports: Vec<i64> = inputs.iter().map(|p| port_id(*p)).collect();
+            let names: Vec<String> = expr.variable_names().map(str::to_owned).collect();
+            // The form every reader of it knows: three inputs named `x`, `y`, `z`.
+            let standard = ports.len() == 3 && names.iter().map(String::as_str).eq(["x", "y", "z"]);
+            NodeSpec {
+                kind: "Expression".into(),
+                a: ports.first().copied().unwrap_or(-1),
+                b: ports.get(1).copied().unwrap_or(-1),
+                c: ports.get(2).copied().unwrap_or(-1),
+                d: ports.get(3).copied().unwrap_or(-1),
+                expr: Some(expr.expression_text().to_owned()),
+                vars: if standard { Vec::new() } else { names },
+                ports: if standard { Vec::new() } else { ports },
+                ..unset
+            }
+        }
     }
 }
 
@@ -1181,6 +2006,60 @@ pub fn graph_to_json(graph: &Graph) -> String {
             out.push_str(&json_escape(expr));
             out.push('"');
         }
+        // A spots node takes a jitter of zero, which it writes too: left
+        // out it would read as the default.
+        if spec.value2 != 0.0 || matches!(spec.kind.as_str(), "Spots2D" | "Spots3D") {
+            out.push_str(",\"value2\":");
+            out.push_str(&spec.value2.to_string());
+        }
+        if !spec.ints.is_empty() {
+            out.push_str(",\"ints\":[");
+            out.push_str(
+                &spec
+                    .ints
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push(']');
+        }
+        if !spec.floats.is_empty() {
+            out.push_str(",\"floats\":[");
+            out.push_str(
+                &spec
+                    .floats
+                    .iter()
+                    .map(f32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push(']');
+        }
+        if !spec.ports.is_empty() {
+            out.push_str(",\"ports\":[");
+            out.push_str(
+                &spec
+                    .ports
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push(']');
+        }
+        if !spec.vars.is_empty() {
+            out.push_str(",\"vars\":[");
+            for (index, name) in spec.vars.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push('"');
+                out.push_str(&json_escape(name));
+                out.push('"');
+            }
+            out.push(']');
+        }
         out.push('}');
     }
     out.push_str("]}");
@@ -1196,6 +2075,70 @@ pub fn graph_to_json(graph: &Graph) -> String {
 /// node ids by linear scan, and classifying which nodes are Y-independent.
 ///
 /// The XZ-prefix classification mirrors C++ `move_outer_group_operations_up`
+/// What a node of a graph does over a section of a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeState {
+    /// Nothing the section gathers reads it: it is not evaluated.
+    Unused,
+    /// Evaluated on the first row of the section only. Either it gives one
+    /// value over the whole section, or only nodes of the first row read it.
+    Once,
+    /// Evaluated again on every row, since its value varies over the section.
+    Varying,
+}
+
+/// Which nodes of a graph run over a section of a block: upstream's
+/// "optimized execution map", which `use_optimized_execution_map` turns on.
+/// [`CompiledGraph::execution_map`] makes one for a section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionMap {
+    state: Vec<NodeState>,
+    /// The nodes evaluated on the first row of the section, in the order of
+    /// the graph.
+    first_row: Vec<usize>,
+    /// The nodes evaluated again on a later row that keeps what reads only
+    /// X and Z.
+    later_rows: Vec<usize>,
+    /// The nodes evaluated again on a later row that keeps nothing.
+    later_rows_without_prefix: Vec<usize>,
+}
+
+impl ExecutionMap {
+    /// What every node does, in the order of the graph.
+    pub fn state(&self) -> &[NodeState] {
+        &self.state
+    }
+
+    /// The nodes evaluated on the first row of the section.
+    pub fn first_row(&self) -> &[usize] {
+        &self.first_row
+    }
+
+    /// The nodes evaluated again on a later row that keeps what reads only
+    /// X and Z.
+    pub fn later_rows(&self) -> &[usize] {
+        &self.later_rows
+    }
+
+    /// The nodes evaluated again on a later row that keeps nothing.
+    pub fn later_rows_without_prefix(&self) -> &[usize] {
+        &self.later_rows_without_prefix
+    }
+}
+
+/// Which row of a section of a block a slice is, for
+/// [`CompiledGraph::generate_mapped_slice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionRow {
+    /// The first one: every node of the map runs.
+    First,
+    /// A later one.
+    Later {
+        /// Whether what reads only X and Z keeps what the first row gave.
+        keep_xz_prefix: bool,
+    },
+}
+
 /// (`voxel_graph_compiler.cpp:1478`): nodes reachable from `{InputX, InputZ}`
 /// only — never touching `InputY` — form the *outer group* and are placed first
 /// in `nodes`. `xz_prefix_len` is the count of such nodes; the executor caches
@@ -1212,46 +2155,122 @@ pub struct CompiledGraph {
     /// Slices `[0, xz_prefix_len)` may be cached across Y-slices; the tail
     /// `[xz_prefix_len, len)` depends on `InputY` and re-runs every slice.
     xz_prefix_len: usize,
+    /// For each node of `nodes`, the range grid of the image an `ImageRepeat`
+    /// node reads: what the image gives over an area of it, found without a
+    /// sample per pixel.
+    image_ranges: Vec<Option<std::sync::Arc<ImageRangeGrid>>>,
+    /// The output nodes in the topological order of the graph: which output
+    /// each is, and its index in `nodes`.
+    outputs: Vec<(GraphOutput, usize)>,
+    /// For each node, the buffer of its first output. A node with several
+    /// outputs has the next ones right after, so that a port finds the one it
+    /// names.
+    slots: Vec<usize>,
+    /// Buffers there are altogether.
+    slot_count: usize,
+}
+
+/// What one slice of a section evaluates.
+struct SlicePlan<'a> {
+    /// The nodes that run, when the generator goes by an execution map.
+    map: Option<&'a ExecutionMap>,
+    /// Whether the row is one after the first of its section.
+    later: bool,
+    /// Whether what reads only X and Z keeps what the first row gave.
+    keep_xz_prefix: bool,
+    /// The SDF of every voxel, for a graph used as a brush.
+    sdf_input: Option<&'a [f32]>,
 }
 
 impl CompiledGraph {
-    /// Analyse `graph` into a compiled form. Performs the topological sort and
-    /// XZ-prefix classification once. Returns the same `TopoError` the lazy
+    /// Analyse `graph` into a compiled form. Performs the topological sort
+    /// and XZ-prefix classification once: the nodes that read no Y come
+    /// first, in the topological order of the graph, and the rest after them
+    /// in theirs. Returns the same `TopoError` the lazy
     /// `Graph::topological_order` does on cycles / dangling ports.
     pub fn compile(graph: &Graph) -> Result<Self, TopoError> {
         let order = graph.topological_order()?;
         let by_id: HashMap<GraphNodeId, &GraphNode> =
             graph.nodes.iter().map(|n| (n.id, n)).collect();
-        let mut nodes: Vec<GraphNode> = Vec::with_capacity(order.len());
-        let mut id_to_index: HashMap<GraphNodeId, usize> = HashMap::with_capacity(order.len());
-        for id in &order {
-            let node = *by_id
+        let position: HashMap<GraphNodeId, usize> =
+            order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        // Whether a node is, or reads, an input that varies with Y. It is
+        // found in the topological order, where the inputs of a node come
+        // before it, and an input that varies with Y makes the node vary too.
+        // An SDF input varies with Y, as a brush's does.
+        let mut reads_y = vec![false; order.len()];
+        for (i, id) in order.iter().enumerate() {
+            let node = by_id
                 .get(id)
                 .expect("topological_order returned an id not in the graph");
-            id_to_index.insert(*id, nodes.len());
-            nodes.push(node.clone());
+            let is_y = matches!(node.kind, NodeKind::InputY | NodeKind::InputSdf);
+            reads_y[i] = is_y
+                || node
+                    .kind
+                    .inputs()
+                    .into_iter()
+                    .flatten()
+                    .any(|port| position.get(&port.node).is_some_and(|&at| reads_y[at]));
         }
-        // Forward-propagate Y-dependence from InputY seeds through the topo
-        // order. A node is inner-group iff it IS InputY or any Y-dependent
-        // input feeds it. The topo property (producers before consumers)
-        // guarantees inputs are already classified when their consumers run.
-        let mut depends_on_y = vec![false; nodes.len()];
-        for (i, node) in nodes.iter().enumerate() {
-            let self_y = matches!(node.kind, NodeKind::InputY);
-            let any_input_y = node.kind.inputs().into_iter().flatten().any(|port| {
-                let src = *id_to_index.get(&port.node).unwrap_or(&usize::MAX);
-                *depends_on_y.get(src).unwrap_or(&false)
-            });
-            depends_on_y[i] = self_y || any_input_y;
+        // The nodes that read no Y come first, each group in the order it
+        // had, as in the order upstream compiles a graph in: the rows after
+        // the first of a section then keep what they gave. Such a node reads
+        // no node that reads Y, so the producers still come first.
+        let xz_prefix_len = reads_y.iter().filter(|&&reads| !reads).count();
+        let mut nodes: Vec<GraphNode> = Vec::with_capacity(order.len());
+        let mut id_to_index: HashMap<GraphNodeId, usize> = HashMap::with_capacity(order.len());
+        for reads in [false, true] {
+            for (i, id) in order.iter().enumerate() {
+                if reads_y[i] == reads {
+                    id_to_index.insert(*id, nodes.len());
+                    nodes.push(by_id[id].clone());
+                }
+            }
         }
-        // `xz_prefix_len` = index of the first Y-dependent node. Everything
-        // before it is outer-group (XZ-only); the tail re-runs every slice.
-        let xz_prefix_len = depends_on_y.iter().position(|&y| y).unwrap_or(nodes.len());
+        let image_ranges = nodes
+            .iter()
+            .map(|node| match &node.kind {
+                NodeKind::ImageRepeat { image, .. } => {
+                    let mut grid = ImageRangeGrid::default();
+                    grid.generate(image);
+                    Some(std::sync::Arc::new(grid))
+                }
+                _ => None,
+            })
+            .collect();
+        // In the order of the graph, which is the one the interpreter
+        // writes them in, not in the order the nodes were placed in.
+        let outputs = order
+            .iter()
+            .filter_map(|id| {
+                let node = by_id[id];
+                node.kind.output_kind().map(|kind| (kind, id_to_index[id]))
+            })
+            .collect();
+        let slots: Vec<usize> = nodes
+            .iter()
+            .scan(0, |next, node| {
+                let first = *next;
+                *next += node.kind.output_count();
+                Some(first)
+            })
+            .collect();
+        let slot_count = nodes.iter().map(|node| node.kind.output_count()).sum();
         Ok(Self {
             nodes,
             id_to_index,
             xz_prefix_len,
+            image_ranges,
+            outputs,
+            slots,
+            slot_count,
         })
+    }
+
+    /// The output nodes of the graph, in its topological order: which output
+    /// each is, and its index in `nodes`.
+    pub fn outputs(&self) -> &[(GraphOutput, usize)] {
+        &self.outputs
     }
 
     /// Number of leading nodes that are Y-independent (the XZ-only prefix).
@@ -1288,13 +2307,13 @@ impl CompiledGraph {
     /// Propagate input intervals through the compiled topological order to
     /// estimate the output-SDF range over a bounding box (audit §9.6-C3).
     ///
-    /// If the returned interval does not straddle zero, the entire block is
-    /// provably uniform (fully-solid when `max < 0`, fully-air when `min > 0`)
-    /// and `generate_block` can fill it without per-voxel evaluation — the same
-    /// mechanism the C++ VM uses to skip interior/air blocks. Hard nodes
-    /// (Noise/Cos/Curve/Smooth-SDF/etc. — non-monotone or unanalysed) fall back
-    /// to a conservative full-range `[-∞,+∞]`, so a graph containing them just
-    /// loses the optimisation without producing wrong results.
+    /// The returned interval holds every value the graph gives over the box. If
+    /// it does not straddle zero, the entire block is uniform (fully-solid
+    /// when `max < 0`, fully-air when `min > 0`) and `generate_block` can fill
+    /// it without per-voxel evaluation — the same mechanism the C++ VM uses to
+    /// skip interior/air blocks. A kind with no analysis gives the whole
+    /// range, `[-∞,+∞]`, so a graph that reads one just loses the optimisation
+    /// without producing wrong results.
     ///
     /// `x`/`y`/`z` are the world-coordinate intervals spanned by the block.
     pub fn analyze_range(
@@ -1303,6 +2322,118 @@ impl CompiledGraph {
         y: crate::math::Interval,
         z: crate::math::Interval,
     ) -> crate::math::Interval {
+        let ranges = self.node_ranges(x, y, z);
+        self.outputs
+            .iter()
+            .find(|(kind, _)| *kind == GraphOutput::Sdf)
+            .map(|(_, i)| ranges[*i])
+            .unwrap_or(crate::math::Interval::infinity())
+    }
+
+    /// The nodes a node reads, in the order of its inputs.
+    fn producers(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+        self.nodes[node]
+            .kind
+            .inputs()
+            .into_iter()
+            .flatten()
+            .filter_map(|port| self.id_to_index.get(&port.node).copied())
+    }
+
+    /// Whether `node` gives one value over the section whose ranges these
+    /// are. A coordinate is never taken for it: its range is the section
+    /// itself, and the range of an SDF input is a guess a brush replaces.
+    fn is_uniform(&self, node: usize, ranges: &[crate::math::Interval]) -> bool {
+        !matches!(
+            self.nodes[node].kind,
+            NodeKind::InputX | NodeKind::InputY | NodeKind::InputZ | NodeKind::InputSdf
+        ) && ranges[node].is_single_value()
+    }
+
+    /// Which nodes run over a section of a block whose nodes give the ranges
+    /// of [`Self::node_ranges`], for the outputs at `required`: the outputs
+    /// the section gathers, by their index in `nodes`.
+    ///
+    /// Going back from the outputs, a node that gives one value over the
+    /// section is evaluated once, on the first row: its buffer then holds
+    /// that value for every row. Any other is evaluated on every row, with
+    /// what it reads. What nothing reaches this way is left out. A node
+    /// evaluated once needs its inputs on the first row, so they are
+    /// evaluated once too.
+    pub fn execution_map(
+        &self,
+        ranges: &[crate::math::Interval],
+        required: &[usize],
+    ) -> ExecutionMap {
+        debug_assert_eq!(ranges.len(), self.nodes.len());
+        let mut state = vec![NodeState::Unused; self.nodes.len()];
+        let mut stack: Vec<usize> = required.to_vec();
+        let mut once: Vec<usize> = Vec::new();
+        while let Some(node) = stack.pop() {
+            if state[node] != NodeState::Unused {
+                continue;
+            }
+            if self.is_uniform(node, ranges) {
+                state[node] = NodeState::Once;
+                once.push(node);
+            } else {
+                state[node] = NodeState::Varying;
+                stack.extend(self.producers(node));
+            }
+        }
+        while let Some(node) = once.pop() {
+            for producer in self.producers(node) {
+                if state[producer] == NodeState::Unused {
+                    state[producer] = NodeState::Once;
+                    once.push(producer);
+                }
+            }
+        }
+        let first_row: Vec<usize> = (0..self.nodes.len())
+            .filter(|&node| state[node] != NodeState::Unused)
+            .collect();
+        let later_rows: Vec<usize> = first_row
+            .iter()
+            .copied()
+            .filter(|&node| state[node] == NodeState::Varying && node >= self.xz_prefix_len)
+            .collect();
+        let later_rows_without_prefix: Vec<usize> = first_row
+            .iter()
+            .copied()
+            .filter(|&node| state[node] == NodeState::Varying)
+            .collect();
+        ExecutionMap {
+            state,
+            first_row,
+            later_rows,
+            later_rows_without_prefix,
+        }
+    }
+
+    /// The range of every output over the box, in the order of
+    /// [`Self::outputs`].
+    pub fn analyze_outputs(
+        &self,
+        x: crate::math::Interval,
+        y: crate::math::Interval,
+        z: crate::math::Interval,
+    ) -> Vec<(GraphOutput, crate::math::Interval)> {
+        let ranges = self.node_ranges(x, y, z);
+        self.outputs
+            .iter()
+            .map(|(kind, i)| (*kind, ranges[*i]))
+            .collect()
+    }
+
+    /// The range of every node over the box, in the order of `nodes`: what
+    /// each one gives there, and so whether it gives one value over all of
+    /// it. [`Self::execution_map`] reads it.
+    pub fn node_ranges(
+        &self,
+        x: crate::math::Interval,
+        y: crate::math::Interval,
+        z: crate::math::Interval,
+    ) -> Vec<crate::math::Interval> {
         use crate::math::interval as iv;
         let mut ranges: Vec<crate::math::Interval> =
             vec![iv::Interval::infinity(); self.nodes.len()];
@@ -1322,6 +2453,7 @@ impl CompiledGraph {
                 NodeKind::InputX => x,
                 NodeKind::InputY => y,
                 NodeKind::InputZ => z,
+                NodeKind::InputSdf => iv::Interval::single(0.0),
                 NodeKind::Constant(v) => iv::Interval::single(*v),
                 // Easy binary ops (interval arithmetic available).
                 NodeKind::Add { a, b } => resolve(&ranges, a) + resolve(&ranges, b),
@@ -1337,7 +2469,7 @@ impl CompiledGraph {
                 // Hard / non-monotone — conservative full range.
                 NodeKind::Pow { .. } => inf,
                 NodeKind::Sin { a } => iv::sin(resolve(&ranges, a)),
-                NodeKind::Cos { .. } => inf,
+                NodeKind::Cos { a } => iv::cos(resolve(&ranges, a)),
                 NodeKind::Abs { a } => iv::abs(resolve(&ranges, a)),
                 NodeKind::Sqrt { a } => iv::sqrt(resolve(&ranges, a)),
                 NodeKind::Floor { a } => iv::floor(resolve(&ranges, a)),
@@ -1349,11 +2481,16 @@ impl CompiledGraph {
                     to_start,
                     to_end,
                 } => {
-                    let fs = iv::Interval::single(*from_start);
-                    let fe = iv::Interval::single(*from_end);
-                    let ts = iv::Interval::single(*to_start);
-                    let te = iv::Interval::single(*to_end);
-                    iv::lerp(ts, te, (resolve(&ranges, a) - fs) / (fe - fs))
+                    // A span that is zero to within epsilon gives zero.
+                    if (from_end - from_start).abs() <= f32::EPSILON {
+                        iv::Interval::single(0.0)
+                    } else {
+                        let fs = iv::Interval::single(*from_start);
+                        let fe = iv::Interval::single(*from_end);
+                        let ts = iv::Interval::single(*to_start);
+                        let te = iv::Interval::single(*to_end);
+                        iv::lerp(ts, te, (resolve(&ranges, a) - fs) / (fe - fs))
+                    }
                 }
                 NodeKind::Distance2D { x0, y0, x1, y1, .. } => iv::get_length2(
                     resolve(&ranges, x1) - resolve(&ranges, x0),
@@ -1382,19 +2519,111 @@ impl CompiledGraph {
                     resolve(&ranges, min_v),
                     resolve(&ranges, max_v),
                 ),
-                // Curve/Noise — non-monotone; conservative.
-                NodeKind::Curve { .. } => inf,
-                NodeKind::Noise2D { .. } | NodeKind::Noise3D { .. } => inf,
+                // What the curve gives over the span of its input.
+                NodeKind::Curve { a, curve } => {
+                    let span = resolve(&ranges, a);
+                    let (least, greatest) = curve.range(span.min, span.max);
+                    iv::Interval::new(least, greatest)
+                }
+                // What the noise gives over the box, its warp and fractal
+                // included (whole for 3D OpenSimplex2, which has seams).
+                NodeKind::Noise2D { x, y, noise } => {
+                    noise.range_2d(resolve(&ranges, x), resolve(&ranges, y))
+                }
+                NodeKind::Noise3D { x, y, z, noise } => noise.range_3d(
+                    resolve(&ranges, x),
+                    resolve(&ranges, y),
+                    resolve(&ranges, z),
+                ),
+                // Where the warp moves the box, along the node's axis.
+                NodeKind::NoiseGradient2D { x, y, axis, warp } => {
+                    let moved = warp.range_2d(resolve(&ranges, x), resolve(&ranges, y));
+                    match axis {
+                        WarpAxis::X => moved.x,
+                        WarpAxis::Y => moved.y,
+                        WarpAxis::Z => iv::Interval::single(0.0),
+                    }
+                }
+                NodeKind::NoiseGradient3D {
+                    x,
+                    y,
+                    z,
+                    axis,
+                    warp,
+                } => {
+                    let moved = warp.range_3d(
+                        resolve(&ranges, x),
+                        resolve(&ranges, y),
+                        resolve(&ranges, z),
+                    );
+                    match axis {
+                        WarpAxis::X => moved.x,
+                        WarpAxis::Y => moved.y,
+                        WarpAxis::Z => moved.z,
+                    }
+                }
+                NodeKind::Spot2D { x, y, radius, spot } => spot.range_2d(
+                    crate::math::interval::Interval2 {
+                        x: resolve(&ranges, x),
+                        y: resolve(&ranges, y),
+                    },
+                    spot_radius_range(radius, &ranges, resolve),
+                ),
+                NodeKind::Spot3D {
+                    x,
+                    y,
+                    z,
+                    radius,
+                    spot,
+                } => spot.range_3d(
+                    crate::math::interval::Interval3 {
+                        x: resolve(&ranges, x),
+                        y: resolve(&ranges, y),
+                        z: resolve(&ranges, z),
+                    },
+                    spot_radius_range(radius, &ranges, resolve),
+                ),
+                NodeKind::SphereHeightmap { x, y, z, heightmap } => heightmap.range(
+                    resolve(&ranges, x),
+                    resolve(&ranges, y),
+                    resolve(&ranges, z),
+                ),
                 NodeKind::Image2D { .. } | NodeKind::Expression { .. } => inf,
                 // SDF nodes: easy ones compose from interval primitives.
                 NodeKind::SdfPlane { y, height } => resolve(&ranges, y) - resolve(&ranges, height),
-                NodeKind::SdfBox { .. } | NodeKind::SdfTorus { .. } => inf,
+                NodeKind::SdfBox {
+                    x,
+                    y,
+                    z,
+                    size_x,
+                    size_y,
+                    size_z,
+                } => crate::math::sdf::sdf_box_interval(
+                    resolve(&ranges, x),
+                    resolve(&ranges, y),
+                    resolve(&ranges, z),
+                    iv::Interval::single(*size_x),
+                    iv::Interval::single(*size_y),
+                    iv::Interval::single(*size_z),
+                ),
+                NodeKind::SdfTorus { x, y, z, r1, r2 } => crate::math::sdf::sdf_torus_interval(
+                    resolve(&ranges, x),
+                    resolve(&ranges, y),
+                    resolve(&ranges, z),
+                    iv::Interval::single(*r1),
+                    iv::Interval::single(*r2),
+                ),
                 NodeKind::SdfSphere { x, y, z, radius } => {
+                    let radius = if radius.is_some() {
+                        resolve(&ranges, radius)
+                    } else {
+                        iv::Interval::single(1.0)
+                    };
                     iv::get_length3(
                         resolve(&ranges, x),
                         resolve(&ranges, y),
                         resolve(&ranges, z),
-                    ) - resolve(&ranges, radius)
+                    ) - radius
                 }
                 NodeKind::SdfUnion { a, b } => {
                     iv::min_interval(resolve(&ranges, a), resolve(&ranges, b))
@@ -1402,28 +2631,91 @@ impl CompiledGraph {
                 NodeKind::SdfSubtract { a, b } => {
                     iv::max_interval(resolve(&ranges, a), -resolve(&ranges, b))
                 }
-                NodeKind::SdfSmoothUnion { .. } | NodeKind::SdfSmoothSubtract { .. } => inf,
+                // The blends are the hard operation less (union) or more
+                // (subtract) than `s * h * (1 - h)`, a quarter of the
+                // smoothness at the most. Upstream takes four corners and the
+                // diagonal instead, which it marks untested; this holds always.
+                NodeKind::SdfSmoothUnion { a, b, smoothness } => {
+                    let (a, b) = (resolve(&ranges, a), resolve(&ranges, b));
+                    if *smoothness > 1e-4 {
+                        iv::Interval::new(a.min.min(b.min) - *smoothness * 0.25, a.max.max(b.max))
+                    } else {
+                        iv::min_interval(a, b)
+                    }
+                }
+                NodeKind::SdfSmoothSubtract { a, b, smoothness } => {
+                    let (a, b) = (resolve(&ranges, a), resolve(&ranges, b));
+                    if *smoothness > 1e-4 {
+                        iv::Interval::new(a.min.min(-b.max), a.max.max(-b.min) + *smoothness * 0.25)
+                    } else {
+                        iv::max_interval(a, -b)
+                    }
+                }
+                NodeKind::Stepify { x, step } => {
+                    iv::snapped(resolve(&ranges, x), resolve(&ranges, step))
+                }
+                NodeKind::Wrap { x, length } => {
+                    iv::wrapf(resolve(&ranges, x), resolve(&ranges, length))
+                }
+                NodeKind::Select { a, b, t, threshold } => {
+                    let (a, b) = (resolve(&ranges, a), resolve(&ranges, b));
+                    let tested = resolve(&ranges, t);
+                    if tested.min >= *threshold {
+                        b
+                    } else if tested.max < *threshold {
+                        a
+                    } else {
+                        iv::Interval::union(a, b)
+                    }
+                }
+                NodeKind::Powi { x, power } => iv::powi(resolve(&ranges, x), *power as i32),
+                NodeKind::Smoothstep { x, edge0, edge1 } => {
+                    iv::smoothstep(*edge0, *edge1, resolve(&ranges, x))
+                }
+                NodeKind::VectorComponent { x, y, z, component } => match component {
+                    VectorComponent::Length => iv::get_length3(
+                        resolve(&ranges, x),
+                        resolve(&ranges, y),
+                        resolve(&ranges, z),
+                    ),
+                    // A unit vector's components, when the length is not zero.
+                    _ => iv::Interval::new(-1.0, 1.0),
+                },
+                NodeKind::ImageRepeat { x, y, filter, .. } => {
+                    // What the image gives over the area the inputs reach. A
+                    // bilinear sample also reads the pixel past the area.
+                    let reach = |range: crate::math::Interval| {
+                        if *filter == ImageFilter::Bilinear {
+                            crate::math::Interval::new(range.min, range.max + 1.0)
+                        } else {
+                            range
+                        }
+                    };
+                    match self.image_ranges.get(i).and_then(Option::as_deref) {
+                        Some(grid) => grid
+                            .range_repeat(reach(resolve(&ranges, x)), reach(resolve(&ranges, y))),
+                        None => inf,
+                    }
+                }
+                NodeKind::ExpressionInputs { .. } => inf,
                 // Output passes through its input interval.
-                NodeKind::OutputSdf { a } => resolve(&ranges, a),
+                NodeKind::OutputSdf { a }
+                | NodeKind::OutputType { a }
+                | NodeKind::OutputSingleTexture { a }
+                | NodeKind::OutputWeight { a, .. } => resolve(&ranges, a),
             };
             ranges[i] = r;
         }
-        // The OutputSdf node (last in topo order) holds the SDF range.
-        self.nodes
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, n)| n.kind.is_output())
-            .map(|(i, _)| ranges[i])
-            .unwrap_or(inf)
+        ranges
     }
 
-    ///
-    /// Mirrors [`Graph::generate`] semantics (same per-node math + edge cases)
-    /// but resolves ports by dense index, stores intermediates in a dense
-    /// `Vec<Vec<f32>>`, preserves buffer capacity across slices, and — when
-    /// `xz_prefix_cached` is true — skips re-evaluating the Y-independent
-    /// prefix (their buffers persist from the previous slice).
+    /// Mirrors [`Graph::generate`] semantics (same per-node math + edge cases),
+    /// and reads a port once per slice, not per voxel: the column the node
+    /// it is wired to wrote. Each output is written into a spare row while
+    /// its inputs are read, and the row then takes the place of the buffer,
+    /// which stays allocated from one slice to the next. When
+    /// `xz_prefix_cached` is true, the Y-independent prefix is not evaluated
+    /// again: its buffers persist from the previous slice.
     pub fn generate_slice(
         &self,
         inputs: &GraphInputs,
@@ -1432,412 +2724,211 @@ impl CompiledGraph {
         outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
         xz_prefix_cached: bool,
     ) {
-        let start = if xz_prefix_cached {
-            self.xz_prefix_len
-        } else {
-            0
-        };
-        if scratch.buffers.len() < self.nodes.len() {
-            scratch.buffers.resize(self.nodes.len(), Vec::new());
-        }
-        // Clear only the inner-tail buffers; prefix is reused when cached.
-        for buf in &mut scratch.buffers[start..] {
-            buf.clear();
-        }
-        outputs.clear();
-        for (i, node) in self.nodes.iter().enumerate() {
-            if i < start {
-                continue;
-            }
-            self.eval_node(node, i, inputs, slice_size, scratch);
-        }
-        // Collect outputs from any OutputSdf node — its buffer persists in
-        // scratch (across the XZ-prefix cache boundary too), so this works
-        // whether or not the node was re-evaluated this slice.
-        for (i, node) in self.nodes.iter().enumerate() {
-            if let NodeKind::OutputSdf { .. } = node.kind {
-                if let Some(buf) = scratch.buffers.get(i) {
-                    if !buf.is_empty() {
-                        // Clone to detach from scratch (caller owns the output).
-                        outputs.push((GraphOutput::Sdf, buf.clone()));
-                    }
-                }
-            }
-        }
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: None,
+                later: false,
+                keep_xz_prefix: xz_prefix_cached,
+                sdf_input: None,
+            },
+        );
     }
 
-    fn eval_node(
+    /// [`Self::generate_slice`](Self::generate_slice) where the voxels also
+    /// carry a signed distance the graph reads: every `InputSdf` node returns
+    /// it, as when the graph is a brush over existing terrain. `sdf_input`
+    /// holds one value per voxel. Nothing is cached across slices, since the
+    /// input varies with Y.
+    pub fn generate_slice_with_sdf_input(
         &self,
-        node: &GraphNode,
-        node_index: usize,
+        inputs: &GraphInputs,
+        sdf_input: &[f32],
+        slice_size: usize,
+        scratch: &mut CompiledScratch,
+        outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
+    ) {
+        debug_assert_eq!(sdf_input.len(), slice_size);
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: None,
+                later: false,
+                keep_xz_prefix: false,
+                sdf_input: Some(sdf_input),
+            },
+        );
+    }
+
+    /// [`Self::generate_slice`](Self::generate_slice) where only the nodes of
+    /// `map` run: those of its first row, or of a later one. A later row that
+    /// keeps the prefix runs what varies and reads Y, and the rest of what
+    /// varies when it keeps nothing.
+    pub fn generate_mapped_slice(
+        &self,
         inputs: &GraphInputs,
         slice_size: usize,
         scratch: &mut CompiledScratch,
+        outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
+        map: &ExecutionMap,
+        row: SectionRow,
     ) {
-        let kind = &node.kind;
-        match kind {
-            NodeKind::InputX => scratch.set(node_index, inputs.x.to_vec()),
-            NodeKind::InputY => scratch.set(node_index, vec![inputs.y; slice_size]),
-            NodeKind::InputZ => scratch.set(node_index, inputs.z.to_vec()),
-            NodeKind::Constant(v) => scratch.set(node_index, vec![*v; slice_size]),
-            NodeKind::Add { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) + self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Subtract { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) - self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Multiply { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i) * self.val(scratch, b, i))
-                    .collect(),
-            ),
-            NodeKind::Divide { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        // C++ parity: exact-zero test, not epsilon.
-                        let denom = self.val(scratch, b, i);
-                        if denom == 0.0 {
-                            0.0
-                        } else {
-                            self.val(scratch, a, i) / denom
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Min { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).min(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Max { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Pow { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).powf(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::Sin { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).sin())
-                    .collect(),
-            ),
-            NodeKind::Cos { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).cos())
-                    .collect(),
-            ),
-            NodeKind::Abs { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).abs())
-                    .collect(),
-            ),
-            NodeKind::Sqrt { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(0.0).sqrt())
-                    .collect(),
-            ),
-            NodeKind::Floor { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).floor())
-                    .collect(),
-            ),
-            NodeKind::Fract { a } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).fract())
-                    .collect(),
-            ),
-            NodeKind::Remap {
-                a,
-                from_start,
-                from_end,
-                to_start,
-                to_end,
+        let (later, keep_xz_prefix) = match row {
+            SectionRow::First => (false, false),
+            SectionRow::Later { keep_xz_prefix } => (true, keep_xz_prefix),
+        };
+        self.run_slice(
+            inputs,
+            slice_size,
+            scratch,
+            outputs,
+            SlicePlan {
+                map: Some(map),
+                later,
+                keep_xz_prefix,
+                sdf_input: None,
+            },
+        );
+    }
+
+    fn run_slice(
+        &self,
+        inputs: &GraphInputs,
+        slice_size: usize,
+        scratch: &mut CompiledScratch,
+        outputs: &mut Vec<(GraphOutput, Vec<f32>)>,
+        plan: SlicePlan<'_>,
+    ) {
+        scratch.prepare(self.slot_count, slice_size);
+        if let Some(sdf_input) = plan.sdf_input {
+            for (node, &first) in self.nodes.iter().zip(&self.slots) {
+                if matches!(node.kind, NodeKind::InputSdf) {
+                    scratch.buffers[first].clear();
+                    scratch.buffers[first].extend_from_slice(sdf_input);
+                }
+            }
+        }
+        // What one node computes.
+        let mut evaluate = |node: usize| {
+            scratch.evaluate(
+                self,
+                &self.nodes[node],
+                self.slots[node],
+                inputs,
+                slice_size,
+            );
+        };
+        let map = match plan {
+            SlicePlan {
+                map: Some(map),
+                later: false,
+                ..
             } => {
-                let (fs, fe, ts, te) = (*from_start, *from_end, *to_start, *to_end);
-                let from_span = fe - fs;
-                let to_span = te - ts;
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            // C++ parity: pure linear remap (no clamp).
-                            if from_span.abs() <= f32::EPSILON {
-                                0.0
-                            } else {
-                                let v = self.val(scratch, a, i);
-                                ts + (v - fs) / from_span * to_span
-                            }
-                        })
-                        .collect(),
-                );
+                for &node in &map.first_row {
+                    evaluate(node);
+                }
+                Some(map)
             }
-            NodeKind::Distance2D { x0, y0, x1, y1, .. } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x1, i) - self.val(scratch, x0, i);
-                        let dy = self.val(scratch, y1, i) - self.val(scratch, y0, i);
-                        (dx * dx + dy * dy).sqrt()
-                    })
-                    .collect(),
-            ),
-            NodeKind::Distance3D {
-                x0,
-                y0,
-                z0,
-                x1,
-                y1,
-                z1,
-            } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x1, i) - self.val(scratch, x0, i);
-                        let dy = self.val(scratch, y1, i) - self.val(scratch, y0, i);
-                        let dz = self.val(scratch, z1, i) - self.val(scratch, z0, i);
-                        (dx * dx + dy * dy + dz * dz).sqrt()
-                    })
-                    .collect(),
-            ),
-            NodeKind::Normalize3D { x, y, z } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        let len = (dx * dx + dy * dy + dz * dz).sqrt();
-                        if len < 1e-12 {
-                            0.0
-                        } else {
-                            dx / len
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Mix { a, b, t } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let tv = self.val(scratch, t, i);
-                        av * (1.0 - tv) + bv * tv
-                    })
-                    .collect(),
-            ),
-            NodeKind::Clamp { a, min_v, max_v } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let v = self.val(scratch, a, i);
-                        let lo = self.val(scratch, min_v, i);
-                        let hi = self.val(scratch, max_v, i);
-                        v.clamp(lo.min(hi), lo.max(hi))
-                    })
-                    .collect(),
-            ),
-            NodeKind::Curve { a, curve } => {
-                let curve = curve.clone();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| curve.sample(self.val(scratch, a, i)))
-                        .collect(),
-                );
+            SlicePlan {
+                map: Some(map),
+                keep_xz_prefix: true,
+                ..
+            } => {
+                for &node in &map.later_rows {
+                    evaluate(node);
+                }
+                Some(map)
             }
-            NodeKind::Noise2D { x, y, noise } => {
-                let noise = noise.build();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            noise.get_noise_2d(self.val(scratch, x, i), self.val(scratch, y, i))
-                        })
-                        .collect(),
-                );
+            SlicePlan { map: Some(map), .. } => {
+                for &node in &map.later_rows_without_prefix {
+                    evaluate(node);
+                }
+                Some(map)
             }
-            NodeKind::Noise3D { x, y, z, noise } => {
-                let noise = noise.build();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            noise.get_noise_3d(
-                                self.val(scratch, x, i),
-                                self.val(scratch, y, i),
-                                self.val(scratch, z, i),
-                            )
-                        })
-                        .collect(),
-                );
+            // An SDF input is what a brush gives: a node that is one is
+            // filled above and not computed.
+            SlicePlan {
+                sdf_input: Some(_), ..
+            } => {
+                for node in 0..self.nodes.len() {
+                    if !matches!(self.nodes[node].kind, NodeKind::InputSdf) {
+                        evaluate(node);
+                    }
+                }
+                None
             }
-            NodeKind::SdfPlane { y, height } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, y, i) - self.val(scratch, height, i))
-                    .collect(),
-            ),
-            NodeKind::SdfBox {
-                x,
-                y,
-                z,
-                size_x,
-                size_y,
-                size_z,
-            } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i).abs() - size_x;
-                        let dy = self.val(scratch, y, i).abs() - size_y;
-                        let dz = self.val(scratch, z, i).abs() - size_z;
-                        let outside = dx.max(dy).max(dz).max(0.0);
-                        let inside = dx.max(dy).max(dz).min(0.0);
-                        outside + inside
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfSphere { x, y, z, radius } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        let r = self.val(scratch, radius, i).max(1e-12);
-                        (dx * dx + dy * dy + dz * dz).sqrt() - r
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfTorus { x, y, z, r1, r2 } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let dx = self.val(scratch, x, i);
-                        let dy = self.val(scratch, y, i);
-                        let dz = self.val(scratch, z, i);
-                        let qx = (dx * dx + dz * dz).sqrt() - r1;
-                        let qy = dy;
-                        (qx * qx + qy * qy).sqrt() - r2
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfUnion { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).min(self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::SdfSubtract { a, b } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| self.val(scratch, a, i).max(-self.val(scratch, b, i)))
-                    .collect(),
-            ),
-            NodeKind::SdfSmoothUnion { a, b, smoothness } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let s = *smoothness;
-                        if s.abs() < 1e-6 {
-                            return av.min(bv);
-                        }
-                        let h = (s - (bv - av).abs() * 0.5).clamp(0.0, s);
-                        bv - h + h * h / s
-                    })
-                    .collect(),
-            ),
-            NodeKind::SdfSmoothSubtract { a, b, smoothness } => scratch.set(
-                node_index,
-                (0..slice_size)
-                    .map(|i| {
-                        let av = self.val(scratch, a, i);
-                        let bv = self.val(scratch, b, i);
-                        let s = *smoothness;
-                        if s > 1e-4 {
-                            crate::math::sdf::sdf_smooth_subtract(av, bv, s)
-                        } else {
-                            crate::math::sdf::sdf_subtract(av, bv)
-                        }
-                    })
-                    .collect(),
-            ),
-            NodeKind::Image2D { x, y, image } => {
-                let image = image.clone();
-                scratch.set(
-                    node_index,
-                    (0..slice_size)
-                        .map(|i| {
-                            image.sample_bilinear(self.val(scratch, x, i), self.val(scratch, y, i))
-                        })
-                        .collect(),
-                );
+            SlicePlan {
+                keep_xz_prefix: true,
+                ..
+            } => {
+                for node in self.xz_prefix_len..self.nodes.len() {
+                    evaluate(node);
+                }
+                None
             }
-            NodeKind::Expression { x, y, z, expr } => {
-                let xs: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, x, i)).collect();
-                let ys: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, y, i)).collect();
-                let zs: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, z, i)).collect();
-                scratch.set(node_index, expr.evaluate_slice(&[&xs, &ys, &zs]));
+            SlicePlan { .. } => {
+                for node in 0..self.nodes.len() {
+                    evaluate(node);
+                }
+                None
             }
-            NodeKind::OutputSdf { a } => {
-                let data: Vec<f32> = (0..slice_size).map(|i| self.val(scratch, a, i)).collect();
-                scratch.set(node_index, data);
+        };
+        // An output of the prefix, or one that gives a single value over the
+        // section, was evaluated on the first row, and its buffer is still
+        // the one to read. One the map leaves out is not returned.
+        outputs.clear();
+        for (kind, node) in &self.outputs {
+            if map.is_some_and(|map| map.state[*node] == NodeState::Unused) {
+                continue;
+            }
+            if let Some(buffer) = scratch.buffers[self.slots[*node]].get(..slice_size) {
+                outputs.push((*kind, buffer.to_vec()));
             }
         }
     }
 
-    /// Read an input port value at element `idx` from the dense scratch.
-    /// Unconnected ports return 0.0 (matching `Graph::generate`'s `value_at`).
-    #[inline]
-    fn val(&self, scratch: &CompiledScratch, port: &Option<GraphPort>, idx: usize) -> f32 {
-        match port {
-            Some(p) if p.output == 0 => self
-                .id_to_index
-                .get(&p.node)
-                .copied()
-                .and_then(|i| scratch.buffers.get(i).and_then(|b| b.get(idx)))
-                .copied()
-                .unwrap_or(0.0),
-            // GRAPH-2: multi-output (Normalize3D ny/nz/len) not yet supported
-            // in the compiled path — falls back to 0.0. Full support requires
-            // extending CompiledScratch to hold extra buffers per node.
-            _ => 0.0,
-        }
+    /// The column a port reads: an output of the node it is wired to, or
+    /// zeros where nothing is wired, or where that node has no such output.
+    /// Both have a value per voxel of the slice.
+    fn column<'a>(
+        &'a self,
+        buffers: &'a [Vec<f32>],
+        zeros: &'a [f32],
+        port: &Option<GraphPort>,
+        slice_size: usize,
+    ) -> &'a [f32] {
+        port.as_ref()
+            .and_then(|port| {
+                let node = self.id_to_index.get(&port.node)?;
+                let output = usize::from(port.output);
+                (output < self.nodes[*node].kind.output_count())
+                    .then(|| &buffers[self.slots[*node] + output][..slice_size])
+            })
+            .unwrap_or(&zeros[..slice_size])
     }
 }
 
-/// Dense scratch buffers for [`CompiledGraph::generate_slice`] (audit §9.6-C1).
-///
-/// Replaces [`GraphScratch`] (a `HashMap<GraphNodeId, Vec<f32>>`) with a
-/// `Vec<Vec<f32>>` indexed by dense topological position. The buffers persist
-/// across slices (only length is cleared, not capacity), so allocation
-/// amortises — unlike `GraphScratch::clear`, which drops every buffer.
+/// The most outputs a node has: `Normalize3D`, a component of a unit vector
+/// each and the length.
+const MAX_OUTPUTS: usize = 4;
+
+/// Dense scratch for [`CompiledGraph::generate_slice`]: a buffer for each
+/// output of a node. A buffer keeps its allocation from one slice to the
+/// next. What a node outputs is written into spare rows first, since its
+/// inputs are read meanwhile, and the rows and the buffers then trade
+/// places.
 #[derive(Debug, Default)]
 pub struct CompiledScratch {
     buffers: Vec<Vec<f32>>,
+    rows: [Vec<f32>; MAX_OUTPUTS],
+    /// What a port nothing is connected to reads.
+    zeros: Vec<f32>,
 }
 
 impl CompiledScratch {
@@ -1845,12 +2936,383 @@ impl CompiledScratch {
         Self::default()
     }
 
-    /// Store a node's output at its dense index (grows the vector if needed).
-    fn set(&mut self, index: usize, data: Vec<f32>) {
-        if index >= self.buffers.len() {
-            self.buffers.resize(index + 1, Vec::new());
+    /// Room for `slots` buffers, and for as many zeros as a slice has voxels.
+    fn prepare(&mut self, slots: usize, slice_size: usize) {
+        self.buffers.resize_with(slots, Vec::new);
+        if self.zeros.len() < slice_size {
+            self.zeros.resize(slice_size, 0.0);
         }
-        self.buffers[index] = data;
+    }
+
+    /// Computes every output of one node of `graph`. `first` is the buffer
+    /// of its first output, the next ones following it. An input nothing is
+    /// connected to reads 0.0 (matching `Graph::generate`'s `value_at`).
+    fn evaluate(
+        &mut self,
+        graph: &CompiledGraph,
+        node: &GraphNode,
+        first: usize,
+        inputs: &GraphInputs,
+        n: usize,
+    ) {
+        let Self {
+            buffers,
+            rows,
+            zeros,
+        } = self;
+        let col = |port: &Option<GraphPort>| graph.column(buffers, zeros, port, n);
+        // Writes output `at` into row `row` from `$body`, then the row and
+        // the buffer trade places: the inputs are read while it is written.
+        macro_rules! emit {
+            ($row:expr, $at:expr, $body:expr) => {{
+                let row = &mut rows[$row];
+                row.clear();
+                row.extend((0..n).map($body));
+                std::mem::swap(&mut buffers[$at], row);
+            }};
+        }
+        match &node.kind {
+            NodeKind::InputX => emit!(0, first, |i| inputs.x.get(i).copied().unwrap_or(0.0)),
+            NodeKind::InputY => emit!(0, first, |_| inputs.y),
+            NodeKind::InputZ => emit!(0, first, |i| inputs.z.get(i).copied().unwrap_or(0.0)),
+            NodeKind::InputSdf => emit!(0, first, |_| 0.0),
+            NodeKind::Constant(v) => {
+                buffers[first].clear();
+                buffers[first].resize(n, *v);
+            }
+            NodeKind::Add { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] + b[i]);
+            }
+            NodeKind::Subtract { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] - b[i]);
+            }
+            NodeKind::Multiply { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i] * b[i]);
+            }
+            NodeKind::Divide { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| {
+                    // C++ parity: exact-zero test, not epsilon.
+                    if b[i] == 0.0 {
+                        0.0
+                    } else {
+                        a[i] / b[i]
+                    }
+                });
+            }
+            NodeKind::Min { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].min(b[i]));
+            }
+            NodeKind::Max { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].max(b[i]));
+            }
+            NodeKind::Pow { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].powf(b[i]));
+            }
+            NodeKind::Sin { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].sin());
+            }
+            NodeKind::Cos { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].cos());
+            }
+            NodeKind::Abs { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].abs());
+            }
+            NodeKind::Sqrt { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].max(0.0).sqrt());
+            }
+            NodeKind::Floor { a } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i].floor());
+            }
+            NodeKind::Fract { a } => {
+                let a = col(a);
+                emit!(0, first, |i| crate::math::funcs::fract_f32(a[i]));
+            }
+            NodeKind::Remap {
+                a,
+                from_start,
+                from_end,
+                to_start,
+                to_end,
+            } => {
+                let a = col(a);
+                let (fs, fe, ts, te) = (*from_start, *from_end, *to_start, *to_end);
+                let from_span = fe - fs;
+                let to_span = te - ts;
+                emit!(0, first, |i| {
+                    // C++ parity: pure linear remap (no clamp).
+                    if from_span.abs() <= f32::EPSILON {
+                        0.0
+                    } else {
+                        ts + (a[i] - fs) / from_span * to_span
+                    }
+                });
+            }
+            NodeKind::Distance2D { x0, y0, x1, y1, .. } => {
+                let (x0, y0, x1, y1) = (col(x0), col(y0), col(x1), col(y1));
+                emit!(0, first, |i| {
+                    let dx = x1[i] - x0[i];
+                    let dy = y1[i] - y0[i];
+                    (dx * dx + dy * dy).sqrt()
+                });
+            }
+            NodeKind::Distance3D {
+                x0,
+                y0,
+                z0,
+                x1,
+                y1,
+                z1,
+            } => {
+                let (x0, y0, z0) = (col(x0), col(y0), col(z0));
+                let (x1, y1, z1) = (col(x1), col(y1), col(z1));
+                emit!(0, first, |i| {
+                    let dx = x1[i] - x0[i];
+                    let dy = y1[i] - y0[i];
+                    let dz = z1[i] - z0[i];
+                    (dx * dx + dy * dy + dz * dz).sqrt()
+                });
+            }
+            NodeKind::Normalize3D { x, y, z } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let [nx, ny, nz, length] = rows;
+                for row in [&mut *nx, &mut *ny, &mut *nz, &mut *length] {
+                    row.clear();
+                    row.reserve(n);
+                }
+                for i in 0..n {
+                    let (dx, dy, dz) = (x[i], y[i], z[i]);
+                    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+                    // A vector too short to divide by gives no direction.
+                    if len < 1e-12 {
+                        nx.push(0.0);
+                        ny.push(0.0);
+                        nz.push(0.0);
+                    } else {
+                        nx.push(dx / len);
+                        ny.push(dy / len);
+                        nz.push(dz / len);
+                    }
+                    length.push(len);
+                }
+                std::mem::swap(&mut buffers[first], nx);
+                std::mem::swap(&mut buffers[first + 1], ny);
+                std::mem::swap(&mut buffers[first + 2], nz);
+                std::mem::swap(&mut buffers[first + 3], length);
+            }
+            NodeKind::Mix { a, b, t } => {
+                let (a, b, t) = (col(a), col(b), col(t));
+                emit!(0, first, |i| crate::math::funcs::lerp_f32(a[i], b[i], t[i]));
+            }
+            NodeKind::Clamp { a, min_v, max_v } => {
+                let (v, lo, hi) = (col(a), col(min_v), col(max_v));
+                emit!(0, first, |i| v[i].clamp(lo[i].min(hi[i]), lo[i].max(hi[i])));
+            }
+            NodeKind::Curve { a, curve } => {
+                let a = col(a);
+                emit!(0, first, |i| curve.sample(a[i]));
+            }
+            NodeKind::Noise2D { x, y, noise } => {
+                let noise = noise.sampler();
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| noise.get_noise_2d(x[i], y[i]));
+            }
+            NodeKind::Noise3D { x, y, z, noise } => {
+                let noise = noise.sampler();
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| noise.get_noise_3d(x[i], y[i], z[i]));
+            }
+            NodeKind::NoiseGradient2D { x, y, axis, warp } => {
+                let warp = warp.build();
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| {
+                    let (wx, wy) = warp.domain_warp_2d(x[i], y[i]);
+                    match axis {
+                        WarpAxis::X => wx,
+                        WarpAxis::Y => wy,
+                        WarpAxis::Z => 0.0,
+                    }
+                });
+            }
+            NodeKind::NoiseGradient3D {
+                x,
+                y,
+                z,
+                axis,
+                warp,
+            } => {
+                let warp = warp.build();
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| {
+                    let (wx, wy, wz) = warp.domain_warp_3d(x[i], y[i], z[i]);
+                    match axis {
+                        WarpAxis::X => wx,
+                        WarpAxis::Y => wy,
+                        WarpAxis::Z => wz,
+                    }
+                });
+            }
+            NodeKind::Spot2D { x, y, radius, spot } => {
+                let (x, y) = (col(x), col(y));
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    spot.noise_2d(x[i], y[i], radius.map_or(5.0, |radius| radius[i]))
+                });
+            }
+            NodeKind::Spot3D {
+                x,
+                y,
+                z,
+                radius,
+                spot,
+            } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    spot.noise_3d(x[i], y[i], z[i], radius.map_or(5.0, |radius| radius[i]))
+                });
+            }
+            NodeKind::SdfPlane { y, height } => {
+                let (y, height) = (col(y), col(height));
+                emit!(0, first, |i| y[i] - height[i]);
+            }
+            NodeKind::SdfBox {
+                x,
+                y,
+                z,
+                size_x,
+                size_y,
+                size_z,
+            } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                let size = crate::math::Vector3f::new(*size_x, *size_y, *size_z);
+                emit!(0, first, |i| {
+                    crate::math::sdf::sdf_box(crate::math::Vector3f::new(x[i], y[i], z[i]), size)
+                });
+            }
+            NodeKind::SdfSphere { x, y, z, radius } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                // An unconnected radius is 1, the node's default.
+                let radius = radius.as_ref().map(|_| col(radius));
+                emit!(0, first, |i| {
+                    let r = radius.map_or(1.0, |radius| radius[i]);
+                    (x[i] * x[i] + y[i] * y[i] + z[i] * z[i]).sqrt() - r
+                });
+            }
+            NodeKind::SdfTorus { x, y, z, r1, r2 } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| {
+                    let qx = (x[i] * x[i] + z[i] * z[i]).sqrt() - r1;
+                    let qy = y[i];
+                    (qx * qx + qy * qy).sqrt() - r2
+                });
+            }
+            NodeKind::SdfUnion { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].min(b[i]));
+            }
+            NodeKind::SdfSubtract { a, b } => {
+                let (a, b) = (col(a), col(b));
+                emit!(0, first, |i| a[i].max(-b[i]));
+            }
+            NodeKind::SdfSmoothUnion { a, b, smoothness } => {
+                let (a, b) = (col(a), col(b));
+                let s = *smoothness;
+                emit!(0, first, |i| {
+                    if s > 1e-4 {
+                        crate::math::sdf::sdf_smooth_union(a[i], b[i], s)
+                    } else {
+                        crate::math::sdf::sdf_union(a[i], b[i])
+                    }
+                });
+            }
+            NodeKind::SdfSmoothSubtract { a, b, smoothness } => {
+                let (a, b) = (col(a), col(b));
+                let s = *smoothness;
+                emit!(0, first, |i| {
+                    if s > 1e-4 {
+                        crate::math::sdf::sdf_smooth_subtract(a[i], b[i], s)
+                    } else {
+                        crate::math::sdf::sdf_subtract(a[i], b[i])
+                    }
+                });
+            }
+            NodeKind::Image2D { x, y, image } => {
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| image.sample_bilinear(x[i], y[i]));
+            }
+            NodeKind::Expression { x, y, z, expr } => {
+                buffers[first] = expr.evaluate_slice(&[col(x), col(y), col(z)]);
+            }
+            NodeKind::Stepify { x, step } => {
+                let (x, step) = (col(x), col(step));
+                emit!(0, first, |i| crate::math::funcs::snappedf(x[i], step[i]));
+            }
+            NodeKind::Wrap { x, length } => {
+                let (x, length) = (col(x), col(length));
+                emit!(0, first, |i| crate::math::funcs::wrapf_f32(x[i], length[i]));
+            }
+            NodeKind::Select { a, b, t, threshold } => {
+                let (a, b, t) = (col(a), col(b), col(t));
+                emit!(0, first, |i| if t[i] < *threshold { a[i] } else { b[i] });
+            }
+            NodeKind::Powi { x, power } => {
+                let x = col(x);
+                emit!(0, first, |i| power_of(x[i], *power));
+            }
+            NodeKind::Smoothstep { x, edge0, edge1 } => {
+                let x = col(x);
+                emit!(0, first, |i| crate::math::funcs::smoothstep_f32(
+                    *edge0, *edge1, x[i]
+                ));
+            }
+            NodeKind::VectorComponent { x, y, z, component } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| component_of(x[i], y[i], z[i], *component));
+            }
+            NodeKind::ImageRepeat {
+                x,
+                y,
+                image,
+                filter,
+            } => {
+                let (x, y) = (col(x), col(y));
+                emit!(0, first, |i| sample_image(image, *filter, x[i], y[i]));
+            }
+            NodeKind::SphereHeightmap { x, y, z, heightmap } => {
+                let (x, y, z) = (col(x), col(y), col(z));
+                emit!(0, first, |i| heightmap.sdf(x[i], y[i], z[i]));
+            }
+            NodeKind::ExpressionInputs { inputs, expr } => {
+                let mut columns: Vec<&[f32]> = Vec::with_capacity(inputs.len());
+                for port in inputs {
+                    columns.push(col(port));
+                }
+                let mut result = expr.evaluate_slice(&columns);
+                // An expression nothing is wired to has no length to take: it
+                // gives zero at every voxel.
+                result.resize(n, 0.0);
+                buffers[first] = result;
+            }
+            NodeKind::OutputSdf { a }
+            | NodeKind::OutputType { a }
+            | NodeKind::OutputSingleTexture { a }
+            | NodeKind::OutputWeight { a, .. } => {
+                let a = col(a);
+                emit!(0, first, |i| a[i]);
+            }
+        }
     }
 }
 
@@ -1907,6 +3369,53 @@ fn binop(
     (0..slice_size)
         .map(|i| f(value_at(scratch, a, i, 0.0), value_at(scratch, b, i, 0.0)))
         .collect()
+}
+
+/// `x` to a positive integer power, by multiplication: `1` when it is `0`.
+fn power_of(x: f32, power: u32) -> f32 {
+    crate::math::funcs::powi_multiplied(x, power)
+}
+
+/// One component of the normalized `(x, y, z)`, or the length: `0.0` for the
+/// components where that length is zero.
+fn component_of(x: f32, y: f32, z: f32, component: VectorComponent) -> f32 {
+    let length = (x * x + y * y + z * z).sqrt();
+    match component {
+        VectorComponent::Length => length,
+        VectorComponent::X => {
+            if length > 0.0 {
+                x / length
+            } else {
+                0.0
+            }
+        }
+        VectorComponent::Y => {
+            if length > 0.0 {
+                y / length
+            } else {
+                0.0
+            }
+        }
+        VectorComponent::Z => {
+            if length > 0.0 {
+                z / length
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+fn sample_image(
+    image: &crate::generators::graph::image::Image2D,
+    filter: ImageFilter,
+    x: f32,
+    y: f32,
+) -> f32 {
+    match filter {
+        ImageFilter::Nearest => image.sample_repeat_nearest(x, y),
+        ImageFilter::Bilinear => image.sample_repeat_bilinear(x, y),
+    }
 }
 
 fn monop(
@@ -2040,22 +3549,22 @@ mod tests {
     #[test]
     fn node_kind_from_spec_builds_documented_kinds() {
         assert!(matches!(
-            node_kind_from_spec("InputX", -1, -1, -1, -1, 0.0),
+            node_kind_from_spec("InputX", -1, -1, -1, -1, 0.0, 0.0),
             Some(NodeKind::InputX)
         ));
         assert!(matches!(
-            node_kind_from_spec("Constant", -1, -1, -1, -1, 4.5),
+            node_kind_from_spec("Constant", -1, -1, -1, -1, 4.5, 0.0),
             Some(NodeKind::Constant(v)) if v == 4.5
         ));
         assert!(matches!(
-            node_kind_from_spec("SdfSphere", 0, 1, 2, 3, 0.0),
+            node_kind_from_spec("SdfSphere", 0, 1, 2, 3, 0.0, 0.0),
             Some(NodeKind::SdfSphere { .. })
         ));
         assert!(matches!(
-            node_kind_from_spec("OutputSdf", 4, -1, -1, -1, 0.0),
+            node_kind_from_spec("OutputSdf", 4, -1, -1, -1, 0.0, 0.0),
             Some(NodeKind::OutputSdf { .. })
         ));
-        assert!(node_kind_from_spec("NotANode", -1, -1, -1, -1, 0.0).is_none());
+        assert!(node_kind_from_spec("NotANode", -1, -1, -1, -1, 0.0, 0.0).is_none());
     }
 
     #[test]
@@ -2470,14 +3979,144 @@ mod tests {
 
     #[test]
     fn analyze_range_noise_node_falls_back_to_infinity() {
-        // Noise2D is hard → conservative infinity. The graph must NOT be culled.
+        // The whole range for a noise that gets none: 3D OpenSimplex2 has
+        // seams, so its range is never narrower. The graph must NOT be culled.
+        let mut g = Graph::new();
+        let x = g.push(NodeKind::InputX);
+        let y = g.push(NodeKind::InputY);
+        let z = g.push(NodeKind::InputZ);
+        let noise = g.push(NodeKind::Noise3D {
+            x: Some(GraphPort { node: x, output: 0 }),
+            y: Some(GraphPort { node: y, output: 0 }),
+            z: Some(GraphPort { node: z, output: 0 }),
+            noise: crate::generators::simple::NoiseConfig::default(),
+        });
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort {
+                node: noise,
+                output: 0,
+            }),
+        });
+        let compiled = CompiledGraph::compile(&g).expect("compile");
+        let r = compiled.analyze_range(
+            Interval::new(0.0, 1.0),
+            Interval::new(2.0, 3.0),
+            Interval::new(4.0, 5.0),
+        );
+        assert_eq!(
+            r,
+            Interval::new(-1.0, 1.0),
+            "3D OpenSimplex2 has no slope: {r:?}"
+        );
+    }
+
+    /// What a noise node says over a box holds every value it gives in the
+    /// box, in 2D and in 3D, for each kind of noise.
+    #[test]
+    fn analyze_range_noise_node_holds_what_it_gives() {
+        use fastnoise_lite::{FractalType, NoiseType};
+        let kinds = [
+            NoiseType::OpenSimplex2,
+            NoiseType::OpenSimplex2S,
+            NoiseType::Cellular,
+            NoiseType::Perlin,
+            NoiseType::ValueCubic,
+            NoiseType::Value,
+        ];
+        let mut checked_narrow = false;
+        for kind in kinds {
+            for three_d in [false, true] {
+                let config = crate::generators::simple::NoiseConfig {
+                    seed: Some(77),
+                    frequency: Some(0.02),
+                    noise_type: Some(kind),
+                    fractal_type: Some(FractalType::FBm),
+                    fractal_octaves: Some(3),
+                    ..Default::default()
+                };
+                let mut g = Graph::new();
+                let x = g.push(NodeKind::InputX);
+                let y = g.push(NodeKind::InputY);
+                let noise = if three_d {
+                    let z = g.push(NodeKind::InputZ);
+                    g.push(NodeKind::Noise3D {
+                        x: Some(GraphPort { node: x, output: 0 }),
+                        y: Some(GraphPort { node: y, output: 0 }),
+                        z: Some(GraphPort { node: z, output: 0 }),
+                        noise: config.clone(),
+                    })
+                } else {
+                    g.push(NodeKind::Noise2D {
+                        x: Some(GraphPort { node: x, output: 0 }),
+                        y: Some(GraphPort { node: y, output: 0 }),
+                        noise: config.clone(),
+                    })
+                };
+                g.push(NodeKind::OutputSdf {
+                    a: Some(GraphPort {
+                        node: noise,
+                        output: 0,
+                    }),
+                });
+                let compiled = CompiledGraph::compile(&g).expect("compile");
+                let sampler = config.sampler();
+                for index in 0..24 {
+                    let (ox, oy, oz) = (
+                        index as f32 * 137.9 - 1600.0,
+                        index as f32 * 71.3 - 800.0,
+                        index as f32 * 243.7 - 2700.0,
+                    );
+                    let size = 4.0 + (index % 5) as f32 * 9.0;
+                    let (bx, by, bz) = (
+                        Interval::new(ox, ox + size),
+                        Interval::new(oy, oy + size * 0.75),
+                        Interval::new(oz, oz + size * 0.5),
+                    );
+                    let r = compiled.analyze_range(bx, by, bz);
+                    for i in 0..5 {
+                        for j in 0..5 {
+                            for k in 0..5 {
+                                let (px, py, pz) = (
+                                    bx.min + bx.length() * i as f32 / 4.0,
+                                    by.min + by.length() * j as f32 / 4.0,
+                                    bz.min + bz.length() * k as f32 / 4.0,
+                                );
+                                let value = if three_d {
+                                    sampler.get_noise_3d(px, py, pz)
+                                } else {
+                                    sampler.get_noise_2d(px, py)
+                                };
+                                assert!(
+                                    r.contains_value(value),
+                                    "{kind:?} 3D={three_d} at ({px}, {py}, {pz}): {value} outside {r:?}"
+                                );
+                            }
+                        }
+                    }
+                    if r.length() < 1.5 {
+                        checked_narrow = true;
+                    }
+                }
+            }
+        }
+        assert!(checked_narrow, "no noise ever got a narrow range");
+    }
+
+    #[test]
+    fn analyze_range_noise2d_node_gives_a_range() {
+        // A noise node over a box gets what the noise gives there, not a
+        // fallback: every value in the box lies in the range, and for a block
+        // of terrain at a low frequency it is narrower than the whole range.
         let mut g = Graph::new();
         let x = g.push(NodeKind::InputX);
         let y = g.push(NodeKind::InputY);
         let _noise = g.push(NodeKind::Noise2D {
             x: Some(GraphPort { node: x, output: 0 }),
             y: Some(GraphPort { node: y, output: 0 }),
-            noise: crate::generators::simple::NoiseConfig::default(),
+            noise: crate::generators::simple::NoiseConfig {
+                frequency: Some(0.004),
+                ..Default::default()
+            },
         });
         g.push(NodeKind::OutputSdf {
             a: Some(GraphPort {
@@ -2486,16 +4125,37 @@ mod tests {
             }),
         });
         let compiled = CompiledGraph::compile(&g).expect("compile");
-        let r = compiled.analyze_range(
-            Interval::new(0.0, 10.0),
-            Interval::new(0.0, 10.0),
+        let config = crate::generators::simple::NoiseConfig {
+            frequency: Some(0.004),
+            ..Default::default()
+        };
+        let sampler = config.sampler();
+        for index in 0..40 {
+            let (ox, oy) = (index as f32 * 311.7, index as f32 * 97.3 - 2000.0);
+            let (bx, by) = (Interval::new(ox, ox + 32.0), Interval::new(oy, oy + 32.0));
+            let r = compiled.analyze_range(bx, by, Interval::infinity());
+            assert!(r.length() < 1.8, "narrower than the whole range: {r:?}");
+            for i in 0..5 {
+                for j in 0..5 {
+                    let (px, py) = (
+                        bx.min + bx.length() * i as f32 / 4.0,
+                        by.min + by.length() * j as f32 / 4.0,
+                    );
+                    let value = sampler.get_noise_2d(px, py);
+                    assert!(
+                        r.contains_value(value),
+                        "at ({px}, {py}): {value} outside {r:?}"
+                    );
+                }
+            }
+        }
+        // A box without an end is the whole range, not a narrower one.
+        let endless = compiled.analyze_range(
+            Interval::infinity(),
+            Interval::single(3.0),
             Interval::infinity(),
         );
-        // Infinity straddles zero → no culling (safe).
-        assert!(
-            r.min <= 0.0 && r.max >= 0.0,
-            "noise → infinity → straddles; got {r:?}"
-        );
+        assert_eq!(endless, Interval::new(-1.0, 1.0));
     }
 
     #[test]
@@ -2522,6 +4182,131 @@ mod tests {
         );
         assert!(r.is_single_value());
         assert_eq!(r.min, 7.0);
+    }
+
+    /// A port naming an output its node has not reads zero, as one nothing
+    /// is wired to does.
+    #[test]
+    fn a_port_naming_an_output_its_node_has_not_reads_zero() {
+        let mut g = Graph::new();
+        let c = g.push(NodeKind::Constant(5.0));
+        // The last node of the graph read past its only output.
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::with_output(c, 3)),
+        });
+        let inputs = GraphInputs {
+            x: &[1.0, 2.0],
+            y: 3.0,
+            z: &[4.0, 5.0],
+        };
+        let mut outputs = Vec::new();
+        CompiledGraph::compile(&g).unwrap().generate_slice(
+            &inputs,
+            2,
+            &mut CompiledScratch::new(),
+            &mut outputs,
+            false,
+        );
+        assert_eq!(outputs, [(GraphOutput::Sdf, vec![0.0, 0.0])]);
+    }
+
+    /// The execution map of a section: what no gathered output needs is left
+    /// out, a node that gives one value over the section runs on its first
+    /// row only, and what varies runs on every row.
+    #[test]
+    fn an_execution_map_runs_what_the_gathered_outputs_need() {
+        let mut g = Graph::new();
+        let x = g.push(NodeKind::InputX);
+        let y = g.push(NodeKind::InputY);
+        let z = g.push(NodeKind::InputZ);
+        let twice = g.push(NodeKind::Constant(2.0));
+        let ground = g.push(NodeKind::Noise2D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            noise: crate::generators::simple::NoiseConfig::default(),
+        });
+        let height = g.push(NodeKind::Multiply {
+            a: Some(GraphPort::new(ground)),
+            b: Some(GraphPort::new(twice)),
+        });
+        let plane = g.push(NodeKind::SdfPlane {
+            y: Some(GraphPort::new(y)),
+            height: Some(GraphPort::new(height)),
+        });
+        let sdf = g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(plane)),
+        });
+        // Nothing reads the detail, and no output of the first map is the
+        // weight or the type.
+        let detail = g.push(NodeKind::Noise3D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(y)),
+            z: Some(GraphPort::new(z)),
+            noise: crate::generators::simple::NoiseConfig::default(),
+        });
+        let weight = g.push(NodeKind::OutputWeight {
+            a: Some(GraphPort::new(plane)),
+            layer: 0,
+        });
+        let kind = g.push(NodeKind::OutputType {
+            a: Some(GraphPort::new(twice)),
+        });
+        let compiled = CompiledGraph::compile(&g).expect("compile");
+        let index = |node| compiled.index_of(node).expect("in the graph");
+        let ranges = compiled.node_ranges(
+            Interval::new(100.0, 116.0),
+            Interval::new(-8.0, 8.0),
+            Interval::new(100.0, 116.0),
+        );
+        // What reads no Y comes first, and is kept from the first row on:
+        // X, Z, the constant, the noise of the ground, the height, and the
+        // type output, which reads the constant. What reads Y follows, in
+        // the order of the graph.
+        assert_eq!(compiled.xz_prefix_len(), 6);
+        assert_eq!(
+            compiled
+                .nodes()
+                .iter()
+                .map(|node| node.id)
+                .collect::<Vec<_>>(),
+            [x, z, twice, ground, height, kind, y, plane, detail, sdf, weight]
+        );
+
+        let map = compiled.execution_map(&ranges, &[index(sdf)]);
+        for (node, state) in [
+            (x, NodeState::Varying),
+            (y, NodeState::Varying),
+            (z, NodeState::Varying),
+            (twice, NodeState::Once),
+            (ground, NodeState::Varying),
+            (height, NodeState::Varying),
+            (plane, NodeState::Varying),
+            (sdf, NodeState::Varying),
+            (detail, NodeState::Unused),
+            (weight, NodeState::Unused),
+            (kind, NodeState::Unused),
+        ] {
+            assert_eq!(map.state()[index(node)], state, "node {node}");
+        }
+        assert_eq!(
+            map.first_row(),
+            [x, z, twice, ground, height, y, plane, sdf].map(index)
+        );
+        // X, Z and what they feed vary, but read no Y: the first row keeps
+        // them for the later ones.
+        assert_eq!(map.later_rows(), [y, plane, sdf].map(index));
+        assert_eq!(
+            map.later_rows_without_prefix(),
+            [x, z, ground, height, y, plane, sdf].map(index)
+        );
+
+        // The weight output needs the plane, and the type output is one
+        // value over the section: it runs once, like the constant it reads.
+        let map = compiled.execution_map(&ranges, &[index(sdf), index(weight), index(kind)]);
+        assert_eq!(map.state()[index(weight)], NodeState::Varying);
+        assert_eq!(map.state()[index(kind)], NodeState::Once);
+        assert_eq!(map.state()[index(detail)], NodeState::Unused);
+        assert_eq!(map.later_rows(), [y, plane, sdf, weight].map(index));
     }
 
     fn smooth_subtract_graph(a: f32, b: f32, smoothness: f32) -> (f32, f32) {
@@ -3234,5 +5019,1504 @@ mod tests {
         assert!((data[0] - (-2.0)).abs() < 1e-5);
         assert!((data[1] - 0.0).abs() < 1e-5);
         assert!((data[2] - 2.0).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod typed_kind_tests {
+    use super::*;
+    use crate::generators::graph::expression_node::ExpressionNode;
+    use crate::generators::graph::image::Image2D;
+    use crate::generators::spot_noise::SpotNoise;
+
+    fn outputs_of(graph: &Graph, x: f32, y: f32, z: f32, legacy: bool) -> Vec<f32> {
+        let xs = [x];
+        let zs = [z];
+        let inputs = GraphInputs { x: &xs, y, z: &zs };
+        let mut out = Vec::new();
+        if legacy {
+            let mut scratch = GraphScratch::new();
+            graph.generate(&inputs, 1, &mut scratch, &mut out).unwrap();
+        } else {
+            let compiled = CompiledGraph::compile(graph).unwrap();
+            let mut scratch = CompiledScratch::new();
+            compiled.generate_slice(&inputs, 1, &mut scratch, &mut out, false);
+        }
+        out.into_iter().flat_map(|(_, values)| values).collect()
+    }
+
+    /// One graph with every kind the typed function lowers to, read by both
+    /// the interpreter and the compiled form.
+    #[test]
+    fn the_typed_kinds_read_the_same_interpreted_and_compiled() {
+        let mut g = Graph::new();
+        let x = g.push(NodeKind::InputX);
+        let y = g.push(NodeKind::InputY);
+        let z = g.push(NodeKind::InputZ);
+        let step = g.push(NodeKind::Constant(2.0));
+        let length = g.push(NodeKind::Constant(5.0));
+        let stepified = g.push(NodeKind::Stepify {
+            x: Some(GraphPort::new(x)),
+            step: Some(GraphPort::new(step)),
+        });
+        let wrapped = g.push(NodeKind::Wrap {
+            x: Some(GraphPort::new(x)),
+            length: Some(GraphPort::new(length)),
+        });
+        let selected = g.push(NodeKind::Select {
+            a: Some(GraphPort::new(stepified)),
+            b: Some(GraphPort::new(wrapped)),
+            t: Some(GraphPort::new(y)),
+            threshold: 2.5,
+        });
+        let cubed = g.push(NodeKind::Powi {
+            x: Some(GraphPort::new(selected)),
+            power: 3,
+        });
+        let smoothed = g.push(NodeKind::Smoothstep {
+            x: Some(GraphPort::new(y)),
+            edge0: 1.0,
+            edge1: 3.0,
+        });
+        let unit = g.push(NodeKind::VectorComponent {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(y)),
+            z: Some(GraphPort::new(z)),
+            component: VectorComponent::Length,
+        });
+        let image = g.push(NodeKind::ImageRepeat {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            image: std::sync::Arc::new(Image2D::from_data(2, 2, vec![0.0, 1.0, 2.0, 3.0])),
+            filter: ImageFilter::Bilinear,
+        });
+        let spot_radius = g.push(NodeKind::Constant(6.0));
+        let spot2 = g.push(NodeKind::Spot2D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            radius: Some(GraphPort::new(spot_radius)),
+            spot: SpotNoise::new(1337, 8.0, 0.9).unwrap(),
+        });
+        let spot3 = g.push(NodeKind::Spot3D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(y)),
+            z: Some(GraphPort::new(z)),
+            radius: Some(GraphPort::new(spot_radius)),
+            spot: SpotNoise::new(42, 10.0, 0.9).unwrap(),
+        });
+        let named = g.push(NodeKind::ExpressionInputs {
+            inputs: vec![
+                Some(GraphPort::new(cubed)),
+                Some(GraphPort::new(smoothed)),
+                Some(GraphPort::new(unit)),
+                Some(GraphPort::new(image)),
+                Some(GraphPort::new(spot2)),
+                Some(GraphPort::new(spot3)),
+            ],
+            expr: std::sync::Arc::new(
+                ExpressionNode::new(
+                    "a + b + c + d + e + f",
+                    &[("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4), ("f", 5)],
+                )
+                .unwrap(),
+            ),
+        });
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(named)),
+        });
+        for (x, y, z) in [(7.3, 2.0, 0.5), (-1.2, 4.0, 3.3), (0.0, 0.0, 0.0)] {
+            let expected = crate::math::funcs::snappedf(x, 2.0);
+            let picked = if y < 2.5 {
+                expected
+            } else {
+                crate::math::funcs::wrapf_f32(x, 5.0)
+            };
+            let expected = picked * picked * picked
+                + crate::math::funcs::smoothstep_f32(1.0, 3.0, y)
+                + (x * x + y * y + z * z).sqrt()
+                + image_sample(x, z);
+            // The spots read their radius from a port.
+            let expected = expected
+                + crate::generators::spot_noise::spot_noise_2d(x, z, 8.0, 6.0, 0.9, 1337)
+                + crate::generators::spot_noise::spot_noise_3d(x, y, z, 10.0, 6.0, 0.9, 42);
+            let legacy = outputs_of(&g, x, y, z, true);
+            let compiled = outputs_of(&g, x, y, z, false);
+            assert_eq!(legacy.len(), 1);
+            assert!(
+                (legacy[0] - expected).abs() < 1e-4,
+                "{legacy:?} vs {expected}"
+            );
+            assert!(
+                (compiled[0] - legacy[0]).abs() < 1e-5,
+                "{compiled:?} vs {legacy:?}"
+            );
+        }
+    }
+
+    fn image_sample(x: f32, z: f32) -> f32 {
+        Image2D::from_data(2, 2, vec![0.0, 1.0, 2.0, 3.0]).sample_repeat_bilinear(x, z)
+    }
+
+    /// A graph of one spots node, fed by the coordinates and a radius of 6.
+    fn spots_graph(three_d: bool, spot: SpotNoise) -> Graph {
+        let mut g = Graph::new();
+        let x = GraphPort::new(g.push(NodeKind::InputX));
+        let y = GraphPort::new(g.push(NodeKind::InputY));
+        let z = GraphPort::new(g.push(NodeKind::InputZ));
+        let radius = GraphPort::new(g.push(NodeKind::Constant(6.0)));
+        let kind = if three_d {
+            NodeKind::Spot3D {
+                x: Some(x),
+                y: Some(y),
+                z: Some(z),
+                radius: Some(radius),
+                spot,
+            }
+        } else {
+            NodeKind::Spot2D {
+                x: Some(x),
+                y: Some(z),
+                radius: Some(radius),
+                spot,
+            }
+        };
+        let node = g.push(kind);
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(node)),
+        });
+        g
+    }
+
+    /// A spots node reads 1 at the spot of a cell and 0 away from it, from the
+    /// interpreter, the compiled form and the range analysis alike.
+    #[test]
+    fn spots_read_the_same_interpreted_compiled_and_ranged() {
+        use crate::generators::spot_noise::{spot_center_2d, spot_center_3d, SpotGridConfig};
+        use crate::math::interval::Interval;
+
+        // Cells of 16: a spot is at least 0.8 inside its cell on one side,
+        // so 5 from its center is inside the cell and outside nothing, while
+        // 7 is still inside the cell and outside the spot.
+        let two = SpotNoise::new(1337, 16.0, 0.9).unwrap();
+        let three = SpotNoise::new(42, 16.0, 0.9).unwrap();
+        let config = SpotGridConfig {
+            cell_size: 16.0,
+            jitter: 0.9,
+            spot_radius: 0.0,
+            seed: 1337,
+        };
+        let (cx, cz) = spot_center_2d(config, 3, -4);
+        let (dx, dy, dz) = spot_center_3d(SpotGridConfig { seed: 42, ..config }, -2, 5, 7);
+        // Towards the side of the cell the spot is farthest from its border.
+        let away = |center: f32, origin: f32| {
+            if center - origin < 8.0 {
+                7.0
+            } else {
+                -7.0
+            }
+        };
+        let (g2, g3) = (spots_graph(false, two), spots_graph(true, three));
+        for legacy in [true, false] {
+            assert_eq!(outputs_of(&g2, cx, 0.0, cz, legacy), [1.0]);
+            assert_eq!(
+                outputs_of(&g2, cx + away(cx, 48.0) / 7.0 * 5.0, 0.0, cz, legacy),
+                [1.0]
+            );
+            assert_eq!(outputs_of(&g2, cx + away(cx, 48.0), 0.0, cz, legacy), [0.0]);
+            assert_eq!(
+                outputs_of(&g2, cx, 0.0, cz + away(cz, -64.0), legacy),
+                [0.0]
+            );
+            assert_eq!(outputs_of(&g3, dx, dy, dz, legacy), [1.0]);
+            assert_eq!(
+                outputs_of(&g3, dx, dy + away(dy, 80.0) / 7.0 * 5.0, dz, legacy),
+                [1.0]
+            );
+            assert_eq!(outputs_of(&g3, dx, dy + away(dy, 80.0), dz, legacy), [0.0]);
+        }
+        // The range follows: a box on the spot can hold a 1, a box inside the
+        // cell and outside every spot is all 0.
+        let compiled = CompiledGraph::compile(&g2).unwrap();
+        let on_spot = compiled.analyze_range(
+            Interval::new(cx - 1.0, cx + 1.0),
+            Interval::single(0.0),
+            Interval::new(cz - 1.0, cz + 1.0),
+        );
+        assert_eq!(on_spot, Interval::new(0.0, 1.0));
+        let off_spot = compiled.analyze_range(
+            Interval::new(cx + away(cx, 48.0) - 0.5, cx + away(cx, 48.0) + 0.5),
+            Interval::single(0.0),
+            Interval::new(cz - 0.5, cz + 0.5),
+        );
+        assert_eq!(off_spot, Interval::single(0.0));
+        // An unconnected radius is the port's default, 5.
+        let mut loose = Graph::new();
+        let x = loose.push(NodeKind::InputX);
+        let z = loose.push(NodeKind::InputZ);
+        let node = loose.push(NodeKind::Spot2D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            radius: None,
+            spot: two,
+        });
+        loose.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(node)),
+        });
+        for legacy in [true, false] {
+            for (px, pz) in [(cx, cz), (cx + 3.0, cz), (cx, cz + 4.0)] {
+                assert_eq!(
+                    outputs_of(&loose, px, 0.0, pz, legacy),
+                    [two.noise_2d(px, pz, 5.0)]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_compact_spec_of_a_spots_node_keeps_its_parameters() {
+        let spot = SpotNoise::new(7, 16.0, 0.5).unwrap();
+        let mut graph = Graph::new();
+        graph.push(NodeKind::Spot2D {
+            x: None,
+            y: None,
+            radius: None,
+            spot,
+        });
+        // The seed is a list of integers; a jitter of zero survives too,
+        // since unset means the default.
+        assert!(
+            graph_to_json(&graph).contains("\"value\":16,\"value2\":0.5,\"ints\":[7]"),
+            "{}",
+            graph_to_json(&graph)
+        );
+        // A jitter of zero is written too.
+        graph.push(NodeKind::Spot3D {
+            x: None,
+            y: None,
+            z: None,
+            radius: None,
+            spot: SpotNoise::new(-3, 4.0, 0.0).unwrap(),
+        });
+        let text = graph_to_json(&graph);
+        assert!(
+            text.contains("\"kind\":\"Spots3D\",\"value\":4,\"value2\":0,\"ints\":[-3]"),
+            "{text}"
+        );
+        // A cell size of zero next to a jitter set is no node either.
+        assert!(node_kind_from_spec_with_ints("Spots2D", -1, -1, -1, -1, 0.0, 0.5, &[]).is_none());
+        // Left out, the parameters are upstream's defaults, which `add_node`
+        // gives the node; a refused cell size gives none.
+        let rebuilt =
+            node_kind_from_spec_with_ints("Spots3D", -1, -1, -1, -1, 0.0, 0.0, &[]).unwrap();
+        assert!(matches!(
+            rebuilt,
+            NodeKind::Spot3D { spot, .. } if spot == SpotNoise::new(42, 32.0, 0.9).unwrap()
+        ));
+        let refused = node_kind_from_spec_with_ints("Spots2D", -1, -1, -1, -1, -4.0, 0.9, &[7]);
+        assert!(refused.is_none());
+        // A seed out of range falls back to the default.
+        let rebuilt =
+            node_kind_from_spec_with_ints("Spots2D", -1, -1, -1, -1, 16.0, 0.5, &[1 << 40])
+                .unwrap();
+        assert!(matches!(
+            rebuilt,
+            NodeKind::Spot2D { spot, .. } if spot.seed() == 42
+        ));
+    }
+
+    #[test]
+    fn the_compact_spec_carries_two_values_and_named_expression_inputs() {
+        let expr = std::sync::Arc::new(
+            ExpressionNode::new("u * v + w", &[("u", 0), ("v", 1), ("w", 2)]).unwrap(),
+        );
+        let kinds = vec![
+            NodeKind::Smoothstep {
+                x: Some(GraphPort::new(3)),
+                edge0: 1.5,
+                edge1: 4.25,
+            },
+            NodeKind::ImageRepeat {
+                x: Some(GraphPort::new(1)),
+                y: Some(GraphPort::with_output(2, 1)),
+                image: std::sync::Arc::new(Image2D::new_filled(3, 3, 0.5)),
+                filter: ImageFilter::Bilinear,
+            },
+            NodeKind::ExpressionInputs {
+                inputs: vec![Some(GraphPort::new(1)), None, Some(GraphPort::new(4))],
+                expr: expr.clone(),
+            },
+            NodeKind::VectorComponent {
+                x: Some(GraphPort::new(1)),
+                y: None,
+                z: None,
+                component: VectorComponent::Z,
+            },
+            NodeKind::Powi {
+                x: Some(GraphPort::new(1)),
+                power: 7,
+            },
+            NodeKind::Spot2D {
+                x: Some(GraphPort::new(1)),
+                y: None,
+                radius: Some(GraphPort::new(2)),
+                spot: SpotNoise::new(7, 16.0, 0.5).unwrap(),
+            },
+            NodeKind::Spot3D {
+                x: None,
+                y: Some(GraphPort::new(1)),
+                z: Some(GraphPort::new(2)),
+                radius: Some(GraphPort::new(3)),
+                spot: SpotNoise::new(-3, 4.0, 0.0).unwrap(),
+            },
+        ];
+        for kind in &kinds {
+            let spec = node_kind_to_spec(kind);
+            let rebuilt = match spec.kind.as_str() {
+                "Smoothstep" => {
+                    node_kind_from_spec(&spec.kind, spec.a, -1, -1, -1, spec.value, spec.value2)
+                }
+                "ImageRepeat" => {
+                    node_kind_from_spec(&spec.kind, spec.a, spec.b, -1, -1, spec.value, spec.value2)
+                }
+                "Powi" => node_kind_from_spec(&spec.kind, spec.a, -1, -1, -1, spec.value, 0.0),
+                "Spots2D" | "Spots3D" => node_kind_from_spec_with_ints(
+                    &spec.kind,
+                    spec.a,
+                    spec.b,
+                    spec.c,
+                    spec.d,
+                    spec.value,
+                    spec.value2,
+                    &spec.ints,
+                ),
+                "NormalizeZ" => {
+                    node_kind_from_spec(&spec.kind, spec.a, spec.b, spec.c, -1, 0.0, 0.0)
+                }
+                "Expression" => expression_inputs_from_spec(
+                    spec.expr.as_deref().unwrap(),
+                    &spec.vars,
+                    &spec.ports,
+                )
+                .ok(),
+                other => panic!("unexpected kind {other}"),
+            }
+            .unwrap();
+            let again = node_kind_to_spec(&rebuilt);
+            assert_eq!(again.kind, spec.kind);
+            assert_eq!(again.value, spec.value, "{}", spec.kind);
+            assert_eq!(again.value2, spec.value2, "{}", spec.kind);
+            assert_eq!(again.expr, spec.expr, "{}", spec.kind);
+            assert_eq!(again.vars, spec.vars, "{}", spec.kind);
+            assert_eq!(again.ports, spec.ports, "{}", spec.kind);
+            assert_eq!(again.a, spec.a, "{}", spec.kind);
+            assert_eq!(again.ints, spec.ints, "{}", spec.kind);
+        }
+        // A smoothstep keeps both edges, an image its fill and filter.
+        let smooth = node_kind_to_spec(&kinds[0]);
+        assert!(matches!(
+            node_kind_from_spec(
+                "Smoothstep",
+                smooth.a,
+                -1,
+                -1,
+                -1,
+                smooth.value,
+                smooth.value2
+            ),
+            Some(NodeKind::Smoothstep {
+                edge0: 1.5,
+                edge1: 4.25,
+                ..
+            })
+        ));
+        let image = node_kind_to_spec(&kinds[1]);
+        assert_eq!((image.value, image.value2), (0.5, 1.0));
+        let json = graph_to_json(&{
+            let mut g = Graph::new();
+            g.push(kinds[0].clone());
+            g
+        });
+        assert_eq!(
+            json,
+            "{\"nodes\":[{\"id\":0,\"kind\":\"Smoothstep\",\"a\":3,\"value\":1.5,\"value2\":4.25}]}"
+        );
+    }
+}
+
+/// Every kind of node on its own, for the tests that read it in both forms
+/// and that hold its range to what it gives.
+#[cfg(test)]
+mod kind_cases {
+    use super::*;
+    use crate::generators::graph::expression_node::ExpressionNode;
+    use crate::generators::graph::image::Image2D;
+    use crate::generators::noise::WarpConfig;
+    use crate::generators::simple::{Curve, NoiseConfig};
+    use crate::generators::spot_noise::SpotNoise;
+
+    /// A graph of one node of `build`, whose ports may read X, Y, Z and
+    /// three constants (0.75, -2.5 and 0.5), answering what the node gives.
+    pub(super) fn one(build: impl FnOnce(&[GraphNodeId; 6]) -> NodeKind) -> Graph {
+        let mut g = Graph::new();
+        let sources = [
+            g.push(NodeKind::InputX),
+            g.push(NodeKind::InputY),
+            g.push(NodeKind::InputZ),
+            g.push(NodeKind::Constant(0.75)),
+            g.push(NodeKind::Constant(-2.5)),
+            g.push(NodeKind::Constant(0.5)),
+        ];
+        let node = g.push(build(&sources));
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(node)),
+        });
+        g
+    }
+
+    /// Every kind of node on its own, by name.
+    pub(super) fn cases() -> Vec<(&'static str, Graph)> {
+        let port = |node: &GraphNodeId| Some(GraphPort::new(*node));
+        let noise = |frequency: f32| NoiseConfig {
+            seed: Some(3),
+            frequency: Some(frequency),
+            ..NoiseConfig::default()
+        };
+        let warp = || Box::new(WarpConfig::default());
+        let picture = || {
+            std::sync::Arc::new(Image2D::from_data(
+                4,
+                3,
+                (0..12).map(|i| i as f32 * 0.1).collect(),
+            ))
+        };
+        let planet = || {
+            std::sync::Arc::new(
+                crate::generators::graph::sphere_heightmap::SphereHeightmap::new(
+                    picture(),
+                    100.0,
+                    20.0,
+                )
+                .expect("a 4×3 image"),
+            )
+        };
+        vec![
+            (
+                "Add",
+                one(|s| NodeKind::Add {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "Subtract",
+                one(|s| NodeKind::Subtract {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "Multiply",
+                one(|s| NodeKind::Multiply {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "Divide",
+                one(|s| NodeKind::Divide {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            ("Sin", one(|s| NodeKind::Sin { a: port(&s[0]) })),
+            ("Cos", one(|s| NodeKind::Cos { a: port(&s[0]) })),
+            ("Abs", one(|s| NodeKind::Abs { a: port(&s[0]) })),
+            ("Sqrt", one(|s| NodeKind::Sqrt { a: port(&s[0]) })),
+            ("Floor", one(|s| NodeKind::Floor { a: port(&s[0]) })),
+            ("Fract", one(|s| NodeKind::Fract { a: port(&s[0]) })),
+            (
+                "Min",
+                one(|s| NodeKind::Min {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "Max",
+                one(|s| NodeKind::Max {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "Remap",
+                one(|s| NodeKind::Remap {
+                    a: port(&s[0]),
+                    from_start: -1.0,
+                    from_end: 1.0,
+                    to_start: 0.0,
+                    to_end: 10.0,
+                }),
+            ),
+            (
+                "Distance2D",
+                one(|s| NodeKind::Distance2D {
+                    x0: port(&s[0]),
+                    y0: port(&s[1]),
+                    x1: port(&s[3]),
+                    y1: port(&s[4]),
+                }),
+            ),
+            (
+                "Distance3D",
+                one(|s| NodeKind::Distance3D {
+                    x0: port(&s[0]),
+                    y0: port(&s[1]),
+                    z0: port(&s[2]),
+                    x1: port(&s[3]),
+                    y1: port(&s[4]),
+                    z1: port(&s[5]),
+                }),
+            ),
+            (
+                "Normalize3D",
+                one(|s| NodeKind::Normalize3D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                }),
+            ),
+            (
+                "Pow",
+                one(|s| NodeKind::Pow {
+                    a: port(&s[0]),
+                    b: port(&s[3]),
+                }),
+            ),
+            (
+                "Mix",
+                one(|s| NodeKind::Mix {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    t: port(&s[5]),
+                }),
+            ),
+            (
+                "Clamp",
+                one(|s| NodeKind::Clamp {
+                    a: port(&s[0]),
+                    min_v: port(&s[4]),
+                    max_v: port(&s[3]),
+                }),
+            ),
+            (
+                "Curve",
+                one(|s| NodeKind::Curve {
+                    a: port(&s[0]),
+                    curve: std::sync::Arc::new(Curve::from_points(vec![0.0, 10.0, 5.0])),
+                }),
+            ),
+            (
+                "Noise2D",
+                one(|s| NodeKind::Noise2D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    noise: noise(0.05),
+                }),
+            ),
+            (
+                "Noise3D",
+                one(|s| NodeKind::Noise3D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    noise: noise(0.05),
+                }),
+            ),
+            (
+                "Noise2DFast",
+                one(|s| NodeKind::Noise2D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    noise: noise(0.7),
+                }),
+            ),
+            (
+                "Noise3DFast",
+                one(|s| NodeKind::Noise3D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    noise: noise(0.7),
+                }),
+            ),
+            (
+                "NoiseGradient2D",
+                one(|s| NodeKind::NoiseGradient2D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    axis: WarpAxis::X,
+                    warp: warp(),
+                }),
+            ),
+            (
+                "NoiseGradient3D",
+                one(|s| NodeKind::NoiseGradient3D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    axis: WarpAxis::Z,
+                    warp: warp(),
+                }),
+            ),
+            (
+                "Spot2D",
+                one(|s| NodeKind::Spot2D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    radius: port(&s[3]),
+                    spot: SpotNoise::new(7, 8.0, 0.9).unwrap(),
+                }),
+            ),
+            (
+                "Spot3D",
+                one(|s| NodeKind::Spot3D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    radius: None,
+                    spot: SpotNoise::new(7, 8.0, 0.9).unwrap(),
+                }),
+            ),
+            (
+                "SdfPlane",
+                one(|s| NodeKind::SdfPlane {
+                    y: port(&s[1]),
+                    height: port(&s[5]),
+                }),
+            ),
+            (
+                "SdfBox",
+                one(|s| NodeKind::SdfBox {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    size_x: 3.0,
+                    size_y: 1.5,
+                    size_z: 2.0,
+                }),
+            ),
+            (
+                "SdfSphere",
+                one(|s| NodeKind::SdfSphere {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    radius: Some(GraphPort::new(s[4])),
+                }),
+            ),
+            (
+                "SdfTorus",
+                one(|s| NodeKind::SdfTorus {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    r1: 4.0,
+                    r2: 1.0,
+                }),
+            ),
+            (
+                "SdfUnion",
+                one(|s| NodeKind::SdfUnion {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "SdfSubtract",
+                one(|s| NodeKind::SdfSubtract {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                }),
+            ),
+            (
+                "SdfSmoothUnion",
+                one(|s| NodeKind::SdfSmoothUnion {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    smoothness: 2.0,
+                }),
+            ),
+            (
+                "SdfSmoothSubtract",
+                one(|s| NodeKind::SdfSmoothSubtract {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    smoothness: 2.0,
+                }),
+            ),
+            (
+                "Image2D",
+                one(|s| NodeKind::Image2D {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    image: picture(),
+                }),
+            ),
+            (
+                "Expression",
+                one(|s| NodeKind::Expression {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    expr: std::sync::Arc::new(
+                        ExpressionNode::new("x + y * z", &[("x", 0), ("y", 1), ("z", 2)]).unwrap(),
+                    ),
+                }),
+            ),
+            (
+                "Stepify",
+                one(|s| NodeKind::Stepify {
+                    x: port(&s[0]),
+                    step: port(&s[3]),
+                }),
+            ),
+            (
+                "Wrap",
+                one(|s| NodeKind::Wrap {
+                    x: port(&s[0]),
+                    length: port(&s[3]),
+                }),
+            ),
+            (
+                "Select",
+                one(|s| NodeKind::Select {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    t: port(&s[2]),
+                    threshold: 0.5,
+                }),
+            ),
+            (
+                "Powi",
+                one(|s| NodeKind::Powi {
+                    x: port(&s[0]),
+                    power: 3,
+                }),
+            ),
+            (
+                "Smoothstep",
+                one(|s| NodeKind::Smoothstep {
+                    x: port(&s[0]),
+                    edge0: -1.0,
+                    edge1: 2.0,
+                }),
+            ),
+            (
+                "VectorComponent",
+                one(|s| NodeKind::VectorComponent {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    component: VectorComponent::X,
+                }),
+            ),
+            (
+                "ImageRepeat",
+                one(|s| NodeKind::ImageRepeat {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    image: picture(),
+                    filter: ImageFilter::Bilinear,
+                }),
+            ),
+            (
+                "OutputType",
+                one(|s| NodeKind::OutputType { a: port(&s[1]) }),
+            ),
+            (
+                "OutputSingleTexture",
+                one(|s| NodeKind::OutputSingleTexture { a: port(&s[5]) }),
+            ),
+            (
+                "OutputWeight",
+                one(|s| NodeKind::OutputWeight {
+                    a: port(&s[2]),
+                    layer: 3,
+                }),
+            ),
+            (
+                "ImageRepeatNearest",
+                one(|s| NodeKind::ImageRepeat {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    image: picture(),
+                    filter: ImageFilter::Nearest,
+                }),
+            ),
+            (
+                "SphereHeightmap",
+                one(|s| NodeKind::SphereHeightmap {
+                    x: port(&s[0]),
+                    y: port(&s[1]),
+                    z: port(&s[2]),
+                    heightmap: planet(),
+                }),
+            ),
+            // A span that is zero to within epsilon gives zero, as does a step
+            // or a length that is zero.
+            (
+                "RemapNoSpan",
+                one(|s| NodeKind::Remap {
+                    a: port(&s[0]),
+                    from_start: 0.0,
+                    from_end: 1e-7,
+                    to_start: -3.0,
+                    to_end: 30.0,
+                }),
+            ),
+            (
+                "StepifyNoStep",
+                one(|s| NodeKind::Stepify {
+                    x: port(&s[0]),
+                    step: None,
+                }),
+            ),
+            (
+                "StepifyBackwards",
+                one(|s| NodeKind::Stepify {
+                    x: port(&s[0]),
+                    step: port(&s[4]),
+                }),
+            ),
+            (
+                "WrapNoLength",
+                one(|s| NodeKind::Wrap {
+                    x: port(&s[0]),
+                    length: None,
+                }),
+            ),
+            (
+                "PowiEven",
+                one(|s| NodeKind::Powi {
+                    x: port(&s[0]),
+                    power: 4,
+                }),
+            ),
+            (
+                "PowiNone",
+                one(|s| NodeKind::Powi {
+                    x: port(&s[0]),
+                    power: 0,
+                }),
+            ),
+            (
+                "SdfSmoothUnionNone",
+                one(|s| NodeKind::SdfSmoothUnion {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    smoothness: 0.0,
+                }),
+            ),
+            (
+                "SdfSmoothSubtractNone",
+                one(|s| NodeKind::SdfSmoothSubtract {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    smoothness: 0.0,
+                }),
+            ),
+            // Select of a tested value that is one number, below and above the threshold.
+            (
+                "SelectBelow",
+                one(|s| NodeKind::Select {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    t: port(&s[5]),
+                    threshold: 0.75,
+                }),
+            ),
+            (
+                "SelectAbove",
+                one(|s| NodeKind::Select {
+                    a: port(&s[0]),
+                    b: port(&s[1]),
+                    t: port(&s[3]),
+                    threshold: 0.75,
+                }),
+            ),
+            (
+                "ExpressionInputs",
+                one(|s| NodeKind::ExpressionInputs {
+                    inputs: vec![port(&s[0]), port(&s[1])],
+                    expr: std::sync::Arc::new(
+                        ExpressionNode::new("a - b", &[("a", 0), ("b", 1)]).unwrap(),
+                    ),
+                }),
+            ),
+        ]
+    }
+
+    /// What the compiled form gives at one point.
+    pub(super) fn compiled_at(graph: &Graph, x: f32, y: f32, z: f32) -> f32 {
+        let compiled = CompiledGraph::compile(graph).expect("compile");
+        compiled_point(&compiled, x, y, z)
+    }
+
+    /// What a compiled graph gives at one point.
+    pub(super) fn compiled_point(compiled: &CompiledGraph, x: f32, y: f32, z: f32) -> f32 {
+        let xs = [x];
+        let zs = [z];
+        let inputs = GraphInputs { x: &xs, y, z: &zs };
+        let mut scratch = CompiledScratch::new();
+        let mut outputs = Vec::new();
+        compiled.generate_slice(&inputs, 1, &mut scratch, &mut outputs, false);
+        outputs[0].1[0]
+    }
+}
+
+/// Every kind of node on its own, read by the interpreter and by the compiled
+/// form at the same points.
+#[cfg(test)]
+mod kind_parity_tests {
+    use super::kind_cases::{cases, compiled_at, one};
+    use super::*;
+
+    /// The SDF each form gives over the points: all their X and Z at each of
+    /// their Y.
+    fn both(graph: &Graph, points: &[(f32, f32, f32)]) -> (Vec<f32>, Vec<f32>) {
+        let xs: Vec<f32> = points.iter().map(|point| point.0).collect();
+        let zs: Vec<f32> = points.iter().map(|point| point.2).collect();
+        let compiled = CompiledGraph::compile(graph).expect("compile");
+        let (mut lazy, mut fast) = (Vec::new(), Vec::new());
+        for &(_, y, _) in points {
+            let inputs = GraphInputs { x: &xs, y, z: &zs };
+            let mut scratch = GraphScratch::new();
+            let mut outputs = Vec::new();
+            graph
+                .generate(&inputs, points.len(), &mut scratch, &mut outputs)
+                .expect("generate");
+            lazy.extend(outputs[0].1.iter().copied());
+            let mut scratch = CompiledScratch::new();
+            compiled.generate_slice(&inputs, points.len(), &mut scratch, &mut outputs, false);
+            fast.extend(outputs[0].1.iter().copied());
+        }
+        (lazy, fast)
+    }
+
+    /// A terrain runs the compiled form. For four kinds it gave something else
+    /// than the interpreter, which matches upstream: Fract of a negative
+    /// value, SdfBox past an edge, SdfSphere of a radius that is not
+    /// positive, and SdfSmoothUnion wherever its blend reaches.
+    #[test]
+    fn every_kind_reads_the_same_interpreted_and_compiled() {
+        let mut points = Vec::new();
+        for x in [-9.25f32, -3.5, -0.75, 0.0, 0.125, 2.5, 7.0] {
+            for y in [-4.5f32, -0.5, 0.0, 1.25, 6.0] {
+                for z in [-2.25f32, -0.5, 0.5, 3.75] {
+                    points.push((x, y, z));
+                }
+            }
+        }
+        let mut differing = Vec::new();
+        let cases = cases();
+        for (name, graph) in &cases {
+            let (lazy, fast) = both(graph, &points);
+            let worst = lazy
+                .iter()
+                .zip(&fast)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            if worst > 0.0 {
+                differing.push((name, worst));
+            }
+        }
+        assert!(differing.is_empty(), "{differing:?}");
+    }
+
+    /// `Normalize3D` has four outputs, and each of them is the SDF of a graph
+    /// of its own.
+    #[test]
+    fn normalize_3d_reads_its_four_outputs_the_same_interpreted_and_compiled() {
+        let points = [
+            (3.0, 4.0, 0.0),
+            (-2.0, 1.0, 2.0),
+            (0.5, -0.5, 0.75),
+            (0.0, 0.0, 0.0),
+        ];
+        for output in 0..4 {
+            let mut graph = Graph::new();
+            let x = graph.push(NodeKind::InputX);
+            let y = graph.push(NodeKind::InputY);
+            let z = graph.push(NodeKind::InputZ);
+            let normalized = graph.push(NodeKind::Normalize3D {
+                x: Some(GraphPort::new(x)),
+                y: Some(GraphPort::new(y)),
+                z: Some(GraphPort::new(z)),
+            });
+            graph.push(NodeKind::OutputSdf {
+                a: Some(GraphPort::with_output(normalized, output)),
+            });
+            let (lazy, fast) = both(&graph, &points);
+            assert_eq!(lazy, fast, "output {output}");
+        }
+    }
+
+    /// The same four, at the values upstream gives.
+    #[test]
+    fn four_kinds_give_upstream_values_in_the_compiled_form() {
+        // Fract is the part after the floor: 0.75 of -3.25, where Rust's
+        // `fract` gives the part cut off by the truncation, -0.25.
+        let fract = one(|s| NodeKind::Fract {
+            a: Some(GraphPort::new(s[0])),
+        });
+        assert_eq!(compiled_at(&fract, -3.25, 0.0, 0.0), 0.75);
+        assert_eq!(compiled_at(&fract, -0.25, 0.0, 0.0), 0.75);
+
+        // SdfBox is the Euclidean distance to the box. It was the greatest
+        // gap along one axis: 1 past the edge at (4, 2.5, 0) of a box of
+        // half-extents (3, 1.5, 2), where the edge is sqrt(2) away.
+        let the_box = one(|s| NodeKind::SdfBox {
+            x: Some(GraphPort::new(s[0])),
+            y: Some(GraphPort::new(s[1])),
+            z: Some(GraphPort::new(s[2])),
+            size_x: 3.0,
+            size_y: 1.5,
+            size_z: 2.0,
+        });
+        assert_eq!(compiled_at(&the_box, 0.0, 0.0, 0.0), -1.5);
+        assert_eq!(compiled_at(&the_box, 4.0, 0.0, 0.0), 1.0);
+        assert!((compiled_at(&the_box, 4.0, 2.5, 0.0) - 2.0f32.sqrt()).abs() < 1e-6);
+        assert!((compiled_at(&the_box, 4.0, 2.5, 3.0) - 3.0f32.sqrt()).abs() < 1e-6);
+
+        // SdfSphere takes its radius as it is: a negative one is a sphere
+        // every point is outside of. It was clamped to a hair above zero.
+        let inside_out = one(|s| NodeKind::SdfSphere {
+            x: Some(GraphPort::new(s[0])),
+            y: Some(GraphPort::new(s[1])),
+            z: Some(GraphPort::new(s[2])),
+            radius: Some(GraphPort::new(s[4])),
+        });
+        assert_eq!(compiled_at(&inside_out, 0.0, 0.0, 0.0), 2.5);
+        assert!((compiled_at(&inside_out, 3.0, 4.0, 0.0) - 7.5).abs() < 1e-5);
+
+        // SdfSmoothUnion is upstream's polynomial blend: `lerp(b, a, h)` less
+        // `s * h * (1 - h)`. Of 1 and 0 with a smoothness of 1 that is 0,
+        // where another blend gave -0.25. A smoothness that is not above 1e-4
+        // is the hard union, a negative one too.
+        let union_of = |smoothness: f32| {
+            one(move |s| NodeKind::SdfSmoothUnion {
+                a: Some(GraphPort::new(s[0])),
+                b: Some(GraphPort::new(s[1])),
+                smoothness,
+            })
+        };
+        assert_eq!(compiled_at(&union_of(1.0), 1.0, 0.0, 0.0), 0.0);
+        for smoothness in [-1.0f32, 0.0, 1e-5] {
+            assert_eq!(compiled_at(&union_of(smoothness), 1.0, 0.0, 0.0), 0.0);
+        }
+        // Where the blend reaches, it is less than both: `h` is 0.375 of 1
+        // and 0.75 with a smoothness of 1.
+        assert!((compiled_at(&union_of(1.0), 1.0, 0.75, 0.0) - 0.609_375).abs() < 1e-6);
+    }
+}
+
+/// The range the analysis gives over a box of positions has to hold every
+/// value the graph gives in that box: a block is filled without sampling where
+/// the range lies on one side of the iso-surface, so a range too narrow opens
+/// a hole.
+#[cfg(test)]
+mod range_soundness_tests {
+    use super::kind_cases::{cases, compiled_point, one};
+    use super::*;
+    use crate::math::Interval;
+
+    /// A small random generator, so a failure repeats.
+    struct Random(u64);
+
+    impl Random {
+        fn unit(&mut self) -> f32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 40) as f32 / (1u64 << 24) as f32
+        }
+
+        /// Within `[-reach, reach]`.
+        fn signed(&mut self, reach: f32) -> f32 {
+            (self.unit() * 2.0 - 1.0) * reach
+        }
+
+        /// How far a box reaches from its middle: a hair, a voxel, a block, or
+        /// more than the world; nothing at all one time in ten.
+        fn reach(&mut self) -> f32 {
+            if self.unit() < 0.1 {
+                return 0.0;
+            }
+            let magnitude = (self.unit() * 7.5).floor() - 4.0;
+            10.0f32.powf(magnitude) * (1.0 + self.unit())
+        }
+    }
+
+    /// Holds what `graph` gives, and says how many of its ranges were finite.
+    fn holds(name: &str, graph: &Graph, seed: u64, failures: &mut Vec<String>) -> usize {
+        let compiled = CompiledGraph::compile(graph).expect("compile");
+        let mut random = Random(seed);
+        let (mut finite, mut samples) = (0, 0);
+        for _ in 0..120 {
+            let (cx, cy, cz) = (
+                random.signed(300.0),
+                random.signed(300.0),
+                random.signed(300.0),
+            );
+            let (rx, ry, rz) = (random.reach(), random.reach(), random.reach());
+            let box_x = Interval::new(cx - rx, cx + rx);
+            let box_y = Interval::new(cy - ry, cy + ry);
+            let box_z = Interval::new(cz - rz, cz + rz);
+            let range = compiled.analyze_range(box_x, box_y, box_z);
+            if !range.min.is_finite() && !range.max.is_finite() {
+                continue;
+            }
+            finite += 1;
+            for _ in 0..24 {
+                let x = cx + random.signed(rx);
+                let y = cy + random.signed(ry);
+                let z = cz + random.signed(rz);
+                let value = compiled_point(&compiled, x, y, z);
+                if value.is_nan() {
+                    continue;
+                }
+                samples += 1;
+                // The analysis and the evaluation may sum the same terms in
+                // another order: a few last bits are not a hole.
+                let slack = 1e-5
+                    * range
+                        .min
+                        .abs()
+                        .max(range.max.abs())
+                        .max(value.abs())
+                        .max(1.0);
+                if value < range.min - slack || value > range.max + slack {
+                    failures.push(format!(
+                        "{name}: {value} at ({x}, {y}, {z}) in ({box_x:?}, {box_y:?}, {box_z:?}), range {range:?}"
+                    ));
+                }
+            }
+        }
+        let _ = samples;
+        finite
+    }
+
+    #[test]
+    fn the_range_of_every_kind_holds_what_it_gives() {
+        let mut failures = Vec::new();
+        let mut whole = Vec::new();
+        let cases = cases();
+        for (name, graph) in &cases {
+            for seed in [1u64, 0x1234_5678_9abc_def0] {
+                let finite = holds(name, graph, seed, &mut failures);
+                if finite == 0 {
+                    whole.push(*name);
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        // The kinds whose range is always the whole one: they have no analysis,
+        // and say so.
+        whole.sort_unstable();
+        whole.dedup();
+        assert_eq!(
+            whole,
+            [
+                "Expression",
+                "ExpressionInputs",
+                "Image2D",
+                "Normalize3D",
+                "Pow"
+            ]
+        );
+    }
+
+    /// Every output of a graph is written in both forms, in the order of
+    /// the graph, and each has the range of what feeds it.
+    #[test]
+    fn every_output_is_written_in_both_forms() {
+        let mut g = Graph::new();
+        let x = g.push(NodeKind::InputX);
+        let y = g.push(NodeKind::InputY);
+        let z = g.push(NodeKind::InputZ);
+        let c = g.push(NodeKind::Constant(0.5));
+        g.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(x)),
+        });
+        g.push(NodeKind::OutputType {
+            a: Some(GraphPort::new(y)),
+        });
+        g.push(NodeKind::OutputSingleTexture {
+            a: Some(GraphPort::new(c)),
+        });
+        g.push(NodeKind::OutputWeight {
+            a: Some(GraphPort::new(z)),
+            layer: 2,
+        });
+        let compiled = CompiledGraph::compile(&g).unwrap();
+        let kinds = |outputs: &Vec<(GraphOutput, Vec<f32>)>| {
+            outputs.iter().map(|(kind, _)| *kind).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(
+                &compiled
+                    .outputs()
+                    .iter()
+                    .map(|(kind, _)| (*kind, Vec::new()))
+                    .collect()
+            ),
+            [
+                GraphOutput::Sdf,
+                GraphOutput::Type,
+                GraphOutput::SingleTexture,
+                GraphOutput::Weight(2)
+            ]
+        );
+        let (xs, zs) = (vec![1.0, 2.0], vec![3.0, 4.0]);
+        let inputs = GraphInputs {
+            x: &xs,
+            y: 5.0,
+            z: &zs,
+        };
+        let mut outputs = Vec::new();
+        g.generate(&inputs, 2, &mut GraphScratch::new(), &mut outputs)
+            .unwrap();
+        let mut compiled_outputs = Vec::new();
+        compiled.generate_slice(
+            &inputs,
+            2,
+            &mut CompiledScratch::new(),
+            &mut compiled_outputs,
+            false,
+        );
+        let expected = [
+            (GraphOutput::Sdf, vec![1.0, 2.0]),
+            (GraphOutput::Type, vec![5.0, 5.0]),
+            (GraphOutput::SingleTexture, vec![0.5, 0.5]),
+            (GraphOutput::Weight(2), vec![3.0, 4.0]),
+        ];
+        assert_eq!(outputs, expected);
+        assert_eq!(compiled_outputs, expected);
+        let (rx, ry, rz) = (
+            Interval::new(1.0, 2.0),
+            Interval::single(5.0),
+            Interval::new(3.0, 4.0),
+        );
+        assert_eq!(
+            compiled.analyze_outputs(rx, ry, rz),
+            [
+                (GraphOutput::Sdf, rx),
+                (GraphOutput::Type, ry),
+                (GraphOutput::SingleTexture, Interval::single(0.5)),
+                (GraphOutput::Weight(2), rz),
+            ]
+        );
+        assert_eq!(compiled.analyze_range(rx, ry, rz), rx);
+        // The compact spec carries an output's layer, and refuses a layer a
+        // voxel has no slot for.
+        let (a, b) = (GraphPort::new(1), GraphPort::new(2));
+        let spec = node_kind_to_spec(&NodeKind::OutputWeight {
+            a: Some(a),
+            layer: 13,
+        });
+        assert_eq!((spec.kind.as_str(), spec.value), ("OutputWeight", 13.0));
+        assert!(matches!(
+            node_kind_from_spec(&spec.kind, 1, -1, -1, -1, spec.value, 0.0),
+            Some(NodeKind::OutputWeight {
+                a: Some(port),
+                layer: 13
+            }) if port == a
+        ));
+        assert!(node_kind_from_spec("OutputWeight", 1, -1, -1, -1, 16.0, 0.0).is_none());
+        let spec = node_kind_to_spec(&NodeKind::OutputSingleTexture { a: Some(b) });
+        assert!(matches!(
+            node_kind_from_spec(&spec.kind, 2, -1, -1, -1, 0.0, 0.0),
+            Some(NodeKind::OutputSingleTexture { a: Some(port) }) if port == b
+        ));
+    }
+
+    /// An image node gives over an area what its pixels hold there, and no
+    /// more: a heightmap block over one flat part of an image is filled
+    /// without a sample, where the whole image's range would have it sampled.
+    #[test]
+    fn an_image_node_has_the_range_of_the_area_it_reads() {
+        use crate::generators::graph::image::Image2D;
+        let image = Image2D::from_data(
+            64,
+            64,
+            (0..64 * 64)
+                .map(|i| if i % 64 < 32 { 3.0 } else { 9.0 })
+                .collect(),
+        );
+        for filter in [ImageFilter::Nearest, ImageFilter::Bilinear] {
+            let image = std::sync::Arc::new(image.clone());
+            let compiled = CompiledGraph::compile(&one(|s| NodeKind::ImageRepeat {
+                x: Some(GraphPort::new(s[0])),
+                y: Some(GraphPort::new(s[1])),
+                image,
+                filter,
+            }))
+            .unwrap();
+            let at = |from: f32, to: f32| {
+                compiled.analyze_range(
+                    Interval::new(from, to),
+                    Interval::single(5.0),
+                    Interval::single(0.0),
+                )
+            };
+            assert!(at(2.0, 10.0).is_single_value(), "{filter:?}");
+            assert!(
+                at(2.0, 10.0).contains_value(3.0),
+                "{filter:?}: the left half"
+            );
+            assert!(
+                at(40.0, 48.0).contains_value(9.0),
+                "{filter:?}: the right half"
+            );
+            assert_eq!(at(30.0, 34.0), Interval::new(3.0, 9.0), "{filter:?}");
+        }
+
+        // Ground at the image's height: the SDF is `y - image`. Over the left
+        // half of the image, at ground level, the whole block is matter. The
+        // image's whole range would not say so.
+        let image = std::sync::Arc::new(Image2D::from_data(
+            64,
+            64,
+            (0..64 * 64)
+                .map(|i| if i % 64 < 32 { 18.0 } else { -20.0 })
+                .collect(),
+        ));
+        let ground = CompiledGraph::compile(&{
+            let mut g = Graph::new();
+            let x = g.push(NodeKind::InputX);
+            let z = g.push(NodeKind::InputZ);
+            let y = g.push(NodeKind::InputY);
+            let image = g.push(NodeKind::ImageRepeat {
+                x: Some(GraphPort::new(x)),
+                y: Some(GraphPort::new(z)),
+                image,
+                filter: ImageFilter::Nearest,
+            });
+            let below = g.push(NodeKind::Subtract {
+                a: Some(GraphPort::new(y)),
+                b: Some(GraphPort::new(image)),
+            });
+            g.push(NodeKind::OutputSdf {
+                a: Some(GraphPort::new(below)),
+            });
+            g
+        })
+        .unwrap();
+        let flat = ground.analyze_range(
+            Interval::new(0.0, 16.0),
+            Interval::new(0.0, 16.0),
+            Interval::new(0.0, 16.0),
+        );
+        // The block's interval reaches one past its last voxel: to 16.
+        assert_eq!(flat, Interval::new(-18.0, -2.0));
+        assert!(flat.max < 0.0, "{flat:?}");
+    }
+
+    /// A block has a range on one side of the iso-surface when it lies
+    /// entirely inside or outside a box, or in the hole of a torus: the
+    /// generator can then fill it without sampling.
+    #[test]
+    fn a_box_and_a_torus_have_a_range_over_a_block() {
+        let the_box = CompiledGraph::compile(&one(|s| NodeKind::SdfBox {
+            x: Some(GraphPort::new(s[0])),
+            y: Some(GraphPort::new(s[1])),
+            z: Some(GraphPort::new(s[2])),
+            size_x: 3.0,
+            size_y: 1.5,
+            size_z: 2.0,
+        }))
+        .unwrap();
+        let block = Interval::new(-1.0, 1.0);
+        let inside = the_box.analyze_range(block, block, block);
+        assert!(inside.max < 0.0, "{inside:?}");
+        let outside = the_box.analyze_range(Interval::new(10.0, 12.0), block, block);
+        assert!(outside.min > 0.0, "{outside:?}");
+        assert!(outside.contains_value(compiled_point(&the_box, 11.0, 0.5, 0.0)));
+
+        let torus = CompiledGraph::compile(&one(|s| NodeKind::SdfTorus {
+            x: Some(GraphPort::new(s[0])),
+            y: Some(GraphPort::new(s[1])),
+            z: Some(GraphPort::new(s[2])),
+            r1: 4.0,
+            r2: 1.0,
+        }))
+        .unwrap();
+        let hole = Interval::new(-0.5, 0.5);
+        let in_the_hole = torus.analyze_range(hole, hole, hole);
+        assert!(in_the_hole.min > 2.0, "{in_the_hole:?}");
+    }
+
+    /// Select gives the range of the input its tested value picks, when the
+    /// value lies on one side of the threshold over the whole block.
+    #[test]
+    fn select_takes_the_range_of_the_input_the_tested_value_picks() {
+        // What is tested: a constant of 0.5, a constant of 0.75, or Z. The
+        // node takes `a` where the value is below the threshold.
+        let (x, y, z) = (
+            Interval::new(2.0, 3.0),
+            Interval::new(-8.0, -6.0),
+            Interval::new(-3.0, -2.0),
+        );
+        for (tested, expected) in [(5usize, x), (3, y), (2, x)] {
+            let select = CompiledGraph::compile(&one(move |s| NodeKind::Select {
+                a: Some(GraphPort::new(s[0])),
+                b: Some(GraphPort::new(s[1])),
+                t: Some(GraphPort::new(s[tested])),
+                threshold: 0.75,
+            }))
+            .unwrap();
+            assert_eq!(select.analyze_range(x, y, z), expected, "tested {tested}");
+        }
+    }
+
+    /// A box that reaches past every number has a range that does too: it is
+    /// never one side of the iso-surface alone.
+    #[test]
+    fn an_endless_box_never_lies_on_one_side_alone() {
+        let graph = one(|s| NodeKind::SdfSphere {
+            x: Some(GraphPort::new(s[0])),
+            y: Some(GraphPort::new(s[1])),
+            z: Some(GraphPort::new(s[2])),
+            radius: None,
+        });
+        let compiled = CompiledGraph::compile(&graph).unwrap();
+        let whole = Interval::infinity();
+        // The sphere has a radius of 1, so its distance is at least -1; a
+        // half-line that keeps one away from it makes it 0.
+        for (x, y, z, least) in [
+            (whole, Interval::single(0.0), Interval::single(0.0), -1.0),
+            (Interval::single(0.0), whole, Interval::single(0.0), -1.0),
+            (Interval::single(0.0), Interval::single(0.0), whole, -1.0),
+            (
+                Interval::new(0.0, f32::INFINITY),
+                Interval::single(1.0),
+                Interval::single(0.0),
+                0.0,
+            ),
+            (
+                Interval::single(0.0),
+                Interval::new(f32::NEG_INFINITY, 0.0),
+                Interval::single(0.0),
+                -1.0,
+            ),
+        ] {
+            let range = compiled.analyze_range(x, y, z);
+            assert!(
+                (range.min - least).abs() < 1e-6 && range.max == f32::INFINITY,
+                "{range:?}, least {least}"
+            );
+        }
     }
 }

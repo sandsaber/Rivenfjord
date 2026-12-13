@@ -66,12 +66,16 @@ func _ready() -> void:
 			"flush_pending_saves() is registered and safely reports not-ready"
 		)
 
-		# 5. Bounds querying. NOTE: a node created outside the tree never runs
-		#    _ready(), so the terrain core may report empty bounds until it is
-		#    added to the scene and paged. Both empty and 6-int results are valid.
-		var bounds = terrain.get_bounds()
-		var bsize = int(bounds.size())
-		_ok(bsize == 0 or bsize == 6, "get_bounds() returns 0 (un-ready) or 6 ints (got %d)" % bsize)
+		# 5. Bounds querying: the node's setting, rounded outwards to whole data
+		#    blocks, and at least one data block wide on each axis. It is the
+		#    volume the terrain streams within once ready.
+		terrain.set_bounds(AABB(Vector3(-10.2, 0.0, 5.7), Vector3(20.4, 30.0, 10.0)))
+		var bounds: AABB = terrain.get_bounds()
+		_ok(
+			bounds.position == Vector3(-16.0, 0.0, 0.0)
+			and bounds.size == Vector3(32.0, 32.0, 32.0),
+			"get_bounds() returns the assigned bounds snapped to data blocks (got %s)" % bounds
+		)
 
 		# 6. Collision/material properties round-trip.
 		terrain.set_generate_collision(true)
@@ -87,36 +91,97 @@ func _ready() -> void:
 	_ok(buf != null, "VoxelBuffer instantiated")
 	if buf:
 		buf.create(16, 16, 16)
-		buf.set_voxel(0, 0, 0, 0, 7)
-		var iv = buf.get_voxel(0, 0, 0, 0)
+		# Canonical order: value first, channel last and optional.
+		buf.set_voxel(7, 0, 0, 0)
+		var iv = buf.get_voxel(0, 0, 0)
 		_ok(int(iv) == 7, "VoxelBuffer set_voxel/get_voxel round-trips (got %d)" % int(iv))
 		buf.set_block_metadata("chunk")
 		_ok(str(buf.get_block_metadata()) == "chunk", "VoxelBuffer block metadata round-trips")
 		buf.set_voxel_metadata(Vector3i(1, 2, 3), 42)
 		_ok(int(buf.get_voxel_metadata(Vector3i(1, 2, 3))) == 42, "VoxelBuffer voxel metadata round-trips")
-		buf.clear_voxel_metadata(Vector3i(1, 2, 3))
-		_ok(buf.get_voxel_metadata(Vector3i(1, 2, 3)) == null, "VoxelBuffer clear_voxel_metadata drops the entry")
+		buf.set_voxel_metadata(Vector3i(1, 2, 3), null)
+		_ok(buf.get_voxel_metadata(Vector3i(1, 2, 3)) == null, "VoxelBuffer set_voxel_metadata(null) drops the entry")
+		buf.set_voxel_metadata(Vector3i(4, 5, 6), "kept")
+		buf.clear_voxel_metadata()
+		_ok(
+			buf.get_voxel_metadata(Vector3i(4, 5, 6)) == null and str(buf.get_block_metadata()) == "chunk",
+			"VoxelBuffer clear_voxel_metadata erases voxel values and keeps the block value"
+		)
 
-	# 8. Name-like properties use class-specific accessors: generic `name`
-	# cannot be assigned on these Resource subclasses in current Godot, so
-	# each class exposes its own getter/setter pair.
+	# 8. Name-like properties: `VoxelInstanceLibraryItem.name` is the
+	# upstream property (with `set_item_name`/`get_item_name` accessors) and
+	# `VoxelBlockyType.unique_name` its canonical counterpart. A
+	# `VoxelGraphFunction` has no name of its own upstream; its nodes have.
 	var graph_function: Resource = ClassDB.instantiate("VoxelGraphFunction")
 	_ok(graph_function != null, "VoxelGraphFunction instantiated")
 	if graph_function:
-		graph_function.set_name("smoke_function")
-		_ok(graph_function.get_name() == "smoke_function", "VoxelGraphFunction name round-trips via class accessors")
+		var graph_node: int = graph_function.create_node(graph_function.NODE_INPUT_X, Vector2.ZERO, 0)
+		graph_function.set_node_name(graph_node, "smoke_node")
+		_ok(
+			graph_node == 1 and graph_function.get_node_name(graph_node) == "smoke_node",
+			"VoxelGraphFunction names a node it created"
+		)
+		_ok(
+			graph_function.has_method("get_main_function") == false and graph_function.has_signal("node_name_changed"),
+			"VoxelGraphFunction registers its signal, and no method of the generator"
+		)
 	var instance_item: Resource = ClassDB.instantiate("VoxelInstanceLibraryItem")
 	_ok(instance_item != null, "VoxelInstanceLibraryItem instantiated")
 	if instance_item:
 		instance_item.set_item_name("smoke_item")
-		_ok(instance_item.get_item_name() == "smoke_item", "VoxelInstanceLibraryItem name round-trips via class accessors")
+		_ok(
+			instance_item.get_item_name() == "smoke_item" and instance_item.name == "smoke_item",
+			"VoxelInstanceLibraryItem name round-trips via its property and accessors"
+		)
 	var blocky_type: Resource = ClassDB.instantiate("VoxelBlockyType")
 	_ok(blocky_type != null, "VoxelBlockyType instantiated")
 	if blocky_type:
 		blocky_type.set_unique_name(&"smoke_type")
 		_ok(blocky_type.get_unique_name() == &"smoke_type", "VoxelBlockyType unique name round-trips via class accessors")
 
-	# 9. Scene-item instancing: a scene-typed item spawns real Node3D children
+	# 9. Canonical property names are visible to GDScript on every class that
+	#    had them registered under a Rust-specific name.
+	var expected := {
+		"VoxelTerrain": [
+			"area_edit_notification_enabled", "block_enter_notification_enabled",
+			"debug_draw_enabled", "debug_draw_shadow_occluders",
+			"debug_draw_visual_and_collision_blocks", "debug_draw_volume_bounds",
+			"debug_draw_voxel_metadata", "use_gpu_generation",
+			"generate_collisions", "material_override",
+		],
+		"VoxelLodTerrain": [
+			"lod_count", "lod_distance", "material", "debug_draw_enabled",
+			"debug_draw_octree_nodes", "debug_draw_voxel_metadata",
+			"debug_draw_viewer_clipboxes",
+		],
+		"VoxelRaycastResult": ["normal", "position", "previous_position"],
+		"VoxelBlockyLibrary": ["models"],
+		"VoxelBlockyTypeLibrary": ["_id_map_data"],
+		"VoxelColorPalette": ["colors", "data"],
+		"VoxelFormat": ["_data"],
+		"VoxelStreamMemory": ["compression_mode", "save_generator_output"],
+		"VoxelToolBuffer": ["value", "channel", "mode", "eraser_value", "sdf_scale"],
+	}
+	for voxel_class in expected:
+		var instance: Object = ClassDB.instantiate(voxel_class)
+		if instance == null:
+			_ok(false, "%s instantiated for property checks" % voxel_class)
+			continue
+		var registered := {}
+		for property in instance.get_property_list():
+			registered[property.name] = true
+		var absent: Array[String] = []
+		for property_name in expected[voxel_class]:
+			if not registered.has(property_name):
+				absent.append(property_name)
+		_ok(
+			absent.is_empty(),
+			"%s registers its canonical properties%s" % [voxel_class, "" if absent.is_empty() else " (absent %s)" % ", ".join(absent)]
+		)
+		if instance is Node:
+			instance.free()
+
+	# 10. Scene-item instancing: a scene-typed item spawns real Node3D children
 	#    per instance (R5), with type flipping and root validation.
 	var instancer := ClassDB.instantiate("VoxelInstancer") as Node
 	_ok(instancer != null, "VoxelInstancer instantiated")
@@ -170,13 +235,46 @@ func _ready() -> void:
 
 		instancer.queue_free()
 
-	# 10. FastNoise2.generate_image fills an uncompressed Image with
+	# 11. FastNoise2.generate_image fills an uncompressed Image with
 	#     grayscale noise pixels (R9 smoke coverage).
 	fastnoise2_generate_image_writes_pixels()
+	fastnoise2_encoded_node_tree()
 
-	# 11. VoxelBlockSerializer round-trips a VoxelBuffer through an
+	# 12. VoxelBlockSerializer round-trips a VoxelBuffer through an
 	#     LZ4-compressed PackedByteArray (R9 smoke coverage: pinned static API).
 	block_serializer_round_trips_bytes()
+	properties_reach_the_inspector_or_a_file()
+
+
+	# 13. A property declares the setter and getter Godot calls for it. A
+	#     script written against upstream calls them by name, so they must be
+	#     the names upstream binds, whatever the Rust functions are called.
+	#     (`api/compare_upstream.py` checks them all; these are the ones a
+	#     port once named otherwise.)
+	var upstream_accessors := [
+		["VoxelTerrain", "is_automatic_loading_enabled"],
+		["VoxelTerrain", "set_automatic_loading_enabled"],
+		["VoxelTerrain", "set_mesh_block_size"],
+		["VoxelTerrain", "get_generator_use_gpu"],
+		["VoxelTerrain", "set_generator_use_gpu"],
+		["VoxelLodTerrain", "debug_get_draw_shadow_occluders"],
+		["VoxelLodTerrain", "debug_set_draw_shadow_occluders"],
+		["VoxelBlockyModel", "get_color"],
+		["VoxelBlockyModel", "set_color"],
+		["VoxelInstanceLibraryMultiMeshItem", "_get_mesh_lod0"],
+		["VoxelInstanceLibraryMultiMeshItem", "_set_mesh_lod3"],
+		["VoxelInstanceLibraryMultiMeshItem", "_get_mesh_lod1_distance_ratio"],
+		["VoxelInstanceLibraryMultiMeshItem", "_set_mesh_lod_distance_ratios"],
+	]
+	var unnamed := []
+	for entry: Array in upstream_accessors:
+		if not ClassDB.class_has_method(entry[0], entry[1], true):
+			unnamed.append("%s.%s" % [entry[0], entry[1]])
+	_ok(
+		unnamed.is_empty(),
+		"properties answer to the accessors upstream binds (%d checks)" % upstream_accessors.size()
+		if unnamed.is_empty() else
+		"accessors upstream binds are missing: %s" % str(unnamed))
 
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
@@ -197,6 +295,89 @@ func fastnoise2_generate_image_writes_pixels() -> void:
 	_ok(c != sentinel, "generate_image wrote pixel (0,0) (got %s)" % str(c))
 	_ok(c.r == c.g and c.g == c.b, "written pixel is grayscale (r==g==b)")
 
+	# FastNoise2 scalar samples from the pinned 44ef4bf1 C++ build.
+	noise.seed = 1337
+	noise.period = 8.0
+	var floats := Image.create_empty(12, 8, false, Image.FORMAT_RF)
+	noise.generate_image(floats, false)
+	_ok(is_equal_approx(floats.get_pixel(5, 1).r, noise.sample_2d(5, 1) * 0.5 + 0.5),
+		"ordinary pixels use a fixed intensity scale")
+	noise.generate_image(floats, true)
+	_ok(is_equal_approx(floats.get_pixel(5, 1).r, 0.078129977),
+		"tileable images sample the same circular domain as GenTileable2D")
+	noise.noise_type = FastNoise2.TYPE_CELLULAR
+	noise.cellular_distance_function = FastNoise2.CELLULAR_DISTANCE_EUCLIDEAN_SQ
+	noise.cellular_return_type = FastNoise2.CELLULAR_RETURN_INDEX_0_ADD_1
+	noise.cellular_jitter = 0.63
+	noise.cellular_index0 = 2
+	noise.cellular_index1 = 3
+	_ok(is_equal_approx(noise.get_noise_2d_single(Vector2(3.125, -11.75)), 1.76975083)
+		and is_equal_approx(noise.get_noise_3d_single(Vector3(3.125, -11.75, 5.25)), 1.47340894),
+		"cellular distance adds the third and fourth nearest distances")
+	noise.noise_type = FastNoise2.TYPE_CELLULAR_VALUE
+	noise.cellular_distance_function = FastNoise2.CELLULAR_DISTANCE_MAX_AXIS
+	noise.cellular_jitter = 2.0
+	noise.cellular_index0 = 1
+	_ok(is_equal_approx(noise.sample_2d(3.125, -11.75), 0.5161832),
+		"cellular value selects the second nearest cell by maximum axis")
+	for format in [Image.FORMAT_R8, Image.FORMAT_RG8, Image.FORMAT_RGB8, Image.FORMAT_RGBA8, Image.FORMAT_RF]:
+		var expected := Image.create_empty(13, 9, false, format)
+		var actual := Image.create_empty(13, 9, false, format)
+		for y in 9:
+			for x in 13:
+				var intensity: float = 0.5 * noise.sample_2d(x, y) + 0.5
+				expected.set_pixel(x, y, Color(intensity, intensity, intensity, 1.0))
+		noise.generate_image(actual, false)
+		_ok(actual.get_data() == expected.get_data(),
+			"bulk upload matches Godot pixel conversion for format %d" % format)
+	noise.fractal_octaves = 500
+	noise.cellular_index1 = 50
+	_ok(noise.fractal_octaves == 32 and noise.cellular_index1 == 3 and noise.cellular_jitter == 1.0,
+		"FastNoise2 limits octaves, cell indices and jitter")
+	noise.remap_enabled = true
+	noise.remap_output_min = 3.0
+	noise.remap_output_max = 3.0
+	noise.generate_image(floats, true)
+	_ok(floats.get_pixel(5, 1).r == 2.0, "a constant remap keeps its HDR intensity")
+
+## The scalar 44ef4bf1 fixture uses a scaled fractal and a multiply.
+## Its Perlin and Add nodes are shared through back-references.
+func fastnoise2_encoded_node_tree() -> void:
+	var noise := FastNoise2.new()
+	noise.noise_type = FastNoise2.TYPE_ENCODED_NODE_TREE
+	noise.seed = 1337
+	noise.period = 95.0
+	noise.fractal_type = FastNoise2.FRACTAL_PING_PONG
+	noise.terrace_enabled = true
+	noise.remap_enabled = true
+	noise.remap_output_max = 70.0
+	noise.encoded_node_tree = "EwAAAAA+GwANAAMAAAAAAABAGQAIAAEHAAH//wEAAAAAAAAB//8CAA=="
+	noise.update_generator()
+	_ok(noise.get_simd_level() == FastNoise2.SIMD_SCALAR,
+		"a valid serialized generator selects the scalar backend")
+	_ok(absf(noise.sample_2d(3.125, -11.75) - 0.025348941) < 1e-7
+		and absf(noise.sample_3d(3.125, -11.75, 5.25) - 0.013441853) < 1e-7,
+		"an encoded tree owns its own scale and transforms")
+	var image := Image.create_empty(12, 8, false, Image.FORMAT_RF)
+	noise.generate_image(image, true)
+	_ok(absf(image.get_pixel(5, 1).r - 0.510166942) < 1e-7,
+		"encoded generators also drive tileable images")
+	var graph := VoxelGeneratorGraph.new()
+	var function: VoxelGraphFunction = graph.get_main_function()
+	var output := function.create_node(function.NODE_OUTPUT_SDF, Vector2.ZERO, 0)
+	var node := function.create_node(function.NODE_FAST_NOISE_2_3D, Vector2.ZERO, 0)
+	function.set_node_param(node, 0, noise)
+	function.add_connection(node, 0, output, 0)
+	_ok(absf(graph.compile_and_sample(3.125, -11.75, 5.25) - 0.013441853) < 1e-7,
+		"a graph uses the decoded tree of its FastNoise2 resource")
+	for invalid in ["", "AA", "KgA=", "//8AAA=="]:
+		noise.encoded_node_tree = invalid
+		_ok(noise.get_simd_level() == FastNoise2.SIMD_NULL,
+			"an invalid encoded tree invalidates the previous generator")
+	noise.encoded_node_tree = "AAAAAIA/"
+	_ok(noise.sample_2d(3.125, -11.75) == 1.0,
+		"a replacement tree restores sampling without a stale cached value")
+
 ## VoxelBlockSerializer's pinned static API must round-trip a buffer through
 ## an LZ4-compressed PackedByteArray: serialize produces non-empty bytes and
 ## deserializing them into a fresh buffer restores the written voxel.
@@ -206,7 +387,8 @@ func block_serializer_round_trips_bytes() -> void:
 	if buf == null:
 		return
 	buf.create(8, 8, 8)
-	buf.set_voxel(2, 3, 4, 0, 5)
+	# Canonical order: value first, channel last and optional.
+	buf.set_voxel(5, 2, 3, 4)
 
 	var data: PackedByteArray = VoxelBlockSerializer.serialize_to_byte_array(buf, 1)
 	_ok(data.size() > 0,
@@ -217,3 +399,68 @@ func block_serializer_round_trips_bytes() -> void:
 	var value = restored.get_voxel(2, 3, 4, 0)
 	_ok(int(value) == 5,
 		"deserialize_from_byte_array restores the voxel (got %d)" % int(value))
+
+
+## A property the extension declares reaches the inspector, a file, or
+## both. A gdext `#[var]` alone has usage NONE: it does neither, which once
+## hid every setting of every class from the editor and from saved scenes.
+## Upstream's deliberate exceptions (saved-only data, editor-only debug
+## switches) and its hints hold here too.
+func properties_reach_the_inspector_or_a_file() -> void:
+	var hidden := []
+	var checked := 0
+	var types: PackedStringArray = ClassDB.get_class_list()
+	for type in types:
+		if int(ClassDB.class_get_api_type(type)) != ClassDB.API_EXTENSION:
+			continue
+		for p in ClassDB.class_get_property_list(type, true):
+			var usage := int(p.usage)
+			if (usage & PROPERTY_USAGE_GROUP) != 0:
+				continue # a heading, not a property
+			checked += 1
+			if (usage & (PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE)) == 0:
+				hidden.append("%s.%s" % [type, p.name])
+	_ok(hidden.is_empty(), "%d declared properties are shown in the inspector or saved (%s)" % [checked, hidden])
+	_ok(checked > 400, "every class takes part (%d properties)" % checked)
+
+	var viewer := ClassDB.class_get_property_list("VoxelViewer", true)
+	_ok(_has_usage(viewer, "view_distance", PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE), "a viewer's view distance is both shown and saved")
+	var terrain := ClassDB.class_get_property_list("VoxelTerrain", true)
+	_ok(_hint(terrain, "collision_layer") == [PROPERTY_HINT_LAYERS_3D_PHYSICS, ""], "a terrain's collision layer is a 3D physics layers field")
+	_ok(_hint(terrain, "gi_mode") == [PROPERTY_HINT_ENUM, "Disabled,Static (VoxelGI/SDFGI/LightmapGI),Dynamic (VoxelGI only)"], "its GI mode a dropdown with upstream's items")
+	_ok(_hint(terrain, "generator") == [PROPERTY_HINT_RESOURCE_TYPE, "Resource"], "and its generator a resource field")
+	_ok(_has_usage(terrain, "debug_draw_enabled", PROPERTY_USAGE_EDITOR), "debug drawing is shown but not saved, as upstream")
+	_ok(not _has_usage(terrain, "debug_draw_enabled", PROPERTY_USAGE_STORAGE), "and stays out of scenes")
+	var format := ClassDB.class_get_property_list("VoxelFormat", true)
+	_ok(_has_usage(format, "_data", PROPERTY_USAGE_STORAGE), "a format is saved through its data")
+	_ok(not _has_usage(format, "_data", PROPERTY_USAGE_EDITOR), "which the inspector leaves alone")
+	_ok(_hint(format, "type_depth") == [PROPERTY_HINT_ENUM, "8bit,16bit,32bit"], "while its channel depths are dropdowns")
+	# The headings sit where upstream puts its groups, ahead of the properties.
+	var names := []
+	for p in terrain:
+		names.append(p.name)
+	_ok(names.find("Bounds") != -1 and names.find("Bounds") < names.find("bounds") and names.find("Collisions") < names.find("generate_collisions"), "a terrain's properties are grouped as upstream groups them")
+	# Dynamic properties are listed by the instance only.
+	var cube: Resource = ClassDB.instantiate("VoxelBlockyModelCube")
+	_ok(_is_saved(cube, "tile_top") and _is_saved(cube, "material_override_0"), "a cube's dynamic `tile_top` and `material_override_0` are saved with it")
+
+
+func _has_usage(properties: Array, name: String, flag: int) -> bool:
+	for p in properties:
+		if p.name == name:
+			return (int(p.usage) & flag) == flag
+	return false
+
+
+func _hint(properties: Array, name: String) -> Array:
+	for p in properties:
+		if p.name == name:
+			return [int(p.hint), String(p.hint_string)]
+	return []
+
+
+func _is_saved(object: Object, name: String) -> bool:
+	for p in object.get_property_list():
+		if p.name == name:
+			return (int(p.usage) & PROPERTY_USAGE_STORAGE) != 0
+	return false
