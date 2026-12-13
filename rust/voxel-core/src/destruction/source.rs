@@ -12,6 +12,39 @@ mod topology;
 
 use bvh::{Bvh, Hit};
 
+// A single large imported mesh should use spare CPU cores. Other bakes
+// already running on the object pool never multiply the helper count.
+static SLAB_HELPERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct SlabPermit(usize);
+
+impl SlabPermit {
+    fn reserve(count: usize, columns: usize) -> Self {
+        use std::sync::atomic::Ordering;
+        if count <= 65_536 || columns < 2 || cfg!(target_arch = "wasm32") {
+            return Self(0);
+        }
+        let cap = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .div_ceil(2)
+            .min(8)
+            - 1;
+        let wanted = (count / 32_768).min(columns).saturating_sub(1);
+        let mut added = 0;
+        let _ = SLAB_HELPERS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            added = cap.saturating_sub(used).min(wanted);
+            Some(used + added)
+        });
+        Self(added)
+    }
+}
+impl Drop for SlabPermit {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            SLAB_HELPERS.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// Limits peak construction memory as well as indices in the hierarchy.
 pub const MAX_SOURCE_TRIANGLES: usize = 1 << 20;
 /// Maximum number of samples in a single tile. Larger objects can bake in tiles.
@@ -185,67 +218,114 @@ impl SourceMesh {
         result
             .try_reserve_exact(count)
             .map_err(|_| "cannot allocate voxel grid")?;
+        result.resize(count, 0);
+        let columns = count / sy as usize;
+        let permits = SlabPermit::reserve(count, columns);
+        if permits.0 == 0 {
+            self.fill_columns(origin, pitch, size, 0, &mut result, device)?;
+        } else {
+            // Derive coordinates from the global sample index, preserving
+            // the exact rounding and ordering of a single-threaded bake.
+            let stride = columns.div_ceil(permits.0 + 1) * sy as usize;
+            std::thread::scope(|scope| -> Result<(), &'static str> {
+                let mut chunks = result.chunks_mut(stride);
+                let Some(first) = chunks.next() else {
+                    return Err("empty object grid");
+                };
+                let mut jobs = Vec::new();
+                for (n, chunk) in chunks.enumerate() {
+                    let offset = (n + 1) * stride;
+                    jobs.push(
+                        std::thread::Builder::new()
+                            .name("RivenGrid".to_owned())
+                            .spawn_scoped(scope, move || {
+                                self.fill_columns(origin, pitch, size, offset, chunk, device)
+                            })
+                            .map_err(|_| "could not start a grid worker")?,
+                    );
+                }
+                self.fill_columns(origin, pitch, size, 0, first, device)?;
+                for job in jobs {
+                    job.join().map_err(|_| "grid worker stopped")??;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(result)
+    }
+
+    fn fill_columns(
+        &self,
+        origin: Vector3f,
+        pitch: f32,
+        size: Vector3i,
+        offset: usize,
+        output: &mut [i16],
+        device: Option<&[f32]>,
+    ) -> Result<(), &'static str> {
         let mut crossings = Vec::new();
         let scale = 256.0 / f64::from(pitch);
         let limit = (32767.0 / scale).powi(2);
-        for z in 0..sz {
-            for x in 0..sx {
-                let mut p = origin + Vector3f::new(x as f32, 0.0, z as f32) * pitch;
-                crossings.clear();
-                let mut failed = false;
-                self.tree.crossings(&self.triangles, p, |hit| {
-                    if crossings.try_reserve(1).is_ok() {
-                        crossings.push(hit);
-                    } else {
-                        failed = true;
-                    }
-                });
-                if failed {
-                    return Err("cannot allocate mesh crossing list");
+        let sy = size.y as usize;
+        for (row, column) in output.chunks_exact_mut(sy).enumerate() {
+            let global = offset / sy + row;
+            let x = global % size.x as usize;
+            let z = global / size.x as usize;
+            let mut p = origin + Vector3f::new(x as f32, 0.0, z as f32) * pitch;
+            crossings.clear();
+            let mut failed = false;
+            self.tree.crossings(&self.triangles, p, |hit| {
+                if crossings.try_reserve(1).is_ok() {
+                    crossings.push(hit);
+                } else {
+                    failed = true;
                 }
-                crossings.sort_unstable_by(|a, b| a.y.total_cmp(&b.y));
-                let mut next = 0;
-                let mut winding = 0;
-                for y in 0..sy {
-                    p.y = origin.y + y as f32 * pitch;
-                    while next < crossings.len() && crossings[next].y <= f64::from(p.y) {
-                        winding += crossings[next].direction;
-                        next += 1;
-                    }
-                    if let Some(values) = device {
-                        let i = result.len();
-                        let d = values[i];
-                        if !d.is_finite() || d.abs() > 2048.0 {
-                            return Err("invalid device distance");
-                        }
-                        if d.abs() >= 1.0 / 256.0 && (d < 0.0) != (winding != 0) {
-                            return Err("device and CPU disagree about mesh interior");
-                        }
-                        if i % 257 != 0 && d.abs() >= 1.0 / 256.0 {
-                            result.push((d * 256.0).round().clamp(-32767., 32767.) as i16);
-                            continue;
-                        }
-                        let exact = self
-                            .tree
-                            .nearest(&self.triangles, p, f64::INFINITY)
-                            .squared
-                            .sqrt()
-                            / f64::from(pitch);
-                        if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
-                            return Err("device distance validation failed");
-                        }
-                    }
-                    let hit = self.tree.nearest(&self.triangles, p, limit);
-                    let magnitude = (hit.squared.sqrt() * scale).round() as i16;
-                    result.push(if winding != 0 && hit.squared > 0.0 {
-                        -magnitude.max(1)
-                    } else {
-                        magnitude
-                    });
+            });
+            if failed {
+                return Err("cannot allocate mesh crossing list");
+            }
+            crossings.sort_unstable_by(|a, b| a.y.total_cmp(&b.y));
+            let mut next = 0;
+            let mut winding = 0;
+            for (y, sample) in column.iter_mut().enumerate() {
+                p.y = origin.y + y as f32 * pitch;
+                while next < crossings.len() && crossings[next].y <= f64::from(p.y) {
+                    winding += crossings[next].direction;
+                    next += 1;
                 }
+                if let Some(values) = device {
+                    let i = global * sy + y;
+                    let d = values[i];
+                    if !d.is_finite() || d.abs() > 2048.0 {
+                        return Err("invalid device distance");
+                    }
+                    if d.abs() >= 1.0 / 256.0 && (d < 0.0) != (winding != 0) {
+                        return Err("device and CPU disagree about mesh interior");
+                    }
+                    if !i.is_multiple_of(257) && d.abs() >= 1.0 / 256.0 {
+                        *sample = (d * 256.0).round().clamp(-32767., 32767.) as i16;
+                        continue;
+                    }
+                    let exact = self
+                        .tree
+                        .nearest(&self.triangles, p, f64::INFINITY)
+                        .squared
+                        .sqrt()
+                        / f64::from(pitch);
+                    if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
+                        return Err("device distance validation failed");
+                    }
+                }
+                let hit = self.tree.nearest(&self.triangles, p, limit);
+                let magnitude = (hit.squared.sqrt() * scale).round() as i16;
+                *sample = if winding != 0 && hit.squared > 0.0 {
+                    -magnitude.max(1)
+                } else {
+                    magnitude
+                };
             }
         }
-        Ok(result)
+        Ok(())
     }
 }
 
