@@ -6,6 +6,10 @@ static var _stone: PhysicsMaterial
 var _hull := false
 var _detail: Node3D
 var volume
+var generation := 0
+var spent := false
+var _incoming := Vector3.ZERO
+var _spin := Vector3.ZERO
 var _encoded := ""
 var source_id: String
 var remaining: float
@@ -24,6 +28,49 @@ func _init() -> void:
 	collision_mask = 0
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM
 	can_sleep = true
+
+
+func arm(depth: int, used: bool, limit: int) -> void:
+	generation = depth
+	spent = used
+	_incoming = linear_velocity
+	_spin = angular_velocity
+	max_contacts_reported = 4 if not spent and depth < limit else 0
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if not max_contacts_reported or spent or freeze:
+		return
+	var strongest := 0.75
+	var target: Node
+	var index := -1
+	var center := state.transform * center_of_mass
+	for i in state.get_contact_count():
+		var collider := state.get_contact_collider_object(i)
+		if not collider is StaticBody3D:
+			continue
+		var point := state.get_contact_collider_position(i)
+		var velocity := _incoming + _spin.cross(point - center) - state.get_contact_collider_velocity_at_position(i)
+		var speed := -velocity.dot(state.get_contact_local_normal(i))
+		if speed > strongest:
+			var candidate = get_parent().contact_target(self, collider, speed)
+			if candidate:
+				strongest = speed
+				index = i
+				target = candidate
+	_incoming = state.linear_velocity
+	_spin = state.angular_velocity
+	if index >= 0:
+		var point := state.get_contact_collider_position(index)
+		var inward := -state.get_contact_local_normal(index)
+		if get_parent().queue_contact(self, target, point, inward, strongest):
+			spent = true
+			_disarm.call_deferred()
+
+
+func _disarm() -> void:
+	if spent:
+		max_contacts_reported = 0
 
 
 func _recycle_tile(coord: Vector3i) -> void:
@@ -46,6 +93,8 @@ func set_detail(node: Node3D, replace_tiles: bool = false) -> void:
 
 
 func retire() -> void:
+	max_contacts_reported = 0
+	spent = true
 	set_detail(null)
 	_hull = false
 	physics_material_override = null
@@ -157,5 +206,6 @@ func snapshot() -> Dictionary:
 	return {
 		"version": 1, "source_id": source_id, "delta": _encoded,
 		"pose": values, "linear": [v.x, v.y, v.z], "angular": [w.x, w.y, w.z],
-		"sleeping": sleeping, "remaining": remaining, "paint": paint, "impact_hull": _hull
+		"sleeping": sleeping, "remaining": remaining, "paint": paint, "impact_hull": _hull,
+		"generation": generation, "spent": spent
 	}

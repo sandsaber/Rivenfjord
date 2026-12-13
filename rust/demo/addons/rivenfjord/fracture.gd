@@ -41,6 +41,10 @@ signal fragments_ready(parts: Array)
 @export_range(0, 128) var max_fragments := 12
 @export_range(1, 65536) var min_samples := 8
 
+## Zero follows material_id. Pin a substrate when material_id is a brush selection.
+@export_enum("From finish:0", "Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6")
+var structural_material := 0
+
 ## When set, the actor installs fragments itself. Do not also call spawn()
 ## from fragments_ready. Use a stable source ID for save and restore.
 @export var debris_pool: Debris
@@ -82,6 +86,8 @@ var _encoded := ""
 var _redraw := false
 var _pumping := false
 var _release_once := false
+var _release_generation := 0
+var last_generation := 0
 var _last_error := ""
 var _bursts: Array[Array] = []
 var _particles: Node3D
@@ -140,7 +146,7 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 	if _tiles or not is_inside_tree() or not is_instance_valid(source) or not source.is_inside_tree() \
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
-	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_impact"):
+	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload"):
 		return _error("Install matching RivenVolume and Rivenfjord add-on versions")
 	var pose_scale := Compute.scale_of(source.global_transform)
 	if pose_scale == Vector3.ZERO:
@@ -318,21 +324,63 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 	return _advance() if _phase == Phase.READY else true
 
 
+func substrate() -> int:
+	return structural_material if structural_material else material_id
+
+
+## Use the incoming speed along the surface normal in m/s. Pass a unit
+## vector into the solid. A sub-threshold hit does not start voxelization.
+func collide(point: Vector3, inward: Vector3, mass_kg: float, closing_speed: float,
+		radius_limit: float, piece_limit: int = 8, generation: int = 0) -> bool:
+	if not _tiles or is_busy() or not inward.is_normalized() or piece_limit < 1 \
+			or generation < 0 or generation > 4 or not is_instance_valid(debris_pool):
+		return false
+	var hit: Dictionary = ClassDB.class_call_static("RivenVolume", "impact_response",
+		substrate(), mass_kg, closing_speed, radius_limit)
+	if hit.is_empty():
+		return false
+	var pieces := mini(hit.pieces, mini(piece_limit, debris_pool.available_count(self)))
+	return _strike(point, point + inward * hit.depth, hit.radius, pieces, inward * hit.momentum, generation, hit.energy_j)
+
+
+## Standing supports are evaluated along local -Y. Supply the mass carried
+## from other actors in kg, excluding this volume's own weight.
+func load_ratio(carried_kg: float = 0.0) -> float:
+	if is_busy() or not volume or not is_instance_valid(debris_pool):
+		return 0.0
+	return volume.load_ratio(substrate(), debris_pool.density, carried_kg)
+
+
+func crush_overload(carried_kg: float = 0.0, generation: int = 0) -> bool:
+	if not _visible_grid or is_busy() or not is_instance_valid(debris_pool) or support_faces < 0 \
+			or max_fragments < 1 or debris_pool.available_count(self) == 0 or not is_finite(carried_kg) or carried_kg < 0:
+		return false
+	_impact = {"carried_kg": carried_kg, "material": substrate(), "generation": clampi(generation, 0, 4)}
+	_redraw = true
+	return _advance()
+
+
 ## Split and transfer the struck material, then release unsupported islands.
 ## Momentum is a world-space impulse in kg m/s. A zero impulse leaves the
 ## pieces to gravity. The pool must have room for the entire handoff.
 func impact(world_point: Vector3, world_end: Vector3, radius: float, pieces: int,
 		momentum: Vector3 = Vector3.ZERO) -> bool:
+	return _strike(world_point, world_end, radius, pieces, momentum, 0)
+
+
+func _strike(world_point: Vector3, world_end: Vector3, radius: float, pieces: int,
+		momentum: Vector3, generation: int, energy_j: float = INF) -> bool:
 	if not _tiles or is_busy() or not is_instance_valid(debris_pool) or not debris_pool.is_inside_tree() \
-			or debris_pool.available_count() == 0 or pieces < 1 or pieces > 16 \
-			or material_id < 1 or material_id > 6 \
+			or debris_pool.available_count(self) == 0 or pieces < 1 or pieces > 16 \
+			or material_id < 1 or material_id > 6 or substrate() < 1 or substrate() > 6 \
 			or not world_point.is_finite() or not world_end.is_finite() or not momentum.is_finite() \
 			or not is_finite(momentum.length()) or not is_finite(radius) or radius <= 0.0:
 		return false
 	if _phase == Phase.COLD and activation == Activation.MANUAL:
 		return _error("Manual activation requires prepare() before editing")
 	_impact = {"point": world_point, "end": world_end, "radius": radius,
-		"pieces": pieces, "momentum": momentum, "material": material_id}
+		"pieces": pieces, "momentum": momentum, "material": substrate(),
+		"generation": generation, "energy_j": energy_j}
 	_redraw = true
 	if _phase == Phase.COLD:
 		return prepare()
@@ -356,6 +404,7 @@ func _abort(reason: String) -> bool:
 	if _tiles:
 		_tiles.discard()
 	_release_once = false
+	_release_generation = 0
 	_pending.clear()
 	_bursts.clear()
 	_redraw = false
@@ -373,10 +422,16 @@ func _abort(reason: String) -> bool:
 	return _error(reason)
 
 
-func release_supports() -> bool:
+func cancel_contact(pool: Debris) -> void:
+	if _publisher == pool and _impact.get("generation", 0) > 0 and _impact.has("point"):
+		_abort("Contact cancelled by the debris pool")
+
+
+func release_supports(generation: int = 0) -> bool:
 	if is_busy() or not _tiles:
 		return false
 	_release_once = true
+	_release_generation = clampi(generation, 0, 4)
 	_redraw = true
 	if _phase == Phase.COLD:
 		return prepare()
@@ -468,6 +523,9 @@ func _step() -> bool:
 		var accepted: bool
 		if _impact.is_empty():
 			accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)
+		elif _impact.has("carried_kg"):
+			accepted = volume.rebuild_overload(_impact.material, _publisher.density, _impact.carried_kg,
+				threaded, faces, max_fragments, min_samples, boxes)
 		else:
 			accepted = volume.rebuild_impact(to_local(_impact.point), to_local(_impact.end),
 				_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes)
@@ -496,7 +554,8 @@ func _stage() -> bool:
 	if not _parts.is_empty() and _with_pool:
 		if not is_instance_valid(_publisher) or not _publisher.is_inside_tree():
 			return _abort("Debris destination was removed")
-		_batch = _publisher.stage(_parts, self, debris_source_id, _stats.impact_pieces)
+		_batch = _publisher.stage(_parts, self, debris_source_id, _stats.impact_pieces,
+			_impact.get("generation", _release_generation))
 	if not _impact.is_empty() and not _batch:
 		return _abort("Insufficient debris capacity for the impact")
 	_phase = Phase.APPLYING
@@ -514,9 +573,11 @@ func _apply() -> bool:
 	if not _apply_tiles() or (_batch and not _batch.ready()):
 		return true
 	if _batch:
-		if not _impact.is_empty():
+		if _impact.has("carried_kg"):
+			_batch.crumble(_stats.impact_pieces, volume.actual_pitch())
+		elif not _impact.is_empty():
 			_batch.disperse(_impact.point, _impact.end, _impact.radius,
-				_impact.momentum, _stats.impact_pieces)
+				_impact.momentum, _stats.impact_pieces, _impact.energy_j)
 		if not _publisher.publish(_batch):
 			return _abort("Debris capacity changed during handoff")
 	_tiles.publish()
@@ -527,12 +588,15 @@ func _apply() -> bool:
 	_redraw = volume.get_mode() != mode
 	var parts := _parts
 	_parts = []
-	if not _impact.is_empty():
+	last_generation = _impact.get("generation", _release_generation)
+	_release_generation = 0
+	var contact_pool := _publisher if _impact.has("point") and last_generation > 0 else null
+	if _impact.has("point"):
 		_bursts.append([_impact.point, _impact.material, _impact.radius])
-		_impact.clear()
+	_impact.clear()
 	if not _batch and _with_pool and not parts.is_empty():
 		# Preserve the queue's eviction policy for ordinary brush cuts.
-		_publisher.spawn(parts, global_transform, material_for, layer, debris_source_id)
+		_publisher.spawn(parts, global_transform, material_for, layer, debris_source_id, last_generation)
 	_batch = null
 	_publisher = null
 	_with_pool = false
@@ -540,6 +604,8 @@ func _apply() -> bool:
 		fragments_ready.emit(parts)
 	_emit_effects()
 	changed.emit()
+	if is_instance_valid(contact_pool):
+		contact_pool.contact_published(self)
 	return true
 
 

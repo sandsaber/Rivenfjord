@@ -70,7 +70,8 @@ def verify(archive, expected_scripts):
         # Test the shipped scripts with only the native add-on installed.
         (project / "tools").mkdir()
         probes = {"destructible": "DESTRUCTIBLE PASS", "fracture": "FRACTURE PASS",
-                  "debris": "DEBRIS PASS", "impact": "IMPACT PASS", "import": "IMPORT PASS"}
+                  "debris": "DEBRIS PASS", "impact": "IMPACT PASS",
+                  "damage": "DAMAGE PASS", "import": "IMPORT PASS"}
         shutil.copy(DEMO / "tools/compute_probe.gd", project / "tools")
         probes["compute"] = "COMPUTE_CHECK "
         commands = []
