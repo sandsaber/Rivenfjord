@@ -8,9 +8,15 @@
 //! are implemented below.
 
 use crate::math::Vector3i;
+use crate::meshers::blocky::shadow_occluders::{generate_shadow_occluders, ShadowOccluderArrays};
+use crate::meshers::blocky::{generate_mesh_tinted, TintMode, TintSampler};
+use crate::meshers::transvoxel::regular::build_regular_mesh_with_textures;
+use crate::meshers::transvoxel::simplify::{simplify_regular_mesh, MeshOptimization};
+use crate::meshers::transvoxel::texturing::{NoTextures, TextureSampler, Textures, TexturingMode};
+use crate::meshers::transvoxel::transition::build_transition_mesh_with_textures;
 use crate::meshers::transvoxel::{
-    build_regular_mesh, build_transition_mesh, BuildRegularMeshParams, Cache, MeshArrays,
-    RegularMesherInput, MAX_PADDING, MIN_PADDING, SIDE_COUNT,
+    BuildRegularMeshParams, Cache, MeshArrays, RegularMesherInput, MAX_PADDING, MIN_PADDING,
+    SIDE_COUNT,
 };
 use crate::meshers::{MesherInput, MesherOutput, Surface, SurfaceArrays, VoxelMesher};
 use crate::storage::funcs;
@@ -185,7 +191,7 @@ impl SdfSample for f32 {
 }
 
 /// Zero-copy typed SDF input over a flat channel slice. This is the
-/// monomorphization target for [`build_regular_mesh`]: the per-type conversion
+/// monomorphization target for [`build_regular_mesh_with_textures`]: the per-type conversion
 /// and the `block_size` strides are known to the compiler, so the inner cell
 /// loop indexes the slice directly with no vtable call, no div/mod index
 /// re-derivation, and no per-sample depth branch.
@@ -236,6 +242,9 @@ pub struct TransvoxelMesher {
     /// suppressed. Mirrors upstream `VoxelMesherTransvoxel::transitions_enabled`
     /// (default enabled).
     transitions_enabled: bool,
+    texturing_mode: TexturingMode,
+    textures_ignore_air_voxels: bool,
+    mesh_optimization: Option<MeshOptimization>,
 }
 
 impl Default for TransvoxelMesher {
@@ -250,6 +259,9 @@ impl TransvoxelMesher {
             sdf_channel: ChannelId::Sdf.index(),
             edge_clamp_margin: 0.0,
             transitions_enabled: true,
+            texturing_mode: TexturingMode::None,
+            textures_ignore_air_voxels: false,
+            mesh_optimization: None,
         }
     }
 
@@ -274,6 +286,26 @@ impl TransvoxelMesher {
     /// `transitions_enabled`).
     pub fn with_transitions_enabled(mut self, enabled: bool) -> Self {
         self.transitions_enabled = enabled;
+        self
+    }
+
+    /// Configure vertex texturing. Mixel4 can exclude air samples from
+    /// texture selection and interpolation, as upstream does.
+    pub fn with_texturing(mut self, mode: TexturingMode, ignore_air: bool) -> Self {
+        self.texturing_mode = mode;
+        self.textures_ignore_air_voxels = ignore_air;
+        self
+    }
+
+    /// Simplify the regular surface using a target triangle ratio and
+    /// normalized geometric error. Transition cells are generated separately.
+    pub fn with_mesh_optimization(mut self, target_ratio: f32, error_threshold: f32) -> Self {
+        if target_ratio.is_finite() && error_threshold.is_finite() {
+            self.mesh_optimization = Some(MeshOptimization {
+                target_ratio: target_ratio.clamp(0.0, 1.0),
+                error_threshold: error_threshold.clamp(0.0, 1.0),
+            });
+        }
         self
     }
 
@@ -307,15 +339,115 @@ impl TransvoxelMesher {
         };
         let transvoxel_input = VoxelBufferTransvoxelInput::new(input.voxels, self.sdf_channel);
         TRANSVOXEL_CACHE.with(|cache| {
-            build_transition_mesh(
-                &transvoxel_input,
-                &params,
-                direction,
-                &mut cache.borrow_mut(),
-                &mut arrays,
-            );
+            let mut cache = cache.borrow_mut();
+            if let Some(textures) = Textures::new(
+                input.voxels,
+                self.texturing_mode,
+                self.textures_ignore_air_voxels,
+            ) {
+                build_transition_mesh_with_textures(
+                    &transvoxel_input,
+                    &params,
+                    direction,
+                    &mut cache,
+                    &mut arrays,
+                    &textures,
+                );
+            } else {
+                build_transition_mesh_with_textures(
+                    &transvoxel_input,
+                    &params,
+                    direction,
+                    &mut cache,
+                    &mut arrays,
+                    &NoTextures,
+                );
+            }
         });
         arrays
+    }
+
+    fn build_cells<T: TextureSampler>(
+        &self,
+        input: &MesherInput<'_>,
+        arrays: &mut MeshArrays,
+        textures: &T,
+    ) -> Option<(i32, i32)> {
+        let params = BuildRegularMeshParams {
+            lod_index: u32::from(input.lod_index),
+            edge_clamp_margin: self.edge_clamp_margin,
+        };
+        let voxels = input.voxels;
+        let transvoxel_input = VoxelBufferTransvoxelInput::new(voxels, self.sdf_channel);
+        TRANSVOXEL_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let typed_ok = match voxels.channel_depth(self.sdf_channel) {
+                ChannelDepth::Bit8 => run_typed_mesher::<i8, _>(
+                    voxels,
+                    self.sdf_channel,
+                    &params,
+                    &mut cache,
+                    arrays,
+                    textures,
+                ),
+                ChannelDepth::Bit16 => run_typed_mesher::<i16, _>(
+                    voxels,
+                    self.sdf_channel,
+                    &params,
+                    &mut cache,
+                    arrays,
+                    textures,
+                ),
+                ChannelDepth::Bit32 => run_typed_mesher::<f32, _>(
+                    voxels,
+                    self.sdf_channel,
+                    &params,
+                    &mut cache,
+                    arrays,
+                    textures,
+                ),
+                ChannelDepth::Bit64 => false,
+            };
+            if !typed_ok {
+                build_regular_mesh_with_textures(
+                    &transvoxel_input,
+                    &params,
+                    &mut cache,
+                    arrays,
+                    textures,
+                );
+            }
+
+            if let Some(settings) = self.mesh_optimization {
+                simplify_regular_mesh(arrays, settings);
+            }
+
+            // Only regular cells contribute to collision. Capture their
+            // prefix before appending the six transition faces.
+            let collision = input
+                .collision_hint
+                .then(|| {
+                    checked_regular_collision_prefix_ends(
+                        arrays.vertices.len(),
+                        arrays.indices.len(),
+                    )
+                })
+                .flatten();
+
+            if input.lod_hint && self.transitions_enabled {
+                for direction in 0..SIDE_COUNT {
+                    build_transition_mesh_with_textures(
+                        &transvoxel_input,
+                        &params,
+                        direction,
+                        &mut cache,
+                        arrays,
+                        textures,
+                    );
+                }
+            }
+            collision
+        })
     }
 }
 
@@ -325,11 +457,13 @@ impl TransvoxelMesher {
 /// is the Rust analogue of C++ `build_regular_mesh_dispatch_sd<T>` +
 /// `Span::reinterpret_cast_to<T>()`: one depth branch + one cast before the
 /// hot loop, no per-sample abstraction.
-fn run_typed_mesher<T: SdfSample + bytemuck::Pod>(
+fn run_typed_mesher<T: SdfSample + bytemuck::Pod, M: TextureSampler>(
     voxels: &VoxelBuffer,
     sdf_channel: usize,
     params: &BuildRegularMeshParams,
+    cache: &mut Cache,
     arrays: &mut MeshArrays,
+    textures: &M,
 ) -> bool {
     let Some(slice) = voxels.channel_typed_slice::<T>(sdf_channel) else {
         return false;
@@ -338,9 +472,7 @@ fn run_typed_mesher<T: SdfSample + bytemuck::Pod>(
         slice,
         block_size: voxels.size(),
     };
-    TRANSVOXEL_CACHE.with(|cache| {
-        build_regular_mesh(&typed_input, params, &mut cache.borrow_mut(), arrays);
-    });
+    build_regular_mesh_with_textures(&typed_input, params, cache, arrays, textures);
     true
 }
 
@@ -354,80 +486,22 @@ impl VoxelMesher for TransvoxelMesher {
             return;
         }
 
-        let params = BuildRegularMeshParams {
-            lod_index: u32::from(input.lod_index),
-            edge_clamp_margin: self.edge_clamp_margin,
+        let mut arrays = input
+            .mesh_arrays_pool
+            .map_or_else(MeshArrays::default, |pool| pool.acquire());
+        let collision = if let Some(textures) = Textures::new(
+            input.voxels,
+            self.texturing_mode,
+            self.textures_ignore_air_voxels,
+        ) {
+            self.build_cells(input, &mut arrays, &textures)
+        } else {
+            self.build_cells(input, &mut arrays, &NoTextures)
         };
-        let transvoxel_input = VoxelBufferTransvoxelInput::new(input.voxels, self.sdf_channel);
-        // B3 (audit §9.6-B3): reuse a pooled `MeshArrays` when the terrain core
-        // supplies a free-list. The pool returns a cleared buffer, and
-        // `build_regular_mesh` appends into it, so reuse is safe. When no pool
-        // is attached, fall back to a fresh allocation.
-        let mut arrays = match input.mesh_arrays_pool {
-            Some(pool) => pool.acquire(),
-            None => MeshArrays::default(),
-        };
-        // B1: depth-dispatch up-front — resolve a typed slice once (mirroring
-        // C++ `build_regular_mesh_dispatch_sd` /
-        // `Span::reinterpret_cast_to<T>()`) and feed it to a monomorphized
-        // `build_regular_mesh`. Falls back to the enum-dispatched typed-slice
-        // adapter (Bit64 / cast miss) when a typed cast isn't available.
-        // Transition meshes stay on that adapter via `&dyn`: they are six
-        // small passes appended after the regular mesh, not the per-voxel hot
-        // loop.
-        let depth = input.voxels.channel_depth(self.sdf_channel);
-        let compression = input.voxels.channel_compression(self.sdf_channel);
-        let typed_ok = compression == Compression::None
-            && match depth {
-                ChannelDepth::Bit8 => {
-                    run_typed_mesher::<i8>(input.voxels, self.sdf_channel, &params, &mut arrays)
-                }
-                ChannelDepth::Bit16 => {
-                    run_typed_mesher::<i16>(input.voxels, self.sdf_channel, &params, &mut arrays)
-                }
-                ChannelDepth::Bit32 => {
-                    run_typed_mesher::<f32>(input.voxels, self.sdf_channel, &params, &mut arrays)
-                }
-                ChannelDepth::Bit64 => false,
-            };
-        TRANSVOXEL_CACHE.with(|cache| {
-            if !typed_ok {
-                build_regular_mesh(
-                    &transvoxel_input,
-                    &params,
-                    &mut cache.borrow_mut(),
-                    &mut arrays,
-                );
-            }
-            // Collision uses only the regular mesh prefix. Transition geometry
-            // is appended below for rendering, but must never enter physics.
-            // Keep the default -1 sentinels if the prefix is empty or cannot be
-            // represented by the C++-compatible i32 range contract.
-            if input.collision_hint {
-                if let Some((vertex_end, index_end)) = checked_regular_collision_prefix_ends(
-                    arrays.vertices.len(),
-                    arrays.indices.len(),
-                ) {
-                    output.collision_surface.submesh_vertex_end = vertex_end;
-                    output.collision_surface.submesh_index_end = index_end;
-                }
-            }
-            // M2.2: build transition meshes on all 6 faces when LOD transitions
-            // are needed (lod_hint = true) and not disabled via the upstream
-            // `transitions_enabled` knob. Transition verts are appended to the
-            // same MeshArrays, producing a watertight surface across LOD seams.
-            if input.lod_hint && self.transitions_enabled {
-                for dir in 0..SIDE_COUNT {
-                    build_transition_mesh(
-                        &transvoxel_input,
-                        &params,
-                        dir,
-                        &mut cache.borrow_mut(),
-                        &mut arrays,
-                    );
-                }
-            }
-        });
+        if let Some((vertex_end, index_end)) = collision {
+            output.collision_surface.submesh_vertex_end = vertex_end;
+            output.collision_surface.submesh_index_end = index_end;
+        }
         // Even an empty transvoxel run produces a surface (zero triangles);
         // match C++ which always emits the surface and lets the caller drop
         // empty ones.
@@ -445,7 +519,7 @@ impl VoxelMesher for TransvoxelMesher {
     }
 
     fn used_channels_mask(&self) -> u32 {
-        1u32 << self.sdf_channel
+        (1u32 << self.sdf_channel) | self.texturing_mode.channels_mask()
     }
 
     fn is_generating_collision_surface(&self) -> bool {
@@ -657,7 +731,9 @@ impl VoxelMesher for CubesMesher {
 /// Voxel-model blocky mesher wrapping the existing `blocky::mesher::generate_mesh`
 /// free function. Reads the `Type` channel as 16-bit voxel ids, looks up each
 /// id in a [`BakedLibrary`] (voxel model library + side-culling matrix), and
-/// emits one surface per material the library uses.
+/// emits one surface per material the library uses. A block with a mesh also
+/// gets a shadow occluder over each of the sides it was asked to cover, when
+/// opaque voxels cover them whole.
 ///
 /// The library is shared via `Arc` so multiple terrain instances can use the
 /// same baked data without re-baking. A library built with
@@ -666,10 +742,84 @@ impl VoxelMesher for CubesMesher {
 pub struct BlockyMesher {
     type_channel: usize,
     library: std::sync::Arc<crate::meshers::blocky::baked_library::BakedLibrary>,
+    settings: std::sync::Arc<BlockyMesherSettings>,
+}
+
+/// The settings of a blocky mesher besides its library. A terrain reads them
+/// at each block it meshes, and they are shared with whatever configures the
+/// mesher, so that a change reaches the next block, as upstream's does.
+#[derive(Debug)]
+pub struct BlockyMesherSettings {
     /// 0fps-style corner ambient occlusion toggle (C++ default `true`).
-    bake_occlusion: bool,
-    /// AO strength (C++ default `0.8`).
-    baked_occlusion_darkness: f32,
+    bake_occlusion: std::sync::atomic::AtomicBool,
+    /// The bits of the AO strength (C++ default `0.8`).
+    baked_occlusion_darkness: std::sync::atomic::AtomicU32,
+    /// The sides a block gets a shadow occluder over: one bit per
+    /// `VoxelMesherBlocky::Side`, negative X first, and none by default.
+    shadow_occluders_mask: std::sync::atomic::AtomicU8,
+    /// A [`TintMode`]: whether the color channel multiplies the colors of the
+    /// models.
+    tint_mode: std::sync::atomic::AtomicU8,
+}
+
+impl Default for BlockyMesherSettings {
+    fn default() -> Self {
+        Self {
+            bake_occlusion: std::sync::atomic::AtomicBool::new(true),
+            baked_occlusion_darkness: std::sync::atomic::AtomicU32::new(0.8f32.to_bits()),
+            shadow_occluders_mask: std::sync::atomic::AtomicU8::new(0),
+            tint_mode: std::sync::atomic::AtomicU8::new(0),
+        }
+    }
+}
+
+impl BlockyMesherSettings {
+    /// Whether the corner ambient occlusion is baked, and its strength.
+    pub fn occlusion(&self) -> (bool, f32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.bake_occlusion.load(Relaxed),
+            f32::from_bits(self.baked_occlusion_darkness.load(Relaxed)),
+        )
+    }
+
+    /// Bake the corner ambient occlusion into the vertex colors or not, at
+    /// `darkness` in 0..1, as the C++ setter clamps it.
+    pub fn set_occlusion(&self, enabled: bool, darkness: f32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.bake_occlusion.store(enabled, Relaxed);
+        self.baked_occlusion_darkness
+            .store(darkness.clamp(0.0, 1.0).to_bits(), Relaxed);
+    }
+
+    /// The sides a block gets a shadow occluder over, one bit per
+    /// `VoxelMesherBlocky::Side`, and none where no bit is set.
+    pub fn shadow_occluders_mask(&self) -> u8 {
+        self.shadow_occluders_mask
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// See [`shadow_occluders_mask`](Self::shadow_occluders_mask).
+    pub fn set_shadow_occluders_mask(&self, mask: u8) {
+        self.shadow_occluders_mask
+            .store(mask, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What multiplies the colors of the models.
+    pub fn tint_mode(&self) -> TintMode {
+        match self.tint_mode.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => TintMode::Raw,
+            _ => TintMode::None,
+        }
+    }
+
+    /// Multiply the colors of the models by what `mode` reads.
+    pub fn set_tint_mode(&self, mode: TintMode) {
+        self.tint_mode.store(
+            u8::from(mode == TintMode::Raw),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
 }
 
 impl BlockyMesher {
@@ -681,9 +831,15 @@ impl BlockyMesher {
         Self {
             type_channel: ChannelId::Type.index(),
             library,
-            bake_occlusion: true,
-            baked_occlusion_darkness: 0.8,
+            settings: std::sync::Arc::new(BlockyMesherSettings::default()),
         }
+    }
+
+    /// Build the mesher over `settings`, which it then shares with whoever
+    /// else holds them.
+    pub fn with_settings(mut self, settings: std::sync::Arc<BlockyMesherSettings>) -> Self {
+        self.settings = settings;
+        self
     }
 
     pub fn with_type_channel(mut self, channel: usize) -> Self {
@@ -691,18 +847,29 @@ impl BlockyMesher {
         self
     }
 
-    pub fn with_occlusion(mut self, enabled: bool, darkness: f32) -> Self {
-        self.bake_occlusion = enabled;
-        // BLOCKY-1 parity: clamp to [0,1] like C++ setter.
-        self.baked_occlusion_darkness = darkness.clamp(0.0, 1.0);
+    pub fn with_occlusion(self, enabled: bool, darkness: f32) -> Self {
+        self.settings.set_occlusion(enabled, darkness);
         self
     }
 
-    /// Fallback per-voxel narrowing (`u64 → u16`) used for the rare Bit32 and
-    /// Bit64 Type channels: `build_blocky_into`'s main path takes zero-copy
-    /// `ChannelData::U8`/`U16` borrows, while these depths narrow through one
-    /// `get_voxel` pass (the blocky mesher only reads the low 16 bits,
-    /// matching C++).
+    /// Give a block a shadow occluder over each side of `mask` that opaque
+    /// voxels cover whole, for a light to cast a shadow from. The bits follow
+    /// `VoxelMesherBlocky::Side`: negative X is 0, positive X 1, negative Y 2,
+    /// positive Y 3, negative Z 4 and positive Z 5.
+    pub fn with_shadow_occluders(self, mask: u8) -> Self {
+        self.settings.set_shadow_occluders_mask(mask);
+        self
+    }
+
+    /// Multiply the color of each model by what [`TintMode`] reads.
+    pub fn with_tint_mode(self, mode: TintMode) -> Self {
+        self.settings.set_tint_mode(mode);
+        self
+    }
+
+    /// Per-voxel narrowing (`u64 → u16`) of a channel stored in 32 or 64 bits:
+    /// [`TypeIds::of`] borrows a channel of 8 or 16 bits, and the blocky mesher
+    /// only reads the low 16 bits of any channel, as the C++ does.
     fn extract_voxel_slice(buffer: &VoxelBuffer, channel: usize) -> Vec<u16> {
         let size = buffer.size();
         let mut out = Vec::with_capacity((size.x as usize) * (size.y as usize) * (size.z as usize));
@@ -717,43 +884,103 @@ impl BlockyMesher {
     }
 }
 
+/// The type channel of a buffer as the slice the blocky mesher and its
+/// occluder generator read. The depth is dispatched once here: a channel
+/// stored in 8 or 16 bits is borrowed without a copy, in the ZXY layout
+/// `generate_mesh` indexes; one kept as a single value, or stored in 32 or 64
+/// bits, is narrowed into a fresh `Vec<u16>`.
+enum TypeIds<'a> {
+    U8(&'a [u8]),
+    U16(&'a [u16]),
+    Narrowed(Vec<u16>),
+}
+
+impl<'a> TypeIds<'a> {
+    fn of(buffer: &'a VoxelBuffer, channel: usize) -> Self {
+        // A channel kept as one value is built in full: the mesher indexes the
+        // slice directly, with no bounds check.
+        if buffer.channel_compression(channel) == Compression::Uniform {
+            let size = buffer.size();
+            let count = (size.x as usize) * (size.y as usize) * (size.z as usize);
+            return Self::Narrowed(vec![buffer.channel_default(channel) as u16; count]);
+        }
+        match buffer.channel_data(channel) {
+            ChannelData::U8(ids) => Self::U8(ids),
+            ChannelData::U16(ids) => Self::U16(ids),
+            _ => Self::Narrowed(BlockyMesher::extract_voxel_slice(buffer, channel)),
+        }
+    }
+}
+
 impl VoxelMesher for BlockyMesher {
     fn build(&self, output: &mut MesherOutput, input: &MesherInput<'_>) {
         let size = input.voxels.size();
+        let padding = 2 * crate::meshers::blocky::mesher::PADDING;
+        if size.x <= padding || size.y <= padding || size.z <= padding {
+            return;
+        }
         let material_count = self.library.indexed_materials_count.max(1) as usize;
         let mut arrays: Vec<crate::meshers::blocky::mesher::BlockyArrays> =
             (0..material_count).map(|_| Default::default()).collect();
-        if input.collision_hint {
-            let mut collision_arrays = crate::meshers::blocky::mesher::BlockyArrays::default();
-            build_blocky_into(
-                &mut arrays,
-                Some(&mut collision_arrays),
-                input.voxels,
-                self.type_channel,
-                size,
-                &self.library,
-                self.bake_occlusion,
-                self.baked_occlusion_darkness,
-            );
+        let mut collision_arrays = input
+            .collision_hint
+            .then(crate::meshers::blocky::mesher::BlockyArrays::default);
+        let (bake_occlusion, baked_occlusion_darkness) = self.settings.occlusion();
+        let tint = TintSampler::create(input.voxels, self.settings.tint_mode());
+        let ids = TypeIds::of(input.voxels, self.type_channel);
+
+        macro_rules! mesh {
+            ($ids:expr) => {
+                generate_mesh_tinted(
+                    &mut arrays,
+                    collision_arrays.as_mut(),
+                    $ids,
+                    size,
+                    &self.library,
+                    bake_occlusion,
+                    baked_occlusion_darkness,
+                    &tint,
+                )
+            };
+        }
+        match &ids {
+            TypeIds::U8(ids) => mesh!(ids),
+            TypeIds::U16(ids) => mesh!(ids),
+            TypeIds::Narrowed(ids) => mesh!(ids),
+        }
+        if let Some(collision_arrays) = collision_arrays {
             output.collision_surface.positions = collision_arrays.positions;
             output.collision_surface.indices = collision_arrays.indices;
-        } else {
-            build_blocky_into(
-                &mut arrays,
-                None,
-                input.voxels,
-                self.type_channel,
-                size,
-                &self.library,
-                self.bake_occlusion,
-                self.baked_occlusion_darkness,
-            );
         }
         for (material_index, arrays) in arrays.into_iter().enumerate() {
             output.surfaces.push(Surface::new(
                 SurfaceArrays::Blocky(arrays),
                 material_index as u16,
             ));
+        }
+
+        // As the C++ does, only a block with a mesh gets occluders: none are
+        // made for empty space, so no neighbor of a block has to be read.
+        let shadow_occluders_mask = self.settings.shadow_occluders_mask();
+        if shadow_occluders_mask != 0 && !output.is_empty() {
+            let mut occluders = ShadowOccluderArrays::default();
+            macro_rules! occlude {
+                ($ids:expr) => {
+                    generate_shadow_occluders(
+                        &mut occluders,
+                        $ids,
+                        size,
+                        &self.library,
+                        shadow_occluders_mask,
+                    )
+                };
+            }
+            match &ids {
+                TypeIds::U8(ids) => occlude!(ids),
+                TypeIds::U16(ids) => occlude!(ids),
+                TypeIds::Narrowed(ids) => occlude!(ids),
+            }
+            output.shadow_occluder = occluders;
         }
     }
 
@@ -766,7 +993,9 @@ impl VoxelMesher for BlockyMesher {
     }
 
     fn used_channels_mask(&self) -> u32 {
-        1u32 << self.type_channel
+        let tint =
+            u32::from(self.settings.tint_mode() == TintMode::Raw) << ChannelId::Color.index();
+        (1u32 << self.type_channel) | tint
     }
 
     fn supports_lod(&self) -> bool {
@@ -778,126 +1007,11 @@ impl VoxelMesher for BlockyMesher {
     }
 }
 
-/// B5 (audit §9.6-B5): dispatch the blocky Type channel depth **once** and feed
-/// `generate_mesh` a typed slice directly (`generate_mesh<T: Copy + Into<u16>>`
-/// is generic), avoiding the per-voxel `get_voxel` copy into a fresh `Vec`.
-/// For the common depths `Bit8`/`Bit16` this is zero-copy; for the rarer
-/// `Bit32`/`Bit64` channels the values are narrowed into a temporary `Vec<u16>`
-/// (the blocky mesher only reads the low 16 bits anyway, matching C++).
-#[allow(clippy::too_many_arguments)] // mirrors the mesher + library config surface
-fn build_blocky_into(
-    arrays: &mut [crate::meshers::blocky::mesher::BlockyArrays],
-    collision_arrays: Option<&mut crate::meshers::blocky::mesher::BlockyArrays>,
-    buffer: &VoxelBuffer,
-    type_channel: usize,
-    size: Vector3i,
-    library: &crate::meshers::blocky::baked_library::BakedLibrary,
-    bake_occlusion: bool,
-    baked_occlusion_darkness: f32,
-) {
-    use crate::meshers::blocky::mesher::{generate_mesh, generate_mesh_with_collision};
-    use crate::storage::{ChannelData, Compression};
-    let cap = (size.x as usize) * (size.y as usize) * (size.z as usize);
-    // Uniform channel: `generate_mesh` indexes the slice directly (no bounds
-    // check), so materialise a full Vec of the default value — matches the
-    // Cubes fallback and the pre-B5 per-voxel `get_voxel` semantics.
-    if buffer.channel_compression(type_channel) == Compression::Uniform {
-        let voxels: Vec<u16> = vec![buffer.channel_default(type_channel) as u16; cap];
-        match collision_arrays {
-            Some(col) => generate_mesh_with_collision(
-                arrays,
-                col,
-                &voxels,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-            None => generate_mesh(
-                arrays,
-                &voxels,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-        }
-        return;
-    }
-    let data = buffer.channel_data(type_channel);
-    match data {
-        // Zero-copy fast paths: the typed storage variant already holds the
-        // widths `generate_mesh` consumes via `T: Into<u16>`.
-        ChannelData::U8(v) => match collision_arrays {
-            Some(col) => generate_mesh_with_collision(
-                arrays,
-                col,
-                v,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-            None => generate_mesh(
-                arrays,
-                v,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-        },
-        ChannelData::U16(v) => match collision_arrays {
-            Some(col) => generate_mesh_with_collision(
-                arrays,
-                col,
-                v,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-            None => generate_mesh(
-                arrays,
-                v,
-                size,
-                library,
-                bake_occlusion,
-                baked_occlusion_darkness,
-            ),
-        },
-        // Rare Bit32/Bit64 channels: narrow to u16 in one pass (still a single
-        // allocation, depth dispatched once — not per voxel).
-        ChannelData::U32(_) | ChannelData::U64(_) => {
-            let voxels = BlockyMesher::extract_voxel_slice(buffer, type_channel);
-            match collision_arrays {
-                Some(col) => generate_mesh_with_collision(
-                    arrays,
-                    col,
-                    &voxels,
-                    size,
-                    library,
-                    bake_occlusion,
-                    baked_occlusion_darkness,
-                ),
-                None => generate_mesh(
-                    arrays,
-                    &voxels,
-                    size,
-                    library,
-                    bake_occlusion,
-                    baked_occlusion_darkness,
-                ),
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        checked_regular_collision_prefix_ends, BlockyMesher, CubesColorMode, CubesMesher,
-        MeshArrays, TransvoxelMesher, TRANSVOXEL_SAMPLE_COUNT,
+        checked_regular_collision_prefix_ends, BlockyMesher, BlockyMesherSettings, CubesColorMode,
+        CubesMesher, MeshArrays, TintMode, TransvoxelMesher, TRANSVOXEL_SAMPLE_COUNT,
     };
     use crate::constants::cube_tables::{Side, CORNER_POSITION, SIDE_CORNERS, SIDE_QUAD_TRIANGLES};
     use crate::math::{Vector2f, Vector3f, Vector3i};
@@ -1572,8 +1686,9 @@ mod tests {
     fn blocky_mesher_handles_uniform_air_block_without_panicking() {
         // Regression for B5: a never-written-to buffer has a `Compression::Uniform`
         // Type channel (empty typed Vec). Before the uniform fallback in
-        // `build_blocky_into` this panicked in `generate_mesh` (index out of
+        // `TypeIds::of` this panicked in `generate_mesh` (index out of
         // bounds on an empty slice). Mirrors `cubes_mesher_emits_empty_surfaces_for_air_block`.
+        // `TypeIds::of` builds such a channel in full.
         let mesher = BlockyMesher::new(empty_blocky_library());
         let voxels = VoxelBuffer::with_size(Vector3i::splat(4));
         let input = MesherInput::new(&voxels, Vector3i::zero(), 0);
@@ -1590,6 +1705,186 @@ mod tests {
         assert_eq!(mesher.minimum_padding(), 1);
         assert_eq!(mesher.maximum_padding(), 1);
         assert_eq!(mesher.used_channels_mask(), 1u32 << ChannelId::Type.index());
+    }
+
+    /// A shadow occluder is one quad over a side of the block that opaque
+    /// voxels cover whole, and only the sides the mask asks for get one. A
+    /// block without a mesh gets none, as in the C++.
+    #[test]
+    fn blocky_mesher_gives_a_covered_block_its_shadow_occluders() {
+        let library = full_cube_blocky_library(true);
+        let channel = ChannelId::Type.index();
+        // A 4³ buffer: cubes in the 2³ interior and in the padding column
+        // past its +X side, air in the rest of the padding. The interior
+        // shows faces to the air, and its +X side is covered whole.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(4));
+        for z in 0..4 {
+            for y in 0..4 {
+                voxels.set_voxel(1, 3, y, z, channel);
+            }
+        }
+        for z in 1..3 {
+            for y in 1..3 {
+                for x in 1..3 {
+                    voxels.set_voxel(1, x, y, z, channel);
+                }
+            }
+        }
+        let build = |mask: u8| {
+            let mesher = BlockyMesher::new(library.clone()).with_shadow_occluders(mask);
+            let mut output = MesherOutput::default();
+            mesher.build(&mut output, &MesherInput::new(&voxels, Vector3i::zero(), 0));
+            assert!(!output.is_empty());
+            output.shadow_occluder
+        };
+
+        let all = build(crate::meshers::blocky::shadow_occluders::MASK_ALL);
+        assert_eq!(all.vertices.len(), 4);
+        assert_eq!(all.indices, vec![0, 1, 2, 0, 2, 3]);
+        for vertex in &all.vertices {
+            assert_eq!(
+                vertex.x, 2.0,
+                "the quad lies on the +X side of the interior"
+            );
+        }
+        let covered = build(crate::meshers::blocky::shadow_occluders::MASK_POSITIVE_X);
+        assert_eq!(covered.vertices, all.vertices);
+        assert!(build(crate::meshers::blocky::shadow_occluders::MASK_NEGATIVE_X).is_empty());
+        assert!(build(0).is_empty());
+    }
+
+    /// The settings are shared: a change made on them reaches the next block
+    /// the mesher builds, which is how a terrain takes a property of its
+    /// mesher changed while it runs.
+    #[test]
+    fn blocky_mesher_reads_its_settings_at_each_build() {
+        let settings = std::sync::Arc::new(BlockyMesherSettings::default());
+        let mesher =
+            BlockyMesher::new(full_cube_blocky_library(true)).with_settings(settings.clone());
+        let channel = ChannelId::Type.index();
+        // Cubes in the interior of a 4³ buffer and past its +X side.
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(4));
+        for z in 0..4 {
+            for y in 0..4 {
+                voxels.set_voxel(1, 3, y, z, channel);
+            }
+        }
+        for z in 1..3 {
+            for y in 1..3 {
+                for x in 1..3 {
+                    voxels.set_voxel(1, x, y, z, channel);
+                }
+            }
+        }
+        let occluders = || {
+            let mut output = MesherOutput::default();
+            mesher.build(&mut output, &MesherInput::new(&voxels, Vector3i::zero(), 0));
+            output.shadow_occluder.vertices.len()
+        };
+        assert_eq!(occluders(), 0);
+        settings.set_shadow_occluders_mask(crate::meshers::blocky::shadow_occluders::MASK_ALL);
+        assert_eq!(occluders(), 4);
+        settings.set_shadow_occluders_mask(0);
+        assert_eq!(occluders(), 0);
+        assert_eq!(mesher.used_channels_mask(), 1u32 << channel);
+        settings.set_tint_mode(TintMode::Raw);
+        assert_eq!(
+            mesher.used_channels_mask(),
+            (1u32 << channel) | (1u32 << ChannelId::Color.index())
+        );
+        assert_eq!(settings.occlusion(), (true, 0.8));
+        settings.set_occlusion(false, 7.0);
+        assert_eq!(settings.occlusion(), (false, 1.0));
+    }
+
+    #[test]
+    fn blocky_mesher_covers_every_side_of_a_block_solid_to_its_padding() {
+        // A 5³ buffer of cubes with one hole in the middle: the hole gives
+        // the block a mesh, and each side of the interior is a pair of cubes.
+        let channel = ChannelId::Type.index();
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(5));
+        for z in 0..5 {
+            for y in 0..5 {
+                for x in 0..5 {
+                    voxels.set_voxel(1, x, y, z, channel);
+                }
+            }
+        }
+        voxels.set_voxel(0, 2, 2, 2, channel);
+        let mesher = BlockyMesher::new(full_cube_blocky_library(true))
+            .with_shadow_occluders(crate::meshers::blocky::shadow_occluders::MASK_ALL);
+        let mut output = MesherOutput::default();
+        mesher.build(&mut output, &MesherInput::new(&voxels, Vector3i::zero(), 0));
+        assert_eq!(output.shadow_occluder.vertices.len(), 24);
+        assert_eq!(output.shadow_occluder.indices.len(), 36);
+    }
+
+    #[test]
+    fn blocky_mesher_gives_no_occluder_to_a_block_without_a_mesh() {
+        // Air everywhere, and a block of cubes so solid that every face of
+        // every cube is culled: neither has a mesh, so neither has an
+        // occluder, covered sides or not.
+        for solid in [false, true] {
+            let mut voxels = VoxelBuffer::with_size(Vector3i::splat(4));
+            if solid {
+                voxels.fill(1, ChannelId::Type.index());
+            }
+            let mesher = BlockyMesher::new(full_cube_blocky_library(true))
+                .with_shadow_occluders(crate::meshers::blocky::shadow_occluders::MASK_ALL);
+            let mut output = MesherOutput::default();
+            mesher.build(&mut output, &MesherInput::new(&voxels, Vector3i::zero(), 0));
+            assert!(output.is_empty());
+            assert!(output.shadow_occluder.is_empty());
+        }
+    }
+
+    /// `TintMode::Raw` multiplies the color of each model by the color
+    /// channel at its voxel, read as four components of 8 bits where the
+    /// channel has 32, and makes the mesher gather that channel.
+    #[test]
+    fn blocky_mesher_tints_the_models_by_the_color_channel() {
+        let library = full_cube_blocky_library(true);
+        let (kind, color) = (ChannelId::Type.index(), ChannelId::Color.index());
+        let build = |tint: TintMode| {
+            let mut voxels = VoxelBuffer::with_size(Vector3i::splat(3));
+            let mut format = VoxelFormat::new();
+            format.depths[color] = ChannelDepth::Bit32;
+            format.configure_buffer(&mut voxels);
+            voxels.set_voxel(1, 1, 1, 1, kind);
+            voxels.fill(0x8040_20ff, color);
+            let mesher = BlockyMesher::new(library.clone()).with_tint_mode(tint);
+            let mut output = MesherOutput::default();
+            mesher.build(&mut output, &MesherInput::new(&voxels, Vector3i::zero(), 0));
+            let colors = match &output.surfaces[0].arrays {
+                SurfaceArrays::Blocky(arrays) => arrays.colors.clone(),
+                _ => unreachable!(),
+            };
+            (mesher.used_channels_mask(), output, colors)
+        };
+        let (plain_mask, plain, plain_colors) = build(TintMode::None);
+        let (tinted_mask, tinted, tinted_colors) = build(TintMode::Raw);
+
+        assert_eq!(
+            plain_colors,
+            vec![crate::math::Color::WHITE; plain_colors.len()]
+        );
+        assert_eq!(
+            tinted_colors,
+            vec![
+                crate::math::Color::new(128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 1.0);
+                tinted_colors.len()
+            ]
+        );
+        // The tint changes the colors and nothing else.
+        match (&plain.surfaces[0].arrays, &tinted.surfaces[0].arrays) {
+            (SurfaceArrays::Blocky(a), SurfaceArrays::Blocky(b)) => {
+                assert_eq!(a.positions, b.positions);
+                assert_eq!(a.indices, b.indices);
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(plain_mask, 1u32 << kind);
+        assert_eq!(tinted_mask, (1u32 << kind) | (1u32 << color));
     }
 
     /// The blocky mesher's two configuration knobs are genuinely honored:

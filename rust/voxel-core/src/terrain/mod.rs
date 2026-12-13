@@ -6,6 +6,7 @@
 //! `terrain/variable_lod/`. Godot `Node3D` / `RenderingServer` glue lives in
 //! the `voxel-gdext` crate.
 
+pub mod a_star_grid_3d;
 pub mod area_finder;
 pub mod replication;
 
@@ -18,6 +19,9 @@ pub mod lod_octree;
 pub mod variable_lod_coverage;
 pub mod voxel_terrain_core;
 
+pub use a_star_grid_3d::{
+    AStarGrid3D, SearchError, SolidSource, VoxelAStarGrid3D, VoxelSolidSource,
+};
 pub use clipbox_coordinator::MeshDemand;
 pub use lod_octree::{LodOctree, OctreeNodeData, OctreeUpdateActions};
 pub use variable_lod_coverage::{
@@ -27,13 +31,14 @@ pub use variable_lod_coverage::{
     RenderTopologyBatch, TopologyOperation, TransitionFace, TransitionMask, VariableLodCoverage,
 };
 pub use voxel_terrain_core::{
-    DataRefField, DebugEditedBlock, DebugMeshBlock, IndeterminateIoResolution,
-    JournalPersistenceState, MeshBlockEntry, MeshLifecycleEventDescriptor, MeshLifecycleEventKind,
-    MeshOutputApplyError, MeshRefField, PairedViewer, PersistenceOperation,
-    PreparedPublicationConflict, SaveFlushError, TerrainDebugSnapshot, UnsavedBlockSave,
-    UnsavedBlockSaveDetails, VariableLodConstructionError, VariableLodCoverageHoldError, ViewerId,
-    ViewerInputError, ViewerState, ViewerUpdate, VoxelEditOutcome, VoxelTerrainCore,
-    VoxelTerrainDataView, VoxelTerrainEvent, VoxelTerrainRuntimeError, VoxelTerrainStats,
+    AreaEditOutcome, DataRefField, DebugEditedBlock, DebugMeshBlock, FullLoadTask,
+    IndeterminateIoResolution, JournalPersistenceState, MeshBlockEntry,
+    MeshLifecycleEventDescriptor, MeshLifecycleEventKind, MeshOutputApplyError, MeshRefField,
+    PairedViewer, PersistenceOperation, PreparedPublicationConflict, SaveFlushError, SaveProgress,
+    TerrainDebugSnapshot, UnsavedBlockSave, UnsavedBlockSaveDetails, VariableLodConstructionError,
+    VariableLodCoverageHoldError, ViewerId, ViewerInputError, ViewerState, ViewerUpdate,
+    VoxelEditOutcome, VoxelTerrainCore, VoxelTerrainDataView, VoxelTerrainEvent,
+    VoxelTerrainRuntimeError, VoxelTerrainStats,
 };
 
 // Task 4/6 integration seam. These zero-runtime function-pointer contracts

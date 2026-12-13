@@ -1,9 +1,7 @@
 //! Transvoxel mesher — Marching Cubes with LOD transitions.
 //!
-//! Ported from `meshers/transvoxel/`. Phase 0 implements the regular-cell
-//! path (`build_regular_mesh`) used to extract a smooth surface from an SDF
-//! voxel volume. Transition meshes (between LOD levels) and the mixel4
-//! texture-blend material mode are migrated in a later sub-phase.
+//! Ported from `meshers/transvoxel/` with regular cells, LOD transition
+//! cells, and the Mixel4 and Single S4 texturing modes.
 //!
 //! ## References
 //! - Eric Lengyel, "Voxel-Based Terrain for Real-Time Virtual Simulations"
@@ -12,6 +10,7 @@
 
 pub mod regular;
 pub mod regular_tables;
+pub(crate) mod simplify;
 pub mod structures;
 pub mod texturing;
 pub mod transition;

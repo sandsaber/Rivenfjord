@@ -1,4 +1,6 @@
 //! Persistent, transactional coverage state for variable-LOD terrain.
+mod transitions;
+
 pub use super::clipbox_coordinator::CoverageFeature;
 use super::clipbox_coordinator::DemandCounts;
 use crate::constants::voxel_constants::MAX_LOD;
@@ -765,8 +767,8 @@ pub(super) struct ValidatedCoveragePreview(CoveragePreview);
 
 impl ValidatedCoveragePreview {
     /// Retire readiness together with a physical mesh removal. Ancestor nodes
-    /// may still carry descendant summaries, so remove only their payload
-    /// identity, not the structural coverage node.
+    /// may still carry descendant summaries. Keep those, but discard empty
+    /// branches so the map scales with current demand and not travel distance.
     pub(super) fn retire_payloads(
         &mut self,
         locations: impl Iterator<Item = MeshBlockLocation>,
@@ -784,11 +786,15 @@ impl ValidatedCoveragePreview {
             {
                 return Err(CoverageInvariantError::InvalidEviction { location });
             }
-            if node.accepted_snapshot.is_none() {
+            let keep_branch = node.branch_is_resident()
+                || node.branch_visual_active_nodes != 0
+                || node.branch_collision_active_nodes != 0;
+            if keep_branch
+                && node.accepted_snapshot.is_none()
+                && node.transition_mask == TransitionMask::NONE
+            {
                 continue;
             }
-            let mut node = node.clone();
-            node.accepted_snapshot = None;
             let unchanged = Arc::ptr_eq(&self.0.base, &self.0.next);
             let next = Arc::make_mut(&mut self.0.next);
             if unchanged {
@@ -797,7 +803,16 @@ impl ValidatedCoveragePreview {
                     .checked_add(1)
                     .ok_or(CoverageInvariantError::RevisionOverflow)?;
             }
-            next.nodes.insert(key, node);
+            if keep_branch {
+                let node = next
+                    .nodes
+                    .get_mut(&key)
+                    .ok_or(CoverageInvariantError::InvalidPartition)?;
+                node.accepted_snapshot = None;
+                node.transition_mask = TransitionMask::NONE;
+            } else {
+                next.nodes.remove(&key);
+            }
         }
         Ok(())
     }
@@ -1038,7 +1053,7 @@ impl VariableLodCoverage {
         &self,
         feature: CoverageFeature,
     ) -> Result<(), CoverageInvariantError> {
-        validate_partition_in(self.lod_count, &self.state, feature, true)
+        validate_partition_in(self.lod_count, &self.state, feature, true, None)
     }
 
     pub(super) fn preview_reconcile(
@@ -1334,6 +1349,12 @@ impl VariableLodCoverage {
             &mut work,
         )?;
         apply_owner_phase(&mut next_nodes, &owner_preparation.deltas, false)?;
+        let transition_masks = transitions::update(
+            self.lod_count,
+            &groups,
+            &next_visual_active,
+            &mut next_nodes,
+        )?;
         logical_change |= !groups.is_empty() || !owner_preparation.deltas.is_empty();
 
         for &key in &normalized.evictions {
@@ -1403,7 +1424,7 @@ impl VariableLodCoverage {
                 topology: RenderTopologyBatch {
                     revision: 0,
                     groups,
-                    transition_masks: Vec::new(),
+                    transition_masks,
                 },
                 hold_deltas: owner_preparation.deltas,
             },
@@ -1517,6 +1538,12 @@ impl VariableLodCoverage {
             &mut work,
         )?;
         apply_owner_phase(&mut next_nodes, &deltas, false)?;
+        let transition_masks = transitions::update(
+            self.lod_count,
+            std::slice::from_ref(&group),
+            &next_visual_active,
+            &mut next_nodes,
+        )?;
         let next_revision = self
             .state
             .revision
@@ -1549,7 +1576,7 @@ impl VariableLodCoverage {
                 topology: RenderTopologyBatch {
                     revision: 0,
                     groups: vec![group],
-                    transition_masks: Vec::new(),
+                    transition_masks,
                 },
                 hold_deltas: deltas,
             },
@@ -3312,18 +3339,35 @@ fn replay_topology_groups(
                 // draft below.
                 pending_joins: OrdMap::new(),
             };
-            validate_partition_in(lod_count, &debug_state, group.feature, false)
-                .map_err(|_| CoverageInvariantError::InvalidTopologyGroup { group_index })?;
+            // The draft keeps the old demand of every node until a group
+            // touches it. A viewer leaving ends the demand of hundreds of
+            // blocks in the batch that retires the root covering them, and
+            // none of those blocks is touched: read by their old demand they
+            // are a hole the root's retirement opens, so the check asks the
+            // batch which of them it still demands.
+            validate_partition_in(
+                lod_count,
+                &debug_state,
+                group.feature,
+                false,
+                Some(&next_nodes),
+            )
+            .map_err(|_| CoverageInvariantError::InvalidTopologyGroup { group_index })?;
         }
     }
     Ok((next_nodes, visual_active, collision_active))
 }
 
+/// `batch_nodes` is the nodes as the whole batch leaves them when `state` is
+/// the draft between two of its groups, and `None` for a settled state. A node
+/// the batch no longer demands is not uncovered when a group removes what
+/// covered it.
 fn validate_partition_in(
     lod_count: u8,
     state: &CoverageState,
     feature: CoverageFeature,
     validate_owner_endpoints: bool,
+    batch_nodes: Option<&OrdMap<CoverageKey, CoverageNode>>,
 ) -> Result<(), CoverageInvariantError> {
     let nodes = &state.nodes;
     let active = active_set(state, feature);
@@ -3347,7 +3391,12 @@ fn validate_partition_in(
         if node.is_active(feature) != active.contains(&key) {
             return Err(CoverageInvariantError::InvalidPartition);
         }
-        if !node.is_demanded(feature) {
+        let demanded_by_batch = batch_nodes.is_none_or(|batch| {
+            batch
+                .get(&key)
+                .is_some_and(|node| node.is_demanded(feature))
+        });
+        if !node.is_demanded(feature) || !demanded_by_batch {
             continue;
         }
         let mut current = Some(key.location());
@@ -4555,6 +4604,146 @@ mod tests {
     }
 
     #[test]
+    fn a_root_may_retire_over_ready_meshes_its_viewer_stopped_demanding() {
+        // A viewer that went far enough to rejoin every leaf still leaves the
+        // leaves' meshes behind, ready. When it leaves, one batch ends the
+        // demand of every block and retires the root that covered them. No
+        // group touches the leaves: the draft their groups are replayed on
+        // keeps their old demand, and the root going must not read as a hole
+        // over them.
+        for feature in [CoverageFeature::Visual, CoverageFeature::Collision] {
+            let root = parent();
+            let mut coverage = VariableLodCoverage::try_new(3).unwrap();
+            let mut near = vec![
+                demand(root, feature_counts(feature, 1, 1, 1)),
+                accepted(root, feature_snapshot(1, feature)),
+            ];
+            for child in children(root) {
+                near.push(demand(child, feature_counts(feature, 1, 1, 1)));
+                near.push(accepted(child, feature_snapshot(10, feature)));
+                for leaf in children(child) {
+                    near.push(demand(leaf, feature_counts(feature, 1, 1, 1)));
+                    near.push(accepted(leaf, feature_snapshot(10, feature)));
+                }
+            }
+            commit(&mut coverage, &near);
+            assert_eq!(coverage.active_locations(feature).len(), 64);
+
+            // Still in sight, too far to be worth their detail: the leaves
+            // join back into the root, and keep their meshes.
+            let blocks = std::iter::once(root)
+                .chain(children(root))
+                .chain(children(root).into_iter().flat_map(children))
+                .collect::<Vec<_>>();
+            commit(
+                &mut coverage,
+                &blocks
+                    .iter()
+                    .map(|block| demand(*block, feature_counts(feature, 1, 1, 0)))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(coverage.active_locations(feature), vec![root]);
+            for leaf in blocks.iter().filter(|block| block.lod_index == 0) {
+                let readiness = coverage.readiness(*leaf);
+                let accepted_revision = match feature {
+                    CoverageFeature::Visual => readiness.visual_accepted_revision,
+                    CoverageFeature::Collision => readiness.collision_accepted_revision,
+                };
+                assert_eq!(accepted_revision, Some(10));
+            }
+            assert_partition(&coverage, feature);
+
+            // The viewer leaves.
+            let result = commit(
+                &mut coverage,
+                &blocks
+                    .iter()
+                    .map(|block| demand(*block, DemandCounts::default()))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(result.topology.groups.len(), 1);
+            assert_eq!(
+                result.topology.groups[0].operation,
+                TopologyOperation::RootDeactivate
+            );
+            assert_eq!(result.topology.groups[0].anchor, root);
+            assert!(coverage.active_locations(feature).is_empty());
+            assert_partition(&coverage, feature);
+        }
+    }
+
+    #[test]
+    fn a_draft_between_groups_does_not_count_a_node_the_batch_stopped_demanding() {
+        let leaf = children(children(parent())[0])[0];
+        let nodes = |demand: DemandCounts| {
+            let mut nodes = OrdMap::new();
+            nodes.insert(
+                CoverageKey::from_location(leaf),
+                CoverageNode {
+                    demand,
+                    branch_resident_nodes: u64::from(demand.resident > 0),
+                    branch_visual_nodes: u64::from(demand.visuals > 0),
+                    accepted_snapshot: Some(snapshot(1, true, false)),
+                    ..CoverageNode::default()
+                },
+            );
+            nodes
+        };
+        let state = |nodes: OrdMap<CoverageKey, CoverageNode>| CoverageState {
+            revision: 1,
+            next_transition_generation: 0,
+            nodes,
+            visual_active: OrdSet::new(),
+            collision_active: OrdSet::new(),
+            pending_joins: OrdMap::new(),
+        };
+        let still_demanded = counts(1, 1, 0, 0, 0);
+        let hole = Err(CoverageInvariantError::InvalidPartition);
+
+        // A demanded, ready leaf with nothing covering it is a hole of a
+        // settled partition.
+        assert_eq!(
+            validate_partition_in(
+                3,
+                &state(nodes(still_demanded)),
+                CoverageFeature::Visual,
+                false,
+                None
+            ),
+            hole
+        );
+        // ...and of the draft between two groups, while the batch demands it.
+        assert_eq!(
+            validate_partition_in(
+                3,
+                &state(nodes(still_demanded)),
+                CoverageFeature::Visual,
+                false,
+                Some(&nodes(still_demanded))
+            ),
+            hole
+        );
+        // The draft keeps its old demand after the batch stopped demanding it,
+        // and then it is no hole.
+        validate_partition_in(
+            3,
+            &state(nodes(still_demanded)),
+            CoverageFeature::Visual,
+            false,
+            Some(&nodes(DemandCounts::default())),
+        )
+        .unwrap();
+        validate_partition_in(
+            3,
+            &state(nodes(still_demanded)),
+            CoverageFeature::Visual,
+            false,
+            Some(&OrdMap::new()),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn nested_joins_replay_fine_to_coarse_to_the_exact_parent_frontier() {
         for feature in [CoverageFeature::Visual, CoverageFeature::Collision] {
             let root = parent();
@@ -5271,6 +5460,77 @@ mod tests {
         assert!(b.result().topology.groups.is_empty());
         assert_eq!(a.work_counters(), b.work_counters());
         assert_eq!(a.work_counters().full_state_iterations, 0);
+    }
+
+    #[test]
+    fn visual_split_updates_the_neighboring_fine_face_without_remeshing() {
+        let mut coverage = VariableLodCoverage::try_new(2).unwrap();
+        let left = loc(Vector3i::new(-1, 0, 0), 1);
+        let right = loc(Vector3i::zero(), 1);
+        let ready = snapshot(1, true, false);
+        let leaf = counts(1, 1, 0, 0, 0);
+        let split = counts(1, 1, 0, 1, 0);
+        let mut inputs = vec![
+            demand(left, split),
+            accepted(left, ready),
+            demand(right, leaf),
+            accepted(right, ready),
+        ];
+        for child in children(left) {
+            inputs.extend([demand(child, leaf), accepted(child, ready)]);
+        }
+        let first = commit(&mut coverage, &inputs).topology;
+        let seam = children(left)
+            .into_iter()
+            .filter(|child| child.position_in_blocks.x == -1)
+            .collect::<Vec<_>>();
+        assert_eq!(first.transition_masks.len(), 4);
+        for child in &seam {
+            let mask = TransitionMask::from_bits(1 << (TransitionFace::PositiveX as u8));
+            assert!(first.transition_masks.contains(&(*child, mask)));
+        }
+        assert!(commit(&mut coverage, &[])
+            .topology
+            .transition_masks
+            .is_empty());
+
+        // A renderer forgets the masks on physical removal. Revisiting
+        // exactly the same seam must send them again, even after an unbuilt
+        // branch has been unloaded alongside the old frontier.
+        let unbuilt = loc(Vector3i::new(4, 0, 0), 1);
+        commit(&mut coverage, &[demand(unbuilt, leaf)]);
+        let retired = [left, right, unbuilt]
+            .into_iter()
+            .chain(children(left))
+            .collect::<Vec<_>>();
+        let exits = retired
+            .iter()
+            .map(|&location| demand(location, DemandCounts::default()))
+            .collect::<Vec<_>>();
+        let mut preview = coverage
+            .preview_reconcile(&exits)
+            .unwrap()
+            .validate_for(&coverage)
+            .unwrap();
+        preview.retire_payloads(retired.into_iter()).unwrap();
+        let _published = preview.publish(&mut coverage);
+        assert!(coverage.state.nodes.is_empty());
+        assert_eq!(
+            commit(&mut coverage, &inputs).topology.transition_masks,
+            first.transition_masks
+        );
+
+        let mut split_neighbor = vec![demand(right, split)];
+        for child in children(right) {
+            split_neighbor.extend([demand(child, leaf), accepted(child, ready)]);
+        }
+        let second = commit(&mut coverage, &split_neighbor).topology;
+        assert_eq!(second.transition_masks.len(), 4);
+        for child in seam {
+            assert!(second
+                .transition_masks
+                .contains(&(child, TransitionMask::NONE)));
+        }
     }
 
     #[test]

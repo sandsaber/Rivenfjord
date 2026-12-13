@@ -1,0 +1,379 @@
+extends Node3D
+
+const HOME := Vector3(11,24,20)
+const TARGET := Vector3(2,12,-30)
+const SEED := 731
+const VIEWS := [
+	[HOME, TARGET],
+	[Vector3(9.8, 14.4, 3.4), Vector3(4, 13.45, 1.3)],
+	[Vector3(1, 7.7, -23), Vector3(7, 2.4, -46)],
+	[Vector3(-35, 7.1, -24), Vector3(-61, 8, -29)],
+	[Vector3(-59, 97, -141), Vector3(9, 12, -43)],
+]
+const NAMES := ["Сосновая бухта","Лесной дом","Северный плёс","Лазурный грот","Горный перевал"]
+const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
+const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
+
+var atmosphere := preload("res://art/atmosphere.gd").new()
+var audio := preload("res://art/soundscape.gd").new()
+var brush := preload("res://art/brush.gd").new()
+var explorer := preload("res://explorer.gd").new()
+var hud := preload("res://hud.gd").new()
+var archive := preload("res://archive.gd").new()
+var coast := preload("res://art/coast.gd").new()
+var jetty := preload("res://art/jetty.gd").new()
+var flora := preload("res://flora/flora.gd").new()
+var cabin := preload("res://cabin/cabin.gd").new()
+var terrain := VoxelLodTerrain.new()
+var viewer := VoxelViewer.new()
+var field := VoxelGeneratorFjord.new()
+var tool: VoxelToolLodTerrain
+var args := OS.get_cmdline_user_args()
+var epoch := Time.get_ticks_usec()
+var playing := false
+var hit: Dictionary = {}
+var action := 0
+var held := 0
+var cooldown := 0.0
+var jump := false
+var radius_index := 3
+var last_edit := 0
+var dirty := false
+var ticket: VoxelSaveCompletionTracker
+var exiting := false
+var pending_exit := false
+var saving_manual := false
+var last_stats := 0
+var demo_mode := ""
+var run: Node
+var stable := 0
+var save_failed := false
+var journal: Dictionary = {}
+
+
+func _ready() -> void:
+	get_tree().auto_accept_quit = false
+	print("RIVENFJORD ", RenderingServer.get_video_adapter_name(), " ",get_viewport().size)
+	for mode in ["--stress", "--capture", "--verify-write", "--verify-read"]:
+		if args.has(mode):
+			demo_mode = mode
+	var directory := "test-controls-%s" % OS.get_process_id() if has_meta("test_controls") else "fjord-v1"
+	if not demo_mode.is_empty():
+		directory = "test-%s" % OS.get_process_id()
+		if demo_mode.begins_with("--verify-"):
+			directory = "verification"
+	archive.open(directory, SEED)
+	VoxelEngine.set_thread_count(8)
+	field.seed = SEED
+	var overlay := CanvasLayer.new()
+	add_child(overlay)
+	overlay.add_child(hud)
+	hud.command.connect(_command)
+	add_child(atmosphere)
+	atmosphere.setup()
+	atmosphere.add_cave_lights()
+	add_child(explorer)
+	explorer.place(HOME,TARGET)
+	var pose = archive.restored.get("pose",[])
+	if demo_mode.is_empty() and pose is Array and pose.size() == 5:
+		var eye := Vector3(pose[0],pose[1],pose[2])
+		if eye.is_finite() and eye.length() < 11600:
+			explorer.place(eye,eye + Vector3.FORWARD)
+			explorer.rotation.y = float(pose[3])
+			explorer.camera.rotation.x = float(pose[4])
+			explorer.confine()
+	terrain.name = "Shore"
+	terrain.voxel_bounds = AABB(Vector3(-8192,-256,-8192), Vector3(16384,512,16384))
+	terrain.set_generator(field)
+	terrain.set_stream(archive.stream)
+	terrain.set_lod_count(5)
+	terrain.set_lod_distance(24)
+	terrain.set_secondary_lod_distance(24)
+	terrain.set_threaded_update_enabled(true)
+	terrain.set_material(atmosphere.terrain_material)
+	terrain.set_collision_lod_count(2)
+	terrain.set_collision_update_delay(0)
+	terrain.set_mesh_upload_budget(6)
+	viewer.view_distance = 192
+	viewer.view_distance_vertical_ratio = .4
+	viewer.position = explorer.camera.global_position
+	terrain.add_child(viewer)
+	add_child(terrain)
+	tool = terrain.get_voxel_tool()
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	add_child(cabin)
+	cabin.setup(archive.restored.get("cabin",{}))
+	add_child(coast)
+	coast.vapor.emitting = cabin.chimney_intact()
+	add_child(jetty)
+	jetty.setup()
+	add_child(flora)
+	flora.setup(field,SEED)
+	for row in archive.cuts:
+		flora.invalidate(Vector3(row[0],row[1],row[2]),row[3])
+	add_child(brush)
+	add_child(audio)
+	audio.setup()
+	hud.muted = archive.restored.get("muted",false)
+	audio.set_muted(hud.muted)
+	if not demo_mode.is_empty():
+		run = preload("res://tools/expedition.gd").new()
+		add_child(run)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
+		_command("exit")
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing and demo_mode.is_empty():
+		_menu(true)
+
+
+func _input(event: InputEvent) -> void:
+	if exiting or not demo_mode.is_empty():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_ESCAPE,KEY_F1]:
+			_menu(not hud.menu)
+			return
+		if not playing or hud.menu:
+			return
+		match event.physical_keycode:
+			KEY_SPACE: jump = true
+			KEY_F:
+				explorer.flying = not explorer.flying
+				explorer.velocity = Vector3.ZERO
+			KEY_L: atmosphere.lamp.visible = not atmosphere.lamp.visible
+			KEY_M:
+				hud.muted = not hud.muted
+				audio.set_muted(hud.muted)
+				hud.notify("Звук выключен" if hud.muted else "Звук включён")
+			KEY_H: hud.hud_hidden = not hud.hud_hidden
+			KEY_F3: hud.metrics = not hud.metrics
+			KEY_F5: save_world(true)
+			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4: travel(event.physical_keycode - KEY_0)
+	if not playing or hud.menu:
+		return
+	if event is InputEventMouseMotion:
+		explorer.look(event.screen_relative)
+	if event is InputEventMouseButton:
+		if not event.pressed:
+			if (held == -1 and event.button_index == MOUSE_BUTTON_LEFT) or (held == 1 and event.button_index == MOUSE_BUTTON_RIGHT):
+				held = 0
+			return
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP: radius_index = mini(5,radius_index+1)
+			MOUSE_BUTTON_WHEEL_DOWN: radius_index = maxi(0,radius_index-1)
+			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT:
+				held = -1 if event.button_index == MOUSE_BUTTON_LEFT else 1
+				action = held
+
+
+func _menu(open: bool) -> void:
+	hud.menu = open
+	action = 0
+	held = 0
+	jump = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+
+
+func _command(key: String) -> void:
+	if exiting:
+		return
+	if key == "discard" and save_failed and not ticket:
+		stop(0)
+	elif key == "exit":
+		pending_exit = true
+		if not ticket:
+			save_world(true)
+	else:
+		_menu(false)
+		if key.is_valid_int():
+			travel(key.to_int())
+
+
+func travel(index: int) -> void:
+	held = 0
+	action = 0
+	explorer.place(VIEWS[index][0],VIEWS[index][1])
+	atmosphere.lamp.visible = index == 3
+	hud.notify(NAMES[index])
+	cooldown = .45
+	hit = {}
+
+
+func _physics_process(delta: float) -> void:
+	if not playing or hud.menu or exiting:
+		return
+	if not demo_mode.is_empty():
+		hit = explorer.aim()
+		return
+	if not explorer.flying:
+		if explorer.walk(delta,jump):
+			audio.step()
+		if explorer.position.y < -100:
+			travel(0)
+	jump = false
+	hit = explorer.aim()
+	cooldown -= delta
+	if action == 0 and cooldown <= 0.0:
+		action = held
+	if cooldown <= 0.0 and action != 0:
+		if hit.is_empty():
+			hud.notify("Подойдите ближе",.75)
+		else:
+			sculpt(hit, action > 0, current_radius())
+		cooldown = .195
+		action = 0
+
+
+func current_radius() -> float:
+	return WOOD_RADII[radius_index] if on_cabin(hit) else GROUND_RADII[radius_index]
+
+
+func on_cabin(contact: Dictionary) -> bool:
+	return not contact.is_empty() and is_instance_valid(contact.collider) and contact.collider.collision_layer == 2
+
+
+func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
+	if contact.is_empty() or not is_instance_valid(contact.collider) or exiting or pending_exit:
+		return false
+	var wood := on_cabin(contact)
+	var pos: Vector3 = contact.position
+	var normal: Vector3 = contact.normal
+	if add and pos.distance_to(explorer.camera.global_position) < radius + .6:
+		hud.notify("Отойдите от поверхности")
+		return false
+	if wood:
+		if not cabin.sculpt(pos,normal,radius,add):
+			return false
+		coast.vapor.emitting = cabin.chimney_intact()
+	else:
+		var center := pos + normal * radius * (.26 if add else -.18)
+		var extent := Vector3.ONE*(radius+2)
+		if not tool.is_area_editable(AABB(center-extent,2*extent)):
+			hud.notify("Подойдите ближе к участку",1.0)
+			return false
+		tool.mode = VoxelTool.MODE_ADD if add else VoxelTool.MODE_REMOVE
+		tool.do_sphere(center, radius)
+		flora.invalidate(center,radius)
+		archive.cuts.append([center.x,center.y,center.z,radius])
+	dirty = true
+	save_failed = false
+	last_edit = Time.get_ticks_msec()
+	audio.strike(wood,add)
+	brush.burst(pos,wood)
+	return true
+
+
+func save_world(manual: bool) -> void:
+	if ticket or exiting:
+		return
+	var eye := explorer.camera.global_position
+	journal = {"seed":SEED, "pose":[eye.x,eye.y,eye.z,explorer.rotation.y,explorer.camera.rotation.x],
+		"cabin":cabin.snapshot(), "muted":hud.muted, "cuts":archive.cuts.duplicate()}
+	ticket = terrain.save_modified_blocks()
+	hud.busy = true
+	saving_manual = manual
+	dirty = false
+
+
+func poll_save() -> void:
+	if not ticket or not ticket.is_complete():
+		return
+	save_failed = ticket.is_aborted() or not archive.commit(journal)
+	ticket = null
+	hud.busy = false
+	if save_failed:
+		dirty = true
+		last_edit = Time.get_ticks_msec()
+		pending_exit = false
+		hud.save_failed = true
+		hud.notify("Запись не удалась. Проверьте место на диске.",6.0)
+		return
+	hud.save_failed = false
+	if pending_exit:
+		if dirty:
+			save_world(true)
+		else:
+			stop(0)
+	elif saving_manual:
+		hud.notify("Мир сохранён")
+
+
+func stop(code: int) -> void:
+	print("Shutdown requested ",code)
+	if exiting:
+		return
+	exiting = true
+	audio.set_muted(true)
+	audio.queue_free()
+	tool = null
+	terrain.queue_free()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await get_tree().create_timer(.40,true,false,true).timeout
+	print("Leaving scene")
+	get_tree().quit(code)
+
+
+func _process(delta: float) -> void:
+	if exiting:
+		return
+	poll_save()
+	if exiting:
+		return
+	if playing and demo_mode.is_empty() and not hud.menu and not pending_exit and explorer.flying:
+		explorer.move_flight(minf(delta,.05))
+	var eye := explorer.camera.global_position
+	viewer.position = eye
+	flora.advance(eye)
+	atmosphere.follow(eye)
+	var cave := smoothstep(2.0,10.0,field.height_at(eye.x,eye.z)-eye.y)
+	atmosphere.set_depth(cave)
+	audio.advance(delta,1.0-smoothstep(0.0,30.0,absf(eye.y)),cave)
+	var now := Time.get_ticks_msec()
+	if not playing:
+		var elapsed := (Time.get_ticks_usec()-epoch)*.001
+		hud.ready_progress = minf(.95,elapsed/850.0)
+		if terrain.get_mesh_block_count()>0 and flora.ready_near(eye) and VoxelEngine.get_stats().thread_pools.general.tasks == 0:
+			stable += 1
+		else:
+			stable = 0
+		if elapsed > 15000 and terrain.get_mesh_block_count() == 0:
+			push_error("No terrain appeared during initial streaming")
+			hud.notify("Ошибка загрузки рельефа")
+			stop(1)
+			return
+		if stable >= 5 or elapsed > 15000:
+			print("PLAYING ",elapsed, " ms, blocks ",terrain.debug_get_data_block_count()," meshes ",terrain.get_mesh_block_count())
+			hud.loading = false
+			playing = true
+			if run:
+				run.begin(self,elapsed)
+			else:
+				_menu(hud.menu)
+				hud.notify(archive.error if archive.error else "WASD   Движение      E / Q   Высота      1–4   Маршруты",5.0)
+		return
+	if dirty and now-last_edit > (8000 if save_failed else 2000):
+		save_world(false)
+	if run:
+		run.advance(delta)
+	hud.pos = eye
+	hud.yaw = explorer.rotation.y
+	hud.radius = current_radius()
+	hud.wood = on_cabin(hit)
+	hud.flying = explorer.flying
+	if cave > .55 or (eye.x < -32 and eye.x > -104 and eye.y < 17 and absf(eye.z+25)<8):
+		hud.place = "Лазурный грот"
+	elif eye.y>60:
+		hud.place = "Горный перевал"
+	elif eye.y<4 or (eye.z < -21 and eye.y < 21):
+		hud.place = "Северный плёс"
+	else:
+		hud.place = "Лесной дом" if eye.distance_to(Vector3(0,14,0)) < 12 else "Сосновая бухта"
+	brush.point({} if hud.hud_hidden or hud.menu else hit,hud.radius)
+	if hud.metrics and now - last_stats >= 250:
+		last_stats = now
+		var renders := get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+		hud.perf = "%d FPS   /   %.2f мс\nXYZ   %.0f   %.0f   %.0f\nБлоки данных    %d\nМеши    %d\nОтрисовки    %d\nВидеопамять    %.0f МБ" % [
+			Engine.get_frames_per_second(),delta*1000,eye.x,eye.y,eye.z,terrain.debug_get_data_block_count(),
+			terrain.get_mesh_block_count(),renders,RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)/1048576.0]

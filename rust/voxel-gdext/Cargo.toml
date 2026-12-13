@@ -20,3 +20,12 @@ serde_json = "1"
 
 [features]
 default = []
+# Optional native codec. Keep the default portable, as in voxel-core.
+zstd = ["voxel-core/zstd"]
+# VoxelGeneratorScript and VoxelStreamScript call their GDScript callbacks on the
+# paging threads, which needs gdext's thread-safe bindings. Those guard every
+# call from Godot: the smallest go from 0.04 µs to about 0.15 µs, and a script
+# that fills a block voxel by voxel takes five times as long. So the two classes
+# are opt-in, and a build has them with
+# `cargo build -p voxel-gdext --features script-callbacks`.
+script-callbacks = ["godot/experimental-threads"]

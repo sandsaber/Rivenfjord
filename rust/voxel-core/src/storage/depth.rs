@@ -2,6 +2,9 @@
 //!
 //! Used by meshers to pick the right template instantiation per-channel.
 
+/// How many depth configurations there are. Matches C++ `VoxelBuffer::DEPTH_COUNT`.
+pub const DEPTH_COUNT: u8 = ChannelDepth::Bit64 as u8 + 1;
+
 /// Bit depth of a single voxel channel. Matches C++ `VoxelBuffer::Depth`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -41,6 +44,17 @@ impl ChannelDepth {
 
     /// Default depth for the SDF channel (`DEFAULT_SDF_CHANNEL_DEPTH`).
     pub const DEFAULT_SDF: ChannelDepth = ChannelDepth::Bit16;
+
+    /// The depth of index `0..DEPTH_COUNT`, or `None` when `value` is none.
+    pub const fn from_index(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(ChannelDepth::Bit8),
+            1 => Some(ChannelDepth::Bit16),
+            2 => Some(ChannelDepth::Bit32),
+            3 => Some(ChannelDepth::Bit64),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -58,5 +72,19 @@ mod tests {
             assert_eq!(ChannelDepth::from_byte_size(d.byte_size()), Some(d));
         }
         assert_eq!(ChannelDepth::from_byte_size(3), None);
+    }
+
+    #[test]
+    fn index_roundtrip() {
+        for d in [
+            ChannelDepth::Bit8,
+            ChannelDepth::Bit16,
+            ChannelDepth::Bit32,
+            ChannelDepth::Bit64,
+        ] {
+            assert_eq!(ChannelDepth::from_index(d as u8), Some(d));
+        }
+        assert_eq!(ChannelDepth::from_index(DEPTH_COUNT), None);
+        assert_eq!(ChannelDepth::from_index(u8::MAX), None);
     }
 }

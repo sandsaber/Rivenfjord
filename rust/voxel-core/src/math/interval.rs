@@ -54,7 +54,18 @@ pub struct OptionalInterval {
 
 impl Interval {
     /// Create `[min, max]`. In debug builds, asserts `min <= max`.
+    ///
+    /// A bound that is not a number bounds nothing, and makes the whole
+    /// range: the analysis of a graph subtracts infinite ranges, which the
+    /// kinds without one give, where the voxels get numbers, and infinity
+    /// less infinity is not one.
     pub fn new(min: f32, max: f32) -> Self {
+        if min.is_nan() || max.is_nan() {
+            return Self {
+                min: f32::NEG_INFINITY,
+                max: f32::INFINITY,
+            };
+        }
         debug_assert!(min <= max, "Interval min > max: {min} > {max}");
         Self { min, max }
     }
@@ -62,12 +73,17 @@ impl Interval {
     /// `[v, v]`. Matches `from_single_value`.
     #[inline]
     pub fn single(v: f32) -> Self {
-        Self { min: v, max: v }
+        Self::new(v, v)
     }
 
     /// `min(a,b)..max(a,b)`. Matches `from_unordered_values`.
     #[inline]
     pub fn from_unordered(a: f32, b: f32) -> Self {
+        // `min` and `max` skip a value that is not a number, and would make
+        // the other one the whole range.
+        if a.is_nan() || b.is_nan() {
+            return Self::infinity();
+        }
         Self::new(funcs::min(a, b), funcs::max(a, b))
     }
 
@@ -310,9 +326,15 @@ pub fn clamp(i: Interval, p_min: Interval, p_max: Interval) -> Interval {
     Interval::new(p_min.min, p_max.max)
 }
 
-/// `lerp` over intervals. Matches `lerp`.
+/// `lerp` over intervals. Matches `lerp`, for a weight within `0..1`.
+///
+/// A weight above 1 extrapolates, and what it gives the two ends of `a` then
+/// comes out the other way round: taken from there, as upstream does, the two
+/// ends of the result are swapped, and the range says the values all lie on
+/// one side of the iso-surface where they straddle it. A block is filled
+/// uniformly that is not. Outside `0..1` every corner of the box is taken.
 pub fn lerp(a: Interval, b: Interval, t: Interval) -> Interval {
-    if t.is_single_value() {
+    if t.is_single_value() && (0.0..=1.0).contains(&t.min) {
         return Interval::new(
             funcs::lerp_f32(a.min, b.min, t.min),
             funcs::lerp_f32(a.max, b.max, t.min),
@@ -341,6 +363,16 @@ pub fn sin(i: Interval) -> Interval {
     }
 }
 
+/// `cos` over an interval. Matches `cos` (the whole of `[-1, 1]` for a range).
+#[inline]
+pub fn cos(i: Interval) -> Interval {
+    if i.is_single_value() {
+        Interval::single(funcs::cos_f32(i.min))
+    } else {
+        Interval::new(-1.0, 1.0)
+    }
+}
+
 /// `atan` over an interval (monotonic). Matches `atan`.
 #[inline]
 pub fn atan(t: Interval) -> Interval {
@@ -363,15 +395,23 @@ pub fn round(i: Interval) -> Interval {
     Interval::new(funcs::floor_f32(i.min + 0.5), funcs::floor_f32(i.max + 0.5))
 }
 
-/// `snapped` to a step. Matches `snapped`.
+/// `snapped` to a step. Matches `snapped`: a step of zero leaves the value as
+/// it is, as `snapped` does.
 #[inline]
 pub fn snapped(value: Interval, step: Interval) -> Interval {
+    if step.is_single_value() && step.min == 0.0 {
+        return value;
+    }
     floor(value / step + Interval::single(0.5)) * step
 }
 
-/// `wrapf`. Matches `wrapf`.
+/// `wrapf`. Matches `wrapf`: a length that is zero to within epsilon gives
+/// zero, as `wrapf` does.
 #[inline]
 pub fn wrapf(x: Interval, d: Interval) -> Interval {
+    if d.is_single_value() && funcs::is_zero_approx(d.min) {
+        return Interval::single(0.0);
+    }
     x - d * floor(x / d)
 }
 
@@ -441,22 +481,21 @@ pub fn get_length3(x: Interval, y: Interval, z: Interval) -> Interval {
     sqrt(squared(x) + squared(y) + squared(z))
 }
 
-/// Integer power of an interval. Matches `powi`.
+/// Integer power of an interval. Matches `powi`. The ends are multiplied out
+/// as [`crate::generators::graph`] takes a power, so a value lies in the range
+/// to the bit.
 pub fn powi(x: Interval, pi: i32) -> Interval {
-    if pi >= 0 {
-        let pf = pi as f32;
-        if pi % 2 == 1 {
+    if let Ok(power) = u32::try_from(pi) {
+        let power_of = |value: f32| funcs::powi_multiplied(value, power);
+        if power % 2 == 1 {
             // Odd: ascending.
-            Interval::new(funcs::pow_f32(x.min, pf), funcs::pow_f32(x.max, pf))
+            Interval::new(power_of(x.min), power_of(x.max))
         } else if x.min < 0.0 && x.max > 0.0 {
-            Interval::new(
-                0.0,
-                funcs::max(funcs::pow_f32(x.min, pf), funcs::pow_f32(x.max, pf)),
-            )
+            Interval::new(0.0, funcs::max(power_of(x.min), power_of(x.max)))
         } else if x.max <= 0.0 {
-            Interval::new(funcs::pow_f32(x.max, pf), funcs::pow_f32(x.min, pf))
+            Interval::new(power_of(x.max), power_of(x.min))
         } else {
-            Interval::new(funcs::pow_f32(x.min, pf), funcs::pow_f32(x.max, pf))
+            Interval::new(power_of(x.min), power_of(x.max))
         }
     } else {
         // Negative integer powers not implemented.
@@ -632,6 +671,104 @@ mod tests {
     }
 
     #[test]
+    fn lerp_holds_every_weight_in_and_out_of_its_range() {
+        // Within 0..1 the result lies between what the weight gives the two
+        // ends, and is that value where all three are one value.
+        assert_eq!(
+            lerp(
+                Interval::new(0.0, 10.0),
+                Interval::single(20.0),
+                Interval::single(0.25)
+            ),
+            Interval::new(5.0, 12.5)
+        );
+        assert_eq!(
+            lerp(
+                Interval::single(2.0),
+                Interval::single(6.0),
+                Interval::single(0.25)
+            ),
+            Interval::single(3.0)
+        );
+        // Outside it extrapolates: a mix of [0, 10] and 20 by 2 is `40 - a`,
+        // so [30, 40] (not that pair the other way round, as upstream's form
+        // gives it), and by -1 it is `2a - 20`.
+        assert_eq!(
+            lerp(
+                Interval::new(0.0, 10.0),
+                Interval::single(20.0),
+                Interval::single(2.0)
+            ),
+            Interval::new(30.0, 40.0)
+        );
+        assert_eq!(
+            lerp(
+                Interval::new(0.0, 10.0),
+                Interval::single(20.0),
+                Interval::single(-1.0)
+            ),
+            Interval::new(-20.0, 0.0)
+        );
+        // A weight that is a range reaching outside 0..1 takes every corner.
+        assert_eq!(
+            lerp(
+                Interval::new(0.0, 10.0),
+                Interval::single(20.0),
+                Interval::new(1.0, 2.0)
+            ),
+            // 20 at a weight of 1, `40 - a` at 2
+            Interval::new(20.0, 40.0)
+        );
+        // What it is for: a range that straddles zero still says so. The two
+        // ends swapped, it would read as all above zero.
+        let straddling = lerp(
+            Interval::new(-5.0, 15.0),
+            Interval::single(0.0),
+            Interval::single(2.0),
+        );
+        assert_eq!(straddling, Interval::new(-15.0, 5.0));
+        assert!(straddling.contains_value(0.0));
+        assert!(straddling.min <= 0.0 && straddling.max >= 0.0);
+        // Every sample of the box lies in the result, whichever weight.
+        let ends = [
+            (-4.0f32, 2.0f32),
+            (-4.0, 7.5),
+            (0.5, 2.0),
+            (0.5, 7.5),
+            (3.0, 7.5),
+            (2.0, 2.0),
+        ];
+        for &(a_min, a_max) in &ends {
+            for &(b_min, b_max) in &ends {
+                for (t_min, t_max) in [
+                    (-2.0f32, -2.0),
+                    (-3.0, 0.5),
+                    (0.25, 0.25),
+                    (0.0, 1.0),
+                    (1.5, 4.0),
+                ] {
+                    let range = lerp(
+                        Interval::new(a_min, a_max),
+                        Interval::new(b_min, b_max),
+                        Interval::new(t_min, t_max),
+                    );
+                    for a in [a_min, (a_min + a_max) * 0.5, a_max] {
+                        for b in [b_min, (b_min + b_max) * 0.5, b_max] {
+                            for t in [t_min, (t_min + t_max) * 0.5, t_max] {
+                                let value = funcs::lerp_f32(a, b, t);
+                                assert!(
+                                    range.contains_value(value),
+                                    "lerp({a}, {b}, {t}) = {value} outside {range:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn squared_straddling_zero() {
         // [-1, 2]² includes 0 -> [0, max(1,4)] = [0,4].
         let r = squared(Interval::new(-1.0, 2.0));
@@ -675,5 +812,26 @@ mod tests {
         // First quadrant only: result stays in [0, π/2].
         let r = atan2(Interval::new(1.0, 2.0), Interval::new(1.0, 2.0), None);
         assert!(r.min >= -1e-5 && r.max <= PI_F32 / 2.0 + 1e-5);
+    }
+
+    /// A bound that is not a number makes the whole range: an operation on
+    /// infinite ranges gives one where the voxels get numbers, and such a
+    /// range concludes nothing, neither a clip nor a single value.
+    #[test]
+    fn a_bound_that_is_not_a_number_makes_the_whole_range() {
+        for (min, max) in [(f32::NAN, f32::NAN), (f32::NAN, 5.0), (-5.0, f32::NAN)] {
+            let range = Interval::new(min, max);
+            assert_eq!(range, Interval::infinity());
+            assert!(!range.is_single_value());
+        }
+        // Infinity less infinity, as the analysis of a graph comes to it.
+        let whole = Interval::infinity();
+        assert_eq!(whole - whole, Interval::infinity());
+        assert_eq!(Interval::single(f32::NAN), Interval::infinity());
+        assert_eq!(
+            Interval::from_unordered(f32::NAN, 2.0),
+            Interval::infinity()
+        );
+        assert_eq!(Interval::new(-5.0, 5.0), Interval::new(-5.0, 5.0));
     }
 }

@@ -61,8 +61,18 @@ fn pump_until_resident(core: &mut VoxelTerrainCore, viewers: &[ViewerUpdate]) {
 
 #[test]
 fn variable_lod_try_process_overlaps_workers_without_races() {
+    process_with_workers(false);
+}
+
+#[test]
+fn variable_lod_threaded_planner_overlaps_workers_without_races() {
+    process_with_workers(true);
+}
+
+fn process_with_workers(threaded: bool) {
     let stream = Arc::new(MemoryStream::new());
     let mut core = make_variable_terrain(stream);
+    core.set_threaded_update_enabled(threaded).unwrap();
     let view = core.data();
     let snapshots = Arc::new(AtomicUsize::new(0));
 
@@ -87,16 +97,19 @@ fn variable_lod_try_process_overlaps_workers_without_races() {
             let _ = core.try_process(&moved).unwrap();
             core.wait_for_pending_tasks();
         }
+        let mut unloaded = false;
         for _ in 0..16 {
             let events = core.try_process(&[]).unwrap();
             if events
                 .iter()
                 .any(|e| matches!(e, VoxelTerrainEvent::DataBlockUnloaded(_)))
             {
+                unloaded = true;
                 break;
             }
             core.wait_for_pending_tasks();
         }
+        assert!(unloaded);
     });
 
     assert!(snapshots.load(Ordering::SeqCst) > 0);

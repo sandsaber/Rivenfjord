@@ -11,6 +11,8 @@
 //! - `mesh_block_bench` — all-resident data dispatched through the real
 //!   `ThreadedTaskRunner`: paging throughput including task scheduling.
 //! - this bench — raw worker scaling with generator gap-fill in the loop.
+//! - `graph_bench` — the generator alone, on a graph that costs what one of
+//!   a terrain's does; the generator of this bench costs nothing.
 //!
 //! Two groups:
 //! - `block_task/single` — single-threaded gather+mesh of one block.
@@ -182,11 +184,10 @@ fn bench_block_task_single(c: &mut Criterion) {
 /// throughput as blocks/sec — the "does it scale past one core?" check.
 ///
 /// Candidates are inset one block from the volume faces (so no neighbour is
-/// clipped by bounds and every gather queues the full 3×3×3) and exclude the
-/// 3×3×3 neighbourhood of the resident origin block (so no neighbour is
-/// copied from residency): every block generates all 27 neighbours and per-
-/// block work is identical across threads — the wall-clock comparison
-/// measures parallelism, not workload skew.
+/// clipped by bounds) and exclude the 3×3×3 neighbourhood of the resident
+/// origin block. Every task generates the same padded volume, split across
+/// the center and 26 neighbouring regions. Only the samples inside that
+/// volume are generated, including at the edges and corners.
 fn bench_block_task_mt(c: &mut Criterion) {
     let block_size = 16;
     let (data, meshing_dep) = sphere_setup(block_size);

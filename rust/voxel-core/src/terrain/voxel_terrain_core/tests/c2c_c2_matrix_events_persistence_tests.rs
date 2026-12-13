@@ -566,6 +566,7 @@ fn fixed_lod_feature_activity_changes_on_process_without_remesh() {
         core.data.with_lod_map_mut(0, |map| {
             map.get_block_mut(position).unwrap().viewers.set_exact(1);
         });
+        core.loaded_data_residency[0].insert(position, DataResidencyRefs::with_resident_viewers(1));
     }
 
     let features = MeshBuildFeatures {
@@ -633,7 +634,6 @@ fn fixed_lod_feature_activity_changes_on_process_without_remesh() {
             true,
         ),
         (both, true, false),
-        (MeshDemand::default(), true, true),
     ];
     for (expected_topology_revision, (demand, visual_changes, collision_changes)) in
         (core.next_render_topology_revision..).zip(transitions)
@@ -715,6 +715,43 @@ fn fixed_lod_feature_activity_changes_on_process_without_remesh() {
         assert_eq!(Arc::strong_count(&target_pool), pool_strong_count);
         assert_eq!(Arc::strong_count(&target_upload), upload_strong_count);
     }
+
+    // Dropping both features also releases the meshes and their data halo.
+    let revision = core.next_render_topology_revision;
+    let events = core
+        .try_process(&[ViewerUpdate {
+            demand: MeshDemand::default(),
+            ..update
+        }])
+        .unwrap();
+    let mut unloaded = Vec::new();
+    let mut exited = Vec::new();
+    let mut topology = None;
+    for event in &events {
+        match event {
+            VoxelTerrainEvent::DataBlockUnloaded(location) => unloaded.push(location.position),
+            VoxelTerrainEvent::MeshBlockExited(location) => exited.push(*location),
+            VoxelTerrainEvent::RenderTopologyChanged(batch) => {
+                assert!(topology.replace(batch).is_none())
+            }
+            other => panic!("unexpected event on release: {other:?}"),
+        }
+    }
+    let batch = topology.unwrap();
+    assert_eq!(batch.revision, revision);
+    assert!(batch.visual_activations().is_empty());
+    assert!(batch.collision_activations().is_empty());
+    assert_eq!(sorted_locations(batch.visual_deactivations()), locations);
+    assert_eq!(sorted_locations(batch.collision_deactivations()), locations);
+    assert_eq!(sorted_locations(exited), locations);
+    assert_eq!(unloaded.len(), 64 - 8);
+    assert!(unloaded.iter().all(|p| !state.mesh_box.contains_point(*p)));
+    assert_eq!(core.data().block_positions(0).len(), 8);
+    assert!(core.mesh_maps[0].is_empty());
+    assert_eq!(core.next_mesh_revision, mesh_revision_before);
+    assert_eq!(core.blocks_pending_update[0], pending_mesh_before);
+    assert_eq!(core.pending_task_count(), 0);
+    assert_eq!(Arc::strong_count(&target_upload), upload_strong_count - 1);
 }
 
 fn stage_conflicting_load_completion(

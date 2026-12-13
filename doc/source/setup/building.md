@@ -14,14 +14,27 @@ The engine ships as a **native GDExtension**: a compiled shared library
 - **Rust toolchain** — the workspace pins Rust 1.96.1 in
   `rust/rust-toolchain.toml`; `rustup` installs it automatically on first
   `cargo` invocation.
-- A **C++ compiler** for the target platform (GCC/Clang on Linux, MSVC on
-  Windows, Xcode CLT on macOS). The engine core is pure Rust, but the Godot
-  binding links `godot-cpp`, which is C++.
+- A **linker** for the target platform: the usual toolchain of the platform
+  (GCC or Clang on Linux, the MSVC build tools on Windows, Xcode's command-line
+  tools on macOS, the NDK on Android). There is no C++ to compile: the binding
+  uses [gdext](https://godot-rust.github.io), which talks to Godot through its
+  C interface and makes its own declarations from that interface header while
+  it builds.
 - **Godot 4.7+** to run the result (the binding is built against API 4.7).
 
 ## Desktop builds
 
-All commands run from the `rust/` directory.
+Run the desktop packager from `rust/` with Python 3 and Godot on PATH.
+It verifies the release ZIP in a fresh Godot project and writes it to
+`target/packages/`.
+
+```sh
+python3 scripts/package-desktop.py
+```
+
+Add `--script-callbacks` for script generators and streams, or `--zstd`
+for Zstandard support. The latter requires a C compiler. Both can be enabled
+together. For the shared library alone, run the following command.
 
 ```sh
 cargo build -p voxel-gdext --release
@@ -34,31 +47,36 @@ cargo build -p voxel-gdext --release
 | macOS arm64 | `rust/target/release/libvoxel_gdext.dylib` |
 
 Always use `--release` for real use: the release profile enables
-`opt-level = 3`, fat LTO and `panic = "unwind"` (≈5 MB). Debug builds are
-≈200 MB and much slower.
+`opt-level = 3`, fat LTO and `panic = "unwind"`, and gives a library of about
+14 MB on Linux x86_64, symbols included. Debug builds are about 370 MB and
+much slower.
 
 ## Mobile builds
 
-- **Android**: requires the NDK (r29+). Use the bundled helper, which works
-  around a rustc↔NDK LLVM-version skew:
+- **Android**: requires the NDK (verified with r30, which like r29 ships
+  LLVM 21). Use the bundled helper, which works around the LLVM-version skew
+  with `rustc`:
 
   ```sh
-  export ANDROID_NDK_HOME="$ANDROID_SDK/ndk/29.0.14206865"
+  export ANDROID_NDK_HOME="$ANDROID_SDK/ndk/30.0.16248370"
   ./scripts/android-build.sh                         # aarch64 device .so
   ./scripts/android-build.sh --target x86_64-linux-android   # emulator
+  ./scripts/android-build.sh --strip                 # 14 MB down to 11.4 MB
   ```
 
 - **iOS**: `rustup target add aarch64-apple-ios`, then
   `cargo build -p voxel-gdext --target aarch64-apple-ios --release`
-  (Xcode required for the `godot-cpp` link step).
+  (Xcode's linker is needed for the `.dylib`).
 
 The engine core itself (`voxel-core`) is pure Rust and cross-compiles to
-Android/iOS/WASM targets with `rustc` alone — no SDK needed.
+Android with `rustc` alone (`cargo build -p voxel-core --target
+aarch64-linux-android` needs no NDK: a library is not linked). It has no C
+dependency in its default build.
 
 ## Verifying the build
 
 ```sh
-cargo test --workspace        # 1494 tests (unit + parity + integration + stress)
+cargo test --workspace        # unit, parity and integration tests
 cargo clippy --workspace --all-targets
 cargo fmt --check
 ```
@@ -67,10 +85,11 @@ To verify the extension actually loads in Godot, run the shipped smoke tests
 (requires `godot` 4.7+ on `PATH`):
 
 ```sh
-cd rust
 ./voxel-gdext/smoke_test/run_smoke_test.sh
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
 ```
 
-This builds the library, then runs a real Godot project: class-registration
-checks, and a terrain paging scene that generates mesh blocks over real
-frames.
+The second command includes the GDScript callback scene and runs all nineteen checks.
+class registration, terrain paging, editing, the LOD terrain, blocky terrain,
+the graph function, instancing with colliders, modifiers, replication and the
+persistence of every stored property. It needs Godot 4.7 or later.

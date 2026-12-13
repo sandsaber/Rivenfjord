@@ -264,17 +264,17 @@ func _exercise_invalid_calls(terrain: Node3D, edited_voxel: Vector3i) -> void:
 				for x in range(4):
 					var cell_index := x + y * 4 + z * 16
 					var seeded_value := 1 + ((cell_index + channel * 17) % 127)
-					buffer.set_voxel(x, y, z, channel, seeded_value)
+					buffer.set_voxel(seeded_value, x, y, z, channel)
 	var values_before := _snapshot_buffer_values(buffer)
 
 	buffer.create(-1, 4, 4)
 	buffer.create(2147483647, 4, 4)
-	buffer.set_voxel(1, 1, 1, -1, 255)
-	buffer.set_voxel(1, 1, 1, 8, 255)
-	buffer.set_voxel(-1, 0, 0, 0, 255)
-	buffer.set_voxel(4, 3, 3, 0, 255)
-	buffer.set_voxel(0, -1, 1, 7, 255)
-	buffer.set_voxel(3, 4, 2, 7, 255)
+	buffer.set_voxel(255, 1, 1, 1, -1)
+	buffer.set_voxel(255, 1, 1, 1, 8)
+	buffer.set_voxel(255, -1, 0, 0)
+	buffer.set_voxel(255, 4, 3, 3)
+	buffer.set_voxel(255, 0, -1, 1, 7)
+	buffer.set_voxel(255, 3, 4, 2, 7)
 	buffer.fill_channel(8, 255)
 	buffer.clear_channel(-1, 255)
 	var values_after := _snapshot_buffer_values(buffer)
@@ -388,7 +388,10 @@ func _run_lifecycle_checks() -> void:
 		# (the old `after != before or after < 0.0` form passed vacuously
 		# whenever the pre-edit voxel was already solid).
 		assert(bool(terrain.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, 1.0)))
-		tool.do_sphere(Vector3(edit_voxel.x, edit_voxel.y, edit_voxel.z), 1.5, 0)
+		# The canonical tool starts on the TYPE channel: an SDF brush must
+		# select it first.
+		tool.set_channel(int(VoxelBuffer.CHANNEL_SDF))
+		tool.do_sphere(Vector3(edit_voxel.x, edit_voxel.y, edit_voxel.z), 1.5)
 		var after := float(terrain.get_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z))
 		_ok(after < 0.0, "VoxelToolTerrain.do_sphere solidifies a +1 SDF voxel (after=%f)" % after)
 		edited_value = after
@@ -527,6 +530,715 @@ func _run_persistence_checks() -> void:
 		)
 
 
+func _run_volume_contract() -> void:
+	_ok(ClassDB.class_exists("VoxelNode") and not ClassDB.can_instantiate("VoxelNode"),
+		"VoxelNode is registered as an abstract class")
+	# gdext registers these three classes separately. Check the common API
+	# through ClassDB before exercising the implementations on both terrains.
+	var flags := {
+		"NODE_CONVERSION_INCLUDE_INSTANCER": 1,
+		"NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS": 2,
+		"NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES": 4,
+	}
+	for type in ["VoxelNode", "VoxelTerrain", "VoxelLodTerrain"]:
+		var properties := {}
+		for prop in ClassDB.class_get_property_list(type, true):
+			properties[prop.name] = prop.usage
+		var missing: Array[String] = []
+		for key in ["stream", "generator", "mesher", "format", "gi_mode", "cast_shadow", "render_layers_mask"]:
+			var accessor: String = "shadow_casting" if key == "cast_shadow" else key
+			if (int(properties.get(key, 0)) & PROPERTY_USAGE_DEFAULT) != PROPERTY_USAGE_DEFAULT \
+					or not ClassDB.class_has_method(type, "get_" + accessor, true) \
+					or not ClassDB.class_has_method(type, "set_" + accessor, true):
+				missing.append(key)
+		for method in ["get_voxel_tool", "save_modified_blocks", "convert_to_nodes"]:
+			if not ClassDB.class_has_method(type, method, true):
+				missing.append(method)
+		for flag in flags:
+			if not ClassDB.class_has_integer_constant(type, flag) \
+					or ClassDB.class_get_integer_constant(type, flag) != flags[flag]:
+				missing.append(flag)
+		_ok(missing.is_empty(), "%s exposes the VoxelNode API (missing or invalid %s)" % [type, missing])
+
+	var generator := VoxelGeneratorFlat.new()
+	var mesher := VoxelMesherTransvoxel.new()
+	var stream := VoxelStreamMemory.new()
+	var layout := VoxelFormat.new()
+	for volume in [VoxelTerrain.new(), VoxelLodTerrain.new()]:
+		var label: String = volume.get_class()
+		volume.set_stream(stream)
+		volume.set_generator(generator)
+		volume.set_mesher(mesher)
+		volume.set_format(layout)
+		volume.set_gi_mode(2)
+		volume.set_shadow_casting(3)
+		volume.set_render_layers_mask(5)
+		volume.set_generator(mesher)
+		volume.set_mesher(stream)
+		volume.set_stream(generator)
+		volume.set_gi_mode(3)
+		volume.set_shadow_casting(9)
+		_ok(volume.get_stream() == stream and volume.get_generator() == generator
+			and volume.get_mesher() == mesher and volume.get_format() == layout,
+			"%s rejects resources of the wrong kind and keeps the previous ones" % label)
+		_ok(volume.get_gi_mode() == 2 and volume.get_shadow_casting() == 3
+			and volume.cast_shadow == 3 and volume.get_render_layers_mask() == 5,
+			"%s supports the canonical VoxelNode accessors" % label)
+		volume.set_generator_use_gpu(true)
+		_ok(not volume.get_generator_use_gpu(), "%s reports the active CPU backend" % label)
+		volume.free()
+
+
+func _run_stream_base_checks() -> void:
+	var base := VoxelStream.new()
+	var buffer := VoxelBuffer.new()
+	buffer.create(16, 16, 16)
+	buffer.set_voxel(42, 0, 0, 0, VoxelBuffer.CHANNEL_TYPE)
+	base.save_generator_output = true
+	base.compression_mode = 0
+	base.save_voxel_block(buffer, Vector3i.ZERO, 0)
+	base.flush()
+	_ok(base.get_save_generator_output() and base.get_compression_mode() == 0
+		and base.get_block_size() == Vector3(16, 16, 16) and base.get_used_channels_mask() == 0,
+		"the base stream holds its settings and declares no stored channels")
+	_ok(base.load_voxel_block(buffer, Vector3i.ZERO, 0) == base.RESULT_BLOCK_NOT_FOUND
+		and buffer.get_voxel(0, 0, 0, VoxelBuffer.CHANNEL_TYPE) == 42,
+		"the base stream never claims a save and leaves a missed destination unchanged")
+	for stream in [base, VoxelStreamMemory.new()]:
+		_ok(stream.load_voxel_block(buffer, Vector3i.ZERO, 24) == base.RESULT_ERROR,
+			"an invalid LOD is an error on %s" % stream.get_class())
+
+
+func _run_stream_block_checks() -> void:
+	print("=== runtime correctness: stream block I/O ===")
+	var directory := "user://runtime_correctness_stream_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var found := int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_BLOCK_FOUND"))
+	var not_found := int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_BLOCK_NOT_FOUND"))
+
+	# Direct block saves and loads, the way a script would back up a world.
+	var stream: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	_ok(stream != null, "VoxelStreamRegionFiles instantiates")
+	if stream == null:
+		return
+	stream.set("directory", directory)
+	_ok(
+		stream.get_region_size().is_equal_approx(Vector3(32.0, 32.0, 32.0)),
+		"default region edge is 32 blocks, the layout earlier builds wrote"
+	)
+
+	var saved: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	saved.create(16, 16, 16)
+	saved.set_voxel(777, 5, 6, 7, 0)
+	stream.save_voxel_block(saved, Vector3i(-3, 2, 9), 0)
+	stream.flush()
+
+	var loaded: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	var result := int(stream.load_voxel_block(loaded, Vector3i(-3, 2, 9), 0))
+	_ok(result == found, "a saved block is found")
+	_ok(loaded.get_size() == Vector3i(16, 16, 16), "an uncreated buffer takes the stored size")
+	_ok(int(loaded.get_voxel(5, 6, 7, 0)) == 777, "the loaded block keeps its voxels")
+
+	var never_saved: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	_ok(
+		int(stream.load_voxel_block(never_saved, Vector3i(400, 0, 0), 0)) == not_found,
+		"a block that was never saved is reported not found"
+	)
+	_ok(
+		FileAccess.file_exists(directory.path_join("lod0/r.-1.0.0.vxr")),
+		"the region file lands under the configured region size"
+	)
+
+	# An impossible layout must leave the entire world alone.
+	stream.convert_files({"sector_size": 65536, "region_size_po2": 2})
+	_ok(stream.get_region_size_po2() == 5, "invalid conversion leaves the layout untouched")
+	stream.convert_files({"region_size_po2": 2, "sector_size": 1024})
+	_ok(stream.get_region_size_po2() == 2 and stream.get_sector_size() == 1024
+		and FileAccess.file_exists(directory.path_join("lod0/r.-1.0.2.vxr")),
+		"convert_files installs the requested region and sector sizes")
+	loaded = VoxelBuffer.new()
+	_ok(stream.load_voxel_block(loaded, Vector3i(-3, 2, 9), 0) == found
+		and loaded.get_voxel(5, 6, 7, 0) == 777, "conversion reopens the new layout without losing voxels")
+	if OS.get_environment("VOXEL_TEST_ZSTD") == "1":
+		stream.compression_mode = 2
+		stream.save_voxel_block(saved, Vector3i(7, 0, 0), 1)
+		stream.flush()
+		stream.compression_mode = 1
+		loaded = VoxelBuffer.new()
+		_ok(stream.load_voxel_block(loaded, Vector3i(7, 0, 0), 1) == found
+			and loaded.get_voxel(5, 6, 7, 0) == 777, "a ZSTD block loads after switching back to LZ4")
+
+	# The layout properties are enforced, not just stored.
+	var too_small: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	too_small.create(8, 8, 8)
+	stream.set("block_size_po2", 4)
+	stream.save_voxel_block(too_small, Vector3i(0, 0, 0), 0)
+	var still_there: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	_ok(
+		int(stream.load_voxel_block(still_there, Vector3i(0, 0, 0), 0)) == not_found,
+		"a block of another size than block_size_po2 is not saved"
+	)
+	stream.convert_files({"block_size_po2": 3})
+	loaded = VoxelBuffer.new()
+	_ok(stream.get_block_size_po2() == 3 and stream.load_voxel_block(loaded, Vector3i(-6, 4, 18), 0) == found
+		and loaded.get_size() == Vector3i(8, 8, 8) and loaded.get_voxel(5, 6, 7, 0) == 777,
+		"split blocks retain world coordinates")
+	stream.convert_files({"block_size_po2": 4})
+	loaded = VoxelBuffer.new()
+	_ok(stream.get_block_size_po2() == 4 and stream.load_voxel_block(loaded, Vector3i(-3, 2, 9), 0) == found
+		and loaded.get_size() == Vector3i(16, 16, 16) and loaded.get_voxel(5, 6, 7, 0) == 777,
+		"merging the split blocks recovers the original data")
+	_ok(_remove_generated_directory(directory), "temporary stream directory is safely removed")
+
+	var memory: Resource = ClassDB.instantiate("VoxelStreamMemory")
+	memory.save_voxel_block(saved, Vector3i(1, -2, 3), 1)
+	var from_memory: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	_ok(
+		int(memory.load_voxel_block(from_memory, Vector3i(1, -2, 3), 1)) == found,
+		"VoxelStreamMemory returns a saved block"
+	)
+	_ok(int(from_memory.get_voxel(5, 6, 7, 0)) == 777, "the memory block keeps its voxels")
+	_ok(int(memory.get_block_count()) == 1, "VoxelStreamMemory counts its blocks")
+	_ok(
+		int(memory.load_voxel_block(ClassDB.instantiate("VoxelBuffer"), Vector3i(1, -2, 3), 0))
+			== not_found,
+		"VoxelStreamMemory keeps block positions separate across LODs"
+	)
+
+
+## Terrain subclass recording the data blocks the core reports as entered.
+class EnterRecorder extends VoxelTerrain:
+	var entered: Array = []
+	var edited: Array = []
+
+	func _on_data_block_entered(info: RefCounted) -> void:
+		entered.append(info)
+
+	func _on_area_edited(area_origin: Vector3i, area_size: Vector3i) -> void:
+		edited.append([area_origin, area_size])
+
+
+func _run_mesher_checks() -> void:
+	print("=== runtime correctness: standalone meshing ===")
+	# A 20³ block: 16 voxels plus the transvoxel padding on both sides.
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(20, 20, 20)
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	for x in range(20):
+		for y in range(20):
+			for z in range(20):
+				var distance := Vector3(x - 9.5, y - 9.5, z - 9.5).length() - 6.0
+				buffer.set_voxel_f(distance, x, y, z, sdf)
+
+	var transvoxel: Resource = ClassDB.instantiate("VoxelMesherTransvoxel")
+	_ok(transvoxel != null, "VoxelMesherTransvoxel instantiates")
+	if transvoxel == null:
+		return
+	var mesh: Mesh = transvoxel.build_mesh(buffer, [], {})
+	_ok(mesh != null and mesh.get_surface_count() == 1, "transvoxel build_mesh returns a one-surface mesh")
+	if mesh == null:
+		return
+	var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	_ok(vertices.size() > 0 and vertices.size() == int(transvoxel.build_vertex_count(buffer, false)),
+		"build_mesh emits the vertices build_vertex_count announces")
+	_ok(transvoxel.build_triangle_count(buffer, false) == mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() / 3,
+		"build_triangle_count matches the mesh")
+	var bounds := mesh.get_aabb()
+	_ok(bounds.position.x >= 0.0 and bounds.end.x <= 20.0 and bounds.position.y >= 0.0 and bounds.end.y <= 20.0,
+		"transvoxel vertices stay inside the padded buffer")
+
+	var material := StandardMaterial3D.new()
+	var with_material: Mesh = transvoxel.build_mesh(buffer, [null, material], {})
+	_ok(with_material != null and with_material.surface_get_material(0) == null,
+		"a null material slot leaves the surface without a material")
+	var material_first := StandardMaterial3D.new()
+	var with_first: Mesh = transvoxel.build_mesh(buffer, [material_first], {})
+	_ok(with_first != null and with_first.surface_get_material(0) == material_first,
+		"build_mesh assigns the material of a surface's material index")
+
+	# Transition cells need the surface to cross the block's border. The
+	# sphere above ends before it, so use one reaching every face.
+	var crossing: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	crossing.create(20, 20, 20)
+	for x in range(20):
+		for y in range(20):
+			for z in range(20):
+				var distance := Vector3(x - 9.5, y - 9.5, z - 9.5).length() - 10.5
+				crossing.set_voxel_f(distance, x, y, z, sdf)
+	var transition: Mesh = transvoxel.build_transition_mesh(crossing, 0)
+	_ok(transition != null and transition.get_class() == "ArrayMesh" and transition.get_surface_count() == 1,
+		"build_transition_mesh returns an ArrayMesh of the face's transition cells")
+	if transition != null:
+		_ok(transition.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() > 0,
+			"the transition mesh has vertices where the surface crosses the face")
+	_ok(transvoxel.build_transition_mesh(crossing, 6) == null, "an invalid transition direction gives no mesh")
+	_ok(transvoxel.build_transition_mesh(buffer, 0) == null,
+		"a surface that stays inside the block gives no transition mesh")
+
+	# An untyped array holding nulls is what scripts usually pass.
+	var untyped: Mesh = transvoxel.build_mesh(buffer, [null], {})
+	_ok(untyped != null and untyped.get_surface_count() == 1, "build_mesh accepts an untyped materials array")
+
+	var empty: Mesh = transvoxel.build_mesh(ClassDB.instantiate("VoxelBuffer"), [], {})
+	_ok(empty == null, "build_mesh of an uncreated buffer gives no mesh")
+
+	var blocky: Resource = ClassDB.instantiate("VoxelMesherBlocky")
+	_ok(blocky != null, "VoxelMesherBlocky instantiates")
+	if blocky != null:
+		var library: Resource = ClassDB.instantiate("VoxelBlockyLibrary")
+		library.add_solid_model(1.0, 0.0, 0.0)
+		blocky.set_library(library)
+		var cube: RefCounted = ClassDB.instantiate("VoxelBuffer")
+		cube.create(18, 18, 18)
+		cube.set_voxel(1, 9, 9, 9, int(VoxelBuffer.CHANNEL_TYPE))
+		var cube_mesh: Mesh = blocky.build_mesh(cube, [], {})
+		_ok(cube_mesh != null and cube_mesh.get_surface_count() == 1, "blocky build_mesh meshes a placed model")
+		_ok(cube_mesh != null and cube_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 24,
+			"the placed model is one cube: 24 vertices")
+		_ok(int(blocky.build_vertex_count(cube)) == 24, "blocky build_vertex_count uses the assigned library")
+
+	var cubes: Resource = ClassDB.instantiate("VoxelMesherCubes")
+	_ok(cubes != null, "VoxelMesherCubes instantiates")
+	if cubes != null:
+		var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		for y in range(4):
+			for x in range(4):
+				var opaque := (x + y) % 2 == 0
+				image.set_pixel(x, y, Color(1.0, 0.0, 0.0, 1.0 if opaque else 0.0))
+		var from_image: Mesh = cubes.generate_mesh_from_image(image, 1.0)
+		_ok(from_image != null and from_image.get_surface_count() >= 1, "generate_mesh_from_image builds a mesh")
+		if from_image != null:
+			var image_bounds := from_image.get_aabb()
+			_ok(image_bounds.position.x >= -2.5 and image_bounds.end.x <= 2.5,
+				"the image mesh is centered on the X axis")
+			_ok(cubes.generate_mesh_from_image(image, 0.0) == null, "a zero voxel size is refused")
+
+		var palette: Resource = ClassDB.instantiate("VoxelColorPalette")
+		palette.set_color(1, Color(0.25, 0.5, 0.75, 1.0))
+		cubes.set_color_mode(int(VoxelMesherCubes.COLOR_MESHER_PALETTE))
+		cubes.set_palette(palette)
+		var colored: RefCounted = ClassDB.instantiate("VoxelBuffer")
+		colored.create(6, 6, 6)
+		colored.set_voxel(1, 3, 3, 3, int(VoxelBuffer.CHANNEL_COLOR))
+		var colored_mesh: Mesh = cubes.build_mesh(colored, [], {})
+		_ok(colored_mesh != null and colored_mesh.get_surface_count() == 1, "cubes build_mesh meshes a colored voxel")
+		if colored_mesh != null:
+			# The palette stores 8-bit colors, like upstream.
+			var color: Color = colored_mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR][0]
+			var expected := Color(0.25, 0.5, 0.75, 1.0)
+			_ok(
+				absf(color.r - expected.r) < 1.0 / 255.0
+				and absf(color.g - expected.g) < 1.0 / 255.0
+				and absf(color.b - expected.b) < 1.0 / 255.0
+				and color.a == 1.0,
+				"the palette color reaches the mesh"
+			)
+		var cubes_material := StandardMaterial3D.new()
+		cubes.set_material_by_index(int(VoxelMesherCubes.MATERIAL_OPAQUE), cubes_material)
+		var opaque_mesh: Mesh = cubes.build_mesh(colored, [], {})
+		_ok(opaque_mesh != null and opaque_mesh.surface_get_material(0) == cubes_material,
+			"set_material_by_index reaches the opaque surface")
+
+	var base: Resource = ClassDB.instantiate("VoxelMesher")
+	_ok(base.build_mesh(buffer, [], {}) == null, "the abstract VoxelMesher has no mesher")
+
+
+func _run_terrain_api_checks() -> void:
+	print("=== runtime correctness: terrain API ===")
+	var directory := "user://runtime_correctness_api_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var terrain := EnterRecorder.new()
+	terrain.set("block_enter_notification_enabled", true)
+	terrain.set("area_edit_notification_enabled", true)
+	terrain.set("bounds", AABB(Vector3(-100.5, -200.5, -300.5), Vector3(400.0, 201.0, 300.0)))
+	# Rounded to voxels, then outwards to whole data blocks of 16 voxels.
+	var snapped_bounds := AABB(Vector3(-112.0, -208.0, -304.0), Vector3(416.0, 208.0, 304.0))
+	_ok(
+		terrain.get_bounds().is_equal_approx(snapped_bounds),
+		"bounds snaps to data blocks before the terrain is ready"
+	)
+	var generator: Resource = ClassDB.instantiate("VoxelGeneratorWaves")
+	terrain.set_generator(generator)
+	var stream: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	stream.set("directory", directory)
+	terrain.set_stream(stream)
+	var loaded: Array = []
+	terrain.connect("block_loaded", func(position: Vector3i) -> void: loaded.append(position))
+	var viewer: Node3D = ClassDB.instantiate("VoxelViewer")
+	viewer.set("view_distance", 48)
+	terrain.add_child(viewer)
+	add_child(terrain)
+	_ok(
+		terrain.get_bounds().is_equal_approx(snapped_bounds),
+		"the ready terrain streams within the assigned bounds"
+	)
+	_ok(terrain.voxel_to_data_block(Vector3(31.9, -0.1, 5.0)) == Vector3i(1, -1, 0),
+		"voxel_to_data_block rounds voxel positions down into blocks")
+
+	var target := await _wait_for_mesh(terrain)
+	_ok(target != null, "terrain with an assigned stream uploads a mesh")
+	if target == null:
+		await _queue_free_and_wait(terrain)
+		_remove_generated_directory(directory)
+		return
+
+	_ok(loaded.size() > 0, "block_loaded is emitted while the terrain loads")
+	var block_coordinates := true
+	for position in loaded:
+		if not terrain.has_data_block(position):
+			block_coordinates = false
+	_ok(block_coordinates, "block_loaded reports block positions")
+	_ok(terrain.entered.size() == loaded.size(), "_on_data_block_entered runs once per loaded block")
+	if not terrain.entered.is_empty():
+		var info: RefCounted = terrain.entered[0]
+		var entered_voxels: RefCounted = info.get_voxels()
+		_ok(
+			info.get_class() == "VoxelDataBlockEnterInfo" and info.get_lod_index() == 0
+			and entered_voxels != null and entered_voxels.get_size() == Vector3i(16, 16, 16),
+			"the enter info carries the block position and a copy of its voxels"
+		)
+	# None of them was ever edited: the generator filled them. Each names
+	# its block.
+	var unedited := true
+	var placed := true
+	for entered_info: RefCounted in terrain.entered:
+		if entered_info.are_voxels_edited():
+			unedited = false
+		if not loaded.has(entered_info.get_position()):
+			placed = false
+	_ok(
+		unedited and placed,
+		"none of the blocks the generator filled has edited voxels, and each info names its block"
+	)
+
+	var statistics: Dictionary = terrain.get_statistics()
+	_ok(
+		statistics.has("updated_blocks") and statistics.has("dropped_block_meshs")
+		and int(statistics["updated_blocks"]) >= 1 and statistics["unmeasured"] is PackedStringArray,
+		"get_statistics returns the upstream keys with measured mesh counts"
+	)
+
+	# A data block can load before its meshes are in range: pick the block of
+	# a mesh the terrain uploaded.
+	var block_position: Vector3i = terrain.voxel_to_data_block(target.position)
+	var block_origin: Vector3i = block_position * int(terrain.get_data_block_size())
+	var area := AABB(Vector3(block_origin), Vector3(16.0, 16.0, 16.0))
+	_ok(terrain.is_area_meshed(area), "a loaded block's area is meshed, mesh or not")
+	_ok(not terrain.is_area_meshed(AABB(Vector3(5000.0, 5000.0, 5000.0), Vector3(16.0, 16.0, 16.0))),
+		"an area outside the viewers' range is not meshed")
+	_ok(terrain.is_area_meshed(AABB(Vector3.ZERO, Vector3.ZERO)), "an empty area counts as meshed")
+
+	# Replace a resident block by a uniform value: its meshes are invalidated,
+	# then rebuilt.
+	var sdf_channel := int(VoxelBuffer.CHANNEL_SDF)
+	var replacement: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	replacement.create(16, 16, 16)
+	replacement.fill_channel(sdf_channel, 100)
+	var replacement_sdf := float(replacement.get_voxel_f(0, 0, 0, sdf_channel))
+	_ok(terrain.try_set_block_data(block_position, replacement), "a resident block accepts new data")
+	_ok(
+		is_equal_approx(float(terrain.get_voxel_sdf(block_origin.x, block_origin.y, block_origin.z)), replacement_sdf),
+		"the replaced block holds the new voxels"
+	)
+	_ok(not terrain.try_set_block_data(Vector3i(5000, 5000, 5000), replacement),
+		"a block that never loaded is refused")
+	var too_small: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	too_small.create(8, 8, 8)
+	_ok(not terrain.try_set_block_data(block_position, too_small), "a buffer of another block size is refused")
+	# A buffer of other channel depths is converted to the terrain's: the
+	# distances keep their value.
+	var shallow: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	shallow.create(16, 16, 16)
+	shallow.set_channel_depth(sdf_channel, int(VoxelBuffer.DEPTH_8_BIT))
+	shallow.fill_channel(sdf_channel, 100)
+	var shallow_sdf := float(shallow.get_voxel_f(0, 0, 0, sdf_channel))
+	_ok(shallow_sdf != replacement_sdf, "the shallower buffer reads another distance for the same raw value")
+	_ok(terrain.try_set_block_data(block_position, shallow), "a buffer of another channel depth is accepted")
+	_ok(
+		absf(float(terrain.get_voxel_sdf(block_origin.x, block_origin.y, block_origin.z)) - shallow_sdf) < 0.02,
+		"the distances of a converted buffer keep their value"
+	)
+	var remeshed := false
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		if terrain.is_area_meshed(area):
+			remeshed = true
+			break
+	_ok(remeshed, "the replaced block is meshed again")
+
+	var metadata_seen: Array = []
+	var tool: RefCounted = terrain.get_voxel_tool()
+	tool.set_voxel_metadata(block_origin, {"kind": "test"})
+	tool.for_each_voxel_metadata_in_area(
+		AABB(Vector3(block_origin), Vector3(16.0, 16.0, 16.0)),
+		func(position: Vector3i, meta: Variant) -> void: metadata_seen.append([position, meta])
+	)
+	_ok(
+		metadata_seen.size() == 1 and metadata_seen[0][0] == block_origin
+		and metadata_seen[0][1] == {"kind": "test"},
+		"for_each_voxel_metadata_in_area visits the voxels holding metadata"
+	)
+
+	# Saving hands the modified block to the stream the terrain was given.
+	var edit_voxel := block_origin + Vector3i(3, 4, 5)
+	_ok(terrain.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, 0.375), "an edit is accepted")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# Two replacements, one metadata edit and the voxel edit: each is an edit
+	# of that block, and each is reported once.
+	var reported_edits_only_this_block := true
+	for edited_area in terrain.edited:
+		if edited_area[0] != block_origin or edited_area[1] != Vector3i(16, 16, 16):
+			reported_edits_only_this_block = false
+	_ok(
+		terrain.edited.size() == 4 and reported_edits_only_this_block,
+		"_on_area_edited reports the block of every edit once"
+	)
+	var edited_sdf := float(terrain.get_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z))
+	_ok(absf(edited_sdf - 0.375) < 0.01, "the edit is stored within the SDF quantization step")
+	var tracker: RefCounted = terrain.save_modified_blocks()
+	_ok(await _wait_for_save(tracker), "the edit reaches a durable checkpoint")
+	var tracker_tasks: int = tracker.get_total_tasks() if tracker != null else -1
+	_ok(
+		tracker != null
+		and tracker.get_class() == "VoxelSaveCompletionTracker"
+		and tracker.is_complete()
+		and tracker_tasks == 1,
+		"save_modified_blocks tracker reaches completion: %d task" % tracker_tasks
+	)
+	terrain.save_block(block_position)
+	var saved_block: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	var found := int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_BLOCK_FOUND"))
+	_ok(stream.load_voxel_block(saved_block, block_position, 0) == found, "the edited block reaches its stream")
+	_ok(
+		is_equal_approx(float(saved_block.get_voxel_f(3, 4, 5, sdf_channel)), edited_sdf),
+		"the saved block holds the edit"
+	)
+	# Out of every viewer's reach the edited block unloads, and it loads back
+	# from the stream when the viewer returns: it says then that its voxels
+	# were edited, where the blocks the generator fills again say not.
+	var entered_before: int = terrain.entered.size()
+	viewer.position = Vector3(5000.0, 0.0, 0.0)
+	var gone := false
+	var wait_deadline: int = Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while Time.get_ticks_msec() < wait_deadline:
+		await get_tree().process_frame
+		if not terrain.has_data_block(block_position):
+			gone = true
+			break
+	_ok(gone, "the edited block unloads once no viewer reaches it")
+	viewer.position = Vector3.ZERO
+	var back := false
+	wait_deadline = Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while Time.get_ticks_msec() < wait_deadline:
+		await get_tree().process_frame
+		if terrain.has_data_block(block_position):
+			back = true
+			break
+	_ok(back, "and loads again when the viewer returns")
+	var reloaded_edited := false
+	var others_unedited := true
+	for index in range(entered_before, terrain.entered.size()):
+		var reloaded_info: RefCounted = terrain.entered[index]
+		if reloaded_info.get_position() == block_position:
+			reloaded_edited = reloaded_info.are_voxels_edited()
+		elif reloaded_info.are_voxels_edited():
+			others_unedited = false
+	_ok(
+		back and reloaded_edited and others_unedited,
+		"the reloaded block says its voxels were edited, and the generated ones say not"
+	)
+	var terrain_freed := await _queue_free_and_wait(terrain)
+	_ok(terrain_freed, "terrain with an assigned stream fully frees")
+	if terrain_freed:
+		_ok(_remove_generated_directory(directory), "temporary terrain API directory is safely removed")
+
+
+## Generators registered under their canonical name feed the terrain the same
+## way: `VoxelGeneratorNoise2D` takes its sampler from a noise resource.
+func _run_generator_checks() -> void:
+	print("=== runtime correctness: noise 2D generator ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	var generator: Resource = ClassDB.instantiate("VoxelGeneratorNoise2D")
+	_ok(generator != null, "VoxelGeneratorNoise2D instantiates")
+	if generator == null:
+		return
+	_ok(
+		is_equal_approx(float(generator.get("height_range")), 200.0)
+		and generator.get("noise") == null
+		and generator.get("curve") == null,
+		"VoxelGeneratorNoise2D starts with the upstream defaults"
+	)
+
+	# Without a noise resource the generator refuses to write.
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(8, 8, 8)
+	buffer.fill_channel(sdf, 100)
+	generator.generate_block(buffer, Vector3(0, 0, 0), 0)
+	_ok(
+		int(buffer.get_voxel(0, 0, 0, sdf)) == 100,
+		"VoxelGeneratorNoise2D leaves the buffer untouched without a noise resource"
+	)
+
+	# With one, a column holds air above a solid surface.
+	var noise: Resource = ClassDB.instantiate("ZN_FastNoiseLite")
+	noise.set("frequency", 0.02)
+	generator.set("noise", noise)
+	var block: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	block.create(2, 192, 2)
+	block.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	generator.generate_block(block, Vector3(0, -64, 0), 0)
+	var solid := -1
+	var air := -1
+	for y in 192:
+		var value := float(block.get_voxel_f(0, y, 0, sdf))
+		if value < 0.0 and solid == -1:
+			solid = y
+		if value > 0.0:
+			air = y
+	_ok(
+		solid != -1 and air != -1 and solid < air,
+		"VoxelGeneratorNoise2D carves a surface inside its height range (solid y=%d, air y=%d)" % [
+			solid - 64, air - 64]
+	)
+
+	# The generator gives what its resource gives: the column above `(x, z)`
+	# is `y - height` for `height_start + height_range * (noise + 1) / 2`, with
+	# Godot's own noise resource. Every setting is set on both sides: the two
+	# resources do not start with the same octaves. Then the same noise with a
+	# domain warp on it, a fractal one whose lacunarity and gain are not the
+	# library's: the generator follows where Godot's warp samples.
+	var godot_noise := FastNoiseLite.new()
+	godot_noise.seed = 4
+	godot_noise.frequency = 0.03
+	godot_noise.noise_type = FastNoiseLite.TYPE_VALUE
+	godot_noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	godot_noise.fractal_octaves = 3
+	var warped := godot_noise.duplicate()
+	warped.domain_warp_enabled = true
+	warped.domain_warp_type = FastNoiseLite.DOMAIN_WARP_SIMPLEX_REDUCED
+	warped.domain_warp_frequency = 0.11
+	warped.domain_warp_amplitude = 18.0
+	warped.domain_warp_fractal_type = FastNoiseLite.DOMAIN_WARP_FRACTAL_PROGRESSIVE
+	warped.domain_warp_fractal_octaves = 3
+	warped.domain_warp_fractal_lacunarity = 3.5
+	warped.domain_warp_fractal_gain = 0.6
+	var origin := Vector3i(7, -32, -9)
+	var exact: RefCounted = null
+	for resource in [godot_noise, warped]:
+		generator.set("noise", resource)
+		var made: RefCounted = ClassDB.instantiate("VoxelBuffer")
+		made.create(2, 64, 2)
+		made.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+		generator.generate_block(made, origin, 0)
+		var worst := 0.0
+		for x in 2:
+			for z in 2:
+				var n: float = resource.get_noise_2d(x + origin.x, z + origin.z)
+				var height: float = -50.0 + 200.0 * (0.5 + 0.5 * n)
+				for y in 64:
+					worst = maxf(worst, absf(float(made.get_voxel_f(x, y, z, sdf)) - ((y + origin.y) - height)))
+		_ok(
+			worst < 1e-4,
+			"a column is y - (height_start + height_range * (noise + 1) / 2) of Godot's noise%s (%s)"
+				% [", its domain warp included" if resource == warped else "", String.num_scientific(worst)]
+		)
+		if resource == godot_noise:
+			exact = made
+	# The port's own resource, set the same, gives the same block.
+	var port_noise: Resource = ClassDB.instantiate("ZN_FastNoiseLite")
+	port_noise.set("seed", 4)
+	port_noise.set("frequency", 0.03)
+	port_noise.set("noise_type", ZN_FastNoiseLite.TYPE_VALUE)
+	port_noise.set("fractal_type", ZN_FastNoiseLite.FRACTAL_RIDGED)
+	port_noise.set("fractal_octaves", 3)
+	generator.set("noise", port_noise)
+	var again: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	again.create(2, 64, 2)
+	again.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	generator.generate_block(again, origin, 0)
+	var worst := 0.0
+	for i in 2 * 64 * 2:
+		worst = maxf(
+			worst,
+			absf(float(again.get_voxel_f(i % 2, (i / 2) % 64, i / 128, sdf)) - float(exact.get_voxel_f(i % 2, (i / 2) % 64, i / 128, sdf)))
+		)
+	_ok(worst == 0.0, "the port's noise resource gives the same block (%s)" % String.num_scientific(worst))
+
+	# The 3D generator gives `(noise + bias) / frequency` of its resource, the
+	# bias a ramp from -1 to 1 across the generator's height range. The noise
+	# has an independent fractal domain warp, which the 3D formula follows too.
+	var noise3: Resource = ClassDB.instantiate("VoxelGeneratorNoise")
+	var fast3 := FastNoiseLite.new()
+	fast3.frequency = 0.02
+	fast3.seed = 9
+	fast3.domain_warp_enabled = true
+	fast3.domain_warp_type = FastNoiseLite.DOMAIN_WARP_BASIC_GRID
+	fast3.domain_warp_frequency = 0.07
+	fast3.domain_warp_amplitude = 12.0
+	fast3.domain_warp_fractal_type = FastNoiseLite.DOMAIN_WARP_FRACTAL_INDEPENDENT
+	fast3.domain_warp_fractal_octaves = 3
+	fast3.domain_warp_fractal_lacunarity = 4.5
+	fast3.domain_warp_fractal_gain = 0.35
+	noise3.set("noise", fast3)
+	var block3: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	block3.create(2, 8, 2)
+	block3.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	var origin3 := Vector3i(5, 10, -3)
+	noise3.generate_block(block3, origin3, 0)
+	var start: float = noise3.get("height_start")
+	var span: float = noise3.get("height_range")
+	worst = 0.0
+	for x in 2:
+		for z in 2:
+			for y in 8:
+				var at := Vector3i(x, y, z) + origin3
+				var expected: float = (fast3.get_noise_3d(at.x, at.y, at.z) + 2.0 * (at.y - start) / span - 1.0) * 50.0
+				worst = maxf(worst, absf(float(block3.get_voxel_f(x, y, z, sdf)) - expected))
+	_ok(
+		worst < 1e-3,
+		"VoxelGeneratorNoise gives (noise + bias) / frequency of its resource's 3D noise, its domain warp included (%s)"
+			% String.num_scientific(worst)
+	)
+
+	# A constant Godot `Curve` flattens the terrain: two far apart columns
+	# share their surface height.
+	var flat_curve := Curve.new()
+	flat_curve.add_point(Vector2(0.0, 0.5))
+	flat_curve.add_point(Vector2(1.0, 0.5))
+	generator.set("curve", flat_curve)
+	var surface_of := func(x: int, z: int) -> int:
+		var column: RefCounted = ClassDB.instantiate("VoxelBuffer")
+		column.create(1, 192, 1)
+		column.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+		generator.generate_block(column, Vector3(x, -64, z), 0)
+		for y in range(191, -1, -1):
+			if float(column.get_voxel_f(0, y, 0, sdf)) < 0.0:
+				return y
+		return -1
+	_ok(
+		surface_of.call(0, 0) == surface_of.call(37, -11),
+		"a constant Curve gives every column the same surface"
+	)
+
+	# The terrain resolves the generator and pages its meshes.
+	var terrain := ClassDB.instantiate("VoxelTerrain") as Node3D
+	var terrain_generator: Resource = ClassDB.instantiate("VoxelGeneratorNoise2D")
+	terrain_generator.set("noise", ClassDB.instantiate("ZN_FastNoiseLite"))
+	terrain_generator.set("curve", null)
+	terrain.set_generator(terrain_generator)
+	var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+	viewer.set("view_distance", 48)
+	terrain.add_child(viewer)
+	add_child(terrain)
+	var mesh := await _wait_for_mesh(terrain)
+	_ok(mesh != null, "terrain pages meshes with a VoxelGeneratorNoise2D generator")
+	_ok(await _queue_free_and_wait(terrain), "noise 2D terrain fully frees")
+
+
 func _run_collision_only_checks() -> void:
 	print("=== runtime correctness: collision-only demand ===")
 	var terrain := ClassDB.instantiate("VoxelTerrain") as Node3D
@@ -568,9 +1280,1037 @@ func _run_collision_only_checks() -> void:
 	_ok(await _queue_free_and_wait(terrain), "collision-only terrain fully frees")
 
 
+## The look upstream `VoxelNode` gives a terrain reaches its meshes, the debug
+## draw follows its flags, viewers tell their network peers, and the memory
+## stream can fake a slow save.
+func _run_node_checks() -> void:
+	print("=== runtime correctness: node look, debug draw, peers, save latency ===")
+	var terrain := ClassDB.instantiate("VoxelTerrain") as Node3D
+	var generator := ClassDB.instantiate("VoxelGeneratorWaves") as Resource
+	var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+	if terrain == null or generator == null or viewer == null:
+		_ok(false, "node look terrain dependencies exist")
+		return
+	terrain.set_generator(generator)
+	_ok(
+		bool(terrain.get_generate_collisions()),
+		"a terrain generates colliders by default, as upstream does")
+	terrain.render_layers_mask = 5
+	terrain.gi_mode = 2
+	terrain.cast_shadow = 0
+	viewer.set("view_distance", 48)
+	terrain.add_child(viewer)
+	add_child(terrain)
+	var mesh := await _wait_for_stable_mesh(terrain)
+	var born_with := true
+	for node in _mesh_children(terrain):
+		if node.layers != 5 or node.gi_mode != 2 or node.cast_shadow != 0:
+			born_with = false
+	_ok(mesh != null and born_with, "meshes are born with the look of their terrain")
+	terrain.render_layers_mask = 3
+	terrain.gi_mode = 1
+	terrain.cast_shadow = 3
+	var changed := true
+	for node in _mesh_children(terrain):
+		if node.layers != 3 or node.gi_mode != 1 or node.cast_shadow != 3:
+			changed = false
+	_ok(changed, "a change of the look reaches every mesh at once")
+	terrain.set_gi_mode(9)
+	terrain.set_cast_shadow(-1)
+	_ok(
+		terrain.gi_mode == 1 and terrain.cast_shadow == 3,
+		"an unknown GI mode or shadow setting is refused")
+
+	# The conversion upstream `VoxelNode` gives the terrain: its shown blocks
+	# as plain nodes.
+	var shown := 0
+	for node in _mesh_children(terrain):
+		if node.visible and node.mesh != null:
+			shown += 1
+	var nodes: Node3D = terrain.convert_to_nodes(0)
+	var converted := 0
+	var hidden := 0
+	var named := true
+	for block in nodes.get_children():
+		if block is MeshInstance3D:
+			converted += 1
+			if not block.visible:
+				hidden += 1
+			if not String(block.name).begins_with("Block_"):
+				named = false
+	_ok(
+		shown > 0 and converted == shown and hidden == 0 and named,
+		"the terrain converts to nodes holding its shown blocks (%d)" % converted)
+	nodes.free()
+
+	# The debug draw: a box per block with a mesh or a collider.
+	_ok(terrain.get_node_or_null("__voxel_debug_draw") == null, "the debug draw is off by default")
+	terrain.debug_set_draw_enabled(true)
+	_ok(_debug_vertices(terrain) == 0, "on, without a flag, it draws nothing")
+	terrain.debug_set_draw_flag(terrain.DEBUG_DRAW_VISUAL_AND_COLLISION_BLOCKS, true)
+	var blocks := 0
+	for node in _mesh_children(terrain):
+		if String(node.name).begins_with("mesh_lod") and (node.mesh != null or node.get_child_count() > 0):
+			blocks += 1
+	_ok(
+		blocks > 0 and _debug_vertices(terrain) == 24 * blocks,
+		"a box per block with a mesh or a collider (%d of %d)" % [_debug_vertices(terrain) / 24, blocks])
+	var colors: PackedColorArray = terrain.get_node("__voxel_debug_draw").mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	_ok(
+		colors.size() == 24 * blocks and colors[0].is_equal_approx(Color(1, 1, 0)),
+		"yellow for a block with its mesh and its collider")
+	terrain.debug_set_draw_flag(terrain.DEBUG_DRAW_VOLUME_BOUNDS, true)
+	_ok(_debug_vertices(terrain) == 24 * (blocks + 1), "the bounds of the volume add one box")
+	var tool = terrain.get_voxel_tool()
+	tool.set_voxel_metadata(Vector3i(3, 33, 3), "gold")
+	tool.set_voxel_metadata(Vector3i(7, 31, 9), 42)
+	terrain.debug_set_draw_flag(terrain.DEBUG_DRAW_VISUAL_AND_COLLISION_BLOCKS, false)
+	terrain.debug_set_draw_flag(terrain.DEBUG_DRAW_VOLUME_BOUNDS, false)
+	terrain.debug_set_draw_flag(terrain.DEBUG_DRAW_VOXEL_METADATA, true)
+	_ok(_debug_vertices(terrain) == 48, "a box per voxel with metadata")
+	terrain.debug_set_draw_enabled(false)
+	_ok(terrain.get_node_or_null("__voxel_debug_draw") == null, "off takes the lines away")
+
+	# Viewers tell which network peer they stand for.
+	var near_peer: int = int(viewer.get("network_peer_id"))
+	var far := ClassDB.instantiate("VoxelViewer") as Node3D
+	far.set("view_distance", 16)
+	far.set("network_peer_id", 9)
+	far.position = Vector3(400.0, 0.0, 0.0)
+	terrain.add_child(far)
+	_ok(int(far.get("network_peer_id")) == 9, "a viewer keeps its network peer id")
+	var near: PackedInt32Array = terrain.get_viewer_network_peer_ids_in_area(Vector3i.ZERO, Vector3i(16, 16, 16))
+	var far_ids: PackedInt32Array = terrain.get_viewer_network_peer_ids_in_area(Vector3i(396, -4, -4), Vector3i(8, 8, 8))
+	_ok(
+		near.size() == 1 and near[0] == near_peer,
+		"the box by the first viewer reaches that viewer alone (%s)" % str(near))
+	_ok(far_ids.size() == 1 and far_ids[0] == 9, "the box by the far one reaches it alone (%s)" % str(far_ids))
+
+	# The vertical ratio turns what a viewer loads from a cube into a flat
+	# slice. The waves surface lies some 40 to 80 voxels below zero, where a
+	# viewer reaching 48 voxels up and down loads three rows of blocks. At a
+	# ratio of 0.15 it reaches 7 voxels each way: the two rows of its height.
+	far.queue_free()
+	await get_tree().process_frame
+	viewer.position = Vector3(1200.0, -48.0, 0.0)
+	var cube: Array = await _settled_mesh_rows(terrain)
+	viewer.set("view_distance_vertical_ratio", 0.15)
+	var slice: Array = await _settled_mesh_rows(terrain)
+	_ok(
+		cube.size() == 3 and slice == [-4, -3],
+		"a vertical ratio of 0.15 keeps the meshes to two rows (%s of %s)" % [str(slice), str(cube)])
+	viewer.set("view_distance_vertical_ratio", 1.0)
+	_ok(await _settled_mesh_rows(terrain) == cube, "and the full ratio loads the three rows again")
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after its node checks")
+
+	var stream := ClassDB.instantiate("VoxelStreamMemory") as Resource
+	stream.set("artificial_save_latency_usec", 60_000)
+	var buffer = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(16, 16, 16)
+	var start := Time.get_ticks_usec()
+	stream.save_voxel_block(buffer, Vector3i(1, 2, 3), 0)
+	var elapsed := Time.get_ticks_usec() - start
+	_ok(elapsed >= 55_000, "a save of the memory stream takes its latency (%d usec)" % elapsed)
+	stream.set("artificial_save_latency_usec", 0)
+	start = Time.get_ticks_usec()
+	stream.save_voxel_block(buffer, Vector3i(1, 2, 4), 0)
+	_ok(Time.get_ticks_usec() - start < 30_000, "and none without it")
+
+
+## A viewer that asks for data block notifications is told of the blocks
+## entering its reach, with its network peer, while the terrain asks for none
+## and another viewer gets nothing.
+func _run_viewer_notification_checks() -> void:
+	print("=== runtime correctness: viewer notifications ===")
+	var terrain := EnterRecorder.new()
+	terrain.set_generator(ClassDB.instantiate("VoxelGeneratorWaves") as Resource)
+	var asking := ClassDB.instantiate("VoxelViewer") as Node3D
+	asking.set("view_distance", 32)
+	asking.set("requires_data_block_notifications", true)
+	asking.set("network_peer_id", 7)
+	terrain.add_child(asking)
+	var silent := ClassDB.instantiate("VoxelViewer") as Node3D
+	silent.set("view_distance", 32)
+	silent.position = Vector3(400.0, 0.0, 0.0)
+	terrain.add_child(silent)
+	var loaded: Array = []
+	terrain.connect("block_loaded", func(position: Vector3i) -> void: loaded.append(position))
+	add_child(terrain)
+	var mesh := await _wait_for_stable_mesh(terrain)
+	_ok(mesh != null and not loaded.is_empty(), "blocks load around both viewers")
+	# The reach of a viewer 32 voxels away is the blocks from -2 to 2 on each axis.
+	var in_reach := true
+	var with_peer := true
+	for info in terrain.entered:
+		var block := Vector3i(info.block_x, info.block_y, info.block_z)
+		if absi(block.x) > 2 or absi(block.y) > 2 or absi(block.z) > 2:
+			in_reach = false
+		if int(info.get_network_peer_id()) != 7:
+			with_peer = false
+	var in_reach_loaded := 0
+	for position: Vector3i in loaded:
+		if absi(position.x) <= 2 and absi(position.y) <= 2 and absi(position.z) <= 2:
+			in_reach_loaded += 1
+	_ok(
+		not terrain.entered.is_empty() and in_reach and terrain.entered.size() == in_reach_loaded,
+		"the asking viewer is told of every block entering its reach, and only those (%d of %d)" % [terrain.entered.size(), in_reach_loaded])
+	_ok(with_peer, "each with the network peer of that viewer")
+	_ok(
+		terrain.entered.size() < loaded.size(),
+		"and nothing of the blocks by the other viewer (%d of %d loaded)" % [terrain.entered.size(), loaded.size()])
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after its viewer notifications")
+
+
+## Rows of blocks in which the terrain shows a mesh, once they have stopped
+## changing for a while.
+func _settled_mesh_rows(terrain: Node3D) -> Array:
+	var previous: Array = []
+	var stable := 0
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while stable < 20 and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		var seen := {}
+		for node in _mesh_children(terrain):
+			if node.mesh != null:
+				# mesh_lod0_{x}_{y}_{z}
+				seen[int(String(node.name).split("_")[3])] = true
+		var rows: Array = seen.keys()
+		rows.sort()
+		if rows == previous and not rows.is_empty():
+			stable += 1
+		else:
+			stable = 0
+			previous = rows
+	return previous
+
+
+## Vertices of the lines of the debug draw: a box of 12 edges holds 24.
+func _debug_vertices(terrain: Node3D) -> int:
+	var overlay := terrain.get_node_or_null("__voxel_debug_draw")
+	if overlay == null:
+		return 0
+	return overlay.mesh.surface_get_array_len(0)
+
+
+## A stream that saves generator output keeps the blocks a generator fills as
+## the terrain loads them. Off, as by default, it keeps only edits.
+func _run_generator_output_checks() -> void:
+	print("=== runtime correctness: generator output in the stream ===")
+	for enabled: bool in [false, true]:
+		var stream: Resource = ClassDB.instantiate("VoxelStreamMemory")
+		stream.set_save_generator_output(enabled)
+		var terrain := ClassDB.instantiate("VoxelTerrain") as Node3D
+		terrain.set_generator(ClassDB.instantiate("VoxelGeneratorFlat") as Resource)
+		terrain.set("stream", stream)
+		var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+		viewer.set_view_distance(32)
+		terrain.add_child(viewer)
+		add_child(terrain)
+		var mesh := await _wait_for_stable_mesh(terrain)
+		var kept := int(stream.get_block_count())
+		if enabled:
+			_ok(
+				mesh != null and kept > 0,
+				"with save_generator_output, the stream keeps what the generator fills (%d blocks)" % kept)
+		else:
+			_ok(mesh != null and kept == 0, "and without it, none of it (%d blocks)" % kept)
+		_ok(await _queue_free_and_wait(terrain), "terrain frees after its generator output check")
+
+
+## A format gives a channel only a depth it can hold, is saved the way a
+## scene of the original module saves it, and gives buffers of its depths.
+func _run_format_checks() -> void:
+	print("=== runtime correctness: the format of a buffer ===")
+	var format: Resource = ClassDB.instantiate("VoxelFormat")
+	_ok(
+		format._data == [0, 1, 1, 0, 1, 1, 0, 0, 0],
+		"a format is saved as its version, then the depth of each channel"
+	)
+	var changes := [0]
+	format.changed.connect(func() -> void: changes[0] += 1)
+	format.set_channel_depth(1, 2)
+	_ok(
+		format.get_channel_depth(1) == 2 and changes[0] == 1,
+		"the SDF channel takes 32 bits, and the format reports `changed`"
+	)
+	format.set_channel_depth(1, 2)
+	_ok(changes[0] == 1, "a depth the channel already has changes nothing")
+	# Type and indices hold 8 or 16 bits, weights 16, and no channel 64.
+	format.set_channel_depth(0, 2)
+	format.set_channel_depth(3, 2)
+	format.set_channel_depth(4, 0)
+	format.set_channel_depth(2, 3)
+	_ok(
+		format.get_channel_depth(0) == 1
+		and format.get_channel_depth(3) == 1
+		and format.get_channel_depth(4) == 1
+		and format.get_channel_depth(2) == 0
+		and changes[0] == 1,
+		"a channel keeps its depth when it cannot hold the new one"
+	)
+	format.set_channel_depth(3, 0)
+	format.set_channel_depth(2, 2)
+	format.set_channel_depth(5, 1)
+	_ok(
+		format.get_channel_depth(3) == 0
+		and format.get_channel_depth(2) == 2
+		and format.get_channel_depth(5) == 1,
+		"indices take 8 bits, color 32 and data5 16"
+	)
+	_ok(
+		format._data == [0, 1, 2, 2, 0, 1, 1, 0, 0],
+		"the saved form follows the channels: %s" % [format._data]
+	)
+	_ok(
+		format.type_depth == 1
+		and format.sdf_depth == 2
+		and format.color_depth == 2
+		and format.indices_depth == 0,
+		"the four depth properties are their channels'"
+	)
+	format.type_depth = 0
+	format.indices_depth = 2
+	_ok(
+		format.get_channel_depth(0) == 0 and format.get_channel_depth(3) == 0,
+		"they set their channel's, as far as the channel holds the depth"
+	)
+
+	var before: Array = format._data
+	var changes_before: int = changes[0]
+	format.set_channel_depth(8, 0)
+	format.set_channel_depth(-1, 0)
+	format.set_channel_depth(0, 4)
+	format.set_channel_depth(0, -1)
+	_ok(
+		format._data == before and changes[0] == changes_before,
+		"a channel or a depth out of range changes nothing"
+	)
+	_ok(
+		format.get_channel_depth(-1) == 4 and format.get_channel_depth(8) == 4,
+		"the depth of no channel is DEPTH_COUNT"
+	)
+	format._data = [1, 1, 1, 1, 1, 1, 1, 1, 1]
+	format._data = [0, 1, 1]
+	format._data = []
+	_ok(format._data == before, "a saved form of another version or length is not read")
+	# The type and color channels keep 8 and 32 bits.
+	format._data = [0, 9, 1, -1, 0, 1, 1, 0, 0]
+	_ok(
+		format._data == [0, 0, 1, 2, 0, 1, 1, 0, 0],
+		"a depth that is none is left out, and its channel keeps its depth: %s" % [format._data]
+	)
+
+	format._data = [0, 0, 2, 2, 0, 1, 1, 0, 0]
+	var buffer: RefCounted = format.create_buffer(Vector3i(4, 4, 4))
+	_ok(
+		buffer != null
+		and buffer.get_size_x() == 4
+		and buffer.get_channel_depth(0) == 0
+		and buffer.get_channel_depth(1) == 2
+		and buffer.get_channel_depth(5) == 1,
+		"a buffer a format creates has the format's depths"
+	)
+	var other: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	other.create(8, 8, 8)
+	format.configure_buffer(other)
+	_ok(
+		other.get_size_x() == 8 and other.get_channel_depth(1) == 2 and other.get_channel_depth(5) == 1,
+		"a buffer a format configures keeps its size and takes the depths"
+	)
+	var empty: RefCounted = format.create_buffer(Vector3i.ZERO)
+	_ok(
+		empty != null and empty.get_size_x() == 0 and empty.get_channel_depth(1) == 2,
+		"a size of zero gives a buffer of the format that holds no voxel"
+	)
+	_ok(
+		format.create_buffer(Vector3i(-1, 4, 4)) == null
+		and format.create_buffer(Vector3i(4, 0, -1)) == null,
+		"a size with a negative component gives no buffer"
+	)
+
+	var path := "user://format_check.tres"
+	var saved := ResourceSaver.save(format, path) == OK
+	var loaded: Resource = load(path) if saved else null
+	_ok(
+		loaded != null
+		and loaded._data == [0, 0, 2, 2, 0, 1, 1, 0, 0]
+		and loaded.get_channel_depth(1) == 2,
+		"a format comes back from a resource file with its depths"
+	)
+	var text := FileAccess.get_file_as_string(path)
+	_ok(
+		text.contains("_data = [0, 0, 2, 2, 0, 1, 1, 0, 0]"),
+		"the file holds the form a scene of the original module holds"
+	)
+	# A resource file as the original module writes it, then the form this
+	# port wrote before it had the version entry.
+	var forms := [
+		["_data = [0, 1, 2, 1, 1, 1, 2, 1, 1]", [1, 2, 1, 1, 1, 2, 1, 1]],
+		["_data = [0, 2, 1, 0, 1, 2, 1, 1]", [0, 2, 1, 0, 1, 2, 1, 1]],
+	]
+	for form: Array in forms:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_string('[gd_resource type="VoxelFormat" format=3]\n\n[resource]\n%s\n' % form[0])
+		file.close()
+		var from_file: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+		var depths: Array = []
+		for channel in 8:
+			depths.append(from_file.get_channel_depth(channel) if from_file != null else -1)
+		_ok(
+			from_file != null and depths == form[1],
+			"a file holding `%s` loads its depths: %s" % [form[0], depths]
+		)
+	DirAccess.remove_absolute(path)
+
+
+func _wait_for_save(tracker: RefCounted) -> bool:
+	if tracker == null:
+		return false
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while not tracker.is_complete() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	return tracker.is_complete() and tracker.get_remaining_tasks() == 0
+
+
+## A paused terrain must finish saving without moving its viewers. A
+## subsequent edit of the same block is outside the first tracker.
+func _run_async_save_checks(kind: String) -> void:
+	var stream := VoxelStreamMemory.new()
+	var terrain := ClassDB.instantiate(kind) as Node3D
+	var flat := VoxelGeneratorFlat.new()
+	flat.height = 4.0
+	terrain.set_generator(flat)
+	terrain.set_stream(stream)
+	if kind == "VoxelLodTerrain":
+		terrain.set_lod_count(2)
+		terrain.set_view_distance(32)
+	else:
+		terrain.set_max_view_distance(32)
+	var viewer := VoxelViewer.new()
+	viewer.view_distance = 32
+	terrain.add_child(viewer)
+	add_child(terrain)
+	var tool: Object = terrain.get_voxel_tool()
+	var pos := Vector3i(3, 5, 7)
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while not tool.is_area_editable(AABB(Vector3(pos), Vector3.ONE)) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	tool.channel = VoxelBuffer.CHANNEL_SDF
+	tool.set_voxel_f(pos, -3.0)
+	stream.artificial_save_latency_usec = 250000
+	# A callback that is enabled but does not advance this terrain must
+	# not suppress the save pump.
+	if kind == "VoxelLodTerrain":
+		terrain.set_process_callback(VoxelLodTerrain.PROCESS_CALLBACK_DISABLED)
+		terrain.set_process(true)
+	else:
+		terrain.set_process(false)
+		terrain.set_physics_process(true)
+	var started := Time.get_ticks_usec()
+	var first: RefCounted = terrain.save_modified_blocks()
+	var elapsed := Time.get_ticks_usec() - started
+	_ok(first != null and not first.is_complete() and first.get_remaining_tasks() > 0
+		and first.get_remaining_tasks() == first.get_total_tasks() and elapsed < 200000,
+		"%s queues a 250 ms write without waiting (%d us)" % [kind, elapsed])
+	_ok(terrain.save_modified_blocks().get_total_tasks() == 0,
+		"%s counts each queued generation once" % kind)
+	tool.set_voxel_f(pos, -6.0)
+	_ok(await _wait_for_save(first) and not first.is_aborted(),
+		"%s checkpoints while processing is disabled" % kind)
+	var saved := VoxelBuffer.new()
+	_ok(stream.load_voxel_block(saved, Vector3i.ZERO, 0) == stream.RESULT_BLOCK_FOUND
+		and absf(saved.get_voxel_f(3, 5, 7, VoxelBuffer.CHANNEL_SDF) + 3.0) < 0.02,
+		"%s first save owns a snapshot unaffected by later edits" % kind)
+	stream.artificial_save_latency_usec = 10000
+	var second: RefCounted = terrain.save_modified_blocks()
+	tool = null
+	terrain.free()
+	_ok(second.is_complete() and not second.is_aborted() and second.get_total_tasks() > 0
+		and stream.load_voxel_block(saved, Vector3i.ZERO, 0) == stream.RESULT_BLOCK_FOUND
+		and absf(saved.get_voxel_f(3, 5, 7, VoxelBuffer.CHANNEL_SDF) + 6.0) < 0.02,
+		"%s shutdown finishes the second save and leaves its tracker readable" % kind)
+
+
+func _run_save_tracker_checks() -> void:
+	print("=== runtime correctness: the tracker of a save ===")
+	var directory := "user://runtime_correctness_tracker_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var terrain := _new_terrain(directory)
+	_ok(terrain != null, "terrain with a stream of files instantiated")
+	if terrain == null:
+		return
+	var mesh := await _wait_for_stable_mesh(terrain)
+	_ok(mesh != null, "it has a mesh to edit")
+	if mesh == null:
+		await _queue_free_and_wait(terrain)
+		_ok(_remove_generated_directory(directory), "temporary tracker directory is safely removed")
+		return
+
+	var edit_voxel := _edit_voxel_for_mesh(mesh)
+	_ok(
+		terrain.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, -0.375),
+		"an edit is accepted"
+	)
+	var tracker: RefCounted = terrain.save_modified_blocks()
+	_ok(await _wait_for_save(tracker), "the save tracker reaches a terminal state")
+	var tasks: int = tracker.get_total_tasks() if tracker != null else -1
+	_ok(
+		tracker != null
+		and tracker.get_class() == "VoxelSaveCompletionTracker"
+		and tracker.is_complete()
+		and not tracker.is_aborted()
+		and tasks == 1,
+		"the tracker of a saved edit is complete, not aborted, and counts its block: %d task" % tasks
+	)
+	var again: RefCounted = terrain.save_modified_blocks()
+	var again_tasks: int = again.get_total_tasks() if again != null else -1
+	_ok(
+		again != null and again.is_complete() and not again.is_aborted() and again_tasks == 0,
+		"a second save has no block left to deal with: %d tasks" % again_tasks
+	)
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after its saved edit")
+	_ok(_remove_generated_directory(directory), "temporary tracker directory is safely removed")
+
+	# A terrain that is not ready has nothing to save either.
+	var bare: Node3D = ClassDB.instantiate("VoxelTerrain")
+	var bare_tracker: RefCounted = bare.save_modified_blocks()
+	_ok(
+		bare_tracker != null
+		and bare_tracker.is_complete()
+		and not bare_tracker.is_aborted()
+		and bare_tracker.get_total_tasks() == 0,
+		"a terrain that is not ready hands back an empty, complete tracker"
+	)
+	bare_tracker.mark_pending()
+	_ok(not bare_tracker.is_complete() and bare_tracker.get_pending_count() == 1,
+		"a manual task adds to the tracker")
+	bare_tracker.mark_done()
+	_ok(bare_tracker.is_complete() and bare_tracker.get_total_tasks() == 1,
+		"manual progress is independent from terrain tasks")
+	bare.free()
+
+	# A stream that cannot write: its directory is inside a regular file.
+	var blocker := "user://runtime_correctness_blocker_%d_%d" % [
+		OS.get_process_id(), Time.get_ticks_usec()
+	]
+	var file := FileAccess.open(blocker, FileAccess.WRITE)
+	file.store_string("not a directory")
+	file.close()
+	var refusing := _new_terrain(blocker + "/sub")
+	_ok(refusing != null, "terrain with a stream that cannot write instantiated")
+	if refusing == null:
+		DirAccess.remove_absolute(blocker)
+		return
+	mesh = await _wait_for_stable_mesh(refusing)
+	_ok(mesh != null, "it generates and meshes all the same")
+	edit_voxel = _edit_voxel_for_mesh(mesh)
+	_ok(
+		refusing.set_voxel_sdf(edit_voxel.x, edit_voxel.y, edit_voxel.z, -0.375),
+		"its edit is accepted"
+	)
+	var refused: RefCounted = refusing.save_modified_blocks()
+	_ok(await _wait_for_save(refused), "the refused tracker reaches a terminal state")
+	var refused_tasks: int = refused.get_total_tasks() if refused != null else -1
+	_ok(
+		refused != null and refused.is_complete() and refused.is_aborted() and refused_tasks == 1,
+		"the tracker of a refused save is complete and aborted: %d task" % refused_tasks
+	)
+	_ok(not refusing.flush_pending_saves(), "and the flush reports the refusal")
+
+	# The blocker gives way: the same path is a directory now.
+	DirAccess.remove_absolute(blocker)
+	DirAccess.make_dir_absolute(blocker)
+	var recovered: RefCounted = refusing.save_modified_blocks()
+	_ok(await _wait_for_save(recovered), "the recovered tracker reaches a terminal state")
+	var recovered_tasks: int = recovered.get_total_tasks() if recovered != null else -1
+	_ok(
+		recovered != null
+		and recovered.is_complete()
+		and not recovered.is_aborted()
+		and recovered_tasks == 1,
+		"once the stream can write, the kept block is saved: %d task, not aborted" % recovered_tasks
+	)
+	_ok(refusing.flush_pending_saves(), "and the flush succeeds")
+	_ok(await _queue_free_and_wait(refusing), "terrain frees after its refused save")
+	_ok(_remove_generated_directory(blocker), "the blocker, now a directory, is safely removed")
+
+
+## The engine is a singleton a script names, gives the version of upstream
+## this port follows and the commit it was built from, sets the threads the
+## terrains work with, and adds up what they do.
+func _run_engine_checks() -> void:
+	print("=== runtime correctness: the engine ===")
+	_ok(Engine.has_singleton("VoxelEngine"), "`VoxelEngine` is a singleton")
+	_ok(
+		VoxelEngine.get_instance_id() == Engine.get_singleton("VoxelEngine").get_instance_id(),
+		"which a script names without making one"
+	)
+	_ok(
+		VoxelEngine.get_version_v() == Vector3i(1, 7, 1)
+		and VoxelEngine.get_version_major() == 1
+		and VoxelEngine.get_version_minor() == 7
+		and VoxelEngine.get_version_patch() == 1,
+		"it gives the version of upstream this port follows: %s" % VoxelEngine.get_version_v()
+	)
+	_ok(
+		VoxelEngine.get_version_edition() == "extension"
+		and VoxelEngine.get_version_status() in ["dev", "release"],
+		"its edition is `extension` and its status one of the two"
+	)
+	var hash: String = VoxelEngine.get_version_git_hash()
+	_ok(
+		hash.is_empty() or (hash.length() == 40 and hash.is_valid_hex_number(false)),
+		"and the commit it was built from, when it was built from a repository: %s" % hash
+	)
+	_ok(
+		not VoxelEngine.get_threaded_graphics_resource_building_enabled(),
+		"it builds no graphics resource from a thread"
+	)
+
+	var hardware: int = OS.get_processor_count()
+	var previous: int = VoxelEngine.get_thread_count()
+	_ok(
+		previous >= 1 and previous <= maxi(1, roundi(0.5 * hardware)),
+		"a terrain starts with %d threads on %d: half of them, as upstream picks" % [previous, hardware]
+	)
+	VoxelEngine.set_thread_count(1)
+	VoxelEngine.set_thread_count(0)
+	VoxelEngine.set_thread_count(129)
+	_ok(
+		VoxelEngine.get_thread_count() == 1,
+		"a count from 1 to 128 is set, and another is refused: %d" % VoxelEngine.get_thread_count()
+	)
+
+	var idle: Dictionary = VoxelEngine.get_stats()
+	var general: Dictionary = idle.thread_pools.general
+	_ok(
+		idle.has_all(["thread_pools", "tasks", "memory_pools"])
+		and idle.thread_pools.has("general")
+		and general.has_all(["tasks", "active_threads", "thread_count", "task_names"])
+		and idle.tasks.has_all(["streaming", "generation", "meshing", "main_thread"])
+		and idle.memory_pools.has_all([
+			"voxel_used", "voxel_total", "block_count",
+			"std_allocated", "std_deallocated", "std_current"
+		]),
+		"get_stats gives the keys upstream gives"
+	)
+	_ok(
+		general.task_names is PackedStringArray
+		and general.tasks is int
+		and idle.tasks.meshing is int
+		and idle.memory_pools.std_current == -1,
+		"with a name a thread, counts, and -1 for what is not counted"
+	)
+
+	# One thread keeps the tasks of a wide view waiting, long enough to count.
+	var terrain := _new_terrain()
+	_ok(terrain != null, "terrain instantiated under the engine")
+	if terrain == null:
+		VoxelEngine.set_thread_count(previous)
+		return
+	_viewer(terrain).set_view_distance(128)
+	var busiest_tasks := 0
+	var streaming_frames := 0
+	var too_busy := false
+	var names: Dictionary = {}
+	for i in 600:
+		await get_tree().process_frame
+		var stats: Dictionary = VoxelEngine.get_stats()
+		general = stats.thread_pools.general
+		busiest_tasks = maxi(busiest_tasks, int(general.tasks))
+		if int(general.thread_count) != 1:
+			too_busy = true
+		if int(stats.tasks.streaming) > 0:
+			streaming_frames += 1
+		if int(general.active_threads) > 1:
+			too_busy = true
+		for name: String in general.task_names:
+			if not name.is_empty():
+				names[name] = true
+		if int(terrain.get_mesh_block_count()) >= 40 and busiest_tasks > 0 and streaming_frames > 0:
+			break
+	_ok(
+		busiest_tasks > 0,
+		"the tasks a terrain has waiting and running are counted: up to %d" % busiest_tasks
+	)
+	_ok(
+		not too_busy and int(VoxelEngine.get_stats().thread_pools.general.thread_count) == 1,
+		"its pool has the one thread that was set, and no more than one is busy"
+	)
+	_ok(
+		streaming_frames > 0 and names.has("LoadBlockForTerrain"),
+		"the loads running are told apart and named: %s" % str(names.keys())
+	)
+
+	VoxelEngine.set_thread_count(3)
+	var followed := false
+	for i in 120:
+		await get_tree().process_frame
+		if int(VoxelEngine.get_stats().thread_pools.general.thread_count) == 3:
+			followed = true
+			break
+	_ok(followed, "a terrain already there takes a new count on its next update")
+	VoxelEngine.wait_for_all()
+	_ok(VoxelEngine.get_pending_count() == 0, "wait_for_all ends with no task waiting")
+	_ok(await _queue_free_and_wait(terrain), "terrain frees after the engine check")
+	VoxelEngine.set_thread_count(previous)
+
+
+## The methods of a buffer which no other scene calls, against what the C++
+## module does with them: a clear that leaves no size, a create that keeps the
+## depths, and the rest over 4³ buffers.
+func _run_buffer_method_checks() -> void:
+	print("=== runtime correctness: the methods of a buffer ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	var kind := int(VoxelBuffer.CHANNEL_TYPE)
+	var color := int(VoxelBuffer.CHANNEL_COLOR)
+	var uniform := int(VoxelBuffer.COMPRESSION_UNIFORM)
+	var stored := int(VoxelBuffer.COMPRESSION_NONE)
+
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(4, 4, 4)
+	_ok(
+		buffer.get_size() == Vector3i(4, 4, 4)
+			and buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_16_BIT)
+			and buffer.get_voxel(0, 0, 0, sdf) == 32767,
+		"a new buffer has a 16-bit SDF, uniform, at 32767"
+	)
+	_ok(
+		buffer.get_channel_depth(kind) == int(VoxelBuffer.DEPTH_16_BIT)
+			and buffer.get_channel_depth(color) == int(VoxelBuffer.DEPTH_8_BIT),
+		"its type channel is 16 bits deep and its color channel 8"
+	)
+	_ok(
+		buffer.get_allocator() == int(VoxelBuffer.ALLOCATOR_DEFAULT),
+		"get_allocator gives the default allocator (%d)" % buffer.get_allocator()
+	)
+	buffer.set_voxel_v(7, Vector3i(1, 2, 3))
+	buffer.set_voxel_v(9, Vector3i(0, 1, 0), kind)
+	_ok(
+		buffer.get_voxel_v(Vector3i(1, 2, 3)) == 7 and buffer.get_voxel(0, 1, 0, kind) == 9,
+		"set_voxel_v and get_voxel_v take a position, and the type channel by default"
+	)
+	# A raw value goes in and comes out by its bits: a negative one is the
+	# signed value of a 16-bit channel, as with the C++ module. A channel kept
+	# as one value keeps all 64 bits of it until it is stored in full.
+	buffer.set_voxel_v(-33, Vector3i(3, 3, 3), sdf)
+	buffer.fill(-1, kind)
+	var kept: int = buffer.get_voxel(0, 0, 0, kind)
+	buffer.decompress_channel(kind)
+	_ok(
+		buffer.get_voxel(3, 3, 3, sdf) == 65503
+			and absf(buffer.get_voxel_f(3, 3, 3, sdf) + 33.0 / 65.534) < 1e-4
+			and kept == -1 and buffer.get_voxel(2, 2, 2, kind) == 65535,
+		"a negative raw value is stored as the bits of an unsigned one (%d, %d, %d)"
+		% [buffer.get_voxel(3, 3, 3, sdf), kept, buffer.get_voxel(2, 2, 2, kind)]
+	)
+
+	# `clear` leaves no size and keeps the depths; `create` clears the same
+	# way and keeps the block value too, as the C++ module does.
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	buffer.set_block_metadata("kept")
+	buffer.set_voxel_metadata(Vector3i(1, 1, 1), "voxel")
+	buffer.fill_f(1.5, sdf)
+	buffer.clear()
+	_ok(
+		buffer.get_size() == Vector3i.ZERO
+			and buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_32_BIT)
+			and buffer.get_block_metadata() == "kept"
+			and buffer.get_voxel_metadata(Vector3i(1, 1, 1)) == null,
+		"clear leaves no size, keeps the depths and the block value, and drops the voxel values"
+	)
+	buffer.create(4, 4, 4)
+	_ok(
+		buffer.get_channel_depth(sdf) == int(VoxelBuffer.DEPTH_32_BIT)
+			and buffer.get_block_metadata() == "kept",
+		"create clears the same way: the depths and the block value stay"
+	)
+	buffer.set_voxel_f(0.12345, 0, 0, 0, sdf)
+	_ok(
+		is_equal_approx(buffer.get_voxel_f(0, 0, 0, sdf), 0.12345),
+		"which a 32-bit channel holds exactly (%f)" % buffer.get_voxel_f(0, 0, 0, sdf)
+	)
+
+	# A channel kept as one value, back at 16 bits.
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_16_BIT))
+	_ok(buffer.is_uniform(sdf), "a channel nothing was written to is uniform")
+	buffer.set_voxel_f(-1.0, 0, 0, 0, sdf)
+	_ok(
+		buffer.get_channel_compression(sdf) == stored and not buffer.is_uniform(sdf),
+		"writing one voxel stores the channel in full"
+	)
+	buffer.set_voxel_f(500.0, 0, 0, 0, sdf)
+	_ok(
+		buffer.is_uniform(sdf) and buffer.get_channel_compression(sdf) == stored,
+		"equal voxels again, still stored in full"
+	)
+	buffer.compress_uniform_channels()
+	_ok(
+		buffer.get_channel_compression(sdf) == uniform and buffer.get_voxel(3, 3, 3, sdf) == 32767,
+		"compress_uniform_channels keeps one value"
+	)
+	buffer.decompress_channel(sdf)
+	_ok(
+		buffer.get_channel_compression(sdf) == stored and buffer.get_voxel(3, 3, 3, sdf) == 32767,
+		"decompress_channel stores every voxel"
+	)
+
+	# Fills.
+	buffer.fill_area(5, Vector3i(1, 1, 1), Vector3i(3, 3, 3))
+	var area_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var inside := x > 0 and x < 3 and y > 0 and y < 3 and z > 0 and z < 3
+				area_ok = area_ok and buffer.get_voxel(x, y, z, kind) == (5 if inside else 0)
+	_ok(area_ok, "fill_area fills min inclusive and max exclusive")
+	buffer.fill_f(-2.0, sdf)
+	_ok(
+		absf(buffer.get_voxel_f(2, 2, 2, sdf) + 2.0) < 0.02
+			and buffer.get_channel_compression(sdf) == uniform,
+		"fill_f keeps the channel as one value (%f)" % buffer.get_voxel_f(2, 2, 2, sdf)
+	)
+	buffer.fill_area_f(1.0, Vector3i(0, 0, 0), Vector3i(2, 4, 4), sdf)
+	area_ok = true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var want: float = 1.0 if x < 2 else -2.0
+				area_ok = area_ok and absf(buffer.get_voxel_f(x, y, z, sdf) - want) < 0.02
+	_ok(area_ok, "fill_area_f fills a box with one value")
+
+	# Raw bytes: Y fastest, then X, then Z, least significant byte first.
+	var pattern: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	pattern.create(4, 4, 4)
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				pattern.set_voxel(x + 4 * y + 16 * z, x, y, z, color)
+	var bytes: PackedByteArray = pattern.get_channel_as_byte_array(color)
+	var layout_ok := bytes.size() == 64
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				layout_ok = layout_ok and bytes[z * 16 + x * 4 + y] == x + 4 * y + 16 * z
+	_ok(layout_ok, "get_channel_as_byte_array gives a channel as bytes, Y fastest")
+	# -2.0 is -131 in 16 bits: 0xff7d, least significant byte first.
+	var plain: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	plain.create(4, 4, 4)
+	plain.fill_f(-2.0, sdf)
+	bytes = plain.get_channel_as_byte_array(sdf)
+	var pairs_ok := bytes.size() == 128
+	for i in 64:
+		pairs_ok = pairs_ok and bytes.slice(2 * i, 2 * i + 2) == PackedByteArray([0x7d, 0xff])
+	_ok(
+		pairs_ok and plain.get_channel_compression(sdf) == uniform,
+		"a channel kept as one value gives its volume of bytes and stays so"
+	)
+
+	# Copies of one channel.
+	var copy: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	copy.create(4, 4, 4)
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(1, 1, 1), Vector3i(3, 3, 3), Vector3i(2, 0, 0), color)
+	var copy_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				var moved := x > 1 and y < 2 and z < 2
+				var moved_value: int = (x - 1) + 4 * (y + 1) + 16 * (z + 1) if moved else 9
+				copy_ok = copy_ok and copy.get_voxel(x, y, z, color) == moved_value
+	_ok(copy_ok, "copy_channel_from_area moves a box of one channel")
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(3, 3, 3), Vector3i(1, 1, 1), Vector3i(0, 0, 0), color)
+	_ok(
+		copy.get_voxel(1, 1, 1, color) == 42 and copy.get_voxel(2, 2, 2, color) == 9,
+		"with its corners swapped it sorts them (%d %d)"
+		% [copy.get_voxel(1, 1, 1, color), copy.get_voxel(2, 2, 2, color)]
+	)
+	copy.fill(9, color)
+	copy.copy_channel_from_area(pattern, Vector3i(2, 2, 2), Vector3i(10, 10, 10), Vector3i(3, 3, 3), color)
+	_ok(
+		copy.get_voxel(3, 3, 3, color) == 42 and copy.get_voxel(2, 3, 3, color) == 9,
+		"and clips a box that leaves the buffer"
+	)
+	copy.fill(9, color)
+	var one: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	one.create(4, 4, 4)
+	one.fill(77, color)
+	copy.copy_channel_from_area(one, Vector3i.ZERO, Vector3i(2, 2, 2), Vector3i(1, 1, 1), color)
+	_ok(
+		copy.get_voxel(1, 1, 1, color) == 77 and copy.get_voxel(2, 2, 1, color) == 77
+			and copy.get_voxel(0, 0, 0, color) == 9 and copy.get_voxel(3, 0, 0, color) == 9,
+		"a source kept as one value paints it over the box"
+	)
+	one.copy_channel_from(pattern, color)
+	var whole_ok := true
+	for z in 4:
+		for y in 4:
+			for x in 4:
+				whole_ok = whole_ok and one.get_voxel(x, y, z, color) == pattern.get_voxel(x, y, z, color)
+	_ok(whole_ok, "copy_channel_from takes the whole channel")
+	var small: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	small.create(2, 2, 2)
+	pattern.downscale_to(small, Vector3i.ZERO, Vector3i(4, 4, 4), Vector3i.ZERO)
+	var down_ok := true
+	for z in 2:
+		for y in 2:
+			for x in 2:
+				down_ok = down_ok and small.get_voxel(x, y, z, color) == 2 * x + 8 * y + 32 * z
+	_ok(down_ok, "downscale_to takes every other voxel")
+
+	# Raw bytes in.
+	var data := PackedByteArray()
+	data.resize(64)
+	data.fill(4)
+	pattern.set_channel_from_byte_array(color, data)
+	_ok(pattern.get_voxel(3, 2, 1, color) == 4, "set_channel_from_byte_array overwrites a channel")
+	data.resize(63)
+	pattern.set_channel_from_byte_array(color, data)
+	data.resize(65)
+	pattern.set_channel_from_byte_array(color, data)
+	_ok(
+		pattern.get_voxel(0, 0, 0, color) == 4 and pattern.get_voxel(3, 3, 3, color) == 4,
+		"and an array of another size changes nothing"
+	)
+
+	# The four operations between two buffers, exact at 32 bits.
+	buffer.create(4, 4, 4)
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	one.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	one.fill_f(0.25, sdf)
+	var results: Array = []
+	for operation in ["op_add_buffer_f", "op_sub_buffer_f", "op_min_buffer_f", "op_max_buffer_f"]:
+		buffer.fill_f(1.0, sdf)
+		buffer.call(operation, one, sdf)
+		results.append(buffer.get_voxel_f(1, 1, 1, sdf))
+	_ok(results == [1.25, 0.75, 0.25, 1.0], "they give %s" % [results])
+
+	buffer.create(4, 4, 4)
+	for i in 4:
+		buffer.set_voxel(i, i, 0, 0, kind)
+	buffer.remap_values(kind, PackedInt32Array([10, 11, 12, 13]))
+	_ok(
+		buffer.get_voxel(0, 0, 0, kind) == 10 and buffer.get_voxel(3, 0, 0, kind) == 13,
+		"remap_values replaces each value through a table"
+	)
+
+	# Voxel values moved by a box.
+	one.create(4, 4, 4)
+	buffer.set_voxel_metadata(Vector3i(1, 1, 1), "one")
+	buffer.set_voxel_metadata(Vector3i(2, 1, 1), "two")
+	one.copy_voxel_metadata_in_area(buffer, Vector3i.ZERO, Vector3i(4, 2, 4), Vector3i(1, 0, 0))
+	_ok(
+		one.get_voxel_metadata(Vector3i(2, 1, 1)) == "one"
+			and one.get_voxel_metadata(Vector3i(3, 1, 1)) == "two",
+		"copy_voxel_metadata_in_area moves a box of voxel values"
+	)
+
+
+## The SDF of a buffer as images: one per height, blue under the surface and
+## orange over it, and a 3D texture with one layer per depth.
+func _run_buffer_image_checks() -> void:
+	print("=== runtime correctness: the images of a buffer ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	var buffer: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	buffer.create(4, 4, 2)
+	buffer.fill_f(100.0, sdf)
+	buffer.set_voxel_f(0.0, 2, 1, 1, sdf)
+	buffer.set_voxel_f(-100.0, 0, 1, 0, sdf)
+	# A third of the way under the surface, in the 16-bit steps of the channel.
+	buffer.set_voxel_v(-33, Vector3i(1, 2, 0), sdf)
+
+	var slices: Array = buffer.debug_print_sdf_y_slices()
+	_ok(
+		slices.size() == 4,
+		"debug_print_sdf_y_slices gives one image per height (%d)" % slices.size()
+	)
+	if slices.size() != 4:
+		return
+	var middle: Image = slices[1]
+	_ok(
+		middle.get_size() == Vector2i(4, 2) and middle.get_format() == Image.FORMAT_RGB8,
+		"each X by Z in RGB8"
+	)
+	_ok(
+		middle.get_pixel(2, 1).is_equal_approx(Color(0.0, 0.0, 0.0))
+			and middle.get_pixel(0, 0).is_equal_approx(Color8(128, 128, 255))
+			and middle.get_pixel(1, 0).is_equal_approx(Color8(255, 153, 26)),
+		"black at the isosurface, blue under it and orange over it"
+	)
+	var under: Image = slices[2]
+	_ok(
+		under.get_pixel(1, 0).is_equal_approx(Color8(64, 64, 128)),
+		"half under the surface is half blue (%s)" % under.get_pixel(1, 0)
+	)
+	var halved: Image = buffer.debug_print_sdf_y_slices(0.5)[2]
+	var doubled: Image = buffer.debug_print_sdf_y_slices(2.0)[2]
+	_ok(
+		halved.get_pixel(1, 0).is_equal_approx(Color8(32, 32, 64))
+			and doubled.get_pixel(1, 0).is_equal_approx(Color8(128, 128, 255)),
+		"and `scale` sets the contrast (%s, %s)" % [halved.get_pixel(1, 0), doubled.get_pixel(1, 0)]
+	)
+	_ok(
+		buffer.debug_print_sdf_y_slices(NAN).is_empty(),
+		"a scale that is not a number gives no image"
+	)
+
+	# X and Y differ, to tell the width of the texture from its height.
+	var wide: RefCounted = ClassDB.instantiate("VoxelBuffer")
+	wide.create(2, 3, 4)
+	var texture: ImageTexture3D = wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_R8)
+	_ok(
+		texture != null and texture.get_format() == Image.FORMAT_R8,
+		"create_3d_texture_from_sdf_zxy gives an R8 ImageTexture3D"
+	)
+	if texture == null:
+		return
+	_ok(
+		texture.get_width() == 3 and texture.get_height() == 2 and texture.get_depth() == 4
+			and not texture.has_mipmaps(),
+		"one layer per depth, as wide as the buffer's Y and as high as its X"
+	)
+	wide.update_3d_texture_from_sdf_zxy(texture)
+	_ok(
+		texture.get_format() == Image.FORMAT_R8 and texture.get_depth() == 4,
+		"update_3d_texture_from_sdf_zxy takes the layers of the same buffer again"
+	)
+	var gray: ImageTexture3D = wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_L8)
+	_ok(
+		gray != null and gray.get_format() == Image.FORMAT_L8,
+		"and L8 is the other format it takes"
+	)
+	_ok(
+		wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_RGB8) == null,
+		"a format of another width is refused"
+	)
+	wide.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	_ok(
+		wide.create_3d_texture_from_sdf_zxy(Image.FORMAT_R8) == null,
+		"and a channel that is not 16 bits"
+	)
+
+
 func _run() -> void:
 	await _run_lifecycle_checks()
 	await _run_collision_only_checks()
+	await _run_generator_checks()
 	await _run_persistence_checks()
+	await _run_generator_output_checks()
+	_run_volume_contract()
+	_run_stream_base_checks()
+	_run_stream_block_checks()
+	_run_mesher_checks()
+	_run_format_checks()
+	_run_buffer_method_checks()
+	_run_buffer_image_checks()
+	await _run_save_tracker_checks()
+	await _run_async_save_checks("VoxelTerrain")
+	await _run_async_save_checks("VoxelLodTerrain")
+	await _run_engine_checks()
+	await _run_terrain_api_checks()
+	await _run_node_checks()
+	await _run_viewer_notification_checks()
 	print("=== runtime correctness result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)

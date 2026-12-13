@@ -3,8 +3,8 @@
 //!
 //! Ported from `meshers/blocky/voxel_mesher_blocky.{h,cpp}` — the visibility
 //! helpers (lines ~133–166 of the header) and the `generate_mesh` template
-//! (lines ~41–480 of the .cpp). The Godot `Resource`/editor layer (`build`,
-//! `_bind_methods`, `VoxelMesherBlocky`) is intentionally NOT ported (Phase 5).
+//! (lines ~41–480 of the .cpp). The Godot binding configures this code through
+//! `VoxelMesherBlocky`.
 //!
 //! ## Indexing convention
 //! ZXY with Y innermost: `index = y + sy*(x + sx*z)`, where `s*` are the block
@@ -12,26 +12,20 @@
 //!
 //! ## Data layout
 //! The block must be padded by 1 voxel on every side (`PADDING = 1`); the mesher
-//! iterates the interior `[1, size-PADDING)` and reads neighbors directly
-//! without bounds checks (the padding guarantees they exist).
-//
-// Index-based `for` loops and element-wise slice copies mirror the C++ source
-// 1:1 to make the parity port easy to diff. Clippy's iterator/copy_from_slice
-// suggestions would obscure that correspondence, so they're silenced here.
-#![allow(
-    clippy::needless_range_loop,
-    clippy::manual_memcpy,
-    clippy::collapsible_if
-)]
+//! iterates the interior `[1, size-PADDING)`, with every neighbor within that
+//! one-voxel padding.
+#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
 
 use crate::constants::cube_tables::{
     Corner, Edge, Side, CORNER_POSITION, EDGE_CORNERS, OPPOSITE_SIDE, SIDE_CORNERS, SIDE_EDGES,
     SIDE_NORMALS,
 };
 use crate::math::conv::vec3i_to_vec3f;
+use crate::math::vector3::math::length_squared;
 use crate::math::{Color, Vector2f, Vector3f, Vector3i};
-use crate::meshers::blocky::baked_library::{BakedLibrary, BakedModel, AIR_ID};
-use crate::meshers::blocky::{ModelSurface, SideSurface, MAX_SURFACES};
+use crate::meshers::blocky::baked_library::{BakedLibrary, BakedModel, AIR_ID, NULL_FLUID_INDEX};
+use crate::meshers::blocky::fluid::{self, FluidTop, LATERAL_TOP_CORNERS};
+use crate::meshers::blocky::{BakedFluid, TintSampler};
 
 /// Padding (in voxels) the mesher requires on every side of the block.
 pub const PADDING: i32 = 1;
@@ -282,9 +276,108 @@ fn append_collision_geometry(
         .extend(indices.iter().map(|index| index_offset + *index));
 }
 
+#[derive(Clone, Copy)]
+struct FaceShading {
+    corners: [u8; 8],
+    darkness: f32,
+}
+
+fn append_face_colors(
+    colors: &mut Vec<Color>,
+    side: usize,
+    positions: &[Vector3f],
+    modulate_color: Color,
+    shade: Option<FaceShading>,
+) {
+    let Some(shade) = shade else {
+        colors.resize(colors.len() + positions.len(), modulate_color);
+        return;
+    };
+    colors.extend(positions.iter().map(|position| {
+        let mut occlusion = 0.0f32;
+        for corner in SIDE_CORNERS[side] {
+            if shade.corners[corner] != 0 {
+                let delta = CORNER_POSITION[corner] - *position;
+                let weight = (1.0 - length_squared(delta)).max(0.0);
+                occlusion =
+                    occlusion.max(shade.darkness * f32::from(shade.corners[corner]) * weight);
+            }
+        }
+        let light = 1.0 - occlusion;
+        color_mul(Color::new(light, light, light, 1.0), modulate_color)
+    }));
+}
+
+fn append_fluid_mesh(
+    arrays: &mut BlockyArrays,
+    fluid: &BakedFluid,
+    visible_sides: u32,
+    top: Option<FluidTop>,
+    pos: Vector3f,
+    modulate_color: Color,
+    get_face_shading: impl Fn(usize) -> Option<FaceShading>,
+) {
+    let top_side = Side::Top as usize;
+    let bottom_side = Side::Bottom as usize;
+    // Emit the inside top quad after all voxel-boundary faces.
+    let mut faces = visible_sides & !(1 << top_side);
+    if top.is_some() {
+        faces |= 1 << Side::COUNT;
+    }
+
+    while faces != 0 {
+        let next = faces.trailing_zeros() as usize;
+        let side = if next == Side::COUNT { top_side } else { next };
+        faces &= faces - 1;
+        let face = &fluid.side_surfaces[side];
+        let Ok(mut positions) = <[Vector3f; 4]>::try_from(face.positions.as_slice()) else {
+            continue;
+        };
+        let mut indices = face.indices.as_slice();
+        let mut uv = fluid::side_uv(side);
+        let mut shade = None;
+        if side == top_side {
+            // The top plays the flow animation and uses the same upward
+            // normal everywhere. Like other inside geometry, it skips AO.
+            if let Some(top) = &top {
+                for (vertex, height) in positions.iter_mut().zip(top.heights) {
+                    vertex.y = height;
+                }
+                uv = top.uv();
+                if top.transpose_triangles() {
+                    indices = &[0, 3, 1, 1, 3, 2];
+                }
+            }
+        } else {
+            if side != bottom_side {
+                if let Some(top) = &top {
+                    let [first, second] = LATERAL_TOP_CORNERS[side];
+                    positions[2].y = top.heights[first];
+                    positions[3].y = top.heights[second];
+                }
+            }
+            shade = get_face_shading(side);
+        }
+
+        let index_offset = arrays.positions.len() as i32;
+        arrays
+            .positions
+            .extend(positions.map(|vertex| vertex + pos));
+        arrays.normals.resize(
+            arrays.normals.len() + positions.len(),
+            vec3i_to_vec3f(SIDE_NORMALS[side]),
+        );
+        arrays.uvs.resize(arrays.uvs.len() + positions.len(), uv);
+        arrays.tangents.extend_from_slice(&face.tangents);
+        append_face_colors(&mut arrays.colors, side, &positions, modulate_color, shade);
+        arrays
+            .indices
+            .extend(indices.iter().map(|i| index_offset + i));
+    }
+}
+
 /// The core blocky meshing algorithm. Ported from the C++ `generate_mesh<T>`
-/// template (fluids, collision, and tinting are omitted; this port emits baked
-/// side + inside geometry with face culling and optional AO).
+/// template with baked solid geometry, procedural fluids, face culling and AO.
 ///
 /// * `out` — one [`BlockyArrays`] per material index (sized to
 ///   `library.indexed_materials_count`, or at least 1).
@@ -304,7 +397,7 @@ pub fn generate_mesh<T>(
 ) where
     T: Copy + Into<u16>,
 {
-    generate_mesh_impl(
+    generate_mesh_tinted(
         out,
         None,
         type_buffer,
@@ -312,6 +405,7 @@ pub fn generate_mesh<T>(
         library,
         bake_occlusion,
         baked_occlusion_darkness,
+        &TintSampler::NONE,
     );
 }
 
@@ -326,7 +420,7 @@ pub fn generate_mesh_with_collision<T>(
 ) where
     T: Copy + Into<u16>,
 {
-    generate_mesh_impl(
+    generate_mesh_tinted(
         out,
         Some(collision_out),
         type_buffer,
@@ -334,10 +428,15 @@ pub fn generate_mesh_with_collision<T>(
         library,
         bake_occlusion,
         baked_occlusion_darkness,
+        &TintSampler::NONE,
     );
 }
 
-fn generate_mesh_impl<T>(
+/// [`generate_mesh`], which also fills `collision_out` when it is given, and
+/// multiplies the color of each model by what `tint` gives at its voxel.
+/// With [`TintSampler::NONE`] the colors are those of the models.
+#[allow(clippy::too_many_arguments)] // mirrors the mesher + library config surface
+pub fn generate_mesh_tinted<T>(
     out: &mut [BlockyArrays],
     mut collision_out: Option<&mut BlockyArrays>,
     type_buffer: &[T],
@@ -345,6 +444,7 @@ fn generate_mesh_impl<T>(
     library: &BakedLibrary,
     bake_occlusion: bool,
     baked_occlusion_darkness: f32,
+    tint: &TintSampler,
 ) where
     T: Copy + Into<u16>,
 {
@@ -360,9 +460,6 @@ fn generate_mesh_impl<T>(
     let min = Vector3i::new(PADDING, PADDING, PADDING);
     let max = block_size - Vector3i::new(PADDING, PADDING, PADDING);
 
-    // Per-material running vertex count (for index rebasing).
-    let mut index_offsets = vec![0i32; out.len()];
-
     let mut side_neighbor_lut = [0i32; Side::COUNT];
     let mut edge_neighbor_lut = [0i32; Edge::COUNT];
     let mut corner_neighbor_lut = [0i32; Corner::COUNT];
@@ -373,6 +470,7 @@ fn generate_mesh_impl<T>(
         &mut edge_neighbor_lut,
         &mut corner_neighbor_lut,
     );
+    let occlusion_darkness = (baked_occlusion_darkness / 3.0).clamp(0.0, 1.0);
 
     // ZXY iteration, Y innermost.
     for z in min.z..max.z {
@@ -388,49 +486,78 @@ fn generate_mesh_impl<T>(
 
                 let voxel = &library.models[voxel_id as usize];
 
-                // Fluids are not handled in this port (Phase 5). Skip them to
-                // avoid emitting raw side geometry that assumes fluid shaping.
-                if voxel.fluid_index != crate::meshers::blocky::NULL_FLUID_INDEX {
-                    continue;
-                }
-
                 let model = &voxel.model;
+                let read_voxel =
+                    |offset| type_buffer[(voxel_index as i32 + offset) as usize].into();
+                let get_face_shading = |side| {
+                    bake_occlusion.then(|| FaceShading {
+                        corners: compute_shaded_corner(
+                            side,
+                            library,
+                            &edge_neighbor_lut,
+                            &corner_neighbor_lut,
+                            read_voxel,
+                        ),
+                        darkness: occlusion_darkness,
+                    })
+                };
 
                 // ---- Visibility of sides ----
                 let mut visible_sides_mask: u32 = 0;
-                for side in 0..Side::COUNT as u32 {
+                for (side, &offset) in side_neighbor_lut.iter().enumerate() {
                     if (model.empty_sides_mask & (1 << side)) != 0 {
                         // This side is empty.
                         continue;
                     }
 
-                    let neighbor_voxel_id: u16 = type_buffer
-                        [(voxel_index as i32 + side_neighbor_lut[side as usize]) as usize]
-                        .into();
-
-                    // Invalid voxels are treated like air.
-                    if (neighbor_voxel_id as usize) < library.models.len() {
-                        let other_vt = &library.models[neighbor_voxel_id as usize];
-                        if !is_face_visible_regardless_of_shape(voxel, other_vt)
-                            && !is_face_visible_according_to_shape(
-                                library,
-                                voxel,
-                                other_vt,
-                                side as i32,
-                            )
-                        {
-                            // Completely occluded.
-                            continue;
-                        }
+                    let neighbor_voxel_id = read_voxel(offset);
+                    if is_face_visible(library, voxel, u32::from(neighbor_voxel_id), side as i32) {
+                        visible_sides_mask |= 1 << side;
                     }
-
-                    visible_sides_mask |= 1 << side;
                 }
 
-                let model_surface_count = model.surface_count as usize;
-                let model_surfaces: &[ModelSurface; crate::meshers::blocky::MAX_SURFACES] =
-                    &model.surfaces;
-                let modulate_color = voxel.color;
+                let color = || {
+                    if tint.is_valid() {
+                        color_mul(voxel.color, tint.evaluate(x, y, z))
+                    } else {
+                        voxel.color
+                    }
+                };
+                let pos = Vector3f::new(
+                    (x - PADDING) as f32,
+                    (y - PADDING) as f32,
+                    (z - PADDING) as f32,
+                );
+
+                if voxel.fluid_index != NULL_FLUID_INDEX {
+                    let Some(fluid) = library.fluids.get(voxel.fluid_index as usize) else {
+                        continue;
+                    };
+                    let covered =
+                        fluid::model_of_fluid(library, read_voxel(1), voxel.fluid_index).is_some();
+                    if visible_sides_mask == 0 && covered {
+                        continue;
+                    }
+                    let Some(arrays) = out.get_mut(fluid.material_id as usize) else {
+                        continue;
+                    };
+                    let top = (!covered).then(|| {
+                        fluid::sample_top(voxel, fluid, library, row_size, deck_size, read_voxel)
+                    });
+                    append_fluid_mesh(
+                        arrays,
+                        fluid,
+                        visible_sides_mask,
+                        top,
+                        pos,
+                        color(),
+                        get_face_shading,
+                    );
+                    continue;
+                }
+
+                let model_surfaces = &model.surfaces[..model.surface_count as usize];
+                let modulate_color = color();
 
                 // ---- Sides ----
                 for side in 0..Side::COUNT {
@@ -439,221 +566,90 @@ fn generate_mesh_impl<T>(
                         continue;
                     }
 
-                    // By default render the whole side.
-                    let mut side_surfaces_ref: &[SideSurface; MAX_SURFACES] =
-                        &model.sides_surfaces[side];
-
-                    // Cutout lookup (only if the model opted in).
-                    #[allow(unused_assignments)]
-                    let mut cut_surfaces_storage: Option<
-                        [SideSurface; MAX_SURFACES],
-                    > = None;
-                    if voxel.cutout_sides_enabled {
-                        let neighbor_voxel_id: u16 = type_buffer
-                            [(voxel_index as i32 + side_neighbor_lut[side]) as usize]
-                            .into();
-                        if (neighbor_voxel_id as usize) < library.models.len() {
-                            let other_vt = &library.models[neighbor_voxel_id as usize];
-                            let neighbor_shape_id =
-                                other_vt.model.side_pattern_indices[OPPOSITE_SIDE[side] as usize];
-
-                            if let Some(entries) = voxel
-                                .cutout_side_surfaces
-                                .get(&(side as u8, neighbor_shape_id))
-                            {
-                                // Use pre-cut side instead.
-                                let mut arr: [SideSurface; MAX_SURFACES] = Default::default();
-                                for (k, s) in entries.iter().take(MAX_SURFACES).enumerate() {
-                                    arr[k] = s.clone();
-                                }
-                                cut_surfaces_storage = Some(arr);
-                                side_surfaces_ref = cut_surfaces_storage.as_ref().unwrap();
-                            }
-                        }
-                    }
-
-                    // AO: build the per-corner shade array for this side.
-                    let shaded_corner = if bake_occlusion {
-                        compute_shaded_corner(
-                            side,
-                            library,
-                            &edge_neighbor_lut,
-                            &corner_neighbor_lut,
-                            |offset: i32| -> u16 {
-                                type_buffer[(voxel_index as i32 + offset) as usize].into()
-                            },
-                        )
+                    let cutout = if voxel.cutout_sides_enabled {
+                        library
+                            .models
+                            .get(read_voxel(side_neighbor_lut[side]) as usize)
+                            .and_then(|neighbor| {
+                                let pattern = neighbor.model.side_pattern_indices
+                                    [OPPOSITE_SIDE[side] as usize];
+                                voxel
+                                    .cutout_side_surfaces
+                                    .get(&(side as u8, pattern))
+                                    .map(Vec::as_slice)
+                            })
                     } else {
-                        [0u8; 8]
+                        None
                     };
+                    let side_surfaces = cutout.unwrap_or(&model.sides_surfaces[side]);
+                    let shade = get_face_shading(side);
+                    let normal = vec3i_to_vec3f(SIDE_NORMALS[side]);
 
-                    // Subtracting 1 because the data is padded.
-                    let pos = Vector3f::new((x - 1) as f32, (y - 1) as f32, (z - 1) as f32);
-
-                    for surface_index in 0..model_surface_count {
-                        let surface = &model_surfaces[surface_index];
-                        let material_id = surface.material_id as usize;
-                        if material_id >= out.len() {
+                    for (surface, face) in model_surfaces.iter().zip(side_surfaces) {
+                        let Some(arrays) = out.get_mut(surface.material_id as usize) else {
                             continue;
-                        }
-                        let arrays = &mut out[material_id];
-                        let index_offset = &mut index_offsets[material_id];
-
-                        let side_surface = &side_surfaces_ref[surface_index];
-                        let side_positions = &side_surface.positions;
-                        let vertex_count = side_positions.len();
-                        let side_uvs = &side_surface.uvs;
-                        let side_tangents = &side_surface.tangents;
-                        let side_indices = &side_surface.indices;
-                        let index_count = side_indices.len();
-
-                        // Positions.
-                        let append_index = arrays.positions.len();
+                        };
+                        let index_offset = arrays.positions.len() as i32;
                         arrays
                             .positions
-                            .resize(append_index + vertex_count, Vector3f::new(0.0, 0.0, 0.0));
-                        for i in 0..vertex_count {
-                            arrays.positions[append_index + i] = side_positions[i] + pos;
-                        }
-
-                        // UVs.
-                        let uv_append = arrays.uvs.len();
+                            .extend(face.positions.iter().map(|vertex| *vertex + pos));
+                        arrays.uvs.extend_from_slice(&face.uvs);
+                        arrays.tangents.extend_from_slice(&face.tangents);
+                        arrays.normals.resize(arrays.positions.len(), normal);
+                        append_face_colors(
+                            &mut arrays.colors,
+                            side,
+                            &face.positions,
+                            modulate_color,
+                            shade,
+                        );
                         arrays
-                            .uvs
-                            .resize(uv_append + vertex_count, Vector2f::new(0.0, 0.0));
-                        for i in 0..vertex_count {
-                            arrays.uvs[uv_append + i] = side_uvs[i];
-                        }
-
-                        // Tangents (4 floats per vertex), if present.
-                        if !side_tangents.is_empty() {
-                            let t_append = arrays.tangents.len();
-                            arrays.tangents.resize(t_append + vertex_count * 4, 0.0);
-                            for i in 0..vertex_count * 4 {
-                                arrays.tangents[t_append + i] = side_tangents[i];
-                            }
-                        }
-
-                        // Normals (implicit from the side's normal).
-                        let n_append = arrays.normals.len();
-                        arrays
-                            .normals
-                            .resize(n_append + vertex_count, Vector3f::new(0.0, 0.0, 0.0));
-                        let n = vec3i_to_vec3f(SIDE_NORMALS[side]);
-                        for i in 0..vertex_count {
-                            arrays.normals[n_append + i] = n;
-                        }
-
-                        // Colors (with optional AO).
-                        let c_append = arrays.colors.len();
-                        arrays.colors.resize(c_append + vertex_count, Color::WHITE);
-                        if bake_occlusion {
-                            for i in 0..vertex_count {
-                                let vertex_pos = side_positions[i];
-                                let mut shade = 0.0f32;
-                                for j in 0..4usize {
-                                    let corner = SIDE_CORNERS[side][j];
-                                    if shaded_corner[corner] != 0 {
-                                        // BLOCKY-1 parity: C++ divides darkness by 3.0
-                                        // (so max shade = darkness, not 3*darkness) and
-                                        // clamps to [0,1].
-                                        let s = (baked_occlusion_darkness / 3.0).clamp(0.0, 1.0)
-                                            * shaded_corner[corner] as f32;
-                                        // k = 1 - distance_squared(corner_pos, vertex_pos).
-                                        let dx = CORNER_POSITION[corner].x - vertex_pos.x;
-                                        let dy = CORNER_POSITION[corner].y - vertex_pos.y;
-                                        let dz = CORNER_POSITION[corner].z - vertex_pos.z;
-                                        let mut k = 1.0 - (dx * dx + dy * dy + dz * dz);
-                                        if k < 0.0 {
-                                            k = 0.0;
-                                        }
-                                        let s = s * k;
-                                        if s > shade {
-                                            shade = s;
-                                        }
-                                    }
-                                }
-                                let gs = 1.0 - shade;
-                                arrays.colors[c_append + i] =
-                                    color_mul(Color::new(gs, gs, gs, 1.0), modulate_color);
-                            }
-                        } else {
-                            for i in 0..vertex_count {
-                                arrays.colors[c_append + i] = modulate_color;
-                            }
-                        }
-
-                        // Indices.
-                        let idx_append = arrays.indices.len();
-                        arrays.indices.resize(idx_append + index_count, 0);
-                        for j in 0..index_count {
-                            arrays.indices[idx_append + j] = *index_offset + side_indices[j];
-                        }
+                            .indices
+                            .extend(face.indices.iter().map(|i| index_offset + i));
 
                         if surface.collision_enabled {
                             if let Some(collision_arrays) = collision_out.as_deref_mut() {
                                 append_collision_geometry(
                                     collision_arrays,
-                                    side_positions,
-                                    side_indices,
+                                    &face.positions,
+                                    &face.indices,
                                     pos,
                                 );
                             }
                         }
-
-                        *index_offset += vertex_count as i32;
                     }
                 }
 
                 // ---- Inside (non-side) surfaces ----
-                for surface_index in 0..model_surface_count {
-                    let surface = &model_surfaces[surface_index];
+                for surface in model_surfaces {
                     if surface.positions.is_empty() {
                         continue;
                     }
-                    let material_id = surface.material_id as usize;
-                    if material_id >= out.len() {
+                    let Some(arrays) = out.get_mut(surface.material_id as usize) else {
                         continue;
-                    }
-                    let arrays = &mut out[material_id];
-                    let index_offset = &mut index_offsets[material_id];
-
-                    let positions = &surface.positions;
-                    let vertex_count = positions.len();
-                    let normals = &surface.normals;
-                    let uvs = &surface.uvs;
-                    let tangents = &surface.tangents;
-                    let indices = &surface.indices;
-
-                    let pos = Vector3f::new((x - 1) as f32, (y - 1) as f32, (z - 1) as f32);
-
-                    if !tangents.is_empty() {
-                        let t_append = arrays.tangents.len();
-                        arrays.tangents.resize(t_append + vertex_count * 4, 0.0);
-                        for i in 0..vertex_count * 4 {
-                            arrays.tangents[t_append + i] = tangents[i];
-                        }
-                    }
-
-                    for i in 0..vertex_count {
-                        arrays.normals.push(normals[i]);
-                        arrays.uvs.push(uvs[i]);
-                        arrays.positions.push(positions[i] + pos);
-                        // TODO handle ambient occlusion on inner parts.
-                        arrays.colors.push(modulate_color);
-                    }
-
-                    for &idx in indices {
-                        arrays.indices.push(*index_offset + idx);
-                    }
+                    };
+                    let index_offset = arrays.positions.len() as i32;
+                    arrays
+                        .positions
+                        .extend(surface.positions.iter().map(|vertex| *vertex + pos));
+                    arrays.tangents.extend_from_slice(&surface.tangents);
+                    arrays.normals.extend_from_slice(&surface.normals);
+                    arrays.uvs.extend_from_slice(&surface.uvs);
+                    arrays.colors.resize(arrays.positions.len(), modulate_color);
+                    arrays
+                        .indices
+                        .extend(surface.indices.iter().map(|i| index_offset + i));
 
                     if surface.collision_enabled {
                         if let Some(collision_arrays) = collision_out.as_deref_mut() {
-                            append_collision_geometry(collision_arrays, positions, indices, pos);
+                            append_collision_geometry(
+                                collision_arrays,
+                                &surface.positions,
+                                &surface.indices,
+                                pos,
+                            );
                         }
                     }
-
-                    *index_offset += vertex_count as i32;
                 }
             }
         }
@@ -714,6 +710,113 @@ mod tests {
         };
         crate::meshers::blocky::bake_library(&mut lib);
         lib
+    }
+
+    fn fluid_library() -> BakedLibrary {
+        let mut library = full_cube_library_baked();
+        library.indexed_materials_count = 2;
+        library.fluids.push(BakedFluid {
+            material_id: 1,
+            ..Default::default()
+        });
+        for fluid_level in [2, 8] {
+            library.models.push(BakedModel {
+                empty: false,
+                fluid_index: 0,
+                fluid_level,
+                transparency_index: 1,
+                ..Default::default()
+            });
+        }
+        crate::meshers::blocky::bake_library(&mut library);
+        library
+    }
+
+    #[test]
+    fn fluid_quad_keeps_upstream_flow_winding_and_has_no_mesh_collision() {
+        let library = fluid_library();
+        let size = Vector3i::new(3, 3, 3);
+        let mut ids = [0u8; 27];
+        ids[13] = 2;
+        ids[10] = 3; // -X
+        ids[4] = 3; // -Z
+        let mut out = [BlockyArrays::new(), BlockyArrays::new()];
+        let mut collision = BlockyArrays::new();
+        generate_mesh_with_collision(
+            &mut out,
+            &mut collision,
+            &ids,
+            size,
+            &library,
+            false,
+            DEFAULT_BAKED_OCCLUSION_DARKNESS,
+        );
+
+        assert_eq!(library.fluids[0].max_level, 8);
+        assert!(out[0].indices.is_empty());
+        let water = &out[1];
+        assert_eq!(water.positions.len(), 16);
+        assert_eq!(
+            &water.positions[12..],
+            &[
+                Vector3f::new(1.0, 0.9375, 0.0),
+                Vector3f::new(0.0, 0.9375, 0.0),
+                Vector3f::new(0.0, 0.9375, 1.0),
+                Vector3f::new(1.0, 0.28125, 1.0),
+            ]
+        );
+        assert_eq!(&water.normals[12..], &[Vector3f::new(0.0, 1.0, 0.0); 4]);
+        assert_eq!(&water.uvs[12..], &[Vector2f::new(1.0, 7.0); 4]);
+        assert_eq!(&water.indices[18..], &[12, 15, 13, 13, 15, 14]);
+        assert_eq!(water.positions[3], water.positions[15]);
+        assert_eq!(water.positions[10], water.positions[15]);
+        assert!(collision.indices.is_empty());
+
+        for arrays in &mut out {
+            arrays.clear();
+        }
+        generate_mesh(&mut out, &[2u8; 27], size, &library, false, 0.0);
+        assert!(
+            out[1].indices.is_empty(),
+            "submerged voxels are fully culled"
+        );
+    }
+
+    #[test]
+    fn fluid_surface_agrees_on_both_sides_of_a_block_boundary() {
+        let library = fluid_library();
+        let size = Vector3i::new(3, 3, 3);
+        let mut out = [BlockyArrays::new(), BlockyArrays::new()];
+        let mut ids = [0u16; 27];
+        ids[13] = 2;
+        ids[16] = 3; // High fluid in the next block's first column.
+        ids[17] = 2; // The high fluid is covered in that next block.
+        generate_mesh(&mut out, &ids, size, &library, false, 0.0);
+        let water = &out[1];
+        // The lower cell's +X top corners rise to the cube boundary
+        // against the covered fluid even though both levels are below 1.
+        let top = &water.positions[water.positions.len() - 4..];
+        assert_eq!(top[0], Vector3f::new(1.0, 1.0, 0.0));
+        assert_eq!(top[3], Vector3f::new(1.0, 1.0, 1.0));
+        assert_eq!(water.uvs.last(), Some(&Vector2f::new(1.0, 4.0)));
+
+        // Expose the high cell and sample the shared edge from both blocks.
+        out[1].clear();
+        ids[17] = 0;
+        generate_mesh(&mut out, &ids, size, &library, false, 0.0);
+        let water = &out[1];
+        let top = &water.positions[water.positions.len() - 4..];
+        let shared_edge = [top[0].y, top[3].y];
+
+        out[1].clear();
+        ids[10] = 2;
+        ids[13] = 3;
+        ids[16] = 0;
+        generate_mesh(&mut out, &ids, size, &library, false, 0.0);
+        let water = &out[1];
+        let other_top = &water.positions[water.positions.len() - 4..];
+        assert_eq!([other_top[1].y, other_top[2].y], shared_edge);
+        assert_eq!(shared_edge, [0.9375; 2]);
     }
 
     #[test]

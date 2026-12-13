@@ -140,31 +140,49 @@ impl RegionForestMeta {
     }
 
     pub fn validate(&self) -> Result<(), ForestMetaError> {
+        if self.version != META_FORMAT_VERSION {
+            return Err(ForestMetaError::Invalid(format!(
+                "unsupported meta version {}",
+                self.version
+            )));
+        }
         if !(1..=8).contains(&self.block_size_po2) {
             return Err(ForestMetaError::Invalid(format!(
                 "invalid block_size_po2 {}",
                 self.block_size_po2
             )));
         }
-        if !(1..=8).contains(&self.region_size_po2) {
+        if self.region_size_po2 > 7 {
             return Err(ForestMetaError::Invalid(format!(
                 "invalid region_size_po2 {}",
                 self.region_size_po2
             )));
         }
-        if self.sector_size == 0 {
+        if self.sector_size == 0 || self.sector_size > u16::MAX as u32 {
             return Err(ForestMetaError::Invalid(
-                "sector_size must be positive".into(),
+                "sector_size must fit a positive u16".into(),
             ));
         }
-        Ok(())
+        self.to_region_format()
+            .validate_result()
+            .map_err(|e| ForestMetaError::Invalid(e.to_string()))
     }
 
     pub fn load(directory: &Path) -> Result<Option<Self>, ForestMetaError> {
         let path = directory.join(META_FILE_NAME);
         match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Some(Self::from_json(&text)?)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // Like region lookup, a missing path component (including a
+            // regular file where a parent would be) means no saved block.
+            // A save still has to create that directory and can fail.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(ForestMetaError::Io(format!(
                 "read {}: {error}",
                 path.display()

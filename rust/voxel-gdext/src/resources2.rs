@@ -2,22 +2,27 @@
 //! and utility resources. Brings total class count closer to DoD 75+.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
-use godot::classes::{Material, Mesh};
+use godot::classes::notify::Node3DNotification;
+use godot::classes::{Material, Mesh, Node};
 use godot::prelude::*;
+use voxel_core::edition::mesh_sdf::{
+    bake_mesh_sdf, check_mesh_sdf, BakeMode, MeshGeometry, MeshSdf, MeshSdfBakeSettings,
+    MeshSdfError, MAX_CELL_COUNT, MAX_MARGIN_RATIO, MAX_PARTITION_SUBDIV, MIN_CELL_COUNT,
+    MIN_MARGIN_RATIO, MIN_PARTITION_SUBDIV,
+};
+use voxel_core::math::{Transform3f, Vector3f};
+use voxel_core::modifiers::{
+    MeshModifier, ModifierGenerator, ModifierStack, SdfOperation, SharedModifierStack,
+    SphereModifier, VoxelModifier,
+};
 
 pub(crate) const MAX_MULTIPASS_PASSES: i32 = 256;
-pub(crate) const MAX_CARVE_PATH_STEPS: i64 = 65_536;
-pub(crate) const MAX_EXHAUSTIVE_LOD_COUNT: i32 = 6;
 /// At most eight million full-buffer voxel visits may run synchronously from
 /// one `generate_layers` script call. This still permits 256 passes over a
 /// 32³ buffer or 32 passes over a 64³ buffer.
 const MAX_MULTIPASS_VOXEL_VISITS: u64 = 8_388_608;
-/// At most eight million clipped stamp voxel visits may run synchronously from
-/// one `carve_path` script call.
-const MAX_CARVE_PATH_VOXEL_VISITS: u64 = 8_388_608;
-
 pub(crate) fn validate_nonnegative_count(count: i32) -> Result<usize, &'static str> {
     usize::try_from(count).map_err(|_| "count must be non-negative")
 }
@@ -27,13 +32,6 @@ fn validate_multipass_count(count: i32) -> Result<i32, &'static str> {
         return Err("pass count must be within the script workload limit");
     }
     Ok(count)
-}
-
-fn validate_carve_path_steps(steps: i64) -> Result<i64, &'static str> {
-    if !(1..=MAX_CARVE_PATH_STEPS).contains(&steps) {
-        return Err("path length exceeds the script workload limit");
-    }
-    Ok(steps)
 }
 
 fn validate_multipass_work(pass_count: i32, buffer_volume: u64) -> Result<u64, &'static str> {
@@ -48,22 +46,6 @@ fn validate_multipass_work(pass_count: i32, buffer_volume: u64) -> Result<u64, &
     Ok(work)
 }
 
-fn validate_carve_path_work(
-    steps: i64,
-    max_clipped_stamp_volume: u64,
-) -> Result<u64, &'static str> {
-    let steps = u64::try_from(validate_carve_path_steps(steps)?)
-        .map_err(|_| "path length must be non-negative")?;
-    let stamp_count = steps.checked_add(1).ok_or("path stamp count overflowed")?;
-    let work = stamp_count
-        .checked_mul(max_clipped_stamp_volume)
-        .ok_or("path voxel visit count overflowed")?;
-    if work > MAX_CARVE_PATH_VOXEL_VISITS {
-        return Err("path voxel visit count exceeds the script workload limit");
-    }
-    Ok(work)
-}
-
 fn checked_nonnegative_volume(size: voxel_core::math::Vector3i) -> Result<u64, &'static str> {
     let x = u64::try_from(size.x).map_err(|_| "buffer width must be non-negative")?;
     let y = u64::try_from(size.y).map_err(|_| "buffer height must be non-negative")?;
@@ -73,61 +55,13 @@ fn checked_nonnegative_volume(size: voxel_core::math::Vector3i) -> Result<u64, &
         .ok_or("buffer volume overflowed")
 }
 
-fn max_clipped_stamp_volume(
-    half_size: i32,
-    buffer_size: voxel_core::math::Vector3i,
-) -> Result<u64, &'static str> {
-    let half_size = u64::try_from(half_size).map_err(|_| "stamp half-size must be non-negative")?;
-    let stamp_extent = half_size.checked_mul(2).ok_or("stamp extent overflowed")?;
-    let width = u64::try_from(buffer_size.x).map_err(|_| "buffer width must be non-negative")?;
-    let height = u64::try_from(buffer_size.y).map_err(|_| "buffer height must be non-negative")?;
-    let depth = u64::try_from(buffer_size.z).map_err(|_| "buffer depth must be non-negative")?;
-    stamp_extent
-        .min(width)
-        .checked_mul(stamp_extent.min(height))
-        .and_then(|area| area.checked_mul(stamp_extent.min(depth)))
-        .ok_or("clipped stamp volume overflowed")
-}
-
-fn validate_carve_path_stamp_range(
-    start: voxel_core::math::Vector3i,
-    target: voxel_core::math::Vector3i,
-    origin_x: i32,
-    half_size: i32,
-) -> Result<(), &'static str> {
-    let half_size =
-        i128::from(u32::try_from(half_size).map_err(|_| "stamp half-size must be non-negative")?);
-    for endpoint in [start, target] {
-        let center = [
-            i128::from(endpoint.x) + i128::from(origin_x),
-            i128::from(endpoint.y),
-            i128::from(endpoint.z),
-        ];
-        for coordinate in center {
-            i32::try_from(coordinate - half_size)
-                .and_then(|_| i32::try_from(coordinate + half_size))
-                .map_err(|_| "stamp position exceeds i32 range")?;
-        }
-    }
-    Ok(())
-}
-
-fn validate_exhaustive_lod_count(count: i32) -> Result<i32, &'static str> {
-    if !(1..=MAX_EXHAUSTIVE_LOD_COUNT).contains(&count) {
-        return Err("LOD count exceeds the exhaustive subdivision limit");
-    }
-    Ok(count)
-}
-
-/// The Variable LOD planner needs at least two LOD levels to be meaningful
-/// (LOD0 plus at least one coarser level) and is bounded above by the
-/// exhaustive subdivision limit. Convert the validated count to `u8` for
-/// `LodClipboxSettings`.
+/// The planners enumerate requested blocks, not the entire octree. The
+/// supported level count follows storage and the pinned Godot API.
 fn resolve_lod_count_u8(count: i32) -> Result<u8, &'static str> {
-    if !(2..=MAX_EXHAUSTIVE_LOD_COUNT).contains(&count) {
-        return Err("Variable LOD requires a LOD count between 2 and 6");
+    if !(1..voxel_core::constants::voxel_constants::MAX_LOD as i32).contains(&count) {
+        return Err("LOD count must be between 1 and 23");
     }
-    u8::try_from(count).map_err(|_| "LOD count must fit in a u8")
+    Ok(count as u8)
 }
 
 /// Clamp the configured LOD distance to a non-negative `i32` voxel count for
@@ -138,7 +72,7 @@ fn paging_view_distance(viewer_distance: i32, terrain_cap: i32) -> i32 {
         .min(crate::terrain::clamp_view_distance(i64::from(terrain_cap)))
 }
 
-fn lod_distance_to_voxels(distance: f32) -> i32 {
+pub(crate) fn lod_distance_to_voxels(distance: f32) -> i32 {
     if !distance.is_finite() || distance < 0.0 {
         return 0;
     }
@@ -148,10 +82,18 @@ fn lod_distance_to_voxels(distance: f32) -> i32 {
     distance.floor() as i32
 }
 
+/// The volume a LOD terrain streams within until `voxel_bounds` narrows it:
+/// as wide as the voxel range allows, the "infinite by default" of upstream.
 fn default_variable_lod_bounds() -> voxel_core::math::Box3i {
-    voxel_core::math::Box3i::new(
-        voxel_core::math::Vector3i::splat(-512),
-        voxel_core::math::Vector3i::splat(2560),
+    crate::terrain::infinite_bounds()
+}
+
+fn aabb_of_core_box(bounds: voxel_core::math::Box3i) -> Aabb {
+    let min = bounds.position;
+    let size = bounds.size;
+    Aabb::new(
+        Vector3::new(min.x as f32, min.y as f32, min.z as f32),
+        Vector3::new(size.x as f32, size.y as f32, size.z as f32),
     )
 }
 
@@ -174,7 +116,22 @@ fn aabb_to_box3i(
     ))
 }
 
+fn voxel_to_lod_block(voxel_position: Vector3, lod_index: i32, block_size: i32) -> Vector3i {
+    let lod = lod_index.max(0);
+    let stride = block_size.checked_shl(lod as u32).unwrap_or(i32::MAX);
+    if stride <= 0 {
+        return Vector3i::ZERO;
+    }
+    let scale = stride as f32;
+    Vector3i::new(
+        (voxel_position.x / scale).floor() as i32,
+        (voxel_position.y / scale).floor() as i32,
+        (voxel_position.z / scale).floor() as i32,
+    )
+}
+
 fn resolve_variable_lod_volume(
+    mesh_block_size: i32,
     lod_count: u8,
     lod_distance: f32,
     secondary_lod_distance: f32,
@@ -188,7 +145,7 @@ fn resolve_variable_lod_volume(
 > {
     let settings = voxel_core::terrain::lod_clipbox::LodClipboxSettings {
         data_block_size: 16,
-        mesh_block_size: 16,
+        mesh_block_size,
         lod_count,
         lod0_distance_voxels: lod_distance_to_voxels(lod_distance),
         secondary_distance_voxels: lod_distance_to_voxels(secondary_lod_distance),
@@ -200,24 +157,9 @@ fn resolve_variable_lod_volume(
     Ok((bounds, settings))
 }
 
-#[cfg(test)]
-fn exhaustive_leaf_upper_bound(lod_count: i32) -> Result<u32, &'static str> {
-    let lod_count = u32::try_from(validate_exhaustive_lod_count(lod_count)?)
-        .map_err(|_| "LOD count must be non-negative")?;
-    8u32.checked_pow(lod_count - 1)
-        .ok_or("exhaustive leaf count overflowed")
-}
-
 fn validate_finite_nonnegative_float(value: f32) -> Result<f32, &'static str> {
     if !value.is_finite() || value < 0.0 {
         return Err("value must be finite and non-negative");
-    }
-    Ok(value)
-}
-
-fn validate_finite_float(value: f32) -> Result<f32, &'static str> {
-    if !value.is_finite() {
-        return Err("value must be finite");
     }
     Ok(value)
 }
@@ -227,40 +169,6 @@ fn floor_to_i32(value: f32) -> Result<i32, &'static str> {
         return Err("coordinate must be finite and within i32 range");
     }
     Ok(value.floor() as i32)
-}
-
-// ---------------------------------------------------------------------------
-// Minimal JSON parser for flat `{"key": int}` objects (id-map loading).
-// ---------------------------------------------------------------------------
-
-/// Parses a flat JSON object of `{"string": i32}` pairs. Returns an error
-/// message on malformed input. Not a general-purpose JSON parser.
-fn parse_flat_json_object_i32(src: &str) -> Result<Vec<(String, i32)>, String> {
-    let trimmed = src.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return Err("expected a JSON object delimited by {{ }}".to_string());
-    }
-    let inner = &trimmed[1..trimmed.len() - 1];
-    let mut result = Vec::new();
-    for entry in inner.split(',') {
-        let entry = entry.trim();
-        if entry.is_empty() {
-            continue;
-        }
-        let colon = entry.find(':').ok_or("missing ':' in entry")?;
-        let key_part = entry[..colon].trim();
-        let val_part = entry[colon + 1..].trim();
-        let key = key_part
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .ok_or("expected quoted string key")?
-            .to_string();
-        let val: i32 = val_part
-            .parse()
-            .map_err(|_| format!("expected integer value, got {val_part}"))?;
-        result.push((key, val));
-    }
-    Ok(result)
 }
 
 // ---------------------------------------------------------------------------
@@ -329,19 +237,29 @@ impl VoxelGeneratorGD {
 pub struct VoxelStreamGD {
     base: Base<Resource>,
     /// Compression mode used when saving blocks (backing field for the
-    /// canonical `compression_mode` property). 0=None, 1=Lz4Be, 2=Lz4.
+    /// canonical `compression_mode` property). 0=None, 1=LZ4, 2=ZSTD.
     compression_mode_value: i32,
     /// Whether generator output is persisted on save (backing field for the
     /// canonical `save_generator_output` property).
     save_generator_output_value: bool,
+    /// The pinned GDScript-facing `save_generator_output` property.
+    #[export]
+    #[var(get = get_save_generator_output, set = set_save_generator_output)]
+    save_generator_output: PhantomVar<bool>,
+    /// The pinned GDScript-facing `compression_mode` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,LZ4,ZSTD", get = get_compression_mode, set = set_compression_mode)]
+    compression_mode: PhantomVar<i32>,
 }
 #[godot_api]
 impl IResource for VoxelStreamGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            compression_mode_value: 1,
+            compression_mode_value: crate::streams::COMPRESSION_MODE_LZ4,
             save_generator_output_value: false,
+            compression_mode: PhantomVar::default(),
+            save_generator_output: PhantomVar::default(),
         }
     }
 }
@@ -386,11 +304,11 @@ impl VoxelStreamGD {
     }
 
     /// Bitmask of channels the stream persists (bit `i` set ⇒ channel `i`).
-    /// The abstract base reports only the Type channel (bit 0). Matches
+    /// The abstract base reports none, as upstream does. Matches
     /// `VoxelStream::get_used_channels_mask`.
     #[func]
     fn get_used_channels_mask(&self) -> i32 {
-        1
+        0
     }
 
     /// Load a voxel block from the stream. The abstract base cannot load data,
@@ -401,10 +319,13 @@ impl VoxelStreamGD {
     #[func]
     fn load_voxel_block(
         &mut self,
-        _out_buffer: Gd<RefCounted>,
+        _out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
         _block_position: Vector3i,
-        _lod_index: i32,
+        lod_index: i32,
     ) -> i32 {
+        if crate::streams::checked_lod(lod_index).is_none() {
+            return Self::RESULT_ERROR as i32;
+        }
         Self::RESULT_BLOCK_NOT_FOUND as i32
     }
 
@@ -414,7 +335,7 @@ impl VoxelStreamGD {
     #[func]
     fn save_voxel_block(
         &mut self,
-        _buffer: Gd<RefCounted>,
+        _buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
         _block_position: Vector3i,
         _lod_index: i32,
     ) {
@@ -423,7 +344,7 @@ impl VoxelStreamGD {
 
     // ----- Canonical pinned properties (upstream 5828cbeb: VoxelStream.xml) -----
 
-    /// Compression algorithm used when saving blocks (0=None, 1=Lz4Be, 2=Lz4).
+    /// Compression algorithm used when saving blocks (0=None, 1=LZ4, 2=ZSTD).
     /// Matches `compression_mode`.
     #[func]
     fn get_compression_mode(&self) -> i32 {
@@ -432,10 +353,8 @@ impl VoxelStreamGD {
 
     #[func]
     fn set_compression_mode(&mut self, mode: i32) {
-        if !(0..=2).contains(&mode) {
-            godot_error!(
-                "VoxelStream.set_compression_mode: mode must be one of 0 (None), 1 (Lz4Be), 2 (Lz4)"
-            );
+        if let Err(reason) = crate::streams::compression_from_mode(mode) {
+            godot_error!("VoxelStream.set_compression_mode: {reason}");
             return;
         }
         self.compression_mode_value = mode;
@@ -469,7 +388,7 @@ pub struct VoxelMesherGD {
     base: Base<Resource>,
     /// Extra legacy knob, not part of the pinned upstream surface: the base
     /// class has no `padding` property upstream (its `get_*_padding` report 0).
-    #[var]
+    #[export]
     padding: i32,
 }
 #[godot_api]
@@ -507,39 +426,40 @@ impl VoxelMesherGD {
         MESHER_BASE_MAXIMUM_PADDING
     }
 
-    /// Build a mesh from a `VoxelBufferGD`. The abstract base cannot produce
-    /// geometry (it has no mesher strategy), so this returns `nil` and emits a
-    /// diagnostic. Subclasses override this to run a real mesher. Matches
-    /// `VoxelMesher::build_mesh`.
+    /// The abstract base has no mesher, so this reports an error and returns
+    /// `null`. Use a subclass (`VoxelMesherTransvoxel`, `VoxelMesherBlocky` or
+    /// `VoxelMesherCubes`), whose `build_mesh` meshes the buffer.
     #[func]
     fn build_mesh(
         &self,
-        _voxel_buffer: Gd<RefCounted>,
+        _voxel_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
         _materials: VarArray,
         _additional_data: VarDictionary,
-    ) -> Variant {
+    ) -> Option<Gd<Mesh>> {
         godot_error!(
-            "VoxelMesher.build_mesh: abstract base cannot build a mesh; use a subclass (VoxelMesherTransvoxel, VoxelMesherBlocky, VoxelMesherCubes)"
+            "VoxelMesher.build_mesh: the abstract base has no mesher; use VoxelMesherTransvoxel, VoxelMesherBlocky or VoxelMesherCubes"
         );
-        Variant::nil()
+        None
     }
 }
 
 // ---------------------------------------------------------------------------
 // VoxelModifierGD — Node3D base for SDF modifiers
 // ---------------------------------------------------------------------------
-/// Base Node3D for SDF modifiers. Children modify terrain SDF data.
-///
-/// The pinned properties (`operation`, `smoothness`) and the `Operation` enum
-/// constants mirror upstream `VoxelModifier` (5828cbeb). They back the existing
-/// `#[var]` fields so GDScript reads round-trip.
+/// Base class of the modifier nodes. Modifiers extend the generator: each
+/// one blends a shape into the terrain its parent `VoxelLodTerrain`
+/// generates, without editing it, so hand edits override them and the
+/// terrain returns to the generator's output where they move away. Only
+/// smooth terrain (SDF) is affected. The base class itself does nothing.
 #[derive(GodotClass)]
 #[class(base = Node3D, tool, rename = VoxelModifier)]
 pub struct VoxelModifierGD {
     base: Base<Node3D>,
-    #[var]
+    #[export]
+    #[var(hint = ENUM, hint_string = "Add,Remove")]
     operation: i32,
-    #[var]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0, 100.0, 0.1")]
     smoothness: f32,
 }
 #[godot_api]
@@ -569,48 +489,272 @@ impl VoxelModifierGD {
     }
 }
 
+/// A modifier node's entry in its parent terrain.
+struct ModifierLink {
+    terrain: Gd<VoxelLodTerrainGD>,
+    /// `None` while the node has nothing to apply, such as a mesh modifier
+    /// whose resource is not baked.
+    entry: Option<Arc<dyn VoxelModifier>>,
+}
+
+/// What the modifier nodes share. gdext 0.5 cannot make one custom class
+/// inherit another, so each concrete node owns this instead of extending
+/// [`VoxelModifierGD`].
+#[derive(Default)]
+struct ModifierState {
+    /// `0` adds, `1` removes: the values of `VoxelModifier.Operation`.
+    operation: i32,
+    smoothness: f32,
+    link: Option<ModifierLink>,
+}
+
+impl ModifierState {
+    fn operation(&self) -> SdfOperation {
+        if self.operation == 1 {
+            SdfOperation::Subtract
+        } else {
+            SdfOperation::Add
+        }
+    }
+
+    /// Whether the node is attached to a terrain.
+    fn linked(&self) -> bool {
+        self.link.is_some()
+    }
+
+    /// Registers `entry` with the terrain this node is a child of. The
+    /// parent must be a `VoxelLodTerrain`: under any other node a modifier
+    /// does nothing.
+    fn attach(&mut self, parent: Option<Gd<Node>>, entry: Option<Arc<dyn VoxelModifier>>) {
+        self.detach();
+        let parent = parent.and_then(|node| node.try_cast::<VoxelLodTerrainGD>().ok());
+        self.link = parent.map(|mut terrain| {
+            if let Some(entry) = &entry {
+                let stack = terrain.bind().modifier_stack();
+                stack.push(Arc::clone(entry));
+                terrain.bind_mut().refresh_modifiers(entry.aabb());
+            }
+            ModifierLink { terrain, entry }
+        });
+    }
+
+    /// Unregisters the node's entry and brings back the terrain it covered.
+    fn detach(&mut self) {
+        let Some(link) = self.link.take() else {
+            return;
+        };
+        let mut terrain = link.terrain;
+        if !terrain.is_instance_valid() {
+            return;
+        }
+        if let Some(entry) = &link.entry {
+            let stack = terrain.bind().modifier_stack();
+            stack.remove(entry);
+            terrain.bind_mut().refresh_modifiers(entry.aabb());
+        }
+    }
+
+    /// Swaps the entry for a rebuilt one, bringing back the terrain the old
+    /// one covered and changing the terrain the new one covers.
+    fn replace(&mut self, entry: Option<Arc<dyn VoxelModifier>>) {
+        let Some(link) = self.link.as_mut() else {
+            return;
+        };
+        if !link.terrain.is_instance_valid() {
+            self.link = None;
+            return;
+        }
+        let stack = link.terrain.bind().modifier_stack();
+        let previous = std::mem::replace(&mut link.entry, entry);
+        if let Some(previous) = &previous {
+            stack.remove(previous);
+        }
+        if let Some(entry) = &link.entry {
+            stack.push(Arc::clone(entry));
+        }
+        let mut terrain = link.terrain.clone();
+        if let Some(previous) = &previous {
+            terrain.bind_mut().refresh_modifiers(previous.aabb());
+        }
+        if let Some(entry) = &link.entry {
+            terrain.bind_mut().refresh_modifiers(entry.aabb());
+        }
+    }
+}
+
+/// [`Transform3D`] to the engine-agnostic [`Transform3f`], in voxel units.
+fn core_transform(transform: Transform3D) -> Transform3f {
+    let rows = transform.basis.rows;
+    Transform3f {
+        basis: voxel_core::math::Basis3f {
+            rows: [
+                Vector3f::new(rows[0].x, rows[0].y, rows[0].z),
+                Vector3f::new(rows[1].x, rows[1].y, rows[1].z),
+                Vector3f::new(rows[2].x, rows[2].y, rows[2].z),
+            ],
+        },
+        origin: Vector3f::new(transform.origin.x, transform.origin.y, transform.origin.z),
+    }
+}
+
+/// Port extension shared by the modifier nodes: blend one modifier into the
+/// SDF channel of `buffer`, whose first voxel is at `origin`. Returns how
+/// many voxels changed, or `-1` when `buffer` is not a `VoxelBuffer` or the
+/// origin is not finite.
+fn apply_modifier_to_buffer(
+    entry: Arc<dyn VoxelModifier>,
+    buffer: Gd<RefCounted>,
+    origin: Vector3,
+) -> i64 {
+    if !origin.x.is_finite() || !origin.y.is_finite() || !origin.z.is_finite() {
+        godot_error!("VoxelModifier.apply_to_buffer: the origin must be finite");
+        return -1;
+    }
+    let Ok(mut buffer) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
+        return -1;
+    };
+    let origin = voxel_core::math::Vector3i::new(
+        origin.x.floor() as i32,
+        origin.y.floor() as i32,
+        origin.z.floor() as i32,
+    );
+    let changed = ModifierStack::with_modifiers(vec![entry]).apply_to_block(
+        buffer.bind_mut().core_buffer_mut(),
+        origin,
+        0,
+    );
+    i64::try_from(changed).unwrap_or(i64::MAX)
+}
+
 // ---------------------------------------------------------------------------
 // VoxelModifierSphereGD — Node3D for sphere SDF modifier
 // ---------------------------------------------------------------------------
-/// A sphere-shaped SDF modifier node. Add to a `VoxelTerrain` as a child to
-/// carve (subtract) or merge (union) a sphere into the generated terrain.
-///
-/// Wraps [`voxel_core::modifiers::SphereModifier`] — `apply_to_buffer` runs
-/// the real SDF blend (smooth union / subtract) over a `VoxelBufferGD`'s SDF
-/// channel, sampling the modifier's world-space center from the node's 3D
-/// transform.
+/// A sphere blended into the terrain of its parent `VoxelLodTerrain`: added
+/// to it, or removed from it (the default). The sphere is centered on the
+/// node, in the terrain's coordinates.
 #[derive(GodotClass)]
 #[class(base = Node3D, tool, rename = VoxelModifierSphere)]
 pub struct VoxelModifierSphereGD {
     base: Base<Node3D>,
-    #[var]
-    radius: f32,
-    /// Blend operation: 0 = add (union), 1 = subtract. Mirrors
-    /// `SdfOperation`.
-    #[var]
-    operation: i32,
-    /// Smoothing factor for the blend (0 = hard, larger = smoother).
-    #[var]
-    smoothness: f32,
+    radius_value: f32,
+    state: ModifierState,
+    /// The pinned GDScript-facing `operation` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Add,Remove", get = get_operation, set = set_operation)]
+    operation: PhantomVar<i32>,
+    /// The pinned GDScript-facing `smoothness` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0, 100.0, 0.1", get = get_smoothness, set = set_smoothness)]
+    smoothness: PhantomVar<f32>,
+    /// The pinned GDScript-facing `radius` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0, 100.0, 0.1", get = get_radius, set = set_radius)]
+    radius: PhantomVar<f32>,
 }
+
 #[godot_api]
 impl INode3D for VoxelModifierSphereGD {
     fn init(base: Base<Node3D>) -> Self {
+        // Upstream default radius.
         Self {
             base,
-            radius: 10.0,
-            operation: 0,
-            smoothness: 0.0,
+            radius_value: 10.0,
+            state: ModifierState::default(),
+            radius: PhantomVar::default(),
+            operation: PhantomVar::default(),
+            smoothness: PhantomVar::default(),
+        }
+    }
+
+    fn enter_tree(&mut self) {
+        // Godot reports transform changes from the tree on: one made outside
+        // of it is picked up now.
+        self.base_mut().set_notify_local_transform(true);
+        self.state.replace(self.entry());
+    }
+
+    fn on_notification(&mut self, what: Node3DNotification) {
+        match what {
+            Node3DNotification::PARENTED => {
+                self.state.attach(self.base().get_parent(), self.entry())
+            }
+            Node3DNotification::UNPARENTED => self.state.detach(),
+            Node3DNotification::LOCAL_TRANSFORM_CHANGED => self.state.replace(self.entry()),
+            _ => {}
         }
     }
 }
 
 #[godot_api]
 impl VoxelModifierSphereGD {
-    /// Apply this sphere modifier to a `VoxelBufferGD`'s SDF channel.
-    /// `buffer` must be a `VoxelBufferGD`; `origin_x/y/z` is the buffer's
-    /// world-space origin (voxel units). Returns the number of voxels whose
-    /// SDF actually changed, or -1 if `buffer` is not a `VoxelBufferGD`.
+    /// How the shape combines with the terrain: `OPERATION_ADD` (union)
+    /// or `OPERATION_REMOVE` (subtraction).
+    #[func]
+    fn get_operation(&self) -> i32 {
+        self.state.operation
+    }
+
+    #[func]
+    fn set_operation(&mut self, operation: i32) {
+        self.state.operation = operation;
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
+
+    /// How far the shape blends with its surroundings. `0` is a hard
+    /// edge.
+    #[func]
+    fn get_smoothness(&self) -> f32 {
+        self.state.smoothness
+    }
+
+    #[func]
+    fn set_smoothness(&mut self, smoothness: f32) {
+        if !smoothness.is_finite() {
+            godot_error!("VoxelModifier.set_smoothness: smoothness must be finite");
+            return;
+        }
+        self.state.smoothness = smoothness;
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
+
+    /// Operation: performs SDF union.
+    #[constant]
+    const OPERATION_ADD: i64 = 0;
+    /// Operation: performs SDF subtraction.
+    #[constant]
+    const OPERATION_REMOVE: i64 = 1;
+    fn entry(&self) -> Option<Arc<dyn VoxelModifier>> {
+        let center = self.base().get_position();
+        Some(Arc::new(SphereModifier {
+            center: Vector3f::new(center.x, center.y, center.z),
+            radius: self.radius_value,
+            operation: self.state.operation(),
+            smoothness: self.state.smoothness,
+        }))
+    }
+
+    /// Radius of the sphere, in voxels. The default is `10.0`.
+    #[func]
+    fn get_radius(&self) -> f32 {
+        self.radius_value
+    }
+
+    #[func]
+    fn set_radius(&mut self, radius: f32) {
+        if !radius.is_finite() || radius < 0.0 {
+            godot_error!("VoxelModifierSphere.set_radius: radius must be finite and non-negative");
+            return;
+        }
+        self.radius_value = radius;
+        self.state.replace(self.entry());
+    }
+
+    /// Port extension: blend this sphere into the SDF channel of `buffer`,
+    /// whose first voxel is at `origin_x/y/z`, in this node's coordinates.
+    /// Returns how many voxels changed, or `-1` when `buffer` is not a
+    /// `VoxelBuffer`.
     #[func]
     fn apply_to_buffer(
         &self,
@@ -619,183 +763,166 @@ impl VoxelModifierSphereGD {
         origin_y: f32,
         origin_z: f32,
     ) -> i64 {
-        if validate_finite_float(origin_x).is_err()
-            || validate_finite_float(origin_y).is_err()
-            || validate_finite_float(origin_z).is_err()
-            || validate_finite_nonnegative_float(self.radius).is_err()
-            || validate_finite_nonnegative_float(self.smoothness).is_err()
-        {
-            godot_error!(
-                "VoxelModifierSphere.apply_to_buffer: inputs must be finite and shape values non-negative"
-            );
-            return -1;
-        }
-        let Ok(mut buf) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
+        let Some(entry) = self.entry() else {
             return -1;
         };
-        let mut bound = buf.bind_mut();
-        let core = bound.core_buffer_mut();
-        let sx = core.size().x;
-        let sy = core.size().y;
-        let sz = core.size().z;
-        const SDF_CHANNEL: usize = 1;
-
-        // Build the core modifier from the node's state.
-        let op = if self.operation == 1 {
-            voxel_core::modifiers::SdfOperation::Subtract
-        } else {
-            voxel_core::modifiers::SdfOperation::Add
-        };
-        let center = self.base().get_position();
-        let cx = center.x;
-        let cy = center.y;
-        let cz = center.z;
-
-        // Gather SDF + world positions, apply the modifier, write back.
-        let mut changed: i64 = 0;
-        for z in 0..sz {
-            for y in 0..sy {
-                for x in 0..sx {
-                    let sdf = core.get_voxel_f(x, y, z, SDF_CHANNEL);
-                    let px = origin_x + x as f32;
-                    let py = origin_y + y as f32;
-                    let pz = origin_z + z as f32;
-                    let shape = ((px - cx).powi(2) + (py - cy).powi(2) + (pz - cz).powi(2)).sqrt()
-                        - self.radius;
-                    let blended = voxel_core::modifiers::sdf_blend(sdf, shape, op, self.smoothness);
-                    if (blended - sdf).abs() > 1e-6 {
-                        core.set_voxel_f(blended, x, y, z, SDF_CHANNEL);
-                        changed += 1;
-                    }
-                }
-            }
-        }
-        changed
+        apply_modifier_to_buffer(entry, buffer, Vector3::new(origin_x, origin_y, origin_z))
     }
 }
 
 // ---------------------------------------------------------------------------
 // VoxelModifierMeshGD — Node3D for mesh SDF modifier
 // ---------------------------------------------------------------------------
-/// A mesh-based SDF modifier node. The shape is an oriented box (a simple
-/// baked-mesh stand-in) whose extents derive from the node's scale; the SDF is
-/// blended into the terrain via union/subtract using
-/// [`voxel_core::math::sdf`] functions.
-///
-/// The pinned GDScript-facing properties (`isolevel`, `mesh_sdf`) mirror
-/// upstream `VoxelModifierMesh` (5828cbeb). They are stored faithfully so
-/// GDScript reads round-trip.
+/// A mesh baked with [`VoxelMeshSDF`], placed by this node's transform and
+/// blended into the terrain of its parent `VoxelLodTerrain`. The bake area
+/// bounds where the terrain changes.
 #[derive(GodotClass)]
 #[class(base = Node3D, tool, rename = VoxelModifierMesh)]
 pub struct VoxelModifierMeshGD {
     base: Base<Node3D>,
-    /// Blend operation: 0 = add (union), 1 = subtract.
-    #[var]
-    operation: i32,
-    /// Half-extents of the box shape (voxel units).
-    #[var]
-    extents: f32,
-    /// Pinned `isolevel` (backing field). Upstream default 0.0.
     isolevel_value: f32,
-    /// Pinned `mesh_sdf` resource (backing field; `None` until assigned).
     mesh_sdf_resource: Option<Gd<VoxelMeshSDFGD>>,
-    /// The pinned GDScript-facing `isolevel` property.
-    #[var(get = get_isolevel, set = set_isolevel)]
-    isolevel: PhantomVar<f32>,
+    /// The baked field the current entry was built from.
+    baked: Option<Arc<MeshSdf>>,
+    state: ModifierState,
+    /// The pinned GDScript-facing `operation` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Add,Remove", get = get_operation, set = set_operation)]
+    operation: PhantomVar<i32>,
+    /// The pinned GDScript-facing `smoothness` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "0.0, 100.0, 0.1", get = get_smoothness, set = set_smoothness)]
+    smoothness: PhantomVar<f32>,
     /// The pinned GDScript-facing `mesh_sdf` property.
-    #[var(get = get_mesh_sdf, set = set_mesh_sdf)]
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "VoxelMeshSDF", get = get_mesh_sdf, set = set_mesh_sdf)]
     mesh_sdf: PhantomVar<Option<Gd<VoxelMeshSDFGD>>>,
+    /// The pinned GDScript-facing `isolevel` property.
+    #[export]
+    #[var(hint = RANGE, hint_string = "-100.0, 100.0, 0.01", get = get_isolevel, set = set_isolevel)]
+    isolevel: PhantomVar<f32>,
 }
+
 #[godot_api]
 impl INode3D for VoxelModifierMeshGD {
     fn init(base: Base<Node3D>) -> Self {
         Self {
             base,
-            operation: 0,
-            extents: 4.0,
             isolevel_value: 0.0,
             mesh_sdf_resource: None,
+            baked: None,
+            state: ModifierState::default(),
             isolevel: PhantomVar::default(),
             mesh_sdf: PhantomVar::default(),
+            operation: PhantomVar::default(),
+            smoothness: PhantomVar::default(),
+        }
+    }
+
+    fn enter_tree(&mut self) {
+        // Godot reports transform changes from the tree on: one made outside
+        // of it is picked up now.
+        self.base_mut().set_notify_local_transform(true);
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
+
+    fn on_notification(&mut self, what: Node3DNotification) {
+        match what {
+            Node3DNotification::PARENTED => {
+                let entry = self.entry();
+                self.state.attach(self.base().get_parent(), entry);
+            }
+            Node3DNotification::UNPARENTED => self.state.detach(),
+            Node3DNotification::LOCAL_TRANSFORM_CHANGED => {
+                let entry = self.entry();
+                self.state.replace(entry);
+            }
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, _delta: f64) {
+        // The resource can be baked, or baked again, after it is assigned.
+        if !self.state.linked() {
+            return;
+        }
+        let baked = self.current_bake();
+        let unchanged = match (&self.baked, &baked) {
+            (None, None) => true,
+            (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+            _ => false,
+        };
+        if !unchanged {
+            self.baked = baked;
+            let entry = self.entry();
+            self.state.replace(entry);
         }
     }
 }
 
 #[godot_api]
 impl VoxelModifierMeshGD {
-    /// Apply this box-shape modifier to a `VoxelBufferGD`'s SDF channel.
-    /// `buffer` must be a `VoxelBufferGD`; `origin_x/y/z` is the buffer's
-    /// world-space origin. The box is centered on the node's world position.
-    /// Returns the number of voxels whose SDF changed, or -1 if `buffer` is
-    /// not a `VoxelBufferGD`.
+    /// How the shape combines with the terrain: `OPERATION_ADD` (union)
+    /// or `OPERATION_REMOVE` (subtraction).
     #[func]
-    fn apply_to_buffer(
-        &self,
-        buffer: Gd<RefCounted>,
-        origin_x: f32,
-        origin_y: f32,
-        origin_z: f32,
-    ) -> i64 {
-        if validate_finite_float(origin_x).is_err()
-            || validate_finite_float(origin_y).is_err()
-            || validate_finite_float(origin_z).is_err()
-            || validate_finite_nonnegative_float(self.extents).is_err()
-        {
-            godot_error!(
-                "VoxelModifierMesh.apply_to_buffer: inputs must be finite and extents non-negative"
-            );
-            return -1;
-        }
-        let Ok(mut buf) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
-            return -1;
-        };
-        let mut bound = buf.bind_mut();
-        let core = bound.core_buffer_mut();
-        let sx = core.size().x;
-        let sy = core.size().y;
-        let sz = core.size().z;
-        const SDF_CHANNEL: usize = 1;
-
-        let center = self.base().get_position();
-        let cx = center.x;
-        let cy = center.y;
-        let cz = center.z;
-        let extents = voxel_core::math::Vector3f::splat(self.extents);
-        let subtract = self.operation == 1;
-
-        let mut changed: i64 = 0;
-        for z in 0..sz {
-            for y in 0..sy {
-                for x in 0..sx {
-                    let sdf = core.get_voxel_f(x, y, z, SDF_CHANNEL);
-                    let pos = voxel_core::math::Vector3f::new(
-                        origin_x + x as f32 - cx,
-                        origin_y + y as f32 - cy,
-                        origin_z + z as f32 - cz,
-                    );
-                    let shape = voxel_core::math::sdf::sdf_box(pos, extents);
-                    let blended = if subtract {
-                        voxel_core::math::sdf::sdf_subtract(sdf, shape)
-                    } else {
-                        voxel_core::math::sdf::sdf_union(sdf, shape)
-                    };
-                    if (blended - sdf).abs() > 1e-6 {
-                        core.set_voxel_f(blended, x, y, z, SDF_CHANNEL);
-                        changed += 1;
-                    }
-                }
-            }
-        }
-        changed
+    fn get_operation(&self) -> i32 {
+        self.state.operation
     }
 
-    // -----------------------------------------------------------------
-    // Pinned VoxelModifierMesh properties
-    // (upstream 5828cbeb: VoxelModifierMesh.xml).
-    // -----------------------------------------------------------------
+    #[func]
+    fn set_operation(&mut self, operation: i32) {
+        self.state.operation = operation;
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
 
-    /// Offsets isolevel of the SDF mesh; positive makes the object appear
-    /// thicker and smoother, negative thinner (upstream default 0.0).
+    /// How far the shape blends with its surroundings. `0` is a hard
+    /// edge.
+    #[func]
+    fn get_smoothness(&self) -> f32 {
+        self.state.smoothness
+    }
+
+    #[func]
+    fn set_smoothness(&mut self, smoothness: f32) {
+        if !smoothness.is_finite() {
+            godot_error!("VoxelModifier.set_smoothness: smoothness must be finite");
+            return;
+        }
+        self.state.smoothness = smoothness;
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
+
+    /// Operation: performs SDF union.
+    #[constant]
+    const OPERATION_ADD: i64 = 0;
+    /// Operation: performs SDF subtraction.
+    #[constant]
+    const OPERATION_REMOVE: i64 = 1;
+    /// The field of the assigned resource, when it is assigned and baked.
+    fn current_bake(&self) -> Option<Arc<MeshSdf>> {
+        self.mesh_sdf_resource
+            .as_ref()
+            .filter(|resource| resource.is_instance_valid())
+            .and_then(|resource| resource.bind().baked_sdf())
+    }
+
+    /// The entry for the resource as baked now: `None` until it is baked.
+    fn entry(&mut self) -> Option<Arc<dyn VoxelModifier>> {
+        let baked = self.current_bake()?;
+        Some(Arc::new(MeshModifier::new(
+            baked,
+            core_transform(self.base().get_transform()),
+            self.isolevel_value,
+            self.state.operation(),
+            self.state.smoothness,
+        )))
+    }
+
+    /// Offsets the isolevel of the SDF mesh: a positive value makes the
+    /// object appear thicker and smoother, a negative one thinner.
     #[func]
     fn get_isolevel(&self) -> f32 {
         self.isolevel_value
@@ -803,10 +930,17 @@ impl VoxelModifierMeshGD {
 
     #[func]
     fn set_isolevel(&mut self, isolevel: f32) {
+        if !isolevel.is_finite() {
+            godot_error!("VoxelModifierMesh.set_isolevel: isolevel must be finite");
+            return;
+        }
         self.isolevel_value = isolevel;
+        self.baked = self.current_bake();
+        let entry = self.entry();
+        self.state.replace(entry);
     }
 
-    /// SDF mesh used for the modifier (`None` until assigned).
+    /// SDF mesh used for the modifier.
     #[func]
     fn get_mesh_sdf(&self) -> Option<Gd<VoxelMeshSDFGD>> {
         self.mesh_sdf_resource.clone()
@@ -815,11 +949,31 @@ impl VoxelModifierMeshGD {
     #[func]
     fn set_mesh_sdf(&mut self, mesh_sdf: Option<Gd<VoxelMeshSDFGD>>) {
         self.mesh_sdf_resource = mesh_sdf;
+        self.baked = self.current_bake();
+        let entry = self.entry();
+        self.state.replace(entry);
+    }
+
+    /// Port extension: blend this node's baked mesh into the SDF channel of
+    /// `buffer`, whose first voxel is at `origin_x/y/z`, in this node's
+    /// coordinates. Returns how many voxels changed, or `-1` when `buffer`
+    /// is not a `VoxelBuffer` or the resource is not baked.
+    #[func]
+    fn apply_to_buffer(
+        &mut self,
+        buffer: Gd<RefCounted>,
+        origin_x: f32,
+        origin_y: f32,
+        origin_z: f32,
+    ) -> i64 {
+        let Some(entry) = self.entry() else {
+            godot_error!("VoxelModifierMesh.apply_to_buffer: the mesh_sdf resource is not baked");
+            return -1;
+        };
+        apply_modifier_to_buffer(entry, buffer, Vector3::new(origin_x, origin_y, origin_z))
     }
 }
 
-// ---------------------------------------------------------------------------
-// VoxelLodTerrainGD — Node3D for Variable-LOD terrain (production runtime)
 // ---------------------------------------------------------------------------
 /// Variable-LOD terrain node. Wraps [`voxel_core::terrain::VoxelTerrainCore`]
 /// constructed through [`VoxelTerrainCore::new_variable_lod`] — the production
@@ -832,27 +986,46 @@ impl VoxelModifierMeshGD {
 /// The rendering/event bookkeeping reuses the shared `crate::terrain` helpers
 /// (`reduce_render_events`, `apply_pending_render_op`, `RenderState`, ...) so
 /// both runtimes keep identical upload/remove semantics.
+/// Frames a mesh update or an edited area stays drawn by its debug flag, as
+/// upstream keeps them.
+const DEBUG_LINGER_FRAMES: u8 = 10;
+
 #[derive(GodotClass)]
 #[class(base = Node3D, tool, rename = VoxelLodTerrain)]
 pub struct VoxelLodTerrainGD {
     base: Base<Node3D>,
     core: Option<voxel_core::terrain::VoxelTerrainCore>,
+    full_load: Option<voxel_core::terrain::FullLoadTask>,
     mesh_instances: HashMap<crate::terrain::MeshBlockRenderId, crate::terrain::RenderedMeshBlock>,
     render_state: crate::terrain::RenderState,
+    /// Blocks whose newest collider waits for `collision_update_delay`.
+    deferred_collision_updates: Vec<crate::terrain::MeshBlockRenderId>,
+    /// Blocks whose mesh changed lately, with the frames they stay drawn.
+    debug_mesh_update_items: Vec<(crate::terrain::MeshBlockRenderId, u8)>,
+    /// Areas edited lately, with the frames they stay drawn.
+    debug_edit_items: Vec<(voxel_core::math::Box3i, u8)>,
     /// See `VoxelTerrain::mesh_revision` — same contract for the LOD node.
     mesh_revision: u64,
     generator_resource: Option<Gd<Resource>>,
     mesher_resource: Option<Gd<Resource>>,
+    /// The material of each index the blocky models of the mesher's library
+    /// refer to, taken when the terrain became ready.
+    surface_materials: Vec<Option<Gd<Material>>>,
+    /// The assigned `format` resource, a `VoxelFormat`.
+    format_resource: Option<Gd<Resource>>,
     #[export]
     #[var(get = get_stream, set = set_stream)]
     stream: PhantomVar<Option<Gd<Resource>>>,
     stream_resource: Option<Gd<Resource>>,
-    /// Number of LOD levels (default 4; clamped to 2..=6). Plain field exposed
+    /// Shapes of the `VoxelModifier` child nodes, blended into every block
+    /// the terrain generates.
+    modifiers: SharedModifierStack,
+    /// Number of LOD levels (default 4, valid range 1..=23). Plain field exposed
     /// via the `get_lod_count`/`set_lod_count` #[func]s.
-    lod_count: i32,
+    lod_count_value: i32,
     /// Distance (voxels) at which LOD0 is kept resident around a viewer.
     /// Secondary rings use `secondary_lod_distance_value`.
-    lod_distance: f32,
+    lod_distance_value: f32,
     /// Optional material override applied to all mesh blocks.
     material_override: Option<Gd<Material>>,
     /// Whether to generate collision shapes for mesh blocks.
@@ -867,6 +1040,7 @@ pub struct VoxelLodTerrainGD {
     mesh_block_size_value: i32,
     secondary_lod_distance_value: f32,
     lod_fade_duration_value: f32,
+    lod_fades: crate::terrain::lod_fade::LodFades,
     view_distance_value: i32,
     collision_layer_value: i32,
     collision_mask_value: i32,
@@ -875,8 +1049,8 @@ pub struct VoxelLodTerrainGD {
     collision_update_delay_value: i32,
     cache_generated_blocks_value: bool,
     full_load_mode_enabled_value: bool,
-    run_stream_in_editor_value: bool,
     threaded_update_enabled_value: bool,
+    mesh_upload_budget: u32,
     use_gpu_generation_value: bool,
     streaming_system_value: i32,
     process_callback_value: i32,
@@ -902,109 +1076,279 @@ pub struct VoxelLodTerrainGD {
     debug_draw_viewer_clipboxes_value: bool,
     debug_draw_loaded_visual_and_collision_blocks_value: bool,
     debug_draw_active_visual_and_collision_blocks_value: bool,
+    debug_draw_voxel_metadata_value: bool,
+    /// Upstream `VoxelNode` gives the terrain its look; the terrain nodes
+    /// cannot inherit it here, so each holds its own.
+    render_layers_mask_value: i32,
+    gi_mode_value: i32,
+    cast_shadow_value: i32,
+    /// The `VoxelNode` property upstream's terrains inherit: the generator
+    /// resource, resolved when the terrain becomes ready.
+    #[export]
+    #[var(get = get_generator, set = set_generator)]
+    generator: PhantomVar<Option<Gd<Resource>>>,
+    /// The `VoxelNode` property upstream's terrains inherit: the mesher
+    /// resource, resolved when the terrain becomes ready.
+    #[export]
+    #[var(get = get_mesher, set = set_mesher)]
+    mesher: PhantomVar<Option<Gd<Resource>>>,
+    /// The `VoxelNode` property upstream's terrains inherit: a `VoxelFormat`
+    /// giving the channel depths, resolved when the terrain becomes ready.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "VoxelFormat", get = get_format, set = set_format)]
+    format: PhantomVar<Option<Gd<Resource>>>,
     voxel_bounds_value: Aabb,
-    /// The pinned GDScript-facing `mesh_block_size` property. Must match the
-    /// data block size (currently 16) and is locked after `_ready`.
-    #[var(get = get_mesh_block_size, set = set_mesh_block_size)]
-    mesh_block_size: PhantomVar<i32>,
+    /// The GDScript-facing `gi_mode` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Disabled,Static (VoxelGI/SDFGI/LightmapGI),Dynamic (VoxelGI only)", get = get_gi_mode, set = set_gi_mode)]
+    gi_mode: PhantomVar<i32>,
+    /// The GDScript-facing `cast_shadow` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Off,On,Double-Sided,Shadows Only", get = get_cast_shadow, set = set_cast_shadow)]
+    cast_shadow: PhantomVar<i32>,
+    /// The GDScript-facing `render_layers_mask` property.
+    #[export]
+    #[var(hint = LAYERS_3D_RENDER, get = get_render_layers_mask, set = set_render_layers_mask)]
+    render_layers_mask: PhantomVar<i32>,
+    /// The pinned GDScript-facing `view_distance` property.
+    #[export_group(name = "Bounds")]
+    #[export]
+    #[var(get = get_view_distance, set = set_view_distance)]
+    view_distance: PhantomVar<i32>,
+    /// The pinned GDScript-facing `voxel_bounds` property.
+    #[export]
+    #[var(get = get_voxel_bounds, set = set_voxel_bounds)]
+    voxel_bounds: PhantomVar<Aabb>,
+    /// The pinned GDScript-facing `lod_count` property.
+    #[export_group(name = "Level of detail")]
+    #[export]
+    #[var(get = get_lod_count, set = set_lod_count)]
+    lod_count: PhantomVar<i32>,
+    /// The pinned GDScript-facing `lod_distance` property.
+    #[export]
+    #[var(get = get_lod_distance, set = set_lod_distance)]
+    lod_distance: PhantomVar<f32>,
     /// The pinned GDScript-facing `secondary_lod_distance` property.
+    #[export]
     #[var(get = get_secondary_lod_distance, set = set_secondary_lod_distance)]
     secondary_lod_distance: PhantomVar<f32>,
     /// The pinned GDScript-facing `lod_fade_duration` property.
+    #[export]
     #[var(get = get_lod_fade_duration, set = set_lod_fade_duration)]
     lod_fade_duration: PhantomVar<f32>,
-    /// The pinned GDScript-facing `view_distance` property.
-    #[var(get = get_view_distance, set = set_view_distance)]
-    view_distance: PhantomVar<i32>,
-    /// The pinned GDScript-facing `collision_layer` property.
-    #[var(get = get_collision_layer, set = set_collision_layer)]
-    collision_layer: PhantomVar<i32>,
-    /// The pinned GDScript-facing `collision_mask` property.
-    #[var(get = get_collision_mask, set = set_collision_mask)]
-    collision_mask: PhantomVar<i32>,
-    /// The pinned GDScript-facing `collision_margin` property.
-    #[var(get = get_collision_margin, set = set_collision_margin)]
-    collision_margin: PhantomVar<f32>,
-    /// The pinned GDScript-facing `collision_lod_count` property.
-    #[var(get = get_collision_lod_count, set = set_collision_lod_count)]
-    collision_lod_count: PhantomVar<i32>,
-    /// The pinned GDScript-facing `collision_update_delay` property.
-    #[var(get = get_collision_update_delay, set = set_collision_update_delay)]
-    collision_update_delay: PhantomVar<i32>,
-    /// The pinned GDScript-facing `cache_generated_blocks` property.
-    #[var(get = get_cache_generated_blocks, set = set_cache_generated_blocks)]
-    cache_generated_blocks: PhantomVar<bool>,
-    /// The pinned GDScript-facing `generate_collisions` property (plural alias
-    /// of `generate_collision`).
-    #[var(get = get_generate_collisions, set = set_generate_collisions)]
-    generate_collisions: PhantomVar<bool>,
-    /// The pinned GDScript-facing `full_load_mode_enabled` property.
-    #[var(get = is_full_load_mode_enabled, set = set_full_load_mode_enabled)]
-    full_load_mode_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `run_stream_in_editor` property.
-    #[var(get = is_stream_running_in_editor, set = set_run_stream_in_editor)]
-    run_stream_in_editor: PhantomVar<bool>,
-    /// The pinned GDScript-facing `threaded_update_enabled` property.
-    #[var(get = is_threaded_update_enabled, set = set_threaded_update_enabled)]
-    threaded_update_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `use_gpu_generation` property.
-    #[var(get = get_generator_use_gpu, set = set_generator_use_gpu)]
-    use_gpu_generation: PhantomVar<bool>,
-    /// The pinned GDScript-facing `streaming_system` property.
-    #[var(get = get_streaming_system, set = set_streaming_system)]
-    streaming_system: PhantomVar<i32>,
+    /// The pinned GDScript-facing `material` property.
+    #[export_group(name = "Material")]
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "BaseMaterial3D,ShaderMaterial", get = get_material, set = set_material)]
+    material: PhantomVar<Option<Gd<Material>>>,
     /// The pinned GDScript-facing `normalmap_enabled` property.
+    #[export_group(name = "Detail normalmaps", prefix = "normalmap_")]
+    #[export]
     #[var(get = is_normalmap_enabled, set = set_normalmap_enabled)]
     normalmap_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `normalmap_begin_lod_index` property.
-    #[var(get = get_normalmap_begin_lod_index, set = set_normalmap_begin_lod_index)]
-    normalmap_begin_lod_index: PhantomVar<i32>,
-    /// The pinned GDScript-facing `normalmap_max_deviation_degrees` property.
-    #[var(get = get_normalmap_max_deviation_degrees, set = set_normalmap_max_deviation_degrees)]
-    normalmap_max_deviation_degrees: PhantomVar<i32>,
     /// The pinned GDScript-facing `normalmap_tile_resolution_min` property.
+    #[export]
     #[var(get = get_normalmap_tile_resolution_min, set = set_normalmap_tile_resolution_min)]
     normalmap_tile_resolution_min: PhantomVar<i32>,
     /// The pinned GDScript-facing `normalmap_tile_resolution_max` property.
+    #[export]
     #[var(get = get_normalmap_tile_resolution_max, set = set_normalmap_tile_resolution_max)]
     normalmap_tile_resolution_max: PhantomVar<i32>,
+    /// The pinned GDScript-facing `normalmap_begin_lod_index` property.
+    #[export]
+    #[var(get = get_normalmap_begin_lod_index, set = set_normalmap_begin_lod_index)]
+    normalmap_begin_lod_index: PhantomVar<i32>,
+    /// The pinned GDScript-facing `normalmap_max_deviation_degrees` property.
+    #[export]
+    #[var(get = get_normalmap_max_deviation_degrees, set = set_normalmap_max_deviation_degrees)]
+    normalmap_max_deviation_degrees: PhantomVar<i32>,
     /// The pinned GDScript-facing `normalmap_octahedral_encoding_enabled`
     /// property.
+    #[export]
     #[var(get = get_octahedral_normal_encoding, set = set_octahedral_normal_encoding)]
     normalmap_octahedral_encoding_enabled: PhantomVar<bool>,
     /// The pinned GDScript-facing `normalmap_use_gpu` property.
+    #[export]
     #[var(get = get_normalmap_use_gpu, set = set_normalmap_use_gpu)]
     normalmap_use_gpu: PhantomVar<bool>,
+
+    /// The pinned GDScript-facing `generate_collisions` property (plural alias
+    /// of `generate_collision`).
+    #[export_group(name = "Collisions")]
+    #[export]
+    #[var(get = get_generate_collisions, set = set_generate_collisions)]
+    generate_collisions: PhantomVar<bool>,
+    /// The pinned GDScript-facing `collision_layer` property.
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_layer, set = set_collision_layer)]
+    collision_layer: PhantomVar<i32>,
+    /// The pinned GDScript-facing `collision_mask` property.
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_mask, set = set_collision_mask)]
+    collision_mask: PhantomVar<i32>,
+    /// The pinned GDScript-facing `collision_lod_count` property.
+    #[export]
+    #[var(get = get_collision_lod_count, set = set_collision_lod_count)]
+    collision_lod_count: PhantomVar<i32>,
+    /// The pinned GDScript-facing `collision_update_delay` property.
+    #[export]
+    #[var(get = get_collision_update_delay, set = set_collision_update_delay)]
+    collision_update_delay: PhantomVar<i32>,
+    /// The pinned GDScript-facing `collision_margin` property.
+    #[export]
+    #[var(get = get_collision_margin, set = set_collision_margin)]
+    collision_margin: PhantomVar<f32>,
+    /// Select a 16- or 32-voxel mesh grid independently of storage.
+    #[export_group(name = "Advanced")]
+    #[export]
+    #[var(get = get_mesh_block_size, set = set_mesh_block_size)]
+    mesh_block_size: PhantomVar<i32>,
+    /// The pinned GDScript-facing `full_load_mode_enabled` property.
+    #[export]
+    #[var(get = is_full_load_mode_enabled, set = set_full_load_mode_enabled)]
+    full_load_mode_enabled: PhantomVar<bool>,
+    /// The pinned GDScript-facing `cache_generated_blocks` property.
+    #[export]
+    #[var(get = get_cache_generated_blocks, set = set_cache_generated_blocks)]
+    cache_generated_blocks: PhantomVar<bool>,
+    /// The pinned GDScript-facing `threaded_update_enabled` property.
+    #[export]
+    #[var(get = is_threaded_update_enabled, set = set_threaded_update_enabled)]
+    threaded_update_enabled: PhantomVar<bool>,
+    /// The pinned GDScript-facing `use_gpu_generation` property.
+    #[export]
+    #[var(get = get_generator_use_gpu, set = set_generator_use_gpu)]
+    use_gpu_generation: PhantomVar<bool>,
+    /// The pinned GDScript-facing `streaming_system` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "Octree (legacy),Clipbox", get = get_streaming_system, set = set_streaming_system)]
+    streaming_system: PhantomVar<i32>,
     /// The pinned GDScript-facing `debug_draw_enabled` property.
-    #[var(get = debug_is_draw_enabled, set = debug_set_draw_enabled)]
+    #[export_group(name = "Debug Drawing", prefix = "debug_")]
+    #[export]
+    #[var(usage_flags = [EDITOR], get = debug_is_draw_enabled, set = debug_set_draw_enabled)]
     debug_draw_enabled: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_octree_nodes, set = set_debug_draw_octree_nodes)]
+    debug_draw_octree_nodes: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_octree_bounds, set = set_debug_draw_octree_bounds)]
+    debug_draw_octree_bounds: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_mesh_updates, set = set_debug_draw_mesh_updates)]
+    debug_draw_mesh_updates: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_edit_boxes, set = set_debug_draw_edit_boxes)]
+    debug_draw_edit_boxes: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_volume_bounds, set = set_debug_draw_volume_bounds)]
+    debug_draw_volume_bounds: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_edited_blocks, set = set_debug_draw_edited_blocks)]
+    debug_draw_edited_blocks: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_modifier_bounds, set = set_debug_draw_modifier_bounds)]
+    debug_draw_modifier_bounds: PhantomVar<bool>,
+    /// The pinned GDScript-facing debug draw flags.
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_active_mesh_blocks, set = set_debug_draw_active_mesh_blocks)]
+    debug_draw_active_mesh_blocks: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_viewer_clipboxes, set = set_debug_draw_viewer_clipboxes)]
+    debug_draw_viewer_clipboxes: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_loaded_visual_and_collision_blocks, set = set_debug_draw_loaded_visual_and_collision_blocks)]
+    debug_draw_loaded_visual_and_collision_blocks: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_active_visual_and_collision_blocks, set = set_debug_draw_active_visual_and_collision_blocks)]
+    debug_draw_active_visual_and_collision_blocks: PhantomVar<bool>,
+    #[export]
+    #[var(usage_flags = [EDITOR], get = get_debug_draw_voxel_metadata, set = set_debug_draw_voxel_metadata)]
+    debug_draw_voxel_metadata: PhantomVar<bool>,
     /// The pinned GDScript-facing `debug_draw_shadow_occluders` property.
-    #[var(get = get_debug_draw_shadow_occluders, set = set_debug_draw_shadow_occluders)]
+    #[export]
+    #[var(usage_flags = [EDITOR], get = debug_get_draw_shadow_occluders, set = debug_set_draw_shadow_occluders)]
     debug_draw_shadow_occluders: PhantomVar<bool>,
-    /// The pinned GDScript-facing `voxel_bounds` property.
-    #[var(get = get_voxel_bounds, set = set_voxel_bounds)]
-    voxel_bounds: PhantomVar<Aabb>,
 }
+impl VoxelLodTerrainGD {
+    /// The mesher resource, as `separate_floating_chunks` builds the meshes
+    /// of the chunks with it.
+    pub(crate) fn mesher_resource(&self) -> Option<Gd<Resource>> {
+        self.mesher_resource.clone()
+    }
+
+    /// The material of the terrain's surface.
+    pub(crate) fn material_override(&self) -> Option<Gd<Material>> {
+        self.material_override.clone()
+    }
+
+    /// The modifiers of the child nodes, applied to every block the terrain
+    /// generates.
+    pub(crate) fn modifier_stack(&self) -> SharedModifierStack {
+        self.modifiers.clone()
+    }
+
+    /// Brings the loaded terrain inside `area` (voxels units, in this node's
+    /// coordinates, as opposite corners) up to date with its modifiers: the
+    /// blocks the generator produced there are regenerated, at every level of
+    /// detail. Before the node is ready there is nothing to update; blocks
+    /// then load with the modifiers.
+    ///
+    /// A small modifier is applied at once. The rest of a large one follows
+    /// over the next frames, a bounded share per frame, so moving one does
+    /// not stall the game.
+    pub(crate) fn refresh_modifiers(&mut self, area: (Vector3f, Vector3f)) {
+        use voxel_core::math::{Box3i, Vector3i};
+        let Some(core) = self.core.as_mut() else {
+            return;
+        };
+        let (min, max) = area;
+        if ![min.x, min.y, min.z, max.x, max.y, max.z]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return;
+        }
+        // Every voxel the box touches, and one more on each side.
+        let index = |value: f32| (value.floor() as i32).saturating_sub(1);
+        let low = Vector3i::new(index(min.x), index(min.y), index(min.z));
+        let high = Vector3i::new(index(max.x), index(max.y), index(max.z)) + Vector3i::splat(2);
+        let area = Box3i::from_min_max(low, high);
+        const IMMEDIATE_REFRESH_BLOCKS: usize = 32;
+        if let Err(error) = core.try_refresh_generated_area(&area, IMMEDIATE_REFRESH_BLOCKS) {
+            godot_error!("VoxelLodTerrain: a modifier change could not be applied: {error:?}");
+        }
+    }
+}
+
 #[godot_api]
 impl INode3D for VoxelLodTerrainGD {
     fn init(base: Base<Node3D>) -> Self {
         Self {
             base,
             core: None,
+            full_load: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
             render_state: crate::terrain::RenderState::default(),
+            deferred_collision_updates: Vec::new(),
+            debug_mesh_update_items: Vec::new(),
+            debug_edit_items: Vec::new(),
             generator_resource: None,
             mesher_resource: None,
+            surface_materials: Vec::new(),
+            format_resource: None,
             stream: Default::default(),
             stream_resource: None,
-            lod_count: 4,
-            lod_distance: 64.0,
+            modifiers: SharedModifierStack::new(),
+            lod_count_value: 4,
+            lod_distance_value: 48.0,
             material_override: None,
-            generate_collision: false,
+            generate_collision: true,
             mesh_block_size_value: 16,
             secondary_lod_distance_value: 48.0,
             lod_fade_duration_value: 0.0,
+            lod_fades: Default::default(),
             view_distance_value: 512,
             collision_layer_value: 1,
             collision_mask_value: 1,
@@ -1013,10 +1357,10 @@ impl INode3D for VoxelLodTerrainGD {
             collision_update_delay_value: 0,
             cache_generated_blocks_value: false,
             full_load_mode_enabled_value: false,
-            run_stream_in_editor_value: true,
             threaded_update_enabled_value: false,
+            mesh_upload_budget: 0,
             use_gpu_generation_value: false,
-            streaming_system_value: 0,
+            streaming_system_value: 1,
             process_callback_value: 0,
             normalmap_enabled_value: false,
             normalmap_begin_lod_index_value: 2,
@@ -1040,7 +1384,14 @@ impl INode3D for VoxelLodTerrainGD {
             debug_draw_viewer_clipboxes_value: false,
             debug_draw_loaded_visual_and_collision_blocks_value: false,
             debug_draw_active_visual_and_collision_blocks_value: false,
-            voxel_bounds_value: Aabb::new(Vector3::splat(-512.0), Vector3::splat(2560.0)),
+            debug_draw_voxel_metadata_value: false,
+            render_layers_mask_value: 1,
+            gi_mode_value: 0,
+            cast_shadow_value: 1,
+            render_layers_mask: PhantomVar::default(),
+            gi_mode: PhantomVar::default(),
+            cast_shadow: PhantomVar::default(),
+            voxel_bounds_value: aabb_of_core_box(default_variable_lod_bounds()),
             mesh_block_size: PhantomVar::default(),
             secondary_lod_distance: PhantomVar::default(),
             lod_fade_duration: PhantomVar::default(),
@@ -1053,9 +1404,12 @@ impl INode3D for VoxelLodTerrainGD {
             cache_generated_blocks: PhantomVar::default(),
             generate_collisions: PhantomVar::default(),
             full_load_mode_enabled: PhantomVar::default(),
-            run_stream_in_editor: PhantomVar::default(),
             threaded_update_enabled: PhantomVar::default(),
             use_gpu_generation: PhantomVar::default(),
+            generator: PhantomVar::default(),
+            mesher: PhantomVar::default(),
+            format: PhantomVar::default(),
+
             streaming_system: PhantomVar::default(),
             normalmap_enabled: PhantomVar::default(),
             normalmap_begin_lod_index: PhantomVar::default(),
@@ -1067,22 +1421,34 @@ impl INode3D for VoxelLodTerrainGD {
             debug_draw_enabled: PhantomVar::default(),
             debug_draw_shadow_occluders: PhantomVar::default(),
             voxel_bounds: PhantomVar::default(),
+            lod_count: PhantomVar::default(),
+            lod_distance: PhantomVar::default(),
+            material: PhantomVar::default(),
+            debug_draw_active_mesh_blocks: PhantomVar::default(),
+            debug_draw_active_visual_and_collision_blocks: PhantomVar::default(),
+            debug_draw_edit_boxes: PhantomVar::default(),
+            debug_draw_edited_blocks: PhantomVar::default(),
+            debug_draw_loaded_visual_and_collision_blocks: PhantomVar::default(),
+            debug_draw_mesh_updates: PhantomVar::default(),
+            debug_draw_modifier_bounds: PhantomVar::default(),
+            debug_draw_octree_bounds: PhantomVar::default(),
+            debug_draw_octree_nodes: PhantomVar::default(),
+            debug_draw_viewer_clipboxes: PhantomVar::default(),
+            debug_draw_volume_bounds: PhantomVar::default(),
+            debug_draw_voxel_metadata: PhantomVar::default(),
         }
     }
 
     fn ready(&mut self) {
-        // See VoxelTerrain: no paging or stream writes in the editor unless
-        // `run_stream_in_editor` opts in.
-        if godot::classes::Engine::singleton().is_editor_hint() && !self.run_stream_in_editor_value
-        {
-            return;
-        }
+        // A scene may load with the physics callback, or none.
+        self.apply_process_callback();
         if self.core.is_some() {
-            godot_print!("VoxelLodTerrain ready — reusing retained terrain core");
             return;
         }
+        self.surface_materials =
+            crate::terrain::resolve_surface_materials(self.mesher_resource.as_ref());
 
-        let lod_count_u8 = match resolve_lod_count_u8(self.lod_count) {
+        let lod_count_u8 = match resolve_lod_count_u8(self.lod_count_value) {
             Ok(value) => value,
             Err(message) => {
                 godot_error!("VoxelLodTerrain.ready: {message}");
@@ -1096,50 +1462,36 @@ impl INode3D for VoxelLodTerrainGD {
         ) {
             Ok(bounds) => bounds,
             Err(message) => {
-                godot_error!(
-                    "VoxelLodTerrain.ready: voxel_bounds rejected ({message}); using default aligned volume"
-                );
-                default_variable_lod_bounds()
+                godot_error!("VoxelLodTerrain.ready: voxel_bounds rejected ({message})");
+                return;
             }
         };
         let (bounds, settings) = match resolve_variable_lod_volume(
+            self.mesh_block_size_value,
             lod_count_u8,
-            self.lod_distance,
+            self.lod_distance_value,
             self.secondary_lod_distance_value,
             requested_bounds,
         ) {
             Ok(volume) => volume,
             Err(error) => {
-                godot_error!(
-                    "VoxelLodTerrain.ready: voxel_bounds rejected ({error:?}); using default aligned volume"
-                );
-                match resolve_variable_lod_volume(
-                    lod_count_u8,
-                    self.lod_distance,
-                    self.secondary_lod_distance_value,
-                    default_variable_lod_bounds(),
-                ) {
-                    Ok(volume) => volume,
-                    Err(fallback_error) => {
-                        godot_error!(
-                            "VoxelLodTerrain.ready: default volume rejected: {fallback_error:?}"
-                        );
-                        return;
-                    }
-                }
+                // Falling back to an infinite world would generate and save
+                // blocks outside the volume configured by the scene.
+                godot_error!("VoxelLodTerrain.ready: invalid volume ({error:?}). Align both ends of voxel_bounds to the coarsest mesh stride.");
+                return;
             }
         };
 
         let mut data = voxel_core::storage::VoxelData::new();
         data.set_bounds(bounds);
-        data.set_streaming_enabled(false);
-        data.set_full_load_completed(true);
-        let mut format = voxel_core::storage::VoxelFormat::new();
-        format.depths[voxel_core::storage::ChannelId::Sdf.index()] =
-            voxel_core::storage::ChannelDepth::Bit32;
-        data.set_format(format);
+        data.set_format(crate::terrain::resolve_core_format(
+            self.format_resource.as_ref(),
+        ));
 
         let generator = crate::terrain::resolve_core_generator(self.generator_resource.as_ref());
+        // Blocks come out with the modifiers of the child nodes applied.
+        let generator: voxel_core::storage::voxel_data::SharedVoxelGenerator =
+            Arc::new(ModifierGenerator::new(generator, self.modifiers.clone()));
         // Load-bearing: the load task materializes blocks via the VoxelData
         // generator (NOT the MeshingDependency generator) when the stream
         // returns NotFound. Install it on VoxelData so paging produces data.
@@ -1148,21 +1500,51 @@ impl INode3D for VoxelLodTerrainGD {
         let mesher = crate::terrain::resolve_core_mesher(self.mesher_resource.as_ref());
         let meshing_dep = voxel_core::engine::MeshingDependency::new(mesher, Some(generator));
 
-        let stream_was_assigned = self.stream_resource.is_some();
         let explicit_stream = self
             .stream_resource
             .clone()
             .and_then(crate::streams::resolve_core_stream);
-        if stream_was_assigned && explicit_stream.is_none() {
+        if self.full_load_mode_enabled_value && self.stream_resource.is_none() {
+            match voxel_core::terrain::VoxelTerrainCore::new_empty_resident_world(
+                data,
+                meshing_dep,
+                settings,
+            ) {
+                Ok(core) => self.install_core(core),
+                Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+            }
+            return;
+        }
+        if self.stream_resource.is_some() && explicit_stream.is_none() {
             godot_error!(
-                "VoxelLodTerrain.stream must be VoxelStreamMemory or VoxelStreamRegionFiles"
+                "VoxelLodTerrain.stream must be VoxelStreamMemory, VoxelStreamRegionFiles{}",
+                crate::streams::SUPPORTED_SCRIPT_STREAM
             );
         }
-        let selected_stream = explicit_stream.unwrap_or_else(|| {
-            // No explicit stream: pair the generator with an empty memory
-            // stream so the load task falls back to the VoxelData generator.
-            Arc::new(voxel_core::streams::MemoryStream::new())
-        });
+        if self.full_load_mode_enabled_value {
+            if let Some(stream) = explicit_stream
+                .as_ref()
+                .filter(|s| s.supports_loading_all_blocks())
+            {
+                match voxel_core::terrain::FullLoadTask::start(
+                    data,
+                    stream.clone(),
+                    meshing_dep,
+                    settings,
+                ) {
+                    Ok(task) => {
+                        self.full_load = Some(task);
+                        crate::terrain::watch_terrain_io(self.base().instance_id());
+                    }
+                    Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+                }
+                return;
+            }
+            self.full_load_mode_enabled_value = false;
+            godot_error!("VoxelLodTerrain full load needs a memory stream or no stream. Keeping streaming enabled.");
+        }
+        let selected_stream =
+            explicit_stream.unwrap_or_else(|| Arc::new(voxel_core::streams::MemoryStream::new()));
 
         match voxel_core::terrain::VoxelTerrainCore::new_variable_lod(
             data,
@@ -1170,12 +1552,7 @@ impl INode3D for VoxelLodTerrainGD {
             meshing_dep,
             settings,
         ) {
-            Ok(core) => {
-                self.core = Some(core);
-                godot_print!(
-                    "VoxelLodTerrain ready — variable-LOD terrain core initialised (lod_count={lod_count_u8})"
-                );
-            }
+            Ok(core) => self.install_core(core),
             Err(error) => {
                 godot_error!(
                     "VoxelLodTerrain.ready: variable-LOD core construction failed: {error:?}"
@@ -1184,34 +1561,136 @@ impl INode3D for VoxelLodTerrainGD {
         }
     }
 
-    fn process(&mut self, _delta: f64) {
+    fn process(&mut self, delta: f64) {
+        if self.process_callback_value != Self::PROCESS_CALLBACK_IDLE as i32 {
+            return;
+        }
+        self.advance(delta);
+    }
+
+    fn physics_process(&mut self, delta: f64) {
+        if self.process_callback_value != Self::PROCESS_CALLBACK_PHYSICS as i32 {
+            return;
+        }
+        self.advance(delta);
+    }
+
+    fn exit_tree(&mut self) {
+        // An unpublished snapshot has never accepted edits.
+        self.full_load = None;
+        self.deferred_collision_updates.clear();
+        self.debug_mesh_update_items.clear();
+        self.debug_edit_items.clear();
+        match crate::terrain::shutdown_core_retaining_on_error(&mut self.core, |core| {
+            core.shutdown_and_flush()
+        }) {
+            Ok(_) => {
+                // Godot calls `_ready` only once by default; a torn-down node
+                // needs a new core if it is later re-added.
+                self.base_mut().request_ready();
+            }
+            Err(error) => {
+                godot_error!("VoxelLodTerrain shutdown failed: {error}");
+                if let Some(core) = self.core.as_ref() {
+                    crate::terrain::log_save_failures(
+                        "VoxelLodTerrain shutdown retained save",
+                        core,
+                    );
+                }
+            }
+        }
+        if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.clear(&mut self.mesh_instances);
+        }
+        for (_, mut rendered) in self.mesh_instances.drain() {
+            rendered.instance.queue_free();
+        }
+        // Every mesh block is gone, so the counter advances.
+        self.mesh_revision = self.mesh_revision.wrapping_add(1);
+        crate::debug_draw::refresh_debug_overlay(
+            &mut self.to_gd().upcast::<Node3D>(),
+            None,
+            false,
+            crate::debug_draw::DebugDrawFlags::default(),
+            &[],
+        );
+        self.render_state.reset();
+    }
+}
+
+impl VoxelLodTerrainGD {
+    fn install_core(&mut self, mut core: voxel_core::terrain::VoxelTerrainCore) {
+        core.set_mesh_upload_budget(self.mesh_upload_budget as usize);
+        // A full-load worker owns its original settings. Reconcile changes
+        // made in the inspector while the unpublished world was loading.
+        if let Err(error) = core.try_set_mesh_block_size(self.mesh_block_size_value) {
+            self.mesh_block_size_value = core.mesh_block_size();
+            godot_error!("VoxelLodTerrain: cannot switch mesh grids after load: {error}");
+        }
+        if let Err(error) = core.set_threaded_update_enabled(self.threaded_update_enabled_value) {
+            self.threaded_update_enabled_value = false;
+            godot_error!("VoxelLodTerrain: could not start the LOD planner: {error}");
+        }
+        self.core = Some(core);
+        if !self.apply_streaming_system(self.streaming_system_value, self.view_distance_value) {
+            self.streaming_system_value = Self::STREAMING_SYSTEM_CLIPBOX as i32;
+        }
+    }
+
+    /// Publish only a fully validated resident world. Never wait for the worker.
+    pub(crate) fn poll_full_load(&mut self) -> bool {
+        if self
+            .full_load
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return true;
+        }
+        if let Some(task) = self.full_load.take() {
+            match task.finish() {
+                Ok(core) => {
+                    self.install_core(core);
+                    self.apply_live_clipbox_distances();
+                }
+                Err(error) => godot_error!("VoxelLodTerrain full load: {error}"),
+            }
+        }
+        false
+    }
+
+    /// One step of streaming on the main thread, by the callback in use.
+    fn advance(&mut self, delta: f64) {
+        if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.advance(
+                delta as f32,
+                self.lod_fade_duration_value,
+                &mut self.mesh_instances,
+            );
+        }
         let view_cap = self.view_distance_value;
+        let children = self.base().get_children();
         let viewers = crate::terrain::collect_child_viewers(
-            self.base().get_children().iter_shared(),
+            children.iter_shared(),
             self.base().get_global_transform(),
             "VoxelLodTerrain",
             |viewer_distance| paging_view_distance(viewer_distance, view_cap),
             self.generate_collision,
         );
 
-        let mut mesh_revision_delta = 0u64;
         let pending_ops = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
+            crate::terrain::update_child_instance_saves(
+                core,
+                children,
+                crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
+                false,
+            );
             let events = match core.try_process(&viewers) {
                 Ok(events) => {
                     let data_block_size = core.data().block_size() as i32;
                     for event in &events {
-                        if matches!(
-                            event,
-                            voxel_core::terrain::VoxelTerrainEvent::MeshBlockEntered(_)
-                                | voxel_core::terrain::VoxelTerrainEvent::MeshBlockUpdated(_)
-                                | voxel_core::terrain::VoxelTerrainEvent::MeshBlockBecameEmpty(_)
-                                | voxel_core::terrain::VoxelTerrainEvent::MeshBlockExited(_)
-                        ) {
-                            mesh_revision_delta = mesh_revision_delta.wrapping_add(1);
-                        }
                         match event {
                             voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
                                 let p = loc.position * data_block_size;
@@ -1251,44 +1730,14 @@ impl INode3D for VoxelLodTerrainGD {
             };
             crate::terrain::reduce_render_events(&mut self.render_state, events)
         };
-        self.mesh_revision = self.mesh_revision.wrapping_add(mesh_revision_delta);
-
         // Godot nodes are mutated only after the terrain core borrow ends.
-        for op in pending_ops {
-            self.apply_render_op(op);
-        }
-        self.refresh_debug_draw();
-    }
-
-    fn exit_tree(&mut self) {
-        match crate::terrain::shutdown_core_retaining_on_error(&mut self.core, |core| {
-            core.shutdown_and_flush()
-        }) {
-            Ok(_) => {
-                // Godot calls `_ready` only once by default; a torn-down node
-                // needs a new core if it is later re-added.
-                self.base_mut().request_ready();
-            }
-            Err(error) => {
-                godot_error!("VoxelLodTerrain shutdown failed: {error}");
-                if let Some(core) = self.core.as_ref() {
-                    crate::terrain::log_save_failures(
-                        "VoxelLodTerrain shutdown retained save",
-                        core,
-                    );
-                }
-            }
-        }
-        for (_, mut rendered) in self.mesh_instances.drain() {
-            rendered.instance.queue_free();
-        }
-        crate::debug_draw::refresh_debug_overlay(
-            &mut self.to_gd().upcast::<Node3D>(),
-            None,
-            false,
-            crate::debug_draw::DebugDrawFlags::default(),
+        self.apply_render_ops(pending_ops);
+        let policy = self.collision_policy();
+        policy.apply_due_colliders(
+            &mut self.mesh_instances,
+            &mut self.deferred_collision_updates,
         );
-        self.render_state.reset();
+        self.refresh_debug_draw();
     }
 }
 
@@ -1310,6 +1759,41 @@ impl VoxelLodTerrainGD {
     /// Emitted when a mesh block gets unloaded.
     #[signal]
     fn mesh_block_exited(position: godot::builtin::Vector3i);
+    /// The paging core, once the node is ready.
+    pub(crate) fn core(&self) -> Option<&voxel_core::terrain::VoxelTerrainCore> {
+        self.core.as_ref()
+    }
+
+    /// The paging core, once the node is ready.
+    pub(crate) fn core_mut(&mut self) -> Option<&mut voxel_core::terrain::VoxelTerrainCore> {
+        self.core.as_mut()
+    }
+
+    /// What the voxels of this terrain collide as, which its mesher decides.
+    pub(crate) fn collision(&self) -> crate::voxel_tool::TerrainCollision {
+        crate::voxel_tool::TerrainCollision::of_mesher(self.mesher_resource.as_ref())
+    }
+
+    /// Run `query` with read access to the terrain's voxels, once it is ready.
+    pub(crate) fn read_voxels<R>(
+        &mut self,
+        query: impl FnOnce(&mut dyn voxel_core::edition::voxel_tool::VoxelToolAccess) -> R,
+    ) -> Option<R> {
+        let core = self.core_mut()?;
+        let mut access = voxel_core::edition::voxel_tool_terrain::VoxelTerrainToolAccess::new(core);
+        Some(query(&mut access))
+    }
+
+    /// The baked model library of this node's `VoxelMesherBlocky`, if it uses
+    /// one with a `VoxelBlockyLibrary`.
+    pub(crate) fn blocky_library(&self) -> Option<Arc<voxel_core::meshers::blocky::BakedLibrary>> {
+        let mesher = self.mesher_resource.clone()?;
+        let mesher = mesher
+            .try_cast::<crate::resources::VoxelMesherBlockyGD>()
+            .ok()?;
+        let library = mesher.bind().blocky_library();
+        library
+    }
 
     /// Returns the number of loaded mesh blocks (all LODs).
     #[func]
@@ -1329,21 +1813,51 @@ impl VoxelLodTerrainGD {
         crate::terrain::pack_mesh_block_locations(self.mesh_instances.keys().copied())
     }
 
+    /// The signed distance at a position between voxels, in the terrain's own
+    /// coordinates. `None` when the terrain holds block types instead. See
+    /// `VoxelTerrain.interpolated_sdf`.
+    pub(crate) fn interpolated_sdf(&self, position: voxel_core::math::Vector3f) -> Option<f32> {
+        self.core
+            .as_ref()
+            .and_then(|core| crate::terrain::interpolated_sdf(&core.data(), position))
+    }
+
+    /// The revision the mesh block was last meshed at, or `None` when the
+    /// terrain has no such block. See `VoxelTerrain.mesh_block_revision`.
+    pub(crate) fn mesh_block_revision(
+        &self,
+        position: voxel_core::math::Vector3i,
+        lod: u8,
+    ) -> Option<u64> {
+        self.mesh_instances
+            .get(&crate::terrain::MeshBlockRenderId::new(position, lod))
+            .map(|block| block.revision)
+    }
+
     /// Returns the voxel-core version string (diagnostic).
     #[func]
     fn get_version(&self) -> GString {
         voxel_core::VERSION.to_godot()
     }
 
-    /// Returns a snapshot of the paging orchestrator's cumulative statistics.
-    /// Returns `null` if the terrain core has not been initialised yet.
+    /// Debug information about paging. Before `_ready` the dictionary is
+    /// empty. Keys the core does not measure are 0 and listed in `unmeasured`.
     #[func]
-    fn get_statistics(&self) -> Variant {
-        let Some(core) = self.core.as_ref() else {
-            return Variant::nil();
-        };
-        let stats = crate::resources2::VoxelTerrainStatsGD::from_core_stats(core.stats());
-        stats.to_variant()
+    fn get_statistics(&self) -> VarDictionary {
+        match self.core.as_ref() {
+            Some(core) => crate::terrain::statistics_dictionary(core.stats()),
+            None => VarDictionary::new(),
+        }
+    }
+
+    /// Queue the current edits for persistence. The tracker covers only
+    /// these edits. Use flush_pending_saves for a synchronous barrier.
+    #[func]
+    fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
+        let id = self.base().instance_id();
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        crate::terrain::save_tracker(self.core.as_mut(), id, children, smooth)
     }
 
     /// Persist dirty and retry-journaled terrain blocks without shutting down
@@ -1351,12 +1865,30 @@ impl VoxelLodTerrainGD {
     /// flush attempt fails; failed payloads remain owned for a later retry.
     #[func]
     fn flush_pending_saves(&mut self) -> bool {
+        self.flush_saves_counted()
+            .is_some_and(|outcome| outcome.succeeded)
+    }
+
+    /// The flush, with how many blocks it had to save. `None` when the
+    /// terrain is not ready, so that it has nothing to save.
+    fn flush_saves_counted(&mut self) -> Option<crate::terrain::SaveFlushOutcome> {
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        let instances = crate::terrain::update_child_instance_saves(
+            self.core.as_mut()?,
+            children,
+            smooth,
+            true,
+        );
         let mut pending_ops = Vec::new();
+        let mut total_tasks = 0;
         let result: Result<bool, voxel_core::terrain::SaveFlushError> = {
             let core_slot = &mut self.core;
             let render_state = &mut self.render_state;
+            let total_tasks = &mut total_tasks;
             crate::terrain::flush_core_if_ready(core_slot, |core| {
                 let flush_result = core.flush_pending_saves();
+                *total_tasks = core.explicit_flush_block_count();
                 let events = crate::terrain::combine_flush_and_event_drain(flush_result, || {
                     core.try_drain_completed_tasks()
                 })?;
@@ -1364,11 +1896,9 @@ impl VoxelLodTerrainGD {
                 Ok(())
             })
         };
-        for op in pending_ops {
-            self.apply_render_op(op);
-        }
-        match result {
-            Ok(flushed) => flushed,
+        self.apply_render_ops(pending_ops);
+        let succeeded = match result {
+            Ok(succeeded) => succeeded,
             Err(error) => {
                 godot_error!("VoxelLodTerrain.flush_pending_saves failed: {error}");
                 if let Some(core) = self.core.as_ref() {
@@ -1376,76 +1906,140 @@ impl VoxelLodTerrainGD {
                 }
                 false
             }
+        };
+        Some(crate::terrain::SaveFlushOutcome {
+            total_tasks: total_tasks + instances.total_tasks,
+            succeeded: succeeded && instances.succeeded,
+        })
+    }
+
+    /// The generator resource: a `VoxelGenerator` such as
+    /// `VoxelGeneratorWaves`, `Flat`, `Noise` or `Graph`. Assign it before the
+    /// terrain enters the tree; it is read when the terrain becomes ready.
+    #[func]
+    fn get_generator(&self) -> Option<Gd<Resource>> {
+        self.generator_resource.clone()
+    }
+
+    #[func]
+    fn set_generator(&mut self, value: Option<Gd<Resource>>) {
+        if self.core.is_some() || self.full_load.is_some() {
+            godot_error!(
+                "VoxelLodTerrain.generator: the generator is resolved once in _ready; assign it before adding the terrain to the tree"
+            );
+            return;
         }
-    }
-
-    /// The generator resource (VoxelGeneratorWaves/Flat/Noise/Heightmap).
-    #[func]
-    fn get_generator(&self) -> Variant {
-        match &self.generator_resource {
-            Some(g) => g.to_variant(),
-            None => Variant::nil(),
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_generator_resource(resource))
+        {
+            godot_error!("Unsupported voxel generator resource");
+            return;
         }
+        self.generator_resource = value;
+    }
+
+    /// The mesher resource: `VoxelMesherTransvoxel`, `VoxelMesherCubes` or
+    /// `VoxelMesherBlocky`. Assign it before the terrain enters the tree.
+    #[func]
+    fn get_mesher(&self) -> Option<Gd<Resource>> {
+        self.mesher_resource.clone()
     }
 
     #[func]
-    fn set_generator(&mut self, value: Gd<Resource>) {
-        self.generator_resource = Some(value);
-    }
-
-    #[func]
-    fn get_mesher(&self) -> Variant {
-        match &self.mesher_resource {
-            Some(mesher) => mesher.to_variant(),
-            None => Variant::nil(),
+    fn set_mesher(&mut self, value: Option<Gd<Resource>>) {
+        if self.core.is_some() || self.full_load.is_some() {
+            godot_error!(
+                "VoxelLodTerrain.mesher: the mesher is resolved once in _ready; assign it before adding the terrain to the tree"
+            );
+            return;
         }
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::terrain::is_mesher_resource(resource))
+        {
+            godot_error!("Unsupported voxel mesher resource");
+            return;
+        }
+        self.mesher_resource = value;
+    }
+
+    /// A `VoxelFormat` giving the depth of each channel. Assign it before the
+    /// terrain enters the tree. Without one the terrain uses a 32-bit SDF.
+    #[func]
+    fn get_format(&self) -> Option<Gd<Resource>> {
+        self.format_resource.clone()
     }
 
     #[func]
-    fn set_mesher(&mut self, value: Gd<Resource>) {
-        self.mesher_resource = Some(value);
+    fn set_format(&mut self, value: Option<Gd<Resource>>) {
+        if let Some(resource) = &value {
+            if resource
+                .clone()
+                .try_cast::<crate::resources::VoxelFormatGD>()
+                .is_err()
+            {
+                godot_error!("VoxelLodTerrain.format must be a VoxelFormat");
+                return;
+            }
+        }
+        if self.core.is_some() || self.full_load.is_some() {
+            godot_error!(
+                "VoxelLodTerrain.format: the format is resolved once in _ready; assign it before adding the terrain to the tree"
+            );
+            return;
+        }
+        self.format_resource = value;
     }
 
     #[func]
-    fn get_stream(&self) -> Option<Gd<Resource>> {
+    pub(crate) fn get_stream(&self) -> Option<Gd<Resource>> {
         self.stream_resource.clone()
     }
 
     #[func]
     fn set_stream(&mut self, value: Option<Gd<Resource>>) {
+        if self.core.is_some() || self.full_load.is_some() {
+            godot_error!("VoxelLodTerrain.stream must be assigned before entering the tree");
+            return;
+        }
+        if value
+            .as_ref()
+            .is_some_and(|resource| !crate::streams::is_supported_stream(resource))
+        {
+            godot_error!("Unsupported voxel stream resource");
+            return;
+        }
         self.stream_resource = value;
     }
 
     /// Number of LOD levels.
     #[func]
     fn get_lod_count(&self) -> i32 {
-        self.lod_count
+        self.lod_count_value
     }
 
-    /// Set the LOD level count (2..=6). Must be called before `_ready`; the
+    /// Set the LOD level count (1..=23). Must be called before `_ready`; the
     /// core is constructed with the chosen LOD count and cannot be resized
     /// afterwards.
     #[func]
     fn set_lod_count(&mut self, count: i32) {
-        if self.core.is_some() {
+        if self.core.is_some() || self.full_load.is_some() {
             godot_error!(
                 "VoxelLodTerrain.set_lod_count: cannot change LOD count after _ready (core already constructed)"
             );
             return;
         }
-        let Ok(lod_count) = validate_exhaustive_lod_count(count) else {
-            godot_error!(
-                "VoxelLodTerrain.set_lod_count: LOD count must be within the exhaustive subdivision limit"
-            );
-            return;
-        };
-        self.lod_count = lod_count;
+        match resolve_lod_count_u8(count) {
+            Ok(levels) => self.lod_count_value = i32::from(levels),
+            Err(error) => godot_error!("VoxelLodTerrain.set_lod_count: {error}"),
+        }
     }
 
     /// LOD split distance (voxels).
     #[func]
     fn get_lod_distance(&self) -> f32 {
-        self.lod_distance
+        self.lod_distance_value
     }
 
     #[func]
@@ -1456,8 +2050,10 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
-        self.lod_distance = distance;
-        self.apply_live_clipbox_distances();
+        let old = std::mem::replace(&mut self.lod_distance_value, distance);
+        if !self.apply_live_clipbox_distances() {
+            self.lod_distance_value = old;
+        }
     }
 
     /// Material override applied to all terrain mesh blocks.
@@ -1534,9 +2130,26 @@ impl VoxelLodTerrainGD {
     /// DebugDrawFlag: draw active visual+collision blocks.
     #[constant]
     const DEBUG_DRAW_ACTIVE_VISUAL_AND_COLLISION_BLOCKS: i64 = 10;
+    /// DebugDrawFlag: a box per voxel that has metadata.
+    #[constant]
+    const DEBUG_DRAW_VOXEL_METADATA: i64 = 11;
     /// DebugDrawFlag: sentinel count of debug draw flags.
     #[constant]
     const DEBUG_DRAW_FLAGS_COUNT: i64 = 12;
+
+    /// With `convert_to_nodes`: also what a child `VoxelInstancer` shows.
+    /// Upstream binds these on `VoxelNode`, which this class cannot inherit.
+    #[constant]
+    const NODE_CONVERSION_INCLUDE_INSTANCER: i64 =
+        crate::terrain::NODE_CONVERSION_INCLUDE_INSTANCER;
+    /// With `convert_to_nodes`: also the blocks that are invisible.
+    #[constant]
+    const NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS: i64 =
+        crate::terrain::NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS;
+    /// With `convert_to_nodes`: also the material of the blocks.
+    #[constant]
+    const NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES: i64 =
+        crate::terrain::NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES;
 
     /// StreamingSystem: legacy octree streaming (single viewer).
     #[constant]
@@ -1552,25 +2165,25 @@ impl VoxelLodTerrainGD {
     /// Returns the data block size in voxels (the side of one data block).
     #[func]
     fn get_data_block_size(&self) -> i32 {
-        self.mesh_block_size_value
+        voxel_core::storage::voxel_data_map::VoxelDataMap::BLOCK_SIZE as i32
     }
 
-    /// Returns how many voxel data chunks are currently loaded.
+    /// How many voxel data chunks are currently loaded, over every LOD.
     #[func]
     fn debug_get_data_block_count(&self) -> i32 {
         let Some(core) = self.core.as_ref() else {
             return 0;
         };
-        i32::try_from(core.debug_snapshot().data_block_count).unwrap_or(i32::MAX)
+        i32::try_from(core.data_block_count()).unwrap_or(i32::MAX)
     }
 
-    /// Clipbox "leaf" count — resident mesh blocks across every LOD.
+    /// Requested octree nodes, or resident mesh blocks in clipbox mode.
     #[func]
     fn get_octree_node_count(&self) -> i32 {
         let Some(core) = self.core.as_ref() else {
             return 0;
         };
-        i32::try_from(core.debug_snapshot().mesh_blocks.len()).unwrap_or(i32::MAX)
+        i32::try_from(core.mesh_node_count()).unwrap_or(i32::MAX)
     }
 
     /// Gets how many meshes the terrain currently has (alias of
@@ -1585,87 +2198,87 @@ impl VoxelLodTerrainGD {
     /// geometrically contains them.
     #[func]
     fn voxel_to_data_block_position(&self, voxel_position: Vector3, lod_index: i32) -> Vector3i {
-        let block_size = self.mesh_block_size_value.max(1);
-        let lod = lod_index.max(0);
-        let stride = block_size.checked_shl(lod as u32).unwrap_or(i32::MAX);
-        if stride <= 0 {
-            return Vector3i::ZERO;
-        }
-        let scale = stride as f32;
-        Vector3i::new(
-            (voxel_position.x / scale).floor() as i32,
-            (voxel_position.y / scale).floor() as i32,
-            (voxel_position.z / scale).floor() as i32,
-        )
+        voxel_to_lod_block(voxel_position, lod_index, self.get_data_block_size())
     }
 
     /// Converts a voxel position into a mesh block position for a specific LOD
     /// index.
     #[func]
     fn voxel_to_mesh_block_position(&self, voxel_position: Vector3, lod_index: i32) -> Vector3i {
-        self.voxel_to_data_block_position(voxel_position, lod_index)
+        voxel_to_lod_block(voxel_position, lod_index, self.mesh_block_size_value)
     }
 
-    /// Gets debug information about a specific voxel data chunk.
+    /// Debug information about the data chunk at `block_pos` (in blocks of
+    /// `lod`, rounded down): `loading_state` is 2 when it is loaded, else 0.
     #[func]
-    fn debug_get_data_block_info(&self, block_pos: Vector3, lod: i32) -> Variant {
+    fn debug_get_data_block_info(&self, block_pos: Vector3, lod: i32) -> VarDictionary {
         let Some(core) = self.core.as_ref() else {
-            return Variant::nil();
+            return VarDictionary::new();
         };
-        let lod = u8::try_from(lod.max(0)).unwrap_or(0);
-        let position = voxel_core::math::Vector3i::new(
-            block_pos.x.floor() as i32,
-            block_pos.y.floor() as i32,
-            block_pos.z.floor() as i32,
-        );
-        let Some(block) = core.data().block_snapshot(position, lod as usize) else {
-            return Variant::nil();
+        let Some(lod_index) = usize::try_from(lod)
+            .ok()
+            .filter(|lod| *lod < core.data().lod_count())
+        else {
+            return VarDictionary::new();
         };
-        let mut dict = VarDictionary::new();
-        dict.set("found", true);
-        dict.set("lod", i32::from(lod));
-        dict.set("edited", block.is_edited());
-        dict.set("modified", block.is_modified());
-        dict.set("has_voxels", block.has_voxels());
-        dict.to_variant()
+        crate::terrain::cells_from(block_pos).map_or_else(VarDictionary::new, |position| {
+            crate::terrain::data_block_info_dictionary(core, position, lod_index)
+        })
     }
 
-    /// Gets debug information about a specific mesh block.
+    /// Debug information about the mesh chunk at `block_pos` (in blocks of
+    /// `lod`, rounded down), including the stored and current transition masks.
     #[func]
-    fn debug_get_mesh_block_info(&self, block_pos: Vector3, lod: i32) -> Variant {
+    fn debug_get_mesh_block_info(&self, block_pos: Vector3, lod: i32) -> VarDictionary {
         let Some(core) = self.core.as_ref() else {
-            return Variant::nil();
+            return VarDictionary::new();
         };
-        let lod = u8::try_from(lod.max(0)).unwrap_or(0);
-        if lod >= core.lod_count() {
-            return Variant::nil();
-        }
-        let position = voxel_core::math::Vector3i::new(
-            block_pos.x.floor() as i32,
-            block_pos.y.floor() as i32,
-            block_pos.z.floor() as i32,
-        );
-        let Some(entry) = core.mesh_blocks_at_lod(lod).get(&position) else {
-            return Variant::nil();
+        let Some(lod_index) = usize::try_from(lod)
+            .ok()
+            .filter(|lod| *lod < core.data().lod_count())
+        else {
+            return VarDictionary::new();
         };
-        let mut dict = VarDictionary::new();
-        dict.set("found", true);
-        dict.set("lod", i32::from(lod));
-        dict.set("visual_active", entry.visual_active);
-        dict.set("collision_active", entry.collision_active);
-        dict.set("loaded", entry.is_loaded);
-        dict.to_variant()
+        crate::terrain::cells_from(block_pos).map_or_else(VarDictionary::new, |position| {
+            crate::terrain::mesh_block_info_dictionary(
+                core,
+                &self.render_state,
+                position,
+                lod_index,
+            )
+        })
     }
 
     /// Resident mesh-block leaves of the clipbox planner. Each entry is a
     /// Dictionary `{position, lod, size, visual_active, collision_active}`.
     #[func]
-    fn debug_get_octrees_detailed(&self) -> Variant {
+    fn debug_get_octrees_detailed(&self) -> VarArray {
         let Some(core) = self.core.as_ref() else {
-            return Array::<Variant>::new().to_variant();
+            return VarArray::new();
         };
+        if core.uses_octrees() {
+            fn pack(node: voxel_core::terrain::voxel_terrain_core::OctreeDebugNode) -> VarArray {
+                let mut out = VarArray::new();
+                out.push(&i32::from(node.state).to_variant());
+                let children = node.children.map(|children| {
+                    let mut data = VarArray::new();
+                    for child in *children {
+                        data.push(&pack(child).to_variant());
+                    }
+                    data.to_variant()
+                });
+                out.push(&children.unwrap_or_else(Variant::nil));
+                out
+            }
+            let mut forest = VarArray::new();
+            for (p, root) in core.debug_octrees() {
+                forest.push(&Vector3i::new(p.x, p.y, p.z).to_variant());
+                forest.push(&pack(root).to_variant());
+            }
+            return forest;
+        }
         let snapshot = core.debug_snapshot();
-        let mut out = Array::<Variant>::new();
+        let mut out = VarArray::new();
         for block in snapshot.mesh_blocks {
             let mut dict = VarDictionary::new();
             dict.set(
@@ -1684,50 +2297,177 @@ impl VoxelLodTerrainGD {
             dict.set("collision_active", block.collision_active);
             out.push(&dict.to_variant());
         }
-        out.to_variant()
+        out
     }
 
-    /// Captures a top-down representation of the SDF at multiple LOD levels
-    /// within a specific area. Stubbed: returns `null`.
+    /// One LA8 image per LOD: the SDF sliced along Y through `center`, over
+    /// `extents.x` by `extents.z` voxels around it (at most 64 per side).
+    /// Luminance is `0.5 + sdf / 2`, so the surface reads mid-gray; voxels of
+    /// unloaded blocks are transparent.
     #[func]
-    fn debug_print_sdf_top_down(&self, _center: Vector3i, _extents: Vector3i) -> Variant {
-        Variant::nil()
+    fn debug_print_sdf_top_down(&self, center: Vector3i, extents: Vector3i) -> VarArray {
+        let Some(core) = self.core.as_ref() else {
+            return VarArray::new();
+        };
+        crate::terrain::sdf_top_down_images(
+            core,
+            voxel_core::math::Vector3i::new(center.x, center.y, center.z),
+            voxel_core::math::Vector3i::new(extents.x, extents.y, extents.z),
+        )
     }
 
-    /// Gets the non-empty mesh chunk positions from a rough world-space ray.
-    /// Stubbed: returns `null` in the headless binding.
+    /// The meshed chunks of every LOD met first along the world-space ray
+    /// from `origin` towards `dir`: `[{ "position": Vector3i, "lod": int }]`.
     #[func]
-    fn debug_raycast_mesh_block(&self, _origin: Vector3, _dir: Vector3) -> Variant {
-        Variant::nil()
+    fn debug_raycast_mesh_block(&self, origin: Vector3, dir: Vector3) -> VarArray {
+        let Some(core) = self.core.as_ref() else {
+            return VarArray::new();
+        };
+        let world_to_local = self.base().get_global_transform().affine_inverse();
+        crate::terrain::raycast_mesh_blocks(
+            core,
+            core.mesh_block_size().trailing_zeros() as u8,
+            world_to_local * origin,
+            world_to_local.basis * dir,
+        )
     }
 
-    /// Saves the current state of the terrain as a Godot scene file. The
-    /// binding does not own a scene serializer; returns 1 on success (no-op).
+    /// This terrain as plain nodes, under the method upstream `VoxelNode`
+    /// gives it: a `Node3D` with the name and transform of this node, a child
+    /// `LOD{i}` per level holding a `MeshInstance3D` per visible mesh block,
+    /// named `Block_{x}_{y}_{z}_LOD{i}`, with its mesh, its transform and the
+    /// look of the terrain. The flags `NODE_CONVERSION_INCLUDE_*` bring the
+    /// invisible blocks, the material and what a child `VoxelInstancer` shows.
+    /// The nodes are in no tree: the caller owns them.
     #[func]
-    fn debug_dump_as_scene(&self, _path: GString, _include_instancer: bool) -> i32 {
-        1
+    fn convert_to_nodes(&self, flags: i64) -> Option<Gd<Node3D>> {
+        let mut root = Node3D::new_alloc();
+        root.set_name(&self.base().get_name());
+        root.set_transform(self.base().get_transform());
+        let look = self.look();
+        let material = crate::terrain::converted_material(self.material_override.as_ref(), flags);
+        let lod_count = 1 + self
+            .mesh_instances
+            .keys()
+            .map(|id| usize::from(id.lod_index))
+            .max()
+            .unwrap_or(0);
+        let mut blocks: Vec<_> = self.mesh_instances.iter().collect();
+        blocks.sort_unstable_by_key(|(id, _)| {
+            (
+                id.lod_index,
+                id.position_in_blocks.x,
+                id.position_in_blocks.y,
+                id.position_in_blocks.z,
+            )
+        });
+        let mut lod_nodes: Vec<Option<Gd<Node3D>>> = (0..lod_count).map(|_| None).collect();
+        for (id, rendered) in blocks {
+            let p = id.position_in_blocks;
+            let name = format!("Block_{}_{}_{}_LOD{}", p.x, p.y, p.z, id.lod_index);
+            let Some(converted) = crate::terrain::converted_block(
+                &rendered.instance,
+                &name,
+                look,
+                material.as_ref(),
+                flags,
+            ) else {
+                // A block held for its collision alone shows nothing.
+                continue;
+            };
+            let lod_node = lod_nodes[usize::from(id.lod_index)].get_or_insert_with(|| {
+                let mut node = Node3D::new_alloc();
+                node.set_name(&format!("LOD{}", id.lod_index));
+                node
+            });
+            lod_node.add_child(&converted);
+        }
+        for lod_node in lod_nodes.into_iter().flatten() {
+            root.add_child(&lod_node);
+        }
+        if crate::terrain::conversion_has(flags, Self::NODE_CONVERSION_INCLUDE_INSTANCER) {
+            crate::terrain::add_instancer_nodes(&self.to_gd().upcast::<Node>(), &mut root);
+        }
+        Some(root)
     }
 
-    /// Returns the data block region extent. Stubbed: returns 0 before
-    /// `_ready` or when the streaming region is unbounded.
+    /// Save what the terrain shows as a scene, at `path`: every block of
+    /// every level, visible or not, as [`Self::convert_to_nodes`] builds them.
+    /// With `include_instancer`, what a child `VoxelInstancer` shows is saved
+    /// too. Returns `OK` when saved, an `Error` otherwise.
+    #[func]
+    fn debug_dump_as_scene(&self, path: GString, include_instancer: bool) -> i32 {
+        if path.is_empty() {
+            godot_error!("VoxelLodTerrain.debug_dump_as_scene: a file path is required");
+            return godot::global::Error::ERR_INVALID_PARAMETER.ord();
+        }
+        // Everything the terrain holds, visible or not.
+        let flags = Self::NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS
+            | if include_instancer {
+                Self::NODE_CONVERSION_INCLUDE_INSTANCER
+            } else {
+                0
+            };
+        let Some(root) = self.convert_to_nodes(flags) else {
+            return godot::global::Error::ERR_BUG.ord();
+        };
+        crate::debug_draw::save_scene_tree(root.upcast::<Node>(), &path).ord()
+    }
+
+    /// How far in data blocks, on each side of a viewer, the terrain may load
+    /// its finest blocks: half the width of that box. `0` before `_ready`.
     #[func]
     fn get_data_block_region_extent(&self) -> i32 {
-        0
-    }
-
-    /// Returns the normalmap generator override resource (or null).
-    #[func]
-    fn get_normalmap_generator_override(&self) -> Variant {
-        match &self.normalmap_generator_override_resource {
-            Some(g) => g.to_variant(),
-            None => Variant::nil(),
+        let Some(core) = self.core.as_ref() else {
+            return 0;
+        };
+        let Some(settings) = core.variable_lod_settings() else {
+            return 0;
+        };
+        if core.uses_octrees() {
+            let distance = i64::from(settings.lod0_distance_voxels);
+            let block = i64::from(settings.data_block_size);
+            return (2 * ((distance + block - 1) / block) + 2) as i32;
+        }
+        let bounds = core.data().bounds();
+        // A viewer the bounds do not hold back, as far as it can see.
+        let center = bounds.position + bounds.size / 2;
+        match voxel_core::terrain::lod_clipbox::compute_lod_clipboxes(
+            center,
+            voxel_core::math::Vector3i::splat(i32::MAX / 8),
+            bounds,
+            settings,
+        ) {
+            Ok(boxes) => boxes
+                .data_load
+                .first()
+                .map_or(0, |area| area.size.x.max(area.size.y).max(area.size.z) / 2),
+            Err(_) => 0,
         }
     }
 
-    /// Sets the normalmap generator override resource.
+    /// The generator the normalmaps are made with instead of the terrain's
+    /// own, or null.
     #[func]
-    fn set_normalmap_generator_override(&mut self, generator_override: Gd<Resource>) {
-        self.normalmap_generator_override_resource = Some(generator_override);
+    fn get_normalmap_generator_override(&self) -> Option<Gd<Resource>> {
+        self.normalmap_generator_override_resource.clone()
+    }
+
+    /// The generator the normalmaps are made with instead of the terrain's
+    /// own. It must be one of the generators a terrain takes; a null clears
+    /// it. The port makes no normalmaps yet, so it keeps the generator
+    /// without using it.
+    #[func]
+    fn set_normalmap_generator_override(&mut self, generator_override: Option<Gd<Resource>>) {
+        if let Some(generator) = &generator_override {
+            if !crate::terrain::is_generator_resource(generator) {
+                godot_error!(
+                    "VoxelLodTerrain.normalmap_generator_override: the resource must be a generator"
+                );
+                return;
+            }
+        }
+        self.normalmap_generator_override_resource = generator_override;
     }
 
     /// Returns the LOD index from which normalmaps begin.
@@ -1748,66 +2488,68 @@ impl VoxelLodTerrainGD {
         i64::from(self.process_callback_value.clamp(0, 2))
     }
 
-    /// Sets which process callback runs the main-thread update.
+    /// Sets which callback runs the terrain's update on the main thread:
+    /// idle, physics, or none.
     #[func]
     fn set_process_callback(&mut self, mode: i64) {
         self.process_callback_value = i32::try_from(mode).unwrap_or(0).clamp(0, 2);
+        self.apply_process_callback();
     }
 
-    /// Returns a `VoxelToolTerrain` bound to this Variable-LOD terrain.
+    pub(crate) fn has_active_paging_callback(&self) -> bool {
+        match i64::from(self.process_callback_value) {
+            Self::PROCESS_CALLBACK_IDLE => self.base().is_processing(),
+            Self::PROCESS_CALLBACK_PHYSICS => self.base().is_physics_processing(),
+            _ => false,
+        }
+    }
+
+    /// Tell Godot which of the two callbacks this node answers.
+    fn apply_process_callback(&mut self) {
+        let callback = self.process_callback_value;
+        self.base_mut()
+            .set_process(callback == Self::PROCESS_CALLBACK_IDLE as i32);
+        self.base_mut()
+            .set_physics_process(callback == Self::PROCESS_CALLBACK_PHYSICS as i32);
+    }
+
+    /// Returns a `VoxelToolLodTerrain` bound to this node, for voxel queries
+    /// and edits in its voxel space.
     #[func]
-    fn get_voxel_tool(&self) -> Variant {
-        let mut tool = crate::voxel_buffer::VoxelToolTerrainGD::new_gd();
-        tool.bind_mut().bind_lod_terrain(self.to_gd());
-        tool.to_variant()
+    fn get_voxel_tool(&self) -> Option<Gd<crate::voxel_tool::VoxelToolLodTerrainGD>> {
+        Some(crate::voxel_tool::VoxelToolLodTerrainGD::new_for_terrain(
+            self.to_gd(),
+        ))
     }
 
-    /// Returns `true` if the area has been processed by meshing. Conservative
-    /// stub: returns `false` if no core is present.
+    /// Whether meshing has processed every mesh block of `lod_index` meeting
+    /// `area_in_voxels`, mesh or not: `false` means it is unknown whether
+    /// there should be a mesh. An empty area is meshed.
     #[func]
     fn is_area_meshed(&self, area_in_voxels: Aabb, lod_index: i32) -> bool {
         let Some(core) = self.core.as_ref() else {
             return false;
         };
-        let block_size = self.mesh_block_size_value.max(1);
-        let lod = lod_index.max(0);
-        let stride = block_size.checked_shl(lod as u32).unwrap_or(i32::MAX);
-        if stride <= 0 {
+        let Some(lod_index) = usize::try_from(lod_index)
+            .ok()
+            .filter(|lod| *lod < core.data().lod_count())
+        else {
+            return false;
+        };
+        let (Some(minimum), Some(maximum)) = (
+            crate::terrain::cells_from(area_in_voxels.position),
+            crate::terrain::cells_until(area_in_voxels.position, area_in_voxels.size),
+        ) else {
+            return false;
+        };
+        let shift = core.mesh_block_size().trailing_zeros() + lod_index as u32;
+        if shift >= 31 {
             return false;
         }
-        let origin = area_in_voxels.position;
-        let size = area_in_voxels.size;
-        if size.x <= 0.0 || size.y <= 0.0 || size.z <= 0.0 {
-            return true;
-        }
-        let scale = stride as f32;
-        let mesh_map = core.mesh_blocks();
-        let min_block_x = (origin.x / scale).floor() as i32;
-        let min_block_y = (origin.y / scale).floor() as i32;
-        let min_block_z = (origin.z / scale).floor() as i32;
-        let far_x = origin.x + size.x - 1.0;
-        let far_y = origin.y + size.y - 1.0;
-        let far_z = origin.z + size.z - 1.0;
-        let max_block_x = (far_x / scale).floor() as i32;
-        let max_block_y = (far_y / scale).floor() as i32;
-        let max_block_z = (far_z / scale).floor() as i32;
-        let mut z = min_block_z;
-        while z <= max_block_z {
-            let mut y = min_block_y;
-            while y <= max_block_y {
-                let mut x = min_block_x;
-                while x <= max_block_x {
-                    let entry = mesh_map.get(&voxel_core::math::Vector3i::new(x, y, z));
-                    if !entry.is_some_and(|block| block.has_geometry) {
-                        return false;
-                    }
-                    x += 1;
-                }
-                y += 1;
-            }
-            z += 1;
-        }
-        true
+        let mesh_blocks = core.mesh_blocks_at_lod(lod_index as u8);
+        crate::terrain::cells_are_meshed(minimum, maximum, 1 << shift, |cell| {
+            mesh_blocks.get(&cell).is_some_and(|entry| entry.is_loaded)
+        })
     }
 
     // -----------------------------------------------------------------
@@ -1826,6 +2568,7 @@ impl VoxelLodTerrainGD {
     #[func]
     fn set_generate_collisions(&mut self, enabled: bool) {
         self.generate_collision = enabled;
+        self.refresh_collision_bodies();
     }
 
     /// Mesh block size in voxels (read-only). Matches the core's data block
@@ -1837,17 +2580,30 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_mesh_block_size(&mut self, size: i32) {
-        if self.core.is_some() {
-            godot_error!(
-                "VoxelLodTerrain.set_mesh_block_size: cannot change block size after _ready"
-            );
+        let size = crate::terrain::normalized_mesh_block_size(size);
+        if self.mesh_block_size_value == size {
             return;
         }
-        if size != 16 {
-            godot_error!(
-                "VoxelLodTerrain.set_mesh_block_size: only 16 is supported (must match VoxelData block size)"
+        if self.core.is_some() {
+            let children = self.base().get_children();
+            let smooth = crate::terrain::surface_is_smooth(self.mesher_resource.as_ref());
+            let settings = self.collision_policy().settings;
+            if let Some(core) = &mut self.core {
+                if !crate::terrain::change_mesh_grid(core, size, children, smooth) {
+                    return;
+                }
+            }
+            if self.lod_fade_duration_value > 0.0 {
+                self.lod_fades.clear(&mut self.mesh_instances);
+            }
+            self.deferred_collision_updates.clear();
+            self.debug_mesh_update_items.clear();
+            crate::terrain::clear_render_grid(
+                &mut self.mesh_instances,
+                &mut self.render_state,
+                settings,
             );
-            return;
+            self.mesh_revision = self.mesh_revision.wrapping_add(1);
         }
         self.mesh_block_size_value = size;
     }
@@ -1866,8 +2622,10 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
-        self.secondary_lod_distance_value = distance;
-        self.apply_live_clipbox_distances();
+        let old = std::mem::replace(&mut self.secondary_lod_distance_value, distance);
+        if !self.apply_live_clipbox_distances() {
+            self.secondary_lod_distance_value = old;
+        }
     }
 
     /// LOD fade duration (seconds). 0 disables fading.
@@ -1878,11 +2636,13 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_lod_fade_duration(&mut self, duration: f32) {
-        if validate_finite_nonnegative_float(duration).is_err() {
-            godot_error!(
-                "VoxelLodTerrain.set_lod_fade_duration: duration must be finite and non-negative"
-            );
+        if !duration.is_finite() {
+            godot_error!("VoxelLodTerrain.set_lod_fade_duration: duration must be finite");
             return;
+        }
+        let duration = duration.clamp(0.0, 1.0);
+        if duration == 0.0 && self.lod_fade_duration_value > 0.0 {
+            self.lod_fades.clear(&mut self.mesh_instances);
         }
         self.lod_fade_duration_value = duration;
     }
@@ -1895,21 +2655,21 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_view_distance(&mut self, distance: i32) {
-        self.view_distance_value = distance.max(0);
+        let distance = distance.max(0);
+        if self.apply_streaming_system(self.streaming_system_value, distance) {
+            self.view_distance_value = distance;
+        }
     }
 
     /// Material used for the surface (alias of `material_override`).
     #[func]
-    fn get_material(&self) -> Variant {
-        match &self.material_override {
-            Some(m) => m.to_variant(),
-            None => Variant::nil(),
-        }
+    fn get_material(&self) -> Option<Gd<Material>> {
+        self.material_override.clone()
     }
 
     #[func]
-    fn set_material(&mut self, value: Gd<Material>) {
-        self.material_override = Some(value);
+    fn set_material(&mut self, value: Option<Gd<Material>>) {
+        self.material_override = value;
     }
 
     /// Physics collision layer applied to every block `StaticBody3D`.
@@ -1960,9 +2720,14 @@ impl VoxelLodTerrainGD {
         self.collision_lod_count_value
     }
 
+    /// How many levels of detail have collision, from LOD 0 up. `0` for
+    /// every level. A level past the count gets no collider when its blocks
+    /// are next meshed, and the colliders it already has are turned off at
+    /// once.
     #[func]
     fn set_collision_lod_count(&mut self, count: i32) {
         self.collision_lod_count_value = count.max(0);
+        self.refresh_collision_bodies();
     }
 
     /// How long to wait before updating colliders after an edit (ms).
@@ -1973,11 +2738,11 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_collision_update_delay(&mut self, delay: i32) {
-        self.collision_update_delay_value = delay.max(0);
+        self.collision_update_delay_value = delay.clamp(0, 4000);
     }
 
-    /// Whether generated voxel data is cached around viewers. Stubbed: stored
-    /// faithfully.
+    /// Whether generated voxel data is kept around viewers. Upstream at the
+    /// pinned commit only stores it too: nothing reads the setting there.
     #[func]
     fn get_cache_generated_blocks(&self) -> bool {
         self.cache_generated_blocks_value
@@ -1988,8 +2753,7 @@ impl VoxelLodTerrainGD {
         self.cache_generated_blocks_value = enabled;
     }
 
-    /// Whether full-load mode is enabled (all data kept in memory). Stubbed:
-    /// stored faithfully.
+    /// Full load holds stored and edited blocks independently of viewers.
     #[func]
     fn is_full_load_mode_enabled(&self) -> bool {
         self.full_load_mode_enabled_value
@@ -1997,21 +2761,16 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_full_load_mode_enabled(&mut self, enabled: bool) {
+        if self.core.is_some() || self.full_load.is_some() {
+            if enabled != self.full_load_mode_enabled_value {
+                godot_error!("VoxelLodTerrain.full_load_mode_enabled must be set before entering the scene tree");
+            }
+            return;
+        }
         self.full_load_mode_enabled_value = enabled;
     }
 
-    /// Whether the stream runs in the editor. Stubbed: stored faithfully.
-    #[func]
-    fn is_stream_running_in_editor(&self) -> bool {
-        self.run_stream_in_editor_value
-    }
-
-    #[func]
-    fn set_run_stream_in_editor(&mut self, enabled: bool) {
-        self.run_stream_in_editor_value = enabled;
-    }
-
-    /// Whether threaded updates are enabled. Stubbed: stored faithfully.
+    /// Prepare clipbox and coverage changes off the main thread for multiple LODs.
     #[func]
     fn is_threaded_update_enabled(&self) -> bool {
         self.threaded_update_enabled_value
@@ -2019,10 +2778,31 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_threaded_update_enabled(&mut self, enabled: bool) {
+        if let Some(core) = &mut self.core {
+            if let Err(error) = core.set_threaded_update_enabled(enabled) {
+                godot_error!("VoxelLodTerrain: could not start the LOD planner: {error}");
+                return;
+            }
+        }
         self.threaded_update_enabled_value = enabled;
     }
 
-    /// Whether GPU block generation is enabled. Stubbed: stored faithfully.
+    /// Optional per-tick limit for expensive uploads and collider builds.
+    #[func]
+    fn set_mesh_upload_budget(&mut self, uploads: u32) {
+        self.mesh_upload_budget = uploads;
+        if let Some(core) = &mut self.core {
+            core.set_mesh_upload_budget(uploads as usize);
+        }
+    }
+
+    #[func]
+    fn get_mesh_upload_budget(&self) -> u32 {
+        self.mesh_upload_budget
+    }
+
+    /// Whether blocks are generated on the GPU. The GPU path is deferred,
+    /// so this stays off.
     #[func]
     fn get_generator_use_gpu(&self) -> bool {
         self.use_gpu_generation_value
@@ -2032,13 +2812,14 @@ impl VoxelLodTerrainGD {
     fn set_generator_use_gpu(&mut self, enabled: bool) {
         if enabled {
             godot_error!(
-                "VoxelLodTerrain.set_generator_use_gpu: GPU generation is intentionally deferred in this build"
+                "VoxelLodTerrain.set_generator_use_gpu: GPU generation is deferred in this port; it stays off"
             );
+            return;
         }
-        self.use_gpu_generation_value = enabled;
+        self.use_gpu_generation_value = false;
     }
 
-    /// Streaming algorithm selection (0=legacy octree, 1=clipbox).
+    /// Use multi-viewer clipboxes or the legacy single-viewer octree.
     #[func]
     fn get_streaming_system(&self) -> i32 {
         self.streaming_system_value
@@ -2046,7 +2827,26 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_streaming_system(&mut self, system: i32) {
-        self.streaming_system_value = system.clamp(0, 1);
+        if i64::from(system) != Self::STREAMING_SYSTEM_CLIPBOX
+            && i64::from(system) != Self::STREAMING_SYSTEM_LEGACY_OCTREE
+        {
+            godot_error!("VoxelLodTerrain: unknown streaming system {system}");
+            return;
+        }
+        if self.apply_streaming_system(system, self.view_distance_value) {
+            self.streaming_system_value = system;
+        }
+    }
+
+    fn apply_streaming_system(&mut self, system: i32, distance: i32) -> bool {
+        if let Some(core) = &mut self.core {
+            let legacy = system == Self::STREAMING_SYSTEM_LEGACY_OCTREE as i32;
+            if let Err(error) = core.try_set_octree_view_distance(legacy.then_some(distance)) {
+                godot_error!("VoxelLodTerrain: streaming configuration rejected: {error:?}");
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether distant normalmap generation is enabled. Stubbed: stored
@@ -2147,18 +2947,24 @@ impl VoxelLodTerrainGD {
     #[func]
     fn debug_set_draw_enabled(&mut self, enabled: bool) {
         self.debug_draw_enabled_value = enabled;
-        self.refresh_debug_draw();
+        if enabled {
+            self.refresh_debug_draw();
+        } else {
+            self.clear_debug_draw();
+        }
     }
 
-    /// Debug-draw flag for shadow occluders. Stubbed.
+    /// Whether the terrain draws the shadow occluders of its blocks as plain
+    /// meshes. Off, they cast shadows and show nothing else.
     #[func]
-    fn get_debug_draw_shadow_occluders(&self) -> bool {
+    fn debug_get_draw_shadow_occluders(&self) -> bool {
         self.debug_draw_shadow_occluders_value
     }
 
     #[func]
-    fn set_debug_draw_shadow_occluders(&mut self, enabled: bool) {
+    fn debug_set_draw_shadow_occluders(&mut self, enabled: bool) {
         self.debug_draw_shadow_occluders_value = enabled;
+        crate::terrain::apply_shadow_occluder_mode(&mut self.mesh_instances, enabled);
     }
 
     /// Toggles a `DebugDrawFlag` and refreshes the wireframe overlay.
@@ -2171,8 +2977,12 @@ impl VoxelLodTerrainGD {
             }
             x if x == Self::DEBUG_DRAW_MESH_UPDATES => {
                 self.debug_draw_mesh_updates_value = enabled;
+                self.debug_mesh_update_items.clear();
             }
-            x if x == Self::DEBUG_DRAW_EDIT_BOXES => self.debug_draw_edit_boxes_value = enabled,
+            x if x == Self::DEBUG_DRAW_EDIT_BOXES => {
+                self.debug_draw_edit_boxes_value = enabled;
+                self.forget_lingered_edits();
+            }
             x if x == Self::DEBUG_DRAW_VOLUME_BOUNDS => {
                 self.debug_draw_volume_bounds_value = enabled;
             }
@@ -2194,17 +3004,228 @@ impl VoxelLodTerrainGD {
             x if x == Self::DEBUG_DRAW_ACTIVE_VISUAL_AND_COLLISION_BLOCKS => {
                 self.debug_draw_active_visual_and_collision_blocks_value = enabled;
             }
+            x if x == Self::DEBUG_DRAW_VOXEL_METADATA => {
+                self.debug_draw_voxel_metadata_value = enabled;
+            }
             _ => {
                 godot_error!(
                     "VoxelLodTerrain.debug_set_draw_flag: unknown flag index {flag_index}"
                 );
+                return;
             }
         }
         self.refresh_debug_draw();
     }
 
-    /// Returns the current value of a `DebugDrawFlag`. No debug rendering is
-    /// performed in the headless binding; reports the stored flag value.
+    /// Returns the current value of a `DebugDrawFlag`.
+    /// Getter for the canonical `debug_draw_active_mesh_blocks` debug draw flag.
+    #[func]
+    fn get_debug_draw_active_mesh_blocks(&self) -> bool {
+        self.debug_draw_active_mesh_blocks_value
+    }
+
+    #[func]
+    fn set_debug_draw_active_mesh_blocks(&mut self, enabled: bool) {
+        self.debug_draw_active_mesh_blocks_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_active_visual_and_collision_blocks` debug draw flag.
+    #[func]
+    fn get_debug_draw_active_visual_and_collision_blocks(&self) -> bool {
+        self.debug_draw_active_visual_and_collision_blocks_value
+    }
+
+    #[func]
+    fn set_debug_draw_active_visual_and_collision_blocks(&mut self, enabled: bool) {
+        self.debug_draw_active_visual_and_collision_blocks_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_edit_boxes` debug draw flag.
+    #[func]
+    fn get_debug_draw_edit_boxes(&self) -> bool {
+        self.debug_draw_edit_boxes_value
+    }
+
+    #[func]
+    fn set_debug_draw_edit_boxes(&mut self, enabled: bool) {
+        self.debug_draw_edit_boxes_value = enabled;
+        self.forget_lingered_edits();
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_edited_blocks` debug draw flag.
+    #[func]
+    fn get_debug_draw_edited_blocks(&self) -> bool {
+        self.debug_draw_edited_blocks_value
+    }
+
+    #[func]
+    fn set_debug_draw_edited_blocks(&mut self, enabled: bool) {
+        self.debug_draw_edited_blocks_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_loaded_visual_and_collision_blocks` debug draw flag.
+    #[func]
+    fn get_debug_draw_loaded_visual_and_collision_blocks(&self) -> bool {
+        self.debug_draw_loaded_visual_and_collision_blocks_value
+    }
+
+    #[func]
+    fn set_debug_draw_loaded_visual_and_collision_blocks(&mut self, enabled: bool) {
+        self.debug_draw_loaded_visual_and_collision_blocks_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_mesh_updates` debug draw flag.
+    #[func]
+    fn get_debug_draw_mesh_updates(&self) -> bool {
+        self.debug_draw_mesh_updates_value
+    }
+
+    #[func]
+    fn set_debug_draw_mesh_updates(&mut self, enabled: bool) {
+        self.debug_draw_mesh_updates_value = enabled;
+        self.debug_mesh_update_items.clear();
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_modifier_bounds` debug draw flag.
+    #[func]
+    fn get_debug_draw_modifier_bounds(&self) -> bool {
+        self.debug_draw_modifier_bounds_value
+    }
+
+    #[func]
+    fn set_debug_draw_modifier_bounds(&mut self, enabled: bool) {
+        self.debug_draw_modifier_bounds_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_octree_bounds` debug draw flag.
+    #[func]
+    fn get_debug_draw_octree_bounds(&self) -> bool {
+        self.debug_draw_octree_bounds_value
+    }
+
+    #[func]
+    fn set_debug_draw_octree_bounds(&mut self, enabled: bool) {
+        self.debug_draw_octree_bounds_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_octree_nodes` debug draw flag.
+    #[func]
+    fn get_debug_draw_octree_nodes(&self) -> bool {
+        self.debug_draw_octree_nodes_value
+    }
+
+    #[func]
+    fn set_debug_draw_octree_nodes(&mut self, enabled: bool) {
+        self.debug_draw_octree_nodes_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_viewer_clipboxes` debug draw flag.
+    #[func]
+    fn get_debug_draw_viewer_clipboxes(&self) -> bool {
+        self.debug_draw_viewer_clipboxes_value
+    }
+
+    #[func]
+    fn set_debug_draw_viewer_clipboxes(&mut self, enabled: bool) {
+        self.debug_draw_viewer_clipboxes_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// Getter for the canonical `debug_draw_volume_bounds` debug draw flag.
+    #[func]
+    fn get_debug_draw_volume_bounds(&self) -> bool {
+        self.debug_draw_volume_bounds_value
+    }
+
+    #[func]
+    fn set_debug_draw_volume_bounds(&mut self, enabled: bool) {
+        self.debug_draw_volume_bounds_value = enabled;
+        self.refresh_debug_draw();
+    }
+
+    /// The layers the meshes of the terrain render on. Upstream default 1.
+    #[func]
+    fn get_render_layers_mask(&self) -> i32 {
+        self.render_layers_mask_value
+    }
+
+    #[func]
+    fn set_render_layers_mask(&mut self, mask: i32) {
+        self.render_layers_mask_value = mask;
+        self.apply_look();
+    }
+
+    /// How the meshes of the terrain take global illumination, as a
+    /// `GeometryInstance3D.GIMode`. Upstream default `GI_MODE_DISABLED`.
+    #[func]
+    fn get_gi_mode(&self) -> i32 {
+        self.gi_mode_value
+    }
+
+    #[func]
+    fn set_gi_mode(&mut self, mode: i32) {
+        if !(0..=2).contains(&mode) {
+            godot_error!(
+                "VoxelLodTerrain.set_gi_mode: mode must be one of GeometryInstance3D.GIMode"
+            );
+            return;
+        }
+        self.gi_mode_value = mode;
+        self.apply_look();
+    }
+
+    // Upstream VoxelNode names, also callable on the sibling terrain classes.
+    #[func]
+    fn get_shadow_casting(&self) -> i32 {
+        self.get_cast_shadow()
+    }
+
+    #[func]
+    fn set_shadow_casting(&mut self, mode: i32) {
+        self.set_cast_shadow(mode);
+    }
+
+    /// How the meshes of the terrain cast shadows, as a
+    /// `GeometryInstance3D.ShadowCastingSetting`. Upstream default
+    /// `SHADOW_CASTING_SETTING_ON`.
+    #[func]
+    fn get_cast_shadow(&self) -> i32 {
+        self.cast_shadow_value
+    }
+
+    #[func]
+    fn set_cast_shadow(&mut self, mode: i32) {
+        if !(0..=3).contains(&mode) {
+            godot_error!(
+                "VoxelLodTerrain.set_cast_shadow: mode must be one of GeometryInstance3D.ShadowCastingSetting"
+            );
+            return;
+        }
+        self.cast_shadow_value = mode;
+        self.apply_look();
+    }
+
+    /// Getter for the canonical `debug_draw_voxel_metadata` debug draw flag.
+    #[func]
+    fn get_debug_draw_voxel_metadata(&self) -> bool {
+        self.debug_draw_voxel_metadata_value
+    }
+
+    #[func]
+    fn set_debug_draw_voxel_metadata(&mut self, enabled: bool) {
+        self.debug_draw_voxel_metadata_value = enabled;
+        self.refresh_debug_draw();
+    }
+
     #[func]
     fn debug_get_draw_flag(&self, flag_index: i64) -> bool {
         match flag_index {
@@ -2225,6 +3246,7 @@ impl VoxelLodTerrainGD {
             x if x == Self::DEBUG_DRAW_ACTIVE_VISUAL_AND_COLLISION_BLOCKS => {
                 self.debug_draw_active_visual_and_collision_blocks_value
             }
+            x if x == Self::DEBUG_DRAW_VOXEL_METADATA => self.debug_draw_voxel_metadata_value,
             _ => {
                 godot_error!(
                     "VoxelLodTerrain.debug_get_draw_flag: unknown flag index {flag_index}"
@@ -2243,146 +3265,219 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_voxel_bounds(&mut self, bounds: Aabb) {
-        self.voxel_bounds_value = bounds;
-        if self.core.is_some() {
-            // Bounds are baked into SharedVoxelData at construction.
-            self.core = None;
-            self.base_mut().request_ready();
+        if self.core.is_some() || self.full_load.is_some() {
+            if bounds != self.voxel_bounds_value {
+                godot_error!(
+                    "VoxelLodTerrain.voxel_bounds must be assigned before entering the tree"
+                );
+            }
+            return;
         }
+        self.voxel_bounds_value = bounds;
     }
 }
 
 impl VoxelLodTerrainGD {
-    fn apply_live_clipbox_distances(&mut self) {
+    fn apply_live_clipbox_distances(&mut self) -> bool {
         let Some(core) = self.core.as_mut() else {
-            return;
+            return true;
         };
-        let Ok(lod_count) = resolve_lod_count_u8(self.lod_count) else {
-            return;
+        let Ok(lod_count) = resolve_lod_count_u8(self.lod_count_value) else {
+            return false;
         };
         let bounds = core.data().bounds();
         match resolve_variable_lod_volume(
+            self.mesh_block_size_value,
             lod_count,
-            self.lod_distance,
+            self.lod_distance_value,
             self.secondary_lod_distance_value,
             bounds,
         ) {
             Ok((_, settings)) => {
                 if let Err(error) = core.try_reconfigure_variable_clipboxes(settings) {
-                    godot_error!("VoxelLodTerrain: live clipbox update failed: {error:?}");
+                    godot_error!("VoxelLodTerrain: live LOD update failed: {error:?}");
+                    return false;
                 }
             }
             Err(error) => {
-                godot_error!("VoxelLodTerrain: live clipbox update rejected: {error:?}");
+                godot_error!("VoxelLodTerrain: live LOD update rejected: {error:?}");
+                return false;
             }
+        }
+        true
+    }
+
+    fn apply_render_ops(&mut self, ops: Vec<crate::terrain::PendingRenderOp>) {
+        if ops.is_empty() {
+            return;
+        }
+        let mut base_node = self.to_gd().upcast::<Node3D>();
+        let camera = if self.lod_fade_duration_value > 0.0 {
+            crate::terrain::lod_fade::FadeCamera::current(&base_node, self.mesh_block_size_value)
+        } else {
+            None
+        };
+        for op in ops {
+            self.apply_render_op(op, &mut base_node, camera.as_ref());
         }
     }
 
-    fn apply_render_op(&mut self, op: crate::terrain::PendingRenderOp) {
+    fn apply_render_op(
+        &mut self,
+        op: crate::terrain::PendingRenderOp,
+        base_node: &mut Gd<Node3D>,
+        camera: Option<&crate::terrain::lod_fade::FadeCamera>,
+    ) {
+        // See `VoxelTerrain.apply_render_op`: the counter advances here.
+        self.mesh_revision = self.mesh_revision.wrapping_add(1);
         let material_override = self.material_override.clone();
-        let generate_collision = self.generate_collision;
-        let collision_settings = crate::terrain::CollisionBodySettings::from_inspector(
-            self.collision_layer_value,
-            self.collision_mask_value,
-            self.collision_margin_value,
-        );
-        let mut base_node = self.to_gd().upcast::<Node3D>();
+        let style = crate::terrain::RenderBlockStyle {
+            mesh_block_size: self.mesh_block_size_value,
+            material_override: material_override.as_ref(),
+            surface_materials: &self.surface_materials,
+            look: self.look(),
+            collision: self.collision_policy(),
+            draw_shadow_occluders: self.debug_draw_shadow_occluders_value,
+        };
+        if let crate::terrain::PendingRenderOp::Upload { id, .. } = &op {
+            if self.debug_draw_enabled_value && self.debug_draw_mesh_updates_value {
+                self.debug_mesh_update_items
+                    .push((*id, DEBUG_LINGER_FRAMES));
+            }
+        }
+        let incoming = if self.lod_fade_duration_value > 0.0 {
+            self.lod_fades
+                .prepare(&op, &mut self.mesh_instances, base_node, style.look, camera)
+        } else {
+            None
+        };
         crate::terrain::apply_pending_render_op(
             op,
             &mut self.mesh_instances,
-            &mut base_node,
-            material_override.as_ref(),
-            generate_collision,
-            collision_settings,
+            base_node,
+            style,
+            &mut self.deferred_collision_updates,
         );
-    }
-
-    pub(crate) fn edit_sphere(
-        &mut self,
-        center: voxel_core::math::Vector3f,
-        radius: f32,
-        channel: usize,
-        mode: voxel_core::edition::EditMode,
-        value: u64,
-    ) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        if let Err(error) = core.try_edit_sphere(center, radius, channel, mode, value) {
-            godot_error!("VoxelLodTerrain.edit_sphere failed: {error}");
+        if let Some(id) = incoming {
+            self.lod_fades.start(id, &mut self.mesh_instances);
         }
     }
 
-    pub(crate) fn edit_box(
-        &mut self,
-        min: voxel_core::math::Vector3i,
-        max: voxel_core::math::Vector3i,
-        channel: usize,
-        mode: voxel_core::edition::EditMode,
-        value: u64,
-    ) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        if let Err(error) = core.try_edit_box(min, max, channel, mode, value) {
-            godot_error!("VoxelLodTerrain.edit_box failed: {error}");
+    fn collision_policy(&self) -> crate::terrain::CollisionPolicy {
+        crate::terrain::CollisionPolicy {
+            enabled: self.generate_collision,
+            lod_count: self.collision_lod_count(),
+            update_delay_msec: self.collision_update_delay_value.max(0) as u32,
+            settings: crate::terrain::CollisionBodySettings::from_inspector(
+                self.collision_layer_value,
+                self.collision_mask_value,
+                self.collision_margin_value,
+            ),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn edit_hemisphere(
-        &mut self,
-        center: voxel_core::math::Vector3f,
-        radius: f32,
-        flat_direction: voxel_core::math::Vector3f,
-        smoothness: f32,
-        channel: usize,
-        mode: voxel_core::edition::EditMode,
-        value: u64,
-    ) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        if let Err(error) = core.try_edit_hemisphere(
-            center,
-            radius,
-            flat_direction,
-            smoothness,
-            channel,
-            mode,
-            value,
-        ) {
-            godot_error!("VoxelLodTerrain.edit_hemisphere failed: {error}");
+    /// Edits before now were not asked for: they must not show up when the
+    /// edit boxes flag turns on.
+    fn forget_lingered_edits(&mut self) {
+        self.debug_edit_items.clear();
+        if let Some(core) = self.core.as_mut() {
+            core.take_edited_areas();
         }
     }
 
-    pub(crate) fn edit_smooth(
-        &mut self,
-        center: voxel_core::math::Vector3f,
-        radius: f32,
-        blur_radius: i32,
-        channel: usize,
-    ) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        if let Err(error) = core.try_edit_smooth(center, radius, blur_radius, channel) {
-            godot_error!("VoxelLodTerrain.edit_smooth failed: {error}");
+    /// The boxes that live for a few frames: lately updated meshes, lately
+    /// edited areas, and the bounds of the modifiers. Each frame of drawing
+    /// brings the first two one frame closer to gone.
+    fn lingered_debug_boxes(&mut self) -> Vec<crate::debug_draw::DebugBox> {
+        const LINGER: f32 = DEBUG_LINGER_FRAMES as f32;
+        let mut boxes = Vec::new();
+        if self.debug_draw_mesh_updates_value {
+            for (id, remaining) in &self.debug_mesh_update_items {
+                let edge = self.mesh_block_size_value << id.lod_index;
+                let p = id.position_in_blocks * edge;
+                // Fades from cyan to black, as upstream does.
+                let t = f32::from(*remaining) / LINGER;
+                boxes.push(crate::debug_draw::DebugBox {
+                    origin: [p.x as f32, p.y as f32, p.z as f32],
+                    size: [edge as f32; 3],
+                    color: [0.0, t, t, 1.0],
+                });
+            }
+            for (_, remaining) in &mut self.debug_mesh_update_items {
+                *remaining = remaining.saturating_sub(1);
+            }
+            self.debug_mesh_update_items
+                .retain(|(_, remaining)| *remaining > 0);
+        }
+        if self.debug_draw_edit_boxes_value {
+            if let Some(core) = self.core.as_mut() {
+                let areas = core.take_edited_areas();
+                self.debug_edit_items
+                    .extend(areas.into_iter().map(|area| (area, DEBUG_LINGER_FRAMES)));
+            }
+            for (area, remaining) in &self.debug_edit_items {
+                // Fades from yellow to black, as upstream does.
+                let t = f32::from(*remaining) / LINGER;
+                boxes.push(crate::debug_draw::DebugBox {
+                    origin: [
+                        area.position.x as f32,
+                        area.position.y as f32,
+                        area.position.z as f32,
+                    ],
+                    size: [area.size.x as f32, area.size.y as f32, area.size.z as f32],
+                    color: [t, t, 0.0, 1.0],
+                });
+            }
+            for (_, remaining) in &mut self.debug_edit_items {
+                *remaining = remaining.saturating_sub(1);
+            }
+            self.debug_edit_items
+                .retain(|(_, remaining)| *remaining > 0);
+        }
+        if self.debug_draw_modifier_bounds_value {
+            for (minimum, maximum) in self.modifiers.aabbs() {
+                boxes.push(crate::debug_draw::DebugBox {
+                    origin: [minimum.x, minimum.y, minimum.z],
+                    size: [
+                        maximum.x - minimum.x,
+                        maximum.y - minimum.y,
+                        maximum.z - minimum.z,
+                    ],
+                    color: [0.0, 0.0, 1.0, 1.0],
+                });
+            }
+        }
+        boxes
+    }
+
+    /// How many levels have collision: `0` for all of them.
+    fn collision_lod_count(&self) -> u8 {
+        self.collision_lod_count_value.clamp(0, 255) as u8
+    }
+
+    fn look(&self) -> crate::terrain::NodeLook {
+        crate::terrain::NodeLook {
+            render_layers_mask: self.render_layers_mask_value,
+            gi_mode: self.gi_mode_value,
+            cast_shadow: self.cast_shadow_value,
         }
     }
 
-    pub(crate) fn paste_buffer(
-        &mut self,
-        origin: voxel_core::math::Vector3i,
-        src: &voxel_core::storage::VoxelBuffer,
-        channel_mask: u8,
-    ) {
-        let Some(core) = self.core.as_mut() else {
-            return;
-        };
-        if let Err(error) = core.try_paste(origin, src, channel_mask) {
-            godot_error!("VoxelLodTerrain.paste failed: {error}");
-        }
+    /// Give every mesh block the look of the node.
+    fn apply_look(&mut self) {
+        self.look().apply_to_all(&mut self.mesh_instances);
+        self.lod_fades.apply_look(self.look());
+    }
+
+    /// Take the lines of the debug draw away.
+    fn clear_debug_draw(&mut self) {
+        crate::debug_draw::refresh_debug_overlay(
+            &mut self.to_gd().upcast::<Node3D>(),
+            None,
+            false,
+            crate::debug_draw::DebugDrawFlags::default(),
+            &[],
+        );
     }
 
     fn refresh_debug_draw(&mut self) {
@@ -2391,6 +3486,7 @@ impl VoxelLodTerrainGD {
             // entirely when the overlay is off (the default).
             return;
         }
+        let extra = self.lingered_debug_boxes();
         let snapshot = self.core.as_ref().map(|core| core.debug_snapshot());
         let flags = crate::debug_draw::DebugDrawFlags {
             octree_nodes: self.debug_draw_octree_nodes_value,
@@ -2401,60 +3497,37 @@ impl VoxelLodTerrainGD {
             loaded_visual_collision: self.debug_draw_loaded_visual_and_collision_blocks_value,
             active_visual_collision: self.debug_draw_active_visual_and_collision_blocks_value,
             edited_blocks: self.debug_draw_edited_blocks_value,
+            voxel_metadata: self.debug_draw_voxel_metadata_value,
         };
         crate::debug_draw::refresh_debug_overlay(
             &mut self.to_gd().upcast::<Node3D>(),
             snapshot.as_ref(),
             self.debug_draw_enabled_value,
             flags,
+            &extra,
         );
     }
 
-    pub(crate) fn collect_voxels_in_box(
-        &self,
-        min: voxel_core::math::Vector3i,
-        max: voxel_core::math::Vector3i,
-        channel: usize,
-        max_items: usize,
-        keep: impl Fn(u64) -> bool,
-    ) -> Vec<(voxel_core::math::Vector3i, u64)> {
-        let Some(core) = self.core.as_ref() else {
-            return Vec::new();
-        };
-        crate::terrain::collect_core_voxels(core, min, max, channel, max_items, keep)
+    /// How far in voxels the terrain loads its finest blocks around a
+    /// viewer.
+    pub(crate) fn finest_lod_distance_voxels(&self) -> i32 {
+        lod_distance_to_voxels(self.lod_distance_value)
     }
 
-    pub(crate) fn edit_world_voxel_metadata(
-        &mut self,
-        pos: voxel_core::math::Vector3i,
-        metadata: Option<voxel_core::storage::MetadataValue>,
-    ) -> bool {
-        let Some(core) = self.core.as_mut() else {
-            return false;
-        };
-        matches!(core.try_edit_voxel_metadata(pos, metadata), Ok(Some(_)))
+    /// Whether the surface of this terrain is made of distances rather than
+    /// block models.
+    pub(crate) fn surface_is_smooth(&self) -> bool {
+        crate::terrain::surface_is_smooth(self.mesher_resource.as_ref())
     }
 
-    pub(crate) fn read_world_voxel_metadata(
-        &self,
-        pos: voxel_core::math::Vector3i,
-    ) -> Option<voxel_core::storage::MetadataValue> {
-        self.core.as_ref().and_then(|core| core.voxel_metadata(pos))
-    }
-
-    pub(crate) fn for_each_world_voxel_metadata(
-        &self,
-        min: voxel_core::math::Vector3i,
-        max: voxel_core::math::Vector3i,
-        visit: impl FnMut(voxel_core::math::Vector3i, &voxel_core::storage::MetadataValue),
-    ) {
-        if let Some(core) = self.core.as_ref() {
-            core.for_each_voxel_metadata_in_area(min, max, visit);
-        }
-    }
-
-    pub(crate) fn blocky_library(&self) -> Option<voxel_core::meshers::blocky::BakedLibrary> {
-        crate::terrain::resolve_blocky_library(self.mesher_resource.as_ref())
+    /// Whether the LOD0 block at `position` holds voxel data.
+    pub(crate) fn block_has_models(&self, position: voxel_core::math::Vector3i) -> bool {
+        self.core.as_ref().is_some_and(|core| {
+            crate::terrain::block_has_models(
+                core,
+                voxel_core::math::Vector3i::new(position.x, position.y, position.z),
+            )
+        })
     }
 
     pub(crate) fn surface_points_for_block(
@@ -2468,104 +3541,19 @@ impl VoxelLodTerrainGD {
         let Some(core) = self.core.as_ref() else {
             return (Vec::new(), Vec::new());
         };
-        crate::terrain::surface_points_from_core(core, position, block_size)
-    }
-
-    pub(crate) fn edit_world_voxel(
-        &mut self,
-        pos: voxel_core::math::Vector3i,
-        channel: usize,
-        raw: u64,
-    ) -> bool {
-        let Some(core) = self.core.as_mut() else {
-            return false;
-        };
-        matches!(core.try_edit_voxel(raw, pos, channel), Ok(Some(_)))
-    }
-
-    pub(crate) fn read_world_voxel(&self, pos: voxel_core::math::Vector3i, channel: usize) -> u64 {
-        let Some(core) = self.core.as_ref() else {
-            return 0;
-        };
-        let data = core.data();
-        let Ok(block_size) = i32::try_from(data.block_size()) else {
-            return 0;
-        };
-        let block_pos = voxel_core::storage::voxel_data_map::VoxelDataMap::voxel_to_block_b(
-            pos,
-            data.block_size_po2(),
-        );
-        data.block_snapshot(block_pos, 0)
-            .filter(|block| block.has_voxels())
-            .map(|block| {
-                block.voxels().get_voxel(
-                    pos.x.rem_euclid(block_size),
-                    pos.y.rem_euclid(block_size),
-                    pos.z.rem_euclid(block_size),
-                    channel,
-                )
-            })
-            .unwrap_or(0)
+        crate::terrain::surface_points_from_core(
+            core,
+            position,
+            block_size,
+            crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
+        )
     }
 
     fn refresh_collision_bodies(&mut self) {
-        let settings = crate::terrain::CollisionBodySettings::from_inspector(
-            self.collision_layer_value,
-            self.collision_mask_value,
-            self.collision_margin_value,
-        );
-        for rendered in self.mesh_instances.values_mut() {
-            crate::terrain::apply_render_activity(rendered, self.generate_collision, settings);
+        let policy = self.collision_policy();
+        for (id, rendered) in &mut self.mesh_instances {
+            policy.apply_activity(rendered, id.lod_index);
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelTerrainStatsGD — RefCounted stats container
-// ---------------------------------------------------------------------------
-/// Terrain statistics container. Emitted by VoxelTerrain for debug display.
-/// Wraps [`voxel_core::terrain::VoxelTerrainStats`] — real cumulative counters
-/// pulled from the paging orchestrator (blocks loaded/unloaded, meshes
-/// built/dropped).
-#[derive(GodotClass)]
-#[class(base = RefCounted, tool, rename = VoxelTerrainStats)]
-pub struct VoxelTerrainStatsGD {
-    base: Base<RefCounted>,
-    #[var]
-    blocks_loaded: i64,
-    #[var]
-    blocks_unloaded: i64,
-    #[var]
-    meshes_built: i64,
-    #[var]
-    meshes_dropped: i64,
-}
-#[godot_api]
-impl IRefCounted for VoxelTerrainStatsGD {
-    fn init(base: Base<RefCounted>) -> Self {
-        Self {
-            base,
-            blocks_loaded: 0,
-            blocks_unloaded: 0,
-            meshes_built: 0,
-            meshes_dropped: 0,
-        }
-    }
-}
-
-impl VoxelTerrainStatsGD {
-    /// Build a stats snapshot from the engine-agnostic
-    /// [`voxel_core::terrain::VoxelTerrainStats`]. Called by
-    /// `VoxelTerrain::get_statistics` to expose the real paging counters to
-    /// GDScript/inspector.
-    pub fn from_core_stats(stats: &voxel_core::terrain::VoxelTerrainStats) -> Gd<Self> {
-        Gd::from_init_fn(|base| Self {
-            base,
-            blocks_loaded: i64::try_from(stats.blocks_loaded).unwrap_or(i64::MAX),
-            blocks_unloaded: i64::try_from(stats.blocks_unloaded).unwrap_or(i64::MAX),
-            meshes_built: i64::try_from(stats.meshes_built).unwrap_or(i64::MAX),
-            meshes_dropped: i64::try_from(stats.meshes_dropped).unwrap_or(i64::MAX),
-        })
     }
 }
 
@@ -2577,13 +3565,13 @@ impl VoxelTerrainStatsGD {
 #[class(base = RefCounted, tool, rename = VoxelBlockRaycastResult)]
 pub struct VoxelBlockRaycastResultGD {
     base: Base<RefCounted>,
-    #[var]
+    #[export]
     voxel_id: i64,
-    #[var]
+    #[export]
     hit_x: i32,
-    #[var]
+    #[export]
     hit_y: i32,
-    #[var]
+    #[export]
     hit_z: i32,
 }
 #[godot_api]
@@ -2698,12 +3686,13 @@ impl VoxelBlockSerializerGD {
             godot_error!("VoxelBlockSerializer.set_voxel: position is outside the buffer");
             return;
         };
-        let Ok(value) = crate::voxel_buffer::validate_voxel_value(value) else {
-            godot_error!("VoxelBlockSerializer.set_voxel: invalid voxel value");
-            return;
-        };
-        self.buffer
-            .set_voxel(value, position.x, position.y, position.z, channel);
+        self.buffer.set_voxel(
+            crate::voxel_buffer::raw_voxel_value(value),
+            position.x,
+            position.y,
+            position.z,
+            channel,
+        );
     }
 
     /// Get a voxel from the internal buffer.
@@ -2720,18 +3709,9 @@ impl VoxelBlockSerializerGD {
             godot_error!("VoxelBlockSerializer.get_voxel: position is outside the buffer");
             return 0;
         };
-        match i64::try_from(
-            self.buffer
-                .get_voxel(position.x, position.y, position.z, channel),
-        ) {
-            Ok(value) => value,
-            Err(_) => {
-                godot_error!(
-                    "VoxelBlockSerializer.get_voxel: voxel value exceeds GDScript integer range"
-                );
-                0
-            }
-        }
+        // By the bits, as the value was given: one with its top bit is negative.
+        self.buffer
+            .get_voxel(position.x, position.y, position.z, channel) as i64
     }
 
     /// Serialize the internal buffer into a PackedByteArray (block format v4).
@@ -3042,21 +4022,23 @@ mod block_serializer_tests {
     }
 
     #[test]
-    fn block_serializer_rejects_zstd_without_feature() {
-        // Lead policy: the default pure-Rust build keeps ZSTD unavailable (the
-        // zstd crate bundles a C library, breaking the no-C-deps cross-compile
-        // story), and voxel-gdext never forwards the voxel-core feature — so
-        // every build produced from this workspace has it off. The codec must
-        // fail LOUDLY with the missing-feature error, never return silently
-        // empty bytes. (This test is deliberately not `#[cfg]`-gated: the
-        // feature is not declared on this crate, so gating on it would trip
-        // `unexpected_cfgs`.)
-        let error = serialize_core_buffer(&core_block(), VoxelBlockSerializerGD::COMPRESSION_ZSTD)
-            .expect_err("zstd must fail when the feature is disabled");
-        assert!(
-            error.contains("zstd not compiled in"),
-            "error must name the missing feature, got: {error}"
-        );
+    fn block_serializer_respects_linked_zstd_support() {
+        let bytes = serialize_core_buffer(&core_block(), VoxelBlockSerializerGD::COMPRESSION_ZSTD);
+        if voxel_core::streams::compressed_data::ZSTD_AVAILABLE {
+            let bytes = bytes.unwrap();
+            assert_eq!(
+                bytes[0],
+                voxel_core::streams::compressed_data::Compression::Zstd as u8
+            );
+            let mut dest = core_block();
+            deserialize_bytes_into(&mut dest, &bytes, true).unwrap();
+            assert_eq!(
+                serialize_core_buffer(&dest, 0),
+                serialize_core_buffer(&core_block(), 0)
+            );
+        } else {
+            assert!(bytes.unwrap_err().contains("zstd not compiled in"));
+        }
     }
 }
 
@@ -3072,8 +4054,8 @@ mod block_serializer_tests {
 #[class(base = RefCounted, tool, rename = VoxelCompressedData)]
 pub struct VoxelCompressedDataGD {
     base: Base<RefCounted>,
-    /// Compression mode: 0=None, 1=Lz4Be, 2=Lz4. Plain field exposed via
-    /// `get/set_compression_mode` #[func]s.
+    /// Compression mode, upstream's `VoxelBlockSerializer.Compression`:
+    /// 0=None, 1=LZ4, 2=ZSTD.
     compression_mode: i32,
 }
 #[godot_api]
@@ -3081,7 +4063,7 @@ impl IRefCounted for VoxelCompressedDataGD {
     fn init(base: Base<RefCounted>) -> Self {
         Self {
             base,
-            compression_mode: 2,
+            compression_mode: crate::streams::COMPRESSION_MODE_LZ4,
         }
     }
 }
@@ -3096,6 +4078,10 @@ impl VoxelCompressedDataGD {
 
     #[func]
     fn set_compression_mode(&mut self, mode: i32) {
+        if let Err(reason) = crate::streams::compression_from_mode(mode) {
+            godot_error!("VoxelCompressedData.set_compression_mode: {reason}");
+            return;
+        }
         self.compression_mode = mode;
     }
 
@@ -3103,7 +4089,13 @@ impl VoxelCompressedDataGD {
     /// compressed bytes. Returns an empty array on error.
     #[func]
     fn compress_bytes(&self, data: PackedByteArray) -> PackedByteArray {
-        let comp = compression_from_mode(self.compression_mode);
+        let comp = match compression_from_mode(self.compression_mode) {
+            Ok(comp) => comp,
+            Err(reason) => {
+                godot_error!("VoxelCompressedData.compress_bytes: {reason}");
+                return PackedByteArray::new();
+            }
+        };
         let mut out = Vec::new();
         match voxel_core::streams::compressed_data::compress(data.as_slice(), &mut out, comp) {
             Ok(()) => PackedByteArray::from(out.as_slice()),
@@ -3115,7 +4107,14 @@ impl VoxelCompressedDataGD {
     /// return the original bytes. Returns an empty array on error.
     #[func]
     fn decompress_bytes(&self, data: PackedByteArray) -> PackedByteArray {
-        let comp = compression_from_mode(self.compression_mode);
+        // The bytes carry the compression they were written with, so a mode of
+        // this enum decompresses them whichever it is.
+        if compression_from_mode(self.compression_mode).is_err() {
+            godot_error!(
+                "VoxelCompressedData.decompress_bytes: compression_mode must be one of 0 (None), 1 (LZ4), 2 (ZSTD)"
+            );
+            return PackedByteArray::new();
+        }
         let mut out = Vec::new();
         let limits = voxel_core::streams::decode_limits::DecodeLimits::default();
         match voxel_core::streams::compressed_data::decompress_with_limits(
@@ -3123,9 +4122,6 @@ impl VoxelCompressedDataGD {
             &mut out,
             limits,
         ) {
-            Ok(()) if comp != compression_from_mode(self.compression_mode) => {
-                PackedByteArray::new()
-            }
             Ok(()) => PackedByteArray::from(out.as_slice()),
             Err(_) => PackedByteArray::new(),
         }
@@ -3133,13 +4129,10 @@ impl VoxelCompressedDataGD {
 }
 
 /// Map an integer mode to a `Compression` variant.
-fn compression_from_mode(mode: i32) -> voxel_core::streams::compressed_data::Compression {
-    use voxel_core::streams::compressed_data::Compression;
-    match mode {
-        0 => Compression::None,
-        1 => Compression::Lz4Be,
-        _ => Compression::Lz4,
-    }
+fn compression_from_mode(
+    mode: i32,
+) -> Result<voxel_core::streams::compressed_data::Compression, &'static str> {
+    crate::streams::compression_from_mode(mode)
 }
 
 #[cfg(test)]
@@ -3152,9 +4145,8 @@ mod validation_tests {
     }
 
     #[test]
-    fn script_work_limits_reject_oversized_pass_and_path_counts_without_replacing_state() {
+    fn script_work_limits_reject_oversized_pass_counts_without_replacing_state() {
         assert!(validate_multipass_count(MAX_MULTIPASS_PASSES + 1).is_err());
-        assert!(validate_carve_path_steps(MAX_CARVE_PATH_STEPS + 1).is_err());
 
         let mut pass_count = 2;
         if let Ok(next) = validate_multipass_count(MAX_MULTIPASS_PASSES + 1) {
@@ -3186,66 +4178,22 @@ mod validation_tests {
     }
 
     #[test]
-    fn carve_path_compound_work_rejects_individually_valid_inputs() {
-        let buffer_size = voxel_core::math::Vector3i::new(64, 64, 64);
-        let modest_stamp_volume = 8 * 8 * 8;
-        assert!(validate_carve_path_steps(MAX_CARVE_PATH_STEPS).is_ok());
-        assert_eq!(validate_finite_nonnegative_float(4.0), Ok(4.0));
-        assert_eq!(floor_to_i32(4.0), Ok(4));
-        assert_eq!(
-            max_clipped_stamp_volume(4, buffer_size),
-            Ok(modest_stamp_volume)
-        );
-        assert!(validate_carve_path_work(MAX_CARVE_PATH_STEPS, modest_stamp_volume).is_err());
-    }
-
-    #[test]
-    fn carve_path_compound_work_accepts_an_ordinary_workload() {
-        let default_stamp_volume = 4 * 4 * 4;
-        assert_eq!(
-            validate_carve_path_work(MAX_CARVE_PATH_STEPS, default_stamp_volume),
-            Ok(4_194_368)
-        );
-    }
-
-    #[test]
-    fn carve_path_compound_work_rejects_overflow() {
-        assert!(validate_carve_path_work(2, u64::MAX).is_err());
-    }
-
-    #[test]
-    fn checked_volume_and_clipped_stamp_volume_use_checked_arithmetic() {
+    fn checked_volume_uses_checked_arithmetic() {
         let size = voxel_core::math::Vector3i::new(2, 3, 4);
         assert_eq!(checked_nonnegative_volume(size), Ok(24));
-        assert_eq!(max_clipped_stamp_volume(4, size), Ok(24));
-        assert_eq!(max_clipped_stamp_volume(0, size), Ok(0));
 
         let overflowing = voxel_core::math::Vector3i::new(i32::MAX, i32::MAX, i32::MAX);
         assert!(checked_nonnegative_volume(overflowing).is_err());
     }
 
     #[test]
-    fn carve_path_stamp_range_rejects_a_late_endpoint_before_stamping() {
-        let start = voxel_core::math::Vector3i::zero();
-        let ordinary_target = voxel_core::math::Vector3i::new(100, 20, 10);
-        assert!(validate_carve_path_stamp_range(start, ordinary_target, 5, 2).is_ok());
-
-        let overflowing_target = voxel_core::math::Vector3i::new(i32::MAX, 0, 0);
-        assert!(validate_carve_path_stamp_range(start, overflowing_target, 0, 1).is_err());
-    }
-
-    #[test]
-    fn exhaustive_lod_budget_preserves_state_and_bounds_leaf_count() {
-        assert_eq!(validate_exhaustive_lod_count(6), Ok(6));
-        assert!(validate_exhaustive_lod_count(7).is_err());
-        assert!(validate_exhaustive_lod_count(23).is_err());
-
-        let mut lod_count = 6;
-        if let Ok(next) = validate_exhaustive_lod_count(7) {
-            lod_count = next;
+    fn streaming_lod_count_uses_the_storage_limit() {
+        for count in [1, 6, 7, 23] {
+            assert_eq!(resolve_lod_count_u8(count), Ok(count as u8));
         }
-        assert_eq!(lod_count, 6);
-        assert_eq!(exhaustive_leaf_upper_bound(lod_count).unwrap(), 32_768);
+        for count in [-1, 0, 24, i32::MAX] {
+            assert!(resolve_lod_count_u8(count).is_err());
+        }
     }
 
     #[test]
@@ -3254,8 +4202,8 @@ mod validation_tests {
             voxel_core::math::Vector3i::splat(-1024),
             voxel_core::math::Vector3i::splat(2048),
         );
-        let (resolved_bounds, settings) =
-            resolve_variable_lod_volume(4, 64.0, 48.0, bounds).expect("aligned volume is valid");
+        let (resolved_bounds, settings) = resolve_variable_lod_volume(16, 4, 64.0, 48.0, bounds)
+            .expect("aligned volume is valid");
         assert_eq!(resolved_bounds, bounds);
         assert_eq!(settings.lod0_distance_voxels, 64);
         assert_eq!(settings.secondary_distance_voxels, 48);
@@ -3275,7 +4223,7 @@ mod validation_tests {
             voxel_core::math::Vector3i::splat(-536_870_900),
             voxel_core::math::Vector3i::splat(1_073_741_800),
         );
-        assert!(resolve_variable_lod_volume(4, 64.0, 48.0, unaligned).is_err());
+        assert!(resolve_variable_lod_volume(16, 4, 64.0, 48.0, unaligned).is_err());
     }
 }
 
@@ -3391,180 +4339,164 @@ impl VoxelGeneratorMultipassGD {
 }
 
 // ---------------------------------------------------------------------------
-// VoxelGraphFunctionGD — Resource for reusable graph functions
+// VoxelMeshSDFGD — Signed distance field of a mesh
 // ---------------------------------------------------------------------------
-/// A reusable function within the voxel graph editor. The functional API
-/// compiles a sphere-SDF sub-graph (named by `name`) and samples it —
-/// exercising the CompiledGraph pipeline through the binding as a reusable
-/// unit.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelGraphFunction)]
-pub struct VoxelGraphFunctionGD {
-    base: Base<Resource>,
-    /// Function name. Plain field exposed via get/set_name #[func]s.
-    name: GString,
-    /// Cached compiled graph (rebuilt on parameter change).
-    compiled: Option<voxel_core::generators::graph::CompiledGraph>,
-}
-#[godot_api]
-impl IResource for VoxelGraphFunctionGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            name: "function".to_godot(),
-            compiled: None,
-        }
-    }
+
+/// A bake running on another thread, and the tree whose frames poll it. It
+/// holds no reference to the resource: one nobody keeps is freed while its
+/// bake runs, and the bake's result is then dropped with it.
+struct PendingBake {
+    handle: std::thread::JoinHandle<Result<Arc<MeshSdf>, MeshSdfError>>,
+    scene_tree: Gd<SceneTree>,
 }
 
-#[godot_api]
-impl VoxelGraphFunctionGD {
-    /// Function name.
-    #[func]
-    fn get_name(&self) -> GString {
-        self.name.clone()
-    }
+type Vector3iGd = godot::builtin::Vector3i;
 
-    #[func]
-    fn set_name(&mut self, name: GString) {
-        self.name = name;
-    }
-
-    /// Build a unit-sphere SDF function (radius 1 at origin), compile it, and
-    /// sample the result at point `(px,py,pz)`. Returns NaN if compile fails.
-    #[func]
-    fn compile_and_sample(&mut self, px: f32, py: f32, pz: f32) -> f32 {
-        if validate_finite_float(px).is_err()
-            || validate_finite_float(py).is_err()
-            || validate_finite_float(pz).is_err()
-        {
-            godot_error!("VoxelGraphFunction.compile_and_sample: coordinates must be finite");
-            return f32::NAN;
-        }
-        use voxel_core::generators::graph::{
-            CompiledGraph, CompiledScratch, Graph, GraphInputs, GraphOutput, GraphPort, NodeKind,
-        };
-        if self.compiled.is_none() {
-            let mut g = Graph::new();
-            let nx = g.push(NodeKind::Constant(px));
-            let ny = g.push(NodeKind::Constant(py));
-            let nz = g.push(NodeKind::Constant(pz));
-            let nr = g.push(NodeKind::Constant(1.0));
-            let sphere = g.push(NodeKind::SdfSphere {
-                x: Some(GraphPort {
-                    node: nx,
-                    output: 0,
-                }),
-                y: Some(GraphPort {
-                    node: ny,
-                    output: 0,
-                }),
-                z: Some(GraphPort {
-                    node: nz,
-                    output: 0,
-                }),
-                radius: Some(GraphPort {
-                    node: nr,
-                    output: 0,
-                }),
-            });
-            g.push(NodeKind::OutputSdf {
-                a: Some(GraphPort {
-                    node: sphere,
-                    output: 0,
-                }),
-            });
-            self.compiled = CompiledGraph::compile(&g).ok();
-        }
-        let Some(compiled) = &self.compiled else {
-            return f32::NAN;
-        };
-        let xs = [0.0f32];
-        let zs = [0.0f32];
-        let inputs = GraphInputs {
-            x: &xs,
-            y: 0.0,
-            z: &zs,
-        };
-        let mut scratch = CompiledScratch::new();
-        let mut out = Vec::new();
-        compiled.generate_slice(&inputs, 1, &mut scratch, &mut out, false);
-        out.into_iter()
-            .find(|(k, _)| *k == GraphOutput::Sdf)
-            .and_then(|(_, v)| v.into_iter().next())
-            .unwrap_or(f32::NAN)
-    }
+fn to_godot_vec3(v: Vector3f) -> Vector3 {
+    Vector3::new(v.x, v.y, v.z)
 }
 
-// ---------------------------------------------------------------------------
-// VoxelMeshSDFGD — Resource for baked mesh SDF
-// ---------------------------------------------------------------------------
-/// A mesh baked into an SDF volume. Used by `VoxelModifierMeshGD`. The
-/// functional API samples a box SDF (a simple baked-mesh stand-in) at a point,
-/// delegating to [`voxel_core::math::sdf::sdf_box`].
+/// Read a lock whatever happened to the thread that held it: the data is
+/// plain memory, which a panic cannot leave half-written in a way a later
+/// reader could not handle.
+fn locked<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn locked_mut<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn locked_mutex<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Triangles of the first surface of a Godot mesh, the one a bake uses.
+/// `None` (reported) when that surface cannot be read.
+fn mesh_geometry_from_godot(mesh: &Gd<Mesh>) -> Option<MeshGeometry> {
+    let surface_count = mesh.get_surface_count();
+    if surface_count <= 0 {
+        godot_error!("VoxelMeshSDF: the mesh has no surface");
+        return None;
+    }
+    if surface_count > 1 {
+        godot_warn!("VoxelMeshSDF: the mesh has more than one surface. Only the first is used.");
+    }
+    use godot::classes::mesh::ArrayType;
+    let arrays = mesh.surface_get_arrays(0);
+    let vertex_array = arrays
+        .get(ArrayType::VERTEX.ord() as usize)
+        .unwrap_or_else(Variant::nil);
+    if vertex_array.get_type() != godot::builtin::VariantType::PACKED_VECTOR3_ARRAY {
+        godot_error!("VoxelMeshSDF: the first surface has no vertex array");
+        return None;
+    }
+    let positions = vertex_array
+        .try_to::<PackedVector3Array>()
+        .unwrap_or_default();
+    let positions = positions.as_slice();
+    let vertex_count = u32::try_from(positions.len()).ok()?;
+    let index_array = arrays
+        .get(ArrayType::INDEX.ord() as usize)
+        .unwrap_or_else(Variant::nil);
+    let index_array = if index_array.get_type() == godot::builtin::VariantType::PACKED_INT32_ARRAY {
+        PackedInt32Array::try_from_variant(&index_array).unwrap_or_default()
+    } else {
+        PackedInt32Array::new()
+    };
+    let indexed = !index_array.is_empty();
+    let mut indices = Vec::with_capacity(if indexed {
+        index_array.len()
+    } else {
+        positions.len()
+    });
+    if indexed {
+        for index in index_array.as_slice() {
+            let Some(index) = u32::try_from(*index)
+                .ok()
+                .filter(|index| *index < vertex_count)
+            else {
+                godot_error!("VoxelMeshSDF: the first surface has an index outside its vertices");
+                return None;
+            };
+            indices.push(index);
+        }
+    } else {
+        // Non-indexed geometry: triangles follow each other.
+        indices.extend(0..vertex_count);
+    }
+    let vertices = positions
+        .iter()
+        .map(|position| Vector3f::new(position.x, position.y, position.z))
+        .collect();
+    Some(MeshGeometry { vertices, indices })
+}
+
+/// A mesh baked into a signed distance field, which voxel tools apply as a
+/// brush (`VoxelTool.do_mesh`). Port of upstream `VoxelMeshSDF`.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = VoxelMeshSDF)]
 pub struct VoxelMeshSDFGD {
     base: Base<Resource>,
-    /// Bake grid resolution (voxels per axis). Plain field exposed via
-    /// `get/set_resolution` #[func]s.
-    resolution: i32,
-    /// Half-extents of the baked box shape.
-    #[var]
-    extents: f32,
-    // -----------------------------------------------------------------
-    // Pinned VoxelMeshSDF properties (upstream 5828cbeb).
-    // Mesh-SDF baking is partial (GPU path deferred); the canonical
-    // properties are stored faithfully so GDScript reads round-trip.
-    // -----------------------------------------------------------------
-    bake_mode_value: i32,
+    bake_mode_value: i64,
     boundary_sign_fix_enabled_value: bool,
     cell_count_value: i32,
     margin_ratio_value: f32,
     mesh_resource: Option<Gd<Mesh>>,
     partition_subdiv_value: i32,
-    baked_value: bool,
-    baking_value: bool,
-    #[allow(dead_code)]
-    data_dict: VarDictionary,
-    /// The pinned GDScript-facing `_data` property.
-    #[var(get = _get_data, set = _set_data)]
-    _data: PhantomVar<VarDictionary>,
-    /// The pinned GDScript-facing `bake_mode` property.
-    #[var(get = get_bake_mode, set = set_bake_mode)]
-    bake_mode: PhantomVar<i32>,
-    /// The pinned GDScript-facing `boundary_sign_fix_enabled` property.
-    #[var(get = is_boundary_sign_fix_enabled, set = set_boundary_sign_fix_enabled)]
-    boundary_sign_fix_enabled: PhantomVar<bool>,
+    /// The baked field. Shared, so a tool may keep reading it while a new
+    /// bake runs.
+    baked: RwLock<Option<Arc<MeshSdf>>>,
+    /// The buffer `get_voxel_buffer` handed out for the current bake.
+    voxel_buffer: RwLock<Option<Gd<crate::voxel_buffer::VoxelBufferGD>>>,
+    /// A bake started by `bake_async` and not collected yet.
+    pending: Mutex<Option<PendingBake>>,
+    /// The pinned GDScript-facing `mesh` property.
+    #[export]
+    #[var(hint = RESOURCE_TYPE, hint_string = "Mesh", get = get_mesh, set = set_mesh)]
+    mesh: PhantomVar<Option<Gd<Mesh>>>,
     /// The pinned GDScript-facing `cell_count` property.
-    #[var(get = get_cell_count, set = set_cell_count)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "2,256,1", get = get_cell_count, set = set_cell_count)]
     cell_count: PhantomVar<i32>,
     /// The pinned GDScript-facing `margin_ratio` property.
-    #[var(get = get_margin_ratio, set = set_margin_ratio)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "0,1,0.01", get = get_margin_ratio, set = set_margin_ratio)]
     margin_ratio: PhantomVar<f32>,
-    /// The pinned GDScript-facing `mesh` property.
-    #[var(get = get_mesh, set = set_mesh)]
-    mesh: PhantomVar<Option<Gd<Mesh>>>,
+    /// The pinned GDScript-facing `bake_mode` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "AccurateNaive,AccuratePartitioned,ApproxInterp,FloodFill", get = get_bake_mode, set = set_bake_mode)]
+    bake_mode: PhantomVar<i64>,
     /// The pinned GDScript-facing `partition_subdiv` property.
-    #[var(get = get_partition_subdiv, set = set_partition_subdiv)]
+    #[export]
+    #[var(hint = RANGE, hint_string = "2,255,1", get = get_partition_subdiv, set = set_partition_subdiv)]
     partition_subdiv: PhantomVar<i32>,
+    /// The pinned GDScript-facing `boundary_sign_fix_enabled` property.
+    #[export]
+    #[var(get = is_boundary_sign_fix_enabled, set = set_boundary_sign_fix_enabled)]
+    boundary_sign_fix_enabled: PhantomVar<bool>,
+    /// The pinned GDScript-facing `_data` property.
+    #[export]
+    #[var(usage_flags = [STORAGE], get = _get_data, set = _set_data)]
+    _data: PhantomVar<VarDictionary>,
 }
+
 #[godot_api]
 impl IResource for VoxelMeshSDFGD {
     fn init(base: Base<Resource>) -> Self {
+        // Upstream defaults.
         Self {
             base,
-            resolution: 64,
-            extents: 4.0,
             bake_mode_value: Self::BAKE_MODE_ACCURATE_PARTITIONED,
             boundary_sign_fix_enabled_value: true,
             cell_count_value: 64,
             margin_ratio_value: 0.25,
             mesh_resource: None,
             partition_subdiv_value: 32,
-            baked_value: false,
-            baking_value: false,
-            data_dict: VarDictionary::new(),
+            baked: RwLock::new(None),
+            voxel_buffer: RwLock::new(None),
+            pending: Mutex::new(None),
             _data: PhantomVar::default(),
             bake_mode: PhantomVar::default(),
             boundary_sign_fix_enabled: PhantomVar::default(),
@@ -3576,49 +4508,277 @@ impl IResource for VoxelMeshSDFGD {
     }
 }
 
+impl VoxelMeshSDFGD {
+    /// The bake settings currently set on the resource.
+    fn settings(&self) -> MeshSdfBakeSettings {
+        MeshSdfBakeSettings {
+            cell_count: self.cell_count_value,
+            margin_ratio: self.margin_ratio_value,
+            mode: BakeMode::from_upstream_value(self.bake_mode_value)
+                .unwrap_or(BakeMode::AccuratePartitioned),
+            partition_subdiv: self.partition_subdiv_value,
+            boundary_sign_fix_enabled: self.boundary_sign_fix_enabled_value,
+        }
+    }
+
+    /// The assigned mesh as triangle geometry, when one is assigned and
+    /// readable.
+    fn mesh_geometry(&self) -> Option<MeshGeometry> {
+        let mesh = self
+            .mesh_resource
+            .as_ref()
+            .filter(|mesh| mesh.is_instance_valid())?;
+        mesh_geometry_from_godot(mesh)
+    }
+
+    /// Store a finished bake. The voxel buffer of the previous one is
+    /// dropped, so it cannot be handed out for the new field.
+    fn store_baked(&self, baked: Arc<MeshSdf>) {
+        *locked_mut(&self.baked) = Some(baked);
+        *locked_mut(&self.voxel_buffer) = None;
+    }
+
+    /// Take over the result of a finished asynchronous bake. Returns whether
+    /// one completed.
+    fn collect_bake(&self) -> bool {
+        let finished = locked_mutex(&self.pending)
+            .as_ref()
+            .is_some_and(|pending| pending.handle.is_finished());
+        if !finished {
+            return false;
+        }
+        let pending = locked_mutex(&self.pending).take();
+        let Some(pending) = pending else {
+            return false;
+        };
+        // The thread is done: joining does not block.
+        match pending.handle.join() {
+            Ok(Ok(baked)) => {
+                self.store_baked(baked);
+                // Signals need exclusive access, which a shared one can only
+                // get through the engine's own handle.
+                self.to_gd().signals().baked().emit();
+            }
+            Ok(Err(error)) => report_bake_error(error),
+            Err(_) => {
+                godot_error!("VoxelMeshSDF: the asynchronous bake panicked");
+            }
+        }
+        true
+    }
+
+    /// The baked field, collecting a finished asynchronous bake first.
+    pub(crate) fn baked_sdf(&self) -> Option<Arc<MeshSdf>> {
+        self.collect_bake();
+        locked(&self.baked).clone()
+    }
+}
+
+fn report_bake_error(error: MeshSdfError) {
+    let reason = match error {
+        MeshSdfError::EmptyMesh => "the mesh has no triangle",
+        MeshSdfError::InvalidIndices => "the mesh indices are inconsistent",
+        MeshSdfError::NonFiniteVertex => "a vertex coordinate is not finite",
+        MeshSdfError::DegenerateMesh => "every vertex of the mesh is at the same position",
+        MeshSdfError::MeshTooLarge => "the mesh is too large to bake",
+        MeshSdfError::InvalidCellCount => "cell_count must be in 2..=256",
+        MeshSdfError::InvalidMarginRatio => "margin_ratio must be in 0..=1",
+        MeshSdfError::InvalidPartitionSubdiv => "partition_subdiv must be in 2..=255",
+        MeshSdfError::InvalidGridData => "the stored data is inconsistent",
+    };
+    godot_error!("VoxelMeshSDF: {reason}");
+}
+
 #[godot_api]
 impl VoxelMeshSDFGD {
-    /// Sample the baked box SDF at world point `(x,y,z)`. Negative = inside.
+    /// Emitted when baking with `bake_async` is complete.
+    #[signal]
+    fn baked();
+
+    /// Bakes the SDF on the calling thread, using the first surface of the
+    /// assigned `mesh`. Might cause the game to stall if done on the main
+    /// thread.
     #[func]
-    fn sample_sdf(&self, x: f32, y: f32, z: f32) -> f32 {
-        if validate_finite_float(x).is_err()
-            || validate_finite_float(y).is_err()
-            || validate_finite_float(z).is_err()
-            || validate_finite_nonnegative_float(self.extents).is_err()
-        {
-            godot_error!(
-                "VoxelMeshSDF.sample_sdf: coordinates must be finite and extents non-negative"
-            );
-            return 0.0;
+    fn bake(&mut self) {
+        let Some(geometry) = self.mesh_geometry() else {
+            godot_error!("VoxelMeshSDF.bake: assign a `mesh` with triangles first");
+            return;
+        };
+        match bake_mesh_sdf(&geometry, self.settings()) {
+            Ok(baked) => self.store_baked(Arc::new(baked)),
+            Err(error) => report_bake_error(error),
         }
-        let pos = voxel_core::math::Vector3f::new(x, y, z);
-        let extents = voxel_core::math::Vector3f::splat(self.extents);
-        voxel_core::math::sdf::sdf_box(pos, extents)
     }
 
-    /// Resolution getter.
+    /// Bakes the SDF on a separate thread, using the first surface of the
+    /// assigned `mesh`. The result is taken over on the main thread, which
+    /// emits `baked`; until then `is_baking` is true. The bake is polled
+    /// once a frame of `scene_tree`, so the game keeps running meanwhile.
     #[func]
-    fn get_resolution(&self) -> i32 {
-        self.resolution
+    fn bake_async(&mut self, scene_tree: Gd<SceneTree>) {
+        if !scene_tree.is_instance_valid() {
+            godot_error!("VoxelMeshSDF.bake_async: scene_tree is null");
+            return;
+        }
+        if self.is_baking() {
+            godot_error!("VoxelMeshSDF.bake_async: a bake is already running");
+            return;
+        }
+        let Some(geometry) = self.mesh_geometry() else {
+            godot_error!("VoxelMeshSDF.bake_async: assign a `mesh` with triangles first");
+            return;
+        };
+        let settings = self.settings();
+        let spawned = std::thread::Builder::new()
+            .name("voxel-mesh-sdf-bake".into())
+            .spawn(move || bake_mesh_sdf(&geometry, settings).map(Arc::new));
+        match spawned {
+            Ok(handle) => {
+                *locked_mutex(&self.pending) = Some(PendingBake { handle, scene_tree });
+                self.poll_next_frame();
+            }
+            Err(error) => {
+                godot_error!("VoxelMeshSDF.bake_async: cannot start a thread: {error}");
+            }
+        }
     }
 
+    /// Takes over a finished asynchronous bake on the main thread, or asks
+    /// to be called again on the next frame until it is. Connected to
+    /// `process_frame` by `bake_async` and by itself.
     #[func]
-    fn set_resolution(&mut self, res: i32) {
-        self.resolution = res.max(1);
+    fn _poll_bake(&self) {
+        if self.collect_bake() {
+            return;
+        }
+        if self.is_baking() {
+            self.poll_next_frame();
+        }
     }
 
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelMeshSDF API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
+    /// Asks for [`Self::_poll_bake`] on the next frame of the tree a bake
+    /// was started with, if there is a bake and the tree is still there.
+    /// Not `call_deferred`: a deferred call made while deferred calls are
+    /// run is run at once, in the same idle time, so a method that defers
+    /// itself spins there until it is done.
+    fn poll_next_frame(&self) {
+        let Some(tree) = locked_mutex(&self.pending)
+            .as_ref()
+            .map(|pending| pending.scene_tree.clone())
+        else {
+            return;
+        };
+        if !tree.is_instance_valid() {
+            return;
+        }
+        let callable = Callable::from_object_method(&self.to_gd(), "_poll_bake");
+        let frame = tree.signals().process_frame().to_untyped();
+        if frame.connect_flags(&callable, godot::classes::object::ConnectFlags::ONE_SHOT)
+            != godot::global::Error::OK
+        {
+            godot_warn!(
+                "VoxelMeshSDF.bake_async: the bake cannot be polled on the next frame; `is_baked` takes its result over"
+            );
+        }
+    }
 
-    /// Getter for the canonical `bake_mode` property.
+    /// Checks the baked SDF for errors: the distances of two neighboring
+    /// grid points cannot differ by more than the distance between them.
+    /// This holds for the accurate bake modes, not for the approximate ones
+    /// or a rescaled field. When an error is found, returns
+    /// `[position0, a0, b0, c0, position1, a1, b1, c1]`: the two grid
+    /// positions and the triangle of `mesh` closest to each. Empty if none
+    /// is found.
     #[func]
-    fn get_bake_mode(&self) -> i32 {
+    fn debug_check_sdf(&self, mesh: Gd<Mesh>) -> Array<Variant> {
+        let mut result = Array::new();
+        let Some(baked) = self.baked_sdf() else {
+            godot_error!("VoxelMeshSDF.debug_check_sdf: the resource is not baked");
+            return result;
+        };
+        let Some(geometry) = mesh_geometry_from_godot(&mesh) else {
+            return result;
+        };
+        match check_mesh_sdf(&baked, &geometry) {
+            Ok(None) => {}
+            Ok(Some(error)) => {
+                for point in [error.first, error.second] {
+                    result.push(&to_godot_vec3(point.position).to_variant());
+                    for corner in point.triangle {
+                        result.push(&to_godot_vec3(corner).to_variant());
+                    }
+                }
+            }
+            Err(error) => report_bake_error(error),
+        }
+        result
+    }
+
+    /// The reference bounding box of the baked shape, in the space of the
+    /// source mesh. This may be a bit larger than the original mesh's AABB
+    /// because of `margin_ratio`. Empty when not baked.
+    #[func]
+    fn get_aabb(&self) -> Aabb {
+        match self.baked_sdf() {
+            Some(baked) => {
+                let (min, max) = baked.aabb();
+                Aabb::new(to_godot_vec3(min), to_godot_vec3(max - min))
+            }
+            None => Aabb::new(Vector3::ZERO, Vector3::ZERO),
+        }
+    }
+
+    /// The `VoxelBuffer` containing the baked distance field, in its SDF
+    /// channel. It should not be modified. `null` until baked.
+    #[func]
+    fn get_voxel_buffer(&self) -> Option<Gd<crate::voxel_buffer::VoxelBufferGD>> {
+        let baked = self.baked_sdf()?;
+        if let Some(buffer) = locked(&self.voxel_buffer).clone() {
+            return Some(buffer);
+        }
+        let size = baked.size();
+        let sdf = voxel_core::storage::ChannelId::Sdf.index();
+        let mut core = voxel_core::storage::VoxelBuffer::with_size(size);
+        let mut format = voxel_core::storage::VoxelFormat::new();
+        format.depths[sdf] = voxel_core::storage::ChannelDepth::Bit32;
+        format.configure_buffer(&mut core);
+        for z in 0..size.z {
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    if let Some(distance) = baked.distance(x, y, z) {
+                        core.set_voxel_f(distance, x, y, z, sdf);
+                    }
+                }
+            }
+        }
+        let mut buffer = crate::voxel_buffer::VoxelBufferGD::new_gd();
+        *buffer.bind_mut().core_buffer_mut() = core;
+        let buffer = buffer.clone();
+        *locked_mut(&self.voxel_buffer) = Some(buffer.clone());
+        Some(buffer)
+    }
+
+    /// Whether the resource contains baked SDF data.
+    #[func]
+    fn is_baked(&self) -> bool {
+        self.baked_sdf().is_some()
+    }
+
+    /// Whether an asynchronous baking operation is pending.
+    #[func]
+    fn is_baking(&self) -> bool {
+        locked_mutex(&self.pending).is_some()
+    }
+
+    // ----- Pinned properties -----
+
+    #[func]
+    fn get_bake_mode(&self) -> i64 {
         self.bake_mode_value
     }
 
     #[func]
-    fn set_bake_mode(&mut self, mode: i32) {
+    fn set_bake_mode(&mut self, mode: i64) {
         if !(0..Self::BAKE_MODE_COUNT).contains(&mode) {
             godot_error!(
                 "VoxelMeshSDF.set_bake_mode: mode must be in 0..={}",
@@ -3629,7 +4789,6 @@ impl VoxelMeshSDFGD {
         self.bake_mode_value = mode;
     }
 
-    /// Getter for the canonical `boundary_sign_fix_enabled` property.
     #[func]
     fn is_boundary_sign_fix_enabled(&self) -> bool {
         self.boundary_sign_fix_enabled_value
@@ -3640,7 +4799,6 @@ impl VoxelMeshSDFGD {
         self.boundary_sign_fix_enabled_value = enabled;
     }
 
-    /// Getter for the canonical `cell_count` property.
     #[func]
     fn get_cell_count(&self) -> i32 {
         self.cell_count_value
@@ -3648,14 +4806,9 @@ impl VoxelMeshSDFGD {
 
     #[func]
     fn set_cell_count(&mut self, count: i32) {
-        if count < 1 {
-            godot_error!("VoxelMeshSDF.set_cell_count: count must be >= 1");
-            return;
-        }
-        self.cell_count_value = count;
+        self.cell_count_value = count.clamp(MIN_CELL_COUNT, MAX_CELL_COUNT);
     }
 
-    /// Getter for the canonical `margin_ratio` property.
     #[func]
     fn get_margin_ratio(&self) -> f32 {
         self.margin_ratio_value
@@ -3663,14 +4816,15 @@ impl VoxelMeshSDFGD {
 
     #[func]
     fn set_margin_ratio(&mut self, ratio: f32) {
-        if validate_finite_nonnegative_float(ratio).is_err() {
-            godot_error!("VoxelMeshSDF.set_margin_ratio: ratio must be finite and non-negative");
+        if ratio.is_nan() {
+            godot_error!("VoxelMeshSDF.set_margin_ratio: ratio must not be NaN");
             return;
         }
-        self.margin_ratio_value = ratio;
+        self.margin_ratio_value = ratio.clamp(MIN_MARGIN_RATIO, MAX_MARGIN_RATIO);
     }
 
-    /// Getter for the canonical `mesh` property.
+    /// The mesh `bake` reads the first surface of. Setting it back to null
+    /// keeps the baked result, so the mesh is not needed to use the SDF.
     #[func]
     fn get_mesh(&self) -> Option<Gd<Mesh>> {
         self.mesh_resource.clone()
@@ -3681,7 +4835,6 @@ impl VoxelMeshSDFGD {
         self.mesh_resource = mesh;
     }
 
-    /// Getter for the canonical `partition_subdiv` property.
     #[func]
     fn get_partition_subdiv(&self) -> i32 {
         self.partition_subdiv_value
@@ -3689,358 +4842,151 @@ impl VoxelMeshSDFGD {
 
     #[func]
     fn set_partition_subdiv(&mut self, subdiv: i32) {
-        if subdiv < 1 {
-            godot_error!("VoxelMeshSDF.set_partition_subdiv: subdiv must be >= 1");
+        if !(MIN_PARTITION_SUBDIV..=MAX_PARTITION_SUBDIV).contains(&subdiv) {
+            godot_error!(
+                "VoxelMeshSDF.set_partition_subdiv: subdiv must be in {MIN_PARTITION_SUBDIV}..={MAX_PARTITION_SUBDIV}"
+            );
             return;
         }
         self.partition_subdiv_value = subdiv;
     }
 
-    /// Getter for the canonical `_data` property (serialised bake state).
+    /// The baked field, so the resource can be saved and loaded without the
+    /// mesh. Uses the upstream keys (`res`, `sdf_f32`, `min_pos`,
+    /// `max_pos`), plus `origin` and `cell_size`: where this port's grid
+    /// points are. Empty when not baked.
     #[func]
     fn _get_data(&self) -> VarDictionary {
-        let mut dict = VarDictionary::new();
-        dict.set("bake_mode", self.bake_mode_value);
-        dict.set("cell_count", self.cell_count_value);
-        dict.set("margin_ratio", self.margin_ratio_value);
-        dict.set("partition_subdiv", self.partition_subdiv_value);
-        dict
+        let mut data = VarDictionary::new();
+        let Some(baked) = self.baked_sdf() else {
+            return data;
+        };
+        let size = baked.size();
+        let (min, max) = baked.aabb();
+        data.set("v", &0i64.to_variant());
+        data.set("res", &Vector3iGd::new(size.x, size.y, size.z).to_variant());
+        data.set(
+            "sdf_f32",
+            &PackedFloat32Array::from(baked.distances()).to_variant(),
+        );
+        data.set("min_pos", &to_godot_vec3(min).to_variant());
+        data.set("max_pos", &to_godot_vec3(max).to_variant());
+        data.set("origin", &to_godot_vec3(baked.origin()).to_variant());
+        data.set("cell_size", &to_godot_vec3(baked.cell_size()).to_variant());
+        data
     }
 
-    /// Setter for the canonical `_data` property.
+    /// Restore a baked field written by `_get_data`, or by upstream
+    /// `VoxelMeshSDF` (whose grid points sit at the centers of the cells of
+    /// `min_pos..max_pos`). Inconsistent data is refused and leaves the
+    /// resource unchanged.
     #[func]
     fn _set_data(&mut self, data: VarDictionary) {
-        if let Some(mode) = data.get("bake_mode") {
-            if let Ok(mode) = mode.try_to::<i32>() {
-                if (0..Self::BAKE_MODE_COUNT).contains(&mode) {
-                    self.bake_mode_value = mode;
-                }
-            }
-        }
-        if let Some(count) = data.get("cell_count") {
-            if let Ok(count) = count.try_to::<i32>() {
-                if count >= 1 {
-                    self.cell_count_value = count;
-                }
-            }
-        }
-        if let Some(ratio) = data.get("margin_ratio") {
-            if let Ok(ratio) = ratio.try_to::<f32>() {
-                if validate_finite_nonnegative_float(ratio).is_ok() {
-                    self.margin_ratio_value = ratio;
-                }
-            }
-        }
-        if let Some(subdiv) = data.get("partition_subdiv") {
-            if let Ok(subdiv) = subdiv.try_to::<i32>() {
-                if subdiv >= 1 {
-                    self.partition_subdiv_value = subdiv;
-                }
-            }
-        }
-    }
-
-    /// Gets whether the resource contains baked SDF data (canonical
-    /// `is_baked`).
-    #[func]
-    fn is_baked(&self) -> bool {
-        self.baked_value
-    }
-
-    /// Gets whether an asynchronous baking operation is pending (canonical
-    /// `is_baking`).
-    #[func]
-    fn is_baking(&self) -> bool {
-        self.baking_value
-    }
-
-    /// Get the reference bounding box of the baked shape (canonical
-    /// `get_aabb`). Reports a box sized from the half-extents.
-    #[func]
-    fn get_aabb(&self) -> Aabb {
-        let half = self.extents.max(0.0);
-        Aabb::new(
-            Vector3::new(-half, -half, -half),
-            Vector3::new(half * 2.0, half * 2.0, half * 2.0),
-        )
-    }
-
-    /// Get the `VoxelBuffer` containing the baked distance field (canonical
-    /// `get_voxel_buffer`). Returns null until a real bake runs.
-    #[func]
-    fn get_voxel_buffer(&self) -> Option<Gd<crate::voxel_buffer::VoxelBufferGD>> {
-        None
-    }
-
-    /// Bakes the SDF on the calling thread (canonical `bake`). The headless
-    /// binding has no mesh baker yet, so this reports not-baked.
-    #[func]
-    fn bake(&mut self) {
-        godot_print!("VoxelMeshSDF.bake: mesh baking is not yet implemented in this binding");
-        self.baked_value = false;
-    }
-
-    /// Bakes the SDF on a separate thread (canonical `bake_async`). The
-    /// headless binding has no async baker yet.
-    #[func]
-    fn bake_async(&mut self, _scene_tree: Variant) {
-        godot_print!("VoxelMeshSDF.bake_async: async mesh baking is not yet implemented");
-        self.baking_value = false;
-    }
-
-    /// Runs checks to verify if the baked SDF contains errors (canonical
-    /// `debug_check_sdf`). Returns an empty array (no errors / not baked).
-    #[func]
-    fn debug_check_sdf(&self, _mesh: Option<Gd<Mesh>>) -> Array<Variant> {
-        Array::new()
-    }
-
-    #[constant]
-    const BAKE_MODE_ACCURATE_NAIVE: i32 = 0;
-    #[constant]
-    const BAKE_MODE_ACCURATE_PARTITIONED: i32 = 1;
-    #[constant]
-    const BAKE_MODE_APPROX_INTERP: i32 = 2;
-    #[constant]
-    const BAKE_MODE_APPROX_FLOODFILL: i32 = 3;
-    #[constant]
-    const BAKE_MODE_COUNT: i32 = 4;
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyTypeGD — Resource for one blocky voxel type
-// ---------------------------------------------------------------------------
-/// Defines a single blocky voxel type (model + attributes). The functional API
-/// classifies the type: `is_passable` (air/non-solid), `is_opaque_solid`.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyType)]
-pub struct VoxelBlockyTypeGD {
-    base: Base<Resource>,
-    #[var]
-    name: GString,
-    #[var]
-    transparent: bool,
-    #[var]
-    solid: bool,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyType properties (upstream 5828cbeb).
-    // The type is a data carrier; canonical properties are stored
-    // faithfully so GDScript reads round-trip.
-    // -----------------------------------------------------------------
-    attributes_value: Array<Gd<VoxelBlockyAttributeGD>>,
-    base_model_value: Option<Gd<VoxelBlockyModelGD>>,
-    unique_name_value: StringName,
-    variant_models_data_value: Array<Variant>,
-    /// The pinned GDScript-facing `attributes` property.
-    #[var(get = get_attributes, set = set_attributes)]
-    attributes: PhantomVar<Array<Gd<VoxelBlockyAttributeGD>>>,
-    /// The pinned GDScript-facing `base_model` property.
-    #[var(get = get_base_model, set = set_base_model)]
-    base_model: PhantomVar<Option<Gd<VoxelBlockyModelGD>>>,
-    /// The pinned GDScript-facing `unique_name` property.
-    #[var(get = get_unique_name, set = set_unique_name)]
-    unique_name: PhantomVar<StringName>,
-    /// The pinned GDScript-facing `_variant_models_data` property.
-    #[var(get = _get_variant_models_data, set = _set_variant_models_data)]
-    _variant_models_data: PhantomVar<Array<Variant>>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyTypeGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            name: "air".to_godot(),
-            transparent: false,
-            solid: false,
-            attributes_value: Array::new(),
-            base_model_value: None,
-            unique_name_value: StringName::from("unnamed"),
-            variant_models_data_value: Array::new(),
-            attributes: PhantomVar::default(),
-            base_model: PhantomVar::default(),
-            unique_name: PhantomVar::default(),
-            _variant_models_data: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyTypeGD {
-    /// Whether entities can pass through this type (not solid).
-    #[func]
-    fn is_passable(&self) -> bool {
-        !self.solid
-    }
-
-    /// Whether this type is fully opaque and solid (blocks light + movement).
-    #[func]
-    fn is_opaque_solid(&self) -> bool {
-        self.solid && !self.transparent
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyType API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Maximum number of attributes a type may hold (canonical
-    /// `MAX_ATTRIBUTES` constant).
-    #[constant]
-    const MAX_ATTRIBUTES: i64 = 4;
-
-    /// Returns the rotation attribute of this type, or null if it has none
-    /// (canonical `get_rotation_attribute`).
-    #[func]
-    fn get_rotation_attribute(&self) -> Variant {
-        for attribute in self.attributes_value.iter_shared() {
-            let bound = attribute.bind();
-            if bound.is_rotation() {
-                let attribute = attribute.clone();
-                drop(bound);
-                return attribute.to_variant();
-            }
-        }
-        Variant::nil()
-    }
-
-    /// Explicitly sets which model to use for a given combination of
-    /// attributes (canonical `set_variant_model`). The `key` is an Array of
-    /// attribute values; the binding records the assignment faithfully.
-    #[func]
-    fn set_variant_model(&mut self, key: Array<Variant>, model: Gd<VoxelBlockyModelGD>) {
-        // Record the (key, model) pairing in `_variant_models_data` as a
-        // two-element Array, faithfully preserving round-trip semantics.
-        let mut entry: Array<Variant> = Array::new();
-        entry.push(&key.to_variant());
-        entry.push(&model.to_variant());
-        self.variant_models_data_value.push(&entry.to_variant());
-    }
-
-    /// Getter for the canonical `attributes` property.
-    #[func]
-    fn get_attributes(&self) -> Array<Gd<VoxelBlockyAttributeGD>> {
-        self.attributes_value.clone()
-    }
-
-    /// Setter for the canonical `attributes` property. Enforces the
-    /// `MAX_ATTRIBUTES` cap.
-    #[func]
-    fn set_attributes(&mut self, attributes: Array<Gd<VoxelBlockyAttributeGD>>) {
-        if attributes.len() as i64 > Self::MAX_ATTRIBUTES {
-            godot_error!(
-                "VoxelBlockyType.set_attributes: attribute count must be <= MAX_ATTRIBUTES (4)"
+        if self.is_baking() {
+            godot_warn!(
+                "VoxelMeshSDF: setting data while baking; it is overwritten when the bake completes"
             );
+        }
+        if data.is_empty() {
+            godot_error!("VoxelMeshSDF._set_data: the data is empty");
             return;
         }
-        self.attributes_value = attributes;
+        let entry =
+            |key: &str| -> Option<Variant> { data.get(key).filter(|value| !value.is_nil()) };
+        let size = entry("res")
+            .and_then(|value| Vector3iGd::try_from_variant(&value).ok())
+            .map(|size| voxel_core::math::Vector3i::new(size.x, size.y, size.z));
+        let distances = entry("sdf_f32")
+            .and_then(|value| PackedFloat32Array::try_from_variant(&value).ok())
+            .map(|distances| distances.as_slice().to_vec());
+        let position = |key: &str| {
+            entry(key)
+                .and_then(|value| Vector3::try_from_variant(&value).ok())
+                .map(|value| Vector3f::new(value.x, value.y, value.z))
+        };
+        let min_pos = position("min_pos");
+        let max_pos = position("max_pos");
+        let Some(((size, distances), (min_pos, max_pos))) =
+            size.zip(distances).zip(min_pos.zip(max_pos))
+        else {
+            godot_error!(
+                "VoxelMeshSDF._set_data: the data needs `res`, `sdf_f32`, `min_pos` and `max_pos`"
+            );
+            return;
+        };
+        let cell_size = position("cell_size")
+            .unwrap_or_else(|| (max_pos - min_pos) / voxel_core::math::conv::vec3i_to_vec3f(size));
+        let origin = position("origin").unwrap_or_else(|| min_pos + cell_size * 0.5);
+        match MeshSdf::from_grid(size, origin, cell_size, (min_pos, max_pos), distances) {
+            Ok(baked) => self.store_baked(Arc::new(baked)),
+            Err(error) => {
+                godot_error!(
+                    "VoxelMeshSDF._set_data: the data does not describe a baked field: {error:?}"
+                );
+            }
+        }
     }
 
-    /// Getter for the canonical `base_model` property. Returns null if unset.
-    #[func]
-    fn get_base_model(&self) -> Option<Gd<VoxelBlockyModelGD>> {
-        self.base_model_value.clone()
-    }
-
-    /// Setter for the canonical `base_model` property.
-    #[func]
-    fn set_base_model(&mut self, model: Option<Gd<VoxelBlockyModelGD>>) {
-        self.base_model_value = model;
-    }
-
-    /// Getter for the canonical `unique_name` property.
-    #[func]
-    fn get_unique_name(&self) -> StringName {
-        self.unique_name_value.clone()
-    }
-
-    /// Setter for the canonical `unique_name` property.
-    #[func]
-    fn set_unique_name(&mut self, name: StringName) {
-        self.unique_name_value = name;
-    }
-
-    /// Getter for the canonical `_variant_models_data` property.
-    #[func]
-    fn _get_variant_models_data(&self) -> Array<Variant> {
-        self.variant_models_data_value.clone()
-    }
-
-    /// Setter for the canonical `_variant_models_data` property.
-    #[func]
-    fn _set_variant_models_data(&mut self, data: Array<Variant>) {
-        self.variant_models_data_value = data;
-    }
+    #[constant]
+    const BAKE_MODE_ACCURATE_NAIVE: i64 = 0;
+    #[constant]
+    const BAKE_MODE_ACCURATE_PARTITIONED: i64 = 1;
+    #[constant]
+    const BAKE_MODE_APPROX_INTERP: i64 = 2;
+    #[constant]
+    const BAKE_MODE_APPROX_FLOODFILL: i64 = 3;
+    #[constant]
+    const BAKE_MODE_COUNT: i64 = 4;
 }
 
 // ---------------------------------------------------------------------------
-// VoxelBlockyModelGD — Resource for one blocky model
+// VoxelBlockyModelGD — the base class of blocky models
 // ---------------------------------------------------------------------------
-/// A baked blocky model (geometry + AO). Part of VoxelBlockyLibraryGD.
+/// The base class of blocky models. On its own it has no geometry, so it
+/// bakes to an empty model that still carries its settings. The concrete
+/// model classes are its siblings here rather than its subclasses (gdext
+/// cannot inherit extension classes), so each of them carries this whole
+/// surface too: see [`crate::blocky_model`].
+///
+/// Each surface of a model also has the dynamic properties
+/// `material_override_i` and `collision_enabled_i`.
 #[derive(GodotClass)]
 #[class(base = Resource, tool, rename = VoxelBlockyModel)]
 pub struct VoxelBlockyModelGD {
     base: Base<Resource>,
-    #[var]
-    material_index: i32,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyModel properties (upstream 5828cbeb).
-    // The blocky model is a data carrier; canonical properties are stored
-    // faithfully so GDScript reads round-trip.
-    // -----------------------------------------------------------------
-    collision_aabbs_value: Array<Aabb>,
-    collision_mask_value: i32,
-    color_value: Color,
-    culls_neighbors_value: bool,
-    lod_skirts_enabled_value: bool,
-    random_tickable_value: bool,
-    tags_mask_value: i32,
-    transparency_index_value: i32,
-    mesh_ortho_rotation_index_value: i32,
-    /// Per-surface material overrides keyed by surface index.
-    material_overrides: HashMap<i32, Gd<Material>>,
-    /// Per-surface mesh-collision-enabled flags keyed by surface index.
-    mesh_collision_enabled: HashMap<i32, bool>,
-    /// The pinned GDScript-facing `collision_aabbs` property.
-    #[var(get = get_collision_aabbs, set = set_collision_aabbs)]
-    collision_aabbs: PhantomVar<Array<Aabb>>,
-    /// The pinned GDScript-facing `collision_mask` property.
-    #[var(get = get_collision_mask, set = set_collision_mask)]
-    collision_mask: PhantomVar<i32>,
-    /// The pinned GDScript-facing `color` property.
-    #[var(get = get_color_prop, set = set_color_prop)]
+    common: crate::blocky_model::BlockyModelCommon,
+    #[export]
+    #[var(get = get_color, set = set_color)]
     color: PhantomVar<Color>,
-    /// The pinned GDScript-facing `culls_neighbors` property.
-    #[var(get = get_culls_neighbors, set = set_culls_neighbors)]
-    culls_neighbors: PhantomVar<bool>,
-    /// The pinned GDScript-facing `lod_skirts_enabled` property.
-    #[var(get = get_lod_skirts_enabled, set = set_lod_skirts_enabled)]
-    lod_skirts_enabled: PhantomVar<bool>,
-    /// The pinned GDScript-facing `random_tickable` property.
-    #[var(get = is_random_tickable, set = set_random_tickable)]
-    random_tickable: PhantomVar<bool>,
-    /// The pinned GDScript-facing `tags_mask` property.
-    #[var(get = get_tags_mask, set = set_tags_mask)]
-    tags_mask: PhantomVar<i32>,
-    /// The pinned GDScript-facing `transparency_index` property.
+    #[export]
     #[var(get = get_transparency_index, set = set_transparency_index)]
     transparency_index: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_culls_neighbors, set = set_culls_neighbors)]
+    culls_neighbors: PhantomVar<bool>,
+    #[export]
+    #[var(get = is_random_tickable, set = set_random_tickable)]
+    random_tickable: PhantomVar<bool>,
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_tags_mask, set = set_tags_mask)]
+    tags_mask: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_lod_skirts_enabled, set = set_lod_skirts_enabled)]
+    lod_skirts_enabled: PhantomVar<bool>,
+    #[export_group(name = "Box collision")]
+    #[export]
+    #[var(get = get_collision_aabbs, set = set_collision_aabbs)]
+    collision_aabbs: PhantomVar<Array<Aabb>>,
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_mask, set = set_collision_mask)]
+    collision_mask: PhantomVar<i32>,
 }
 #[godot_api]
 impl IResource for VoxelBlockyModelGD {
     fn init(base: Base<Resource>) -> Self {
         Self {
             base,
-            material_index: 0,
-            collision_aabbs_value: Array::new(),
-            collision_mask_value: 1,
-            color_value: Color::from_rgba(1.0, 1.0, 1.0, 1.0),
-            culls_neighbors_value: true,
-            lod_skirts_enabled_value: true,
-            random_tickable_value: false,
-            tags_mask_value: 1,
-            transparency_index_value: 0,
-            mesh_ortho_rotation_index_value: 0,
-            material_overrides: HashMap::new(),
-            mesh_collision_enabled: HashMap::new(),
+            common: crate::blocky_model::BlockyModelCommon::new(),
             collision_aabbs: PhantomVar::default(),
             collision_mask: PhantomVar::default(),
             color: PhantomVar::default(),
@@ -4051,1362 +4997,565 @@ impl IResource for VoxelBlockyModelGD {
             transparency_index: PhantomVar::default(),
         }
     }
+
+    fn on_get_property_list(&mut self) -> Vec<godot::register::info::PropertyInfo> {
+        self.common.property_list()
+    }
+
+    fn on_get(&self, property: StringName) -> Option<Variant> {
+        self.common.get_property(&property)
+    }
+
+    fn on_set(&mut self, property: StringName, value: Variant) -> bool {
+        self.common.set_property(&property, value)
+    }
 }
 
-#[godot_api]
-impl VoxelBlockyModelGD {
-    /// Whether this model has a material assigned (material_index > 0).
-    #[func]
-    fn has_material(&self) -> bool {
-        self.material_index >= 0
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyModel API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Getter for the canonical `collision_aabbs` property.
-    #[func]
-    fn get_collision_aabbs(&self) -> Array<Aabb> {
-        self.collision_aabbs_value.clone()
-    }
-
-    #[func]
-    fn set_collision_aabbs(&mut self, aabbs: Array<Aabb>) {
-        self.collision_aabbs_value = aabbs;
-    }
-
-    /// Getter for the canonical `collision_mask` property.
-    #[func]
-    fn get_collision_mask(&self) -> i32 {
-        self.collision_mask_value
-    }
-
-    #[func]
-    fn set_collision_mask(&mut self, mask: i32) {
-        self.collision_mask_value = mask;
-    }
-
-    /// Getter for the canonical `color` property.
-    #[func]
-    pub(crate) fn get_color_prop(&self) -> Color {
-        self.color_value
-    }
-
-    #[func]
-    fn set_color_prop(&mut self, color: Color) {
-        self.color_value = color;
-    }
-
-    /// Getter for the canonical `culls_neighbors` property.
-    #[func]
-    fn get_culls_neighbors(&self) -> bool {
-        self.culls_neighbors_value
-    }
-
-    #[func]
-    fn set_culls_neighbors(&mut self, enabled: bool) {
-        self.culls_neighbors_value = enabled;
-    }
-
-    /// Getter for the canonical `lod_skirts_enabled` property.
-    #[func]
-    fn get_lod_skirts_enabled(&self) -> bool {
-        self.lod_skirts_enabled_value
-    }
-
-    #[func]
-    fn set_lod_skirts_enabled(&mut self, enabled: bool) {
-        self.lod_skirts_enabled_value = enabled;
-    }
-
-    /// Getter for the canonical `random_tickable` property.
-    #[func]
-    fn is_random_tickable(&self) -> bool {
-        self.random_tickable_value
-    }
-
-    #[func]
-    fn set_random_tickable(&mut self, enabled: bool) {
-        self.random_tickable_value = enabled;
-    }
-
-    /// Getter for the canonical `tags_mask` property.
-    #[func]
-    fn get_tags_mask(&self) -> i32 {
-        self.tags_mask_value
-    }
-
-    #[func]
-    fn set_tags_mask(&mut self, mask: i32) {
-        self.tags_mask_value = mask;
-    }
-
-    /// Getter for the canonical `transparency_index` property.
-    #[func]
-    fn get_transparency_index(&self) -> i32 {
-        self.transparency_index_value
-    }
-
-    #[func]
-    fn set_transparency_index(&mut self, index: i32) {
-        if index < 0 {
-            godot_error!("VoxelBlockyModel.set_transparency_index: index must be >= 0");
-            return;
-        }
-        self.transparency_index_value = index;
-    }
-
-    /// Gets the 90-degree rotation ID that will be applied to the model when
-    /// the library is baked (canonical `get_mesh_ortho_rotation_index`).
-    #[func]
-    fn get_mesh_ortho_rotation_index(&self) -> i32 {
-        self.mesh_ortho_rotation_index_value
-    }
-
-    /// Sets the 90-degree rotation ID (one of 24 possible rotations).
-    #[func]
-    fn set_mesh_ortho_rotation_index(&mut self, i: i32) {
-        if i < 0 {
-            godot_error!("VoxelBlockyModel.set_mesh_ortho_rotation_index: i must be >= 0");
-            return;
-        }
-        self.mesh_ortho_rotation_index_value = i;
-    }
-
-    /// Rotates the model 90 degrees around the given axis (canonical
-    /// `rotate_90`). The axis is a `Vector3i.Axis` enum (0=X, 1=Y, 2=Z).
-    #[func]
-    fn rotate_90(&mut self, axis: i32, clockwise: bool) {
-        if !(0..=2).contains(&axis) {
-            godot_error!("VoxelBlockyModel.rotate_90: axis must be 0, 1 or 2");
-            return;
-        }
-        // Track the rotation as a 24-state ortho index; this binding only
-        // records the intent, the actual mesh is baked by the mesher.
-        let step = if clockwise { 1 } else { 3 };
-        self.mesh_ortho_rotation_index_value = (self.mesh_ortho_rotation_index_value + step) % 4;
-    }
-
-    /// Gets the material override for a specific surface (canonical
-    /// `get_material_override`). Returns null if none set.
-    #[func]
-    fn get_material_override(&self, index: i32) -> Option<Gd<Material>> {
-        self.material_overrides.get(&index).cloned()
-    }
-
-    /// Sets a material override for a specific surface (canonical
-    /// `set_material_override`).
-    #[func]
-    fn set_material_override(&mut self, index: i32, material: Option<Gd<Material>>) {
-        if let Some(material) = material {
-            self.material_overrides.insert(index, material);
-        } else {
-            self.material_overrides.remove(&index);
-        }
-    }
-
-    /// Tells if a specific surface produces mesh-based collisions (canonical
-    /// `is_mesh_collision_enabled`).
-    #[func]
-    fn is_mesh_collision_enabled(&self, surface_index: i32) -> bool {
-        self.mesh_collision_enabled
-            .get(&surface_index)
-            .copied()
-            .unwrap_or(true)
-    }
-
-    /// Enables or disables mesh-based collision on a specific surface
-    /// (canonical `set_mesh_collision_enabled`).
-    #[func]
-    fn set_mesh_collision_enabled(&mut self, surface_index: i32, enabled: bool) {
-        self.mesh_collision_enabled.insert(surface_index, enabled);
-    }
-
-    #[constant]
-    const SIDE_NEGATIVE_X: i32 = 1;
-    #[constant]
-    const SIDE_POSITIVE_X: i32 = 0;
-    #[constant]
-    const SIDE_NEGATIVE_Y: i32 = 2;
-    #[constant]
-    const SIDE_POSITIVE_Y: i32 = 3;
-    #[constant]
-    const SIDE_NEGATIVE_Z: i32 = 4;
-    #[constant]
-    const SIDE_POSITIVE_Z: i32 = 5;
-    #[constant]
-    const SIDE_COUNT: i32 = 6;
-}
+crate::blocky_model::blocky_model_items!(VoxelBlockyModelGD,);
 
 impl VoxelBlockyModelGD {
-    /// Bake inspector fields (color, tags, random-tick) into a core model.
-    pub(crate) fn to_baked_model(&self) -> voxel_core::meshers::blocky::BakedModel {
-        let cube =
-            voxel_core::meshers::blocky::solid_cube_model(voxel_core::math::Color::from_rgb(
-                self.color_value.r,
-                self.color_value.g,
-                self.color_value.b,
-            ));
-        let mut model = voxel_core::meshers::blocky::apply_ortho_rotation(
-            cube,
-            usize::try_from(self.mesh_ortho_rotation_index_value.max(0)).unwrap_or(0),
-        );
-        model.is_random_tickable = self.random_tickable_value;
-        model.tags_mask = self.tags_mask_value as u32;
-        model.culls_neighbors = self.culls_neighbors_value;
-        model.lod_skirts = self.lod_skirts_enabled_value;
-        model.transparency_index = self.transparency_index_value.clamp(0, 255) as u8;
-        model
+    /// Copy the settings into a model being baked.
+    pub(crate) fn bake_into(
+        &self,
+        baked: &mut voxel_core::meshers::blocky::BakedModel,
+        materials: &mut crate::blocky_model::MaterialIndexer,
+    ) {
+        self.common.bake_into(baked, materials);
     }
 }
 
 // ---------------------------------------------------------------------------
-// VoxelBlockyAttributeGD — Resource base for blocky attributes
+// VoxelBoxMoverGD — move-and-slide against voxel boxes
 // ---------------------------------------------------------------------------
-/// Base for blocky type attributes (axis, rotation, direction, custom).
-/// The functional API reports the attribute kind name.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyAttribute)]
-pub struct VoxelBlockyAttributeGD {
-    base: Base<Resource>,
-    attr_name: GString,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyAttribute properties (upstream 5828cbeb).
-    // The base attribute is a data carrier; canonical read-only values are
-    // stored faithfully so GDScript reads round-trip. Subclasses override
-    // the defaults via their own backing fields.
-    // -----------------------------------------------------------------
-    default_value_value: i32,
-    value_count_value: i32,
-    is_rotation_value: bool,
-}
-#[godot_api]
-impl IResource for VoxelBlockyAttributeGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            attr_name: "base".to_godot(),
-            default_value_value: 0,
-            value_count_value: 1,
-            is_rotation_value: false,
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyAttributeGD {
-    /// The attribute's display name.
-    #[func]
-    fn get_attribute_name(&self) -> GString {
-        self.attr_name.clone()
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyAttribute API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Maximum number of distinct values an attribute may hold
-    /// (canonical `MAX_VALUES` constant).
-    #[constant]
-    const MAX_VALUES: i64 = 256;
-
-    /// Returns the default value of the attribute (canonical
-    /// `get_default_value`). Stored faithfully; the base class defaults to 0.
-    #[func]
-    fn get_default_value(&self) -> i32 {
-        self.default_value_value
-    }
-
-    /// Returns the number of distinct values the attribute can take (canonical
-    /// `get_value_count`). Stored faithfully; the base class defaults to 1.
-    #[func]
-    fn get_value_count(&self) -> i32 {
-        self.value_count_value
-    }
-
-    /// Returns `true` if this attribute represents a rotation (canonical
-    /// `is_rotation`). Stored faithfully; the base class defaults to `false`.
-    #[func]
-    fn is_rotation(&self) -> bool {
-        self.is_rotation_value
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyAttributeAxisGD
-// ---------------------------------------------------------------------------
-/// Axis attribute for blocky types (X/Y/Z). The functional API reports the
-/// axis as an integer (0=X, 1=Y, 2=Z).
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyAttributeAxis)]
-pub struct VoxelBlockyAttributeAxisGD {
-    base: Base<Resource>,
-    axis: i32,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyAttributeAxis property (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-    horizontal_only_value: bool,
-    /// The pinned GDScript-facing `horizontal_only` property.
-    #[var(get = is_horizontal_only, set = set_horizontal_only)]
-    horizontal_only: PhantomVar<bool>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyAttributeAxisGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            axis: 0,
-            horizontal_only_value: false,
-            horizontal_only: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyAttributeAxisGD {
-    /// Get the axis (0=X, 1=Y, 2=Z).
-    #[func]
-    fn get_axis(&self) -> i32 {
-        self.axis
-    }
-
-    /// Set the axis (clamped 0-2).
-    #[func]
-    fn set_axis(&mut self, axis: i32) {
-        self.axis = axis.clamp(0, 2);
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyAttributeAxis API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Axis enum value: X axis (canonical `AXIS_X`).
-    #[constant]
-    const AXIS_X: i64 = 0;
-    /// Axis enum value: Y axis (canonical `AXIS_Y`).
-    #[constant]
-    const AXIS_Y: i64 = 1;
-    /// Axis enum value: Z axis (canonical `AXIS_Z`).
-    #[constant]
-    const AXIS_Z: i64 = 2;
-    /// Axis enum value: sentinel count of axes (canonical `AXIS_COUNT`).
-    #[constant]
-    const AXIS_COUNT: i64 = 3;
-
-    /// Returns the axis index (0=X, 1=Y, 2=Z) of the dominant component of the
-    /// given vector (canonical `from_vec3`). A zero vector resolves to X.
-    #[func]
-    #[allow(clippy::wrong_self_convention)]
-    fn from_vec3(&self, v: Vector3) -> i32 {
-        let ax = v.x.abs();
-        let ay = v.y.abs();
-        let az = v.z.abs();
-        if ay >= ax && ay >= az {
-            1
-        } else if az >= ax {
-            2
-        } else {
-            0
-        }
-    }
-
-    /// Getter for the canonical `horizontal_only` property.
-    #[func]
-    fn is_horizontal_only(&self) -> bool {
-        self.horizontal_only_value
-    }
-
-    /// Setter for the canonical `horizontal_only` property.
-    #[func]
-    fn set_horizontal_only(&mut self, enabled: bool) {
-        self.horizontal_only_value = enabled;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyAttributeRotationGD
-// ---------------------------------------------------------------------------
-/// Rotation attribute for blocky types (0-360 degrees). The functional API
-/// normalizes the rotation to [0, 360).
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyAttributeRotation)]
-pub struct VoxelBlockyAttributeRotationGD {
-    base: Base<Resource>,
-    rotation_degrees: i32,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyAttributeRotation property (upstream 5828cbeb).
-    // Upstream names the property `horizontal_only` but exposes it through
-    // `is_horizontal_roll_enabled` / `set_horizontal_roll_enabled`.
-    // -----------------------------------------------------------------
-    horizontal_only_value: bool,
-    /// The pinned GDScript-facing `horizontal_only` property.
-    #[var(get = is_horizontal_roll_enabled, set = set_horizontal_roll_enabled)]
-    horizontal_only: PhantomVar<bool>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyAttributeRotationGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            rotation_degrees: 0,
-            horizontal_only_value: false,
-            horizontal_only: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyAttributeRotationGD {
-    /// Get the rotation in degrees (normalized to [0, 360)).
-    #[func]
-    fn get_rotation(&self) -> i32 {
-        self.rotation_degrees.rem_euclid(360)
-    }
-
-    /// Set the rotation in degrees.
-    #[func]
-    fn set_rotation(&mut self, degrees: i32) {
-        self.rotation_degrees = degrees;
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyAttributeRotation API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Getter for the canonical `horizontal_only` property (exposed as
-    /// `is_horizontal_roll_enabled` upstream).
-    #[func]
-    fn is_horizontal_roll_enabled(&self) -> bool {
-        self.horizontal_only_value
-    }
-
-    /// Setter for the canonical `horizontal_only` property (exposed as
-    /// `set_horizontal_roll_enabled` upstream).
-    #[func]
-    fn set_horizontal_roll_enabled(&mut self, enabled: bool) {
-        self.horizontal_only_value = enabled;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyAttributeDirectionGD
-// ---------------------------------------------------------------------------
-/// Direction attribute for blocky types (cardinal direction). The functional
-/// API reports the direction name.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyAttributeDirection)]
-pub struct VoxelBlockyAttributeDirectionGD {
-    base: Base<Resource>,
-    direction: i32,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyAttributeDirection property (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-    horizontal_only_value: bool,
-    /// The pinned GDScript-facing `horizontal_only` property.
-    #[var(get = is_horizontal_only, set = set_horizontal_only)]
-    horizontal_only: PhantomVar<bool>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyAttributeDirectionGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            direction: 0,
-            horizontal_only_value: false,
-            horizontal_only: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyAttributeDirectionGD {
-    /// Get the direction name (0=North, 1=East, 2=South, 3=West).
-    #[func]
-    fn get_direction_name(&self) -> GString {
-        match self.direction {
-            0 => "North".to_godot(),
-            1 => "East".to_godot(),
-            2 => "South".to_godot(),
-            3 => "West".to_godot(),
-            _ => "Unknown".to_godot(),
-        }
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyAttributeDirection API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Direction enum value: -X face (canonical `DIR_NEGATIVE_X`).
-    #[constant]
-    const DIR_NEGATIVE_X: i64 = 0;
-    /// Direction enum value: +X face (canonical `DIR_POSITIVE_X`).
-    #[constant]
-    const DIR_POSITIVE_X: i64 = 1;
-    /// Direction enum value: -Y face (canonical `DIR_NEGATIVE_Y`).
-    #[constant]
-    const DIR_NEGATIVE_Y: i64 = 2;
-    /// Direction enum value: +Y face (canonical `DIR_POSITIVE_Y`).
-    #[constant]
-    const DIR_POSITIVE_Y: i64 = 3;
-    /// Direction enum value: -Z face (canonical `DIR_NEGATIVE_Z`).
-    #[constant]
-    const DIR_NEGATIVE_Z: i64 = 4;
-    /// Direction enum value: +Z face (canonical `DIR_POSITIVE_Z`).
-    #[constant]
-    const DIR_POSITIVE_Z: i64 = 5;
-    /// Direction enum value: sentinel count of directions (canonical
-    /// `DIR_COUNT`).
-    #[constant]
-    const DIR_COUNT: i64 = 6;
-
-    /// Returns the face direction (0..5) the given vector points the most
-    /// towards (canonical `from_vec3`). A zero vector resolves to
-    /// `DIR_NEGATIVE_X` (0).
-    #[func]
-    #[allow(clippy::wrong_self_convention)]
-    fn from_vec3(&self, v: Vector3) -> i32 {
-        let ax = v.x.abs();
-        let ay = v.y.abs();
-        let az = v.z.abs();
-        if ay >= ax && ay >= az {
-            if v.y >= 0.0 {
-                3
-            } else {
-                2
-            }
-        } else if az >= ax {
-            if v.z >= 0.0 {
-                5
-            } else {
-                4
-            }
-        } else if v.x >= 0.0 {
-            1
-        } else {
-            0
-        }
-    }
-
-    /// Getter for the canonical `horizontal_only` property.
-    #[func]
-    fn is_horizontal_only(&self) -> bool {
-        self.horizontal_only_value
-    }
-
-    /// Setter for the canonical `horizontal_only` property.
-    #[func]
-    fn set_horizontal_only(&mut self, enabled: bool) {
-        self.horizontal_only_value = enabled;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyAttributeCustomGD
-// ---------------------------------------------------------------------------
-/// Custom attribute for blocky types (user-defined data). The functional API
-/// stores/retrieves a custom integer value.
-#[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyAttributeCustom)]
-pub struct VoxelBlockyAttributeCustomGD {
-    base: Base<Resource>,
-    custom_value: i64,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyAttributeCustom properties (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-    attribute_name_value: StringName,
-    default_value_value: i32,
-    value_count_value: i32,
-    /// Per-value display names keyed by value index.
-    value_names: HashMap<i32, StringName>,
-    /// The pinned GDScript-facing `attribute_name` property.
-    #[var(get = get_attribute_name, set = set_attribute_name)]
-    attribute_name: PhantomVar<StringName>,
-    /// The pinned GDScript-facing `default_value` property.
-    #[var(get = get_default_value, set = set_default_value)]
-    default_value: PhantomVar<i32>,
-    /// The pinned GDScript-facing `value_count` property.
-    #[var(get = get_value_count, set = set_value_count)]
-    value_count: PhantomVar<i32>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyAttributeCustomGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            custom_value: 0,
-            attribute_name_value: StringName::default(),
-            default_value_value: 0,
-            value_count_value: 2,
-            value_names: HashMap::new(),
-            attribute_name: PhantomVar::default(),
-            default_value: PhantomVar::default(),
-            value_count: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyAttributeCustomGD {
-    /// Get the custom value.
-    #[func]
-    fn get_custom_value(&self) -> i64 {
-        self.custom_value
-    }
-
-    /// Set the custom value.
-    #[func]
-    fn set_custom_value(&mut self, value: i64) {
-        self.custom_value = value;
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyAttributeCustom API (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-
-    /// Assigns a display name to one of the attribute's values (canonical
-    /// `set_value_name`).
-    #[func]
-    fn set_value_name(&mut self, value: i32, value_name: StringName) {
-        if value < 0 {
-            godot_error!("VoxelBlockyAttributeCustom.set_value_name: value must be >= 0");
-            return;
-        }
-        self.value_names.insert(value, value_name);
-    }
-
-    /// Getter for the canonical `attribute_name` property.
-    #[func]
-    fn get_attribute_name(&self) -> StringName {
-        self.attribute_name_value.clone()
-    }
-
-    /// Setter for the canonical `attribute_name` property.
-    #[func]
-    fn set_attribute_name(&mut self, name: StringName) {
-        self.attribute_name_value = name;
-    }
-
-    /// Getter for the canonical `default_value` property.
-    #[func]
-    fn get_default_value(&self) -> i32 {
-        self.default_value_value
-    }
-
-    /// Setter for the canonical `default_value` property.
-    #[func]
-    fn set_default_value(&mut self, value: i32) {
-        if value < 0 {
-            godot_error!("VoxelBlockyAttributeCustom.set_default_value: value must be >= 0");
-            return;
-        }
-        self.default_value_value = value;
-    }
-
-    /// Getter for the canonical `value_count` property.
-    #[func]
-    fn get_value_count(&self) -> i32 {
-        self.value_count_value
-    }
-
-    /// Setter for the canonical `value_count` property.
-    #[func]
-    fn set_value_count(&mut self, count: i32) {
-        if count < 0 {
-            godot_error!("VoxelBlockyAttributeCustom.set_value_count: count must be >= 0");
-            return;
-        }
-        if count > VoxelBlockyAttributeGD::MAX_VALUES as i32 {
-            godot_error!(
-                "VoxelBlockyAttributeCustom.set_value_count: count must be <= MAX_VALUES (256)"
-            );
-            return;
-        }
-        self.value_count_value = count;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBlockyTypeLibraryGD
-// ---------------------------------------------------------------------------
-/// A library of blocky types (vs models). Used by the type-based blocky mesher.
+/// Move-and-slide against the boxes of blocky voxels, like Minecraft physics.
+/// Keep one per character and ask it, every frame, how far the character may
+/// move:
 ///
-/// Wraps [`voxel_core::meshers::blocky::BakedLibrary`] — the real model table
-/// consumed by the blocky mesher. `add_color_type` appends a solid-color model
-/// and `get_type_count` reports how many types are registered.
+/// ```gdscript
+/// var motion = Vector3(0, 0, -10 * delta) # move forward
+/// motion = box_mover.get_motion(character_position, motion, character_aabb, terrain)
+/// character_position += motion
+/// ```
+///
+/// Wraps [`voxel_core::edition::box_mover::BoxMover`]. The terrain's mesher
+/// decides what is solid: the collision boxes of blocky models, or a full
+/// cube for every non-empty voxel of the cubes mesher. A smooth terrain has no
+/// boxes, so nothing stops the box there.
 #[derive(GodotClass)]
-#[class(base = Resource, tool, rename = VoxelBlockyTypeLibrary)]
-pub struct VoxelBlockyTypeLibraryGD {
-    base: Base<Resource>,
-    /// Number of registered types (plain field; exposed via `get_type_count`
-    /// #[func] to avoid a `#[var]` auto-getter collision).
-    type_count: i32,
-    /// The real baked model table. Kept in sync with `type_count`.
-    library: voxel_core::meshers::blocky::BakedLibrary,
-    // -----------------------------------------------------------------
-    // Pinned VoxelBlockyTypeLibrary properties (upstream 5828cbeb).
-    // -----------------------------------------------------------------
-    /// Canonical `types` property backing field.
-    types_value: Array<Gd<VoxelBlockyTypeGD>>,
-    /// Canonical `_id_map_data` property backing field (name list).
-    id_map_data: PackedStringArray,
-    /// name -> default model index (built from `_id_map_data`).
-    id_map: HashMap<String, i32>,
-    /// The pinned GDScript-facing `types` property.
-    #[var(get = get_types, set = set_types)]
-    types: PhantomVar<Array<Gd<VoxelBlockyTypeGD>>>,
-    /// The pinned GDScript-facing `_id_map_data` property.
-    #[var(get = _get_id_map_data, set = _set_id_map_data)]
-    _id_map_data_prop: PhantomVar<PackedStringArray>,
-}
-#[godot_api]
-impl IResource for VoxelBlockyTypeLibraryGD {
-    fn init(base: Base<Resource>) -> Self {
-        Self {
-            base,
-            type_count: 0,
-            library: voxel_core::meshers::blocky::BakedLibrary::default(),
-            types_value: Array::new(),
-            id_map_data: PackedStringArray::new(),
-            id_map: HashMap::new(),
-            types: PhantomVar::default(),
-            _id_map_data_prop: PhantomVar::default(),
-        }
-    }
-}
-
-#[godot_api]
-impl VoxelBlockyTypeLibraryGD {
-    /// Append a solid-color blocky type and return its id (the index of the
-    /// new model). Mirrors the C++ `VoxelBlockyTypeLibrary::add_type`.
-    #[func]
-    fn add_color_type(&mut self, r: f32, g: f32, b: f32, a: f32) -> i32 {
-        if validate_finite_float(r).is_err()
-            || validate_finite_float(g).is_err()
-            || validate_finite_float(b).is_err()
-            || validate_finite_float(a).is_err()
-        {
-            godot_error!("VoxelBlockyTypeLibrary.add_color_type: colors must be finite");
-            return -1;
-        }
-        let Ok(id) = i32::try_from(self.library.models.len()) else {
-            godot_error!("VoxelBlockyTypeLibrary.add_color_type: too many models");
-            return -1;
-        };
-        let model = voxel_core::meshers::blocky::BakedModel {
-            color: voxel_core::math::Color::new(r, g, b, a),
-            empty: false,
-            ..voxel_core::meshers::blocky::BakedModel::default()
-        };
-        self.library.models.push(model);
-        self.type_count = i32::try_from(self.library.models.len()).unwrap_or(i32::MAX);
-        id
-    }
-
-    /// Returns the number of registered types (read-only `#[var]` mirror).
-    #[func]
-    fn get_type_count(&self) -> i32 {
-        self.type_count
-    }
-
-    /// Returns `true` if the type at `id` exists in the library.
-    #[func]
-    fn has_type(&self, id: i32) -> bool {
-        let Ok(id) = u32::try_from(id) else {
-            godot_error!("VoxelBlockyTypeLibrary.has_type: id must be non-negative");
-            return false;
-        };
-        self.library.has_model(id)
-    }
-
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelBlockyTypeLibrary API (upstream 5828cbeb).
-    // The type-library runtime is partially ported; the canonical surface
-    // stores the id map and types faithfully. Lookup methods return the
-    // stored model index or -1 when the name is unknown.
-    // -----------------------------------------------------------------
-
-    /// Getter for the canonical `types` property.
-    #[func]
-    fn get_types(&self) -> Array<Gd<VoxelBlockyTypeGD>> {
-        self.types_value.clone()
-    }
-
-    #[func]
-    fn set_types(&mut self, types: Array<Gd<VoxelBlockyTypeGD>>) {
-        self.types_value = types;
-        self.type_count = i32::try_from(self.types_value.len()).unwrap_or(i32::MAX);
-    }
-
-    /// Getter for the canonical `_id_map_data` property.
-    #[func]
-    fn _get_id_map_data(&self) -> PackedStringArray {
-        self.id_map_data.clone()
-    }
-
-    /// Setter for the canonical `_id_map_data` property. Rebuilds the internal
-    /// name -> index map (the index is the position in the array).
-    #[func]
-    fn _set_id_map_data(&mut self, data: PackedStringArray) {
-        self.id_map = HashMap::new();
-        for (index, name) in data.as_slice().iter().enumerate() {
-            if let Ok(index) = i32::try_from(index) {
-                self.id_map.insert(name.to_string(), index);
-            }
-        }
-        self.id_map_data = data;
-    }
-
-    /// Default model index for a type name (canonical
-    /// `get_model_index_default`). -1 if the name is unknown.
-    #[func]
-    fn get_model_index_default(&self, type_name: StringName) -> i32 {
-        self.id_map
-            .get(type_name.to_string().as_str())
-            .copied()
-            .unwrap_or(-1)
-    }
-
-    /// Model index for a type name and a single attribute value (canonical
-    /// `get_model_index_single_attribute`). Attribute-based selection is not
-    /// yet modelled, so this returns the default index.
-    #[func]
-    fn get_model_index_single_attribute(
-        &self,
-        type_name: StringName,
-        _attrib_value: Variant,
-    ) -> i32 {
-        self.get_model_index_default(type_name)
-    }
-
-    /// Model index for a type name and a set of attributes (canonical
-    /// `get_model_index_with_attributes`). Attribute-based selection is not
-    /// yet modelled, so this returns the default index.
-    #[func]
-    fn get_model_index_with_attributes(
-        &self,
-        type_name: StringName,
-        _attribs_dict: VarDictionary,
-    ) -> i32 {
-        self.get_model_index_default(type_name)
-    }
-
-    /// Gets the type resource registered under a name (canonical
-    /// `get_type_from_name`). Returns null if not found.
-    #[func]
-    fn get_type_from_name(&self, type_name: StringName) -> Option<Gd<VoxelBlockyTypeGD>> {
-        let target = type_name.to_string();
-        for i in 0..self.types_value.len() {
-            if let Some(t) = self.types_value.get(i) {
-                if t.bind().name.to_string() == target {
-                    return Some(t);
-                }
-            }
-        }
-        None
-    }
-
-    /// Returns `[type_name, {attribute: value, ...}]` for a model index
-    /// (canonical `get_type_name_and_attributes_from_model_index`). Returns an
-    /// empty array if the index is unknown.
-    #[func]
-    fn get_type_name_and_attributes_from_model_index(&self, model_index: i32) -> Array<Variant> {
-        let mut result: Array<Variant> = Array::new();
-        for (name, idx) in &self.id_map {
-            if *idx == model_index {
-                result.push(&name.clone().to_godot().to_variant());
-                return result;
-            }
-        }
-        result
-    }
-
-    /// Replaces the id map from a JSON object string of `{"name": index}`
-    /// pairs (canonical `load_id_map_from_json`). A minimal hand parser
-    /// handles flat objects of string keys to integer values. Returns true
-    /// on success.
-    #[func]
-    fn load_id_map_from_json(&mut self, json: GString) -> bool {
-        let src = json.to_string();
-        let pairs = match parse_flat_json_object_i32(&src) {
-            Ok(pairs) => pairs,
-            Err(msg) => {
-                godot_error!("VoxelBlockyTypeLibrary.load_id_map_from_json: {msg}");
-                return false;
-            }
-        };
-        self.id_map.clear();
-        for (name, index) in &pairs {
-            self.id_map.insert(name.clone(), *index);
-        }
-        let mut names: Vec<String> = pairs.into_iter().map(|(n, _)| n).collect();
-        names.sort_by_key(|n| self.id_map.get(n).copied().unwrap_or(0));
-        self.id_map_data = PackedStringArray::from(
-            names
-                .iter()
-                .map(|n| n.clone().to_godot())
-                .collect::<Vec<_>>()
-                .as_slice(),
-        );
-        true
-    }
-
-    /// Replaces the id map from a string array (canonical
-    /// `load_id_map_from_string_array`). The index is the position in the
-    /// array. Returns true on success.
-    #[func]
-    fn load_id_map_from_string_array(&mut self, str_array: PackedStringArray) -> bool {
-        self._set_id_map_data(str_array);
-        true
-    }
-
-    /// Serialises the id map to a JSON object (canonical
-    /// `serialize_id_map_to_json`).
-    #[func]
-    fn serialize_id_map_to_json(&self) -> GString {
-        let mut entries: Vec<(&String, i32)> = self.id_map.iter().map(|(k, v)| (k, *v)).collect();
-        entries.sort();
-        let mut out = String::from('{');
-        for (i, (name, index)) in entries.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push('"');
-            // Escape the minimal set required for round-tripping simple names.
-            for ch in name.chars() {
-                match ch {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    c => out.push(c),
-                }
-            }
-            out.push_str("\":");
-            out.push_str(&index.to_string());
-        }
-        out.push('}');
-        out.to_godot()
-    }
-
-    /// Serialises the id map to a string array (canonical
-    /// `serialize_id_map_to_string_array`).
-    #[func]
-    fn serialize_id_map_to_string_array(&self) -> PackedStringArray {
-        self.id_map_data.clone()
-    }
-}
-
-impl VoxelBlockyTypeLibraryGD {
-    /// Borrow the underlying [`BakedLibrary`]. Used by sibling binding classes
-    /// (the blocky mesher resource) that need direct access to run the blocky
-    /// mesher without round-tripping through Godot calls.
-    #[allow(dead_code)]
-    pub fn core_library(&self) -> &voxel_core::meshers::blocky::BakedLibrary {
-        &self.library
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VoxelBoxMoverGD — Node for box-based terrain editing
-// ---------------------------------------------------------------------------
-/// A `Node3D` that moves a box through terrain, editing voxels in its path.
-/// Wraps [`voxel_core::edition::ops::VoxelToolBuffer::do_box`] — `carve_path`
-/// stamps a box at each integer step from the node's position to a target,
-/// returning the number of voxels edited.
-#[derive(GodotClass)]
-#[class(base = Node3D, tool, rename = VoxelBoxMover)]
+#[class(base = RefCounted, tool, rename = VoxelBoxMover)]
 pub struct VoxelBoxMoverGD {
-    base: Base<Node3D>,
-    /// Half-size of the stamping box (voxel units).
-    #[var]
-    box_size: f32,
-    /// Collision mask used to detect collidable voxels (backing field for the
-    /// canonical `collision_mask` property). Bit `i` selects voxel id `i`.
-    collision_mask_value: i32,
-    /// Maximum height climbable as stairs (backing field for the canonical
-    /// `max_step_height` property).
-    max_step_height_value: f32,
-    /// Whether step climbing is enabled (backing field for the canonical
-    /// `step_climbing_enabled` property).
-    step_climbing_enabled_value: bool,
-    /// Records whether the last `get_motion` call climbed a step.
-    has_stepped_up_value: bool,
+    base: Base<RefCounted>,
+    mover: voxel_core::edition::box_mover::BoxMover,
 }
 #[godot_api]
-impl INode3D for VoxelBoxMoverGD {
-    fn init(base: Base<Node3D>) -> Self {
+impl IRefCounted for VoxelBoxMoverGD {
+    fn init(base: Base<RefCounted>) -> Self {
         Self {
             base,
-            box_size: 2.0,
-            collision_mask_value: 1,
-            max_step_height_value: 0.0,
-            step_climbing_enabled_value: false,
-            has_stepped_up_value: false,
+            mover: voxel_core::edition::box_mover::BoxMover::new(),
         }
     }
+}
+
+/// How the terrain's voxels get in the way, when they do.
+fn box_mover_source(
+    collision: &crate::voxel_tool::TerrainCollision,
+) -> Option<voxel_core::edition::box_mover::CollisionSource<'_>> {
+    use voxel_core::edition::box_mover::CollisionSource;
+    match collision {
+        crate::voxel_tool::TerrainCollision::Blocky(library) => {
+            Some(CollisionSource::Blocky(library))
+        }
+        crate::voxel_tool::TerrainCollision::FullCubes { channel } => {
+            Some(CollisionSource::FullCubes { channel: *channel })
+        }
+        crate::voxel_tool::TerrainCollision::Smooth => {
+            godot_error!(
+                "VoxelBoxMover: the terrain's mesher gives no boxes to collide with; use blocky or cubes voxels"
+            );
+            None
+        }
+    }
+}
+
+fn report_box_mover_error(error: voxel_core::edition::box_mover::BoxMoverError, caller: &str) {
+    use voxel_core::edition::box_mover::BoxMoverError;
+    match error {
+        BoxMoverError::NonFiniteInput => {
+            godot_error!(
+                "VoxelBoxMover.{caller}: the box, its motion or the step height is not a number"
+            );
+        }
+        BoxMoverError::QueryTooLarge => {
+            godot_error!(
+    "VoxelBoxMover.{caller}: the box, its motion and the step height reach over more voxels than one query may read"
+    );
+        }
+        BoxMoverError::SingularTransform => {
+            godot_error!("VoxelBoxMover.{caller}: the terrain's transform cannot be inverted");
+        }
+    }
+}
+
+fn report_terrain_query_error(error: crate::voxel_tool::TerrainQueryError, caller: &str) {
+    use crate::voxel_tool::TerrainQueryError;
+    match error {
+        TerrainQueryError::NotATerrain => {
+            godot_error!(
+                "VoxelBoxMover.{caller}: the terrain must be a VoxelTerrain or a VoxelLodTerrain"
+            );
+        }
+        TerrainQueryError::NotReady => {
+            godot_error!("VoxelBoxMover.{caller}: the terrain is not in the tree or not ready yet");
+        }
+    }
+}
+
+fn is_finite_vector(v: Vector3) -> bool {
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
 #[godot_api]
 impl VoxelBoxMoverGD {
-    /// Stamp a solid box at each integer step along the line from the node's
-    /// current position to `(target_x,target_y,target_z)` into a
-    /// `VoxelBufferGD`'s Type channel. `origin_x` offsets the stamp into the
-    /// buffer's local space. Returns the number of steps stamped, or -1 if
-    /// `buffer` is not a `VoxelBufferGD`.
-    #[func]
-    fn carve_path(
-        &self,
-        buffer: Gd<RefCounted>,
-        origin_x: i32,
-        target_x: i32,
-        target_y: i32,
-        target_z: i32,
-    ) -> i64 {
-        let Ok(mut buf) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
-            return -1;
-        };
-        let Ok(box_size) = validate_finite_nonnegative_float(self.box_size) else {
-            godot_error!("VoxelBoxMover.carve_path: box size must be finite and non-negative");
-            return -1;
-        };
-        let Ok(half) = floor_to_i32(box_size) else {
-            godot_error!("VoxelBoxMover.carve_path: box size must be finite and within i32 range");
-            return -1;
-        };
-        const TYPE_CHANNEL: usize = 0;
-        let start = self.base().get_position();
-        let (Ok(sx), Ok(sy), Ok(sz)) = (
-            floor_to_i32(start.x),
-            floor_to_i32(start.y),
-            floor_to_i32(start.z),
-        ) else {
-            godot_error!(
-                "VoxelBoxMover.carve_path: start position must be finite and within i32 range"
-            );
-            return -1;
-        };
-
-        // Walk integer steps from start to target (DDA on the longest axis).
-        let dx = i64::from(target_x) - i64::from(sx);
-        let dy = i64::from(target_y) - i64::from(sy);
-        let dz = i64::from(target_z) - i64::from(sz);
-        let steps = dx.abs().max(dy.abs()).max(dz.abs()).max(1);
-        if validate_carve_path_steps(steps).is_err() {
-            godot_error!("VoxelBoxMover.carve_path: path length exceeds MAX_CARVE_PATH_STEPS");
-            return -1;
-        }
-        let size = {
-            let bound = buf.bind();
-            bound.core_buffer().size()
-        };
-        let Ok(max_stamp_volume) = max_clipped_stamp_volume(half, size) else {
-            godot_error!("VoxelBoxMover.carve_path: clipped stamp volume overflow");
-            return -1;
-        };
-        if validate_carve_path_work(steps, max_stamp_volume).is_err() {
-            godot_error!(
-                "VoxelBoxMover.carve_path: combined path and stamp workload exceeds the script workload limit"
-            );
-            return -1;
-        }
-        let start = voxel_core::math::Vector3i::new(sx, sy, sz);
-        let target = voxel_core::math::Vector3i::new(target_x, target_y, target_z);
-        if validate_carve_path_stamp_range(start, target, origin_x, half).is_err() {
-            godot_error!("VoxelBoxMover.carve_path: stamp position exceeds i32 range");
-            return -1;
-        }
-
-        // Precompute every box before taking a mutable buffer borrow. Besides
-        // keeping all validation ahead of mutation, this ensures an unexpected
-        // coordinate conversion failure cannot leave a partially carved path.
-        let Some(stamp_count) = steps.checked_add(1) else {
-            godot_error!("VoxelBoxMover.carve_path: path stamp count overflow");
-            return -1;
-        };
-        let Ok(stamp_capacity) = usize::try_from(stamp_count) else {
-            godot_error!("VoxelBoxMover.carve_path: path stamp count overflow");
-            return -1;
-        };
-        let mut stamps = Vec::with_capacity(stamp_capacity);
-        for i in 0..=steps {
-            let cx = i128::from(sx)
-                + (i128::from(dx) * i128::from(i)) / i128::from(steps)
-                + i128::from(origin_x);
-            let cy = i128::from(sy) + (i128::from(dy) * i128::from(i)) / i128::from(steps);
-            let cz = i128::from(sz) + (i128::from(dz) * i128::from(i)) / i128::from(steps);
-            let (Ok(min_x), Ok(min_y), Ok(min_z), Ok(max_x), Ok(max_y), Ok(max_z)) = (
-                i32::try_from(cx - i128::from(half)),
-                i32::try_from(cy - i128::from(half)),
-                i32::try_from(cz - i128::from(half)),
-                i32::try_from(cx + i128::from(half)),
-                i32::try_from(cy + i128::from(half)),
-                i32::try_from(cz + i128::from(half)),
-            ) else {
-                godot_error!("VoxelBoxMover.carve_path: stamp position exceeds i32 range");
-                return -1;
-            };
-            let min = voxel_core::math::Vector3i::new(min_x, min_y, min_z);
-            let max = voxel_core::math::Vector3i::new(max_x, max_y, max_z);
-            stamps.push((min, max));
-        }
-        let Ok(stamped) = i64::try_from(stamps.len()) else {
-            godot_error!("VoxelBoxMover.carve_path: path stamp count overflow");
-            return -1;
-        };
-
-        let mut bound = buf.bind_mut();
-        let core = bound.core_buffer_mut();
-        let mut tool = voxel_core::edition::ops::VoxelToolBuffer::new(core, TYPE_CHANNEL);
-        for (min, max) in stamps {
-            tool.do_box(min, max);
-        }
-        stamped
-    }
-
-    // ----- Canonical pinned methods (upstream 5828cbeb: VoxelBoxMover.xml) -----
-
-    /// Collision mask used to detect collidable voxels. Matches
-    /// `VoxelBoxMover::get_collision_mask`.
+    /// Bits a model's `collision_mask` must share with this one for the model
+    /// to block the box. Upstream default: every bit.
     #[func]
     fn get_collision_mask(&self) -> i32 {
-        self.collision_mask_value
+        self.mover.collision_mask() as i32
     }
 
-    /// Set the collision mask used to detect collidable voxels. Only voxels
-    /// sharing at least one bit between the masks are detected. Matches
-    /// `VoxelBoxMover::set_collision_mask`.
     #[func]
     fn set_collision_mask(&mut self, mask: i32) {
-        self.collision_mask_value = mask;
+        self.mover.set_collision_mask(mask as u32);
     }
 
-    /// Maximum height that can be climbed like stairs. Matches
-    /// `VoxelBoxMover::get_max_step_height`.
+    /// Highest step the box climbs when step climbing is enabled. Upstream
+    /// default 0.5.
     #[func]
     fn get_max_step_height(&self) -> f32 {
-        self.max_step_height_value
+        self.mover.max_step_height()
     }
 
-    /// Set the maximum climbable step height. Matches
-    /// `VoxelBoxMover::set_max_step_height`.
     #[func]
     fn set_max_step_height(&mut self, height: f32) {
-        if validate_finite_float(height).is_err() || height < 0.0 {
+        if !height.is_finite() || height < 0.0 {
             godot_error!(
                 "VoxelBoxMover.set_max_step_height: height must be finite and non-negative"
             );
             return;
         }
-        self.max_step_height_value = height;
+        self.mover.set_max_step_height(height);
     }
 
-    /// Whether step climbing is enabled. Matches
-    /// `VoxelBoxMover::is_step_climbing_enabled`.
+    /// Whether the box climbs steps up to `max_step_height`. Off by default.
     #[func]
     fn is_step_climbing_enabled(&self) -> bool {
-        self.step_climbing_enabled_value
+        self.mover.is_step_climbing_enabled()
     }
 
-    /// Toggle step climbing. When enabled, `get_motion` attempts to climb small
-    /// steps. Matches `VoxelBoxMover::set_step_climbing_enabled`.
     #[func]
     fn set_step_climbing_enabled(&mut self, enabled: bool) {
-        self.step_climbing_enabled_value = enabled;
+        self.mover.set_step_climbing_enabled(enabled);
     }
 
-    /// Whether the last `get_motion` call caused step climbing. Matches
-    /// `VoxelBoxMover::has_stepped_up`.
+    /// Whether the last `get_motion` climbed a step. The motion then points
+    /// up too, so the box lands on top of the step.
     #[func]
     fn has_stepped_up(&self) -> bool {
-        self.has_stepped_up_value
+        self.mover.has_stepped_up()
     }
 
-    /// Given a motion vector, returns a modified vector telling how much to
-    /// move the character. The engine's move-and-slide implementation isn't
-    /// ported, so this returns the original motion unchanged (no collision
-    /// resolution) and records no step climb. Matches `VoxelBoxMover::get_motion`.
+    /// How far the box may move. `aabb` is the character's box around the
+    /// origin and `pos` places it in the world; `motion` is what it wants to
+    /// move this frame. The result is the part of `motion` that is free: the
+    /// box slides along what blocks it, in world space, and stops a hair
+    /// short of it. On an invalid input nothing moves.
     #[func]
     fn get_motion(
         &mut self,
-        _pos: Vector3,
+        pos: Vector3,
         motion: Vector3,
-        _aabb: Aabb,
-        _terrain: Gd<Object>,
+        aabb: Aabb,
+        terrain: Option<Gd<Node>>,
     ) -> Vector3 {
-        // No collision resolution is available in the port; the motion is
-        // returned unmodified. Reset step-climb state every call.
-        self.has_stepped_up_value = false;
-        motion
+        self.mover.forget_step();
+        if !is_finite_vector(pos)
+            || !is_finite_vector(motion)
+            || !is_finite_vector(aabb.position)
+            || !is_finite_vector(aabb.size)
+        {
+            godot_error!("VoxelBoxMover.get_motion: position, motion and box must be finite");
+            return Vector3::ZERO;
+        }
+        let low = aabb.position + pos;
+        let core_box = voxel_core::meshers::blocky::Aabb::new(
+            crate::voxel_tool::to_core_vec3(low),
+            crate::voxel_tool::to_core_vec3(low + aabb.size),
+        );
+        let wanted = crate::voxel_tool::to_core_vec3(motion);
+        let Some(terrain) = terrain else {
+            godot_error!("VoxelBoxMover.get_motion: the terrain is missing; nothing moves");
+            return Vector3::ZERO;
+        };
+        let result =
+            crate::voxel_tool::with_terrain_query(&terrain, |access, collision, to_world| {
+                match box_mover_source(&collision) {
+                    Some(source) => self
+                        .mover
+                        .get_motion(core_box, wanted, access, source, to_world),
+                    // Nothing to collide with: the motion goes on unopposed.
+                    None => Ok(wanted),
+                }
+            });
+        match result {
+            Ok(Ok(motion)) => Vector3::new(motion.x, motion.y, motion.z),
+            Ok(Err(error)) => {
+                report_box_mover_error(error, "get_motion");
+                Vector3::ZERO
+            }
+            Err(error) => {
+                report_terrain_query_error(error, "get_motion");
+                Vector3::ZERO
+            }
+        }
     }
 
-    /// Tests whether an axis-aligned box intersects any voxel collision box.
-    /// The engine's blocky collision query isn't ported; this performs a
-    /// functional AABB-overlap check against the box-mover's own stamping box
-    /// (centered on the node), returning whether they overlap. Matches
-    /// `VoxelBoxMover::intersects`.
+    /// Whether the world-space box `aabb` overlaps any voxel collision box.
+    /// Boxes that merely touch do not overlap: floating-point error can make
+    /// a box resting exactly on the ground count as touching it, so shrink
+    /// it a little if that is unwanted.
     #[func]
-    fn intersects(&self, aabb: Aabb, _terrain: Gd<Object>) -> bool {
-        let center = self.base().get_position();
-        let half = self.box_size;
-        let mover_min = Vector3::new(center.x - half, center.y - half, center.z - half);
-        let mover_max = Vector3::new(center.x + half, center.y + half, center.z + half);
-        let other_min = aabb.position;
-        let other_max = aabb.position + aabb.size;
-        mover_min.x <= other_max.x
-            && mover_max.x >= other_min.x
-            && mover_min.y <= other_max.y
-            && mover_max.y >= other_min.y
-            && mover_min.z <= other_max.z
-            && mover_max.z >= other_min.z
+    fn intersects(&self, aabb: Aabb, terrain: Option<Gd<Object>>) -> bool {
+        if !is_finite_vector(aabb.position) || !is_finite_vector(aabb.size) {
+            godot_error!("VoxelBoxMover.intersects: the box must be finite");
+            return false;
+        }
+        let core_box = voxel_core::meshers::blocky::Aabb::new(
+            crate::voxel_tool::to_core_vec3(aabb.position),
+            crate::voxel_tool::to_core_vec3(aabb.position + aabb.size),
+        );
+        let Some(terrain) = terrain.filter(|terrain| terrain.is_instance_valid()) else {
+            godot_error!("VoxelBoxMover.intersects: the terrain is missing");
+            return false;
+        };
+        let Ok(node) = terrain.try_cast::<Node>() else {
+            godot_error!("VoxelBoxMover.intersects: the terrain must be a node");
+            return false;
+        };
+        match crate::voxel_tool::with_terrain_query(&node, |access, collision, to_world| {
+            match box_mover_source(&collision) {
+                Some(source) => self.mover.intersects(core_box, access, source, to_world),
+                None => Ok(false),
+            }
+        }) {
+            Ok(Ok(hit)) => hit,
+            Ok(Err(error)) => {
+                report_box_mover_error(error, "intersects");
+                false
+            }
+            Err(error) => {
+                report_terrain_query_error(error, "intersects");
+                false
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
 // VoxelAStarGrid3DGD — RefCounted for 3D pathfinding
 // ---------------------------------------------------------------------------
-/// 3D A* pathfinding grid on voxel terrain. The voxel-core pathfinding engine
-/// isn't ported yet; this binding provides a functional walkability query over
-/// a `VoxelBufferGD` — `is_walkable` checks that a cell is air while the cell
-/// below is solid (ground-walking semantics), mirroring how an A* grid would
-/// classify passable nodes.
+
+/// How long one frame may spend on a search started with `find_path_async`.
+const ASYNC_SEARCH_SLICE: std::time::Duration = std::time::Duration::from_millis(4);
+
+/// A* pathfinding for agents walking on blocky terrain. Wraps
+/// [`voxel_core::terrain::VoxelAStarGrid3D`]: voxels whose Type channel is
+/// non-zero are solid. Agents are 2 voxels tall and 1 wide, climb 1 voxel and
+/// step down up to 3. Positions are in voxels.
+///
+/// `find_path_async` spreads the search over frames of the main thread rather
+/// than using a separate thread, so the terrain is only read by the thread
+/// that owns it. The result is the same.
 #[derive(GodotClass)]
 #[class(base = RefCounted, tool, rename = VoxelAStarGrid3D)]
 pub struct VoxelAStarGrid3DGD {
     base: Base<RefCounted>,
-    /// Canonical `region` backing field: maximum search area in voxels.
+    /// The terrain searched, once `set_terrain` was called.
+    pathfinder: Option<voxel_core::terrain::VoxelAStarGrid3D>,
+    /// Maximum search area in voxels.
     region: Aabb,
-    /// Canonical `is_running_async` backing field.
+    /// Whether a search started with `find_path_async` is not finished.
     running_async: bool,
-    /// Canonical `debug_get_visited_positions` backing field (last search).
-    visited: Array<Vector3i>,
+    /// The `process_frame` signal the next slice is queued on, and the
+    /// one-shot callback queued on it.
+    poll: Option<(Signal, Callable)>,
 }
+
 #[godot_api]
 impl IRefCounted for VoxelAStarGrid3DGD {
     fn init(base: Base<RefCounted>) -> Self {
         Self {
             base,
-            // Default region covers a moderate search area (50³ is already
-            // expensive per the upstream docs).
-            region: Aabb::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(50.0, 50.0, 50.0)),
+            pathfinder: None,
+            // Upstream's default region is empty; a 50³ box is already
+            // expensive, so pick a moderate one that works out of the box.
+            region: Aabb::new(Vector3::ZERO, Vector3::new(50.0, 50.0, 50.0)),
             running_async: false,
-            visited: Array::new(),
+            poll: None,
         }
     }
 }
 
-#[godot_api]
-impl VoxelAStarGrid3DGD {
-    /// Check whether cell `(x,y,z)` in a `VoxelBufferGD` is walkable: the cell
-    /// itself is air (Type channel == 0) and the cell below is solid (≠ 0).
-    /// Returns false if `buffer` is not a `VoxelBufferGD` or out of bounds.
-    #[func]
-    fn is_walkable(&self, buffer: Gd<RefCounted>, x: i32, y: i32, z: i32) -> bool {
-        let Ok(buf) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
-            return false;
+impl Drop for VoxelAStarGrid3DGD {
+    fn drop(&mut self) {
+        let Some((signal, callable)) = self.poll.take() else {
+            return;
         };
-        let bound = buf.bind();
-        let core = bound.core_buffer();
-        if x < 0 || y < 1 || z < 0 || x >= core.size().x || y >= core.size().y || z >= core.size().z
-        {
-            return false;
-        }
-        const TYPE_CHANNEL: usize = 0;
-        let here = core.get_voxel(x, y, z, TYPE_CHANNEL);
-        let below = core.get_voxel(x, y - 1, z, TYPE_CHANNEL);
-        here == 0 && below != 0
-    }
-
-    /// Count walkable cells in a `VoxelBufferGD` (air with solid below).
-    /// Returns -1 if `buffer` is not a `VoxelBufferGD`.
-    #[func]
-    fn count_walkable(&self, buffer: Gd<RefCounted>) -> i64 {
-        let Ok(buf) = buffer.try_cast::<crate::voxel_buffer::VoxelBufferGD>() else {
-            return -1;
-        };
-        let bound = buf.bind();
-        let core = bound.core_buffer();
-        let sx = core.size().x;
-        let sy = core.size().y;
-        let sz = core.size().z;
-        const TYPE_CHANNEL: usize = 0;
-        let mut count: i64 = 0;
-        for z in 0..sz {
-            for x in 0..sx {
-                for y in 1..sy {
-                    if core.get_voxel(x, y, z, TYPE_CHANNEL) == 0
-                        && core.get_voxel(x, y - 1, z, TYPE_CHANNEL) != 0
-                    {
-                        count += 1;
-                    }
+        // The queued callback would otherwise run once against a freed object.
+        // Contain a panic here: one escaping `Drop` aborts the process.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Some(mut object) = signal.object() {
+                let name = signal.name();
+                if object.is_connected(&name, &callable) {
+                    object.disconnect(&name, &callable);
                 }
             }
+        }));
+    }
+}
+
+/// The integer voxel box an AABB covers, rounded outwards.
+fn astar_region(box_: Aabb) -> voxel_core::math::Box3i {
+    let min = box_.position;
+    let max = box_.position + box_.size;
+    voxel_core::math::Box3i::from_min_max(
+        voxel_core::math::Vector3i::new(
+            min.x.floor() as i32,
+            min.y.floor() as i32,
+            min.z.floor() as i32,
+        ),
+        voxel_core::math::Vector3i::new(
+            max.x.ceil() as i32,
+            max.y.ceil() as i32,
+            max.z.ceil() as i32,
+        ),
+    )
+}
+
+fn astar_path(path: &[voxel_core::math::Vector3i]) -> Array<Vector3i> {
+    let mut array = Array::new();
+    for position in path {
+        array.push(Vector3i::new(position.x, position.y, position.z));
+    }
+    array
+}
+
+#[godot_api]
+impl VoxelAStarGrid3DGD {
+    /// Emitted when a search started with `find_path_async` is complete.
+    /// `path` is empty when there is none.
+    #[signal]
+    fn async_search_completed(path: Array<Vector3i>);
+
+    /// The terrain searches read. It must be in the scene tree and ready.
+    #[func]
+    fn set_terrain(&mut self, terrain: Gd<crate::terrain::VoxelTerrain>) {
+        if self.running_async {
+            godot_error!("VoxelAStarGrid3D.set_terrain: a search is running, wait for `async_search_completed`");
+            return;
         }
-        count
+        let data = {
+            let node = terrain.bind();
+            match node.core() {
+                Some(core) => core.data(),
+                None => {
+                    godot_error!("VoxelAStarGrid3D.set_terrain: the terrain is not in the scene tree or not ready");
+                    return;
+                }
+            }
+        };
+        let mut pathfinder = voxel_core::terrain::VoxelAStarGrid3D::new(
+            data,
+            voxel_core::storage::ChannelId::Type.index(),
+        );
+        pathfinder.set_region(astar_region(self.region));
+        self.pathfinder = Some(pathfinder);
     }
 
-    // -----------------------------------------------------------------
-    // Canonical pinned VoxelAStarGrid3D API (upstream 5828cbeb).
-    // Blocky A* pathfinding is partial in this binding; the canonical
-    // surface stores its configuration faithfully and stubs the searches
-    // (returning empty arrays) until a terrain-backed implementation lands.
-    // -----------------------------------------------------------------
-
-    /// Sets the maximum region limit that will be considered for pathfinding,
-    /// in voxels (canonical `set_region`).
+    /// The largest volume searched, in voxels. Endpoints outside it find no
+    /// path. Searches get more expensive with the cube of its size.
     #[func]
-    fn set_region(&mut self, box_value: Aabb) {
-        if box_value.size.x < 0.0 || box_value.size.y < 0.0 || box_value.size.z < 0.0 {
+    fn set_region(&mut self, box_: Aabb) {
+        if box_.size.x < 0.0 || box_.size.y < 0.0 || box_.size.z < 0.0 {
             godot_error!("VoxelAStarGrid3D.set_region: size must be non-negative");
             return;
         }
-        self.region = box_value;
+        self.region = box_;
+        if let Some(pathfinder) = self.pathfinder.as_mut() {
+            pathfinder.set_region(astar_region(box_));
+        }
     }
 
-    /// Gets the maximum region limit that will be considered for pathfinding,
-    /// in voxels (canonical `get_region`).
+    /// The largest volume searched, in voxels.
     #[func]
     fn get_region(&self) -> Aabb {
         self.region
     }
 
-    /// Sets the terrain that will be used to do searches in (canonical
-    /// `set_terrain`). The headless binding does not yet back the search with
-    /// a live terrain, so the value is accepted and ignored.
+    /// Positions to walk through to get from `from_position` to
+    /// `to_position`: the first step after the start, up to the destination.
+    /// Both endpoints should be air voxels with room for the agent. Returns an
+    /// empty array when there is no path, or when an endpoint is outside the
+    /// region or the terrain was not set.
     #[func]
-    fn set_terrain(&mut self, _terrain: Variant) {
-        godot_print!("VoxelAStarGrid3D.set_terrain: terrain-backed search is not yet implemented");
+    fn find_path(&mut self, from_position: Vector3i, to_position: Vector3i) -> Array<Vector3i> {
+        if self.running_async {
+            godot_error!("VoxelAStarGrid3D.find_path: a search is running, wait for `async_search_completed`");
+            return Array::new();
+        }
+        let Some(mut pathfinder) = self.pathfinder.take() else {
+            godot_error!("VoxelAStarGrid3D.find_path: no terrain to search, use `set_terrain()`");
+            return Array::new();
+        };
+        let result = astar_find(&mut pathfinder, from_position, to_position);
+        self.pathfinder = Some(pathfinder);
+        result
     }
 
-    /// Calculates a path between two voxel positions (canonical `find_path`).
-    /// Returns an empty array until a terrain-backed search is implemented.
+    /// Same as `find_path`, spread over frames so the game keeps running. The
+    /// result is emitted as `async_search_completed`. Only one such search
+    /// can run at a time; see `is_running_async`.
     #[func]
-    fn find_path(&self, _from_position: Vector3i, _to_position: Vector3i) -> Array<Vector3i> {
-        Array::new()
+    fn find_path_async(&mut self, from_position: Vector3i, to_position: Vector3i) {
+        if self.running_async {
+            godot_error!(
+                "VoxelAStarGrid3D.find_path_async: a search is already running, wait for `async_search_completed`"
+            );
+            return;
+        }
+        let Some(mut pathfinder) = self.pathfinder.take() else {
+            godot_error!(
+                "VoxelAStarGrid3D.find_path_async: no terrain to search, use `set_terrain()`"
+            );
+            return;
+        };
+        let (from, to) = (
+            voxel_core::math::Vector3i::new(from_position.x, from_position.y, from_position.z),
+            voxel_core::math::Vector3i::new(to_position.x, to_position.y, to_position.z),
+        );
+        if let Err(error) = pathfinder.start(from, to) {
+            astar_report(error);
+            let path = Array::new();
+            self.pathfinder = Some(pathfinder);
+            self.signals().async_search_completed().emit(&path);
+            return;
+        }
+        self.pathfinder = Some(pathfinder);
+        self.running_async = true;
+        if !self.schedule_slice() {
+            // No frame loop to queue on: finish right away.
+            self._poll_async_search();
+        }
     }
 
-    /// Same as `find_path`, but on a separate thread (canonical
-    /// `find_path_async`). The result is emitted via the
-    /// `async_search_completed` signal; this binding does not yet run the
-    /// search, so it clears the running flag immediately.
-    #[func]
-    fn find_path_async(&mut self, _from_position: Vector3i, _to_position: Vector3i) {
-        // The headless binding has no background pathfinder; clear the flag so
-        // callers do not block on `is_running_async`.
-        self.running_async = false;
-    }
-
-    /// Returns true if a path is currently being calculated asynchronously
-    /// (canonical `is_running_async`).
+    /// Whether a search started with `find_path_async` is still running.
     #[func]
     fn is_running_async(&self) -> bool {
         self.running_async
     }
 
-    /// Gets the list of voxel positions visited by the last pathfinding
-    /// request (canonical `debug_get_visited_positions`). Empty until a real
-    /// search runs.
+    /// Voxels the last search looked at. Empty until one ran.
     #[func]
     fn debug_get_visited_positions(&self) -> Array<Vector3i> {
-        self.visited.clone()
+        match self.pathfinder.as_ref() {
+            Some(pathfinder) => {
+                astar_path(&pathfinder.debug_visited_positions().collect::<Vec<_>>())
+            }
+            None => Array::new(),
+        }
+    }
+
+    /// Runs one slice of the asynchronous search. Connected to the main
+    /// scene tree's `process_frame` until the search is done.
+    #[func]
+    fn _poll_async_search(&mut self) {
+        self.poll = None;
+        let started = std::time::Instant::now();
+        let mut running = false;
+        if let Some(pathfinder) = self.pathfinder.as_mut() {
+            loop {
+                running = pathfinder.step();
+                if !running || started.elapsed() >= ASYNC_SEARCH_SLICE {
+                    break;
+                }
+            }
+        }
+        if running && self.schedule_slice() {
+            return;
+        }
+        let path = match self.pathfinder.as_ref() {
+            Some(pathfinder) => astar_path(pathfinder.path()),
+            None => Array::new(),
+        };
+        self.running_async = false;
+        self.signals().async_search_completed().emit(&path);
+    }
+
+    /// Queues the next slice on the next frame of the main scene tree.
+    /// Returns `false` when there is none.
+    fn schedule_slice(&mut self) -> bool {
+        let Some(tree) = godot::classes::Engine::singleton()
+            .get_main_loop()
+            .and_then(|main_loop| main_loop.try_cast::<SceneTree>().ok())
+        else {
+            godot_warn!("VoxelAStarGrid3D.find_path_async: no scene tree to spread the search over, finishing it now");
+            return false;
+        };
+        let callable = Callable::from_object_method(&self.to_gd(), "_poll_async_search");
+        let frame = tree.signals().process_frame().to_untyped();
+        if frame.connect_flags(&callable, godot::classes::object::ConnectFlags::ONE_SHOT)
+            != godot::global::Error::OK
+        {
+            godot_warn!(
+                "VoxelAStarGrid3D.find_path_async: could not queue the search, finishing it now"
+            );
+            return false;
+        }
+        self.poll = Some((frame, callable));
+        true
+    }
+}
+
+/// Run a search to completion and turn it into a typed array, reporting why
+/// one could not start.
+fn astar_find(
+    pathfinder: &mut voxel_core::terrain::VoxelAStarGrid3D,
+    from: Vector3i,
+    to: Vector3i,
+) -> Array<Vector3i> {
+    let (from, to) = (
+        voxel_core::math::Vector3i::new(from.x, from.y, from.z),
+        voxel_core::math::Vector3i::new(to.x, to.y, to.z),
+    );
+    match pathfinder.find_path(from, to) {
+        Ok(path) => astar_path(&path),
+        Err(error) => {
+            astar_report(error);
+            Array::new()
+        }
+    }
+}
+
+fn astar_report(error: voxel_core::terrain::SearchError) {
+    match error {
+        voxel_core::terrain::SearchError::InvalidRegion => {
+            godot_error!("VoxelAStarGrid3D: the region has a negative size");
+        }
+        voxel_core::terrain::SearchError::EndpointOutsideRegion => {
+            godot_warn!(
+                "VoxelAStarGrid3D: an endpoint is outside the region, no path will be found"
+            );
+        }
     }
 }
 

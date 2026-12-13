@@ -43,6 +43,9 @@ pub struct VoxelDataBlock {
     needs_lodding: bool,
     modified: bool,
     edited: bool,
+    /// Storage key revision at the last change to the resident payload.
+    /// Viewer counts and completed saves affect storage identity only.
+    pub(super) payload_revision: u64,
     /// Optional reference count, exposed publicly to mirror the C++ public
     /// `viewers` field. Owned and mutated by `VoxelData::view_area` /
     /// `unview_area`.
@@ -57,6 +60,7 @@ impl VoxelDataBlock {
             needs_lodding: false,
             modified: false,
             edited: false,
+            payload_revision: 0,
             viewers: Viewers::new(),
         }
     }
@@ -68,6 +72,7 @@ impl VoxelDataBlock {
             needs_lodding: false,
             modified: false,
             edited: false,
+            payload_revision: 0,
             viewers: Viewers::new(),
         }
     }

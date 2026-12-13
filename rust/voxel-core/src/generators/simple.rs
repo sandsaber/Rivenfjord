@@ -38,12 +38,12 @@ pub struct Waves {
 
 impl Default for Waves {
     fn default() -> Self {
-        // C++ ctor: pattern_size (30, 30), height_range 30.
+        // C++ ctor: pattern_size (30, 30), height_range 30; `height_start`
+        // keeps the heightmap base default (-50).
         Self {
             pattern_size: Vector2f::new(30.0, 30.0),
             pattern_offset: Vector2f::new(0.0, 0.0),
             heightmap: HeightmapParams {
-                height_start: 0.0,
                 height_range: 30.0,
                 ..Default::default()
             },
@@ -232,8 +232,9 @@ const SDF_FAR_INSIDE: f32 = -100.0;
 pub struct Noise {
     /// Channel to write. Defaults to SDF.
     pub channel: ChannelId,
-    /// The noise sampler. Configured via `set_*` before generation.
-    pub noise: fastnoise_lite::FastNoiseLite,
+    /// The noise sampler, with the domain warp that moves the positions it
+    /// samples. Configured via `set_*` before generation.
+    pub sampler: crate::generators::noise::NoiseSampler,
     /// World-space Y where the terrain slab begins (bottom).
     pub height_start: f32,
     /// Vertical extent of the slab. Clamped to `>= 0.1` on set.
@@ -247,7 +248,7 @@ impl Default for Noise {
         // frequency and noise type before generating.
         Self {
             channel: ChannelId::Sdf,
-            noise: fastnoise_lite::FastNoiseLite::new(),
+            sampler: crate::generators::noise::NoiseSampler::new(&NoiseConfig::default()),
             height_start: -100.0,
             height_range: 200.0,
         }
@@ -269,7 +270,13 @@ impl Noise {
     /// noise type, fractal settings). Returns `&mut` so the caller can call
     /// `set_*` methods.
     pub fn noise_mut(&mut self) -> &mut fastnoise_lite::FastNoiseLite {
-        &mut self.noise
+        self.sampler.sampler_mut()
+    }
+
+    /// Take the settings of a noise resource: the sampler is rebuilt from
+    /// them, warp included.
+    pub fn set_noise_config(&mut self, config: &NoiseConfig) {
+        self.sampler = config.sampler();
     }
 
     /// Sample the raw 3D noise (not the terrain SDF) at a world point. Used by
@@ -277,7 +284,7 @@ impl Noise {
     /// noise sampling through the binding without depending on `fastnoise-lite`
     /// directly.
     pub fn sample_noise_3d(&self, x: f32, y: f32, z: f32) -> f32 {
-        self.noise.get_noise_3d(x, y, z)
+        self.sampler.get_noise_3d(x, y, z)
     }
 
     /// The noise period derived from the configured frequency. Matches the C++
@@ -292,7 +299,7 @@ impl Noise {
     /// Accessor for the configured frequency. The crate stores the effective
     /// value directly and maps `set_frequency(None)` back to the default 0.01.
     fn frequency(&self) -> f32 {
-        self.noise.frequency
+        self.sampler.sampler().frequency
     }
 }
 
@@ -352,7 +359,7 @@ impl VoxelGenerator for Noise {
                         // Inside the slab: sample 3D noise + bias ramp.
                         let t = (gy as f32 - self.height_start) * inv_height_range;
                         let bias = 2.0 * t - 1.0;
-                        let n = self.noise.get_noise_3d(gx as f32, gy as f32, gz as f32);
+                        let n = self.sampler.get_noise_3d(gx as f32, gy as f32, gz as f32);
                         let d = (n + bias) * noise_period;
                         if use_sdf {
                             input.buffer.set_voxel_f(d, x, y, z, channel);
@@ -406,6 +413,23 @@ impl Curve {
         Self::from_points((0..n).map(|i| i as f32 / (n - 1) as f32).collect())
     }
 
+    /// What the curve gives for an argument within `[from, to]`: every sample
+    /// of it lies in the range. `sample` clamps its argument and interpolates
+    /// between two neighbouring points, so the least and the greatest of the
+    /// points the span reaches hold everything in between.
+    pub fn range(&self, from: f32, to: f32) -> (f32, f32) {
+        let count = self.points.len();
+        let index = |t: f32| funcs::clamp(t, 0.0, 1.0) * (count - 1) as f32;
+        let first = (index(from) as usize).min(count - 1);
+        let last = ((index(to) as usize) + 1).min(count - 1);
+        let (mut least, mut greatest) = (self.points[first], self.points[first]);
+        for point in &self.points[first..=last] {
+            least = least.min(*point);
+            greatest = greatest.max(*point);
+        }
+        (least, greatest)
+    }
+
     /// `sample_baked(t)` — linear interpolation of the baked points. `t` is
     /// clamped to `[0, 1]`. Matches Godot `Curve::sample_baked`.
     pub fn sample(&self, t: f32) -> f32 {
@@ -427,16 +451,19 @@ impl Default for Curve {
     }
 }
 
-/// Serializable noise configuration that can be cheaply cloned into a
-/// `FastNoiseLite` instance per `generate_block` call (the crate's
-/// `FastNoiseLite` doesn't implement `Clone`, so we store the settings and
-/// rebuild the sampler).
+/// The settings of a noise, cheap to clone and to build a sampler from per
+/// `generate_block` call (the crate's `FastNoiseLite` doesn't implement
+/// `Clone`, so the settings are stored and the sampler rebuilt).
 ///
-/// The `fractal_*` fields are passthrough settings read from the user-assigned
-/// noise resource (upstream `ZN_FastNoiseLite`): when a generator is driven by
-/// such a resource, its fractal configuration genuinely changes the output.
+/// Every setting a noise resource has is read from it when a generator takes
+/// one: the kind of noise, its fractal, its cellular settings, the rotation of
+/// its 3D coordinates, and the domain warp that moves the positions it samples
+/// (upstream `ZN_FastNoiseLite`, Godot's `FastNoiseLite`). A `None` field
+/// keeps the library's own default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NoiseConfig {
+    /// Select a FastNoise2 source instead of the FastNoiseLite kernel.
+    pub fast_noise2: Option<crate::generators::fast_noise2::Source>,
     pub seed: Option<i32>,
     pub frequency: Option<f32>,
     pub noise_type: Option<fastnoise_lite::NoiseType>,
@@ -446,6 +473,22 @@ pub struct NoiseConfig {
     pub fractal_gain: Option<f32>,
     pub fractal_weighted_strength: Option<f32>,
     pub fractal_ping_pong_strength: Option<f32>,
+    /// How the 3D coordinates are rotated before they are sampled.
+    pub rotation_type_3d: Option<fastnoise_lite::RotationType3D>,
+    pub cellular_distance_function: Option<fastnoise_lite::CellularDistanceFunction>,
+    pub cellular_return_type: Option<fastnoise_lite::CellularReturnType>,
+    pub cellular_jitter: Option<f32>,
+    /// Where a position is shifted before a warp moves it and the noise
+    /// samples it. A 2D position takes the shift along x and y. Zero for
+    /// upstream's resources; Godot's `FastNoiseLite` has it as `offset`.
+    pub offset: [f32; 3],
+    /// The domain warp moving the positions before they are sampled.
+    pub warp: Option<Box<crate::generators::noise::WarpConfig>>,
+    /// The two transforms a `FastNoise2` resource may apply to what it samples,
+    /// the terrace first and the remap then. Upstream's other resources have
+    /// neither.
+    pub terrace: Option<crate::generators::fast_noise2::Terrace>,
+    pub remap: Option<crate::generators::fast_noise2::Remap>,
 }
 
 impl NoiseConfig {
@@ -462,7 +505,26 @@ impl NoiseConfig {
         n.set_fractal_gain(self.fractal_gain);
         n.set_fractal_weighted_strength(self.fractal_weighted_strength);
         n.set_fractal_ping_pong_strength(self.fractal_ping_pong_strength);
+        n.set_rotation_type_3d(self.rotation_type_3d);
+        n.set_cellular_distance_function(self.cellular_distance_function);
+        n.set_cellular_return_type(self.cellular_return_type);
+        n.set_cellular_jitter(self.cellular_jitter);
         n
+    }
+
+    /// The noise with its warp, built once to sample many positions.
+    pub fn sampler(&self) -> crate::generators::noise::NoiseSampler {
+        crate::generators::noise::NoiseSampler::new(self)
+    }
+
+    /// Noise of the 2D position `(x, y)`, where a warp has moved it.
+    pub fn sample_2d(&self, x: f32, y: f32) -> f32 {
+        self.sampler().get_noise_2d(x, y)
+    }
+
+    /// Noise of the 3D position `(x, y, z)`, where a warp has moved it.
+    pub fn sample_3d(&self, x: f32, y: f32, z: f32) -> f32 {
+        self.sampler().get_noise_3d(x, y, z)
     }
 }
 
@@ -500,7 +562,7 @@ impl HeightmapNoise {
 impl VoxelGenerator for HeightmapNoise {
     fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
         // Rebuild a fresh sampler from the config (FastNoiseLite isn't Clone).
-        let noise = self.noise_config.build();
+        let noise = self.noise_config.sampler();
         let curve = self.curve.clone();
         let hp = self.heightmap;
 
@@ -912,10 +974,11 @@ mod tests {
     fn waves_heightmap_offset_shifts_origin() {
         let mut gen = Waves::default();
         gen.heightmap.offset = Vector2i::new(100, 0);
+        // The canonical defaults place the surface within -50..-20.
         let mut buf = sdf_buffer(Vector3i::new(1, 40, 1));
         gen.generate_block(VoxelQueryData {
             buffer: &mut buf,
-            origin_in_voxels: Vector3i::new(0, 0, 0),
+            origin_in_voxels: Vector3i::new(0, -56, 0),
             lod: 0,
         });
         // With offset 100, sampling at world x=0 is the same as sampling at

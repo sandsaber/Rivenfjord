@@ -9,13 +9,12 @@ in [`voxel-core`](../voxel-core); this crate wraps it into Godot classes.
 
 The **fixed-LOD and Variable LOD runtimes are functional**: the extension loads
 in Godot 4.7+ and the paging/generation/meshing, editing, remeshing, RegionFiles
-persistence, transition masks, topology events, and collision_surface paths run
-end-to-end. All 73 canonical upstream classes have their pinned API surface
-(methods, properties, constants, signals) implemented (stub or delegated);
-canonical API compatibility is still partial because behavioral completeness per
-class is ongoing.
+persistence, transition masks, topology events, collision_surface paths and
+instancing run end-to-end. Canonical API compatibility is still partial. The
+[desktop packager](../docs/INTEGRATION.md#desktop-quick-start) tests the
+release archive in an empty project before publishing it locally.
 
-At upstream commit `5828cbeba19050033f550485abc5f8c3586b1bf5`, the documented
+At upstream commit `44ef4bf1e9914fed7c02b5577c494ff11342d2d2`, the documented
 API contains 73 public classes. The machine-readable
 [`api/port_status.json`](api/port_status.json) manifest, enforced by
 [`tests/port_status.rs`](tests/port_status.rs), tracks each class's status.
@@ -35,6 +34,10 @@ Canonical upstream exceptions use the `ZN_` prefix to avoid Godot builtin
 clashes: `ZN_FastNoiseLite` and `ZN_SpotNoise`. `ZN_Curve` is a Rust-port helper
 listed separately in the status manifest and does not count toward the pinned
 upstream class set.
+
+Upstream's two commits after the pin were reviewed on 2026-12-12. The one
+that changes the engine, `5c13111d` (nothing loads until a viewer is there; a
+task with no viewer is as far as one gets), is ported.
 
 ## Build
 
@@ -68,17 +71,23 @@ terrain.add_child(viewer)   # viewer must be a child of the terrain
 
 ### Verified
 
-Tested headless against Godot 4.7.1.stable on Linux x86_64 (2026-07-30).
-The `smoke_test/` Godot project ships eight runnable checks plus a driver script.
+Tested headless against Godot 4.7.2.stable on Linux x86_64 (2026-12-12). Not
+tested: an Android device, and the iOS, macOS and Windows builds.
+The `smoke_test/` Godot project ships nineteen headless checks and an optional Forward+ render check.
 
 **Reproducing on a clean checkout** — the compiled library is a git-ignored build
 artifact, so build it first. The driver does everything:
 
 ```sh
 cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh          # debug build + all 8 checks
-./voxel-gdext/smoke_test/run_smoke_test.sh --release
+./voxel-gdext/smoke_test/run_smoke_test.sh          # debug build and 18 checks
+./voxel-gdext/smoke_test/run_smoke_test.sh --release --render    # with a Vulkan display
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # with the two script classes
 ```
+
+A plain build leaves out `VoxelGeneratorScript` and `VoxelStreamScript`, a cargo
+feature that makes every call from a script slower; the driver skips their check
+there and runs all nineteen with `--script-callbacks`.
 
 It (1) `cargo build`s `voxel-gdext`, (2) copies the `.so`/`.dylib` next to the
 `.gdextension`, then runs:
@@ -108,28 +117,88 @@ It (1) `cargo build`s `voxel-gdext`, (2) copies the `.so`/`.dylib` next to the
   materials/palette modes/`generate_mesh_from_image` (orientation pinned),
   Blocky `build_mesh` with a library, palette properties, and
   `VoxelRaycastResult` member composition.
+- **`instancer_library.tscn`** — a `VoxelInstancer` taking its items from a
+  `VoxelInstanceLibrary`: mesh levels of detail by distance, removal scenes
+  and callbacks, edits, scene transforms, persistence across both mesh
+  grids, debug draw and scene export.
+- **`voxel_tool.tscn`** — the buffer, terrain and LOD-terrain tools
+  (sphere/box/hemisphere/paste, rays, channels) and `VoxelMeshSDF` baking a
+  Godot mesh in four modes, on the calling thread and on another with the
+  same field, painted with `do_mesh`.
+- **`graph_function.tscn`** — a graph built as upstream's editor builds one,
+  through `VoxelGeneratorGraph.get_main_function()`: the node types and their
+  ids, nodes, wires and the rules of wires, parameters and the resources a
+  node takes, function nodes calling sub-functions, the graph saved with its
+  resource, the signals a handler may answer by reading the function, a
+  terrain generated from it, and the port's first model of a graph on the
+  same nodes.
+- **`lod_terrain_api.tscn`** — a `VoxelLodTerrain` with the look of its node,
+  collision on the finest level only, its region extent, the debug draw of
+  metadata and edited blocks, its scene dump, threaded planning, LOD fading,
+  live grid changes, levels 1, 7 and 23, legacy octree streaming and sparse
+  full loading.
+- **`lod_render.tscn`** (only with `--render`) checks coverage in a Forward+
+  viewport while moving between regions at both mesh sizes.
+- **`modifiers.tscn`** — `VoxelModifierSphere` and `VoxelModifierMesh` as
+  children of a `VoxelLodTerrain`: carving and adding on placement, restoring
+  after a move or removal, hand edits kept, a modifier present while blocks
+  load, and a large one applied over several frames.
+- **`blocky_parity.tscn`** — cube tiles through the terrain mesh, the
+  conventions of `VoxelBlockyLibrary`, a model's `.tres` round trip, rays
+  against the collision boxes of blocky models, surface materials, and the
+  `VoxelBoxMover`.
+- **`type_library.tscn`** — blocky types: the attributes and their value
+  tables, the ids and lookups of a `VoxelBlockyTypeLibrary`, the rotations
+  baked from a base model, a save and a load, the id map as text and JSON,
+  and a terrain meshed with the library.
+- **`instancer_collision.tscn`** — the colliders a `VoxelInstancer` gives its
+  instances: a `VoxelInstancerRigidBody` per instance with the shapes, layers
+  and groups of its item, what freeing one does, the colliders an item limits
+  to a distance from the viewer, `up_mode`, fading, and the typed normalmap
+  generator override.
+- **`script_classes.tscn`** — a generator and a stream written in GDScript:
+  the engine calls `_generate_block`, `_load_voxel_block` and
+  `_save_voxel_block` on its paging threads, a terrain meshes what the script
+  writes and an edit saved by the script loads in another terrain; and every
+  stream answers the surface of `VoxelStream`. The two classes are the cargo
+  feature `script-callbacks`, which a plain build leaves out; the driver
+  skips this check there and runs it with `--script-callbacks`.
+- **`replication.tscn`** — the edited blocks of a server's terrain reaching a
+  client as byte frames through a `VoxelTerrainReplicator`: only edited
+  blocks, only to the peer whose area covers them, each revision once, garbage
+  refused; a server with no player of its own sends the edits of a peer's area
+  and builds no mesh, and holds nothing while it has no viewer; a peer area
+  is refused while its terrain is out of the tree; a client keeps the frames
+  of blocks it does not hold, and they are edited when its player gets
+  there.
+- **`persistence.tscn`** — every stored property of every registered
+  `Resource` and `Node` class survives a save and a load: a `#[var]` on its
+  own is neither shown in the inspector nor saved, so each property is
+  exported and this check would notice one that is not.
 
 ## Android
 
 `voxel-gdext` cross-compiles for Android arm64 (device) and x86_64 (emulator)
-with the NDK. The build script works around the rustc↔NDK LLVM skew (NDK r29's
-`lld` can't parse rustc/LLVM-22 objects; the script forces rust's `lld` via
-`-fuse-ld=lld`) and exports `CC`/`CXX` so the `godot` crate builds `godot-cpp`
-for the same target.
+with the NDK. The build script works around the rustc↔NDK LLVM skew (the
+NDK's `lld` is LLVM 21 in r29 as in r30, and can't parse the LLVM-22 objects
+of `rustc` 1.96.1; the script forces rust's `lld` via `-fuse-ld=lld`) and
+exports `CC`/`CXX` so that the link step, and any C a dependency builds, use
+the NDK for the same target. The binding uses gdext and has no C++.
 
 ```sh
 cd rust
 ./scripts/android-build.sh                                  # aarch64 .so (device)
 ./scripts/android-build.sh --target x86_64-linux-android    # x86_64 .so (emulator)
-./scripts/android-build.sh --strip                          # strip debug symbols
+./scripts/android-build.sh --strip                          # drop the symbol table
 ```
 
-Verified with NDK r29 (14206865), `ANDROID_API=21`, Godot `api-4-7`: produces
-`target/<triple>/release/libvoxel_gdext.so` exporting `gdext_rust_init`
-(~3.2 MB unstripped). The `.gdextension.in` carries matching `android.arm64`
+Verified with NDK r30 (30.0.16248370), `ANDROID_API=21`, Godot `api-4-7`:
+produces `target/<triple>/release/libvoxel_gdext.so` exporting
+`gdext_rust_init`, 14.0 MB for arm64 and 14.7 MB for x86_64 unstripped, 11.4
+MB and 13.1 MB stripped. The `.gdextension.in` carries matching `android.arm64`
 and `android.x86_64` entries.
 
-Loading the `.so` inside a Godot Android export template still requires a
-custom template compiled with `platform=android` (the stock template does not
-load GDExtensions at runtime on device) — that packaging step is tracked as
-the remaining Phase 2 mobile-half item (needs an SDK + device/emulator).
+Loading the `.so` on a device is not verified: no Android run is part of the
+checks, which are headless on Linux. The `[libraries]` keys an export needs
+are Godot's to tell (its pages on the `.gdextension` file and on Android
+plugins).

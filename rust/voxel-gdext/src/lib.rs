@@ -9,32 +9,81 @@
 //! Build the `.so`/`.dylib`/`.dll`, then add a `.gdextension` file pointing at
 //! it (see `rust/voxel-gdext/voxel_gdext.gdextension.in`). Restart the editor.
 
+mod blocky_model;
+mod blocky_types;
 mod debug_draw;
 mod editor;
 mod generators;
+mod graph_function;
+mod instancer_body;
 mod resources;
 mod resources2;
 mod resources3;
+#[cfg(feature = "script-callbacks")]
+mod script_callbacks;
 mod streams;
 mod terrain;
 mod voxel_buffer;
 mod voxel_tool;
 
 use godot::init::{gdextension, ExtensionLibrary, InitStage};
-use godot::prelude::*;
+use godot::obj::Singleton;
+use godot::prelude::{Gd, IObject};
 
 /// The GDExtension entry point. Exactly one `ExtensionLibrary` impl per library;
 /// `#[gdextension]` generates the four FFI symbols Godot looks for.
+///
+/// The extension prints nothing on its own, only errors: a game's console is
+/// the game's.
 struct VoxelGdExt;
+
+/// Registers a `VoxelEngine` as the engine's singleton, as the module of
+/// upstream does, so that a script writes `VoxelEngine.get_stats()` for it.
+/// The engine keeps a bare pointer: the instance is freed when it goes.
+fn register_engine_singleton() {
+    let mut engine = godot::classes::Engine::singleton();
+    if engine.has_singleton("VoxelEngine") {
+        engine.unregister_singleton("VoxelEngine");
+    }
+    let instance: Gd<godot::classes::Object> =
+        Gd::from_init_fn(resources::VoxelEngineGD::init).upcast();
+    engine.register_singleton("VoxelEngine", &instance);
+}
+
+fn unregister_engine_singleton() {
+    let mut engine = godot::classes::Engine::singleton();
+    if let Some(instance) = engine.get_singleton("VoxelEngine") {
+        engine.unregister_singleton("VoxelEngine");
+        instance.free();
+    }
+}
 
 #[gdextension]
 unsafe impl ExtensionLibrary for VoxelGdExt {
+    /// The singleton is made once the scene is there to use it, as upstream's
+    /// is, and freed with it.
     fn on_stage_init(stage: InitStage) {
         if stage == InitStage::Scene {
-            godot_print!(
-                "voxel-gdext: Scene stage initialized (voxel-core v{})",
-                voxel_core::VERSION
-            );
+            register_engine_singleton();
         }
+    }
+
+    /// With the scene go the scripts the paging threads kept calling, then
+    /// the singleton.
+    fn on_stage_deinit(stage: InitStage) {
+        if stage == InitStage::Scene {
+            // Script generators and streams outlive, on the main thread, the
+            // engine objects that call them from the paging threads (see
+            // `script_callbacks`).
+            #[cfg(feature = "script-callbacks")]
+            script_callbacks::release_kept();
+            unregister_engine_singleton();
+        }
+    }
+
+    fn on_main_loop_frame() {
+        terrain::poll_terrain_io();
+        #[cfg(feature = "script-callbacks")]
+        script_callbacks::release_kept();
     }
 }

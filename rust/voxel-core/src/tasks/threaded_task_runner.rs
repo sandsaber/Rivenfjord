@@ -3,8 +3,8 @@
 //! Ported from `util/tasks/threaded_task_runner.{h,cpp}`. This implementation
 //! keeps the core engine contract needed by stream tasks: priority picking,
 //! serial-task gating, postponed requeueing, cooperative cancellation,
-//! completed-task draining and idle waiting. Godot-specific debug/profiling
-//! surfaces and hot resizing are intentionally deferred.
+//! completed-task draining and idle waiting. Every runner alive reports what
+//! it does to [`runners_stats`], for the engine.
 
 use super::{
     CompletedTask, ScheduledTask, TaskCompletionStatus, TaskLane, TaskPanicPhase, TaskPriority,
@@ -16,10 +16,33 @@ use std::collections::TryReserveError;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+/// The name a task that meshes gives itself.
+const MESHING_TASK_NAME: &str = "MeshBlockTask";
+/// The names the tasks that load or save give themselves.
+const STREAMING_TASK_NAMES: [&str; 4] = [
+    "LoadBlockData",
+    "LoadBlockForTerrain",
+    "SaveBlockData",
+    "FlushVoxelStream",
+];
+
+/// The name a task gives itself, never empty: `<unnamed>` when telling it
+/// panics or it has none, so that telling it apart from a task that did not
+/// run. Asked once per run, never on the paths that pick a task.
+fn task_name(task: &ScheduledTask) -> &'static str {
+    let name = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task.task().debug_name()))
+        .unwrap_or("");
+    if name.is_empty() {
+        "<unnamed>"
+    } else {
+        name
+    }
+}
 
 /// Default priority-recompute period. Matches the C++ runner
 /// (`_priority_update_period_ms = 32`): cached priorities and cancellation
@@ -202,6 +225,7 @@ impl ThreadedTaskRunner {
         };
         // Default throttle matches C++ (`_priority_update_period_ms = 32`).
         runner.shared.lock_state().priority_update_period = DEFAULT_PRIORITY_UPDATE_PERIOD;
+        register_runner(&runner.shared);
         runner.set_thread_count(thread_count);
         runner
     }
@@ -216,28 +240,49 @@ impl ThreadedTaskRunner {
         self.shared.lock_state().priority_update_period = period;
     }
 
+    /// Sets how many threads pick tasks. Where more are wanted, they start
+    /// at once. Where fewer are, the ones too many leave as soon as the task
+    /// they run is over: no task is waited for, and for a while more than
+    /// `count` can be busy. Matches upstream's runner, which resizes without
+    /// waiting either.
     pub fn set_thread_count(&mut self, count: usize) {
-        if !self.handles.is_empty() {
-            self.wait_for_all_tasks();
-            self.stop_threads();
-        }
-
         let count = count.min(Self::MAX_THREADS);
-        {
-            let mut state = self.shared.lock_state();
-            state.stopping = false;
+        self.shared.thread_count.store(count, Ordering::SeqCst);
+
+        if count == 0 {
+            // Pair the notification with the predicate under the same
+            // mutex. A stopped pool cannot drain queued work on its own.
+            let _state = self.shared.lock_state();
+            self.shared.cvar.notify_all();
         }
 
-        self.handles.reserve(count);
-        for index in 0..count {
-            let shared = self.shared.clone();
-            self.handles
-                .push(thread::spawn(move || worker_loop(shared, index as u8)));
+        // Threads that already left need no joining.
+        self.handles.retain(|handle| !handle.is_finished());
+
+        let live = self.shared.live_workers.load(Ordering::SeqCst);
+        if count > live {
+            self.shared.lock_state().stopping = false;
+            self.handles.reserve(count - live);
+            for _ in live..count {
+                let shared = self.shared.clone();
+                let index = shared.next_thread_index.fetch_add(1, Ordering::Relaxed) as u8;
+                // Counted before it starts, so that a resize right after sees it.
+                shared.live_workers.fetch_add(1, Ordering::SeqCst);
+                self.handles
+                    .push(thread::spawn(move || worker_loop(shared, index)));
+            }
+        } else if count < live {
+            // Wake as many as there are too many: a worker woken with no
+            // thread left for it leaves.
+            for _ in count..live {
+                self.shared.work_semaphore.post();
+            }
         }
     }
 
+    /// Threads wanted: those that left count for none.
     pub fn thread_count(&self) -> usize {
-        self.handles.len()
+        self.shared.thread_count.load(Ordering::SeqCst)
     }
 
     pub fn enqueue(&self, task: ScheduledTask) {
@@ -384,10 +429,7 @@ impl ThreadedTaskRunner {
     }
 
     pub fn wait_for_all_tasks(&self) {
-        let mut state = self.shared.lock_state();
-        while state.has_pending_or_running_tasks() || self.shared.has_staged_tasks() {
-            state = self.shared.wait(state);
-        }
+        self.shared.wait_until_idle();
     }
 
     pub fn try_drain_completed_into(
@@ -424,6 +466,7 @@ impl ThreadedTaskRunner {
 
     fn stop_threads(&mut self) {
         let thread_count = self.handles.len();
+        self.shared.thread_count.store(0, Ordering::SeqCst);
         {
             let mut state = self.shared.lock_state();
             state.stopping = true;
@@ -446,6 +489,84 @@ impl Default for ThreadedTaskRunner {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Every runner of the process
+// ---------------------------------------------------------------------------
+
+/// The runners alive in the process, added up: what a `VoxelEngine` reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunnersStats {
+    /// Runners alive, made and not dropped yet.
+    pub runner_count: usize,
+    /// Threads they have altogether.
+    pub thread_count: usize,
+    /// Threads running a task.
+    pub active_threads: usize,
+    /// Tasks waiting, running or refreshing their priority.
+    pub tasks: usize,
+    /// The running tasks that mesh.
+    pub meshing_tasks: usize,
+    /// The running tasks that load or save.
+    pub streaming_tasks: usize,
+    /// Names of the running tasks.
+    pub running_task_names: Vec<&'static str>,
+}
+
+static LIVE_RUNNERS: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
+
+fn register_runner(shared: &Arc<Shared>) {
+    LIVE_RUNNERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Arc::downgrade(shared));
+}
+
+fn live_runners() -> Vec<Arc<Shared>> {
+    let mut weak = LIVE_RUNNERS.lock().unwrap_or_else(PoisonError::into_inner);
+    weak.retain(|runner| runner.strong_count() > 0);
+    weak.iter().filter_map(std::sync::Weak::upgrade).collect()
+}
+
+/// Every runner alive in the process, added up. A runner whose threads are
+/// not started has none.
+pub fn runners_stats() -> RunnersStats {
+    let mut stats = RunnersStats::default();
+    for shared in live_runners() {
+        let state = shared.lock_state();
+        stats.runner_count += 1;
+        stats.thread_count += shared.thread_count.load(Ordering::Relaxed);
+        stats.active_threads += state.running_count;
+        stats.tasks += shared.incoming_task_count()
+            + state.tasks.len()
+            + state.spinning_tasks.len()
+            + state.running_count
+            + state.refreshing_count;
+        stats.meshing_tasks += state
+            .running_names
+            .iter()
+            .filter(|&&name| name == MESHING_TASK_NAME)
+            .count();
+        stats.streaming_tasks += state
+            .running_names
+            .iter()
+            .filter(|&&name| STREAMING_TASK_NAMES.contains(&name))
+            .count();
+        stats
+            .running_task_names
+            .extend(state.running_names.iter().copied());
+    }
+    stats.running_task_names.sort_unstable();
+    stats
+}
+
+/// Wait for active pools to drain. Paused pools keep their queues until
+/// restarted, but any workers still finishing a task are included.
+pub fn wait_for_all_runners() {
+    for shared in live_runners() {
+        shared.wait_until_idle();
+    }
+}
+
 impl Drop for ThreadedTaskRunner {
     fn drop(&mut self) {
         self.stop_threads();
@@ -457,6 +578,12 @@ struct Shared {
     incoming_batches: Mutex<Option<Box<StagedTaskBatchNode>>>,
     work_semaphore: Semaphore,
     cvar: Condvar,
+    /// Threads wanted: what the runner last set.
+    thread_count: AtomicUsize,
+    /// Worker threads alive, the ones leaving until they left.
+    live_workers: AtomicUsize,
+    /// Where a worker's index starts, so that no two share one.
+    next_thread_index: AtomicUsize,
     #[cfg(test)]
     fail_next_prepared_batch_reservation: AtomicBool,
     #[cfg(test)]
@@ -470,6 +597,9 @@ impl Default for Shared {
             incoming_batches: Mutex::new(None),
             work_semaphore: Semaphore::new(),
             cvar: Condvar::new(),
+            thread_count: AtomicUsize::new(0),
+            live_workers: AtomicUsize::new(0),
+            next_thread_index: AtomicUsize::new(0),
             #[cfg(test)]
             fail_next_prepared_batch_reservation: AtomicBool::new(false),
             #[cfg(test)]
@@ -479,6 +609,18 @@ impl Default for Shared {
 }
 
 impl Shared {
+    fn wait_until_idle(&self) {
+        let mut state = self.lock_state();
+        while state.running_count != 0
+            || state.refreshing_count != 0
+            || (!state.stopping
+                && self.thread_count.load(Ordering::SeqCst) != 0
+                && (state.has_queued_tasks() || self.has_staged_tasks()))
+        {
+            state = self.wait(state);
+        }
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, RunnerState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -520,6 +662,9 @@ struct RunnerState {
     stopping: bool,
     running_count: usize,
     refreshing_count: usize,
+    /// Names of the tasks running, for the stats of the engine. Pushed once a
+    /// task starts: the runner picks no name on its hot paths.
+    running_names: Vec<&'static str>,
     serial_running: bool,
     prefer_postponed_next: bool,
     next_sequence: u64,
@@ -536,13 +681,6 @@ struct RunnerState {
 }
 
 impl RunnerState {
-    fn has_pending_or_running_tasks(&self) -> bool {
-        !self.tasks.is_empty()
-            || !self.spinning_tasks.is_empty()
-            || self.running_count != 0
-            || self.refreshing_count != 0
-    }
-
     fn has_queued_tasks(&self) -> bool {
         !self.tasks.is_empty() || !self.spinning_tasks.is_empty()
     }
@@ -579,10 +717,14 @@ fn runner_task_observable(
 fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
     loop {
         shared.work_semaphore.wait();
+        if shared.worker_is_spare() {
+            return;
+        }
 
         let (item, refresh_items) = {
             let mut state = shared.lock_state();
             if state.stopping {
+                shared.live_workers.fetch_sub(1, Ordering::SeqCst);
                 return;
             }
 
@@ -643,6 +785,30 @@ fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
         }
         if let Some(item) = item {
             run_task_item(&shared, thread_index, item);
+            // A worker more than the count wanted leaves once its task is done.
+            if shared.worker_is_spare() {
+                return;
+            }
+        }
+    }
+}
+
+impl Shared {
+    /// Whether the calling worker is one too many, in which case it is no
+    /// longer counted among the live ones.
+    fn worker_is_spare(&self) -> bool {
+        loop {
+            let live = self.live_workers.load(Ordering::SeqCst);
+            if live <= self.thread_count.load(Ordering::SeqCst) {
+                return false;
+            }
+            if self
+                .live_workers
+                .compare_exchange_weak(live, live - 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return true;
+            }
         }
     }
 }
@@ -811,6 +977,12 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
     let cancelled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         item.task.task_mut().is_cancelled()
     }));
+    // The task's name is taken and told only if it is not cancelled.
+    let name = if matches!(cancelled, Ok(false)) {
+        task_name(&item.task)
+    } else {
+        ""
+    };
     let outcome = match cancelled {
         Ok(true) => TaskExecutionOutcome::Completed(TaskCompletionStatus::Cancelled, Vec::new()),
         Err(_) => TaskExecutionOutcome::Completed(
@@ -818,6 +990,7 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
             Vec::new(),
         ),
         Ok(false) => {
+            shared.lock_state().running_names.push(name);
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 item.task
                     .task_mut()
@@ -845,6 +1018,11 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
         .running_count
         .checked_sub(1)
         .expect("runner running count underflow");
+    if !name.is_empty() {
+        if let Some(position) = state.running_names.iter().position(|&other| other == name) {
+            state.running_names.swap_remove(position);
+        }
+    }
     if is_serial {
         debug_assert!(state.serial_running);
         state.serial_running = false;
@@ -888,7 +1066,10 @@ fn complete_item(
 
 #[cfg(test)]
 mod tests {
-    use super::{PreparedTaskBatchError, ThreadedTaskRunner};
+    use super::{
+        runners_stats, wait_for_all_runners, PreparedTaskBatchError, RunnersStats,
+        ThreadedTaskRunner,
+    };
     use crate::tasks::{
         CompletedTask, ScheduledTask, TaskCompletionStatus, TaskLane, TaskPanicPhase, TaskPriority,
         TaskRunStatus, ThreadedTask, ThreadedTaskContext,
@@ -898,7 +1079,7 @@ mod tests {
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[derive(Default)]
     struct Counter {
@@ -1930,5 +2111,177 @@ mod tests {
             16,
             "throttled runner should call priority() exactly once per task"
         );
+    }
+
+    /// A task of the name it is given, which waits until it is told to end.
+    struct StatsProbeTask {
+        name: &'static str,
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl ThreadedTask for StatsProbeTask {
+        fn run(&mut self, _ctx: ThreadedTaskContext) -> TaskRunStatus {
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            TaskRunStatus::Complete {
+                follow_up_tasks: Vec::new(),
+            }
+        }
+
+        fn debug_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    /// The stats once `done` holds for them, or the last ones after a while.
+    fn stats_when(done: impl Fn(&RunnersStats) -> bool) -> RunnersStats {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let stats = runners_stats();
+            if done(&stats) || Instant::now() >= deadline {
+                return stats;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn paused_runner_does_not_strand_global_waiters_or_discard_queued_tasks() {
+        let mut runner = ThreadedTaskRunner::new(0);
+        let ran = Arc::new(AtomicBool::new(false));
+        runner.enqueue(scheduled(
+            Box::new(FinishedMarkerTask { ran: ran.clone() }),
+            TaskLane::Parallel,
+        ));
+        let shared = runner.shared.clone();
+        let (done, completed) = mpsc::channel();
+        let waiter = thread::spawn(move || {
+            shared.wait_until_idle();
+            let _ = done.send(());
+        });
+        let result = completed.recv_timeout(Duration::from_secs(2));
+        let queued = runner.remaining_task_count();
+        runner.set_thread_count(1);
+        runner.wait_for_all_tasks();
+        waiter.join().unwrap();
+        assert!(result.is_ok());
+        assert_eq!(queued, 1);
+        assert!(ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_stats_of_the_runners_tell_what_runs() {
+        let (meshing_tx, meshing_rx) = mpsc::channel();
+        let (meshing_out_tx, meshing_out_rx) = mpsc::channel();
+        let (loading_tx, loading_rx) = mpsc::channel();
+        let (loading_out_tx, loading_out_rx) = mpsc::channel();
+        let meshing = ThreadedTaskRunner::new(1);
+        // A runner whose threads were not started has none to tell.
+        let unstarted = ThreadedTaskRunner::new(0);
+
+        meshing.enqueue(ScheduledTask::new(
+            Box::new(StatsProbeTask {
+                name: "MeshBlockTask",
+                entered: meshing_tx,
+                release: meshing_out_rx,
+            }),
+            TaskLane::Parallel,
+        ));
+        let loading = ThreadedTaskRunner::new(1);
+        loading.enqueue(ScheduledTask::new(
+            Box::new(StatsProbeTask {
+                name: "LoadBlockForTerrain",
+                entered: loading_tx,
+                release: loading_out_rx,
+            }),
+            TaskLane::Parallel,
+        ));
+        meshing_rx.recv().unwrap();
+        loading_rx.recv().unwrap();
+
+        let stats = stats_when(|stats: &RunnersStats| {
+            stats
+                .running_task_names
+                .iter()
+                .filter(|&&name| name == "MeshBlockTask")
+                .count()
+                >= 1
+                && stats
+                    .running_task_names
+                    .iter()
+                    .filter(|&&name| name == "LoadBlockForTerrain")
+                    .count()
+                    >= 1
+        });
+        assert!(stats.thread_count >= 2);
+        assert!(stats.active_threads >= 2);
+        assert!(stats.tasks >= 2);
+        assert!(stats.meshing_tasks >= 1);
+        assert!(stats.streaming_tasks >= 1);
+        assert!(stats.runner_count >= 3);
+
+        meshing_out_tx.send(()).unwrap();
+        loading_out_tx.send(()).unwrap();
+        meshing.wait_for_all_tasks();
+        loading.wait_for_all_tasks();
+        wait_for_all_runners();
+        let stats = stats_when(|stats: &RunnersStats| {
+            !stats.running_task_names.contains(&"MeshBlockTask")
+                && !stats.running_task_names.contains(&"LoadBlockForTerrain")
+        });
+        drop(unstarted);
+        assert!(!stats.running_task_names.contains(&"MeshBlockTask"));
+    }
+
+    /// Resizing waits for no task. With a task blocked, the count changes at
+    /// once, and the workers too many leave once the task is over.
+    #[test]
+    fn a_resize_waits_for_no_task() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let mut runner = ThreadedTaskRunner::new(3);
+        runner.enqueue(ScheduledTask::new(
+            Box::new(BlockingRunTask {
+                entered: entered_tx,
+                release: release_rx,
+            }),
+            TaskLane::Parallel,
+        ));
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let started = Instant::now();
+        runner.set_thread_count(1);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(runner.thread_count(), 1);
+        // One thread is busy with the blocked task: the two others leave.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while runner.shared.live_workers.load(Ordering::SeqCst) > 2 {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        runner.set_thread_count(2);
+        assert_eq!(runner.thread_count(), 2);
+        release_tx.send(()).unwrap();
+        runner.wait_for_all_tasks();
+        while runner.shared.live_workers.load(Ordering::SeqCst) > 2 {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(drain(&mut runner).len(), 1);
+
+        // A runner whose threads all left starts again.
+        runner.shutdown();
+        assert_eq!(runner.thread_count(), 0);
+        runner.set_thread_count(1);
+        runner.enqueue(ScheduledTask::new(
+            Box::new(FinishedMarkerTask {
+                ran: Arc::new(AtomicBool::new(false)),
+            }),
+            TaskLane::Parallel,
+        ));
+        runner.wait_for_all_tasks();
+        assert_eq!(drain(&mut runner).len(), 1);
     }
 }

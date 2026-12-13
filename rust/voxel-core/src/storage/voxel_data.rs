@@ -518,6 +518,163 @@ pub(crate) struct PreparedSharedVoxelDataEdit {
     inserted_locations: Vec<BlockLocation>,
 }
 
+/// A prepared edit of any number of level-0 blocks, and of every parent block
+/// above them. Returned by [`SharedVoxelData::prepare_box_edit`] and
+/// [`SharedVoxelData::prepare_box_refresh`]; the same commit rules as
+/// [`PreparedSharedVoxelDataEdit`] apply.
+#[must_use = "a prepared area edit must be committed or deliberately abandoned"]
+pub(crate) struct PreparedSharedVoxelDataBoxEdit {
+    transaction: PreparedSharedVoxelDataTransaction,
+    /// Level-0 blocks the editor changed, each with the revision it takes at
+    /// commit.
+    edited_blocks: Vec<(BlockLocation, u64)>,
+    inserted_locations: Vec<BlockLocation>,
+    /// Level-0 voxels whose value an edit changed. `None` when none did, and
+    /// for a refresh, which the caller ranges itself.
+    changed_voxels: Option<Box3i>,
+}
+
+/// The edit state of a block, kept across a refresh.
+#[derive(Debug, Clone, Copy)]
+struct BlockState {
+    modified: bool,
+    edited: bool,
+    needs_lodding: bool,
+}
+
+impl BlockState {
+    fn of(block: &VoxelDataBlock) -> Self {
+        Self {
+            modified: block.is_modified(),
+            edited: block.is_edited(),
+            needs_lodding: block.needs_lodding(),
+        }
+    }
+
+    fn restore(self, block: &mut VoxelDataBlock) {
+        block.set_modified(self.modified);
+        block.set_edited(self.edited);
+        block.set_needs_lodding(self.needs_lodding);
+    }
+}
+
+/// What a box operation writes into the blocks it selects.
+enum BlockOperation<'a> {
+    /// A hand edit: level-0 blocks, which become modified.
+    Edit { editor: &'a mut dyn VoxelAreaEditor },
+    /// A refresh through the generator, at every level; blocks keep their
+    /// state.
+    Refresh {
+        refresher: &'a mut dyn VoxelAreaRefresher,
+    },
+}
+
+impl BlockOperation<'_> {
+    fn keep_states(&self) -> bool {
+        matches!(self, Self::Refresh { .. })
+    }
+
+    fn wants_block(&mut self, block_position: Vector3i, lod_index: u8) -> bool {
+        match self {
+            Self::Edit { editor } => lod_index == 0 && editor.wants_block(block_position),
+            Self::Refresh { refresher } => refresher.wants_block(block_position, lod_index),
+        }
+    }
+
+    fn write_block(
+        &mut self,
+        voxels: &mut VoxelBuffer,
+        origin_in_voxels: Vector3i,
+        lod_index: u8,
+    ) -> bool {
+        match self {
+            Self::Edit { editor } => editor.edit_block(voxels, origin_in_voxels),
+            Self::Refresh { refresher } => {
+                refresher.refresh_block(voxels, origin_in_voxels, lod_index)
+            }
+        }
+    }
+}
+
+/// What a [`VoxelTerrainCore`](crate::terrain::VoxelTerrainCore) area edit
+/// writes into each block it covers.
+///
+/// `wants_block` is asked first, so an editor that only touches some blocks
+/// does not copy or materialize the others. `edit_block` receives one block's
+/// voxels and their origin in voxels, and tells whether it changed anything.
+pub trait VoxelAreaEditor {
+    /// Whether the edit touches the level-0 block at `block_position`.
+    fn wants_block(&mut self, block_position: Vector3i) -> bool;
+
+    /// Apply the edit to `voxels`, whose first voxel is at `origin_in_voxels`.
+    /// Returns `false` when nothing was written.
+    fn edit_block(&mut self, voxels: &mut VoxelBuffer, origin_in_voxels: Vector3i) -> bool;
+}
+
+/// An editor that visits every block of the area.
+impl<F> VoxelAreaEditor for F
+where
+    F: FnMut(&mut VoxelBuffer, Vector3i) -> bool,
+{
+    fn wants_block(&mut self, _block_position: Vector3i) -> bool {
+        true
+    }
+
+    fn edit_block(&mut self, voxels: &mut VoxelBuffer, origin_in_voxels: Vector3i) -> bool {
+        self(voxels, origin_in_voxels)
+    }
+}
+
+/// A refresh of blocks through their generator, which the box refresh of
+/// `SharedVoxelData` calls back at every level.
+///
+/// `wants_block` is asked first, and should only accept resident blocks: a
+/// refresh never brings one in. `refresh_block` then receives one block's
+/// voxels, their origin in voxels and the block's level, and tells whether it
+/// changed anything.
+pub trait VoxelAreaRefresher {
+    /// Whether the block at `block_position`, level `lod_index`, is replaced.
+    fn wants_block(&mut self, block_position: Vector3i, lod_index: u8) -> bool;
+
+    /// Replace the voxels of the block, whose first voxel is at
+    /// `origin_in_voxels` and which belongs to level `lod_index`. Returns
+    /// `false` when nothing was written.
+    fn refresh_block(
+        &mut self,
+        voxels: &mut VoxelBuffer,
+        origin_in_voxels: Vector3i,
+        lod_index: u8,
+    ) -> bool;
+}
+
+/// An editor applying one `FnOnce` to the first block of the area it is
+/// asked about, and reporting nothing written for the others.
+pub(crate) struct OnceBlockEditor<F> {
+    apply: Option<F>,
+}
+
+impl<F: FnOnce(&mut VoxelBuffer, Vector3i)> OnceBlockEditor<F> {
+    pub(crate) fn new(apply: F) -> Self {
+        Self { apply: Some(apply) }
+    }
+}
+
+impl<F: FnOnce(&mut VoxelBuffer, Vector3i)> VoxelAreaEditor for OnceBlockEditor<F> {
+    fn wants_block(&mut self, _block_position: Vector3i) -> bool {
+        self.apply.is_some()
+    }
+
+    fn edit_block(&mut self, voxels: &mut VoxelBuffer, origin_in_voxels: Vector3i) -> bool {
+        match self.apply.take() {
+            Some(apply) => {
+                apply(voxels, origin_in_voxels);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 /// Opaque publication fence for an already-committed shared-data transaction.
 ///
 /// The live storage writes are installed, but every affected map and spatial
@@ -1628,6 +1785,13 @@ impl SharedVoxelData {
         f(&state.map)
     }
 
+    /// How many times the blocks of a LOD changed since the data was made.
+    /// Equal to itself only while nothing changed in between, whatever the
+    /// order of the changes was: see [`VoxelDataMap::change_stamp`].
+    pub fn map_change_stamp(&self, lod_index: usize) -> u64 {
+        self.with_lod_map(lod_index, VoxelDataMap::change_stamp)
+    }
+
     #[cfg(test)]
     pub(crate) fn with_lod_map_mut<R>(
         &self,
@@ -1680,27 +1844,6 @@ impl SharedVoxelData {
         self.with_lod_map(lod_index, |map| {
             blocks_box.all_cells_match(|pos| map.has_block(pos))
         })
-    }
-
-    /// Insert a remotely received block, replacing any resident copy at the
-    /// same position (replication client path; see multiplayer.md). Unlike
-    /// [`Self::try_set_block`] this does not require the key to be absent.
-    pub fn replace_or_insert_remote_block(
-        &self,
-        block_pos: Vector3i,
-        block: VoxelDataBlock,
-    ) -> Result<bool, SharedVoxelDataMutationError> {
-        let lod_index = usize::from(block.lod_index());
-        assert!(lod_index < self.lods.len(), "block LOD is not loaded");
-        if block.has_voxels() {
-            assert_eq!(
-                block.voxels().size(),
-                Vector3i::splat(self.block_size() as i32),
-                "block voxels must match VoxelData block size"
-            );
-        }
-        self.begin_mutation()?
-            .replace_or_insert_block(block_pos, block, lod_index)
     }
 
     pub fn try_set_block(
@@ -1817,229 +1960,80 @@ impl SharedVoxelData {
         if channel_index >= crate::storage::voxel_buffer::MAX_CHANNELS {
             return Err(SharedVoxelDataMutationError::InvalidChannel { channel_index });
         }
-
-        let preview = self.begin_transaction_preview();
-        let settings = preview.settings();
-        let validated_bounds =
-            checked_box_intersection(settings.bounds_in_voxels, settings.bounds_in_voxels)
-                .map_err(|_| SharedVoxelDataMutationError::SpatialBoundsOverflow {
-                    lod_index: 0,
-                })?;
-        if !validated_bounds.contains_point(position) {
-            return Ok(None);
-        }
-
-        struct EditDraft {
-            snapshot: SharedVoxelDataTransactionBlockSnapshot,
-            block: VoxelDataBlock,
-        }
-
-        let block_size = preview.block_size();
-        let block_size_i32 = block_size as i32;
-        let lod_count = self.lod_count();
-        let mut drafts = Vec::new();
-        drafts
-            .try_reserve_exact(lod_count)
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-
-        let lod0_location = BlockLocation {
-            position: VoxelDataMap::voxel_to_block_b(position, self.block_size_po2()),
-            lod_index: 0,
+        let mut edit = |voxels: &mut VoxelBuffer, origin_in_voxels: Vector3i| {
+            let local_position = position - origin_in_voxels;
+            voxels.set_voxel(
+                value,
+                local_position.x,
+                local_position.y,
+                local_position.z,
+                channel_index,
+            );
+            true
         };
-        let lod0_bounds = checked_lod_block_bounds(
-            Box3i::new(lod0_location.position, Vector3i::splat(1)),
-            block_size,
-            0,
-        )
-        .ok_or(SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index: 0 })?;
-        let (lod0_snapshot, lod0_resident) = preview.block_draft(lod0_location).ok_or(
-            SharedVoxelDataMutationError::LodDestinationUnavailable {
-                position: lod0_location.position,
-                lod_index: 0,
-            },
-        )?;
-        let lod0_needs_materialization = lod0_resident
-            .as_ref()
-            .is_none_or(|block| !block.has_voxels());
-        if lod0_needs_materialization
-            && (settings.streaming_enabled || !settings.full_load_completed)
-        {
+        let Some(prepared) =
+            self.prepare_box_edit(Box3i::new(position, Vector3i::splat(1)), &mut edit)?
+        else {
             return Ok(None);
-        }
-        let mut lod0_block =
-            lod0_resident.unwrap_or_else(|| VoxelDataBlock::empty(lod0_location.lod_index));
-        if lod0_needs_materialization {
-            let mut voxels = create_block_buffer(block_size_i32, settings.format);
-            if let Some(generator) = settings.generator.as_deref() {
-                generator.generate_block(VoxelQueryData {
-                    buffer: &mut voxels,
-                    origin_in_voxels: lod0_bounds.min_pos,
-                    lod: 0,
-                });
-            }
-            lod0_block.set_voxels(voxels);
-        }
-        let local_position = position - lod0_bounds.min_pos;
-        lod0_block.voxels_mut().set_voxel(
-            value,
-            local_position.x,
-            local_position.y,
-            local_position.z,
-            channel_index,
-        );
-        lod0_block.set_modified(true);
-        lod0_block.set_edited(true);
-        lod0_block.set_needs_lodding(false);
-        drafts.push(EditDraft {
-            snapshot: lod0_snapshot,
-            block: lod0_block,
-        });
-
-        let half_block_size = block_size_i32 >> 1;
-        for lod_index in 1..lod_count {
-            let source_location = drafts
-                .last()
-                // Invariant: the LOD0 draft is pushed first in the loop
-                // above, so it exists whenever this arm runs. expect() here
-                // is unreachable on correct inputs; the workspace no-expect
-                // policy applies to caller-reachable paths.
-                .expect("LOD0 edit draft was prepared")
-                .snapshot
-                .location();
-            let destination_location = BlockLocation {
-                position: source_location.position >> 1,
-                lod_index: lod_index as u8,
-            };
-            let destination_bounds = checked_lod_block_bounds(
-                Box3i::new(destination_location.position, Vector3i::splat(1)),
-                block_size,
-                lod_index,
-            )
-            .ok_or(SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index })?;
-            let (snapshot, resident) = preview.block_draft(destination_location).ok_or(
-                SharedVoxelDataMutationError::LodDestinationUnavailable {
-                    position: destination_location.position,
-                    lod_index,
-                },
-            )?;
-            let needs_materialization = resident.as_ref().is_none_or(|block| !block.has_voxels());
-            if needs_materialization
-                && (settings.streaming_enabled || !settings.full_load_completed)
-            {
-                return Ok(None);
-            }
-            let mut destination =
-                resident.unwrap_or_else(|| VoxelDataBlock::empty(destination_location.lod_index));
-            if needs_materialization {
-                let mut voxels = create_block_buffer(block_size_i32, settings.format);
-                if let Some(generator) = settings.generator.as_deref() {
-                    generator.generate_block(VoxelQueryData {
-                        buffer: &mut voxels,
-                        origin_in_voxels: destination_bounds.min_pos,
-                        lod: lod_index as u32,
-                    });
-                }
-                destination.set_voxels(voxels);
-            }
-            let parity = Vector3i::new(
-                source_location.position.x.rem_euclid(2),
-                source_location.position.y.rem_euclid(2),
-                source_location.position.z.rem_euclid(2),
-            );
-            let destination_offset = parity * half_block_size;
-            let source = &drafts
-                .last()
-                .expect("previous LOD edit draft was prepared")
-                .block;
-            source.voxels().downscale_to(
-                destination.voxels_mut(),
-                Vector3i::zero(),
-                source.voxels().size(),
-                destination_offset,
-            );
-            destination.set_modified(true);
-            destination.set_needs_lodding(false);
-            drafts.push(EditDraft {
-                snapshot,
-                block: destination,
-            });
-        }
-
-        let mut block_revision = None;
-        for draft in &drafts {
-            let location = draft.snapshot.location();
-            let next_revision = key_revision_value(draft.snapshot.revision())
-                .checked_add(1)
-                .ok_or(SharedVoxelDataMutationError::KeyRevisionOverflow {
-                    position: location.position,
-                    lod_index: usize::from(location.lod_index),
-                })?;
-            if location == lod0_location {
-                block_revision = Some(next_revision);
-            }
-        }
-        let block_revision = block_revision.expect("prepared LOD0 edit has one next revision");
-
-        let mut operations = Vec::new();
-        let mut snapshots = Vec::new();
-        let mut inserted_locations = Vec::new();
-        operations
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        snapshots
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        inserted_locations
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        for draft in drafts {
-            let location = draft.snapshot.location();
-            let operation = if draft.snapshot.is_present() {
-                SharedVoxelDataTransactionOperation::Replace {
-                    location,
-                    block: draft.block,
-                }
-            } else {
-                inserted_locations.push(location);
-                SharedVoxelDataTransactionOperation::Insert {
-                    location,
-                    block: draft.block,
-                    final_viewers: 0,
-                }
-            };
-            snapshots.push(draft.snapshot);
-            operations.push(operation);
-        }
-        #[cfg(test)]
-        self.notify_test_edit_phase(
-            SharedVoxelDataEditPhase::PreparedVoxelEditDraftedBeforeTransactionPrepare,
-        );
-        let transaction = preview
-            .prepare_transaction(operations, &snapshots)
-            .map_err(|error| error.into_parts().0)?;
+        };
+        let (edited_block, block_revision) = prepared.edited_blocks[0];
         Ok(Some(PreparedSharedVoxelDataEdit {
-            transaction,
-            edited_block: lod0_location,
+            transaction: prepared.transaction,
+            edited_block,
             block_revision,
-            inserted_locations,
+            inserted_locations: prepared.inserted_locations,
         }))
     }
 
-    /// Prepare one LOD0 block edit (plus its parent-LOD cascade) as a single
-    /// shared-data transaction. `apply` mutates the already-materialized LOD0
-    /// buffer; `origin_in_voxels` is the world-space corner of that block.
-    pub(crate) fn prepare_lod0_block_edit(
+    /// Prepares an edit of every block `editor` touches inside `area`, and of
+    /// every parent LOD block above them, as one exact shared-data transaction
+    /// without changing live storage.
+    ///
+    /// Each affected block is copied at most once per level, however many of
+    /// its voxels change, and each parent is re-downscaled once from all of
+    /// its edited children. Generator callbacks and all fallible allocation
+    /// happen before commit. `Ok(None)` means the area holds no voxel of the
+    /// volume, the editor wrote nothing, or a block the editor wants is one
+    /// which the current streaming policy does not permit this path to
+    /// materialize.
+    pub(crate) fn prepare_box_edit(
         self: &Arc<Self>,
-        lod0_block_position: Vector3i,
-        apply: impl FnOnce(&mut VoxelBuffer, Vector3i),
-    ) -> Result<Option<PreparedSharedVoxelDataEdit>, SharedVoxelDataMutationError> {
+        area: Box3i,
+        editor: &mut dyn VoxelAreaEditor,
+    ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
+        self.prepare_box_operation(area, &mut BlockOperation::Edit { editor })
+    }
+
+    /// [`Self::prepare_box_edit`](Self::prepare_box_edit) for a refresh:
+    /// `refresher` replaces the voxels of resident blocks with what their
+    /// generator produces now, at every level, and every block keeps the state
+    /// it had. Generated blocks stay generated: they are not saved, and keep
+    /// following the generator.
+    pub(crate) fn prepare_box_refresh(
+        self: &Arc<Self>,
+        area: Box3i,
+        refresher: &mut dyn VoxelAreaRefresher,
+    ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
+        self.prepare_box_operation(area, &mut BlockOperation::Refresh { refresher })
+    }
+
+    fn prepare_box_operation(
+        self: &Arc<Self>,
+        area: Box3i,
+        operation: &mut BlockOperation<'_>,
+    ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
+        let overflow =
+            |lod_index: usize| SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index };
+        let capacity = |_| SharedVoxelDataMutationError::CapacityReservationFailed;
         let preview = self.begin_transaction_preview();
         let settings = preview.settings();
         let validated_bounds =
             checked_box_intersection(settings.bounds_in_voxels, settings.bounds_in_voxels)
-                .map_err(|_| SharedVoxelDataMutationError::SpatialBoundsOverflow {
-                    lod_index: 0,
-                })?;
+                .map_err(|_| overflow(0))?;
+        let area = checked_box_intersection(area, validated_bounds).map_err(|_| overflow(0))?;
+        if area.is_empty() {
+            return Ok(None);
+        }
 
         struct EditDraft {
             snapshot: SharedVoxelDataTransactionBlockSnapshot,
@@ -2048,136 +2042,280 @@ impl SharedVoxelData {
 
         let block_size = preview.block_size();
         let block_size_i32 = block_size as i32;
+        let block_size_po2 = self.block_size_po2();
         let lod_count = self.lod_count();
-        let mut drafts = Vec::new();
-        drafts
-            .try_reserve_exact(lod_count)
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
+        let mut drafts: Vec<EditDraft> = Vec::new();
+        // Drafts of the level being written, by block position: a parent that
+        // is also refreshed at its own level receives its children's voxels in
+        // the same draft.
+        let mut level_drafts: HashMap<Vector3i, usize> = HashMap::new();
+        // Indices in `drafts` of the blocks changed one level below, whose
+        // parents are written next.
+        let mut frontier: Vec<usize> = Vec::new();
+        let mut lod0_draft_count = 0usize;
+        let mut changed_voxels = None;
+        let last_voxel = area.position + area.size - Vector3i::splat(1);
 
-        let lod0_location = BlockLocation {
-            position: lod0_block_position,
-            lod_index: 0,
-        };
-        let lod0_bounds = checked_lod_block_bounds(
-            Box3i::new(lod0_location.position, Vector3i::splat(1)),
-            block_size,
-            0,
-        )
-        .ok_or(SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index: 0 })?;
-        if !validated_bounds.intersects(&Box3i::from_min_max(
-            lod0_bounds.min_pos,
-            lod0_bounds.max_pos,
-        )) {
-            return Ok(None);
-        }
-        let (lod0_snapshot, lod0_resident) = preview.block_draft(lod0_location).ok_or(
-            SharedVoxelDataMutationError::LodDestinationUnavailable {
-                position: lod0_location.position,
-                lod_index: 0,
-            },
-        )?;
-        let lod0_needs_materialization = lod0_resident
-            .as_ref()
-            .is_none_or(|block| !block.has_voxels());
-        if lod0_needs_materialization
-            && (settings.streaming_enabled || !settings.full_load_completed)
-        {
-            return Ok(None);
-        }
-        let mut lod0_block =
-            lod0_resident.unwrap_or_else(|| VoxelDataBlock::empty(lod0_location.lod_index));
-        if lod0_needs_materialization {
-            let mut voxels = create_block_buffer(block_size_i32, settings.format);
-            if let Some(generator) = settings.generator.as_deref() {
-                generator.generate_block(VoxelQueryData {
-                    buffer: &mut voxels,
-                    origin_in_voxels: lod0_bounds.min_pos,
-                    lod: 0,
-                });
-            }
-            lod0_block.set_voxels(voxels);
-        }
-        apply(lod0_block.voxels_mut(), lod0_bounds.min_pos);
-        lod0_block.set_modified(true);
-        lod0_block.set_edited(true);
-        lod0_block.set_needs_lodding(false);
-        drafts.push(EditDraft {
-            snapshot: lod0_snapshot,
-            block: lod0_block,
-        });
+        for lod_index in 0..lod_count {
+            level_drafts.clear();
+            let level_po2 = block_size_po2 + lod_index as u8;
 
-        let half_block_size = block_size_i32 >> 1;
-        for lod_index in 1..lod_count {
-            let source_location = drafts
-                .last()
-                // Invariant: the LOD0 draft is pushed first in the loop
-                // above, so it exists whenever this arm runs. expect() here
-                // is unreachable on correct inputs; the workspace no-expect
-                // policy applies to caller-reachable paths.
-                .expect("LOD0 edit draft was prepared")
-                .snapshot
-                .location();
-            let destination_location = BlockLocation {
-                position: source_location.position >> 1,
-                lod_index: lod_index as u8,
-            };
-            let destination_bounds = checked_lod_block_bounds(
-                Box3i::new(destination_location.position, Vector3i::splat(1)),
-                block_size,
-                lod_index,
-            )
-            .ok_or(SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index })?;
-            let (snapshot, resident) = preview.block_draft(destination_location).ok_or(
-                SharedVoxelDataMutationError::LodDestinationUnavailable {
-                    position: destination_location.position,
+            // Blocks the operation selects at this level: an edit only takes
+            // them at level 0. Only those are copied.
+            let mut selected: Vec<usize> = Vec::new();
+            let first_block = VoxelDataMap::voxel_to_block_b(area.position, level_po2);
+            let last_block = VoxelDataMap::voxel_to_block_b(last_voxel, level_po2);
+            let block_box = Box3i::from_min_max(first_block, last_block + Vector3i::splat(1));
+            for block_position in block_box.iter_cells() {
+                if !operation.wants_block(block_position, lod_index as u8) {
+                    continue;
+                }
+                let location = BlockLocation {
+                    position: block_position,
+                    lod_index: lod_index as u8,
+                };
+                let block_bounds = checked_lod_block_bounds(
+                    Box3i::new(block_position, Vector3i::splat(1)),
+                    block_size,
                     lod_index,
-                },
-            )?;
-            let needs_materialization = resident.as_ref().is_none_or(|block| !block.has_voxels());
-            if needs_materialization
-                && (settings.streaming_enabled || !settings.full_load_completed)
-            {
-                return Ok(None);
+                )
+                .ok_or(overflow(lod_index))?;
+                let (snapshot, resident) = preview.block_draft(location).ok_or(
+                    SharedVoxelDataMutationError::LodDestinationUnavailable {
+                        position: block_position,
+                        lod_index,
+                    },
+                )?;
+                let needs_materialization =
+                    resident.as_ref().is_none_or(|block| !block.has_voxels());
+                if needs_materialization {
+                    if operation.keep_states() {
+                        // Only resident blocks are refreshed.
+                        continue;
+                    }
+                    if settings.streaming_enabled || !settings.full_load_completed {
+                        return Ok(None);
+                    }
+                }
+                let state = resident.as_ref().map(BlockState::of);
+                let mut block =
+                    resident.unwrap_or_else(|| VoxelDataBlock::empty(location.lod_index));
+                if needs_materialization {
+                    let mut voxels = create_block_buffer(block_size_i32, settings.format);
+                    if let Some(generator) = settings.generator.as_deref() {
+                        generator.generate_block(VoxelQueryData {
+                            buffer: &mut voxels,
+                            origin_in_voxels: block_bounds.min_pos,
+                            lod: lod_index as u32,
+                        });
+                    }
+                    block.set_voxels(voxels);
+                }
+                // Unchanged blocks are dropped here: nothing below sees them.
+                // Which meshes an edit reaches follows the voxels it changes,
+                // so each edited block is kept as it was, to be compared. One
+                // voxel is its own range: its block is not copied.
+                let is_edit = lod_index == 0 && !operation.keep_states();
+                let single_voxel = area.size == Vector3i::splat(1);
+                let before = (is_edit && !single_voxel)
+                    .then(|| block.voxels().try_copy_to_owned().ok())
+                    .flatten();
+                if !operation.write_block(block.voxels_mut(), block_bounds.min_pos, lod_index as u8)
+                {
+                    continue;
+                }
+                if is_edit {
+                    // The bounds are local to the block.
+                    let origin = block_bounds.min_pos;
+                    let changed = match before {
+                        Some(before) => {
+                            before.difference_bounds(block.voxels()).map(|(min, max)| {
+                                Box3i::from_min_max(origin + min, origin + max + Vector3i::splat(1))
+                            })
+                        }
+                        // A block that could not be copied counts as whole.
+                        None if !single_voxel => Some(Box3i::new(
+                            block_bounds.min_pos,
+                            Vector3i::splat(block_size_i32),
+                        )),
+                        None => Some(area),
+                    };
+                    changed_voxels = match (changed_voxels, changed) {
+                        (Some(a), Some(b)) => Some(Box3i::get_bounding_box(a, b)),
+                        (None, Some(changed)) | (Some(changed), None) => Some(changed),
+                        (None, None) => None,
+                    };
+                }
+                if operation.keep_states() {
+                    // A block the operation brings in stays generated.
+                    if let Some(state) = state {
+                        state.restore(&mut block);
+                    }
+                } else {
+                    block.set_modified(true);
+                    block.set_edited(true);
+                    block.set_needs_lodding(false);
+                }
+                drafts.try_reserve(1).map_err(capacity)?;
+                level_drafts.try_reserve(1).map_err(capacity)?;
+                selected.try_reserve(1).map_err(capacity)?;
+                level_drafts.insert(block_position, drafts.len());
+                selected.push(drafts.len());
+                drafts.push(EditDraft { snapshot, block });
+                if lod_index == 0 {
+                    lod0_draft_count += 1;
+                }
             }
-            let mut destination =
-                resident.unwrap_or_else(|| VoxelDataBlock::empty(destination_location.lod_index));
-            if needs_materialization {
-                let mut voxels = create_block_buffer(block_size_i32, settings.format);
-                if let Some(generator) = settings.generator.as_deref() {
-                    generator.generate_block(VoxelQueryData {
-                        buffer: &mut voxels,
-                        origin_in_voxels: destination_bounds.min_pos,
-                        lod: lod_index as u32,
+
+            if lod_index == 0 {
+                // Nothing changed at level 0, so no parent can either. A
+                // refresh may still find blocks of its own above.
+                if lod0_draft_count == 0 && !operation.keep_states() {
+                    return Ok(None);
+                }
+                frontier = selected;
+                continue;
+            }
+
+            // Parent level: each parent is drafted once and receives the
+            // downscaled content of each of its edited children.
+            let half_block_size = block_size_i32 >> 1;
+            let mut groups: Vec<(Vector3i, Vec<usize>)> = Vec::new();
+            groups.try_reserve_exact(frontier.len()).map_err(capacity)?;
+            for source_index in &frontier {
+                let source_position = drafts[*source_index].snapshot.location().position;
+                let parent_position = source_position >> 1;
+                match groups
+                    .iter_mut()
+                    .find(|(position, _)| *position == parent_position)
+                {
+                    Some((_, sources)) => {
+                        sources.try_reserve(1).map_err(capacity)?;
+                        sources.push(*source_index);
+                    }
+                    None => {
+                        let mut sources = Vec::new();
+                        sources.try_reserve_exact(1).map_err(capacity)?;
+                        sources.push(*source_index);
+                        groups.try_reserve(1).map_err(capacity)?;
+                        groups.push((parent_position, sources));
+                    }
+                }
+            }
+            // Every block changed at this level, selected or parent.
+            let mut next_frontier = selected;
+            next_frontier
+                .try_reserve_exact(groups.len())
+                .map_err(capacity)?;
+            for (parent_position, sources) in groups {
+                // A parent refreshed at this very level already has its draft,
+                // in the state it restored.
+                if !level_drafts.contains_key(&parent_position) {
+                    let destination_location = BlockLocation {
+                        position: parent_position,
+                        lod_index: lod_index as u8,
+                    };
+                    let destination_bounds = checked_lod_block_bounds(
+                        Box3i::new(destination_location.position, Vector3i::splat(1)),
+                        block_size,
+                        lod_index,
+                    )
+                    .ok_or(overflow(lod_index))?;
+                    let (snapshot, resident) = preview.block_draft(destination_location).ok_or(
+                        SharedVoxelDataMutationError::LodDestinationUnavailable {
+                            position: destination_location.position,
+                            lod_index,
+                        },
+                    )?;
+                    let needs_materialization =
+                        resident.as_ref().is_none_or(|block| !block.has_voxels());
+                    if needs_materialization {
+                        if operation.keep_states() {
+                            // Not loaded: nothing to bring up to date.
+                            continue;
+                        }
+                        if settings.streaming_enabled || !settings.full_load_completed {
+                            return Ok(None);
+                        }
+                    }
+                    let state = resident.as_ref().map(BlockState::of);
+                    let mut destination = resident
+                        .unwrap_or_else(|| VoxelDataBlock::empty(destination_location.lod_index));
+                    if needs_materialization {
+                        let mut voxels = create_block_buffer(block_size_i32, settings.format);
+                        if let Some(generator) = settings.generator.as_deref() {
+                            generator.generate_block(VoxelQueryData {
+                                buffer: &mut voxels,
+                                origin_in_voxels: destination_bounds.min_pos,
+                                lod: lod_index as u32,
+                            });
+                        }
+                        destination.set_voxels(voxels);
+                    }
+                    if operation.keep_states() {
+                        if let Some(state) = state {
+                            state.restore(&mut destination);
+                        }
+                    } else {
+                        destination.set_modified(true);
+                        destination.set_needs_lodding(false);
+                    }
+                    drafts.try_reserve(1).map_err(capacity)?;
+                    level_drafts.try_reserve(1).map_err(capacity)?;
+                    next_frontier.try_reserve(1).map_err(capacity)?;
+                    level_drafts.insert(parent_position, drafts.len());
+                    next_frontier.push(drafts.len());
+                    drafts.push(EditDraft {
+                        snapshot,
+                        block: destination,
                     });
                 }
-                destination.set_voxels(voxels);
+                // Children were drafted one level below, so they all precede
+                // their parent.
+                let index = level_drafts[&parent_position];
+                let (children, parents) = drafts.split_at_mut(index);
+                let destination = &mut parents[0].block;
+                for source_index in sources {
+                    let source = &children[source_index].block;
+                    let source_location = children[source_index].snapshot.location();
+                    let parity = Vector3i::new(
+                        source_location.position.x.rem_euclid(2),
+                        source_location.position.y.rem_euclid(2),
+                        source_location.position.z.rem_euclid(2),
+                    );
+                    let destination_offset = parity * half_block_size;
+                    source.voxels().downscale_to(
+                        destination.voxels_mut(),
+                        Vector3i::zero(),
+                        source.voxels().size(),
+                        destination_offset,
+                    );
+                }
             }
-            let parity = Vector3i::new(
-                source_location.position.x.rem_euclid(2),
-                source_location.position.y.rem_euclid(2),
-                source_location.position.z.rem_euclid(2),
-            );
-            let destination_offset = parity * half_block_size;
-            let source = &drafts
-                .last()
-                .expect("previous LOD edit draft was prepared")
-                .block;
-            source.voxels().downscale_to(
-                destination.voxels_mut(),
-                Vector3i::zero(),
-                source.voxels().size(),
-                destination_offset,
-            );
-            destination.set_modified(true);
-            destination.set_needs_lodding(false);
-            drafts.push(EditDraft {
-                snapshot,
-                block: destination,
-            });
+            frontier = next_frontier;
         }
 
-        let mut block_revision = None;
-        for draft in &drafts {
+        if drafts.is_empty() {
+            return Ok(None);
+        }
+
+        let mut edited_blocks: Vec<(BlockLocation, u64)> = Vec::new();
+        edited_blocks
+            .try_reserve_exact(lod0_draft_count)
+            .map_err(capacity)?;
+        let mut operations = Vec::new();
+        let mut snapshots = Vec::new();
+        let mut inserted_locations = Vec::new();
+        operations
+            .try_reserve_exact(drafts.len())
+            .map_err(capacity)?;
+        snapshots
+            .try_reserve_exact(drafts.len())
+            .map_err(capacity)?;
+        inserted_locations
+            .try_reserve_exact(drafts.len())
+            .map_err(capacity)?;
+        for (draft_index, draft) in drafts.into_iter().enumerate() {
             let location = draft.snapshot.location();
             let next_revision = key_revision_value(draft.snapshot.revision())
                 .checked_add(1)
@@ -2185,26 +2323,9 @@ impl SharedVoxelData {
                     position: location.position,
                     lod_index: usize::from(location.lod_index),
                 })?;
-            if location == lod0_location {
-                block_revision = Some(next_revision);
+            if draft_index < lod0_draft_count {
+                edited_blocks.push((location, next_revision));
             }
-        }
-        let block_revision = block_revision.expect("prepared LOD0 edit has one next revision");
-
-        let mut operations = Vec::new();
-        let mut snapshots = Vec::new();
-        let mut inserted_locations = Vec::new();
-        operations
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        snapshots
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        inserted_locations
-            .try_reserve_exact(drafts.len())
-            .map_err(|_| SharedVoxelDataMutationError::CapacityReservationFailed)?;
-        for draft in drafts {
-            let location = draft.snapshot.location();
             let operation = if draft.snapshot.is_present() {
                 SharedVoxelDataTransactionOperation::Replace {
                     location,
@@ -2228,11 +2349,11 @@ impl SharedVoxelData {
         let transaction = preview
             .prepare_transaction(operations, &snapshots)
             .map_err(|error| error.into_parts().0)?;
-        Ok(Some(PreparedSharedVoxelDataEdit {
+        Ok(Some(PreparedSharedVoxelDataBoxEdit {
             transaction,
-            edited_block: lod0_location,
-            block_revision,
+            edited_blocks,
             inserted_locations,
+            changed_voxels,
         }))
     }
 
@@ -3123,6 +3244,70 @@ impl SharedVoxelDataTransactionBlockSnapshot {
     }
 }
 
+impl PreparedSharedVoxelDataBoxEdit {
+    /// Full-load worlds retain authored parents after a checkpoint has
+    /// cleared the transient modified bits. Ordinary edits only mark LOD0.
+    pub(crate) fn retain_modified_parents(&mut self) {
+        for operation in &mut self.transaction.operations {
+            if let SharedVoxelDataTransactionOperation::Insert { block, .. }
+            | SharedVoxelDataTransactionOperation::Replace { block, .. } = operation
+            {
+                if block.lod_index() > 0 && block.is_modified() {
+                    block.set_edited(true);
+                }
+            }
+        }
+    }
+
+    /// Inclusive range of the level-0 voxels whose value the edit changed:
+    /// what an edit of a few voxels changes is far less than the blocks it
+    /// touches. `None` when no value changed, and for a refresh.
+    pub(crate) fn changed_voxel_range(&self) -> Option<(Vector3i, Vector3i)> {
+        self.changed_voxels.map(|changed| {
+            (
+                changed.position,
+                changed.position + changed.size - Vector3i::splat(1),
+            )
+        })
+    }
+
+    /// Takes the edited level-0 blocks out, leaving none behind.
+    pub(crate) fn take_edited_blocks(&mut self) -> Vec<(BlockLocation, u64)> {
+        std::mem::take(&mut self.edited_blocks)
+    }
+
+    pub(crate) fn inserted_locations(&self) -> &[BlockLocation] {
+        &self.inserted_locations
+    }
+
+    /// See [`PreparedSharedVoxelDataEdit::set_insert_final_viewers`].
+    pub(crate) fn set_insert_final_viewers(
+        &mut self,
+        location: BlockLocation,
+        final_viewers: u32,
+    ) -> bool {
+        self.transaction
+            .operations
+            .iter_mut()
+            .find_map(|operation| match operation {
+                SharedVoxelDataTransactionOperation::Insert {
+                    location: operation_location,
+                    final_viewers: operation_final_viewers,
+                    ..
+                } if *operation_location == location => Some(operation_final_viewers),
+                _ => None,
+            })
+            .is_some_and(|operation_final_viewers| {
+                *operation_final_viewers = final_viewers;
+                true
+            })
+    }
+
+    pub(crate) fn into_transaction(self) -> PreparedSharedVoxelDataTransaction {
+        self.transaction
+    }
+}
+
 #[allow(dead_code)] // Task 3 adopts every accessor for terrain publication.
 impl PreparedSharedVoxelDataEdit {
     pub(crate) const fn edited_block(&self) -> BlockLocation {
@@ -3648,9 +3833,21 @@ impl PreparedSharedVoxelDataTransaction {
                     });
                 }
             }
-            state
-                .map
-                .commit_key_revision(expectation.location.position, expectation.next_revision);
+            match operation {
+                SharedVoxelDataTransactionOperation::SetViewersExact { .. }
+                | SharedVoxelDataTransactionOperation::SetViewersExactAndClearModified { .. }
+                | SharedVoxelDataTransactionOperation::ClearModified { .. } => {
+                    state.map.commit_bookkeeping_revision(
+                        expectation.location.position,
+                        expectation.next_revision,
+                    )
+                }
+                SharedVoxelDataTransactionOperation::Insert { .. }
+                | SharedVoxelDataTransactionOperation::Replace { .. }
+                | SharedVoxelDataTransactionOperation::Remove { .. } => state
+                    .map
+                    .commit_key_revision(expectation.location.position, expectation.next_revision),
+            }
         }
 
         *committed = true;
@@ -4224,7 +4421,7 @@ impl VoxelDataMutation<'_> {
                     .set_modified(false);
                 state
                     .map
-                    .commit_key_revision(change.position, change.next_revision);
+                    .commit_bookkeeping_revision(change.position, change.next_revision);
             }
         }
         drop(map_guards);
@@ -4323,7 +4520,9 @@ impl VoxelDataMutation<'_> {
                 .expect("prepared viewed block remains present")
                 .viewers
                 .set_exact(next_viewers);
-            state.map.commit_key_revision(position, next_revision);
+            state
+                .map
+                .commit_bookkeeping_revision(position, next_revision);
         }
         if let Some(out) = missing_blocks {
             out.extend(missing_local);
@@ -4449,7 +4648,9 @@ impl VoxelDataMutation<'_> {
                     .viewers
                     .set_exact(next_viewers);
             }
-            state.map.commit_key_revision(position, next_revision);
+            state
+                .map
+                .commit_bookkeeping_revision(position, next_revision);
         }
         if let Some(out) = removed_blocks {
             out.extend(removed_local);
@@ -4458,36 +4659,6 @@ impl VoxelDataMutation<'_> {
             out.extend(missing_local);
         }
         Ok(())
-    }
-
-    /// Insert or replace a block at a position (replication client). A
-    /// resident block is replaced in place and its key revision advanced, so
-    /// ordering with concurrent edits is preserved.
-    fn replace_or_insert_block(
-        &self,
-        block_pos: Vector3i,
-        block: VoxelDataBlock,
-        lod_index: usize,
-    ) -> Result<bool, SharedVoxelDataMutationError> {
-        let block_box = Box3i::new(block_pos, Vector3i::splat(1));
-        let bounds = checked_lod_block_bounds(block_box, self.data.block_size(), lod_index)
-            .ok_or(SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index })?;
-        let _spatial = self.data.spatial_lock(lod_index).write_many([bounds]);
-        let lod = self
-            .data
-            .lods
-            .get(lod_index)
-            .expect("LOD index is outside the loaded range");
-        let mut state = lod.state.write().unwrap_or_else(|e| e.into_inner());
-        let next_revision = state.map.key_revision(block_pos).checked_add(1).ok_or(
-            SharedVoxelDataMutationError::KeyRevisionOverflow {
-                position: block_pos,
-                lod_index,
-            },
-        )?;
-        state.map.set_block(block_pos, block, true);
-        state.map.commit_key_revision(block_pos, next_revision);
-        Ok(true)
     }
 
     fn try_insert_block(

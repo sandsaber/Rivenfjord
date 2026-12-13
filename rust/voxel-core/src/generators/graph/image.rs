@@ -6,7 +6,7 @@
 
 /// A 2D image used by the graph `Image2D` node. Stores f32 values in a
 /// row-major grid. Sampling wraps or clamps at edges.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Image2D {
     /// Width of the image grid.
     width: u32,
@@ -95,7 +95,34 @@ impl Image2D {
         a * (1.0 - ty) + b * ty
     }
 
-    /// Returns the min and max values in the image.
+    /// The pixel under `x`, `y` in pixel coordinates: truncated towards
+    /// zero, and repeated past every edge, as upstream's Image node reads.
+    pub fn sample_repeat_nearest(&self, x: f32, y: f32) -> f32 {
+        if self.width == 0 || self.height == 0 {
+            return 0.0;
+        }
+        let column = (x as i32).rem_euclid(self.width as i32) as u32;
+        let row = (y as i32).rem_euclid(self.height as i32) as u32;
+        self.get_pixel(column, row)
+    }
+
+    /// The bilinear sample of upstream's Image node: between the pixels
+    /// around `floor(x)` and `floor(y)`, each repeated past every edge.
+    pub fn sample_repeat_bilinear(&self, x: f32, y: f32) -> f32 {
+        if self.width == 0 || self.height == 0 {
+            return 0.0;
+        }
+        let x0 = x.floor();
+        let y0 = y.floor();
+        let fx = x - x0;
+        let fy = y - y0;
+        let at = |px: f32, py: f32| self.sample_repeat_nearest(px, py);
+        let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
+        let bottom = at(x0, y0 + 1.0) * (1.0 - fx) + at(x0 + 1.0, y0 + 1.0) * fx;
+        top * (1.0 - fy) + bottom * fy
+    }
+
+    /// Returns the min and max values in the image, or zeros if it has none.
     pub fn value_range(&self) -> (f32, f32) {
         if self.data.is_empty() {
             return (0.0, 0.0);
