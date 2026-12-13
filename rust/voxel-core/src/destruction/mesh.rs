@@ -50,6 +50,17 @@ struct Grid {
     size: Vector3i,
     values: Vec<i16>,
 }
+const EDGE_MARGIN: f32 = 0.01;
+
+fn field_value(value: i16) -> f32 {
+    // The regular mesher uses inverted distances and a strict < 0
+    // comparison. A zero sample is air in both the physics and cube grids.
+    if value == 0 {
+        -0.5 / 256.0
+    } else {
+        -f32::from(value) / 256.0
+    }
+}
 impl RegularMesherInput for Grid {
     fn len(&self) -> usize {
         self.values.len()
@@ -58,13 +69,7 @@ impl RegularMesherInput for Grid {
         self.size
     }
     fn sample_f32(&self, i: usize) -> f32 {
-        // The regular mesher uses inverted distances and a strict < 0
-        // comparison. A zero sample is air in both the physics and cube grids.
-        if self.values[i] == 0 {
-            -0.5 / 256.0
-        } else {
-            -f32::from(self.values[i]) / 256.0
-        }
+        field_value(self.values[i])
     }
 }
 
@@ -89,31 +94,28 @@ impl Volume {
         }
     }
 
-    fn finish(&self, grid: [Vector3f; 3], normal: Vector3f) -> Finish {
-        if self.mode == Mode::Cubes {
-            let center = (grid[0] + grid[1] + grid[2]) / 3.0;
-            return self.edge_finish(
-                round_to_int(center - normal * 0.5),
-                round_to_int(center + normal * 0.5),
-            );
-        }
+    fn crossing(&self, point: Vector3f) -> (Vector3f, Finish) {
         // Transvoxel clamps each crossing inside a lattice edge. Exactly
         // one component is fractional apart from interpolation roundoff.
-        let crossing = |point: Vector3f| {
-            let a = round_to_int(point);
-            let diff = point - float(a);
-            let axis = v::get_longest_axis(diff).as_index();
-            let mut b = a;
-            b[axis] += if diff[axis] > 0.0 { 1 } else { -1 };
-            self.edge_finish(a, b)
-        };
-        let a = crossing(grid[0]);
-        let b = crossing(grid[1]);
-        if a == b || a == crossing(grid[2]) {
-            a
-        } else {
-            b
+        let mut a = round_to_int(point);
+        let diff = point - float(a);
+        let axis = v::get_longest_axis(diff).as_index();
+        if diff[axis] < 0.0 {
+            a[axis] -= 1;
         }
+        let mut b = a;
+        b[axis] += 1;
+        // Interpolate in the source grid so a crop or a different tile
+        // origin cannot move shared vertices by a few floating-point bits.
+        let low = field_value(self.sdf[index(a, self.size)]);
+        let high = field_value(self.sdf[index(b, self.size)]);
+        let t = (high / (high - low)).clamp(EDGE_MARGIN, 1.0 - EDGE_MARGIN);
+        let mut p = float(a + self.offset);
+        p[axis] += 1.0 - t;
+        (
+            self.base.origin + p * self.base.pitch,
+            self.edge_finish(a, b),
+        )
     }
 
     /// Upload empty tiles too, so a deleted wall loses both mesh and collision.
@@ -194,7 +196,7 @@ impl Volume {
                 &Grid { size, values },
                 &BuildRegularMeshParams {
                     lod_index: 0,
-                    edge_clamp_margin: 0.01,
+                    edge_clamp_margin: EDGE_MARGIN,
                 },
                 cache,
                 &mut arrays,
@@ -220,72 +222,150 @@ impl Volume {
                 float(start) - Vector3f::splat(0.5),
             )
         };
-        let origin = self.origin();
+        let crossings: Vec<_> = if smooth {
+            positions
+                .iter()
+                .map(|p| self.crossing(*p + offset))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for tri in indices.chunks_exact(3) {
             let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
             let grid = ids.map(|i| offset + positions[i]);
-            let points = grid.map(|p| origin + p * self.base.pitch);
+            let points = if smooth {
+                ids.map(|i| crossings[i].0)
+            } else {
+                grid.map(|p| self.base.origin + (float(self.offset) + p) * self.base.pitch)
+            };
             let normals = ids.map(|i| normals[i]);
             let face = v::normalized(v::cross(points[2] - points[0], points[1] - points[0]));
             if v::length_squared(face) < 0.5 {
                 continue;
             }
-            let finish = self.finish(grid, face);
-            let (slot, uv, colors) = match finish {
-                Finish::Source => {
-                    let samples = self
-                        .base
-                        .source
-                        .project_oriented(points, face, self.base.pitch);
-                    let slot = Slot::Original(samples[0].surface);
-                    if let [Some(a), Some(b), Some(c)] = samples.map(|s| s.uv2) {
-                        tile.secondary_uv.entry(slot).or_default().extend([a, b, c]);
-                    }
-                    (slot, samples.map(|s| s.uv), samples.map(|s| s.color))
-                }
-                Finish::Built(id) => (
-                    Slot::Built(id),
-                    points.map(|p| cut_uv(p, face)),
-                    [[1.0; 4]; 3],
-                ),
-                Finish::Interior => (
-                    Slot::Interior,
-                    points.map(|p| cut_uv(p, face)),
-                    [[1.0; 4]; 3],
-                ),
-            };
-            let vertices = tile.surfaces.entry(slot).or_default();
-            let (tangent, bitangent) = tangents(points, uv);
-            for i in 0..3 {
-                let normal = if v::length_squared(normals[i]) > 0.5 {
-                    normals[i]
-                } else {
-                    face
-                };
-                let mut t = v::normalized(tangent - normal * v::dot(tangent, normal));
-                if v::length_squared(t) < 0.5 {
-                    let axis = if normal.x.abs() < 0.8 {
-                        Vector3f::new(1.0, 0.0, 0.0)
-                    } else {
-                        Vector3f::new(0.0, 1.0, 0.0)
-                    };
-                    t = v::normalized(v::cross(axis, normal));
-                }
-                let hand = if v::dot(v::cross(normal, t), bitangent) < 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                };
-                vertices.push(Vertex {
-                    position: points[i],
-                    normal,
-                    uv: uv[i],
-                    color: colors[i],
-                    tangent: [t.x, t.y, t.z, hand],
+            if smooth {
+                let materials = ids.map(|i| crossings[i].1);
+                split_finishes(points, normals, materials, |points, normals, finish| {
+                    self.emit(&mut tile, points, normals, face, finish);
                 });
+            } else {
+                let center = (grid[0] + grid[1] + grid[2]) / 3.0;
+                let finish = self.edge_finish(
+                    round_to_int(center - face * 0.5),
+                    round_to_int(center + face * 0.5),
+                );
+                self.emit(&mut tile, points, normals, face, finish);
             }
         }
         tile
+    }
+
+    fn emit(
+        &self,
+        tile: &mut Tile,
+        points: [Vector3f; 3],
+        normals: [Vector3f; 3],
+        face: Vector3f,
+        finish: Finish,
+    ) {
+        let (slot, uv, colors) = match finish {
+            Finish::Source => {
+                let samples = self
+                    .base
+                    .source
+                    .project_oriented(points, face, self.base.pitch);
+                let slot = Slot::Original(samples[0].surface);
+                if let [Some(a), Some(b), Some(c)] = samples.map(|s| s.uv2) {
+                    tile.secondary_uv.entry(slot).or_default().extend([a, b, c]);
+                }
+                (slot, samples.map(|s| s.uv), samples.map(|s| s.color))
+            }
+            Finish::Built(id) => (
+                Slot::Built(id),
+                points.map(|p| cut_uv(p, face)),
+                [[1.0; 4]; 3],
+            ),
+            Finish::Interior => (
+                Slot::Interior,
+                points.map(|p| cut_uv(p, face)),
+                [[1.0; 4]; 3],
+            ),
+        };
+        let vertices = tile.surfaces.entry(slot).or_default();
+        let (tangent, bitangent) = tangents(points, uv);
+        for i in 0..3 {
+            let normal = if v::length_squared(normals[i]) > 0.5 {
+                normals[i]
+            } else {
+                face
+            };
+            let mut t = v::normalized(tangent - normal * v::dot(tangent, normal));
+            if v::length_squared(t) < 0.5 {
+                let axis = if normal.x.abs() < 0.8 {
+                    Vector3f::new(1.0, 0.0, 0.0)
+                } else {
+                    Vector3f::new(0.0, 1.0, 0.0)
+                };
+                t = v::normalized(v::cross(axis, normal));
+            }
+            let hand = if v::dot(v::cross(normal, t), bitangent) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            vertices.push(Vertex {
+                position: points[i],
+                normal,
+                uv: uv[i],
+                color: colors[i],
+                tangent: [t.x, t.y, t.z, hand],
+            });
+        }
+    }
+}
+
+/// A mixed triangle straddles the boundary between two or three finishes.
+/// Cut its edges at the same midpoints on both neighbours to keep the surface
+/// closed, and preserve the original triangle plane and winding.
+fn split_finishes(
+    points: [Vector3f; 3],
+    normals: [Vector3f; 3],
+    finishes: [Finish; 3],
+    mut emit: impl FnMut([Vector3f; 3], [Vector3f; 3], Finish),
+) {
+    if finishes[0] == finishes[1] && finishes[1] == finishes[2] {
+        emit(points, normals, finishes[0]);
+        return;
+    }
+    let split = |i: usize, j: usize| {
+        (
+            (points[i] + points[j]) * 0.5,
+            v::normalized(normals[i] + normals[j]),
+        )
+    };
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        if finishes[j] == finishes[k] {
+            let (ab, nab) = split(i, j);
+            let (ca, nca) = split(k, i);
+            emit([points[i], ab, ca], [normals[i], nab, nca], finishes[i]);
+            emit(
+                [ab, points[j], points[k]],
+                [nab, normals[j], normals[k]],
+                finishes[j],
+            );
+            emit([ab, points[k], ca], [nab, normals[k], nca], finishes[j]);
+            return;
+        }
+    }
+    let center = (points[0] + points[1] + points[2]) / 3.0;
+    let n = v::normalized(normals[0] + normals[1] + normals[2]);
+    for i in 0..3 {
+        let (ab, nab) = split(i, (i + 1) % 3);
+        let (ca, nca) = split(i, (i + 2) % 3);
+        emit([points[i], ab, center], [normals[i], nab, n], finishes[i]);
+        emit([points[i], center, ca], [normals[i], n, nca], finishes[i]);
     }
 }
 
