@@ -12,6 +12,10 @@ From left to right, the same Godot cylinder as a triangle mesh, after
 voxelization and after three overlapping cuts. The [demo cabin](demo.md#open-a-wall)
 uses the same editing component with a procedurally coloured grid.
 
+For a rounded surface and a smooth opening, see the
+[Transvoxel example](meshers.md#smooth-mesh-edits). It renders the same
+source model using a signed distance field.
+
 ## Build a wall
 
 Install the [desktop ZIP](setup/loading_in_godot.md). It includes

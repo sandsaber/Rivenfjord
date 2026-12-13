@@ -60,6 +60,61 @@ var mesh := mesher.build_mesh(buffer, [], {})
 assert(mesh != null and mesh.get_surface_count() > 0)
 ```
 
+### Smooth mesh edits
+
+![From left to right, the input cylinder, its smooth voxel surface and a cut through the centre](images/smooth-conversion.webp)
+
+The left cylinder is a Godot `CylinderMesh`. The middle cylinder uses
+`VoxelMeshSDF` to sample that model into a buffer. The right cylinder
+uses the same field after a series of overlapping spherical cuts.
+Transvoxel follows the zero crossing of the field around the hole.
+
+The [destructible object component](destructible.md) uses a different path.
+It turns occupied cells into palette entries and runs `VoxelMesherCubes`.
+The two paths also use different resolutions in these captures.
+
+![The same source shape converted to coloured cubes and cut with a brush](images/mesh-conversion.webp)
+
+The smooth example below returns a visual mesh in voxel units. It uses
+32 cells per metre and leaves room around the model for mesher padding.
+For a game object, scale the mesh by `1.0 / 32.0` and rebuild collision
+separately after an edit.
+
+```gdscript
+func smooth_cylinder(cut: bool) -> ArrayMesh:
+    var source := CylinderMesh.new()
+    source.height = 3.0
+    source.top_radius = 1.1
+    source.bottom_radius = 1.48
+    source.radial_segments = 24
+    source.rings = 1
+    var stamp := VoxelMeshSDF.new()
+    stamp.mesh = source
+    stamp.cell_count = 192
+    stamp.bake_mode = VoxelMeshSDF.BAKE_MODE_APPROX_FLOODFILL
+    stamp.bake()
+    if not stamp.is_baked():
+        return null
+
+    var field := VoxelBuffer.new()
+    field.create(115, 115, 115)
+    field.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
+    field.fill_f(10.0, VoxelBuffer.CHANNEL_SDF)
+    var center := Vector3.ONE * 57.0
+    var tool := field.get_voxel_tool()
+    tool.channel = VoxelBuffer.CHANNEL_SDF
+    tool.mode = VoxelTool.MODE_SET
+    tool.do_mesh(stamp, Transform3D(Basis.from_scale(Vector3.ONE * 32.0), center))
+    if cut:
+        tool.mode = VoxelTool.MODE_REMOVE
+        for z in range(-55, 56):
+            tool.do_sphere(center + Vector3(z * 0.36, z * 0.09, z), 26.0)
+    return VoxelMesherTransvoxel.new().build_mesh(field, [], {})
+```
+
+Bake once and keep the field if you plan to apply more brushes.
+See [mesh baking](editing.md#baking-a-mesh-into-an-sdf) for the other bake modes.
+
 ## VoxelMesherBlocky
 
 Each voxel stores the index of a model in a [library](#blocky-models-and-types).

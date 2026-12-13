@@ -23,6 +23,22 @@ cd Rivenfjord
 bash rust/demo/start.sh
 ```
 
+The 16 × 16 km world streams at five levels of detail. Press **2** for
+the jetty, **3** for the cave, **4** for the summit or **Esc** for controls.
+
+### Smooth voxel terrain
+
+Fly out from the jetty to the wooded island. The two views below show
+the same shoreline before and after carving a passage at water level.
+Rivenfjord stores signed distances and uses [Transvoxel](doc/source/meshers.md#voxelmeshertransvoxel)
+to build a continuous surface around the opening.
+
+| Untouched island | After carving the arch |
+| --- | --- |
+| ![A grassy island with pines rising out of the bay](doc/source/images/island-before.webp) | ![A curved passage through the same island, open to the water](doc/source/images/island-arch.webp) |
+
+### Editable buildings
+
 Press **1** to face the cabin. Scroll to a 1.20 m brush, left-click the
 wall, press **F** to walk and jump over the sill. Right-click a
 surviving edge to rebuild. Press **F5** to save.
@@ -36,11 +52,16 @@ that the demo voxelizes at startup. The desktop add-on ships the same
 [destructible object component](doc/source/destructible.md) for your own
 static models, including meshes split across material surfaces.
 
-![A smooth mesh, the resulting voxel object and a hole cut through it](doc/source/images/mesh-conversion.webp)
+### Two ways to mesh the same model
 
-The surrounding 16 × 16 km world streams at five levels of detail.
-Press **2** for the jetty, **3** for the
-cave, **4** for the summit or **Esc** for controls.
+Each sequence starts with a Godot cylinder, then shows the voxel surface
+before and after a cut. The cabin component uses coloured cubes. For the
+smooth version, we baked the cylinder into a signed distance field (SDF)
+and [meshed it with Transvoxel](doc/source/meshers.md#smooth-mesh-edits).
+
+| Coloured cubes | Smooth voxels |
+| --- | --- |
+| ![Source cylinder, cube mesh and a stepped opening](doc/source/images/mesh-conversion.webp) | ![Source cylinder, smooth voxel mesh and a round opening](doc/source/images/smooth-conversion.webp) |
 
 [Demo walkthrough](doc/source/demo.md) · [Save format and controls](rust/demo/README.md) · [GPU measurements and limitations](rust/docs/RIVENFJORD.md)
 
