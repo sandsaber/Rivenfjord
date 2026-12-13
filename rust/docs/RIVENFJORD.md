@@ -87,3 +87,34 @@ and verifies a cut through the gable voxelized from triangle geometry. It
 also forces a write failure, retries through autosave, checks fallback to
 older metadata, visits the cave, walks, jumps, toggles sound and performance
 statistics and requests a window close.
+
+## Cabin brush timing
+
+From the repository root, time the release library and cabin script together.
+
+```sh
+bash rust/demo/start.sh --headless --script res://tools/wall_benchmark.gd
+```
+
+The benchmark alternates cuts and repairs at a fixed point on the east
+wall with a 1.2 m brush. Each process warms up for ten strokes and then
+times 100 more. The clock includes the edit, recording the changed cells,
+rebuilding the affected meshes and assigning the collision shapes. It
+excludes rendering, physics ticks, save I/O and startup.
+
+On Linux x86-64 with Godot 4.7.2, five alternating pairs of headless
+release runs gave the following medians across the five processes.
+The baseline used the demo at `f645fede`. Both versions ran the same
+benchmark script.
+
+| Implementation | Median stroke | Median of per-run p95 values |
+|---|---:|---:|
+| GDScript cell loop | 1.512 ms | 1.573 ms |
+| Rust palette brush | 1.238 ms | 1.251 ms |
+
+The median stroke took 18% less time. The larger cost of rebuilding meshes
+and collision remains. In a separate replay of 64 seeded edits, each step
+matched the previous implementation's colour buffer and ordered save delta
+hashes. Restoring the snapshot reproduced the final buffer. The
+[core regression tests](../voxel-core/tests/color_brush.rs) check individual
+cells, padding, stroke order and invalid input against a full-volume scan.

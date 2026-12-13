@@ -18,9 +18,9 @@ bash start.sh
 Set `GODOT` to an absolute executable path if necessary. The first launch
 creates the native extension list. You can then open `project.godot` in the
 editor. From a source checkout, run `python3 scripts/package-fjord.py` from
-`rust/` to rebuild and test the ZIP. A source launch without a local library
-also builds one with Cargo. Do not mix in an older extension that lacks
-`VoxelGeneratorFjord`.
+`rust/` to rebuild and test the ZIP. In a source checkout, the launcher
+asks Cargo to rebuild the release library when needed and replaces stale
+copies in `bin/` atomically. The packaged demo runs without Cargo.
 
 ## Explore and edit
 
@@ -78,9 +78,14 @@ export XDG_DATA_HOME="$(mktemp -d)"
 bash start.sh --headless -- --verify-write
 bash start.sh --headless -- --verify-read
 bash start.sh --headless --script res://tools/controls.gd
+bash start.sh --headless --script res://tools/wall_benchmark.gd
 bash start.sh --resolution 1920x1080 --disable-vsync --max-fps 120 -- --stress --seconds=120
 bash start.sh --resolution 1920x1080 -- --capture
 ```
+
+The wall benchmark measures 100 alternating cuts and repairs on a separate
+cabin after ten warm-up strokes. It prints microseconds per stroke and
+leaves your save untouched.
 
 The stress route runs the actual renderer. It opens and repairs the house,
 sculpts the shore four times, saves, enters the cave, climbs above the bay

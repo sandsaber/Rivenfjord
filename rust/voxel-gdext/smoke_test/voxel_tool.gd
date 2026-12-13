@@ -1329,9 +1329,25 @@ func _exercise_blocky_terrain() -> void:
 	terrain.queue_free()
 
 
+func _exercise_color_brush() -> void:
+	var buffer := VoxelBuffer.new()
+	buffer.create(5, 5, 5)
+	buffer.set_voxel(42, 2, 2, 2, VoxelBuffer.CHANNEL_COLOR)
+	var center := Vector3(1.5, 1.5, 1.5)
+	var cells := buffer.edit_color_sphere(center, 1.0, 3, 1)
+	_ok(cells.size() == 6 and cells[0] == Vector3(1, 1, 0), "palette brush returns only new interior cells in Z-X-Y order")
+	_ok(buffer.get_voxel(2, 2, 2, VoxelBuffer.CHANNEL_COLOR) == 42, "a repair keeps existing colours")
+	_ok(buffer.edit_color_sphere(center, 1.0, 3, 1).is_empty(), "repeating a repair produces no delta")
+	_ok(buffer.edit_color_sphere(center, 1.0, 0, 1).size() == 7, "a cut removes all seven occupied cells")
+	_ok(buffer.edit_color_sphere(Vector3.ZERO, 10.0, 2, 1).size() == 27, "a large brush clips to the unpadded interior")
+	_ok(buffer.get_voxel(0, 2, 2, VoxelBuffer.CHANNEL_COLOR) == 0, "the mesher padding stays empty")
+	_ok(buffer.edit_color_sphere(Vector3.ONE * 0.5, 0.25, 4).size() == 1, "the default brush includes the first cell")
+
+
 func _run() -> void:
 	print("=== voxel tools: buffer, terrain, LOD terrain and blocky terrain ===")
 	_exercise_buffer_tool()
+	_exercise_color_brush()
 	_exercise_graph_sphere_bakes()
 	await _exercise_mesh_sdf()
 	await _exercise_terrain_tool(false)

@@ -72,20 +72,14 @@ func sculpt(world_hit: Vector3, normal: Vector3, radius: float, add: bool) -> bo
 	var reach := maxf(radius / Lodge.PITCH, 0.9)
 	var start := Vector3i((center - Vector3.ONE * reach).floor()).max(Vector3i.ZERO)
 	var end := Vector3i((center + Vector3.ONE * reach).ceil()).min(SIZE)
-	var changed := false
-	for z in range(start.z, end.z):
-		for x in range(start.x, end.x):
-			for y in range(start.y, end.y):
-				var p := Vector3i(x, y, z)
-				if (Vector3(p) + Vector3.ONE * 0.5).distance_squared_to(center) > reach * reach:
-					continue
-				var previous := _buffer.get_voxel_v(p + PADDING, CHANNEL)
-				if (previous == 0) == add:
-					_set_cell(p, Lodge.TIMBER if add else 0)
-					changed = true
-	if changed:
-		_rebuild(start, end)
-	return changed
+	var color := Lodge.TIMBER if add else Lodge.AIR
+	var changes := _buffer.edit_color_sphere(center, reach, color, PADDING.x)
+	if changes.is_empty():
+		return false
+	for cell in changes:
+		_changes[Vector3i(cell)] = color
+	_rebuild(start, end)
+	return true
 
 
 func _set_cell(p: Vector3i, id: int) -> void:

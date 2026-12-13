@@ -15,7 +15,7 @@ into a standard Godot project.
 
 On Linux x86-64, install [rustup](https://rustup.rs/), a native linker and
 Godot 4.7+ with Vulkan. Put `godot` on your PATH or set `GODOT` to the editor
-executable. The first launch builds the release library if it is missing.
+executable. Cargo builds the release library and reuses it on subsequent launches.
 
 ```sh
 git clone https://github.com/sandsaber/Rivenfjord.git
