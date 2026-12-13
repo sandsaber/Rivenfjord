@@ -47,7 +47,8 @@ add_child(terrain)
 ## Rigid debris
 
 The [fracture actor](fracture.md#detach-unsupported-sections) hands its
-unsupported sections to Godot as `RigidBody3D` nodes. Rust identifies the
+unsupported sections and [impact pieces](fracture.md#knock-material-loose)
+to Godot as `RigidBody3D` nodes. Rust identifies the
 connected components and calculates mass properties from the occupied cells.
 Godot simulates motion, contacts and sleeping. Use a single physics world
 for terrain, players and debris. The add-on works with both Godot Physics
@@ -66,15 +67,21 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 | --- | ---: | --- |
 | `density` | 1,600 kg/m³ | Mass equals density × occupied samples × pitch³, with a 0.01 kg minimum. Use different pools for materials with different densities. |
 | `shape_budget` | 32 | Upper bound on collision boxes per moving body. Fewer boxes can close small openings in the physical shape. |
-| `max_bodies` | 64 | Limits active bodies. At capacity, the pool retires a sleeping piece first when possible. |
+| `max_bodies` | 64 | Counts active and reserved bodies. An impact needs room for its whole batch. Ordinary spawns can retire older bodies, preferring sleeping ones. |
 | `lifetime` | 90 s | Retires old debris. Use zero to keep pieces until retirement for another reason. |
-| `spawns_per_frame` | 4 | Limits new activations per update. |
-| `activation_budget_us` | 1,500 µs | Stops activating further pieces after the current activation crosses this time. |
+| `spawns_per_frame` | 4 | Limits new body installations per update. |
+| `activation_budget_us` | 1,500 µs | Stops preparing pieces once the current installation crosses this time. |
 
-The static portion uses a triangle collider. On a moving piece the
-compound boxes approximate the shape, but the centre of mass and diagonal
-inertia still use the full occupied field. After another cut the new
-pieces inherit the velocity at their own centres, including the parent's
+Static surfaces use triangle collision. A freshly struck chip can use one
+convex shape with a small inset to help the fractured edges slide apart.
+The pool falls back to boxes for large or thin pieces, multiple islands
+and grid lines with gaps of two or more cells. Both approximations can
+bridge details, particularly at low box budgets. A further brush edit
+returns a moving piece to compound collision. The centre of mass and
+diagonal inertia always use the full occupied field.
+
+After another cut the new pieces inherit the velocity at their own
+centres, including the parent's
 rotational motion. The solver can settle the same pile differently on
 different backends. Save each body's pose, velocity and sleep state with
 its edits. The [complete example](fracture.md#save-a-wall-and-its-falling-pieces)

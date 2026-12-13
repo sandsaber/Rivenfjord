@@ -1,8 +1,8 @@
 # Shattered Coast · Destructible meshes
 
-Use `fracture.gd` to cut an opening in a static mesh, build onto it, restore
-its original shape or let unsupported sections fall. A single actor owns one
-mesh and its static collision. It works in a plain Godot 4.7+ scene without a
+Use `fracture.gd` to break masonry into [moving pieces](#knock-material-loose),
+cut an opening, add material or restore a static mesh. A single actor
+owns one mesh and its static collision. It works in a plain Godot 4.7+ scene without a
 terrain, viewer or editor plugin.
 
 Install the [desktop add-on](setup/loading_in_godot.md) with its
@@ -57,7 +57,9 @@ The actor installs an intact triangle collider at setup. The first accepted
 stroke starts preparation and waits in a queue. The original mesh remains
 visible until the first set of replacement tiles and their collision shapes
 are ready. The actor then sets the source's render layers to zero, leaving
-its children in place. Subsequent edits replace affected tiles individually.
+its children in place. Subsequent brush edits can replace tiles individually.
+When a pool stages falling pieces, the actor holds the affected tiles until
+the corresponding bodies are ready.
 Allow physics to synchronize before casting another ray through a new hole.
 
 ### Choose when to prepare
@@ -76,7 +78,7 @@ setup because synchronous work can finish inside the call.
 |---|---|
 | `prepared` | Read the initial solid count or `wall.volume.actual_pitch()`. The original may still be visible. |
 | `changed` | A batch of edits, a mode change or a restored grid has finished updating its mesh and collision. |
-| `fragments_ready(parts)` | Transfer the detached native volumes to a debris pool. They have already been removed from the static field. |
+| `fragments_ready(parts)` | Inspect the detached volumes. When `debris_pool` is assigned, the actor already handles them. Otherwise forward the parts to your pool. |
 | `failed(reason)` | Report a failed preparation, invalid stamp, queue overflow or failed rebuild. Also check boolean return values for rejected input. |
 | `is_busy()` | Wait for preparation, queued edits, remeshing and tile installation before saving or unloading. |
 | `solid_count()` | Returns `-1` before preparation finishes. A fully removed wall can have zero solid samples. |
@@ -84,6 +86,85 @@ setup because synchronous work can finish inside the call.
 A successful stroke request can still leave the field unchanged, for
 example when the brush misses the object. Wait for idle and check failures
 when completion matters. Waiting only for `changed` can hang on a missed cut.
+
+## Knock material loose
+
+Use `impact()` when the material under a contact should become physical
+debris. A cut with `stroke(0, ...)` deliberately removes that material.
+Both operations can also dislodge sections that lose support.
+
+Attach this script to an empty `Node3D`. The impulse pushes the back of
+the plug through the wall and scatters chips on the near side. In a game,
+pass the actual contact point and the incoming body's change in momentum.
+Defer the request from a physics callback so Godot can finish the step.
+
+```gdscript
+extends Node3D
+
+const Fracture = preload("res://addons/rivenfjord/fracture.gd")
+const Debris = preload("res://addons/rivenfjord/debris.gd")
+var wall := Fracture.new()
+var pool := Debris.new()
+
+func _ready() -> void:
+    var source := MeshInstance3D.new()
+    var box := BoxMesh.new()
+    box.size = Vector3(5, 3, 0.75)
+    source.mesh = box
+    source.position.y = 1.5
+    add_child(source)
+    add_child(pool)
+    wall.pitch = 0.125
+    wall.debris_pool = pool
+    wall.debris_source_id = "courtyard"
+    wall.fragments_ready.connect(_check_first_hit)
+    wall.failed.connect(func(reason: String): push_error(reason))
+    add_child(wall)
+    if not wall.setup(source):
+        return
+    var contact := source.to_global(Vector3(0, 0, 0.375))
+    var inward := -source.global_basis.z
+    if not wall.impact(contact, contact + inward, 0.85, 6, inward * 16000.0):
+        push_error("Impact rejected")
+
+func _check_first_hit(parts: Array) -> void:
+    var total := wall.solid_count()
+    for part in parts:
+        total += part.solid_count()
+    assert(total == wall.initial_solid_count)
+    print("Moving pieces ", parts.size())
+```
+
+`impact(world_point, world_end, radius, pieces, momentum)` uses a
+rough-edged capsule in metres. Pass the same point twice for a local
+strike. Choose 1–16 pieces. The split uses deterministic oblique planes,
+and `min_samples` limits the number of small pieces. A tiny hit can still
+release a single chip. The separate `max_fragments` limit governs
+unsupported islands. Set `support_faces = -1` to release only struck
+material. The optional world-space impulse is in kg·m/s and defaults to
+zero. Gravity and contacts still apply.
+
+The first `wall.stats().impact_pieces` entries of `fragments_ready` hold
+the direct hit, totalling `impact_samples` solid samples. Any remaining
+entries came from support loss. For later hits, compare the total with
+the wall's solid count **immediately before that hit**. Sampling conserves
+occupied grid positions at handoff. Smooth interpolation, collision
+approximations and the minimum body mass can affect other measurements.
+
+Wait until the actor is idle before issuing a hit. It rejects strokes
+during an impact. An accepted request can miss the grid. A miss produces
+no fragments. The actor reserves space in the assigned pool once the
+worker knows how many pieces it needs. Each update can prepare a few
+bodies with collisions disabled. The old wall stays visible and collidable
+until the new tiles and bodies can take over together. If the pool is
+full, a hit can return `false` immediately. A later capacity failure or
+cancelled batch emits `failed` and keeps the previous wall.
+
+When upgrading, replace the native library and scripts together. Games
+that already connect `fragments_ready` to `pool.spawn` can keep that
+connection for brush-only workflows. Remove the manual spawn callback
+when assigning `debris_pool` to avoid creating duplicate bodies. See the
+[five-stone example](shattered-coast.md#record-the-rockfall).
 
 ## Adopt a scene or imported model
 
@@ -293,11 +374,12 @@ walls, try `1 | 2`. Set `0` to rely entirely on local `AABB` entries in
 `anchors`. An unanchored object can then detach in full. Set `-1` or
 `max_fragments = 0` to keep disconnected parts on the static actor.
 
-Connect `fragments_ready` before enabling detachment. The add-on groups
-small or excess islands into compound bodies according to `min_samples`
+Assign `debris_pool` or connect `fragments_ready` before enabling
+detachment. The add-on groups small or excess islands into compound bodies according to `min_samples`
 and `max_fragments`. Use a shared `debris.gd` node under an unscaled
 world root. It creates pooled `RigidBody3D` instances. Static tiles use
-triangle collision, while moving debris uses a bounded set of boxes.
+triangle collision. Detached islands use compound boxes and compact
+impact pieces can use a [convex shape](physics_collision.md#rigid-debris).
 Small holes may be less precise at a low `shape_budget`. Test contact,
 sleeping and ray picking with the physics backend you ship, either
 **GodotPhysics3D** or **Jolt Physics**.
@@ -308,7 +390,8 @@ additions. The largest connected piece keeps the body when it splits.
 Set `lifetime = 0` to disable timed retirement. The `max_bodies` limit
 still applies. Listen to `retired(source_id, reason)` for eviction,
 expiry or destruction. `spawns_per_frame` and `activation_budget_us` limit
-new activations per frame. A single activation can exceed the time budget.
+body preparation per frame. A single installation can exceed the time
+budget. A staged batch enables all its prepared bodies together.
 
 ## Save a wall and its falling pieces
 
@@ -410,7 +493,8 @@ loading a source. It returns 0 for Smooth, 1 for Cubes or −1 on failure.
 It checks the checksum, sample bounds and record kind. Restoration also
 checks the actual source fingerprint and grid resolution. The pool saves
 source IDs, volume deltas, transforms, velocities, sleep state, remaining
-lifetime and paint IDs. Store scene placement, model revisions, material
+lifetime, paint IDs and a collision hint. Older records without `impact_hull`
+use compound boxes. Store scene placement, model revisions, material
 resources and preparation settings with your game data. Validate external
 JSON before indexing it. Write and verify a new checkpoint before removing
 the previous one or unloading its scene. Terrain changes use the separate
@@ -447,11 +531,14 @@ extension. The import check loads an external Blender-exported GLB with
 ```sh
 bash rust/demo/start.sh --headless --script res://tools/fracture_check.gd
 bash rust/demo/start.sh --headless --script res://tools/debris_check.gd
+bash rust/demo/start.sh --headless --script res://tools/impact_check.gd
 bash rust/demo/start.sh --headless --script res://tools/import_check.gd -- \
     "$PWD/rust/voxel-gdext/tests/fixtures/panel.glb"
 ```
 
-Look for `FRACTURE PASS`, `DEBRIS PASS` and `IMPORT PASS`. The GLB check
+Look for `FRACTURE PASS`, `DEBRIS PASS`, `IMPACT PASS` and `IMPORT PASS`.
+The impact check stages one body per frame, hits the same wall twice,
+checks both holes with physics rays and exercises rollback. The GLB check
 exercises two source materials, an embedded texture, UV coverage, cut
 collision and reload in both mesh modes. It checks the imported data and
 physics. Review the rendered result separately with your own lighting,

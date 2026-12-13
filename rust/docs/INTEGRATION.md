@@ -201,7 +201,7 @@ addons/
     fracture_template.gd        # Prepared grid resource
     fracture_compute.gd         # Optional device baking with CPU fallback
     debris.gd                   # Pool of moving pieces
-    debris_body.gd              # Rigid bodies and compound shapes
+    debris_body.gd              # Rigid bodies, convex and compound collision
     debris_state.gd             # Saved body validation and reconstruction
     destructible.gd             # Original colour-grid component
     mesh_stamp.gd               # Original mesh baker
@@ -213,7 +213,15 @@ extension. The demo's `voxel.gdextension` points into its own `bin/`
 directory. A game using the desktop ZIP already has its own descriptor.
 After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
 The default build includes this class. Neither optional Cargo feature is
-required for the CPU destruction path.
+required for the CPU destruction path. The current actor checks for
+`ClassDB.class_has_method("RivenVolume", "rebuild_impact")` at setup.
+
+To use [physical impacts](../../doc/source/fracture.md#knock-material-loose),
+assign `debris_pool` and a stable `debris_source_id` to the actor. Remove
+any existing `fragments_ready` callback that sends the same parts to
+`spawn()`. For a brush-only game the manual signal route remains available.
+The `RVD1` format is unchanged. The optional boolean `impact_hull` in
+version 1 body records defaults to false for older saves.
 
 Include `fracture_compute.gd` even when **Compute Bake** is off. The actor
 uses its transform helper on every platform. Only an explicit compute bake

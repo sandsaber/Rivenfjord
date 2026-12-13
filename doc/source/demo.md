@@ -6,6 +6,7 @@ The demo is a playable Godot project with a fixed seed of `731`. Take a
 short trip across the bay to see what the terrain engine handles and
 where the game adds its own logic. Press **5** for the [Shattered Coast
 fortress](shattered-coast.md) or **8** to try an editable stone wall.
+Middle-click the stone to knock pieces loose. Scroll to change the radius.
 
 ## Launch on Linux
 

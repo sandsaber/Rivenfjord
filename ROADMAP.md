@@ -14,7 +14,10 @@ The [fortress demo](doc/source/shattered-coast.md) and [destructible actor](doc/
 extend Rivenfjord beyond the pinned API. `RivenVolume` owns the sampled
 field, local mesh changes and versioned deltas. The actor keeps an intact
 source until the first edit, then publishes visual and collision geometry.
-The debris pool lets a moving piece split again.
+[Physical impacts](doc/source/fracture.md#knock-material-loose) transfer
+struck material into editable bodies. The pool prepares the bodies before
+the static surface changes. The [rockfall](doc/source/shattered-coast.md#record-the-rockfall)
+checks the material balance and follows a fifth stone into a moving roof.
 
 See the [architecture audit](rust/docs/ARCHITECTURE_AUDIT.md), [device bake
 experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST_BENCH.md).
@@ -30,8 +33,8 @@ to keep other Godot processes out of the comparison.
 
 The current support model tests contact and connectivity. Open questions
 include streaming the source field of a single large asset, sharper texture
-seams at low resolution and more accurate moving collision under a fixed
-body budget.
+seams at low resolution, fracture patterns tied to the material and more
+accurate moving collision under a fixed body budget.
 
 ## R9 — Canonical API compatibility
 
