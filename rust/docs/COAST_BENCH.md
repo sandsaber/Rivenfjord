@@ -6,6 +6,11 @@ Use a release GDExtension, keep the desktop visible and avoid competing GPU
 jobs. Record driver, power profile, compositor and cooling conditions with
 published numbers. Confirm the adapter and the actual viewport in every report.
 
+Read the [Radeon incident report](benchmarks/README.md#device-interruptions)
+before running on a shared desktop. A private compositor still uses the
+same physical GPU. Investigate any system resets before applying more
+load to the affected machine.
+
 ## Run a matrix
 
 A checkout invocation builds the locked release library once. The harness
@@ -45,18 +50,35 @@ The direct run prints the path of `user://coast-edit.json`. Copy it before
 rerunning the same workload. The Python harness retains a JSON report and
 console log per trial. It verifies the process exit, the completion marker,
 runtime errors, the selected viewport, the duration, frame counts and GPU
-samples. A failed trial with a report keeps its `.failed.json` suffix. Inspect
-the log and rerun into a fresh output directory. With `--keep-going`, other
-trials still run and any failure sets a nonzero final exit status. Device loss
-and process timeouts stop the matrix even with that option. Check the system
-log before attempting another run. See the [two Radeon resets](benchmarks/README.md#device-interruptions)
-observed during the packaged tests.
+samples. A report that fails validation gets a `.failed.json` suffix.
+With `--keep-going`, ordinary validation failures allow the next trial to
+start. Any failure sets a nonzero final exit status. Device loss, abnormal
+termination, timeouts and I/O errors stop the matrix even with that option.
+
+## Monitor AMDGPU on Linux
+
+On a host with a readable systemd kernel journal, add `--watch-amdgpu`.
+The runner checks for new AMDGPU timeouts, resets and memory faults before
+each launch, about every two seconds during the trial and after exit.
+This covers all AMD GPUs on the host. A matching event or an unavailable
+journal stops the batch. The monitor can stop further work once the driver
+reports trouble. It cannot prevent a reset. The console log is checked
+for device loss even when journal monitoring is off.
+
+An interrupted trial may have only a `.log` with a `COAST STOP` line.
+Keep that log and the relevant kernel timestamps. Exclude the attempt
+from performance comparisons. Inspect the system log before scheduling
+further trials. Run the guard tests from `rust/` without a display or GPU
+using `python3 -m unittest discover -s scripts/tests -v`.
 
 A custom Linux display harness can be supplied as `--runner /path/to/display.sh`.
 It receives `WIDTH HEIGHT DEMO` followed by all Godot arguments. It must start
 the real renderer, forward the arguments to `bash "$DEMO/start.sh"`, preserve
 the exit code and stdout, and keep the printed JSON path available until the
-runner has copied it. Do not pass an FPS cap, fixed timestep or Godot's
+runner has copied it. Keep child processes in the launcher's process
+group so cancellation also stops the renderer. Exit 75 requests an
+immediate batch stop, even if the wrapper has no log message. Do not
+pass an FPS cap, fixed timestep or Godot's
 `--headless` flag. A compositor with no physical output still needs a real
 GPU-backed viewport and timing samples to produce a valid result.
 
