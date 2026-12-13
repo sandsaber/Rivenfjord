@@ -67,6 +67,13 @@ That guide also covers optional features. For performance work, compare
 release builds on the same hardware and workload. The
 [demo benchmark](rust/docs/RIVENFJORD.md#reproduction) provides a repeatable route.
 
+For changes to [Shattered Coast](doc/source/fracture.md), include the
+object mode, pitch, source geometry and physics backend in your reproduction.
+Use the [demo checks](rust/demo/README.md#reproduce-the-checks) for first
+hits, moving fragments and cross-process saves. The [uncapped benchmark
+protocol](rust/docs/COAST_BENCH.md) separates editor and CPU tests from
+measurements on a rendered GPU viewport.
+
 ## Send a pull request
 
 Target [`sandsaber/Rivenfjord` on `master`](https://github.com/sandsaber/Rivenfjord/pulls).

@@ -52,6 +52,7 @@ validation:
 nav:
   - Home: index.md
   - Play the demo: demo.md
+  - Shattered Coast: shattered-coast.md
   - Getting started:
       - Build the extension: setup/building.md
       - Load it in Godot: setup/loading_in_godot.md
@@ -61,6 +62,7 @@ nav:
       - Meshers: meshers.md
       - Editing voxels: editing.md
       - Destructible objects: destructible.md
+      - Shattered Coast fracture: fracture.md
       - Physics and collision: physics_collision.md
       - Streams and saves: streams.md
       - Instancing: instancing.md

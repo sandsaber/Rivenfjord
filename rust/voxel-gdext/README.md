@@ -58,11 +58,15 @@ for registered members, including opt-in script classes.
 | Fixed terrain, viewers, mesh uploads and replication | [terrain.rs](src/terrain.rs) |
 | Variable-LOD planning integration and fading | [lod_terrain.rs](src/lod_terrain.rs), [lod_fade.rs](src/terrain/lod_fade.rs) |
 | Terrain modifiers and mesh SDF baking | [modifiers.rs](src/modifiers.rs), [mesh_sdf.rs](src/mesh_sdf.rs) |
+| Editable objects, worker dispatch and result ownership | [destruction.rs](src/destruction.rs), [core destruction modules](../voxel-core/src/destruction/) |
+| Mesh extraction and main-thread ArrayMesh upload | [destruction/geometry.rs](src/destruction/geometry.rs) |
+| Inspector actor and dynamic debris pool | [fracture.gd](../demo/addons/rivenfjord/fracture.gd), [debris.gd](../demo/addons/rivenfjord/debris.gd) |
 | Buffer conversions, brushes and movement | [voxel_buffer.rs](src/voxel_buffer.rs), [voxel_tool.rs](src/voxel_tool.rs), [queries.rs](src/queries.rs) |
 | Generator resources and noise | [generators.rs](src/generators.rs), [noise.rs](src/noise.rs), [multipass.rs](src/multipass.rs) |
-| Graph functions and editor data | [graph_function.rs](src/graph_function.rs), [editor_data.rs](src/editor_data.rs), [editor.rs](src/editor.rs) |
+| Graph generator, interchange and editable graph functions | [graph_generator.rs](src/graph_generator.rs), [graph_function.rs](src/graph_function.rs) |
+| Editor data and plugins | [editor_data.rs](src/editor_data.rs), [editor.rs](src/editor.rs) |
 | Meshers, palette and block models | [meshers.rs](src/meshers.rs), [blocky_model.rs](src/blocky_model.rs), [blocky_types.rs](src/blocky_types.rs) |
-| Scene and mesh instance items and colliders | [instance_library.rs](src/instance_library.rs), [instancer_body.rs](src/instancer_body.rs) |
+| Instance streaming, scene and mesh items, colliders | [instancer.rs](src/instancer.rs), [instance_library.rs](src/instance_library.rs), [instancer_body.rs](src/instancer_body.rs) |
 | Streams, block codecs and MagicaVoxel import | [streams.rs](src/streams.rs), [serialization.rs](src/serialization.rs), [vox_loader.rs](src/vox_loader.rs) |
 | Opt-in worker callbacks | [script_callbacks.rs](src/script_callbacks.rs) |
 
@@ -85,6 +89,72 @@ Rust file. For a canonical class it also lists the behavioral checks.
 - Release locks and exclusive object borrows before calling a script or
   emitting a signal whose handler can read the emitter. See
   [`VoxelGraphFunction`](src/graph_function.rs) for an example.
+
+## RivenVolume contract
+
+[`RivenVolume`](../../doc/source/api/class_reference.md#rivenvolume) is a
+Rivenfjord `RefCounted` class available in the default build. It owns a
+CPU field and pending output. For node creation, world-space input,
+materials, collision and saves, use the
+[Shattered Coast actor](../../doc/source/fracture.md). A custom scene
+adapter can follow the same sequence directly.
+
+1. **Prepare.** Call `prepare(mesh, scale, pitch, margin, adaptive, threaded)`
+   on the main thread. The binding copies positions, UVs, colours and
+   surface IDs. Scale is baked into the positions. Workers receive Rust
+   values and never access Godot objects. The resulting field starts in
+   smooth mode with no tile uploads. `load_prepared(mesh, scale, bytes)`
+   synchronously validates and loads a prepared grid. For optional
+   [device baking](../docs/COMPUTE_PROBE.md), `plan_gpu` validates the source and
+   returns the dispatch parameters. `finish_gpu` verifies distances before
+   installing a template. Failed or oversized jobs use the CPU in the
+   supplied `fracture_compute.gd` wrapper.
+2. **Poll.** Check the boolean return from each request. For an accepted
+   request, call `poll()` once per frame until it returns `1` for success
+   or `-1` for failure. A return of `0` means pending. Read
+   `error_message()` on failure. `is_ready()` describes availability of
+   a field and can still be true after a failed job with an older field.
+3. **Edit.** Supply all seven arguments to
+   `edit(operation, shape, center, extent, end, material, stamp)`. Pass
+   `null` for the last argument unless using a mesh stamp. Coordinates
+   are local metres in the scaled model frame. The return is the number
+   of changed samples or `-1` on error. Use `fork_edit()` for a copy-on-write
+   branch when a rejected follow-up operation must leave the published
+   state intact.
+4. **Rebuild.** For the first complete view call `invalidate_all()`.
+   Later edits mark affected tiles. `set_mode(0)` selects Smooth and
+   `set_mode(1)` selects Cubes. A mode change invalidates all tiles.
+   Call `rebuild(threaded, support_faces, max_fragments, min_samples, anchors)`
+   and poll it. Use `-1` to skip support analysis, a face mask from 0
+   through 63 with local `AABB` anchors for static objects, or `64` to
+   retain the largest island of a moving body.
+5. **Consume.** Call `take_tiles(limit)` on the main thread until
+   `tiles_left()` reaches zero. Each dictionary contains a `Vector3i`
+   coordinate in `coord`, an `ArrayMesh` in `mesh` and a `PackedInt32Array`
+   in `slots`. A null mesh removes both the old visual and the collider.
+   Use `take_tiles(limit, true)` to also receive a flat `faces` array
+   for each nonempty static collider without reading back the render mesh.
+   Positions already include the tile offset. Each mesh surface has one
+   slot, with nonnegative source material indices, `-1` for cuts and
+   `-1 - material_id` for construction. Drain `take_fragments()` too.
+   Each child volume has its own output in the parent's model frame.
+   Finish consuming both queues before starting another job or restoring
+   a delta.
+
+`mass_boxes(budget)` supplies local collision boxes, the centre of mass
+and diagonal inertia per unit mass. `support_waves` schedules collapse
+across separate objects from foundation IDs, directed pairs of supporting
+and supported IDs, and a set of removed IDs. The caller decides when to
+release each wave.
+
+Use `prepared_data()` for a reusable pristine grid and `delta()` for an
+instance checkpoint. `restore_delta(bytes)` replaces the current field.
+`fork_delta(bytes)` returns a new volume sharing the blueprint, or null on
+failure. Rebuild the restored field to obtain its tiles. The
+[record implementation](../voxel-core/src/destruction/archive.rs) checks
+the format, source identity and grid compatibility. See the
+[migration notes](../docs/INTEGRATION.md#destruction-add-on-and-save-migration)
+for older projects.
 
 ## Godot smoke tests
 

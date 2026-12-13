@@ -1,6 +1,11 @@
 # Turn a static mesh into a destructible object
 
-Use the Rivenfjord component for a small wall, a prop or a section of a
+This guide covers the original `destructible.gd` component and its
+`cells` saves. For first-hit voxelization, textured surfaces, smooth
+or cube rendering and falling pieces, see
+[Shattered Coast · Destructible meshes](fracture.md).
+
+Use the colour-grid component for a small wall, a prop or a section of a
 building. It converts a closed triangle mesh into an editable colour grid
 at runtime. Each cut updates the visible faces and physical collision.
 The object has its own resolution and can live in a scene without a

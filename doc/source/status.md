@@ -21,7 +21,7 @@ On 2026-12-13, its 73 classes break down as follows.
 | Deferred | 7 | The canonical class or behavior is unavailable. Some names still appear in the editor, including the SQLite placeholder. |
 
 Rivenfjord also provides classes outside that list, including
-`VoxelGeneratorFjord` and `VoxelTerrainReplicator`. The
+`VoxelGeneratorFjord`, `RivenVolume` and `VoxelTerrainReplicator`. The
 [class reference](api/class_reference.md) shows the registered API with
 script callbacks enabled. The [roadmap](https://github.com/sandsaber/Rivenfjord/blob/master/ROADMAP.md)
 lists each remaining exception and the scope of milestones R1–R9.
@@ -33,7 +33,7 @@ lists each remaining exception and the scope of milestones R1–R9.
 | Feature | Available behavior | Limits and setup |
 |---|---|---|
 | [Fixed terrain](terrain_setup.md) | `VoxelTerrain` pages data, renders meshes, creates colliders and emits block notifications. Data-only viewers can load an area without meshing it. | Streaming needs a viewer. Assign terrain resources before adding the node to the scene. |
-| [Variable LOD](terrain_setup.md) | `VoxelLodTerrain` supports multiple viewers with clipboxes, optional threaded planning, transition masks, fading, collision by level and live switches to legacy octrees. | Legacy octrees use a single viewer. Configure level count and bounds before initialization. GPU generation and detail normal maps are unavailable. |
+| [Variable LOD](terrain_setup.md) | `VoxelLodTerrain` supports multiple viewers with clipboxes, optional threaded planning, transition masks, fading, collision by level and live switches to legacy octrees. | Legacy octrees use a single viewer. Configure level count and bounds before initialization. Terrain GPU generation and detail normal maps are unavailable. The optional object template compute baker is independent of terrain generation. |
 | Mesh and storage grids | Both nodes can change mesh size between 16³ and 32³ at runtime, retaining dirty voxels, active saves and persistent instance layers. | Storage and saves use 16³ data blocks. Larger meshes can reduce draw calls and raise the cost of remeshing an edit. |
 | [Smooth and colored meshes](meshers.md) | Transvoxel supports regular and transition cells, Mixel4, Single S4 and optional simplification. Cubes supports simple and greedy meshing with palette colors. | C++ sphere fixtures exercise untextured regular cells. Atlas mode for cubes remains deferred. |
 | [Blocky terrain](meshers.md) | Model and type libraries bake cube, mesh, empty and fluid models. The mesher handles tiles, ambient occlusion, rotations, cutouts, tint and shadow occluders. | Assign the mesher and library before the terrain enters the tree. |
@@ -45,7 +45,8 @@ lists each remaining exception and the scope of milestones R1–R9.
 |---|---|---|
 | [Generators](generators.md) | Flat, waves, noise, heightmap, image, graph and seeded fjord generators run on the CPU. Graph functions support typed nodes, sub-functions, SDF, types, texture indices and weights. | The GraphEdit add-on edits graphs. Multipass generation is deferred. |
 | [Noise](generators.md) | FastNoiseLite uses a vendored Rust crate checked against C++ samples. FastNoise2 has a scalar backend with fixtures for all 42 pinned encoded node kinds. | FastNoise2 output changed when the scalar backend replaced the earlier FastNoiseLite substitute. Check existing procedural worlds before upgrading. |
-| [Destructible objects](destructible.md) | The desktop add-on converts closed triangle models into editable grids with local collision and JSON snapshots. | Static, unit-scale objects up to 85 cells per axis. The mesh importer uses one colour. |
+| [Shattered Coast](fracture.md) | Textured static meshes, first-hit conversion, smooth and cube rendering, anchored islands, editable rigid debris and versioned deltas. | Requires closed geometry. Dynamic colliders approximate the shape with a bounded set of boxes. |
+| [Original colour-grid objects](destructible.md) | The desktop add-on converts closed triangle models into editable grids with local collision and JSON snapshots. | Static, unit-scale objects up to 85 cells per axis. The mesh importer uses one colour. |
 | [Voxel tools](editing.md) | Tools support brushes, paste, raycasts, metadata and mesh SDF baking. Sphere and baked mesh modifiers affect generated LOD terrain. | In streaming mode, check `is_area_editable` first. The target blocks and any required LOD parents must be loaded. Modifiers preserve hand edits and stream-loaded blocks. |
 | [Streams and saves](streams.md) | Memory and region streams support asynchronous saves, generation-specific completion trackers, retries and a synchronous flush. Sparse full-load mode works on LOD terrain with a generator alone or a memory stream. | Region and script streams use normal paging. Keep a single writer per world. `VoxelStreamSQLite` cannot read or write blocks. |
 | [World formats](streams.md) | The v4 serializer handles block and voxel metadata, including supported Godot Variants. It upgrades v2/v3 block payloads in memory. Offline conversion can change region, sector and block sizes. | Region containers must be v3. Engine-only metadata such as objects is skipped. LZ4 is the default. Optional `zstd` adds a native C dependency. |
