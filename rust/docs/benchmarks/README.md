@@ -205,6 +205,30 @@ The archive includes `cpu/district-soak.json`, `cpu/arena.json` and
 `cpu/heap.json` for the three headless runs. No headless results enter
 the FPS charts.
 
+### Repeated district transitions
+
+Two concurrent headless processes ran 80 accelerated cycles apiece with
+isolated save directories. Each cycle cut the wall once. Both processes
+passed all checkpoint, debris and geometry checks. All sampled checkpoints
+had zero orphans and 1,876 nodes. The shorter waits isolate frequent
+district changes from the longer repair sequence. Use `--rapid-cycles=80`
+with the [headless script](../../scripts/check-world-soak.gd) to reproduce.
+
+| glibc configuration | First RSS MiB | Last RSS MiB | Growth MiB | Median RSS cycles 71–80 MiB |
+|---|---:|---:|---:|---:|
+| Host defaults | 260.77 | 360.05 | 99.28 | 353.18 |
+| Two arenas, 128 KiB trim threshold | 244.86 | 252.81 | 7.95 | 252.46 |
+
+See `cpu/rapid-default.json` and `cpu/rapid-glibc2.json`. Both variables
+changed together. This observation does not separate their effects or
+measure the effect on rendering and latency. The release keeps the default
+allocator settings.
+
+A separate experiment forced the system jemalloc library into a single
+headless process. It aborted at startup with a heap error during path
+canonicalization before completing a cycle. The cause remains unconfirmed.
+See `cpu/rapid-failure.txt`. The shipped launcher does not load jemalloc.
+
 ## Evidence
 
 Download the [measurement archive](gpu-runs.zip) for the original route
