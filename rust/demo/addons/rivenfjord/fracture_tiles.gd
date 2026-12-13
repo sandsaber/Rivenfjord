@@ -1,6 +1,7 @@
 extends RefCounted
 ## The intact body stays active until every replacement tile is ready. Later
-## edits publish one tile at a time, keeping rendering and picking together.
+## edits can publish one tile at a time, or hold changed pairs until all
+## detached bodies are ready to take over in the same frame.
 
 static var _cache: Dictionary = {}
 
@@ -10,6 +11,8 @@ var _original: StaticBody3D
 var _body: StaticBody3D
 var _layer: int
 var _tiles: Dictionary[Vector3i, Array] = {}
+var _staged: Dictionary[Vector3i, Array] = {}
+var _defer := false
 var _disabled: Array[CollisionShape3D] = []
 
 
@@ -90,7 +93,8 @@ func attach(actor: Node3D, source: MeshInstance3D, baked_scale: Vector3, layer: 
 	return ""
 
 
-func stage(actor: Node3D) -> void:
+func stage(actor: Node3D, defer: bool = false) -> void:
+	_defer = defer
 	if _body:
 		return
 	_body = StaticBody3D.new()
@@ -104,8 +108,11 @@ func stage(actor: Node3D) -> void:
 func apply(tile: Dictionary, material_for: Callable) -> int:
 	var pos: Vector3i = tile.coord
 	var mesh: ArrayMesh = tile.mesh
-	var nodes: Array = _tiles.get(pos, [])
+	var nodes: Array = [] if _defer else _tiles.get(pos, [])
 	if not mesh:
+		if _defer:
+			_staged[pos] = []
+			return 0
 		if nodes.is_empty():
 			return 0
 		var start := Time.get_ticks_usec()
@@ -116,7 +123,12 @@ func apply(tile: Dictionary, material_for: Callable) -> int:
 		return elapsed
 	if nodes.is_empty():
 		nodes = [MeshInstance3D.new(), CollisionShape3D.new()]
-		_tiles[pos] = nodes
+		if _defer:
+			nodes[0].visible = false
+			nodes[1].disabled = true
+			_staged[pos] = nodes
+		else:
+			_tiles[pos] = nodes
 		nodes[0].layers = _source_layers
 		nodes[0].cast_shadow = _source.cast_shadow
 		nodes[0].material_overlay = _source.material_overlay
@@ -133,7 +145,27 @@ func apply(tile: Dictionary, material_for: Callable) -> int:
 	return Time.get_ticks_usec() - start
 
 
+func discard() -> void:
+	for nodes: Array in _staged.values():
+		for node in nodes:
+			node.free()
+	_staged.clear()
+	_defer = false
+
+
 func publish() -> void:
+	for pos in _staged:
+		for node in _tiles.get(pos, []):
+			node.free()
+		var pair := _staged[pos]
+		if pair.is_empty():
+			_tiles.erase(pos)
+		else:
+			_tiles[pos] = pair
+			pair[0].visible = true
+			pair[1].disabled = false
+	_staged.clear()
+	_defer = false
 	if not _original:
 		return
 	# Leave child attachments visible and the source resource untouched.
@@ -155,3 +187,4 @@ func release() -> void:
 			shape.disabled = false
 	_disabled.clear()
 	_tiles.clear()
+	_staged.clear()

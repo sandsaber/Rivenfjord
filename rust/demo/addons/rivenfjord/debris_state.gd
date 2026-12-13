@@ -29,6 +29,7 @@ static func valid_record(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("version") != 1:
 		return false
 	if not entry.get("source_id") is String or not entry.get("delta") is String \
+			or not entry.get("impact_hull", false) is bool \
 			or entry.delta.length() < 24 or entry.delta.length() > 64 * 1024 * 1024:
 		return false
 	if not _numbers(entry.get("pose"), 12) or not _numbers(entry.get("linear"), 3) \
@@ -60,4 +61,5 @@ static func decode(entry: Variant, resolver: Callable) -> Dictionary:
 		return {}
 	return {"volume": field, "pose": pose, "materials": source.materials, "layer": source.layer,
 		"source_id": entry.source_id, "remaining": entry.remaining, "paint": int(entry.paint),
-		"linear": linear, "angular": angular, "sleeping": entry.sleeping}
+		"linear": linear, "angular": angular, "sleeping": entry.sleeping,
+		"impact_hull": entry.get("impact_hull", false)}

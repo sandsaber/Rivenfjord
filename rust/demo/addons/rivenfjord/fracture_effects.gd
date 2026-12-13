@@ -1,6 +1,6 @@
 extends RefCounted
 ## Per-material cut finishes and short-lived visual fragments. Physics debris
-## is managed separately by the owner of the fragments_ready signal.
+## uses the assigned pool or the caller's fragments_ready handler.
 
 const TINT := [
 	Color.WHITE, Color("968d7e"), Color("c48853"), Color("b76242"),
