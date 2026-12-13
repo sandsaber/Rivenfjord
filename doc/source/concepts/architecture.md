@@ -13,6 +13,20 @@ Only the binding depends on the `godot` crate. Keep engine-independent
 algorithms in the core. For example, a brush call should cross the extension
 boundary once and update the affected voxels in Rust.
 
+## Finding a binding
+
+Godot classes live alongside related resources. For example, terrain
+modifiers connect to the variable-LOD node in `modifiers.rs`, while
+`mesh_sdf.rs` owns the mesh conversion and bake lifecycle shared with
+editing tools. The meshers and their palette live in `meshers.rs`.
+Instance library items share their settings and registration code in
+`instance_library.rs`.
+
+The [binding map](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/README.md#where-to-make-a-change)
+links to each subsystem. The [manifest](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/api/port_status.json)
+records the source of each registered class. Moving a binding requires
+updating that path and any test references that moved with it.
+
 ## The data pipeline
 
 A terrain node is the entry point for each update. It passes viewer

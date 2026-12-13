@@ -29,7 +29,8 @@ use voxel_core::math::{Basis3f, Box3i, Color, Transform3f, Vector3f, Vector3i, V
 use voxel_core::meshers::blocky::BakedLibrary;
 use voxel_core::storage::voxel_buffer::MAX_CHANNELS;
 
-use crate::resources2::{VoxelLodTerrainGD, VoxelMeshSDFGD};
+use crate::lod_terrain::VoxelLodTerrainGD;
+use crate::mesh_sdf::VoxelMeshSDFGD;
 use crate::terrain::VoxelTerrain;
 use crate::voxel_buffer::{VoxelBufferGD, VoxelRaycastResultGD};
 
@@ -74,7 +75,7 @@ pub(crate) enum TerrainCollision {
 impl TerrainCollision {
     /// What the voxels of `resource`, the mesher a terrain uses, collide as.
     pub(crate) fn of_mesher(resource: Option<&Gd<Resource>>) -> TerrainCollision {
-        use crate::resources::{VoxelMesherBlockyGD, VoxelMesherCubesGD};
+        use crate::meshers::{VoxelMesherBlockyGD, VoxelMesherCubesGD};
         if let Some(resource) = resource {
             if let Ok(mesher) = resource.clone().try_cast::<VoxelMesherBlockyGD>() {
                 // Without a library nothing can be hit, as without a mesher.
@@ -124,7 +125,7 @@ pub(crate) fn with_terrain_query<R>(
         &Transform3f,
     ) -> R,
 ) -> Result<R, TerrainQueryError> {
-    use crate::resources2::VoxelLodTerrainGD;
+    use crate::lod_terrain::VoxelLodTerrainGD;
     macro_rules! against {
         ($terrain:expr) => {{
             let mut terrain = $terrain;

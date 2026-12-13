@@ -1399,10 +1399,7 @@ pub(crate) fn bake_model_resource(
     if let Ok(empty) = model.clone().try_cast::<VoxelBlockyModelEmptyGD>() {
         return empty.bind().bake();
     }
-    if let Ok(base) = model
-        .clone()
-        .try_cast::<crate::resources2::VoxelBlockyModelGD>()
-    {
+    if let Ok(base) = model.clone().try_cast::<VoxelBlockyModelGD>() {
         // The bare base class has no geometry.
         let mut baked = BakedModel::default();
         base.bind().bake_into(&mut baked, materials);
@@ -1442,4 +1439,89 @@ pub(crate) struct BakedBlockyLibrary {
     pub library: Arc<BakedLibrary>,
     /// `None` where a surface uses the terrain's own material.
     pub materials: Vec<Option<Gd<Material>>>,
+}
+
+// ---------------------------------------------------------------------------
+// VoxelBlockyModelGD — the base class of blocky models
+// ---------------------------------------------------------------------------
+/// The base class of blocky models. On its own it has no geometry, so it
+/// bakes to an empty model that still carries its settings. The concrete
+/// model classes are its siblings here rather than its subclasses (gdext
+/// cannot inherit extension classes), so each of them carries this whole
+/// surface too: see [`crate::blocky_model`].
+///
+/// Each surface of a model also has the dynamic properties
+/// `material_override_i` and `collision_enabled_i`.
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = VoxelBlockyModel)]
+pub struct VoxelBlockyModelGD {
+    base: Base<Resource>,
+    common: crate::blocky_model::BlockyModelCommon,
+    #[export]
+    #[var(get = get_color, set = set_color)]
+    color: PhantomVar<Color>,
+    #[export]
+    #[var(get = get_transparency_index, set = set_transparency_index)]
+    transparency_index: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_culls_neighbors, set = set_culls_neighbors)]
+    culls_neighbors: PhantomVar<bool>,
+    #[export]
+    #[var(get = is_random_tickable, set = set_random_tickable)]
+    random_tickable: PhantomVar<bool>,
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_tags_mask, set = set_tags_mask)]
+    tags_mask: PhantomVar<i32>,
+    #[export]
+    #[var(get = get_lod_skirts_enabled, set = set_lod_skirts_enabled)]
+    lod_skirts_enabled: PhantomVar<bool>,
+    #[export_group(name = "Box collision")]
+    #[export]
+    #[var(get = get_collision_aabbs, set = set_collision_aabbs)]
+    collision_aabbs: PhantomVar<Array<Aabb>>,
+    #[export]
+    #[var(hint = LAYERS_3D_PHYSICS, get = get_collision_mask, set = set_collision_mask)]
+    collision_mask: PhantomVar<i32>,
+}
+#[godot_api]
+impl IResource for VoxelBlockyModelGD {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            common: crate::blocky_model::BlockyModelCommon::new(),
+            collision_aabbs: PhantomVar::default(),
+            collision_mask: PhantomVar::default(),
+            color: PhantomVar::default(),
+            culls_neighbors: PhantomVar::default(),
+            lod_skirts_enabled: PhantomVar::default(),
+            random_tickable: PhantomVar::default(),
+            tags_mask: PhantomVar::default(),
+            transparency_index: PhantomVar::default(),
+        }
+    }
+
+    fn on_get_property_list(&mut self) -> Vec<godot::register::info::PropertyInfo> {
+        self.common.property_list()
+    }
+
+    fn on_get(&self, property: StringName) -> Option<Variant> {
+        self.common.get_property(&property)
+    }
+
+    fn on_set(&mut self, property: StringName, value: Variant) -> bool {
+        self.common.set_property(&property, value)
+    }
+}
+
+crate::blocky_model::blocky_model_items!(VoxelBlockyModelGD,);
+
+impl VoxelBlockyModelGD {
+    /// Copy the settings into a model being baked.
+    pub(crate) fn bake_into(
+        &self,
+        baked: &mut voxel_core::meshers::blocky::BakedModel,
+        materials: &mut crate::blocky_model::MaterialIndexer,
+    ) {
+        self.common.bake_into(baked, materials);
+    }
 }

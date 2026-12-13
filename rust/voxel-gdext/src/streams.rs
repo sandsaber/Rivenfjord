@@ -1,3 +1,5 @@
+//! Godot stream resources, storage configuration and compression settings.
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +16,151 @@ use voxel_core::streams::{
     LoadResult, MemoryStream, RegionFilesStream, SaveLatencyStream, VoxelLoadQuery, VoxelSaveQuery,
     VoxelStream,
 };
+
+// ---------------------------------------------------------------------------
+// VoxelStreamGD — abstract base Resource for all streams
+// ---------------------------------------------------------------------------
+/// Abstract base resource for voxel streams. Subclasses: Memory, RegionFiles.
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = VoxelStream)]
+pub struct VoxelStreamGD {
+    base: Base<Resource>,
+    /// Compression mode used when saving blocks (backing field for the
+    /// canonical `compression_mode` property). 0=None, 1=LZ4, 2=ZSTD.
+    compression_mode_value: i32,
+    /// Whether generator output is persisted on save (backing field for the
+    /// canonical `save_generator_output` property).
+    save_generator_output_value: bool,
+    /// The pinned GDScript-facing `save_generator_output` property.
+    #[export]
+    #[var(get = get_save_generator_output, set = set_save_generator_output)]
+    save_generator_output: PhantomVar<bool>,
+    /// The pinned GDScript-facing `compression_mode` property.
+    #[export]
+    #[var(hint = ENUM, hint_string = "None,LZ4,ZSTD", get = get_compression_mode, set = set_compression_mode)]
+    compression_mode: PhantomVar<i32>,
+}
+#[godot_api]
+impl IResource for VoxelStreamGD {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            compression_mode_value: crate::streams::COMPRESSION_MODE_LZ4,
+            save_generator_output_value: false,
+            compression_mode: PhantomVar::default(),
+            save_generator_output: PhantomVar::default(),
+        }
+    }
+}
+
+#[godot_api]
+impl VoxelStreamGD {
+    /// The stream category name (base type).
+    #[func]
+    fn get_category(&self) -> GString {
+        "stream".to_godot()
+    }
+
+    // ----- ResultCode enum (upstream 5828cbeb: VoxelStream.xml) -----
+
+    /// An error occurred when loading the block; the request will be aborted.
+    #[constant]
+    const RESULT_ERROR: i64 = 0;
+
+    /// The block was not found; the requester may fall back to a generator.
+    #[constant]
+    const RESULT_BLOCK_NOT_FOUND: i64 = 1;
+
+    /// The block was found.
+    #[constant]
+    const RESULT_BLOCK_FOUND: i64 = 2;
+
+    // ----- Canonical pinned methods (upstream 5828cbeb: VoxelStream.xml) -----
+
+    /// Forces cached data to be saved. The abstract base has no cache, so this
+    /// is a no-op; concrete streams override it. Matches `VoxelStream::flush`.
+    #[func]
+    fn flush(&mut self) {
+        // Abstract base: no cache to flush.
+    }
+
+    /// Size of a stream block in voxels. The abstract base reports a 16³ block
+    /// (the engine default); concrete streams may differ. Matches
+    /// `VoxelStream::get_block_size`.
+    #[func]
+    fn get_block_size(&self) -> Vector3 {
+        Vector3::new(16.0, 16.0, 16.0)
+    }
+
+    /// Bitmask of channels the stream persists (bit `i` set ⇒ channel `i`).
+    /// The abstract base reports none, as upstream does. Matches
+    /// `VoxelStream::get_used_channels_mask`.
+    #[func]
+    fn get_used_channels_mask(&self) -> i32 {
+        0
+    }
+
+    /// Load a voxel block from the stream. The abstract base cannot load data,
+    /// so it reports "not found" (`RESULT_BLOCK_NOT_FOUND`); the requester may
+    /// then fall back to a generator. Matches `VoxelStream::load_voxel_block`.
+    ///
+    /// Returns the `RESULT_*` code; `RESULT_BLOCK_NOT_FOUND` (1) by default.
+    #[func]
+    fn load_voxel_block(
+        &mut self,
+        _out_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        _block_position: Vector3i,
+        lod_index: i32,
+    ) -> i32 {
+        if crate::streams::checked_lod(lod_index).is_none() {
+            return Self::RESULT_ERROR as i32;
+        }
+        Self::RESULT_BLOCK_NOT_FOUND as i32
+    }
+
+    /// Save a voxel block to the stream. The abstract base has no destination,
+    /// so this is a no-op; concrete streams override it. Matches
+    /// `VoxelStream::save_voxel_block`.
+    #[func]
+    fn save_voxel_block(
+        &mut self,
+        _buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        _block_position: Vector3i,
+        _lod_index: i32,
+    ) {
+        // Abstract base: nowhere to save.
+    }
+
+    // ----- Canonical pinned properties (upstream 5828cbeb: VoxelStream.xml) -----
+
+    /// Compression algorithm used when saving blocks (0=None, 1=LZ4, 2=ZSTD).
+    /// Matches `compression_mode`.
+    #[func]
+    fn get_compression_mode(&self) -> i32 {
+        self.compression_mode_value
+    }
+
+    #[func]
+    fn set_compression_mode(&mut self, mode: i32) {
+        if let Err(reason) = crate::streams::compression_from_mode(mode) {
+            godot_error!("VoxelStream.set_compression_mode: {reason}");
+            return;
+        }
+        self.compression_mode_value = mode;
+    }
+
+    /// Whether generator output is persisted on save (rather than only
+    /// modified blocks). Matches `save_generator_output`.
+    #[func]
+    fn get_save_generator_output(&self) -> bool {
+        self.save_generator_output_value
+    }
+
+    #[func]
+    fn set_save_generator_output(&mut self, enabled: bool) {
+        self.save_generator_output_value = enabled;
+    }
+}
 
 /// Resolve Godot compression IDs to wire tags supported by the linked core.
 pub(crate) fn compression_from_mode(mode: i32) -> Result<Compression, &'static str> {
@@ -897,5 +1044,33 @@ impl VoxelStreamRegionFiles {
     #[func]
     fn set_sector_size(&mut self, size: i32) {
         self.sector_size_value = size.max(1);
+    }
+}
+
+/// SQLite stream configuration. The functional API validates the DB path.
+#[derive(GodotClass)]
+#[class(base = Resource, tool, rename = VoxelStreamSQLite)]
+pub struct VoxelStreamSQLiteGD {
+    base: Base<Resource>,
+    #[export]
+    #[var(hint = FILE)]
+    database_path: GString,
+}
+#[godot_api]
+impl IResource for VoxelStreamSQLiteGD {
+    fn init(base: Base<Resource>) -> Self {
+        Self {
+            base,
+            database_path: GString::new(),
+        }
+    }
+}
+
+#[godot_api]
+impl VoxelStreamSQLiteGD {
+    /// Whether the database path ends with `.db` (valid SQLite file).
+    #[func]
+    fn has_valid_extension(&self) -> bool {
+        self.database_path.to_string().ends_with(".db")
     }
 }

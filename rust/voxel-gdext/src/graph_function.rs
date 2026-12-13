@@ -247,10 +247,10 @@ fn core_image(image: &Gd<Image>) -> Result<Image2D, String> {
     if width <= 0 || height <= 0 {
         return Err("the Image is empty".to_owned());
     }
-    if i64::from(width) * i64::from(height) > crate::resources3::MAX_GENERATED_IMAGE_PIXELS {
+    if i64::from(width) * i64::from(height) > crate::noise::MAX_GENERATED_IMAGE_PIXELS {
         return Err(format!(
             "the Image has more than {} pixels",
-            crate::resources3::MAX_GENERATED_IMAGE_PIXELS
+            crate::noise::MAX_GENERATED_IMAGE_PIXELS
         ));
     }
     let mut data = Vec::with_capacity((width * height) as usize);
@@ -285,9 +285,9 @@ fn resource_from_core(value: &ParamValue) -> Option<Variant> {
             Some(resource.to_variant())
         }
         // The first model's noise has the sampler's own settings.
-        ParamValue::Noise(_) => Some(crate::resources3::FastNoiseLiteGD::new_gd().to_variant()),
+        ParamValue::Noise(_) => Some(crate::noise::FastNoiseLiteGD::new_gd().to_variant()),
         ParamValue::Warp(warp) => {
-            Some(crate::resources3::FastNoiseLiteGradientGD::from_warp(warp).to_variant())
+            Some(crate::noise::FastNoiseLiteGradientGD::from_warp(warp).to_variant())
         }
         ParamValue::Image(image) => {
             let mut bytes = Vec::with_capacity((image.width() * image.height()) as usize * 4);
@@ -1326,8 +1326,7 @@ impl VoxelGraphFunctionGD {
                 ParamType::Resource {
                     class: "ZN_FastNoiseLiteGradient",
                 } => {
-                    let resource =
-                        crate::resources3::FastNoiseLiteGradientGD::new_gd().to_variant();
+                    let resource = crate::noise::FastNoiseLiteGradientGD::new_gd().to_variant();
                     let value = resource.try_to::<Gd<Resource>>().ok().and_then(|resource| {
                         crate::generators::warp_config_from_resource(&resource)
                     });
@@ -1338,7 +1337,7 @@ impl VoxelGraphFunctionGD {
                 ParamType::Resource {
                     class: "FastNoise2",
                 } => {
-                    let resource = crate::resources3::FastNoise2GD::new_gd().to_variant();
+                    let resource = crate::noise::FastNoise2GD::new_gd().to_variant();
                     let value = resource.try_to::<Gd<Resource>>().ok().and_then(|resource| {
                         crate::generators::noise_config_from_resource(&resource)
                     });
@@ -1352,9 +1351,9 @@ impl VoxelGraphFunctionGD {
                 }
                 ParamType::Resource { class } => {
                     let resource: Variant = if class == "FastNoise2" {
-                        crate::resources3::FastNoise2GD::new_gd().to_variant()
+                        crate::noise::FastNoise2GD::new_gd().to_variant()
                     } else if class == "ZN_FastNoiseLite" {
-                        crate::resources3::FastNoiseLiteGD::new_gd().to_variant()
+                        crate::noise::FastNoiseLiteGD::new_gd().to_variant()
                     } else {
                         godot::classes::FastNoiseLite::new_gd().to_variant()
                     };

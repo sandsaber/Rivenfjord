@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::graph_function::sample_sdf;
+use crate::instance_library::{VoxelInstanceComponentGD, MAX_MESH_LODS};
 use crate::instancer_body::{Attachment, VoxelInstancerRigidBodyGD};
-use crate::resources3::{VoxelInstanceComponentGD, MAX_MESH_LODS};
 use godot::builtin::StringName;
 use godot::classes::image::Format as ImageFormat;
 use godot::classes::multi_mesh::TransformFormat;
@@ -419,8 +419,12 @@ pub(crate) fn validate_finite_f64(value: f64) -> Result<f32, &'static str> {
     Ok(value as f32)
 }
 
+fn validate_nonnegative_count(count: i32) -> Result<usize, &'static str> {
+    usize::try_from(count).map_err(|_| "count must be non-negative")
+}
+
 fn validate_script_item_count(count: i32) -> Result<usize, &'static str> {
-    let count = crate::resources2::validate_nonnegative_count(count)?;
+    let count = validate_nonnegative_count(count)?;
     if count > MAX_SCRIPT_ITEMS {
         return Err("count exceeds the script allocation limit");
     }
@@ -1457,6 +1461,11 @@ mod validation_tests {
     use voxel_core::storage::voxel_buffer::{MAX_CHANNELS, MAX_SIZE};
 
     #[test]
+    fn validate_nonnegative_count_rejects_negative_values() {
+        assert!(validate_nonnegative_count(-1).is_err());
+    }
+
+    #[test]
     fn validate_channel_rejects_values_outside_the_core_channel_range() {
         assert!(validate_channel(-1).is_err());
         assert!(validate_channel(MAX_CHANNELS as i32).is_err());
@@ -1773,7 +1782,7 @@ impl Default for GroundCheck {
 fn read_look(resource: &Gd<Resource>) -> ItemLook {
     if let Ok(item) = resource
         .clone()
-        .try_cast::<crate::resources3::VoxelInstanceLibraryMultiMeshItemGD>()
+        .try_cast::<crate::instance_library::VoxelInstanceLibraryMultiMeshItemGD>()
     {
         let bound = item.bind();
         let meshes: Vec<Option<Gd<Mesh>>> = bound
@@ -1808,7 +1817,7 @@ fn read_look(resource: &Gd<Resource>) -> ItemLook {
     }
     if let Ok(item) = resource
         .clone()
-        .try_cast::<crate::resources3::VoxelInstanceLibrarySceneItemGD>()
+        .try_cast::<crate::instance_library::VoxelInstanceLibrarySceneItemGD>()
     {
         return ItemLook::Scene(item.bind().scene_value.clone());
     }
@@ -1821,7 +1830,7 @@ fn read_look(resource: &Gd<Resource>) -> ItemLook {
 /// The items of `library`, from the lowest id: how they scatter and what they
 /// show. Items of another kind are skipped.
 fn read_library(
-    library: &Gd<crate::resources::VoxelInstanceLibraryGD>,
+    library: &Gd<crate::instance_library::VoxelInstanceLibraryGD>,
 ) -> (
     LibraryIdentity,
     Vec<voxel_core::instancing::InstanceLibraryItem>,
@@ -1837,7 +1846,8 @@ fn read_library(
         let Some(resource) = bound.item_resource(id) else {
             continue;
         };
-        let Some(common) = crate::resources::with_instance_item(&resource, Clone::clone) else {
+        let Some(common) = crate::instance_library::with_instance_item(&resource, Clone::clone)
+        else {
             continue;
         };
         let look = read_look(&resource);
@@ -1882,7 +1892,7 @@ fn read_library(
 
 /// A Godot `Node3D` that scatters the items of a `VoxelInstanceLibrary`
 /// over a parent [`VoxelTerrain`](crate::terrain::VoxelTerrain) or
-/// [`VoxelLodTerrain`](crate::resources2::VoxelLodTerrainGD), using
+/// [`VoxelLodTerrain`](crate::lod_terrain::VoxelLodTerrainGD), using
 /// [`voxel_core::instancing`].
 #[derive(GodotClass)]
 #[class(base = Node3D, tool, rename = VoxelInstancer)]
@@ -1892,7 +1902,7 @@ pub struct VoxelInstancerGD {
     /// `library` when the node has one, else from `add_item`.
     items: InstanceLibrary,
     /// The library resource the items come from, when the node has one.
-    library_resource: Option<Gd<crate::resources::VoxelInstanceLibraryGD>>,
+    library_resource: Option<Gd<crate::instance_library::VoxelInstanceLibraryGD>>,
     /// The items as last read from the library.
     library_identity: Option<LibraryIdentity>,
     /// The id of each item: its index, unless it comes from a library.
@@ -1944,7 +1954,7 @@ pub struct VoxelInstancerGD {
     /// The library the items come from.
     #[export]
     #[var(hint = RESOURCE_TYPE, hint_string = "VoxelInstanceLibrary", get = get_library, set = set_library)]
-    library: PhantomVar<Option<Gd<crate::resources::VoxelInstanceLibraryGD>>>,
+    library: PhantomVar<Option<Gd<crate::instance_library::VoxelInstanceLibraryGD>>>,
     /// Where "up" is on the terrain: towards the positive Y axis, as on a
     /// plane, or away from the origin, as on a planet. It turns the instances
     /// that do not snap to the normal of their surface.
@@ -2159,7 +2169,7 @@ impl VoxelInstancerGD {
 
     /// The library the items come from.
     #[func]
-    fn get_library(&self) -> Option<Gd<crate::resources::VoxelInstanceLibraryGD>> {
+    fn get_library(&self) -> Option<Gd<crate::instance_library::VoxelInstanceLibraryGD>> {
         self.library_resource.clone()
     }
 
@@ -2169,7 +2179,10 @@ impl VoxelInstancerGD {
     /// library or in one of its items is picked up by the next update. With
     /// no library, the items are the ones `add_item` made.
     #[func]
-    fn set_library(&mut self, library: Option<Gd<crate::resources::VoxelInstanceLibraryGD>>) {
+    fn set_library(
+        &mut self,
+        library: Option<Gd<crate::instance_library::VoxelInstanceLibraryGD>>,
+    ) {
         self.drop_everything();
         self.library_resource = library.clone();
         // Without a library there are no items until `add_item` makes some.
@@ -2970,7 +2983,7 @@ impl VoxelInstancerGD {
                 terrain.bind().get_mesh_block_locations(),
             ));
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             return Some(unpack_mesh_locations(
                 terrain.bind().get_mesh_block_locations(),
             ));
@@ -2987,7 +3000,7 @@ impl VoxelInstancerGD {
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
             return terrain.bind().surface_is_smooth();
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             return terrain.bind().surface_is_smooth();
         }
         true
@@ -3001,7 +3014,7 @@ impl VoxelInstancerGD {
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
             return terrain.bind().block_has_models(position);
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             return terrain.bind().block_has_models(position);
         }
         false
@@ -3014,7 +3027,7 @@ impl VoxelInstancerGD {
             terrain.core()?;
             return Some(terrain.get_mesh_revision());
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             let terrain = terrain.bind();
             terrain.core()?;
             return Some(terrain.get_mesh_revision());
@@ -3030,7 +3043,7 @@ impl VoxelInstancerGD {
             return Some(terrain.core()?.stream().clone());
         }
         let terrain = parent
-            .try_cast::<crate::resources2::VoxelLodTerrainGD>()
+            .try_cast::<crate::lod_terrain::VoxelLodTerrainGD>()
             .ok()?;
         let terrain = terrain.bind();
         terrain.get_stream()?;
@@ -3128,7 +3141,7 @@ impl VoxelInstancerGD {
                 .mesh_block_revision(position, lod)
                 .or_else(|| terrain.core().and_then(edited_empty));
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             let terrain = terrain.bind();
             return terrain
                 .mesh_block_revision(position, lod)
@@ -3397,7 +3410,7 @@ impl VoxelInstancerGD {
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
             let terrain = terrain.bind();
             capture(terrain.core(), terrain.surface_is_smooth());
-        } else if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        } else if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             let terrain = terrain.bind();
             capture(terrain.core(), terrain.surface_is_smooth());
         }
@@ -3448,7 +3461,7 @@ impl VoxelInstancerGD {
         let distance =
             if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
                 terrain.bind().interpolated_sdf(position)
-            } else if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+            } else if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
                 terrain.bind().interpolated_sdf(position)
             } else {
                 None
@@ -3466,7 +3479,7 @@ impl VoxelInstancerGD {
         if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
             return terrain.bind().get_mesh_block_size().max(1);
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             return terrain.bind().get_mesh_block_size().max(1);
         }
         16
@@ -3485,7 +3498,7 @@ impl VoxelInstancerGD {
                 .bind()
                 .surface_points_for_block(position, block_size);
         }
-        if let Ok(terrain) = parent.try_cast::<crate::resources2::VoxelLodTerrainGD>() {
+        if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
             return terrain
                 .bind()
                 .surface_points_for_block(position, block_size);
@@ -3525,7 +3538,7 @@ impl VoxelInstancerGD {
                 );
             } else if let Ok(terrain) = parent
                 .clone()
-                .try_cast::<crate::resources2::VoxelLodTerrainGD>()
+                .try_cast::<crate::lod_terrain::VoxelLodTerrainGD>()
             {
                 distance = distance.max(terrain.bind().finest_lod_distance_voxels().max(0) as f32);
             }
@@ -4141,7 +4154,7 @@ impl VoxelInstancerGD {
             return;
         };
         let Ok(mut item) =
-            item.try_cast::<crate::resources3::VoxelInstanceLibraryMultiMeshItemGD>()
+            item.try_cast::<crate::instance_library::VoxelInstanceLibraryMultiMeshItemGD>()
         else {
             return;
         };
@@ -5111,7 +5124,7 @@ pub struct VoxelNodeGD {
     /// Pinned `render_layers_mask` (backing field). Upstream default 1.
     render_layers_mask_value: i32,
     /// Pinned `format` resource (backing field; `None` until assigned).
-    format_resource: Option<Gd<crate::resources::VoxelFormatGD>>,
+    format_resource: Option<Gd<crate::engine::VoxelFormatGD>>,
     /// Pinned `generator` resource (backing field; `None` until assigned).
     generator_resource: Option<Gd<Resource>>,
     /// Pinned `mesher` resource (backing field; `None` until assigned).
@@ -5125,7 +5138,7 @@ pub struct VoxelNodeGD {
     /// The pinned GDScript-facing `format` property.
     #[export]
     #[var(hint = RESOURCE_TYPE, hint_string = "VoxelFormat", get = get_format, set = set_format)]
-    format: PhantomVar<Option<Gd<crate::resources::VoxelFormatGD>>>,
+    format: PhantomVar<Option<Gd<crate::engine::VoxelFormatGD>>>,
     /// The pinned GDScript-facing `gi_mode` property.
     #[export]
     #[var(hint = ENUM, hint_string = "Disabled,Static (VoxelGI/SDFGI/LightmapGI),Dynamic (VoxelGI only)", get = get_gi_mode, set = set_gi_mode)]
@@ -5200,8 +5213,8 @@ impl VoxelNodeGD {
     /// tracker is complete. Use `VoxelTerrain.save_modified_blocks` or
     /// `VoxelLodTerrain.save_modified_blocks`.
     #[func]
-    fn save_modified_blocks(&mut self) -> Gd<crate::resources::VoxelSaveCompletionTrackerGD> {
-        Gd::from_init_fn(crate::resources::VoxelSaveCompletionTrackerGD::init)
+    fn save_modified_blocks(&mut self) -> Gd<crate::engine::VoxelSaveCompletionTrackerGD> {
+        Gd::from_init_fn(crate::engine::VoxelSaveCompletionTrackerGD::init)
     }
 
     // -----------------------------------------------------------------
@@ -5227,12 +5240,12 @@ impl VoxelNodeGD {
 
     /// Overrides the default format of voxels (`None` = engine default).
     #[func]
-    fn get_format(&self) -> Option<Gd<crate::resources::VoxelFormatGD>> {
+    fn get_format(&self) -> Option<Gd<crate::engine::VoxelFormatGD>> {
         self.format_resource.clone()
     }
 
     #[func]
-    fn set_format(&mut self, format: Option<Gd<crate::resources::VoxelFormatGD>>) {
+    fn set_format(&mut self, format: Option<Gd<crate::engine::VoxelFormatGD>>) {
         self.format_resource = format;
     }
 
@@ -5577,7 +5590,7 @@ impl VoxelGeneratorGraphGD {
             return;
         }
         let pixel_count = i64::from(width) * i64::from(height);
-        if pixel_count > crate::resources3::MAX_GENERATED_IMAGE_PIXELS {
+        if pixel_count > crate::noise::MAX_GENERATED_IMAGE_PIXELS {
             godot_error!(
                 "VoxelGeneratorGraph.generate_image_from_sdf: pixel count exceeds the script workload limit"
             );
@@ -6211,8 +6224,7 @@ fn sphere_bake_image_size(im: &Gd<godot::classes::Image>, caller: &str) -> Optio
         godot_error!("VoxelGeneratorGraph.{caller}: image must not be compressed");
         return None;
     }
-    if i64::try_from(width * height).unwrap_or(i64::MAX)
-        > crate::resources3::MAX_GENERATED_IMAGE_PIXELS
+    if i64::try_from(width * height).unwrap_or(i64::MAX) > crate::noise::MAX_GENERATED_IMAGE_PIXELS
     {
         godot_error!("VoxelGeneratorGraph.{caller}: pixel count exceeds the script workload limit");
         return None;

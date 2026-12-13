@@ -30,7 +30,7 @@ use crate::blocky_model::{
     bake_model_resource, is_blocky_model, to_core_vec3, BakedBlockyLibrary, FluidIndexer,
     MaterialIndexer, VoxelBlockyModelCubeGD,
 };
-use crate::resources::strip_tangents;
+use crate::meshers::strip_tangents;
 
 /// Most faults a library tells before it stays quiet, until its types or its
 /// id map change again: a bake may be asked for many times a second.
