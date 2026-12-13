@@ -114,6 +114,30 @@ roundoff. Open, non-manifold or inconsistently paired edges cause failure.
 The closure check cannot detect every self-intersection or repair overlapping
 solids. The input limits are 256 surfaces and 1,048,576 triangles per mesh.
 
+### Compare an imported GLB in both meshers
+
+![Compass wall from Blender in Godot before cutting, after a Smooth cut and after a Blocky cut](images/shattered/import.webp)
+
+From left to right, the original mesh, Smooth and Blocky use the same
+Blender panel, scale and rotation. The pattern is an embedded texture.
+The upper strip uses a second material. Both edited copies received a
+0.91 m sphere at the same local point, with a grid pitch of 0.08 m.
+Each retained 10,976 of the original 13,720 solid samples. Godot rendered
+this comparison with software Vulkan. It is a visual check only.
+
+To reproduce the shot on a desktop, run from the repository root.
+
+```sh
+bash rust/demo/start.sh --resolution 1920x720 --fixed-fps 12 \
+    --script "$PWD/rust/scripts/capture-import.gd" -- \
+    "$PWD/rust/voxel-gdext/tests/fixtures/panel.glb"
+```
+
+The script prints the location of `user://panel-comparison.png`.
+The [Blender generator](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/export-fracture-fixture.py)
+can also export a `.gltf` with an external texture and buffer. Keep all
+three files together when loading that version.
+
 ## Set resolution and bake a resource
 
 `pitch` is the requested cell size in metres. Pick a pitch small enough
@@ -205,7 +229,9 @@ The actor captures the active material of each source surface, including
 instance overrides. It compares each crossing between solid and air with
 the original grid, even on a cropped fragment. A painted solid sample
 supplies its build material. Newly exposed interior faces use the cut
-finish. This keeps the original finish on intact and restored bevels.
+finish. Smooth triangles that cross material boundaries split at shared
+edge midpoints. The new faces stay on the original triangle plane and
+leave the volume unchanged. Intact and restored bevels keep their finish.
 
 All three exterior corners project into one source triangle's UV and
 optional UV2 charts. Near a sharp edge the mapper prefers a nearby face
@@ -235,6 +261,21 @@ Density is a separate debris setting. Use `dust_count`, `chip_count`,
 `max_emitters` and `effect_budget_us` to limit cosmetic impact particles.
 
 ## Detach unsupported sections
+
+![The original Blender wall stays intact while the two edited copies lose support, fall and reset](images/shattered/import-collapse.webp)
+
+The [capture script](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/capture-import.gd)
+grows an opening in three strokes, repairs both panels, then cuts a band
+through their bases. The final cut removes the remaining central support.
+The script applies a short impulse above each detached piece's centre of
+mass. Jolt handles the fall and collision with the floor. The last step
+clears the debris pool and restores the original samples.
+
+To record the sequence, select Jolt Physics in the project, restart Godot,
+then run the comparison command above with `--fixed-fps 30` and add
+`--movie` after the model path. The output folder `user://panel-frames/`
+contains 240 frames. Each edited panel still has a separate source and
+editable field. The fixed step is for video capture only.
 
 Solid samples connect through shared faces. An island stays in place if
 it touches a selected supporting side or an anchor. Combine bits in

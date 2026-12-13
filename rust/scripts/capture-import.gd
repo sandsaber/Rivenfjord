@@ -1,9 +1,13 @@
 extends SceneTree
 ## Render the Blender panel before a hit and after two real brush operations.
 ## Supply the path of panel.glb after --. Use a wide viewport such as 1920x720.
+## Add --movie after the path and use --fixed-fps 30 to record the full cycle.
 const Actor = preload("res://addons/rivenfjord/fracture.gd")
+const Debris = preload("res://addons/rivenfjord/debris.gd")
 const OUTPUT := "user://panel-comparison.png"
 var _studio := Node3D.new()
+var _walls: Array[Actor] = []
+var _debris := Debris.new()
 
 
 func _initialize() -> void:
@@ -38,6 +42,15 @@ func _setup() -> void:
 	floor_mesh.material = floor_material
 	floor_node.mesh = floor_mesh
 	_studio.add_child(floor_node)
+	var floor_body := StaticBody3D.new()
+	var floor_collision := CollisionShape3D.new()
+	var slab := BoxShape3D.new()
+	slab.size = Vector3(90, 1, 90)
+	floor_collision.shape = slab
+	floor_body.add_child(floor_collision)
+	floor_body.position.y = -0.5
+	_studio.add_child(floor_body)
+	_studio.add_child(_debris)
 	var key := DirectionalLight3D.new()
 	key.light_color = Color("ffecd3")
 	key.light_energy = 1.27
@@ -56,7 +69,7 @@ func _setup() -> void:
 	rim.look_at(Vector3(-0.2, -0.22, 1))
 
 
-func _panels(path: String) -> bool:
+func _panels(path: String, movie: bool) -> bool:
 	var loader := GLTFDocument.new()
 	var data := GLTFState.new()
 	if loader.append_from_file(path, data) != OK:
@@ -90,6 +103,14 @@ func _panels(path: String) -> bool:
 			return false
 		if i == 0:
 			continue
+		if movie:
+			actor.support_faces = 4
+			actor.threaded = false
+			actor.tiles_per_frame = 128
+			actor.apply_budget_us = 50000
+			actor.fragments_ready.connect(_spawn.bind(actor))
+			_walls.append(actor)
+			continue
 		var point := source.to_global(Vector3(0, 1.52, 0))
 		if not actor.stroke(0, point, Vector3.ONE * 0.91):
 			return false
@@ -102,15 +123,78 @@ func _panels(path: String) -> bool:
 	return true
 
 
+func _spawn(parts: Array, wall: Actor) -> void:
+	_debris.spawn(parts, wall.global_transform, wall.material_for, wall.layer, wall.name)
+
+
+func _stroke(operation: int, center: Vector3, extent: Vector3, shape := 0) -> bool:
+	for wall in _walls:
+		if wall.is_busy() or not wall.stroke(operation, wall.to_global(center), extent, shape):
+			return false
+	return true
+
+
+func _record() -> bool:
+	var folder := "user://panel-frames"
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		return false
+	var moved := false
+	var center := Vector3(0, 1.52, 0)
+	for frame in 240:
+		if frame in [16, 29, 42]:
+			var radius := 0.31 + (frame - 16) * 0.60 / 26.0
+			if not _stroke(0, center, Vector3.ONE * radius):
+				return false
+		if frame in [76, 222]:
+			_debris.clear()
+			if not _stroke(2, center, Vector3.ONE * 6.0):
+				return false
+		if frame in [95, 109, 123]:
+			var x := -1.26 if frame == 95 else (1.26 if frame == 109 else 0.0)
+			if not _stroke(0, Vector3(x, 0.72, 0), Vector3(0.94, 0.24, 1.0), 1):
+				return false
+		if frame == 126:
+			if _debris.active_count() != 2:
+				return false
+			for body in _debris.get_children():
+				if _debris.owns(body):
+					# A push above the centre of mass tips each detached upper piece.
+					body.apply_impulse(Vector3.BACK * body.mass * 0.72, Vector3.UP * 2.7)
+		if frame == 209:
+			var fallen := 0
+			for body in _debris.get_children():
+				if _debris.owns(body) and body.to_global(body.center_of_mass).y < 1.5:
+					fallen += 1
+			moved = fallen == 2
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_png(folder + "/panel-%04d.png" % frame) != OK:
+			return false
+		await process_frame
+	for wall in _walls:
+		if wall.is_busy() or wall.solid_count() != wall.initial_solid_count:
+			return false
+	print("Panel simulation ", root.world_3d.direct_space_state.get_class(), " fall=", moved)
+	return moved
+
+
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty() or DisplayServer.get_name() == "headless":
 		quit(2)
 		return
 	_setup()
-	if not await _panels(args[0]):
+	var movie := args.has("--movie")
+	if not await _panels(args[0], movie):
 		push_error("Panel import or damage failed")
 		quit(1)
+		return
+	if movie:
+		if not await _record():
+			push_error("Panel capture, detachment or restoration failed")
+			quit(1)
+			return
+		print("PANEL MOVIE PASS ", ProjectSettings.globalize_path("user://panel-frames"))
+		quit()
 		return
 	await create_timer(1.0).timeout
 	await RenderingServer.frame_post_draw
