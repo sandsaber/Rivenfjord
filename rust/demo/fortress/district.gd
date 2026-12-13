@@ -93,6 +93,13 @@ func _schedule(id: String) -> void:
 
 
 func _actor_failed(reason: String, id: String) -> void:
+	# A rejected stroke can arrive while a different stroke is still baking.
+	# Leave the accepted work scheduled until its last tile is published.
+	var part := actor(id)
+	if part and part.is_busy():
+		_schedule(id)
+		failed.emit(id + " " + reason)
+		return
 	_pending.erase(id)
 	_times.erase(id)
 	if _in_flight.erase(id):
@@ -222,8 +229,9 @@ func snapshot() -> Dictionary:
 	var objects := {}
 	for id in _edited:
 		var data := actor(id).snapshot()
-		if not data.is_empty():
-			objects[id] = data
+		if data.is_empty():
+			return {}
+		objects[id] = data
 	return {"version":1, "objects":objects, "bodies":debris.snapshot()}
 
 

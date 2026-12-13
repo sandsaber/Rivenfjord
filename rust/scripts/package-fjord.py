@@ -16,6 +16,14 @@ DEMO = ROOT / "demo"
 LIBRARY = "libvoxel_gdext.so"
 
 
+def limit_output_file():
+    """Cause buffered writes beyond 512 bytes to fail only in this test child."""
+    import resource
+    import signal
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
+
+
 def verify(archive):
     with tempfile.TemporaryDirectory(prefix="fjord-check-") as directory:
         path = Path(directory)
@@ -33,12 +41,15 @@ def verify(archive):
             (["--script", "res://tools/import_check.gd", "--",
               str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),
             (["--fixed-fps", "60", "--script", "res://fortress/check.gd"], "CITADEL PASS"),
+            (["--script", "res://tools/checkpoint_check.gd"], "CHECKPOINT PASS"),
+            (["--script", "res://tools/checkpoint_check.gd", "--", "--short-write"], "CHECKPOINT PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--write"], "DISTRICT WRITE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
         ]:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],
                 cwd=path / "Rivenfjord", env={**os.environ, "XDG_DATA_HOME": str(path / "saves")},
+                preexec_fn=limit_output_file if "--short-write" in args else None,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60, check=False,
             )
             print(result.stdout.strip())

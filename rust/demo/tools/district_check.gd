@@ -98,12 +98,12 @@ func _write() -> void:
 	world.save_world(true)
 	_assert(world.ticket != null, "previous checkpoint still active")
 	world.hud.muted = not world.hud.muted
-	_assert(actor.switch_mode(1) and actor.stroke(0, Vector3(-53.4,31,-66), Vector3.ONE * 0.8), "edit queued during mode switch")
+	_assert(actor.switch_mode(1) and actor.stroke(0, Vector3(-54.7,30.5,-66), Vector3.ONE * 0.8), "edit queued during mode switch")
 	world._command("exit")
 	_assert(world.pending_exit and not world.exiting, "close waits for outstanding edit")
 	while not world.exiting and Time.get_ticks_msec()<deadline:
 		await process_frame
-	_assert(world.archive.serial >= 3 and world.exiting, "final generation includes queued edit")
+	_assert(world.archive.serial >= 3 and world.exiting and actor.solid_count() < sample, "final generation includes queued edit")
 	if not broken:
 		print("DISTRICT WRITE PASS")
 	else:
@@ -128,6 +128,8 @@ func _read() -> void:
 	var older := Archive.new()
 	older.open(SAVE, 731)
 	_assert(older.serial == world.archive.serial - 1 and not older.error.is_empty(), "corrupt newest district falls back to previous checkpoint")
+	var earlier = actor.volume.fork_delta(Marshalls.base64_to_raw(older.restored.fortress.objects[NORTH].delta))
+	_assert(earlier and actor.solid_count() < earlier.solid_count(), "last stroke changed stored geometry")
 	if not broken:
 		print("DISTRICT READ PASS")
 	world.stop(1 if broken else 0)

@@ -1358,6 +1358,12 @@ func _exercise_volume() -> void:
 	_ok(not field.rebuild(false, 4, 8, 1, []), "unclaimed islands survive repeated rebuild requests")
 	var pieces := field.take_fragments()
 	_ok(pieces.size() == 1 and pieces[0].solid_count() > 0, "detach a real solid")
+	var changes: PackedByteArray = field.delta()
+	_ok(RivenVolume.delta_mode(changes, false) == 0, "preflight smooth source changes")
+	_ok(RivenVolume.delta_mode(changes, true) == -1, "reject a static source as debris")
+	_ok(RivenVolume.delta_mode(pieces[0].delta(), true) == 0, "preflight fragment changes")
+	changes[5] ^= 128
+	_ok(RivenVolume.delta_mode(changes, false) == -1, "reject a damaged record before loading the source")
 	_ok(field.rebuild(false, 4, 8, 1, []) and field.solid_count() < original, "rebuild after drain")
 	_ok(field.take_fragments().is_empty(), "islands are delivered once")
 

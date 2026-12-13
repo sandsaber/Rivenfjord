@@ -554,6 +554,13 @@ impl RivenVolumeGD {
             .map(|v| PackedByteArray::from(v.delta().as_slice()))
             .unwrap_or_default()
     }
+    /// Validate the stored changes before loading a model. Returns -1 on
+    /// invalid data or the wrong record kind. Restoration also checks identity.
+    #[func]
+    fn delta_mode(bytes: PackedByteArray, fragment: bool) -> i32 {
+        voxel_core::destruction::archive::delta_mode(bytes.as_slice(), fragment)
+            .map_or(-1, |mode| i32::from(mode == Mode::Cubes))
+    }
     #[func]
     fn prepared_data(&self) -> PackedByteArray {
         self.volume()

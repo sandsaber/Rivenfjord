@@ -187,32 +187,21 @@ impl Volume {
     pub fn fork_delta(&self, bytes: &[u8]) -> Result<Self, &'static str> {
         let raw = unpack(DELTA, bytes, 32 + 7 * self.base.sample_count())?;
         let mut r = Reader(&raw);
-        if r.identity()? != self.base.identity
-            || f32::from_le_bytes(r.take()?) != self.base.pitch
-            || r.size()? != self.base.size
+        let header = DeltaHeader::read(&mut r)?;
+        if header.identity != self.base.identity
+            || header.pitch != self.base.pitch
+            || header.base_size != self.base.size
         {
             return Err("wrong mesh or resolution for saved edits");
         }
-        let offset = r.size()?;
-        let size = r.size()?;
-        let n = count(size)?;
-        let fragment = match r.take::<1>()?[0] {
-            0 => false,
-            1 => true,
-            _ => return Err(INVALID),
-        };
-        let mode = match r.take::<1>()?[0] {
-            0 => Mode::Smooth,
-            1 => Mode::Cubes,
-            _ => return Err(INVALID),
-        };
-        if (0..3).any(|a| size[a] <= 2 * GUARD || offset[a] + size[a] > self.base.size[a])
-            || (!fragment && size != self.base.size)
-            || r.0.len() > n * 7
-            || !r.0.len().is_multiple_of(7)
-        {
-            return Err(INVALID);
-        }
+        let DeltaHeader {
+            size,
+            offset,
+            fragment,
+            mode,
+            n,
+            ..
+        } = header;
         let mut result = Self {
             base: self.base.clone(),
             offset,
@@ -228,24 +217,139 @@ impl Volume {
             paint: Arc::new(vec![0; n]),
             revision: self.revision.saturating_add(1),
         };
+        header.visit_changes(&mut r, |i, d, ink| {
+            Arc::make_mut(&mut result.sdf)[i] = d;
+            Arc::make_mut(&mut result.paint)[i] = ink;
+        })?;
+        result.invalidate_all();
+        Ok(result)
+    }
+}
+
+struct DeltaHeader {
+    identity: u64,
+    pitch: f32,
+    base_size: Vector3i,
+    size: Vector3i,
+    offset: Vector3i,
+    fragment: bool,
+    mode: Mode,
+    n: usize,
+}
+
+impl DeltaHeader {
+    fn read(r: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let identity = r.identity()?;
+        let pitch = f32::from_le_bytes(r.take()?);
+        let base_size = r.size()?;
+        count(base_size)?;
+        let offset = r.size()?;
+        let size = r.size()?;
+        let n = count(size)?;
+        let fragment = match r.take::<1>()?[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(INVALID),
+        };
+        let mode = match r.take::<1>()?[0] {
+            0 => Mode::Smooth,
+            1 => Mode::Cubes,
+            _ => return Err(INVALID),
+        };
+        if !(1.0e-5..=1.0e5).contains(&pitch)
+            || (0..3).any(|a| size[a] <= 2 * GUARD || offset[a] + size[a] > base_size[a])
+            || (!fragment && size != base_size)
+            || r.0.len() > n * 7
+            || !r.0.len().is_multiple_of(7)
+        {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            identity,
+            pitch,
+            base_size,
+            size,
+            offset,
+            fragment,
+            mode,
+            n,
+        })
+    }
+
+    fn visit_changes(
+        &self,
+        r: &mut Reader<'_>,
+        mut visit: impl FnMut(usize, i16, u8),
+    ) -> Result<(), &'static str> {
         let mut next = 0;
         while !r.0.is_empty() {
             let i = u32::from_le_bytes(r.take()?) as usize;
             let d = i16::from_le_bytes(r.take()?);
             let ink = r.take::<1>()?[0];
             if i < next
-                || i >= n
+                || i >= self.n
                 || ink > MAX_MATERIAL
                 || (ink != 0 && d >= 0)
-                || !valid_sample(d, i, size)
+                || !valid_sample(d, i, self.size)
             {
                 return Err(INVALID);
             }
-            Arc::make_mut(&mut result.sdf)[i] = d;
-            Arc::make_mut(&mut result.paint)[i] = ink;
+            visit(i, d, ink);
             next = i + 1;
         }
-        result.invalidate_all();
-        Ok(result)
+        Ok(())
+    }
+}
+
+/// Check an on-disk edit record before selecting a world generation, without
+/// allocating its grid. The source fingerprint is still checked at restore.
+pub fn delta_mode(bytes: &[u8], fragment: bool) -> Result<Mode, &'static str> {
+    let raw = unpack(DELTA, bytes, 32 + 7 * MAX_SAMPLES)?;
+    let mut r = Reader(&raw);
+    let header = DeltaHeader::read(&mut r)?;
+    if header.fragment != fragment {
+        return Err(INVALID);
+    }
+    let mut solid = false;
+    header.visit_changes(&mut r, |_, d, _| solid |= d < 0)?;
+    if fragment && !solid {
+        return Err(INVALID);
+    }
+    Ok(header.mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preflight_checks_changes_even_with_valid_container_checksums() {
+        let size = Vector3i::splat(8);
+        let mut raw = 1u64.to_le_bytes().to_vec();
+        raw.extend(0.125_f32.to_le_bytes());
+        for v in [size, Vector3i::zero(), size] {
+            write_size(&mut raw, v);
+        }
+        raw.extend([1, 1]);
+        assert!(delta_mode(&pack(DELTA, &raw), true).is_err());
+        let index = super::super::volume::index(Vector3i::splat(4), size) as u32;
+        raw.extend(index.to_le_bytes());
+        raw.extend((-1i16).to_le_bytes());
+        raw.push(MAX_MATERIAL);
+        assert_eq!(delta_mode(&pack(DELTA, &raw), true), Ok(Mode::Cubes));
+        for (byte, value) in [
+            (12, 0),
+            (18, 1),
+            (30, 2),
+            (31, 2),
+            (35, 255),
+            (38, MAX_MATERIAL + 1),
+        ] {
+            let mut corrupted = raw.clone();
+            corrupted[byte] = value;
+            assert!(delta_mode(&pack(DELTA, &corrupted), true).is_err());
+        }
+        raw.extend_from_within(32..);
+        assert!(delta_mode(&pack(DELTA, &raw), true).is_err());
     }
 }
