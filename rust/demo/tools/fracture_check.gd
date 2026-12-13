@@ -328,6 +328,45 @@ func _scale_roundtrip() -> void:
 	source.free()
 
 
+func _vertex_channels() -> void:
+	var box := BoxMesh.new()
+	box.size = Vector3(4, 3, 0.5)
+	var arrays := box.surface_get_arrays(0)
+	var colors := PackedColorArray()
+	var secondary := PackedVector2Array()
+	for p: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+		colors.append(Color(p.x / 4.0 + 0.5, p.y / 3.0 + 0.5, 0.0, 1.0))
+	for uv: Vector2 in arrays[Mesh.ARRAY_TEX_UV]:
+		secondary.append(uv * 0.5 + Vector2(0.1, 0.2))
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV2] = secondary
+	var source := ArrayMesh.new()
+	source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var field = ClassDB.instantiate("RivenVolume")
+	_ok(field.prepare(source, Vector3.ONE, 0.25, 0, false, false), "Vertex channel bake failed")
+	for mode in 2:
+		field.set_mode(mode)
+		field.invalidate_all()
+		_ok(field.rebuild(false, -1, 0, 0, []), "Vertex channel rebuild failed")
+		var seen := {}
+		while field.tiles_left():
+			for tile in field.take_tiles(8):
+				for i in tile.slots.size():
+					_ok(tile.slots[i] == 0, "Intact surface was assigned an interior finish")
+					var data: Array = tile.mesh.surface_get_arrays(i)
+					var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+					if not data[Mesh.ARRAY_TEX_UV2] is PackedVector2Array:
+						_ok(false, "Lost secondary UVs")
+						return
+					for j in vertices.size():
+						var expected: Vector2 = data[Mesh.ARRAY_TEX_UV][j] * 0.5 + Vector2(0.1, 0.2)
+						_ok(expected.distance_to(data[Mesh.ARRAY_TEX_UV2][j]) < 0.0001, "Wrong secondary UV")
+						var value: Color = data[Mesh.ARRAY_COLOR][j]
+						_ok(seen.get(vertices[j], value) == value, "Color seam across shared vertex")
+						seen[vertices[j]] = value
+		_ok(seen.size() > 80, "Missing textured surface")
+
+
 func _run() -> void:
 	create_timer(60).timeout.connect(func(): quit(2))
 	_shared_collision()
@@ -343,6 +382,7 @@ func _run() -> void:
 	await _cylinder()
 	_ok(_errors.is_empty(), "Unexpected cylinder errors %s" % [_errors])
 	await _scale_roundtrip()
+	_vertex_channels()
 	for i in 5:
 		await process_frame
 	if _failures == 0:

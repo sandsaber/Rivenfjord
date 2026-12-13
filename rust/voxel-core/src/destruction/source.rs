@@ -55,6 +55,7 @@ pub const MAX_GRID_SAMPLES: usize = 1 << 22;
 pub struct SourceTriangle {
     pub vertices: [Vector3f; 3],
     pub uv: [[f32; 2]; 3],
+    pub uv2: Option<[[f32; 2]; 3]>,
     pub colors: [[f32; 4]; 3],
     pub surface: u16,
 }
@@ -65,6 +66,7 @@ pub struct SurfaceSample {
     pub distance: f32,
     pub normal: Vector3f,
     pub uv: [f32; 2],
+    pub uv2: Option<[f32; 2]>,
     pub color: [f32; 4],
     pub surface: u16,
 }
@@ -74,6 +76,7 @@ pub struct SourceMesh {
     triangles: Vec<SourceTriangle>,
     tree: Bvh,
     orientation: f64,
+    uniform_color: bool,
 }
 
 impl SourceMesh {
@@ -84,10 +87,13 @@ impl SourceMesh {
         let orientation = topology::prepare(&mut triangles)?;
         triangles.shrink_to_fit();
         let tree = Bvh::new(&triangles)?;
+        let first = triangles[0].colors[0];
+        let uniform_color = triangles.iter().all(|face| face.colors == [first; 3]);
         Ok(Self {
             triangles,
             tree,
             orientation,
+            uniform_color,
         })
     }
 
@@ -144,16 +150,45 @@ impl SourceMesh {
 
     /// Project a remeshed face through one source UV chart. Selecting the
     /// source independently at each corner would interpolate across texture
-    /// seams. UVs extend affinely beyond the selected face, whereas colors
-    /// stay within its vertex range. Distance here is to that face's plane.
+    /// seams. UVs extend affinely beyond the selected face. Distance here
+    /// is to that face's plane.
     pub fn project_face(&self, points: [Vector3f; 3]) -> [SurfaceSample; 3] {
+        self.project_oriented(points, Vector3f::zero(), 0.0)
+    }
+
+    pub(super) fn project_oriented(
+        &self,
+        points: [Vector3f; 3],
+        outward: Vector3f,
+        pitch: f32,
+    ) -> [SurfaceSample; 3] {
         if !points.into_iter().all(finite) {
             return points.map(|p| self.sample(p));
         }
         let [a, b, c] = points.map(wide);
         let center = narrow((a + b + c) / 3.0);
         let hit = self.tree.nearest(&self.triangles, center, f64::INFINITY);
-        let triangle = &self.triangles[hit.index as usize];
+        let mut triangle = &self.triangles[hit.index as usize];
+        // At a box edge the closest source triangle can be perpendicular
+        // to the emitted face. Look for its facing neighbour within one cell.
+        if pitch > 0.0 {
+            let facing = |t: &SourceTriangle| {
+                let [a, b, c] = t.vertices.map(wide);
+                let n = cross(c - a, b - a);
+                dot(n, wide(outward)) * self.orientation > 0.15 * dot(n, n).sqrt()
+            };
+            if !facing(triangle) {
+                let other = self.tree.nearest_where(
+                    &self.triangles,
+                    center,
+                    f64::from(pitch).powi(2),
+                    facing,
+                );
+                if let Some(t) = self.triangles.get(other.index as usize) {
+                    triangle = t;
+                }
+            }
+        }
         let [a, b, c] = triangle.vertices.map(wide);
         let n = cross(c - a, b - a);
         let n2 = dot(n, n);
@@ -164,16 +199,29 @@ impl SourceMesh {
             let p = wide(point) - a;
             let (s, t) = (dot(p, u), dot(p, v));
             let weights = [1.0 - s - t, s, t];
-            let colors = if weights.into_iter().all(|w| w >= 0.0) {
-                weights
+            let uv = blend(triangle.uv, weights);
+            let color = if self.uniform_color {
+                triangle.colors[0]
             } else {
-                bvh::closest(wide(point), [a, b, c]).1
+                // A bevel can join two different UV charts with one continuous
+                // color gradient. Sample color at the geometric corner, unless
+                // the source explicitly split its colors or materials there.
+                let corner = self.tree.nearest(&self.triangles, point, f64::INFINITY);
+                let adjacent = &self.triangles[corner.index as usize];
+                if std::ptr::eq(adjacent, triangle)
+                    || (adjacent.surface == triangle.surface && !triangle.color_seam(adjacent))
+                {
+                    blend(adjacent.colors, corner.weights)
+                } else {
+                    blend(triangle.colors, bvh::closest(wide(point), [a, b, c]).1)
+                }
             };
             SurfaceSample {
                 distance: to_f32(dot(p, normal)),
                 normal: narrow(normal),
-                uv: blend(triangle.uv, weights),
-                color: blend(triangle.colors, colors),
+                uv,
+                uv2: triangle.uv2.map(|values| blend(values, weights)),
+                color,
                 surface: triangle.surface,
             }
         })
@@ -330,12 +378,20 @@ impl SourceMesh {
 }
 
 impl SourceTriangle {
+    fn color_seam(&self, other: &Self) -> bool {
+        (0..3).any(|i| {
+            (0..3)
+                .any(|j| self.vertices[i] == other.vertices[j] && self.colors[i] != other.colors[j])
+        })
+    }
+
     fn attributes(&self, weights: [f64; 3], orientation: f64, distance: f32) -> SurfaceSample {
         let [a, b, c] = self.vertices.map(wide);
         let n = cross(c - a, b - a);
         SurfaceSample {
             normal: narrow(n * (orientation / dot(n, n).sqrt())),
             uv: blend(self.uv, weights),
+            uv2: self.uv2.map(|values| blend(values, weights)),
             color: blend(self.colors, weights),
             surface: self.surface,
             distance,

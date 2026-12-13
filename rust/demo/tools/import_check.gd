@@ -101,6 +101,13 @@ func _run() -> void:
 		var snapshot := actor.snapshot()
 		_check(not snapshot.is_empty(), "Missing saved changes")
 		print("IMPORT mode=", mode, " materials=", seen.size(), " uv=", spread, " stats=", actor.stats())
+		_check(actor.stroke(2, actor.global_position, Vector3.ONE * 12.0), "Could not restore imported panel")
+		await _settle(actor)
+		_check(actor.initial_solid_count == actor.solid_count(), "Incomplete panel restoration")
+		for node in actor.get_node("Tiles").get_children():
+			if node is MeshInstance3D:
+				for i in node.mesh.get_surface_count():
+					_check(node.get_active_material(i) in [tile, trim], "Unexpected cut material on a repaired edge")
 		actor.free()
 		await process_frame
 		await physics_frame
