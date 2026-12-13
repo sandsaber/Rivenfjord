@@ -12,7 +12,7 @@ var swimming := false
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 7
+	collision_mask = 15
 	floor_snap_length = .42
 	floor_max_angle = deg_to_rad(49)
 	floor_stop_on_slope = true
@@ -84,7 +84,7 @@ func confine() -> void:
 	position = position.clamp(Vector3(-LIMIT,-165,-LIMIT),Vector3(LIMIT,190,LIMIT))
 
 
-func cast(origin: Vector3, direction: Vector3, distance := 26.0, mask := 3) -> Dictionary:
+func cast(origin: Vector3, direction: Vector3, distance := 26.0, mask := 11) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction.normalized() * distance, mask)
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
