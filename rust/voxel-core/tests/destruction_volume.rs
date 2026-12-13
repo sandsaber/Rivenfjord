@@ -322,3 +322,56 @@ fn checked_device_distances_keep_cpu_occupancy_and_reject_a_bad_field() {
     invalid[257] += 1.0;
     assert!(plan().finish(Some(&invalid)).is_err());
 }
+
+#[test]
+fn adaptive_resolution_keeps_a_large_beam_bounded_and_round_trips() {
+    use voxel_core::destruction::volume::{MAX_AXIS, MAX_SAMPLES};
+    let triangles = cube(V::new(64., 1., 1.));
+    let identity = fingerprint(&triangles);
+    let source = Arc::new(SourceMesh::new(triangles).unwrap());
+    assert!(Blueprint::prepare(source.clone(), 0.125, 2, false, identity).is_err());
+    let grid = Blueprint::prepare(source.clone(), 0.125, 2, true, identity).unwrap();
+    assert!(grid.pitch() > 0.125);
+    assert!(grid.size().x <= MAX_AXIS && grid.sample_count() <= MAX_SAMPLES);
+    let read = Blueprint::load_prepared(source, identity, &grid.prepared_data()).unwrap();
+    assert_eq!(read.pitch(), grid.pitch());
+    assert_eq!(read.size(), grid.size());
+}
+
+#[test]
+#[ignore = "local versus whole-object sampling on a 128 metre beam"]
+fn measure_local_sampling_with_a_transvoxel_halo() {
+    use std::time::Instant;
+    use voxel_core::math::Vector3i;
+    let triangles = cube(V::new(64., 1., 1.));
+    let mesh = SourceMesh::new(triangles).unwrap();
+    let pitch = 0.125;
+    // A tile has 16 cells plus the Transvoxel lower and upper padding.
+    let origin = V::new(-64.375, -1.375, -1.375);
+    let offset = V::new(512. * pitch, 0., 0.);
+    let mut full_times = Vec::new();
+    let mut local_times = Vec::new();
+    for _ in 0..5 {
+        let start = Instant::now();
+        let full = mesh
+            .sample_grid(origin, pitch, Vector3i::new(1030, 22, 22))
+            .unwrap();
+        full_times.push(start.elapsed().as_micros());
+        let start = Instant::now();
+        let local = mesh
+            .sample_grid(origin + offset, pitch, Vector3i::new(19, 22, 22))
+            .unwrap();
+        local_times.push(start.elapsed().as_micros());
+        for z in 0..22 {
+            let i = z * 1030 * 22 + 512 * 22;
+            let j = z * 19 * 22;
+            assert_eq!(local[j..j + 19 * 22], full[i..i + 19 * 22]);
+        }
+    }
+    full_times.sort_unstable();
+    local_times.sort_unstable();
+    eprintln!(
+        "beam, median us: full {}, local {}",
+        full_times[2], local_times[2]
+    );
+}

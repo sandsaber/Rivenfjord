@@ -232,3 +232,24 @@ fn dense_mesh_bake_timing() {
         eprintln!("{} triangles, index {build:?}, {} samples, bakes {times:?}, solid {solid}, sum {checksum}",mesh.triangles().len(),field.len());
     }
 }
+
+#[test]
+fn parallel_grid_matches_single_slice_bakes_at_non_binary_pitch() {
+    let mesh = SourceMesh::new(cylinder(48)).unwrap();
+    let pitch = 0.06237;
+    let size = Vector3i::new(53, 38, 51);
+    let origin = V::splat(-1.21);
+    let parallel = mesh.sample_grid(origin, pitch, size).unwrap();
+    let mut reference = Vec::new();
+    for z in 0..size.z {
+        reference.extend(
+            mesh.sample_grid(
+                origin + Z * (z as f32 * pitch),
+                pitch,
+                Vector3i::new(size.x, size.y, 1),
+            )
+            .unwrap(),
+        );
+    }
+    assert_eq!(parallel, reference);
+}
