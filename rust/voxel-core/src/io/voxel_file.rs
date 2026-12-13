@@ -14,6 +14,8 @@
 //! [`MemoryWriter`]: super::serialization::MemoryWriter
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Byte-oriented file I/O. Ported from the subset of Godot `FileAccess` that
 /// the region format uses.
@@ -36,35 +38,86 @@ pub trait VoxelFile {
     fn set_len(&mut self, len: u64) -> io::Result<()>;
     /// Flush pending writes to the OS.
     fn flush(&mut self) -> io::Result<()>;
+
+    /// Build a replacement in an empty file. On success this handle refers
+    /// to the replacement. On failure the original contents remain available.
+    fn replace_contents(
+        &mut self,
+        _build: impl FnOnce(&mut Self, &mut Self) -> io::Result<()>,
+    ) -> io::Result<()>
+    where
+        Self: Sized,
+    {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Production [`VoxelFile`] over a [`std::fs::File`]. Owns the file handle and
 /// closes it on drop.
 pub struct StdVoxelFile {
     file: std::fs::File,
+    path: PathBuf,
 }
 
 impl StdVoxelFile {
-    /// Open an existing file for reading and writing. Returns `None` if the
-    /// file does not exist (matching the C++ `READ_WRITE` mode that refuses to
-    /// create).
-    pub fn open_rw(path: &std::path::Path) -> io::Result<Self> {
+    /// Open an existing file for reading and writing.
+    pub fn open_rw(path: &Path) -> io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(path)?;
-        Ok(Self { file })
+        Ok(Self {
+            file,
+            path: path.canonicalize()?,
+        })
     }
 
     /// Create a new file (truncating if it exists) open for reading and writing.
-    pub fn create(path: &std::path::Path) -> io::Result<Self> {
+    pub fn create(path: &Path) -> io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(true)
             .open(path)?;
-        Ok(Self { file })
+        Ok(Self {
+            file,
+            path: path.canonicalize()?,
+        })
+    }
+
+    /// Keep the staged descriptor open across the rename. Once the name
+    /// changes there must be no fallible reopen step before publishing it.
+    pub(crate) fn publish(
+        path: &Path,
+        build: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::path::absolute(path)?;
+        let (temp, file) = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let temp = path.with_file_name(format!(".riven-{}-{id}.tmp", std::process::id()));
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+            {
+                Ok(file) => break (temp, file),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        let mut staged = Self { file, path };
+        let result = build(&mut staged)
+            .and_then(|()| staged.file.sync_all())
+            .and_then(|()| std::fs::rename(&temp, &staged.path));
+        if let Err(error) = result {
+            drop(staged);
+            let _ = std::fs::remove_file(temp);
+            return Err(error);
+        }
+        Ok(staged)
     }
 }
 
@@ -107,6 +160,19 @@ impl VoxelFile for StdVoxelFile {
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
+    }
+
+    fn replace_contents(
+        &mut self,
+        build: impl FnOnce(&mut Self, &mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let path = self.path.clone();
+        let permissions = self.file.metadata()?.permissions();
+        *self = Self::publish(&path, |target| {
+            target.file.set_permissions(permissions)?;
+            build(self, target)
+        })?;
+        Ok(())
     }
 }
 
@@ -177,6 +243,16 @@ pub mod test_support {
             Ok(())
         }
         fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn replace_contents(
+            &mut self,
+            build: impl FnOnce(&mut Self, &mut Self) -> io::Result<()>,
+        ) -> io::Result<()> {
+            let mut staged = Self::new();
+            build(self, &mut staged)?;
+            *self = staged;
             Ok(())
         }
     }
