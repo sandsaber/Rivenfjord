@@ -2,7 +2,7 @@
 //! contact resolution. Mass properties always use the full occupied field.
 use super::field::Field;
 use super::support::{analyze_occupancy, SupportConfig};
-use super::volume::{index, position, Volume};
+use super::volume::{index, position, Volume, MAX_AXIS};
 use crate::math::{conv::vec3i_to_vec3f as float, vector3::math as v, Box3i, Vector3f, Vector3i};
 
 #[derive(Default, Debug)]
@@ -49,43 +49,18 @@ impl Volume {
     }
 
     fn is_compact(&self) -> bool {
+        let mask = self.field.occupancy();
+        if has_gap(&mask, self.size) {
+            return false;
+        }
         // Reject multiple islands even when they share no grid lines.
         let config = SupportConfig {
             faces: 0,
             max_fragments: 0,
             ..Default::default()
         };
-        let Ok((report, _)) = analyze_occupancy(
-            self.size,
-            self.size.volume_u64() as usize,
-            &[],
-            config,
-            || self.field.occupancy(),
-        ) else {
-            return false;
-        };
-        if report.detached_islands != 1 {
-            return false;
-        }
-        // A connected arch can still have a doorway. Permit single-cell
-        // surface notches but keep boxes across larger gaps on any axis.
-        for axis in 0..3 {
-            let mut plane = self.size;
-            plane[axis] = 1;
-            for mut p in Box3i::new(Vector3i::zero(), plane).iter_cells_zxy() {
-                let mut last = -1;
-                for i in 0..self.size[axis] {
-                    p[axis] = i;
-                    if self.field[index(p, self.size)] < 0 {
-                        if last >= 0 && i - last > 2 {
-                            return false;
-                        }
-                        last = i;
-                    }
-                }
-            }
-        }
-        true
+        analyze_occupancy(self.size, mask.len(), &[], config, || mask)
+            .is_ok_and(|(report, _)| report.detached_islands == 1)
     }
 
     /// Greedily merge occupied sample cells in Y, X, Z order. If the exact
@@ -101,6 +76,40 @@ impl Volume {
             budget.clamp(1, 256),
         )
     }
+}
+
+// A connected arch can still have a doorway. Permit single-cell surface
+// notches but keep boxes across larger gaps on any axis. Track the last
+// solid on each line in one ZXY pass. Coordinates are bounded by MAX_AXIS
+// (512), so an unseen line cannot report a gap on its first solid.
+fn has_gap(mask: &[u8], size: Vector3i) -> bool {
+    const UNSEEN: u16 = MAX_AXIS as u16;
+    let height = size.y as usize;
+    let plane = height * size.x as usize;
+    let mut last = vec![UNSEEN; plane + height];
+    let (last_x, last_z) = last.split_at_mut(height);
+    for (z, layer) in mask.chunks_exact(plane).enumerate() {
+        last_x.fill(UNSEEN);
+        let z = z as u16;
+        for (x, row) in layer.chunks_exact(height).enumerate() {
+            let prev_z = &mut last_z[x * height..(x + 1) * height];
+            let x = x as u16;
+            let mut last_y = UNSEEN;
+            for (i, &solid) in row.iter().enumerate() {
+                if solid == 0 {
+                    continue;
+                }
+                let y = i as u16;
+                if y > last_y + 2 || x > last_x[i] + 2 || z > prev_z[i] + 2 {
+                    return true;
+                }
+                last_y = y;
+                last_x[i] = x;
+                prev_z[i] = z;
+            }
+        }
+    }
+    false
 }
 
 fn decompose(
@@ -313,5 +322,68 @@ mod tests {
             }
             assert!(sdf.iter().zip(covered).all(|(&s, hit)| s >= 0 || hit));
         }
+    }
+
+    #[test]
+    fn only_internal_gaps_wider_than_one_cell_reject_a_hull() {
+        for axis in 0..3 {
+            let mut size = Vector3i::new(6, 7, 8);
+            size[axis] = MAX_AXIS;
+            let mut mask = vec![0; size.volume_u64() as usize];
+            let mut p = size - Vector3i::splat(1);
+            mask[index(p, size)] = 1;
+            p[axis] -= 2;
+            mask[index(p, size)] = 1;
+            assert!(!has_gap(&mask, size));
+
+            p[axis] -= 3;
+            mask[index(p, size)] = 1;
+            assert!(has_gap(&mask, size));
+        }
+    }
+
+    mod fixture {
+        use crate as voxel_core;
+        include!("../../tests/destruction/fixture.rs");
+    }
+
+    #[test]
+    #[ignore = "CPU timing for 64 impact pieces, run in release mode with --nocapture"]
+    fn impact_collider_batch() {
+        use crate::destruction::{service::Templates, volume::Mode};
+        use std::{hint::black_box, time::Instant};
+
+        // Use the wall and contact dimensions from demo/tools/impact_check.gd.
+        let (wall, _) = Templates::default()
+            .prepare(fixture::cube(Vector3f::new(3.5, 1.5, 0.4)), 0.125, 3, false)
+            .unwrap();
+        let mut parts = Vec::new();
+        for i in 0..16 {
+            let x = (i as f32 - 7.5) * 0.3;
+            let a = Vector3f::new(x, 0.0, 0.4);
+            let b = Vector3f::new(x, 0.0, -0.5);
+            parts.extend(
+                wall.instance(Mode::Smooth)
+                    .impact(a, b, 0.72, 4, 8)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(parts.len(), 64);
+        let mut times = [0; 11];
+        for t in &mut times {
+            let start = Instant::now();
+            for _ in 0..100 {
+                for part in &parts {
+                    let props = black_box(part.mass_boxes(32));
+                    black_box(part.impact_hull(&props));
+                }
+            }
+            *t = start.elapsed().as_nanos() / 100;
+        }
+        times.sort_unstable();
+        println!(
+            "64 impact pieces, median mass_boxes + impact_hull: {} ns",
+            times[5]
+        );
     }
 }
