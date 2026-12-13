@@ -422,6 +422,9 @@ func stop(code: int) -> void:
 	if exiting:
 		return
 	exiting = true
+	# The final checkpoint is sealed. Do not start new contact jobs during
+	# the audio and terrain shutdown delay.
+	fortress.process_mode = Node.PROCESS_MODE_DISABLED
 	if archive.write_pending() and archive.finish_commit(true) < 0:
 		push_error("Pending save failed at shutdown")
 		code = 1

@@ -74,6 +74,28 @@ func _impact_balance() -> void:
 		"struck wall and saved bodies account for every solid sample")
 
 
+func _check_restored(saved: Array) -> void:
+	# Physics resumes before the first playable frame. An airborne chip can
+	# already have broken more masonry. Account for each original exactly
+	# once and require a matching release for every additional body.
+	var pool = world.fortress.debris
+	var live := {}
+	for body in pool.get_children():
+		if pool.owns(body):
+			var item: Dictionary = body.snapshot()
+			var key := [item.source_id, item.delta, int(item.generation), item.impact_hull]
+			live[key] = live.get(key, 0) + 1
+	for item: Dictionary in saved:
+		var key := [item.source_id, item.delta, int(item.generation), item.impact_hull]
+		if not live.get(key, 0):
+			_assert(false, "Missing saved fragment from " + item.source_id)
+			return
+		live[key] -= 1
+	var released: int = world.fortress.stats().collapsed
+	_assert(saved.size() > 0 and pool.active_count() == saved.size() + released,
+		"all saved fragments accounted for, plus %d new releases" % released)
+
+
 func _write() -> void:
 	_legacy()
 	_assert(world.archive.serial == 0, "fresh save")
@@ -91,7 +113,6 @@ func _write() -> void:
 	await _wait_idle()
 	_assert(world.fortress.actor("Span1").solid_count() == 0, "unsupported span detached")
 	_assert(world.fortress.debris.active_count() > 0, "bridge generated real physics bodies")
-	var count: int = world.fortress.debris.active_count()
 	var poses: Array = world.fortress.debris.snapshot()
 	world.explorer.place(Vector3(820,120,-100), Vector3(810,75,-120))
 	await process_frame
@@ -105,8 +126,7 @@ func _write() -> void:
 	actor = world.fortress.actor(NORTH)
 	_assert(actor.solid_count() == sample and _wall_hit().is_empty(), "same cut after paging")
 	_impact_balance()
-	_assert(world.fortress.debris.active_count() == count, "all bodies paged back in")
-	_assert(world.fortress.debris.snapshot()[0].source_id == poses[0].source_id, "body source retained")
+	_check_restored(poses)
 	world.save_world(true)
 	var deadline := Time.get_ticks_msec()+20000
 	while world.ticket and Time.get_ticks_msec()<deadline:
@@ -134,8 +154,7 @@ func _read() -> void:
 	var actor = world.fortress.actor(NORTH)
 	_assert(actor.mode == 1 and actor.solid_count() > 0 and _wall_hit().is_empty(), "blocky wall damage survived process restart")
 	_assert(world.fortress.actor("Span1").solid_count() == 0, "detached span stays absent")
-	_assert(world.fortress.debris.active_count() == world.archive.restored.fortress.bodies.size()
-			and world.fortress.debris.active_count() > 0, "saved fragment count survived process restart")
+	_check_restored(world.archive.restored.fortress.bodies)
 	var path: String = world.archive.directory + "/state%d.json" % (world.archive.serial % 2)
 	var file := FileAccess.open(path, FileAccess.READ)
 	var data: Dictionary = JSON.parse_string(file.get_as_text())
