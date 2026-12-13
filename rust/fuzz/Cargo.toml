@@ -15,11 +15,13 @@ cargo-fuzz = true
 #   cargo +nightly fuzz run block_serializer
 #   cargo +nightly fuzz run region_file
 #   cargo +nightly fuzz run fastnoise2_tree
+#   cargo +nightly fuzz run destruction_archive
 # Each target feeds the fuzzer-supplied byte slice into a parser entry point
 # and asserts no panic / UB (errors are expected and ignored).
 [dependencies]
 voxel-core = { path = "../voxel-core" }
 libfuzzer-sys = "0.4"
+lz4_flex = "0.11"
 
 [[bin]]
 name = "vox_parser"
@@ -36,6 +38,12 @@ path = "fuzz_targets/region_file.rs"
 [[bin]]
 name = "fastnoise2_tree"
 path = "fuzz_targets/fastnoise2_tree.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "destruction_archive"
+path = "fuzz_targets/destruction_archive.rs"
 test = false
 doc = false
 
