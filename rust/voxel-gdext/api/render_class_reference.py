@@ -53,6 +53,7 @@ GLOSSES = {
     "VoxelEngine": "The singleton a script names: the threads the terrains work with, their count and what they are doing, and the version. A terrain starts with half the threads of the machine. A plain `Object`.",
     "VoxelTerrainReplicator": "Carries the edited blocks of a server's terrain to the terrains of its players, as byte frames over a transport a script provides. A server says where each peer watches and polls for its frames; a client takes them.",
     "VoxelGenerator": "The base of the generators: `generate_block` on it does nothing.",
+    "VoxelGeneratorFjord": "Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave galleries. Used by the Rivenfjord demo. Query the original terrain with `height_at` and `sdf_at`.",
     "VoxelGeneratorFlat": "A flat ground: every voxel below `height` is solid.",
     "VoxelGeneratorWaves": "A ground of waves, by `pattern_size` and `pattern_offset`.",
     "VoxelGeneratorNoise2D": "A heightmap terrain from a 2D noise, shaped by a curve.",
@@ -129,7 +130,7 @@ GROUPS = [
         "VoxelTerrainReplicator",
     ]),
     ("Generators", [
-        "VoxelGenerator", "VoxelGeneratorFlat", "VoxelGeneratorWaves", "VoxelGeneratorNoise2D",
+        "VoxelGenerator", "VoxelGeneratorFlat", "VoxelGeneratorFjord", "VoxelGeneratorWaves", "VoxelGeneratorNoise2D",
         "VoxelGeneratorNoise", "VoxelGeneratorImage", "VoxelGeneratorHeightmap",
         "VoxelGeneratorGraph", "VoxelGraphFunction", "VoxelGeneratorMultipass", "FastNoise2", "ZN_FastNoiseLite",
         "ZN_FastNoiseLiteGradient", "ZN_SpotNoise", "NoisePattern2D",

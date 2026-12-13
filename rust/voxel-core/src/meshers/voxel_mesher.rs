@@ -325,11 +325,16 @@ impl MeshArraysPool {
     /// Return a `MeshArrays` to the free-list for reuse. The buffer is cleared
     /// first so it does not hold stale geometry while idle.
     pub fn release(&self, mut arrays: MeshArrays) {
+        // Uniform chunks can construct an empty payload without acquiring
+        // from this pool. They must not grow it on every unload.
+        if arrays.vertices.capacity() == 0 && arrays.indices.capacity() == 0 {
+            return;
+        }
         arrays.clear();
-        self.free
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(arrays);
+        let mut idle = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.len() < 128 {
+            idle.push(arrays);
+        }
     }
 
     /// Number of idle buffers currently held. Diagnostic only.
@@ -393,6 +398,24 @@ mod tests {
     use crate::math::{Vector3f, Vector3i};
     use crate::meshers::transvoxel::structures::MeshArrays;
     use crate::storage::{ChannelId, VoxelBuffer};
+
+    #[test]
+    fn idle_mesh_cache_ignores_uniform_blocks_and_bounds_retention() {
+        let pool = super::MeshArraysPool::new();
+        for _ in 0..256 {
+            pool.release(MeshArrays::default());
+        }
+        assert_eq!(pool.idle_count(), 0);
+        for _ in 0..256 {
+            let mut arrays = MeshArrays::default();
+            arrays.vertices.push(Vector3f::zero());
+            pool.release(arrays);
+        }
+        assert_eq!(pool.idle_count(), 128);
+        let reused = pool.acquire();
+        assert!(reused.vertices.is_empty());
+        assert!(reused.vertices.capacity() > 0);
+    }
 
     #[test]
     fn collision_fallback_preserves_explicit_collision_only_output() {

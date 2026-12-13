@@ -2,7 +2,7 @@
 
 Of the 73 public classes in upstream `44ef4bf1`, the manifest lists
 61 complete, 5 partial and 7 deferred.
-This build registers 81 classes, including 14 specific to the Rust port.
+This build registers 82 classes, including 15 specific to the Rust port.
 
 The following upstream classes are absent from this build.
 
@@ -521,6 +521,7 @@ A terrain of several levels of detail, split and joined as viewers move.
 - `get_mesh_block_locations() -> PackedInt32Array`
 - `get_mesh_block_size() -> int`
 - `get_mesh_revision() -> int`
+- `get_mesh_upload_budget() -> int`
 - `get_mesher() -> Resource`
 - `get_normalmap_begin_lod_index() -> int`
 - `get_normalmap_generator_override() -> Resource`
@@ -579,6 +580,7 @@ A terrain of several levels of detail, split and joined as viewers move.
 - `set_material(value: Material)`
 - `set_material_override(value: Material)`
 - `set_mesh_block_size(size: int)`
+- `set_mesh_upload_budget(uploads: int)`
 - `set_mesher(value: Resource)`
 - `set_normalmap_begin_lod_index(index: int)`
 - `set_normalmap_enabled(enabled: bool)`
@@ -662,7 +664,7 @@ A terrain of several levels of detail, split and joined as viewers move.
 
 `DEBUG_DRAW_ACTIVE_MESH_BLOCKS = 7`, `DEBUG_DRAW_ACTIVE_VISUAL_AND_COLLISION_BLOCKS = 10`, `DEBUG_DRAW_EDITED_BLOCKS = 5`, `DEBUG_DRAW_EDIT_BOXES = 3`, `DEBUG_DRAW_FLAGS_COUNT = 12`, `DEBUG_DRAW_LOADED_VISUAL_AND_COLLISION_BLOCKS = 9`, `DEBUG_DRAW_MESH_UPDATES = 2`, `DEBUG_DRAW_MODIFIER_BOUNDS = 6`, `DEBUG_DRAW_OCTREE_BOUNDS = 1`, `DEBUG_DRAW_OCTREE_NODES = 0`, `DEBUG_DRAW_VIEWER_CLIPBOXES = 8`, `DEBUG_DRAW_VOLUME_BOUNDS = 4`, `DEBUG_DRAW_VOXEL_METADATA = 11`, `NODE_CONVERSION_INCLUDE_INSTANCER = 1`, `NODE_CONVERSION_INCLUDE_INVISIBLE_BLOCKS = 2`, `NODE_CONVERSION_INCLUDE_MATERIAL_OVERRIDES = 4`, `PROCESS_CALLBACK_DISABLED = 2`, `PROCESS_CALLBACK_IDLE = 0`, `PROCESS_CALLBACK_PHYSICS = 1`, `STREAMING_SYSTEM_CLIPBOX = 1`, `STREAMING_SYSTEM_LEGACY_OCTREE = 0`
 
-**This port's own:** `flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
+**This port's own:** `flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
 
 
 ### VoxelViewer
@@ -849,6 +851,25 @@ A flat ground: every voxel below `height` is solid.
 - `voxel_type: int` = 1
 
 **This port's own:** `get_height_int() -> int`, `set_height_int(value: int)`, `height_int`
+
+
+### VoxelGeneratorFjord
+
+Inherits `Resource`. This port's own class, with no counterpart upstream.
+
+Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave galleries. Used by the Rivenfjord demo. Query the original terrain with `height_at` and `sdf_at`.
+
+**Methods**
+
+- `generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3, lod: int)`
+- `get_seed() -> int`
+- `height_at(x: float, z: float) -> float`
+- `sdf_at(x: float, y: float, z: float) -> float`
+- `set_seed(seed: int)`
+
+**Properties**
+
+- `seed: int` = 731
 
 
 ### VoxelGeneratorWaves

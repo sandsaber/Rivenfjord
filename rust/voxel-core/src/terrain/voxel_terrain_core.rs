@@ -3106,6 +3106,7 @@ pub struct VoxelTerrainCore {
     /// still be discarded, while all authored voxels remain addressable.
     resident_world: bool,
     planner: Option<planner::Worker>,
+    mesh_upload_budget: usize,
     mesh_block_size: i32,
     data: Arc<SharedVoxelData>,
     /// Number of LOD levels (1 = single-LOD backward compat).
@@ -3432,6 +3433,7 @@ impl VoxelTerrainCore {
         Self {
             resident_world: false,
             planner: None,
+            mesh_upload_budget: 0,
             mesh_block_size: variable_lod.as_ref().map_or_else(
                 || data.block_size() as i32,
                 |runtime| runtime.settings.mesh_block_size,
@@ -12528,10 +12530,9 @@ impl VoxelTerrainCore {
             .map_err(CompletionDrainError::from)?;
         self.try_normalize_raw_completions()
             .map_err(VoxelTerrainRuntimeError::from)?;
-        // Apply the durable inbox to the live maps BEFORE the planner shadows
-        // them. This is the load-bearing drain-ordering step: it makes every
-        // completion that has arrived by this tick visible to the planner.
-        self.legacy_variable_apply_durable_fifo()?;
+        // Apply the admitted FIFO prefix before the planner snapshots the
+        // maps. Deferred uploads remain pending until a subsequent tick.
+        self.apply_variable_completion_prefix(self.mesh_upload_budget)?;
 
         // A paused terrain still drains completions and saves. Never publish
         // new in-flight requests whose tasks would then have to be discarded.
@@ -15806,18 +15807,45 @@ impl VoxelTerrainCore {
         Ok(())
     }
 
+    /// Limit nonempty uploads in ordinary variable-LOD ticks. A zero limit
+    /// leaves the original unbounded behavior. Explicit drains, saves and
+    /// shutdown always retain their existing progress guarantees.
+    pub fn set_mesh_upload_budget(&mut self, uploads: usize) {
+        self.mesh_upload_budget = uploads;
+    }
+
     fn legacy_variable_apply_durable_fifo(&mut self) -> Result<(), VoxelTerrainRuntimeError> {
-        // One durable completion can publish at most one terrain event. Reserve
-        // the whole batch before applying its first state transition so the
-        // ordinary no-follow-up load/mesh path can drain at full throughput
-        // without introducing a fallible allocation after publication.
-        let completion_count = self.durable_completion_inbox.len();
+        self.apply_variable_completion_prefix(0)
+    }
+
+    fn apply_variable_completion_prefix(
+        &mut self,
+        budget: usize,
+    ) -> Result<(), VoxelTerrainRuntimeError> {
+        // Limit the prefix before preparing coverage. This keeps uploads in
+        // FIFO order and never splits an atomic activation or retirement.
+        let mut completion_count = self.durable_completion_inbox.len();
+        if budget > 0 {
+            let mut uploads = 0;
+            for (index, completion) in self.durable_completion_inbox.iter().enumerate() {
+                if let DurableCompletion::MeshFinished { output, .. } = completion {
+                    if !output.dropped() && output.upload().has_built_payload() {
+                        uploads += 1;
+                        if uploads == budget {
+                            completion_count = index + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         self.event_outbox
             .try_reserve(completion_count)
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
         let mesh_event_count = self
             .durable_completion_inbox
             .iter()
+            .take(completion_count)
             .filter(|completion| match completion {
                 DurableCompletion::MeshFinished { output, .. } => {
                     self.mesh_upload_will_publish(output.upload(), output.dropped())
@@ -15829,7 +15857,10 @@ impl VoxelTerrainCore {
             .map_err(VoxelTerrainRuntimeError::from)?;
 
         let event_count_before_apply = self.event_outbox.len();
-        while let Some(front) = self.durable_completion_inbox.front() {
+        for _ in 0..completion_count {
+            let Some(front) = self.durable_completion_inbox.front() else {
+                break;
+            };
             let load_request = match front {
                 DurableCompletion::LoadTerminal {
                     position,
