@@ -21,8 +21,10 @@ experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST
 The [Radeon measurements](rust/docs/benchmarks/README.md) cover rendering
 throughput and frame-time tails. A [software Vulkan run](rust/docs/benchmarks/runtime/README.md)
 exposed a streaming failure on a return flight. The fixed terrain now
-checks coverage on every circuit. Long hardware validation remains open
-after two device resets.
+checks coverage on every circuit. Three [Radeon resets](rust/docs/benchmarks/README.md#device-interruptions)
+interrupted hardware testing. Investigate the desktop resets before
+repeating the ten-minute test and the release matrix on that host.
+
 The current support model tests contact and connectivity. Open questions
 include sparse editing of very large individual assets, sharper texture
 seams at low resolution and more accurate moving collision under a fixed
