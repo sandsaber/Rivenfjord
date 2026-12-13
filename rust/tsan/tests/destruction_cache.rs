@@ -1,0 +1,64 @@
+//! Exercise simultaneous first hits, cache invalidation, private edits and
+//! abandoned results during destruction worker shutdown.
+
+#[path = "../../voxel-core/tests/destruction/fixture.rs"]
+mod fixture;
+
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
+use voxel_core::destruction::{
+    service::{Templates, Workers},
+    volume::{Brush, Mode, Operation},
+};
+use voxel_core::math::Vector3f as V;
+
+#[test]
+fn shared_bakes_survive_clear_and_cancelled_publications() {
+    let cache = Arc::new(Templates::default());
+    let pool = Workers::new(4).unwrap();
+    let mut previous = None;
+    for _ in 0..3 {
+        let start = Arc::new(Barrier::new(5));
+        let mut tickets = Vec::new();
+        for index in 0..4 {
+            let cache = cache.clone();
+            let start = start.clone();
+            let rx = pool
+                .submit(move || {
+                    let mesh = fixture::cube(V::splat(1.0));
+                    start.wait();
+                    let (base, _) = cache.prepare(mesh, 0.0625, 2, false).unwrap();
+                    let mut field = base.instance(Mode::Smooth);
+                    let intact = field.clone();
+                    let origin = V::new(0.0, 0.0, 0.95);
+                    let count = field
+                        .edit(origin, Brush::Sphere(0.27), Operation::Cut)
+                        .unwrap();
+                    assert!(count > 0 && field.solid_count() < intact.solid_count());
+                    assert!(!field.rebuild().unwrap().is_empty());
+                    let changes = field.delta();
+                    assert_eq!(
+                        intact.fork_delta(&changes).unwrap().solid_count(),
+                        field.solid_count()
+                    );
+                    (base.prepared_data(), changes)
+                })
+                .unwrap();
+            // The final consumer leaves before the worker publishes its result.
+            if index != 3 {
+                tickets.push(rx);
+            }
+        }
+        start.wait();
+        cache.clear();
+        for ticket in tickets {
+            let result = ticket.recv_timeout(Duration::from_secs(60)).unwrap();
+            if let Some(expected) = &previous {
+                assert_eq!(&result, expected);
+            }
+            previous = Some(result);
+        }
+    }
+    drop(pool);
+    cache.clear();
+}
