@@ -235,21 +235,27 @@ fn dense_mesh_bake_timing() {
 
 #[test]
 fn parallel_grid_matches_single_slice_bakes_at_non_binary_pitch() {
-    let mesh = SourceMesh::new(cylinder(48)).unwrap();
     let pitch = 0.06237;
-    let size = Vector3i::new(53, 38, 51);
-    let origin = V::splat(-1.21);
-    let parallel = mesh.sample_grid(origin, pitch, size).unwrap();
-    let mut reference = Vec::new();
-    for z in 0..size.z {
-        reference.extend(
-            mesh.sample_grid(
-                origin + Z * (z as f32 * pitch),
-                pitch,
-                Vector3i::new(size.x, size.y, 1),
-            )
-            .unwrap(),
-        );
+    // Both cost classes include a final short batch. The detailed mesh
+    // exercises the parallel path even though it has fewer than 65k samples.
+    for (segments, size) in [
+        (48, Vector3i::new(53, 38, 51)),
+        (96, Vector3i::new(31, 33, 37)),
+    ] {
+        let mesh = SourceMesh::new(cylinder(segments)).unwrap();
+        let origin = V::splat(-1.21);
+        let parallel = mesh.sample_grid(origin, pitch, size).unwrap();
+        let mut reference = Vec::new();
+        for z in 0..size.z {
+            reference.extend(
+                mesh.sample_grid(
+                    origin + Z * (z as f32 * pitch),
+                    pitch,
+                    Vector3i::new(size.x, size.y, 1),
+                )
+                .unwrap(),
+            );
+        }
+        assert_eq!(parallel, reference);
     }
-    assert_eq!(parallel, reference);
 }
