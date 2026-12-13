@@ -39,6 +39,8 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/fracture_check.gd"], "FRACTURE PASS"),
             (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),
             (["--script", "res://tools/impact_check.gd"], "IMPACT PASS"),
+            (["--script", "res://tools/damage_check.gd"], "DAMAGE PASS"),
+            (["--script", "res://tools/load_check.gd"], "LOAD PASS"),
             (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
             (["--script", "res://tools/import_check.gd", "--",
               str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),
@@ -50,8 +52,10 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
         ]
         if jolt:
-            probes.append((["--resolution", "1280x720", "--fixed-fps", "60",
-                            "--script", "res://tools/rockfall.gd"], "ROCKFALL PASS"))
+            movie = ["--resolution", "1280x720", "--fixed-fps", "60",
+                     "--script", "res://tools/rockfall.gd"]
+            probes.append((movie, "ROCKFALL PASS"))
+            probes.append(([*movie, "--", "--cascade"], "ROCKFALL PASS"))
         for args, marker in probes:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],

@@ -70,6 +70,9 @@ around edits. Water is animated and supports swimming, without a fluid solver.
 
 Press **8** to face the north wall. Aim at the stone between two windows,
 scroll to set the radius and **middle-click** to knock material loose.
+The same strike can shatter glass or barely dent metal. Falling pieces
+can damage a second structure. A narrowed pier can hold briefly, then fail
+under its load. Restore the neck in time to keep the bridge standing.
 Detached pieces collide with the world and can be cut again. If the pool
 is full, the impact leaves the wall intact. Left-click for a clean cut.
 Press **V** to switch between Smooth and Cubes.
@@ -86,7 +89,10 @@ a finite lifetime and a separate collision budget.
 The Jolt package also includes the five-stone example. Run
 `bash start.sh --headless --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd`
 from the extracted directory to check the contacts and material balance.
-Remove `--headless` to record 516 frames in `user://rockfall/`.
+Append `-- --cascade` to use material thresholds, secondary impacts and
+overload checks with a 128-body recording pool. The default comparison
+isolates the five primary contacts. Normal play enables cascades with a
+64-body pool. Remove `--headless` to record 516 frames in `user://rockfall/`.
 
 See the [fortress walkthrough](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/shattered-coast.md)
 and [actor guide](https://github.com/sandsaber/Rivenfjord/blob/master/doc/source/fracture.md)
@@ -142,6 +148,8 @@ bash start.sh --headless --script res://tools/destructible_check.gd
 bash start.sh --headless --script res://tools/fracture_check.gd
 bash start.sh --headless --script res://tools/debris_check.gd
 bash start.sh --headless --script res://tools/impact_check.gd
+bash start.sh --headless --script res://tools/damage_check.gd
+bash start.sh --headless --script res://tools/load_check.gd
 bash start.sh --headless --script res://tools/compute_check.gd
 bash start.sh --headless --script res://tools/checkpoint_check.gd
 bash start.sh --headless --script res://tools/coverage_check.gd

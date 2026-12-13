@@ -8,12 +8,16 @@ var _index := {}
 var _links: Array[Dictionary] = []
 var _by_piece := {}
 var _removed := {}
+var _original := PackedFloat32Array()
+var _volumes := PackedFloat32Array()
 
 
 func build(pieces: Dictionary) -> void:
 	for key in pieces:
 		_index[key] = ids.size()
 		ids.append(key)
+		_original.append(pieces[key].mesh.get_meta("solid_m3", pieces[key].get_aabb().get_volume()))
+	_volumes = _original.duplicate()
 	for key in pieces:
 		var part: MeshInstance3D = pieces[key]
 		if part.get_meta("foundation", false):
@@ -32,12 +36,14 @@ func build(pieces: Dictionary) -> void:
 
 
 func clear() -> void:
+	_volumes = _original.duplicate()
 	_removed.clear()
 	for link in _links:
 		link.lost.clear()
 
 
 func update_contacts(id: String, actor: Node3D) -> void:
+	_volumes[_index[id]] = actor.solid_count() * pow(actor.volume.actual_pitch(), 3)
 	if actor.solid_count() == 0:
 		_removed[id] = true
 		return
@@ -51,16 +57,31 @@ func update_contacts(id: String, actor: Node3D) -> void:
 			edge.lost.erase(id)
 
 
-func waves() -> Array:
+func _surviving_links() -> PackedInt32Array:
 	var links := PackedInt32Array()
 	for edge in _links:
-		if edge.lost.is_empty():
+		if edge.lost.is_empty() and _volumes[edge.from] > 0 and _volumes[edge.to] > 0:
 			links.append(edge.from)
 			links.append(edge.to)
+	return links
+
+
+func carried(density: float) -> Dictionary:
+	var masses := _volumes.duplicate()
+	for i in masses.size():
+		masses[i] *= density
+	var loads := RivenVolume.carried_loads(masses, _surviving_links())
+	var result := {}
+	for i in loads.size():
+		result[ids[i]] = loads[i]
+	return result
+
+
+func waves() -> Array:
 	var removed := PackedInt32Array()
 	for id in _removed:
 		removed.append(_index[id])
-	return RivenVolume.support_waves(ids.size(), foundations, links, removed)
+	return RivenVolume.support_waves(ids.size(), foundations, _surviving_links(), removed)
 
 
 func newly_unsupported() -> Array[String]:

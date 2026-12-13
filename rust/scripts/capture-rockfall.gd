@@ -42,6 +42,8 @@ var preview := false
 var frame := 0
 var folder := "user://rockfall"
 var struck := {}
+var remaining := {}
+var cascade := false
 var birth := {}
 var max_travel := 0.0
 var accounted := 0
@@ -50,6 +52,7 @@ var impact_pieces := 0
 
 
 func _initialize() -> void:
+	cascade = "--cascade" in OS.get_cmdline_user_args()
 	preview = DisplayServer.get_name() == "headless"
 	_run.call_deferred()
 
@@ -127,14 +130,19 @@ func _impact(rock: Rock, other: Object, point: Vector3, inward: Vector3) -> void
 		print("IMPACT ", frame, " outside the fortress at ", point)
 		return
 	var id: String = actor.source_mesh.name
-	struck[id] = actor.solid_count()
+	struck[id] = true
 	# The contact selects the actual model and the direction through it.
 	# Keep the stone in the world so the rebound is also simulated by Jolt.
 	var large := rock.radius > 1.0
 	var radius := rock.radius * (2.43 if large else 2.15)
-	var end := point + inward * radius * 1.65
-	var momentum := (rock.incoming - rock.linear_velocity) * rock.mass
-	var ok: bool = actor.impact(point, end, radius, 11 if large else 6, momentum)
+	var pieces := 11 if large else 6
+	var ok: bool
+	if cascade:
+		ok = actor.collide(point, inward, rock.mass, rock.incoming.dot(inward), radius, pieces)
+	else:
+		var end := point + inward * radius * 1.65
+		var momentum := (rock.incoming - rock.linear_velocity) * rock.mass
+		ok = actor.impact(point, end, radius, pieces, momentum)
 	print("IMPACT ", frame, " ", id, " ", point, " dir=", inward, " ", ok)
 	if ok:
 		commands += 1
@@ -168,34 +176,50 @@ func _scatter(point: Vector3, normal: Vector3, radius: float) -> void:
 
 func _separated(parts: Array, actor, source: MeshInstance3D) -> void:
 	var id := String(source.name)
-	var data: Dictionary = actor.stats()
-	if data.impact_pieces > 0:
-		var before: int = struck.get(id, -1)
-		if before < 0:
-			before = actor.initial_solid_count
-		var detached := 0
-		var visible := 0
-		for part in parts:
-			detached += part.solid_count()
-		for body in world.fortress.debris.get_children():
-			if world.fortress.debris.owns(body) and body.volume in parts:
-				visible += 1
-		var lost: int = before - actor.solid_count() - detached
-		print("TRANSFER ", frame, " ", id, " original ", before, " retained ", actor.solid_count(),
-			" transferred ", detached, " bodies ", visible, " lost ", lost)
-		if lost != 0 or visible != parts.size() or data.impact_pieces < 2:
+	var before: int = remaining.get(id, actor.initial_solid_count)
+	var detached := 0
+	var visible := 0
+	for part in parts:
+		detached += part.solid_count()
+	for body in world.fortress.debris.get_children():
+		if world.fortress.debris.owns(body) and body.volume in parts:
+			visible += 1
+	var lost: int = before - actor.solid_count() - detached
+	remaining[id] = actor.solid_count()
+	var direct := struck.erase(id)
+	print("TRANSFER " if direct else "RELEASE ", frame, " ", id, " original ", before,
+		" retained ", actor.solid_count(), " transferred ", detached, " bodies ", visible, " lost ", lost)
+	if lost != 0 or visible != parts.size():
+		failed = true
+	if direct:
+		var data: Dictionary = actor.stats()
+		if data.impact_pieces < 2:
 			failed = true
 		accounted += 1
 		transferred += detached
 		impact_pieces += data.impact_pieces
 
 
+func _chain(source: String, target: String, generation: int) -> void:
+	print("CHAIN ", frame, " ", source, " -> ", target, " generation ", generation)
+	if generation < 1 or generation > world.fortress.debris.chain_depth:
+		failed = true
+
+
 func _run() -> void:
 	world = World.instantiate()
+	# Keep the original five-contact comparison reproducible. Allow more
+	# bodies in the cascade recording so no earlier pieces need eviction.
+	world.fortress.cascading = cascade
+	if cascade:
+		world.fortress.debris.max_bodies = 128
+		world.fortress.debris.secondary_hit.connect(_chain)
 	world.set_meta("test_controls", true)
 	world.args = PackedStringArray()
 	root.add_child(world)
 	world.demo_mode = "capture"
+	# The larger movie pool is independent of the playable save budget.
+	world.fortress.changed.disconnect(world._mark_dirty)
 	# PNG capture has no soundtrack. Stop the ambient loops while the mixer
 	# still has time to release them, even in an accelerated headless check.
 	world.audio.set_muted(true)
@@ -251,6 +275,16 @@ func _run() -> void:
 		if i % 60 == 0:
 			print("MOVIE ", i, " bodies ", world.fortress.debris.active_count())
 		await process_frame
+	print("CAPTURE END ", world.fortress.debris.stats())
+	# The last simulated contact may have just started a worker. Finish
+	# pending edits before shutdown without adding frames to the recording.
+	for i in 240:
+		if not world.fortress.is_busy():
+			break
+		frame = FRAMES + i
+		await process_frame
+		if preview:
+			OS.delay_msec(3)
 	var stats: Dictionary = world.fortress.stats()
 	var travel := 0.0
 	if is_instance_valid(follow):
@@ -261,10 +295,11 @@ func _run() -> void:
 	if failed or stats.failed or impacts != SHOTS.size() or impacts != commands + loose_hits \
 			or accounted != commands or loose_hits != 1 or travel < 1.0 \
 			or stats.debris.evictions != 0 or stats.active_bodies != stats.collapsed \
-			or stats.collapsed <= impact_pieces \
+			or stats.collapsed <= impact_pieces or (cascade and stats.debris.secondary_hits == 0) \
 			or max_travel < 1.0 or world.fortress.is_busy():
 		push_error("Rockfall did not finish")
 		world.stop(1)
 		return
 	print("ROCKFALL PASS ", FRAMES, " frames, maximum fragment travel ", max_travel, " m")
+	world.fortress.process_mode = Node.PROCESS_MODE_DISABLED
 	world.stop(0)

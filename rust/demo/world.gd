@@ -287,14 +287,13 @@ func impact(contact: Dictionary, radius: float) -> bool:
 		return false
 	var point: Vector3 = contact.position
 	var inward: Vector3 = -contact.normal
-	# A player-controlled impulse scales with the volume of the brush.
-	var momentum := inward * (36000.0 * radius * radius * radius)
+	# Scale the virtual striking mass with the requested brush volume.
+	var mass := 2100.0 * radius * radius * radius
 	var previous_mode := part.mode
 	part.mode = sculptor.mode
-	var pieces := mini(6, fortress.debris.available_count())
-	if not part.impact(point, point + inward * (1.65 * radius), radius, pieces, momentum):
+	if not part.collide(point, inward, mass, 10.0, radius, 6):
 		part.mode = previous_mode
-		hud.notify("Нет места для новых обломков", 1.0)
+		hud.notify("Увеличьте радиус удара" if fortress.debris.available_count() else "Нет места для новых обломков", 1.0)
 		return false
 	_mark_dirty()
 	audio.strike(false, false)

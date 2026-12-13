@@ -14,6 +14,8 @@ const MAX_JOBS := 10
 signal changed
 signal failed(reason: String)
 
+## Reference captures can isolate a fixed set of contacts.
+var cascading := true
 var debris := Debris.new()
 var citadel := Citadel.new()
 var _graph := Structure.new()
@@ -25,14 +27,20 @@ var _edited := {}
 var _falling: Array[String] = []
 var _in_flight := {}
 var _recheck := false
+var _overloads := {}
+var _waiting_slots := 0
+var _ratios := {}
 var _load: Array[String] = []
 var _restoring := false
 var _restore_bodies: Array = []
+var _restore_batch: Debris.Batch
+var _generation := 0
+var _crushing := ""
 var _saved := {}
 var _resident := true
 var _loading_error := false
 var _retries := {}
-var _stats := {"peak_queued": 0, "edits": 0, "collapsed": 0, "prepared": 0, "cache_hits": 0,
+var _stats := {"crushed": 0, "peak_queued": 0, "edits": 0, "collapsed": 0, "prepared": 0, "cache_hits": 0,
 	"failed": 0, "prepare_us": 0, "mesh_us": 0, "apply_us": 0, "collider_us": 0,
 	"visible_us": 0, "unloads": 0, "loads": 0}
 
@@ -44,6 +52,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary) -> void:
 		if child.has_meta("destructible"):
 			_pieces[String(child.name)] = child
 	_graph.build(_pieces)
+	debris.chain_depth = 2 if cascading else 0
 	add_child(debris)
 	debris.failed.connect(_failure)
 	debris.body_changed.connect(_dress)
@@ -73,6 +82,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.tiles_per_frame = 12
 	part.apply_budget_us = 650
 	part.material_id = 1 + MATERIALS.find(source.get_meta("destructible"))
+	part.structural_material = part.material_id
 	if part.material_id == 1:
 		part.interior_material = citadel.stone_core()
 	part.min_samples = 12
@@ -109,6 +119,9 @@ func _actor_failed(reason: String, id: String) -> void:
 		return
 	_pending.erase(id)
 	_times.erase(id)
+	if _crushing == id:
+		_crushing = ""
+		_recheck = true
 	if _in_flight.erase(id):
 		_retries[id] = int(_retries.get(id, 0)) + 1
 		_recheck = true
@@ -123,6 +136,10 @@ func _prepared(id: String) -> void:
 func _published(id: String) -> void:
 	var part := actor(id)
 	_edited[id] = true
+	_generation = maxi(_generation, part.last_generation)
+	if _crushing == id:
+		_stats.crushed += 1
+		_crushing = ""
 	_in_flight.erase(id)
 	_retries.erase(id)
 	_graph.update_contacts(id, part)
@@ -172,13 +189,13 @@ func owns(body: Variant) -> bool:
 
 
 func is_busy() -> bool:
-	return _restoring or _recheck or not _pending.is_empty() or not _falling.is_empty() \
+	return _restoring or _recheck or not _overloads.is_empty() or not _pending.is_empty() or not _falling.is_empty() \
 		or not _in_flight.is_empty() or debris.is_busy()
 
 
 func stats() -> Dictionary:
 	var output := _stats.duplicate()
-	output.merge({"active_bodies": debris.active_count(), "queued": _pending.size() + _falling.size(),
+	output.merge({"overloaded": _overloads.size(), "active_bodies": debris.active_count(), "queued": _pending.size() + _falling.size(),
 		"edited": _edited.size(), "resident": _resident, "debris": debris.stats()})
 	return output
 
@@ -212,6 +229,10 @@ func _pump() -> void:
 	if _recheck and _in_flight.is_empty() and _pending.is_empty():
 		_recheck = false
 		_falling = _graph.newly_unsupported()
+		if cascading and _falling.is_empty():
+			_assess_loads()
+		if _falling.is_empty() and _overloads.is_empty() and not _waiting_slots:
+			_generation = 0
 		_stats.peak_queued = maxi(_stats.peak_queued, _pending.size() + _falling.size())
 	# Revalidate unsent requests when a new repair changes the support graph.
 	if _pending.size() > _in_flight.size():
@@ -228,8 +249,62 @@ func _pump() -> void:
 			_falling.push_back(id)
 			continue
 		_in_flight[id] = true
-		if not part.release_supports():
+		if not part.release_supports(_generation):
 			_in_flight.erase(id)
+
+
+# Recompute the support graph after a wave, then scan only changed volumes
+# or those whose carried mass changed. Physics ticks only age overloaded posts.
+func _assess_loads() -> void:
+	var loads := _graph.carried(debris.density)
+	var next := {}
+	for id: String in _edited:
+		var part := actor(id)
+		if _graph.is_gone(id) or not loads.has(id):
+			_ratios.erase(id)
+			continue
+		var carried: float = loads[id]
+		var revision: int = part.volume.revision()
+		var cached: Dictionary = _ratios.get(id, {})
+		if cached.is_empty() or cached.revision != revision or cached.kg != carried \
+				or cached.material != part.substrate() or cached.density != debris.density:
+			cached = {"revision": revision, "kg": carried, "ratio": part.load_ratio(carried),
+				"material": part.substrate(), "density": debris.density}
+			_ratios[id] = cached
+		if cached.ratio <= 1.0:
+			continue
+		var delay := clampf(0.65 / sqrt(cached.ratio - 1.0), 0.18, 1.2)
+		if _overloads.has(id):
+			delay = minf(delay, _overloads[id].remaining)
+		next[id] = {"kg": carried, "remaining": delay}
+	_overloads = next
+
+
+func _physics_process(delta: float) -> void:
+	if not _resident or _restoring or _recheck or not _pending.is_empty() or not _falling.is_empty():
+		return
+	if _waiting_slots and debris.available_count() >= _waiting_slots:
+		_waiting_slots = 0
+		_recheck = true
+		return
+	for id: String in _overloads:
+		var item: Dictionary = _overloads[id]
+		item.remaining -= delta
+		if item.remaining > 0.0:
+			continue
+		var part := actor(id)
+		# Reserve room for the crushed layer plus unsupported islands.
+		# At capacity, allow saves and check again when space opens up.
+		if debris.available_count() < 3 + part.max_fragments:
+			_waiting_slots = 3 + part.max_fragments
+			_overloads.clear()
+			return
+		_overloads.erase(id)
+		_crushing = id
+		if not part.crush_overload(item.kg, _generation):
+			_crushing = ""
+			_recheck = true
+		return
 
 
 func _process(_delta: float) -> void:
@@ -248,7 +323,7 @@ func snapshot() -> Dictionary:
 		if data.is_empty():
 			return {}
 		objects[id] = data
-	return {"version":1, "objects":objects, "bodies":debris.snapshot()}
+	return {"version":1, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
 
 
 func _resolve(id: String) -> Dictionary:
@@ -260,6 +335,9 @@ func _resolve(id: String) -> Dictionary:
 
 func restore(saved: Dictionary) -> bool:
 	if is_busy():
+		return false
+	var generation = saved.get("generation", 0)
+	if generation not in [0, 1, 2, 3, 4, 0.0, 1.0, 2.0, 3.0, 4.0]:
 		return false
 	var objects = saved.get("objects", {})
 	var bodies = saved.get("bodies", [])
@@ -275,9 +353,15 @@ func restore(saved: Dictionary) -> bool:
 	_saved = saved.duplicate(true)
 	_resident = true
 	_restoring = true
+	_generation = int(generation)
+	_crushing = ""
 	_loading_error = false
 	citadel.visible = true
 	_graph.clear()
+	_overloads.clear()
+	_ratios.clear()
+	_waiting_slots = 0
+	_stats.crushed = 0
 	_retries.clear()
 	_restore_bodies = bodies.duplicate(true)
 	debris.clear()
@@ -302,13 +386,18 @@ func _load_step() -> void:
 			return
 	if not _pending.is_empty() or not _load.is_empty():
 		return
-	if debris.is_busy():
-		return
-	if not _restore_bodies.is_empty():
-		var item = _restore_bodies.pop_front()
-		if not debris.restore([item], _resolve, true):
-			_failure("Could not restore a saved fragment")
-		return
+	if not _restore_bodies.is_empty() and not _loading_error:
+		if not _restore_batch:
+			_restore_batch = debris.stage_restore(_restore_bodies, _resolve)
+		if not _restore_batch or _restore_batch.cancelled:
+			_failure("Could not stage saved fragments")
+		elif not _restore_batch.ready():
+			return
+		elif not debris.publish(_restore_batch):
+			debris.cancel(_restore_batch)
+			_failure("Could not publish saved fragments")
+	_restore_bodies = []
+	_restore_batch = null
 	_restoring = false
 	if not _loading_error:
 		for id: String in _edited:
