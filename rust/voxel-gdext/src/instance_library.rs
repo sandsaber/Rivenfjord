@@ -1189,7 +1189,7 @@ impl VoxelInstanceLibraryMultiMeshItemGD {
     #[func(virtual)]
     fn on_instance_removed(
         &mut self,
-        _instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
+        _instancer: Gd<crate::instancer::VoxelInstancerGD>,
         _transform: Transform3D,
     ) {
     }
@@ -1199,7 +1199,7 @@ impl VoxelInstanceLibraryMultiMeshItemGD {
     /// Tell the item, or the script on it, that an instance of it went.
     pub(crate) fn announce_removed_instance(
         &mut self,
-        instancer: Gd<crate::voxel_buffer::VoxelInstancerGD>,
+        instancer: Gd<crate::instancer::VoxelInstancerGD>,
         transform: Transform3D,
     ) {
         self.on_instance_removed(instancer, transform);

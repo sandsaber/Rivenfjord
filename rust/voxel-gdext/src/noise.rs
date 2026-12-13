@@ -17,7 +17,7 @@ use voxel_core::generators::spot_noise::{
 const MAX_CURVE_POINTS: usize = 65_536;
 /// Maximum number of pixels written synchronously by `generate_image`.
 /// Shared with `VoxelGeneratorGraph.generate_image_from_sdf`
-/// (`voxel_buffer.rs`) so both image-writing entry points enforce the same
+/// (`graph_generator.rs`) so both image-writing entry points enforce the same
 /// script workload budget.
 pub(crate) const MAX_GENERATED_IMAGE_PIXELS: i64 = 65_536;
 

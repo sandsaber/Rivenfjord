@@ -1000,7 +1000,7 @@ impl VoxelGraphFunctionGD {
             .emit(i64::from(node_id));
         if let Some(owner) = renamed.1 {
             if let Ok(owner) =
-                Gd::<crate::voxel_buffer::VoxelGeneratorGraphGD>::try_from_instance_id(owner)
+                Gd::<crate::graph_generator::VoxelGeneratorGraphGD>::try_from_instance_id(owner)
             {
                 owner.bind().emit_node_name_changed(i64::from(node_id));
             }
@@ -1260,7 +1260,7 @@ impl VoxelGraphFunctionGD {
 
     /// Note the generator this is the main function of, which then hears of
     /// a node renamed here.
-    pub(crate) fn set_owner(&self, owner: &Gd<crate::voxel_buffer::VoxelGeneratorGraphGD>) {
+    pub(crate) fn set_owner(&self, owner: &Gd<crate::graph_generator::VoxelGeneratorGraphGD>) {
         self.write().owner = Some(owner.instance_id());
     }
 
