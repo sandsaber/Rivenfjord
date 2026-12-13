@@ -145,6 +145,12 @@ func ready_near(center: Vector3) -> bool:
 
 
 func _reserved(x: float, z: float, meadow: bool) -> bool:
+	# Reserve the castle court, bridge deck and both approach stairways.
+	if (x > -74 and x < -38 and z > -73 and z < -39) \
+			or (x > -106 and x < -68 and absf(z + 60) < 4) \
+			or (x > -115 and x < -97 and z > -60 and z < -34) \
+			or (x > -45 and x < -29 and z > -77 and z < -53):
+		return true
 	if absf(x) > 60 or absf(z) > 34:
 		return false
 	if absf(x) < 6.0 and absf(z) < 5.0:

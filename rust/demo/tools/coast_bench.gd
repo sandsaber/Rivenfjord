@@ -1,0 +1,479 @@
+extends Node
+## Opt-in workloads for the live demo. A headless invocation can exercise the
+## workload but always fails the rendering checks and cannot produce a pass.
+
+const Metrics = preload("res://tools/coast_bench_metrics.gd")
+const Archive = preload("res://archive.gd")
+const Actor = preload("res://addons/rivenfjord/fracture.gd")
+const SCENARIOS := ["explore", "stream", "voxelize", "edit", "collapse", "debris", "save", "endurance"]
+const SUPPORTS := ["RavenBase", "BeaconBase", "SaltBase", "CrownBase", "WatchBase",
+	"NorthFoot0", "NorthFoot1", "Pier1", "Pier2", "EastFoot0"]
+const WALL := Vector3(-51.75, 31.25, -66)
+const LOOKOUT := Vector3(-52, 31.5, -76)
+const MODEL := Vector3(-56, 46, -70)
+const TOUR := [
+	[Vector3(11, 24, 20), Vector3(2, 12, -30)],
+	[Vector3(7, 9, -23), Vector3(-45, 28, -57)],
+	[Vector3(-26, 13, -72), Vector3(-44, 32, -60)],
+	[Vector3(-42, 44, -96), Vector3(-60, 29, -59)],
+	[Vector3(-84, 36, -77), Vector3(-74, 26, -60)],
+	[Vector3(-94, 30, -60), Vector3(-66, 31, -60)],
+	[Vector3(-61, 30, -60), Vector3(-56, 30, -52)],
+	[Vector3(-53, 61, -58), Vector3(-50, 23, -38)],
+	[Vector3(18, 78, -74), Vector3(-25, 16, -12)],
+]
+const REPAIR := 2
+
+var world
+var _meter := Metrics.new()
+var _scenario := "explore"
+var _mode := 0
+var _seconds := 30.0
+var _warmup := 2.0
+var _boot_ms := 0.0
+var _ready_us := 0
+var _done := false
+var _phase := ""
+var _error := ""
+var _distance := 0.0
+var _previous_eye := Vector3.ZERO
+var _next_action := 0.0
+var _log := {"cuts": 0, "repairs": 0, "models": 0, "cache_hits": 0, "cache_misses": 0,
+	"support_cuts": 0, "waves": 0, "peak_collapsed": 0, "peak_bodies": 0, "peak_moving": 0,
+	"debris_hits": 0, "loads": 0, "saves": 0}
+var _timings := {}
+var _request_us := 0
+var _changed_us := 0
+var _sent_frame := 0
+var _op := 0
+var _pending
+var _model: TorusMesh
+var _mount: Node3D
+var _stage := "idle"
+var _last_count := 0
+var _serial := 0
+var _stage_us := 0
+var _wave_start := -1.0
+var _support := 0
+var _scan_at := 0.0
+
+
+func begin(scene, elapsed: float) -> void:
+	world = scene
+	_boot_ms = elapsed
+	var card := ""
+	for arg: String in world.args:
+		if arg.begins_with("--scenario="):
+			_scenario = arg.trim_prefix("--scenario=")
+		elif arg.begins_with("--seconds="):
+			_seconds = arg.trim_prefix("--seconds=").to_float()
+		elif arg.begins_with("--warmup="):
+			_warmup = arg.trim_prefix("--warmup=").to_float()
+		elif arg.begins_with("--gpu-card="):
+			card = arg.trim_prefix("--gpu-card=")
+		elif arg.begins_with("--mode="):
+			_mode = ["smooth", "blocky"].find(arg.trim_prefix("--mode="))
+	if _scenario not in SCENARIOS or _mode < 0 or not is_finite(_seconds) or not is_finite(_warmup) \
+			or _seconds < 3 or _seconds > 7200 or _warmup < 1 or _warmup > 60:
+		_abort("Invalid scenario, mode, duration (3..7200) or warm-up (1..60)")
+		return
+	if world.demo_mode != "--coast-bench" or not world.archive.directory.begins_with("user://test-") \
+			or world.archive.serial != 0:
+		_abort("Expected an isolated empty test save")
+		return
+	Engine.max_fps = 0
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	_meter.configure(get_viewport(), card)
+	if _scenario == "voxelize":
+		_model = TorusMesh.new()
+		_model.inner_radius = 2.1
+		_model.outer_radius = 4.1
+		_model.rings = 96
+		_model.ring_segments = 48
+		var metal := StandardMaterial3D.new()
+		metal.albedo_color = Color("cf793c")
+		metal.metallic = .47
+		metal.roughness = .36
+		_model.material = metal
+		_log.model_triangles = _model.get_faces().size() / 3.0
+	_move(0.0)
+	_ready_us = Time.get_ticks_usec() + roundi(_warmup * 1000000)
+	print("COAST BEGIN ", _scenario, " mode=", _mode, " duration=", _seconds, " warmup=", _warmup)
+
+
+func _abort(reason: String) -> void:
+	_done = true
+	push_error("COAST FAIL " + reason)
+	world.stop(1)
+
+
+func _fail(reason: String) -> void:
+	if _error.is_empty():
+		_error = reason
+
+
+func _move(t: float) -> void:
+	var eye := LOOKOUT
+	var focus := WALL
+	_phase = _scenario
+	if _scenario == "explore":
+		var u := t / 4.0
+		var i := floori(u) % TOUR.size()
+		var a: Array = TOUR[i]
+		var b: Array = TOUR[(i + 1) % TOUR.size()]
+		eye = a[0].lerp(b[0], u - floorf(u))
+		focus = a[1].lerp(b[1], u - floorf(u))
+	elif _scenario == "stream":
+		var angle := t * .12
+		eye = Vector3(sin(angle) * 1000, 106 + sin(3 * angle) * 14, (cos(angle) - 1) * 1000)
+		focus = eye + Vector3(60 * cos(angle), -52, -60 * sin(angle))
+	elif _scenario == "endurance":
+		# Begin each 30 s loop at the wall. Climb and return along the
+		# same 320 m radius circuit, crossing the fortress streaming boundary.
+		var local := fmod(t, 30.0)
+		_phase = "edit" if local < 6 else "stream"
+		if local >= 6:
+			var u := (local - 6) / 24
+			var angle := u * TAU
+			eye += Vector3(-320 * sin(angle), 92 * sin(PI * u), 320 * (cos(angle) - 1))
+			var heading := Vector3(-48 * cos(angle), -50, -48 * sin(angle))
+			focus = eye + (WALL - LOOKOUT).lerp(heading, smoothstep(0, .08, minf(u, 1 - u)))
+	elif _scenario in ["collapse", "debris"]:
+		eye = Vector3(-49, 37, -96)
+		focus = Vector3(-64, 29, -56)
+	elif _scenario == "voxelize":
+		eye = MODEL + Vector3(0, 2, -11)
+		focus = MODEL
+	if not _previous_eye.is_zero_approx():
+		_distance += eye.distance_to(_previous_eye)
+	_previous_eye = eye
+	world.explorer.place(eye, focus)
+
+
+func advance(_delta: float) -> void:
+	if _done:
+		return
+	var now := Time.get_ticks_usec()
+	if now < _ready_us:
+		return
+	if not _meter.begin_us:
+		_meter.begin(world, now)
+	else:
+		_meter.frame(world, now, _phase)
+	var t := (now - _meter.begin_us) * .000001
+	var draining := t >= _seconds
+	if not draining:
+		_move(t)
+	if _request_us:
+		_check_stroke(now)
+	if not _error.is_empty():
+		_finish()
+		return
+	match _scenario:
+		"edit", "endurance":
+			if not draining and _phase == "edit" and not _request_us and t >= _next_action:
+				_edit(_log.cuts > _log.repairs)
+				_next_action = t + .05
+		"voxelize":
+			if not draining and not _request_us:
+				_voxelize()
+		"collapse", "debris":
+			_collapse(t, draining)
+		"save":
+			_save(t, draining)
+	if draining:
+		var settled: bool = not _request_us and _stage == "idle" and not world.ticket
+		if settled and not world.fortress.is_busy():
+			_finish()
+			return
+		_phase = "drain"
+		if t > _seconds + 30:
+			_fail("Timed out draining " + _stage)
+			_finish()
+
+
+func _observe(name_key: String, microseconds: int) -> void:
+	if not _timings.has(name_key):
+		_timings[name_key] = PackedFloat32Array()
+	_timings[name_key].append(microseconds * .001)
+
+
+func _edit(repair: bool) -> void:
+	var actor = world.fortress.actor("NorthWall1")
+	if not is_instance_valid(actor):
+		if _scenario != "endurance":
+			_fail("No NorthWall1 after warm-up")
+		return
+	if not actor.is_busy():
+		_stroke(actor, REPAIR if repair else 0, WALL, 1.68)
+
+
+func _stroke(actor, op: int, center: Vector3, radius: float) -> void:
+	if actor.mode != _mode and not actor.switch_mode(_mode):
+		_fail("Could not switch mesher")
+		return
+	_op = op
+	_pending = actor
+	_request_us = Time.get_ticks_usec()
+	_changed_us = 0
+	actor.changed.connect(_published, CONNECT_ONE_SHOT)
+	if not actor.failed.is_connected(_fail):
+		actor.failed.connect(_fail)
+	if not actor.stroke(op, center, Vector3.ONE * radius):
+		_fail("Brush rejected")
+
+
+func _published() -> void:
+	_changed_us = Time.get_ticks_usec()
+	_sent_frame = Engine.get_process_frames()
+
+
+func _check_stroke(now: int) -> void:
+	if now - _request_us > 15000000 or not is_instance_valid(_pending):
+		_fail("Stroke did not reach a visible mesh and collider")
+		return
+	if not _changed_us or Engine.get_process_frames() <= _sent_frame or _pending.is_busy():
+		return
+	var count: int = _pending.solid_count()
+	if count <= 0 or (_op == 0 and count >= _pending.initial_solid_count) \
+			or (_op == REPAIR and count != _pending.initial_solid_count):
+		_fail("Unexpected solid count after publication: %d / %d" % [count, _pending.initial_solid_count])
+		return
+	_last_count = count
+	var stats: Dictionary = _pending.stats()
+	_observe("edit_to_publish", _changed_us - _request_us)
+	_observe("edit_to_next_frame", now - _request_us)
+	for key in ["mesh", "apply", "collider", "effects"]:
+		_observe(key, stats[key + "_us"])
+	if _scenario == "voxelize":
+		_log.models += 1
+		if stats.cache_hit:
+			_log.cache_hits += 1
+			_observe("cached_prepare", stats.prepare_us)
+		else:
+			_log.cache_misses += 1
+			_observe("uncached_prepare", stats.prepare_us)
+	if _op == REPAIR:
+		_log.repairs += 1
+	else:
+		_log.cuts += 1
+	_pending = null
+	_request_us = 0
+
+
+func _voxelize() -> void:
+	if _mount:
+		_mount.queue_free()
+	_mount = Node3D.new()
+	add_child(_mount)
+	var source := MeshInstance3D.new()
+	source.mesh = _model
+	source.position = MODEL
+	source.rotation.x = PI * .5
+	# Each pair shares identical geometry and scale. The following pair starts
+	# a distinct bake, so the template cache cannot turn this into a hit-only run.
+	source.scale.x = .89 + .22 * fmod(floorf(_log.models * .5) * .61803398875, 1.0)
+	_mount.add_child(source)
+	var actor := Actor.new()
+	actor.pitch = .12
+	actor.material_id = 5
+	actor.mode = _mode
+	actor.support_faces = -1
+	_mount.add_child(actor)
+	if not actor.setup(source):
+		_fail("Could not attach the runtime model")
+		return
+	_stroke(actor, 0, source.to_global(Vector3(3.1, 0, 0)), 1.35)
+
+
+func _collapse(t: float, draining: bool) -> void:
+	var staggered := _scenario == "debris"
+	var fort = world.fortress
+	if t >= _scan_at:
+		_scan_at = t + .1
+		var stats: Dictionary = fort.stats()
+		_log.peak_collapsed = maxi(_log.peak_collapsed, stats.collapsed)
+		if stats.failed:
+			_fail("Structural job failed")
+			return
+		_track_bodies(fort.debris, staggered and not draining and _stage == "falling")
+	if _stage == "reset":
+		_phase = _stage
+		if not fort.is_busy():
+			_stage = "idle"
+		return
+	if _stage == "idle":
+		if draining or fort.is_busy():
+			return
+		_wave_start = t
+		_support = 0
+		_stage = "falling"
+	_phase = "impact" if t - _wave_start < 1.0 else "falling"
+	while _support < SUPPORTS.size():
+		if staggered and t - _wave_start < .14 * _support:
+			return
+		var id: String = SUPPORTS[_support]
+		var actor = fort.actor(id)
+		if not is_instance_valid(actor) or not actor.switch_mode(_mode) or not fort.break_support(id):
+			_fail("Failed to cut structural support " + id)
+			return
+		_log.support_cuts += 1
+		_support += 1
+	if _stage == "falling" and not fort.is_busy():
+		if int(fort.stats().collapsed) < 1 or fort.debris.active_count() < 1:
+			_fail("No structural detachment after support cuts")
+			return
+		_observe("collapse_to_idle", roundi((t - _wave_start) * 1000000))
+		_log.waves += 1
+		_stage = "settling"
+	if _stage == "settling" and not fort.is_busy():
+		var until := _wave_start + (5.0 if staggered else 3.0)
+		if t >= until or draining:
+			_stage = "idle"
+			if not draining and _seconds - t > (2.0 if staggered else 1.0):
+				_stage = "reset"
+				fort.reset()
+			else:
+				_stage = "idle" if draining else "last_wave"
+		elif _phase != "impact":
+			_phase = "settling"
+	if _stage == "last_wave" and draining:
+		_stage = "idle"
+
+
+func _track_bodies(debris, damage: bool) -> void:
+	_log.peak_bodies = maxi(_log.peak_bodies, debris.active_count())
+	var moving := 0
+	var attempts := 0
+	for body in debris.get_children():
+		if not body is RigidBody3D or not debris.owns(body) or body.sleeping:
+			continue
+		if body.linear_velocity.length_squared() > .01:
+			moving += 1
+		if damage and attempts < 6:
+			attempts += 1
+			var center: Vector3 = body.to_global(body.center_of_mass)
+			var contact: Dictionary = world.explorer.cast(center + Vector3.UP * 5, Vector3.DOWN, 10, 8)
+			if debris.owns(contact.get("collider")) and debris.sculpt(contact, .72, false):
+				_log.debris_hits += 1
+				damage = false
+	_log.peak_moving = maxi(_log.peak_moving, moving)
+
+
+func _save(t: float, draining: bool) -> void:
+	var fort = world.fortress
+	_phase = _stage
+	match _stage:
+		"idle":
+			if not draining and t >= _next_action and not fort.is_busy():
+				_edit(false)
+				if _request_us:
+					_stage = "cut"
+		"cut":
+			if not _request_us and not world.ticket and not fort.is_busy():
+				_serial = world.archive.serial
+				_stage_us = Time.get_ticks_usec()
+				world.save_world(false)
+				_stage = "write"
+		"write":
+			# world.poll_save() runs before advance on every frame.
+			if world.save_failed:
+				_fail("Saving failed")
+			elif not world.ticket and world.archive.serial > _serial:
+				_observe("save", Time.get_ticks_usec() - _stage_us)
+				_log.saves += 1
+				fort.reset()
+				_stage = "clear"
+		"clear":
+			if not fort.is_busy():
+				_stage_us = Time.get_ticks_usec()
+				var disk := Archive.new()
+				disk.open(world.archive.directory.trim_prefix("user://"), world.SEED)
+				if disk.serial != world.archive.serial or not disk.restored.has("fortress") \
+						or not fort.restore(disk.restored.fortress):
+					_fail("Could not reload committed fortress")
+					return
+				_stage = "load"
+		"load":
+			if not fort.is_busy():
+				var actor = fort.actor("NorthWall1")
+				if not is_instance_valid(actor) or actor.solid_count() != _last_count or actor.mode != _mode:
+					_fail("Saved wall did not survive reload")
+					return
+				_log.loads += 1
+				_observe("load", Time.get_ticks_usec() - _stage_us)
+				fort.reset()
+				_stage = "reset"
+		"reset":
+			if not fort.is_busy():
+				_stage = "idle"
+				_next_action = t + .1
+
+
+func _validate(result: Dictionary) -> void:
+	match _scenario:
+		"explore":
+			if _distance < 10 or result.stats.meshes_built <= 0:
+				_fail("Exploration did not travel through meshed terrain")
+		"stream":
+			if _distance < _seconds * 100 or result.blocks_loaded < 1 or result.blocks_unloaded < 1:
+				_fail("Insufficient movement or no terrain paging")
+		"voxelize":
+			if not _log.cache_hits or not _log.cache_misses or _log.model_triangles < 8000:
+				_fail("Expected both a new complex bake and a reused model")
+		"edit", "endurance":
+			if not _log.cuts or not _log.repairs:
+				_fail("No complete cut and restoration pair")
+			if _scenario == "endurance" and (_distance < 100 or result.blocks_unloaded < 1):
+				_fail("Endurance must include both editing and streaming")
+		"collapse", "debris":
+			if _log.waves < 1 or _log.peak_moving < 1 or _log.peak_collapsed < 1:
+				_fail("Expected a complete wave with moving rigid bodies")
+			if _scenario == "debris" and (_log.peak_bodies < mini(24, world.fortress.debris.max_bodies) \
+					or _log.debris_hits < 1):
+				_fail("Debris load or secondary impacts missing")
+		"save":
+			if _log.saves < 2 or _log.loads != _log.saves:
+				_fail("Expected multiple complete save and load cycles")
+	if world.save_failed or world.fortress.stats().failed:
+		_fail("The live demo reported an error")
+	if result.vsync_mode != DisplayServer.VSYNC_DISABLED or result.max_fps != 0:
+		_fail("Frame limiter or VSync enabled")
+	if DisplayServer.get_name() == "headless" or result.frames < 2 or result.drawn < result.frames - 1 \
+			or result.gpu_samples < result.frames * .9:
+		_fail("A measured GPU viewport and real rendered frames are required")
+
+
+func _finish() -> void:
+	_done = true
+	var result := _meter.finish(world)
+	_validate(result)
+	result.scenario = _scenario
+	result.mode = "smooth" if _mode == 0 else "blocky"
+	result.requested_seconds = _seconds
+	result.warmup_seconds = _warmup
+	result.startup_ms = _boot_ms
+	result.distance_m = _distance
+	result.work = _log
+	result.fortress = world.fortress.stats()
+	result.timings_ms = {}
+	for key in _timings:
+		result.timings_ms[key] = {"n": _timings[key].size(), "p50_p95_p99_p999_max": Metrics.quantiles(_timings[key])}
+	result.success = _error.is_empty()
+	result.failure = _error
+	var path := "user://coast-%s.json" % _scenario
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not file:
+		_abort("Cannot open " + path)
+		return
+	file.store_string(JSON.stringify(result))
+	file.flush()
+	var written := file.get_error() == OK
+	file.close()
+	if not written:
+		_abort("Cannot write " + path)
+		return
+	print("COAST REPORT ", ProjectSettings.globalize_path(path))
+	print("COAST ", "PASS" if result.success else "FAIL", " ", _scenario, " ", _error,
+		" frames=", result.frames, " fps=", snappedf(result.average_fps, .01), " work=", _log)
+	world.stop(0 if result.success else 1)

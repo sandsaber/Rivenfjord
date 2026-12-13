@@ -1,0 +1,136 @@
+extends SceneTree
+## Use a fresh shared XDG_DATA_HOME for the write/read pair.
+const World = preload("res://world.tscn")
+const Archive = preload("res://archive.gd")
+const SAVE := "district-check"
+const NORTH := "NorthWall1"
+var world
+var broken := false
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _assert(ok: bool, label: String) -> void:
+	if not ok:
+		broken = true
+		push_error(label)
+	else:
+		print("PASS ", label)
+
+
+func _wait_idle() -> void:
+	var deadline := Time.get_ticks_msec() + 30000
+	while world.fortress.is_busy() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_assert(not world.fortress.is_busy(), "all fracture jobs drained")
+	for i in 3:
+		await physics_frame
+
+
+func _spawn() -> void:
+	world = World.instantiate()
+	world.set_meta("test_directory", SAVE)
+	root.add_child(world)
+	var deadline := Time.get_ticks_msec() + 30000
+	while not world.playing and Time.get_ticks_msec() < deadline:
+		await process_frame
+	_assert(world.playing, "player entered the district")
+	world.demo_mode = "test-district"
+	world.travel(8)
+	await _wait_idle()
+
+
+func _wall_hit(x := -51.75) -> Dictionary:
+	return world.explorer.cast(Vector3(x, 31.25, -75), Vector3.BACK, 14, 8)
+
+
+func _legacy() -> void:
+	var a := Archive.new()
+	a.open("legacy-check", 731)
+	var path := a.directory + "/state1.json"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"format":1, "serial":1, "seed":731, "muted":true,
+		"pose":[1,2,3,4,0], "cuts":[], "cabin":{"cells":[[1,1,1,0]]}}))
+	file.close()
+	var reopened := Archive.new()
+	reopened.open("legacy-check", 731)
+	_assert(reopened.serial == 1 and reopened.restored.get("fortress") == {} and reopened.restored.muted,
+			"existing cabin and terrain metadata upgrades without a district")
+
+
+func _write() -> void:
+	_legacy()
+	_assert(world.archive.serial == 0, "fresh save")
+	_assert(not _wall_hit().is_empty(), "intact curtain blocks a physical ray")
+	var actor = world.fortress.actor(NORTH)
+	_assert(actor.stroke(0, Vector3(-51.75,31.25,-66), Vector3.ONE * 1.68), "first-hit excavation")
+	await _wait_idle()
+	_assert(_wall_hit().is_empty(), "ray crosses a new opening")
+	var sample: int = actor.solid_count()
+	_assert(sample > 0 and sample < actor.initial_solid_count, "partial damage is retained")
+	_assert(world.fortress.break_support("Pier1") and world.fortress.break_support("Pier2"), "cut both physical bridge piers")
+	await _wait_idle()
+	_assert(world.fortress.actor("Span1").solid_count() == 0, "unsupported span detached")
+	_assert(world.fortress.debris.active_count() > 0, "bridge generated real physics bodies")
+	var count: int = world.fortress.debris.active_count()
+	var poses: Array = world.fortress.debris.snapshot()
+	world.explorer.place(Vector3(820,120,-100), Vector3(810,75,-120))
+	await process_frame
+	await process_frame
+	_assert(not world.fortress.stats().resident and not world.fortress.actor(NORTH), "district collision and actors paged out")
+	world.travel(8)
+	await process_frame
+	await process_frame
+	await _wait_idle()
+	actor = world.fortress.actor(NORTH)
+	_assert(actor.solid_count() == sample and _wall_hit().is_empty(), "same cut after paging")
+	_assert(world.fortress.debris.active_count() == count, "all bodies paged back in")
+	_assert(world.fortress.debris.snapshot()[0].source_id == poses[0].source_id, "body source retained")
+	world.save_world(true)
+	var deadline := Time.get_ticks_msec()+20000
+	while world.ticket and Time.get_ticks_msec()<deadline:
+		await process_frame
+	_assert(world.archive.serial == 1 and not world.save_failed, "checkpoint written asynchronously")
+	_assert(actor.switch_mode(1) and actor.stroke(0, Vector3(-53.4,31,-66), Vector3.ONE * 0.8), "edit queued during mode switch")
+	world._command("exit")
+	_assert(world.pending_exit and not world.exiting, "close waits for outstanding edit")
+	while not world.exiting and Time.get_ticks_msec()<deadline:
+		await process_frame
+	_assert(world.archive.serial >= 2 and world.exiting, "final generation includes queued edit")
+	if not broken:
+		print("DISTRICT WRITE PASS")
+	else:
+		quit(1)
+
+
+func _read() -> void:
+	_assert(world.archive.serial >= 2, "latest district generation selected")
+	var actor = world.fortress.actor(NORTH)
+	_assert(actor.mode == 1 and actor.solid_count() > 0 and _wall_hit().is_empty(), "blocky wall damage survived process restart")
+	_assert(world.fortress.actor("Span1").solid_count() == 0, "detached span stays absent")
+	_assert(world.fortress.debris.active_count() == world.archive.restored.fortress.bodies.size()
+			and world.fortress.debris.active_count() > 0, "saved fragment count survived process restart")
+	var path: String = world.archive.directory + "/state%d.json" % (world.archive.serial % 2)
+	var file := FileAccess.open(path, FileAccess.READ)
+	var data: Dictionary = JSON.parse_string(file.get_as_text())
+	file.close()
+	data.district += " "
+	file = FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(data))
+	file.close()
+	var older := Archive.new()
+	older.open(SAVE, 731)
+	_assert(older.serial == world.archive.serial - 1 and not older.error.is_empty(), "corrupt newest district falls back to previous checkpoint")
+	if not broken:
+		print("DISTRICT READ PASS")
+	world.stop(1 if broken else 0)
+
+
+func _run() -> void:
+	await _spawn()
+	if OS.get_cmdline_user_args().has("--write"):
+		await _write()
+	else:
+		_read()

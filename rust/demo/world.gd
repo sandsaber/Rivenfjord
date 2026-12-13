@@ -9,8 +9,14 @@ const VIEWS := [
 	[Vector3(1, 7.7, -23), Vector3(7, 2.4, -46)],
 	[Vector3(-35, 7.1, -24), Vector3(-61, 8, -29)],
 	[Vector3(-59, 97, -141), Vector3(9, 12, -43)],
+	[Vector3(-35, 38, -97), Vector3(-64, 31, -55)],
+	[Vector3(-92, 30, -60), Vector3(-66, 31, -60)],
+	[Vector3(-56, 30, -61), Vector3(-56, 31, -51)],
+	[Vector3(-53, 31, -74), Vector3(-51.75, 31, -66)],
+	[Vector3(-23, 5, -88), Vector3(-48, 25, -61)],
 ]
-const NAMES := ["Сосновая бухта","Лесной дом","Северный плёс","Лазурный грот","Горный перевал"]
+const NAMES := ["Сосновая бухта","Лесной дом","Северный плёс","Лазурный грот","Горный перевал",
+	"Северная крепость", "Каменный мост", "Большой зал", "Северная стена", "Гавань"]
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 
@@ -23,12 +29,17 @@ var archive := preload("res://archive.gd").new()
 var coast := preload("res://art/coast.gd").new()
 var jetty := preload("res://art/jetty.gd").new()
 var flora := preload("res://flora/flora.gd").new()
+var fortress := preload("res://fortress/district.gd").new()
+var sculptor := preload("res://tools/sculptor.gd").new()
+var _save_waiting := false
+var _save_requested := false
 var cabin := preload("res://cabin/cabin.gd").new()
 var terrain := VoxelLodTerrain.new()
 var viewer := VoxelViewer.new()
 var field := VoxelGeneratorFjord.new()
 var tool: VoxelToolLodTerrain
 var args := OS.get_cmdline_user_args()
+var _warm_effects: Node3D
 var epoch := Time.get_ticks_usec()
 var playing := false
 var hit: Dictionary = {}
@@ -54,10 +65,12 @@ var journal: Dictionary = {}
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	print("RIVENFJORD ", RenderingServer.get_video_adapter_name(), " ",get_viewport().size)
-	for mode in ["--stress", "--capture", "--verify-write", "--verify-read"]:
+	for mode in ["--stress", "--capture", "--verify-write", "--verify-read", "--coast-bench"]:
 		if args.has(mode):
 			demo_mode = mode
 	var directory := "test-controls-%s" % OS.get_process_id() if has_meta("test_controls") else "fjord-v1"
+	if has_meta("test_directory"):
+		directory = String(get_meta("test_directory"))
 	if not demo_mode.is_empty():
 		directory = "test-%s" % OS.get_process_id()
 		if demo_mode.begins_with("--verify-"):
@@ -82,6 +95,8 @@ func _ready() -> void:
 			explorer.rotation.y = float(pose[3])
 			explorer.camera.rotation.x = float(pose[4])
 			explorer.confine()
+	if DisplayServer.get_name() != "headless":
+		_warm_effects = preload("res://addons/rivenfjord/fracture_effects.gd").warm_up(explorer.camera)
 	terrain.name = "Shore"
 	terrain.voxel_bounds = AABB(Vector3(-8192,-256,-8192), Vector3(16384,512,16384))
 	terrain.set_generator(field)
@@ -107,6 +122,11 @@ func _ready() -> void:
 	coast.vapor.emitting = cabin.chimney_intact()
 	add_child(jetty)
 	jetty.setup()
+	add_child(fortress)
+	fortress.changed.connect(_mark_dirty)
+	fortress.failed.connect(_district_error)
+	hud.sculptor = sculptor
+	fortress.setup(field, archive.restored.get("fortress", {}))
 	add_child(flora)
 	flora.setup(field,SEED)
 	for row in archive.cuts:
@@ -117,7 +137,10 @@ func _ready() -> void:
 	hud.muted = archive.restored.get("muted",false)
 	audio.set_muted(hud.muted)
 	if not demo_mode.is_empty():
-		run = preload("res://tools/expedition.gd").new()
+		if demo_mode == "--coast-bench":
+			run = preload("res://tools/coast_bench.gd").new()
+		else:
+			run = preload("res://tools/expedition.gd").new()
 		add_child(run)
 
 
@@ -129,13 +152,20 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if exiting or not demo_mode.is_empty():
+	if exiting or pending_exit or not demo_mode.is_empty():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_ESCAPE,KEY_F1]:
 			_menu(not hud.menu)
 			return
 		if not playing or hud.menu:
+			return
+		if sculptor.key(event.physical_keycode):
+			if event.physical_keycode == KEY_V:
+				var target := fortress.owner_of(hit.get("collider"))
+				if target and fortress.can_edit():
+					target.switch_mode(sculptor.mode)
+			hud.notify("%s   /   %s   /   %s" % [sculptor.mode_name(), sculptor.brush_name(), sculptor.material_name()])
 			return
 		match event.physical_keycode:
 			KEY_SPACE: jump = true
@@ -150,7 +180,7 @@ func _input(event: InputEvent) -> void:
 			KEY_H: hud.hud_hidden = not hud.hud_hidden
 			KEY_F3: hud.metrics = not hud.metrics
 			KEY_F5: save_world(true)
-			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4: travel(event.physical_keycode - KEY_0)
+			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9: travel(event.physical_keycode - KEY_0)
 	if not playing or hud.menu:
 		return
 	if event is InputEventMouseMotion:
@@ -183,8 +213,9 @@ func _command(key: String) -> void:
 		stop(0)
 	elif key == "exit":
 		pending_exit = true
-		if not ticket:
-			save_world(true)
+		action = 0
+		held = 0
+		save_world(true)
 	else:
 		_menu(false)
 		if key.is_valid_int():
@@ -202,7 +233,7 @@ func travel(index: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not playing or hud.menu or exiting:
+	if not playing or hud.menu or exiting or pending_exit:
 		return
 	if not demo_mode.is_empty():
 		hit = explorer.aim()
@@ -227,6 +258,8 @@ func _physics_process(delta: float) -> void:
 
 
 func current_radius() -> float:
+	if fortress.owns(hit.get("collider")):
+		return [0.35, 0.6, 0.9, 1.3, 1.8, 2.5][radius_index]
 	return WOOD_RADII[radius_index] if on_cabin(hit) else GROUND_RADII[radius_index]
 
 
@@ -243,7 +276,24 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 	if add and pos.distance_to(explorer.camera.global_position) < radius + .6:
 		hud.notify("Отойдите от поверхности")
 		return false
-	if wood:
+	if fortress.owns(contact.collider):
+		if not fortress.can_edit():
+			return false
+		if fortress.debris.owns(contact.collider):
+			if not fortress.debris.sculpt(contact, radius, add):
+				return false
+		else:
+			var part := fortress.owner_of(contact.collider)
+			if not part or not part.switch_mode(sculptor.mode):
+				return false
+			if add:
+				part.material_id = sculptor.material_id
+			var op := 1 if add else (2 if sculptor.restore else 0)
+			var point := pos + normal * (0.25 if add else -0.15) * radius
+			var end := sculptor.endpoint(point, -normal if add else normal, radius)
+			if not part.stroke(op, point, sculptor.extent(radius), sculptor.shape, end, sculptor.stamp()):
+				return false
+	elif wood:
 		if not cabin.sculpt(pos,normal,radius,add):
 			return false
 		coast.vapor.emitting = cabin.chimney_intact()
@@ -257,20 +307,45 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 		tool.do_sphere(center, radius)
 		flora.invalidate(center,radius)
 		archive.cuts.append([center.x,center.y,center.z,radius])
-	dirty = true
-	save_failed = false
-	last_edit = Time.get_ticks_msec()
+	_mark_dirty()
 	audio.strike(wood,add)
 	brush.burst(pos,wood)
 	return true
 
 
+func _mark_dirty() -> void:
+	dirty = true
+	save_failed = false
+	last_edit = Time.get_ticks_msec()
+
+
+func _district_error(reason: String) -> void:
+	hud.notify(reason, 5.0)
+
+
 func save_world(manual: bool) -> void:
-	if ticket or exiting:
+	if exiting:
 		return
+	if ticket or fortress.is_busy():
+		_save_waiting = true
+		_save_requested = _save_requested or manual
+		hud.busy = true
+		return
+	var district := fortress.snapshot()
+	if district.is_empty():
+		_save_waiting = false
+		pending_exit = false
+		hud.busy = false
+		hud.save_failed = true
+		save_failed = true
+		last_edit = Time.get_ticks_msec()
+		hud.notify("Не удалось сохранить состояние крепости", 6.0)
+		return
+	_save_waiting = false
+	_save_requested = false
 	var eye := explorer.camera.global_position
 	journal = {"seed":SEED, "pose":[eye.x,eye.y,eye.z,explorer.rotation.y,explorer.camera.rotation.x],
-		"cabin":cabin.snapshot(), "muted":hud.muted, "cuts":archive.cuts.duplicate()}
+		"cabin":cabin.snapshot(), "fortress":district, "muted":hud.muted, "cuts":archive.cuts.duplicate()}
 	ticket = terrain.save_modified_blocks()
 	hud.busy = true
 	saving_manual = manual
@@ -278,9 +353,18 @@ func save_world(manual: bool) -> void:
 
 
 func poll_save() -> void:
+	if not ticket and _save_waiting and not fortress.is_busy():
+		save_world(_save_requested)
 	if not ticket or not ticket.is_complete():
 		return
-	save_failed = ticket.is_aborted() or not archive.commit(journal)
+	save_failed = ticket.is_aborted()
+	if not save_failed:
+		if not archive.write_pending():
+			archive.start_commit(journal)
+		var status := archive.finish_commit()
+		if status == 0:
+			return
+		save_failed = status < 0
 	ticket = null
 	hud.busy = false
 	if save_failed:
@@ -292,7 +376,7 @@ func poll_save() -> void:
 		return
 	hud.save_failed = false
 	if pending_exit:
-		if dirty:
+		if dirty or _save_waiting or fortress.is_busy():
 			save_world(true)
 		else:
 			stop(0)
@@ -305,6 +389,9 @@ func stop(code: int) -> void:
 	if exiting:
 		return
 	exiting = true
+	if archive.write_pending() and archive.finish_commit(true) < 0:
+		push_error("Pending save failed at shutdown")
+		code = 1
 	audio.set_muted(true)
 	audio.queue_free()
 	tool = null
@@ -325,6 +412,7 @@ func _process(delta: float) -> void:
 		explorer.move_flight(minf(delta,.05))
 	var eye := explorer.camera.global_position
 	viewer.position = eye
+	fortress.stream(eye)
 	flora.advance(eye)
 	atmosphere.follow(eye)
 	var cave := smoothstep(2.0,10.0,field.height_at(eye.x,eye.z)-eye.y)
@@ -343,15 +431,18 @@ func _process(delta: float) -> void:
 			hud.notify("Ошибка загрузки рельефа")
 			stop(1)
 			return
-		if stable >= 5 or elapsed > 15000:
+		if (stable >= 5 and not fortress.is_busy()) or elapsed > 15000:
 			print("PLAYING ",elapsed, " ms, blocks ",terrain.debug_get_data_block_count()," meshes ",terrain.get_mesh_block_count())
+			if _warm_effects:
+				_warm_effects.free()
+				_warm_effects = null
 			hud.loading = false
 			playing = true
 			if run:
 				run.begin(self,elapsed)
 			else:
 				_menu(hud.menu)
-				hud.notify(archive.error if archive.error else "WASD   Движение      E / Q   Высота      1–4   Маршруты",5.0)
+				hud.notify(archive.error if archive.error else "WASD   Движение      E / Q   Высота      1–9   Маршруты",5.0)
 		return
 	if dirty and now-last_edit > (8000 if save_failed else 2000):
 		save_world(false)
@@ -361,9 +452,14 @@ func _process(delta: float) -> void:
 	hud.yaw = explorer.rotation.y
 	hud.radius = current_radius()
 	hud.wood = on_cabin(hit)
+	hud.fortress_target = fortress.owns(hit.get("collider"))
+	hud.working = fortress.is_busy()
+	hud.debris_count = fortress.debris.active_count()
 	hud.flying = explorer.flying
 	if cave > .55 or (eye.x < -32 and eye.x > -104 and eye.y < 17 and absf(eye.z+25)<8):
 		hud.place = "Лазурный грот"
+	elif eye.distance_to(fortress.CENTER) < 38:
+		hud.place = "Северная крепость"
 	elif eye.y>60:
 		hud.place = "Горный перевал"
 	elif eye.y<4 or (eye.z < -21 and eye.y < 21):
