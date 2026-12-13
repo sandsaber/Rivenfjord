@@ -181,6 +181,8 @@ func _wall() -> void:
 
 
 func _cylinder() -> void:
+	var mount := Node3D.new()
+	root.add_child(mount)
 	var source := MeshInstance3D.new()
 	var tube := CylinderMesh.new()
 	tube.radial_segments = 48
@@ -191,18 +193,20 @@ func _cylinder() -> void:
 	source.mesh = tube
 	source.scale = Vector3(-1.25, 1, 0.75)
 	source.material_override = StandardMaterial3D.new()
-	root.add_child(source)
+	mount.add_child(source)
 	var actor := _actor()
 	var resource := actor.bake_resource(source)
 	if not resource:
 		_ok(false, "Cylinder editor bake failed %s" % [_errors])
 		actor.free()
-		source.free()
+		mount.free()
 		return
 	var path := "user://fracture-test-%d.res" % OS.get_process_id()
 	_ok(ResourceSaver.save(resource, path) == OK, "Could not save editor resource")
 	actor.prepared_resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_ok(actor.prepared_resource.baked_scale == Vector3(-1.25, 1, 0.75), "Lost signed bake scale on disk")
+	mount.rotation.y = 0.16
 	actor.activation = Fracture.Activation.EAGER
 	_ok(actor.setup(source), "Reflected CylinderMesh setup failed")
 	await _wait(actor)
@@ -247,6 +251,80 @@ func _cylinder() -> void:
 	_ok(actor.prepare(), "Manual preparation rejected")
 	actor.free()
 	_ok(source.layers != 0, "Freeing an actor during preparation hid the original")
+	mount.free()
+
+
+func _scale_roundtrip() -> void:
+	var source := MeshInstance3D.new()
+	source.mesh = BoxMesh.new()
+	root.add_child(source)
+	var actor := _actor()
+	actor.threaded = false
+	actor.max_emitters = 0
+	var resource := actor.bake_resource(source)
+	if not resource:
+		_ok(false, "BoxMesh bake failed %s" % [_errors])
+		actor.free()
+		source.free()
+		return
+	var legacy := resource.duplicate() as Fracture.Template
+	legacy.baked_scale = Vector3.ZERO
+	actor.prepared_resource = legacy
+	_ok(actor.setup(source, {}) and actor.stroke(0, Vector3.ZERO, Vector3(0.25, 0.25, 1), 1),
+			"Could not edit an older prepared resource")
+	await _wait(actor)
+	var remaining := actor.solid_count()
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(actor.snapshot()))
+	_ok(saved.get("baked_scale") == [1.0, 1.0, 1.0] and remaining > 0 and _ray(actor, 0).is_empty(),
+			"Missing saved scale or opening")
+	actor.free()
+
+	var old := saved.duplicate()
+	old.erase("baked_scale")
+	actor = _actor()
+	actor.threaded = false
+	actor.prepared_resource = legacy
+	_ok(actor.setup(source, old), "A legacy snapshot stopped loading at its original pose")
+	await _wait(actor)
+	_ok(actor.solid_count() == remaining and actor.stats().prepared_resource, "Legacy grid changed")
+	actor.free()
+
+	# A pure rotation can change the last bit of the basis column lengths.
+	source.rotation.y = 0.16
+	for with_resource in [false, true]:
+		actor = _actor()
+		if with_resource:
+			actor.compute_bake = true
+			actor.prepared_resource = actor.bake_resource(source)
+			_ok(actor.prepared_resource and actor.prepared_resource.baked_scale == Fracture.Compute.scale_of(source.global_transform),
+					"Compute baker lost the exact source scale")
+		_ok(actor.setup(source, saved), "Rotation invalidated a snapshot")
+		await _wait(actor)
+		_ok(actor.solid_count() == remaining and actor.snapshot().get("delta") == saved.get("delta")
+				and _ray(actor, 0).is_empty() and not _ray(actor, 0.375).is_empty(),
+				"Rotated snapshot lost its opening or surrounding collision")
+		actor.free()
+
+	_ok(_errors.is_empty(), "Unexpected scale round-trip errors %s" % [_errors])
+	for invalid in [null, [], [1, 1], [1, 1, 1, 1], [1, true, 1], [1, "1", 1],
+			[1, INF, 1], [NAN, 1, 1], [0, 1, 1], [-1, 1, 1], [1, 1.001, 1]]:
+		var bad := saved.duplicate()
+		bad.baked_scale = invalid
+		actor = _actor()
+		_ok(not actor.setup(source, bad) and _errors.size() == 1 and not actor.is_busy(),
+				"Accepted invalid snapshot scale %s" % [invalid])
+		_errors.clear()
+		actor.free()
+	source.rotation = Vector3.ZERO
+	source.scale = Vector3(1, 1, 1.01)
+	actor = _actor()
+	actor.activation = Fracture.Activation.EAGER
+	actor.prepared_resource = resource
+	_ok(not actor.setup(source) and _errors.size() == 1, "Scale change accepted for a prepared grid")
+	_errors.clear()
+	_ok(not actor.setup(source, saved) and _errors.size() == 1, "Scale change accepted for a snapshot")
+	_errors.clear()
+	actor.free()
 	source.free()
 
 
@@ -264,6 +342,7 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected wall errors %s" % [_errors])
 	await _cylinder()
 	_ok(_errors.is_empty(), "Unexpected cylinder errors %s" % [_errors])
+	await _scale_roundtrip()
 	for i in 5:
 		await process_frame
 	if _failures == 0:

@@ -115,7 +115,7 @@ static func scale_of(pose: Transform3D) -> Vector3:
 	if not pose.is_finite():
 		return Vector3.ZERO
 	var size := pose.basis.get_scale().abs()
-	if size[size.min_axis_index()] < 0.000001:
+	if not size.is_finite() or size[size.min_axis_index()] < 0.000001:
 		return Vector3.ZERO
 	if pose.basis.determinant() < 0:
 		size.x = -size.x
@@ -123,6 +123,17 @@ static func scale_of(pose: Transform3D) -> Vector3:
 	if not rotation.is_equal_approx(rotation.orthonormalized()):
 		return Vector3.ZERO
 	return size
+
+
+## A rotated float32 basis can change a column length by a few ULPs. Use
+## relative error per axis so small models and reflections stay distinct.
+static func matches_scale(current: Vector3, baked: Vector3) -> bool:
+	if not baked.is_finite():
+		return false
+	for axis in 3:
+		if absf(baked[axis] - current[axis]) > absf(current[axis]) * 0.000001:
+			return false
+	return true
 
 
 func available() -> bool:
@@ -196,6 +207,7 @@ func bake_resource(source: MeshInstance3D, pitch: float, margin: int = 0, adapti
 	resource.pitch = pitch
 	resource.margin = margin
 	resource.adaptive = adaptive
+	resource.baked_scale = scale
 	_stats.backend = "gpu" if complete else "cpu"
 	_stats.total_us = Time.get_ticks_usec() - start
 	return resource

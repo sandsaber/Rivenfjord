@@ -119,9 +119,10 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 		return _error("Expected a live static source outside the actor and a valid layer")
 	if not ClassDB.class_exists("RivenVolume"):
 		return _error("The RivenVolume extension is unavailable")
-	_source_scale = Compute.scale_of(source.global_transform)
-	if _source_scale == Vector3.ZERO:
+	var pose_scale := Compute.scale_of(source.global_transform)
+	if pose_scale == Vector3.ZERO:
 		return _error("The source transform is singular or sheared")
+	_source_scale = pose_scale
 	_saved.clear()
 	if not saved.is_empty():
 		var encoded: Variant = saved.get("delta")
@@ -130,9 +131,20 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 		_saved = Marshalls.base64_to_raw(encoded)
 		if _saved.is_empty() or saved.get("mode", mode) not in [0, 1, 0.0, 1.0]:
 			return _error("Invalid delta or mesh mode")
+		if saved.has("baked_scale"):
+			var values: Variant = saved.baked_scale
+			if not values is Array or values.size() != 3:
+				return _error("Invalid saved scale")
+			for value in values:
+				if not (value is int or value is float):
+					return _error("Invalid saved scale")
+			var baked := Vector3(values[0], values[1], values[2])
+			if not Compute.matches_scale(pose_scale, baked):
+				return _error("Source scale does not match the saved edits")
+			_source_scale = baked
 		mode = int(saved.get("mode", mode))
 	top_level = true
-	global_transform = source.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / _source_scale), Vector3.ZERO)
+	global_transform = source.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / pose_scale), Vector3.ZERO)
 	var tiles := Tiles.new()
 	var reason := tiles.attach(self, source, _source_scale, layer, source_shapes)
 	if not reason.is_empty():
@@ -182,7 +194,8 @@ func solid_count() -> int:
 func snapshot() -> Dictionary:
 	if not _visible_grid or is_busy():
 		return {}
-	return {"delta": _encoded, "mode": mode}
+	return {"delta": _encoded, "mode": mode,
+		"baked_scale": [_source_scale.x, _source_scale.y, _source_scale.z]}
 
 
 func bake_resource(source: MeshInstance3D) -> Template:
@@ -210,6 +223,7 @@ func bake_resource(source: MeshInstance3D) -> Template:
 	resource.pitch = pitch
 	resource.margin = margin
 	resource.adaptive = adaptive
+	resource.baked_scale = size
 	return resource
 
 
@@ -231,7 +245,18 @@ func prepare() -> bool:
 		return true
 	volume = ClassDB.instantiate("RivenVolume")
 	var cached := prepared_resource
-	if cached and cached.pitch == pitch and cached.margin == margin and cached.adaptive == adaptive:
+	if cached and (cached.pitch != pitch or cached.margin != margin or cached.adaptive != adaptive):
+		cached = null
+	if cached and cached.baked_scale != Vector3.ZERO:
+		if not Compute.matches_scale(_source_scale, cached.baked_scale):
+			return _abort("Source scale does not match the prepared template")
+		# Native mesh fingerprints include the exact scaled vertex bits.
+		# Rebuild from the saved scale if this bake used another rounding.
+		if not _saved.is_empty() and _source_scale != cached.baked_scale:
+			cached = null
+		else:
+			_source_scale = cached.baked_scale
+	if cached:
 		if not volume.load_prepared(source_mesh.mesh, _source_scale, cached.data):
 			return _abort(volume.error_message())
 		_stats.prepared_resource = true
