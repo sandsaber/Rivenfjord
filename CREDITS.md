@@ -7,6 +7,12 @@ suites and playable fjord demo are maintained here. The Git history records
 across the original project and the Rust work. Earlier reviews remain in the
 [development archive](https://github.com/sandsaber/godot_voxel_rust/pulls?q=is%3Apr).
 
+## Rivenfjord
+
+Copyright © 2026 [sandsaber](https://github.com/sandsaber) and
+Rivenfjord contributors. The [MIT license](LICENSE.md) covers the project's
+original work on the Rust engine, Godot integration and demo.
+
 ## Origins
 
 Marc Gilleron ([Zylann](https://github.com/Zylann)) and the contributors to

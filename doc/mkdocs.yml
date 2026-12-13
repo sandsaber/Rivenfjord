@@ -1,4 +1,5 @@
 site_name: Rivenfjord
+copyright: Rivenfjord © 2026 sandsaber and Rivenfjord contributors
 site_description: Voxel Godot Rust Engine. Build, stream, edit and save voxel worlds in Godot 4.7+.
 repo_name: sandsaber/Rivenfjord
 repo_url: https://github.com/sandsaber/Rivenfjord

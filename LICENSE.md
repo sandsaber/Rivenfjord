@@ -1,5 +1,7 @@
 MIT License
 
+Copyright (c) 2026 sandsaber and Rivenfjord contributors
+
 Copyright (c) 2016-2024 Marc Gilleron
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

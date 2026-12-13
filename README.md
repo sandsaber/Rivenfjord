@@ -94,7 +94,10 @@ covers the reference data, smoke suite and documentation build.
 
 ## Credits
 
+Rivenfjord © 2026 [sandsaber](https://github.com/sandsaber) and
+Rivenfjord contributors. Released under the [MIT license](LICENSE.md).
+
 Rivenfjord is an independent project derived from
 [Zylann's Voxel Tools for Godot](https://github.com/Zylann/godot_voxel).
 Thanks to Marc Gilleron and the original contributors for the foundation.
-See [credits](CREDITS.md) and the [MIT license](LICENSE.md).
+See the [full credits](CREDITS.md).
