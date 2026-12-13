@@ -27,7 +27,7 @@ A single Cargo workspace at `rust/`:
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox, block_serializer, region_file, fastnoise2_tree). Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox, block_serializer, region_file, fastnoise2_tree, destruction_archive). Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`vendor/`](rust/vendor/) | Copies of crates the port needs to differ from what crates.io publishes, taken through `[patch.crates-io]`. Kept as published but for a listed patch. | — |
 
@@ -317,6 +317,12 @@ Drain tiles and fragments before starting a new rebuild. Use the
 [district regression](rust/demo/tools/district_check.gd) in a fresh save
 directory to exercise streaming and shutdown during a write. The
 [benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements.
+Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd) and
+[viewer reentry](rust/demo/tools/coverage_check.gd) when changing publication
+or streaming. The Linux packager also tests short writes in a child process.
+A worker barrier does not apply its results. Pump terrain updates until
+the owner has drained completed work. Keep accepted mesh revisions immutable
+when collision demand changes.
 
 ## Known deferred / out-of-scope features
 

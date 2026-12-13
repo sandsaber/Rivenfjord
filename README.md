@@ -48,10 +48,24 @@ The add-on can keep the original model until the first edit, transfer
 UVs and materials to its voxel surface, and use a different finish
 inside the cut.
 
-On the Radeon 8060S, the uncapped 1080p Smooth collapse test averaged
-471 FPS across two runs. The slowest rolling second reached 348 FPS.
+![Godot recording of a Blender panel with Smooth and Blocky cuts, repairs and a Jolt collapse](doc/source/images/shattered/import-collapse.webp)
+
+The [Blender panel](rust/voxel-gdext/tests/fixtures/panel.glb) above uses
+one model and two materials. The original stays on the left. The middle
+and right copies receive the same cuts. Once the last support disappears,
+Jolt simulates both falling pieces.
+
+To try the same backend, build the optional [Jolt demo](rust/demo/README.md#run-on-linux)
+with `python3 scripts/package-fjord.py --jolt` from `rust/`.
+See the [64-body comparison](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
+for timing, collision shape counts and the effect of sleeping.
+
+On the Radeon 8060S, revision `54b2881f` averaged 471 FPS across two
+uncapped 1080p Smooth collapse runs. The slowest rolling second reached 348 FPS.
 The [performance report](rust/docs/benchmarks/README.md) includes
 frame-time distributions, 4K results and two GPU resets during other tests.
+The [later CPU checks](rust/docs/benchmarks/runtime/README.md) cover
+faster first-hit preparation, memory use and interrupted saves.
 
 ### Smooth voxel terrain
 

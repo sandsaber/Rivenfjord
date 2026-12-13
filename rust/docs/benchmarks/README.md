@@ -5,6 +5,11 @@ checks and timers. Measurements use the real renderer and uncapped
 wall-clock intervals. A fixed simulation step is used only for recording
 [the animation](../../../doc/source/images/shattered/collapse.webp).
 
+[Later runtime checks](runtime/README.md) cover the updated sampler,
+checkpoint writer, mesh materials, streaming and physics. The Radeon
+tables below remain tied to the measured archive at `54b2881f`. The two
+GPU resets interrupted hardware validation of later revisions.
+
 ## Packaged results
 
 The [full tables](shattered/report.md) cover 33 successful packaged

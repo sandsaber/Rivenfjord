@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="532" viewBox="0 0 1040 532" role="img" aria-labelledby="title description">
+<title id="title">First preparation of a static model</title><desc id="description">Godot 4.7.2   ·   release CPU path   ·   median elapsed milliseconds across 60 cache misses per build</desc>
+<rect width="1040" height="532" fill="#f6f9fa"/>
+<g fill="#18324a" font-family="system-ui, sans-serif" font-size="15">
+<text x="34" y="46" font-weight="700" font-size="25">First preparation of a static model</text>
+<text x="34" y="74" fill="#476074">Godot 4.7.2   ·   release CPU path   ·   median elapsed milliseconds across 60 cache misses per build</text>
+<circle cx="811" cy="37" fill="#697d9a" r="6"/><text x="823" y="42">Before</text>
+<circle cx="919" cy="37" fill="#057b70" r="6"/><text x="931" y="42">After</text>
+<path d="M240.00 118.00 L240.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="240.0" y="108" text-anchor="middle" fill="#476074">0 ms</text>
+<path d="M345.00 118.00 L345.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="345.0" y="108" text-anchor="middle" fill="#476074">20 ms</text>
+<path d="M450.00 118.00 L450.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="450.0" y="108" text-anchor="middle" fill="#476074">40 ms</text>
+<path d="M555.00 118.00 L555.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="555.0" y="108" text-anchor="middle" fill="#476074">60 ms</text>
+<path d="M660.00 118.00 L660.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="660.0" y="108" text-anchor="middle" fill="#476074">80 ms</text>
+<path d="M765.00 118.00 L765.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="765.0" y="108" text-anchor="middle" fill="#476074">100 ms</text>
+<path d="M870.00 118.00 L870.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="870.0" y="108" text-anchor="middle" fill="#476074">120 ms</text>
+<path d="M975.00 118.00 L975.00 491.00" stroke="#d1dde2" stroke-width="1"/>
+<text x="975.0" y="108" text-anchor="middle" fill="#476074">140 ms</text>
+<rect x="240" y="140" width="546.55" height="16" rx="3" fill="#697d9a"/>
+<text x="795.55" y="154" fill="#697d9a" font-weight="600">104.11</text>
+<rect x="240" y="162" width="123.92" height="16" rx="3" fill="#057b70"/>
+<text x="372.92" y="176" fill="#057b70" font-weight="600">23.60</text>
+<text x="34" y="154" font-weight="650">Torus · 0.12 m pitch</text>
+<text x="34" y="176" fill="#476074">9,216 triangles</text>
+<rect x="240" y="216" width="623.93" height="16" rx="3" fill="#697d9a"/>
+<text x="872.93" y="230" fill="#697d9a" font-weight="600">118.84</text>
+<rect x="240" y="238" width="93.20" height="16" rx="3" fill="#057b70"/>
+<text x="342.20" y="252" fill="#057b70" font-weight="600">17.75</text>
+<text x="34" y="230" font-weight="650">Torus · 0.18 m pitch</text>
+<text x="34" y="252" fill="#476074">9,216 triangles</text>
+<rect x="240" y="292" width="273.73" height="16" rx="3" fill="#697d9a"/>
+<text x="522.73" y="306" fill="#697d9a" font-weight="600">52.14</text>
+<rect x="240" y="314" width="39.81" height="16" rx="3" fill="#057b70"/>
+<text x="288.81" y="328" fill="#057b70" font-weight="600">7.58</text>
+<text x="34" y="306" font-weight="650">Cylinder · 0.036 m pitch</text>
+<text x="34" y="328" fill="#476074">2,048 triangles</text>
+<rect x="240" y="368" width="66.44" height="16" rx="3" fill="#697d9a"/>
+<text x="315.44" y="382" fill="#697d9a" font-weight="600">12.65</text>
+<rect x="240" y="390" width="26.90" height="16" rx="3" fill="#057b70"/>
+<text x="275.90" y="404" fill="#057b70" font-weight="600">5.12</text>
+<text x="34" y="382" font-weight="650">Box · 0.035 m pitch</text>
+<text x="34" y="404" fill="#476074">12 triangles</text>
+<rect x="240" y="444" width="34.01" height="16" rx="3" fill="#697d9a"/>
+<text x="283.01" y="458" fill="#697d9a" font-weight="600">6.48</text>
+<rect x="240" y="466" width="15.13" height="16" rx="3" fill="#057b70"/>
+<text x="264.13" y="480" fill="#057b70" font-weight="600">2.88</text>
+<text x="34" y="458" font-weight="650">Box · 0.095 m pitch</text>
+<text x="34" y="480" fill="#476074">12 triangles</text>
+</g></svg>

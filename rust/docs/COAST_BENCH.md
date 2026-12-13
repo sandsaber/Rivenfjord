@@ -81,6 +81,12 @@ It finishes the last cycle even if that takes longer than the requested
 duration. Check for `SOAK PASS`, a zero exit status and an empty JSON error.
 Keep this result separate from the rendered endurance workload.
 
+For a quick real terrain regression, run
+`bash demo/start.sh --headless --script res://tools/coverage_check.gd`.
+This moves a viewer over two irregular circuits and then teleports it to
+another district. Require `COVERAGE PASS` and a clean engine log. The
+test checks active visual and collision coverage at the destination.
+
 For a fixed number of district transitions, replace `--seconds=600` with
 `--rapid-cycles=80`. This option shortens the wall edit window to 120 ms,
 the trip away to 700 ms and the post-reset wait to 450 ms. It keeps the
@@ -89,6 +95,27 @@ after a single wall cut. Use the longer test to exercise repeated repairs.
 For a Linux allocator comparison, repeat with a fresh data directory and
 prefix only that process with `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072`.
 Keep the allocator fixed for performance comparisons.
+
+## Compare physical fragments
+
+The [physics probe](../scripts/bench-debris-physics.gd) perforates and
+severs 64 imported Blender panels. It waits for the debris pool, resets
+the initial poses and velocities, then measures wall time across 480
+physics callbacks. Run from `rust/` with each extracted demo's launcher.
+
+```sh
+data=$(mktemp -d)
+XDG_DATA_HOME="$data" bash /path/to/Rivenfjord/start.sh --headless \
+    --disable-vsync --fixed-fps 60 --script "$PWD/scripts/bench-debris-physics.gd" \
+    -- "$PWD/voxel-gdext/tests/fixtures/panel.glb"
+cat "$data/godot/app_userdata/Rivenfjord/physics.json"
+```
+
+Use the standard archive and the one built with
+`python3 scripts/package-fjord.py --jolt`. Confirm that `backend` differs.
+The fixed simulation step makes each trial cover eight seconds of
+simulation. The elapsed intervals include scene processing and data
+collection. Never convert these numbers into a graphics benchmark.
 
 ## Workloads
 
@@ -108,7 +135,13 @@ Keep the allocator fixed for performance comparisons.
 world objects retain their normal setup. The legacy route has no mode switch.
 Warm-up starts once the playable world has loaded. The timed interval includes
 work submission, updates, resets and completion of outstanding jobs. The
-`drain` phase can extend a run past its requested duration. A success marker
+`drain` phase can extend a run past its requested duration. Every completed
+30-second endurance circuit must include cuts, repairs, loads, unloads and
+mesh builds. Keep the process log even when a JSON file was written.
+A software Vulkan viewport writes a separate `coast-software-*.json`
+report with `software_renderer` enabled. The GPU runner and plotter reject
+these reports. The software run can still exercise the actual scene.
+A success marker
 means the workload and measurement checks passed. Compare FPS to the product
 goals separately, including the worst rolling second under collapse.
 
