@@ -5,7 +5,7 @@ use fixture::cube;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use voxel_core::destruction::{
-    archive::fingerprint,
+    archive::{delta_mode, fingerprint},
     mesh::{Slot, Tile},
     service::{Templates, Workers},
     source::SourceMesh,
@@ -136,6 +136,8 @@ fn fragments_survive_roundtrip_and_can_split_again() {
     assert_eq!(v.solid_count() + child.solid_count(), before);
     for part in [&v, &child] {
         let delta = part.delta();
+        assert_eq!(delta_mode(&delta, part.is_fragment()), Ok(part.mode()));
+        assert!(delta_mode(&delta, !part.is_fragment()).is_err());
         let copy = fresh.fork_delta(&delta).unwrap();
         assert_eq!(part.is_fragment(), copy.is_fragment());
         assert_eq!(part.solid_count(), copy.solid_count());
@@ -173,9 +175,12 @@ fn rejection_is_atomic_and_stamps_are_local() {
             > 0
     );
     let delta = v.delta();
+    assert_eq!(delta_mode(&delta, false), Ok(Mode::Smooth));
     for i in [0, 1, 6, 12, 16, delta.len() - 1] {
         let mut broken = delta.clone();
         broken[i] ^= 0x40;
+        assert!(delta_mode(&broken, false).is_err());
+        assert!(delta_mode(&delta[..i], false).is_err());
         assert!(v.fork_delta(&broken).is_err());
         assert!(v.fork_delta(&delta[..i]).is_err());
     }

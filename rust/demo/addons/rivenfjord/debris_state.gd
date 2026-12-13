@@ -21,22 +21,30 @@ static func _v(data: Array, i: int = 0) -> Vector3:
 	return Vector3(data[i], data[i + 1], data[i + 2])
 
 
-static func decode(entry: Variant, resolver: Callable) -> Dictionary:
-	if not entry is Dictionary or entry.get("version") != 1 or not resolver.is_valid():
-		return {}
+static func _pose(values: Array) -> Transform3D:
+	return Transform3D(Basis(_v(values), _v(values, 3), _v(values, 6)), _v(values, 9))
+
+
+static func valid_record(entry: Variant) -> bool:
+	if not entry is Dictionary or entry.get("version") != 1:
+		return false
 	if not entry.get("source_id") is String or not entry.get("delta") is String \
-			or entry.delta.is_empty() or entry.delta.length() > 64 * 1024 * 1024:
-		return {}
+			or entry.delta.length() < 24 or entry.delta.length() > 64 * 1024 * 1024:
+		return false
 	if not _numbers(entry.get("pose"), 12) or not _numbers(entry.get("linear"), 3) \
 			or not _numbers(entry.get("angular"), 3) or not entry.get("sleeping") is bool \
 			or not _numbers([entry.get("remaining"), entry.get("paint")], 2):
+		return false
+	return valid_pose(_pose(entry.pose)) and _v(entry.linear).is_finite() and _v(entry.angular).is_finite() \
+		and entry.remaining >= 0 and entry.paint >= 1 and entry.paint <= 6 and entry.paint == int(entry.paint)
+
+
+static func decode(entry: Variant, resolver: Callable) -> Dictionary:
+	if not resolver.is_valid() or not valid_record(entry):
 		return {}
-	var pose := Transform3D(Basis(_v(entry.pose), _v(entry.pose, 3), _v(entry.pose, 6)), _v(entry.pose, 9))
+	var pose := _pose(entry.pose)
 	var linear := _v(entry.linear)
 	var angular := _v(entry.angular)
-	if not valid_pose(pose) or not linear.is_finite() or not angular.is_finite() \
-			or entry.remaining < 0 or entry.paint < 1 or entry.paint > 6 or entry.paint != int(entry.paint):
-		return {}
 	var source = resolver.call(entry.source_id)
 	if not source is Dictionary or not source.get("volume") is Object \
 			or not source.volume.is_class("RivenVolume") or not source.volume.is_ready() \

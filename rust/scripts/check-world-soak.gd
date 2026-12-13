@@ -30,15 +30,22 @@ func _wait_idle() -> bool:
 
 func _sample() -> void:
 	var rss := 0
+	var swap := 0
+	var peak_rss := 0
 	var proc := FileAccess.open("/proc/self/status", FileAccess.READ)
 	if proc:
-		for i in 64:
+		while not proc.eof_reached():
 			var line := proc.get_line()
 			if line.begins_with("VmRSS:"):
 				rss = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("VmHWM:"):
+				peak_rss = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("VmSwap:"):
+				swap = line.get_slice(":", 1).to_int() * 1024
 				break
 	var row := {"s": (Time.get_ticks_msec()-started)*0.001, "cycle": cycles,
 		"serial": w.archive.serial, "strokes": strokes, "rss_bytes": rss,
+		"swap_bytes": swap, "peak_rss_bytes": peak_rss,
 		"nodes": get_node_count(), "orphans": Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
 		"objects": Performance.get_monitor(Performance.OBJECT_COUNT),
 		"blocks": w.terrain.debug_get_data_block_count(), "district": w.fortress.stats()}

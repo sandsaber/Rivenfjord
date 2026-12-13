@@ -2,6 +2,11 @@ extends RefCounted
 ## Region files own the voxel payloads. The sidecar keeps the player, cabin
 ## cells, fortress deltas, debris and foliage clearings. Rotate two generations so a partial write
 ## cannot destroy the last complete sidecar.
+const MAX_STATE_BYTES := 96 * 1024 * 1024
+const BodyState = preload("res://addons/rivenfjord/debris_state.gd")
+static var _publish_lock := Mutex.new()
+
+var _hashes: Array[String] = ["", ""]
 var directory: String
 var stream := VoxelStreamRegionFiles.new()
 var restored: Dictionary = {}
@@ -19,6 +24,27 @@ func _numbers(values: Variant, n: int, limit: float) -> bool:
 	return true
 
 
+func _valid_district(district: Variant) -> bool:
+	if not district is Dictionary or district.get("version") != 1 \
+			or not district.get("objects") is Dictionary or not district.get("bodies") is Array \
+			or district.bodies.size() > 64:
+		return false
+	for id in district.objects:
+		var record = district.objects[id]
+		if not id is String or not record is Dictionary or not record.get("delta") is String \
+				or record.delta.length() < 24 or record.get("mode") not in [0, 1, 0.0, 1.0]:
+			return false
+		if record.has("baked_scale") and not _numbers(record.baked_scale, 3, 1e30):
+			return false
+		if RivenVolume.delta_mode(Marshalls.base64_to_raw(record.delta), false) != record.mode:
+			return false
+	for body in district.bodies:
+		if not BodyState.valid_record(body) or not district.objects.has(body.source_id) \
+				or RivenVolume.delta_mode(Marshalls.base64_to_raw(body.delta), true) < 0:
+			return false
+	return true
+
+
 func _valid(state: Variant, seed_value: int) -> bool:
 	if not state is Dictionary or (state.get("format") != 1 and state.get("format") != 2) or state.get("seed") != seed_value:
 		return false
@@ -28,15 +54,14 @@ func _valid(state: Variant, seed_value: int) -> bool:
 				or encoded.sha256_text() != state.get("district_hash"):
 			return false
 		var district = JSON.parse_string(encoded)
-		if not district is Dictionary or district.get("version") != 1 \
-				or not district.get("objects") is Dictionary or not district.get("bodies") is Array:
+		if not _valid_district(district):
 			return false
 		state["fortress"] = district
 		state.erase("district")
 		state.erase("district_hash")
 	else:
 		state["fortress"] = {}
-	if not _numbers([state.get("serial")],1,1e15) or state.serial < 1:
+	if not _numbers([state.get("serial")],1,1e15) or state.serial < 1 or state.serial != int(state.serial):
 		return false
 	if not _numbers(state.get("pose"),5,8200) or not state.get("muted") is bool:
 		return false
@@ -54,20 +79,39 @@ func _valid(state: Variant, seed_value: int) -> bool:
 
 
 func open(folder: String, seed_value: int) -> void:
+	if _pending:
+		error = "Дождитесь окончания записи"
+		return
+	restored = {}
+	cuts = []
+	serial = 0
+	error = ""
+	_hashes = ["", ""]
 	directory = "user://" + folder
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		error = "Не удалось создать каталог сохранений"
 	stream.directory = directory + "/terrain"
 	stream.region_size_po2 = 4
 	for slot in 2:
-		var file := FileAccess.open(directory + "/state%d.json" % slot, FileAccess.READ)
+		var path := directory + "/state%d.json" % slot
+		var file := FileAccess.open(path, FileAccess.READ)
 		if not file:
+			if FileAccess.file_exists(path):
+				error = "Не удалось прочитать сохранение"
 			continue
 		var decoder := JSON.new()
-		if file.get_length() > 96 * 1024 * 1024 or decoder.parse(file.get_as_text()) != OK or not _valid(decoder.data, seed_value):
+		if file.get_length() > MAX_STATE_BYTES:
+			error = "Пропущена слишком большая запись"
+			continue
+		var text := file.get_as_text()
+		_hashes[slot] = text.sha256_text()
+		if decoder.parse(text) != OK or not _valid(decoder.data, seed_value):
 			error = "Пропущена повреждённая запись"
 			continue
 		var candidate: Dictionary = decoder.data
+		if int(candidate.serial) % 2 != slot:
+			error = "Пропущена повреждённая запись"
+			continue
 		if int(candidate.get("serial",0)) > serial:
 			restored = candidate
 			serial = int(candidate.serial)
@@ -76,57 +120,123 @@ func open(folder: String, seed_value: int) -> void:
 			cuts.append(row)
 
 
-# Only an immutable snapshot crosses to the worker. The main thread
-# advances the generation after waiting for the corresponding task.
-var _task := -1
-var _result := false
+# One writer per open save. A large district can require several temporary
+# strings. Keeping their allocations on one worker avoids distributing a
+# separate high-water mark to every thread in Godot's general worker pool.
+class Mailbox:
+	var ready := Semaphore.new()
+	var done := Semaphore.new()
+	var state: Dictionary
+	var path: String
+	var generation: int
+	var digest: String
+	var stop := false
+
+
+var _thread: Thread
+var _mail: Mailbox
+var _pending := false
 
 
 func write_pending() -> bool:
-	return _task != -1
+	return _pending
 
 
-func start_commit(state: Dictionary) -> void:
-	assert(_task == -1)
-	_result = false
-	var path := directory + "/state%d.json" % ((serial + 1) % 2)
-	_task = WorkerThreadPool.add_task(_write.bind(state, path, serial + 1), false, "Rivenfjord save")
+func start_commit(state: Dictionary) -> bool:
+	if _pending or (serial == 0 and not error.is_empty()):
+		return false
+	_pending = true
+	if not _thread:
+		_mail = Mailbox.new()
+		_thread = Thread.new()
+		if _thread.start(_consume.bind(_mail)) != OK:
+			_thread = null
+			_pending = false
+			return false
+	# The two semaphores hand ownership of the mailbox to the other thread.
+	_mail.state = state.duplicate(true)
+	_mail.path = directory + "/state%d.json" % ((serial + 1) % 2)
+	_mail.generation = serial + 1
+	_mail.digest = _hashes[_mail.generation % 2]
+	_mail.ready.post()
+	return true
 
 
 func finish_commit(wait := false) -> int:
-	if _task == -1:
+	if not _pending:
 		return -1
-	if not wait and not WorkerThreadPool.is_task_completed(_task):
+	if wait:
+		_mail.done.wait()
+	elif not _mail.done.try_wait():
 		return 0
-	var status := WorkerThreadPool.wait_for_task_completion(_task)
-	_task = -1
-	if status != OK or not _result:
+	_pending = false
+	if _mail.digest.is_empty():
 		return -1
-	serial += 1
+	serial = _mail.generation
+	_hashes[serial % 2] = _mail.digest
 	return 1
 
 
-func _write(state: Dictionary, path: String, generation: int) -> void:
-	_result = _store(state, path, generation)
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _thread:
+		if _pending:
+			_mail.done.wait()
+		_mail.stop = true
+		_mail.ready.post()
+		_thread.wait_to_finish()
 
 
-static func _store(state: Dictionary, path: String, generation: int) -> bool:
-	var payload := state.duplicate()
+# A static callback must not hold the archive alive while waiting for work.
+static func _consume(mail: Mailbox) -> void:
+	while true:
+		mail.ready.wait()
+		if mail.stop:
+			return
+		mail.digest = _store(mail.state, mail.path, mail.generation, mail.digest)
+		mail.state = {}
+		mail.done.post()
+
+
+static func _store(payload: Dictionary, path: String, generation: int, previous: String) -> String:
 	payload["format"] = 2
 	payload["serial"] = generation
-	var district := JSON.stringify(state.get("fortress", {}), "", true, true)
+	var district := JSON.stringify(payload.get("fortress", {}), "", true, true)
 	if district.length() > 64 * 1024 * 1024:
-		return false
+		return ""
 	payload.erase("fortress")
 	payload["district"] = district
 	payload["district_hash"] = district.sha256_text()
-	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	var text := JSON.stringify(payload, "", true, true)
+	var bytes := text.to_utf8_buffer()
+	if bytes.is_empty() or bytes.size() > MAX_STATE_BYTES:
+		return ""
+	var temporary := path + ".tmp.%d.%d" % [OS.get_process_id(), OS.get_thread_caller_id()]
+	if not _write_verified(temporary, bytes):
+		DirAccess.remove_absolute(temporary)
+		return ""
+	# Detect stale handles opened on the same save. Cross-process writers
+	# are still unsupported, since terrain and metadata have separate files.
+	_publish_lock.lock()
+	var unchanged := not FileAccess.file_exists(path) if previous.is_empty() else FileAccess.get_sha256(path) == previous
+	var published := unchanged and DirAccess.rename_absolute(temporary, path) == OK
+	_publish_lock.unlock()
+	if not published:
+		DirAccess.remove_absolute(temporary)
+		return ""
+	return text.sha256_text()
+
+
+static func _write_verified(path: String, bytes: PackedByteArray) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
 	if not file:
 		return false
-	file.store_string(JSON.stringify(payload, "", true, true))
+	var stored := file.store_buffer(bytes)
 	file.flush()
-	var ok := file.get_error() == OK
+	var ok := stored and file.get_error() == OK
 	file.close()
-	if not ok or DirAccess.rename_absolute(path + ".tmp", path) != OK:
+	# Buffered flush can leave a short file even when get_error() returns OK.
+	# Check the closed file before replacing a known-good generation.
+	if not ok:
 		return false
-	return true
+	var check := FileAccess.open(path, FileAccess.READ)
+	return check != null and check.get_length() == bytes.size() and check.get_buffer(bytes.size()) == bytes
