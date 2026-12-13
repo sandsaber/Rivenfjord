@@ -1,28 +1,40 @@
 # Generators
 
-Generators are `Resource`s that produce voxel data for `VoxelTerrain`. Assign
-one with `set_generator()` before the terrain enters the tree
-(see [terrain setup](terrain_setup.md)):
+A generator fills the gaps in a [saved world](streams.md). Pick the shape
+you want, then match the output channel to a [mesher](meshers.md).
+
+| Goal | Start with | Output |
+|---|---|---|
+| Check scale, collision or a brush | [Flat](#voxelgeneratorflat) | SDF or block types |
+| Explore the [demo](demo.md) landscape | [Fjord](#voxelgeneratorfjord) | SDF with caves |
+| Generate hills | [Waves](#voxelgeneratorwaves), [Heightmap](#voxelgeneratorheightmap) or [Noise2D](#voxelgeneratornoise2d) | A height per XZ column |
+| Import an elevation map | [Image](#voxelgeneratorimage) | Heights from red pixels |
+| Make overhangs | [Noise](#voxelgeneratornoise) | 3D noise in a vertical band |
+| Combine shapes, materials and noise | [Graph](#voxelgeneratorgraph) | SDF, types and texture data |
+| Implement a custom rule | [Script](#voxelgeneratorscript) | Channels chosen by your script |
+
+Set `generator` on `VoxelTerrain` or `VoxelLodTerrain` before adding the
+terrain to the scene. The fallback is a Waves generator with pattern size
+128 and height range 60. See [terrain setup](terrain_setup.md) for viewers.
+
+## Sample a block without a scene
+
+Use a standalone buffer to check the surface height before paging a world.
+The origin is in terrain-local voxels. At level `lod`, adjacent samples are
+`1 << lod` voxels apart on each axis. A negative signed distance means solid.
 
 ```gdscript
-var terrain := VoxelTerrain.new()
-terrain.set_generator(VoxelGeneratorFlat.new())
-add_child(terrain)
+var gen := VoxelGeneratorFlat.new()
+var block := VoxelBuffer.new()
+block.create(16, 16, 16)
+gen.generate_block(block, Vector3(0, -8, 0), 0)
+assert(block.get_voxel_f(0, 7, 0, VoxelBuffer.CHANNEL_SDF) < 0.0)
+assert(block.get_voxel_f(0, 9, 0, VoxelBuffer.CHANNEL_SDF) > 0.0)
 ```
 
-If nothing is assigned, `VoxelTerrain` falls back to a waves generator with
-pattern size 128 and height range 60.
-
-The generators below drive `VoxelTerrain` through the `generator` property.
-Flat/Waves/Noise/Heightmap write smooth SDF terrain (pairs with the
-transvoxel mesher); Image can also write blocky `Type` data (pairs with the
-cubes mesher); Graph produces SDF from a node graph you build in GDScript.
-See [Meshers](meshers.md) for choosing the mesher.
-
-Use `generate_block(out_buffer, origin_in_voxels, lod)` to sample a generator.
-Depending on the generator, its properties may include `channel` (the channel written: `1` is
-SDF, `0` is Type), `height_start` (world Y the heights start from), `height_range`
-(vertical extent), `iso_scale` and `offset`. The defaults below are upstream's.
+For smooth surfaces, use `CHANNEL_SDF` with `VoxelMesherTransvoxel`.
+For block models, write `CHANNEL_TYPE` and assign a `VoxelMesherBlocky`
+with a library. `VoxelMesherCubes` reads color values by default.
 
 ## VoxelGeneratorFlat
 
@@ -32,12 +44,12 @@ A horizontal plane at a fixed height.
 |---|---|---|---|
 | `height` | float | `0.0` | Height of the flat surface, in voxels. |
 | `height_int` | int | `0` | Integer alias of `height`. |
-| `channel` | int | `1` | Output channel: `0` = Type (blocky), `1` = SDF (smooth). |
+| `channel` | int | `1` | `0` for Type or `1` for SDF. |
 | `voxel_type` | int | `1` | Block type written into the Type channel. |
 
 ## VoxelGeneratorFjord
 
-A Rust-specific generator for signed-distance terrain. The default `seed`
+The [Rivenfjord demo](demo.md) uses this signed distance field. The default `seed`
 is 731. Sea level is Y = 0. A sheltered bay and walkable gallery frame the
 starting area. Away from the bay, domain-warped noise creates islands,
 ridges and caves. Choose a seed before assigning the generator to a terrain.
@@ -46,7 +58,7 @@ ridges and caves. Choose a seed before assigning the generator to a terrain.
 - `sdf_at(x, y, z)` includes caves and is negative inside solid material.
 
 These queries describe the procedural source. To read changes made by a
-player, query the terrain's voxel tool instead. Rivenfjord checks the field
+player, use the terrain's [voxel tool](editing.md). The demo checks the field
 beneath candidate plant roots and remembers which roots an edit removed.
 
 ## VoxelGeneratorWaves
@@ -56,16 +68,16 @@ Rolling wave terrain. The height at `(x, z)` is a wave over a pattern of
 
 | Property | Type | Default | Notes |
 |---|---|---|---|
-| `height_start` | float | `-50.0` | World Y the waves start from. |
+| `height_start` | float | `-50.0` | Local Y the waves start from. |
 | `height_range` | float | `30.0` | Amplitude, in voxels. |
 | `channel` | int | `1` | Output channel. |
-| `iso_scale` | float | `1.0` | Homothety applied to the signed distance. |
-| `offset` | `Vector2i` | `Vector2i(0, 0)` | Offset of the block-aligned chunk origins. |
+| `iso_scale` | float | `1.0` | Multiplier for the signed distance. |
+| `offset` | `Vector2i` | `Vector2i(0, 0)` | XZ offset in voxels. |
 | `pattern_size` | `Vector2` | `Vector2(30, 30)` | Size of the wave pattern, in voxels. |
 | `pattern_offset` | `Vector2` | `Vector2(0, 0)` | Where the pattern starts. |
 | `amplitude` | float | `30.0` | Deprecated alias of `height_range`. |
 | `period` | float | `30.0` | Deprecated alias of `pattern_size`, both components. |
-| `frequency` | float | `0.02` | Deprecated. Kept for old scripts; it has to be positive and finite, and never influenced generation. |
+| `frequency` | float | `0.02` | Legacy setting. Must be positive and finite. Has no effect on generation. |
 
 ## VoxelGeneratorNoise
 
@@ -75,34 +87,49 @@ Rolling wave terrain. The height at `(x, z)` is a wave over a pattern of
 |---|---|---|---|
 | `seed` | int | `0` | Noise seed. |
 | `frequency` | float | `0.05` | Higher = more detail. |
-| `height_start` | float | `-100.0` | Bottom of the noise slab (world Y). |
+| `height_start` | float | `-100.0` | Bottom of the noise slab (local Y). |
 | `height_range` | float | `200.0` | Vertical extent of the slab. |
 | `channel` | int | `1` | Output channel. |
 | `noise` | `Resource` | `null` | A noise resource, such as `ZN_FastNoiseLite`. When assigned, its settings drive the noise instead of `seed` and `frequency`. |
 
 ## VoxelGeneratorHeightmap
 
-Rolling hills from 2D noise — the usual choice for outdoor terrain. It needs
-a `noise` resource: that resource owns the seed, the frequency, the noise type
-and the fractal settings. Without one, the generator makes nothing and says so.
-
-| Property | Type | Default | Notes |
-|---|---|---|---|
-| `noise` | `Resource` | `null` | The noise sampled for the heights, a `ZN_FastNoiseLite`. Required. |
-| `curve` | `Resource` | `null` | A `Curve` or `ZN_Curve` remapping the heights, sampled over `[0, 1]`. |
-| `height_start` | float | `-50.0` | World Y the heights start from. |
-| `height_range` | float | `200.0` | Terrain amplitude, in voxels. |
-| `channel` | int | `1` | Output channel. |
-| `iso_scale` | float | `1.0` | Homothety applied to the signed distance. |
-| `offset` | `Vector2i` | `Vector2i(0, 0)` | Offset of the block-aligned chunk origins. |
-
-| Method | Notes |
-|---|---|
-| `sample_height(x, z)` | Terrain height at world `(x, z)`, in `[0, height_range]`. Deterministic for a given noise. |
+Use this for rolling hills when a seed and frequency are enough. Set both
+directly on the generator.
 
 ```gdscript
 var gen := VoxelGeneratorHeightmap.new()
-var noise := ZN_FastNoiseLite.new()
+gen.seed = 42
+gen.frequency = 0.008
+gen.height_range = 120.0
+var elevation := gen.height_start + gen.sample_height(0.0, 0.0)
+print(elevation)
+```
+
+`sample_height(x, z)` returns the noise contribution scaled by
+`height_range`. For a nonzero `offset`, subtract it from the XZ coordinates
+before sampling. Add `height_start` to get the surface elevation.
+
+## VoxelGeneratorNoise2D
+
+Use this variant to select the noise algorithm, tune fractals or reshape
+the height distribution with a curve. Assign the required `noise` resource
+before use. The two generators share these height controls.
+
+| Property | Heightmap default | Noise2D default | Meaning |
+|---|---|---|---|
+| `height_start` | `-50.0` | `-50.0` | Base elevation in local voxels. |
+| `height_range` | `30.0` | `200.0` | Vertical extent in voxels. |
+| `channel` | `1` | `1` | Output channel. |
+| `iso_scale` | `1.0` | `1.0` | Multiplier for signed distance. |
+| `offset` | `Vector2i.ZERO` | `Vector2i.ZERO` | XZ offset in voxels. |
+| `seed` | `0` | On `noise` | Seed for repeatable output. |
+| `frequency` | `0.02` | On `noise` | Noise frequency. |
+| `curve` | Unavailable | `null` | A `Curve` or `ZN_Curve` remapping values in `[0, 1]`. |
+
+```gdscript
+var gen := VoxelGeneratorNoise2D.new()
+var noise := FastNoiseLite.new()
 noise.seed = 42
 noise.frequency = 0.008
 gen.noise = noise
@@ -111,54 +138,51 @@ gen.height_range = 120.0
 
 ## VoxelGeneratorGraph
 
-Builds terrain from a node graph: `InputX/Y/Z` provide the voxel coordinates,
-math/SDF/noise nodes transform them, and `OutputSdf` writes the result into
-the SDF channel. The graph is the generator's `VoxelGraphFunction`, which
-`get_main_function()` hands out. A generator drives `VoxelTerrain` like any
-other generator: the graph is lowered to the runtime once, then evaluated per
-block on worker threads.
+Use `get_main_function()` to build the graph. The input nodes provide
+terrain-local voxel coordinates. Math, SDF and noise nodes transform them,
+and output nodes select the channels to write. Compile the graph before
+assigning it to a terrain. Workers then evaluate the compiled graph per block.
 
 ### The main function
 
-A graph is built as upstream's editor builds one: nodes of a type, wires
-between their ports, and a parameter list per node.
+This graph produces a sphere of radius 8 at the origin. Its `radius` is a
+socket, so set the default input value while that socket is unconnected.
 
 ```gdscript
 var graph := VoxelGeneratorGraph.new()
 var function := graph.get_main_function()
 var sphere: int = function.create_node(function.NODE_SDF_SPHERE, Vector2.ZERO, 0)
-function.set_node_param_by_name(sphere, "radius", 8.0)
+function.set_node_default_input_by_name(sphere, "radius", 8.0)
 var output: int = function.create_node(function.NODE_OUTPUT_SDF, Vector2.ZERO, 0)
 function.add_connection(sphere, 0, output, 0)
-assert(graph.compile()["success"])
-terrain.set_generator(graph)   # a sphere of radius 8 at the origin
+var result := graph.compile()
+if result["success"]:
+    terrain.generator = graph
+else:
+    push_error(str(result))
 ```
 
-- Node ids start at 1; `0` is no node. `create_node(type_id, position, id)`
-  takes the next free id when `id` is 0.
-- An input nothing is wired to reads its default, 0, or the coordinate it
-  names when its node auto-connects: `x`, `y` and `z` of a sphere, of a
-  noise or an image node. `set_node_default_input_by_name(node, "radius", 2.0)`
-  sets the default, `set_node_default_inputs_autoconnect(node, false)` turns
-  the auto-connect off. `can_connect` says whether a wire may go in: an input
-  takes one wire, a wire cannot loop, and an output node feeds nothing.
-- `get_node_type_count()` and the `NODE_*` constants list the 59 node types
-  in upstream's order. `get_node_type_info(type_id)` says what each takes:
-  `{name, inputs: [{name}], outputs: [{name}], params: [{name, type,
-  class_name, default_value}]}`.
-- A parameter is set by index or by name: `set_node_param(node, index, value)`,
-  `set_node_param_by_name(node, "radius", 2.0)`. A number is read from a
-  float, an int or a bool, and a parameter set to nothing reads as zero. A
-  curve, a noise resource, an `Image` or another `VoxelGraphFunction` is a
-  resource the node holds. A node that takes a curve or a noise starts with
-  an instance of it; one that takes an image starts with none, and a graph
-  that reads it does not lower.
-- An `Expression` node names its inputs first:
-  `set_expression_node_inputs(node, PackedStringArray(["a", "b"]))`. Its
-  `expression` parameter may then use them. Nothing may be wired to the node
-  while its inputs are renamed.
-- A function of its own is a `VoxelGraphFunction` that the main graph, or
-  another function, calls:
+- Pass `0` as the last argument to `create_node(type_id, position, id)` to
+  allocate an ID. IDs start at 1. Zero indicates a missing node.
+- Use `can_connect` to check a wire. Each input takes one connection. Cycles
+  and connections from output nodes are invalid.
+- Unconnected inputs use defaults. Some nodes automatically read coordinates
+  from `x`, `y` and `z`. Disable that behavior with
+  `set_node_default_inputs_autoconnect(node, false)`.
+- Inspect `get_node_type_info(type_id)` for `inputs`, `outputs` and `params`.
+  Parameters have a name, type, class name and default value. Enumerate
+  node types with `get_node_type_count()` or use the `NODE_*` constants.
+- Set parameters with `set_node_param(node, index, value)` or
+  `set_node_param_by_name(node, "value", 2.0)` for a constant.
+  Numeric parameters accept floats, integers and booleans. A missing numeric
+  value reads as zero. Noise and curve nodes start with a resource. Supply
+  an `Image` for image nodes before compiling.
+- For an `Expression`, use `set_expression_node_inputs(node,
+  PackedStringArray(["a", "b"]))` before setting its `expression` parameter.
+  Disconnect wires before renaming its inputs.
+- To reuse a calculation, make another `VoxelGraphFunction`. This fragment
+  adds a call to a function that doubles `height`. Connect the call's
+  output to a downstream input to use the result.
 
   ```gdscript
   var twice := VoxelGraphFunction.new()
@@ -174,34 +198,27 @@ terrain.set_generator(graph)   # a sphere of radius 8 at the origin
   function.set_node_default_input_by_name(call, "height", 3.0)
   ```
 
-  The call has the inputs and outputs of the function, named as it names
-  them, and an input of the call that nothing feeds is 0 inside. A function
-  cannot call itself, directly or through others. A definition left empty is
-  picked from what the graph has: `input_definitions` and `output_definitions`
-  are `[[name, type name, sub_index], ...]`.
-- `graph_data` holds the whole graph in upstream's format, version 2, and is
-  saved with the resource; a function a node calls is saved with it as a
-  sub-resource. `input_definitions` and `output_definitions` are saved too.
-- `set_node_name` emits `node_name_changed` on the function, and on the
-  generator whose main function it is. A handler may read both.
-- An empty graph generates a sphere of radius 32 at the origin. A graph with
-  a node that cannot be lowered generates nothing, and `compile()` names the
-  node.
+  Functions expose the ports in `input_definitions` and `output_definitions`
+  as `[[name, type_name, sub_index], ...]`. Empty definitions are inferred
+  from the graph. Unassigned call inputs default to zero. Recursive calls
+  are rejected.
+- Saving a resource preserves `graph_data` (version 2), port definitions
+  and nested functions. Renaming a node emits `node_name_changed` on the
+  function and its owning generator. Signal handlers can read both.
+- An empty graph generates a sphere of radius 32 at the origin. For an
+  invalid graph, inspect the node ID and message returned by `compile()`.
 
-### Every node type is computed
+<a id="every-node-type-is-computed"></a>
 
-The last node type the port listed without computing it is
-`SdfSphereHeightmap`: the distance to a sphere whose surface a heightmap
-lifts, read in panoramic projection, which is how a planet is made from an
-equirectangular map. Its `image` is an `Image`; `radius` is 10 and `factor`
-is 1 by default. Far enough from the surface the image is not read, as in
-upstream. An image node's range over a box is what its pixels hold over the
-area the box reaches, so a block over one flat part of a heightmap is filled
-without a sample.
+### Shape a planet from an image
+
+`SdfSphereHeightmap` projects an equirectangular `Image` over a sphere.
+Set `radius` (default 10) and `factor` (default 1) to control the base
+surface and the displacement. Far from the surface, generation can skip
+image reads. Range analysis can also fill a flat part of the map in bulk.
+See [baking maps](#bakes-over-a-sphere) for distant views.
 
 ### The other outputs
-
-A graph writes more than its SDF:
 
 - `OutputType` writes its input, rounded, into the Type channel. A graph
   with a type output and no SDF output is valid, and with
@@ -211,17 +228,18 @@ A graph writes more than its SDF:
 
 `texture_mode` says how the texture outputs are stored.
 `TEXTURE_MODE_MIXEL4`, the default, keeps four indices and four weights of 4
-bits in the Indices and Weights channels; `TEXTURE_MODE_SINGLE` keeps the
-layer of the highest weight. Where a block comes out air the texture outputs
-are skipped: there is no matter to give a texture to. The rules are
-upstream's: one SDF output, one type output, and either weight outputs, each
-on its own layer, or one single texture. An SDF or a type output is
-required, and `compile()` says so when there is none.
+bits in the Indices and Weights channels. `TEXTURE_MODE_SINGLE` keeps the
+layer of the highest weight. Air blocks skip texture writes.
+A graph needs an SDF or type output, with at most one of each. Choose
+either a single texture or weights on distinct layers.
+
+Start a new graph for this blocky planet. Use a library with solid models
+at indices 1 and 2.
 
 ```gdscript
-# A blocky planet: one type within 6 of the origin, another within 16, and
-# air around. A select gives its first input where the value tested is
-# below its threshold, and its second elsewhere.
+var graph := VoxelGeneratorGraph.new()
+var function := graph.get_main_function()
+# Select the core inside radius 6, the shell out to 16, then air.
 var small: int = function.create_node(function.NODE_SDF_SPHERE, Vector2.ZERO, 0)
 function.set_node_default_input_by_name(small, "radius", 6.0)
 var big: int = function.create_node(function.NODE_SDF_SPHERE, Vector2.ZERO, 0)
@@ -236,137 +254,69 @@ function.add_connection(small, 0, core, 2)
 function.add_connection(shell, 0, core, 1)
 var output: int = function.create_node(function.NODE_OUTPUT_TYPE, Vector2.ZERO, 0)
 function.add_connection(core, 0, output, 0)
+assert(graph.compile()["success"])
 ```
-
-Two node type constants are bound that upstream's enum has but its binding
-leaves out: `NODE_OUTPUT_TYPE`, without which a script could not name the
-type output, and `NODE_CLAMP_C`.
 
 ### Performance tuning
 
-The properties under "Performance Tuning" reach the generator, and one
-changed while a terrain runs holds from the next block on:
+Changing these settings affects subsequent blocks. Test changes with
+`debug_measure_microseconds_per_voxel` and inspect the resulting surface.
 
-- `sdf_clip_threshold` (1.5): a section of a block whose SDF range lies
-  entirely beyond it, times the LOD stride, is filled with one value, 100 or
-  -100, without a sample. The consequence is upstream's: a tool that assumes
-  a coherent SDF misbehaves where the clipping starts. A high value turns it
-  off.
-- `use_subdivision` and `subdivision_size` (on, 16): a block whose size is a
-  multiple of the size is analysed in sections of it, so that a block the
-  surface crosses still has its far parts filled.
-- `use_xz_caching` (on): the parts of the graph that read only X and Z are
-  computed on the first slice of a section and kept for the next ones.
-- `debug_block_clipping` (off): the clipped sections are filled the other
-  way round, so that they show.
-- `texture_mode`, above.
-
-- `use_optimized_execution_map` (on): a section runs only the nodes that
-  the outputs gathered there need. One nothing reads is left out, as are
-  the weights of a texture in a section where the SDF is all air. A node
-  the analysis gives one value over the section, a constant or what it
-  feeds, is computed on the first row only. Upstream fills the buffer of
-  such a node with the one value; this port keeps what the node computed,
-  so that a block is the same to the bit with the map on and off.
+| Setting | Default | Effect |
+|---|---|---|
+| `sdf_clip_threshold` | `1.5` | Sections entirely beyond this distance times the LOD stride receive ±100. Raise the threshold when a tool needs continuous distances far from the surface. |
+| `use_subdivision`, `subdivision_size` | `true`, `16` | Analyze smaller sections when the block size is divisible by the section size. |
+| `use_xz_caching` | `true` | Reuse calculations that only depend on X and Z across Y slices. |
+| `debug_block_clipping` | `false` | Reverse the fill sign to reveal clipped regions. |
+| `use_optimized_execution_map` | `true` | Skip unused nodes and texture weights in air. Reuse section constants after the first row. |
+| `texture_mode` | `TEXTURE_MODE_MIXEL4` | Select how to store texture outputs. |
 
 ### The noise nodes
 
-A node that takes a noise gives what its resource gives:
+| Nodes | Resource | Result |
+|---|---|---|
+| `Noise2D`, `Noise3D`, `FastNoise2D`, `FastNoise3D` | Godot `FastNoiseLite` or `ZN_FastNoiseLite` | Noise at the input position with the resource's fractal and warp settings. |
+| `FastNoise2_2D`, `FastNoise2_3D` | `FastNoise2` | Scalar noise including terrace and remap. See [compatibility](#fastnoise2-compatibility). |
+| `FastNoiseGradient2D`, `FastNoiseGradient3D` | `ZN_FastNoiseLiteGradient` | Warped coordinates, one output per axis. |
+| `Spots2D`, `Spots3D` | `ZN_SpotNoise` | Spot pattern. |
 
-- `Noise2D` and `Noise3D` take Godot's `FastNoiseLite`; `FastNoise2D` and
-  `FastNoise3D` take the port's `ZN_FastNoiseLite`. Both take either resource,
-  and the two are the same noise, setting for setting: every kind, every
-  fractal and every cellular return type agree to the last digits, and so does
-  the domain warp each one may carry. `FastNoise2_2D` and `FastNoise2_3D` take
-  a `FastNoise2`, its terrace and its remap included.
-- `FastNoiseGradient2D` and `FastNoiseGradient3D` take a
-  `ZN_FastNoiseLiteGradient` and give where the gradient moves the position,
-  one output per axis. That is the domain warp of Godot's `FastNoiseLite`. The
-  two start from different fractal settings: a gradient from 3 octaves, a
-  lacunarity of 2 and a gain of 0.5, Godot's warp from 5 octaves and a
-  lacunarity of 6. Set the same, they move a position to the same bits in 2D
-  and within the last bits in 3D.
-- `Spots2D` and `Spots3D` take a `ZN_SpotNoise`.
+When matching a domain warp, set the octaves, lacunarity and gain explicitly.
+A gradient starts at 3 octaves, lacunarity 2 and gain 0.5. Godot's warp
+starts at 5 octaves and lacunarity 6. Run `cargo test -p voxel-core --test
+fastnoise_parity` from `rust/` to compare the vendored FastNoiseLite
+implementation with the reference samples.
 
-A node without its resource does not lower, and `compile()` names it. The
-range a noise node has over a box is narrower than the whole range of the
-noise near a block, and every value in the block lies in it, so a graph of
-them tells a terrain which blocks are solid and which are air.
+<a id="the-ports-first-model"></a>
 
-The engine under every noise is the FastNoiseLite of the original module, and
-Godot wraps the same C++. The port gives every value of it in the same bits:
-`voxel-core/tests/fastnoise_parity.rs` checks what the engine gives against
-what the original header prints, every kind, fractal, cellular setting,
-rotation and warp, in 2D and in 3D. The published Rust crate it was taken from
-rounded three sums of 3D OpenSimplex2 another way, which that kernel's seams
-turn into visible jumps, so the workspace carries a copy with them as the C++
-has them (`rust/vendor/fastnoise-lite`).
+### Compact graph API and visual editor
 
-### The port's first model
-
-`add_node` and its methods build the same nodes, as the port did before it had
-`VoxelGraphFunction`: a node is appended with the ids of the nodes that feed
-it, and an input that nothing feeds reads 0. A graph made either way is one
-graph.
-
-!!! note "Status: editor is a GraphEdit addon"
-    Enable `addons/voxel_graph_editor` in the smoke-test project, select a
-    `VoxelGeneratorGraph`, and use the **Voxel Graph** bottom panel. Apply
-    writes the canvas through `add_node`; Compile samples SDF at a point.
-    `set_graph_json` / `get_graph_json` use the compact `{"nodes":[...]}`
-    list, a lowered graph with its function nodes expanded. Assigning the
-    resource to `VoxelTerrain.generator` uses `GraphGenerator` — it does not
-    silently become Waves.
+`add_node` appends nodes by input ID to the same graph you get from
+`get_main_function()`. Pass `-1` for unused connections. For a visual editor,
+enable `addons/voxel_graph_editor` in the smoke project and select a
+`VoxelGeneratorGraph`. In the **Voxel Graph** bottom panel, **Apply** writes
+the canvas through `add_node` and **Compile** samples a point. Compact JSON
+expands function calls. Save the resource to preserve the original functions.
 
 | Method | Notes |
 |---|---|
 | `get_main_function()` | The `VoxelGraphFunction` that is the graph. |
 | `clear_graph()` | Remove all nodes. |
-| `add_node(kind, a, b, c, d, value)` | Append a node; returns its id (pass ids as ports of later nodes, `-1` = unconnected). Kinds: `InputX`, `InputY`, `InputZ`, `Constant` (uses `value`), `Add`/`Subtract`/`Multiply`/`Divide`/`Min`/`Max`, `Sin`/`Cos`/`Abs`/`Sqrt`/`Floor`/`Fract`, `SdfPlane`, `SdfSphere` (`a`=x, `b`=y, `c`=z, `d`=radius), `SdfBox` (`value` = cube half-extent), `SdfUnion`/`SdfSubtract`, `SdfSmoothUnion`/`SdfSmoothSubtract` (`value` = smoothness), `Noise2D`/`Noise3D`, `OutputSdf`. Returns `-1` for unknown kinds. |
-| `add_expression_node(expr, x, y, z)` | Expression node; variables `x`/`y`/`z` bind to the given port ids. |
+| `add_node(kind, a, b, c, d, value)` | Append a node and return its ID (pass ids as ports of later nodes, `-1` = unconnected). Supported kinds include `InputX`, `InputY`, `InputZ`, `Constant` (uses `value`), `Add`/`Subtract`/`Multiply`/`Divide`/`Min`/`Max`, `Sin`/`Cos`/`Abs`/`Sqrt`/`Floor`/`Fract`, `SdfPlane`, `SdfSphere` (`a`=x, `b`=y, `c`=z, `d`=radius), `SdfBox` (`value` = cube half-extent), `SdfUnion`/`SdfSubtract`, `SdfSmoothUnion`/`SdfSmoothSubtract` (`value` = smoothness), `Noise2D`/`Noise3D`, `OutputSdf`. Returns `-1` for unknown kinds. |
+| `add_expression_node(expr, x, y, z)` | Expression node. Variables `x`/`y`/`z` bind to the given port ids. |
 | `add_image2d_node(width, height, fill, x, y)` | Image2D node filled with `fill`, sampled at ports `x`/`y`. |
 | `get_graph_node_count()` | Nodes in the graph under construction. |
 | `compile_graph()` | `true` if the graph compiles (no cycles / dangling ports). |
 | `get_graph_json()` / `set_graph_json(json)` | Compact interchange. `set_graph_json` parses `{"nodes":[{"kind":...,"a":...,"value":...}]}`. |
-| `sample_sphere_sdf(cx, cy, cz, r, px, py, pz)` | Standalone helper: builds a sphere-SDF graph and samples it. Negative = inside, `NaN` on compile failure. |
+| `sample_sphere_sdf(cx, cy, cz, r, px, py, pz)` | Builds a sphere-SDF graph and samples it. Negative inside. Returns `NaN` on compile failure. |
 | `compile()` | Compiles and returns `{success, node_id, message}`. |
 | `generate_block(out_buffer, origin_in_voxels, lod)` | Runs the graph into a `VoxelBuffer`. |
 | `debug_analyze_range(min_pos, max_pos)` | Interval estimate of the SDF over a box, as `Vector2(min, max)`. |
-| `raycast_sdf_approx(ray_origin, ray_end, stride)` | Distance along the ray where the SDF first turns negative, within `stride`; `-1.0` when it never does. |
+| `raycast_sdf_approx(ray_origin, ray_end, stride)` | Distance along the ray where the SDF first turns negative, within `stride`. Returns `-1.0` when it never does. |
 | `generate_image_from_sdf(im, transform, size)` | Writes the SDF over a plane into a float image. |
 | `bake_sphere_bumpmap(im, ref_radius, sdf_min, sdf_max)` | Height map of the SDF over a sphere, in panorama projection. |
 | `bake_sphere_normalmap(im, ref_radius, strength)` | Normal map of the same surface. |
 | `debug_load_waves_preset()` | Replaces the graph with a built-in sin-waves terrain. |
 | `debug_measure_microseconds_per_voxel(use_singular_queries)` | Indicative timing of the graph. |
-
-### Bakes over a sphere
-
-A generator that makes a planet can bake two maps a shader uses to sharpen
-it seen from far away. Both sample the graph's signed distance on the sphere
-of `ref_radius` around the origin and write an image in panorama projection:
-the image wraps the sphere once along its width, with the south pole on its
-top row and the north pole on its bottom row.
-
-`bake_sphere_bumpmap(im, ref_radius, sdf_min, sdf_max)` writes a height map:
-each pixel is the distance brought from `sdf_min..sdf_max` to `0..1` and
-turned around, so the brighter it is, the closer the surface.
-`bake_sphere_normalmap(im, ref_radius, strength)` writes a normal map: each
-normal comes from the distance at the pixel and half a pixel east and north
-of it, and a normal pointing straight out of the sphere is `(0.5, 0.5, 1)`.
-The greater `strength`, the more a slope tilts the normals; a negative value
-turns them the other way.
-
-```gdscript
-# `graph` makes a planet: its signed distance is negative inside it.
-var bump := Image.create(256, 256, false, Image.FORMAT_RF)
-graph.bake_sphere_bumpmap(bump, 500.0, -30.0, 30.0)
-var normals := Image.create(256, 256, false, Image.FORMAT_RGBAF)
-graph.bake_sphere_normalmap(normals, 500.0, 1.0)
-```
-
-The image must not be compressed, and may have at most 65 536 pixels, as for
-`generate_image_from_sdf`. A graph that does not compile or has no SDF
-output writes nothing.
 
 ```gdscript
 # Smooth-union of a plane at y=0 and a sphere of radius 10 at the origin.
@@ -384,52 +334,74 @@ assert(graph.compile_graph())
 terrain.set_generator(graph)   # drives VoxelTerrain
 ```
 
+### Bakes over a sphere
+
+Both bakes sample signed distance on a sphere of `ref_radius` around the
+origin. The panorama wraps once along its width, with south at the top and
+north at the bottom.
+
+- `bake_sphere_bumpmap` maps `sdf_min..sdf_max` to `1..0`.
+- `bake_sphere_normalmap` compares each sample with offsets half a pixel east
+  and north. A radial normal maps to `(0.5, 0.5, 1)`. Increase `strength` to
+  emphasize slopes or use a negative value to invert them.
+
+```gdscript
+# Use a compiled SDF graph with a planet of radius 500.
+var bump := Image.create(256, 256, false, Image.FORMAT_RF)
+graph.bake_sphere_bumpmap(bump, 500.0, -30.0, 30.0)
+var normals := Image.create(256, 256, false, Image.FORMAT_RGBAF)
+graph.bake_sphere_normalmap(normals, 500.0, 1.0)
+```
+
+Use uncompressed images of at most 65,536 pixels, as for
+`generate_image_from_sdf`. A graph that does not compile or has no SDF
+output writes nothing.
+
 ## VoxelGeneratorImage
 
-Heightmap terrain from an image: the red channel of each pixel becomes
-terrain height, `height = height_start + red * height_range`. With
-`channel = 1` (SDF) it produces smooth terrain for the transvoxel mesher; with
-`channel = 0` (Type) it fills blocky voxels for the [cubes
-mesher](meshers.md) — a Minecraft-style world from any heightmap image.
+Each red component sets a column height using
+`height_start + red * height_range`. Choose `CHANNEL_SDF` for smooth
+terrain or `CHANNEL_TYPE` for a [block library](meshers.md#voxelmesherblocky).
 
 | Property | Type | Default | Notes |
 |---|---|---|---|
 | `image` | `Image` | `null` | The heightmap. Assigned through the property, or `set_image`. |
-| `height_range` | float | `200.0` | Vertical extent; pixel values `0..1` scale by this. |
-| `height_start` | float | `-50.0` | World Y that a black pixel maps to. |
-| `channel` | int | `1` | Output channel: `0` = Type (blocky), `1` = SDF (smooth). |
-| `iso_scale` | float | `1.0` | Homothety applied to the signed distance. |
-| `offset` | `Vector2i` | `Vector2i(0, 0)` | Offset of the block-aligned chunk origins. |
+| `height_range` | float | `200.0` | Vertical extent. Pixel values `0..1` scale by this. |
+| `height_start` | float | `-50.0` | Local Y that a black pixel maps to. |
+| `channel` | int | `1` | `0` for Type or `1` for SDF. |
+| `iso_scale` | float | `1.0` | Multiplier for the signed distance. |
+| `offset` | `Vector2i` | `Vector2i(0, 0)` | XZ offset in voxels. |
 | `repeat` | bool | `true` | Tile the image beyond its edges instead of clamping to the last pixel. |
 | `blur_enabled` | bool | `false` | Smooth the heights with a 5-tap plus-shaped kernel before generating. |
 
 | Method | Notes |
 |---|---|
-| `set_image(image)` | Load heights from a Godot `Image`, its red channel per pixel. Returns `false` for empty or compressed images. |
+| `set_image(image)` | Use red values from an uncompressed Godot `Image`. Pass `null` to clear it. |
+| `set_image_checked(image)` | Returns `false` for an empty or compressed image. |
 | `set_heights(data, width, height)` | Load heights from raw bytes (`0..255`), row-major. Returns `false` if `data.size() != width * height`. |
 | `has_image()` | Whether an image/heightmap is loaded. |
 
 ## VoxelGeneratorScript
 
-A generator written in GDScript: extend the class and override what the
-engine calls. It calls `_generate_block` on its paging threads, several at
-once, so anything two calls share is guarded with a `Mutex`.
+Build from `rust/` with `cargo build -p voxel-gdext --features script-callbacks`
+and [install that library](setup/loading_in_godot.md). Paging workers can
+call the same resource concurrently. Guard shared state with a `Mutex` and
+keep scene-tree operations on the main thread.
 
-!!! note
-    Only in a build with the cargo feature `script-callbacks`:
-    `cargo build -p voxel-gdext --features script-callbacks`. Calling a script
-    from the paging threads guards every call into the extension, so a plain
-    build leaves the class out.
+Use the actual buffer dimensions and the LOD stride. This keeps the ground at
+Y = 4 across levels of detail.
 
 ```gdscript
 extends VoxelGeneratorScript
 
 # A flat ground at y = 4.
 func _generate_block(out_buffer: VoxelBuffer, origin_in_voxels: Vector3i, lod: int) -> void:
-    for y in 16:
-        var sdf := float(origin_in_voxels.y + y) - 4.0
-        for z in 16:
-            for x in 16:
+    var size := out_buffer.get_size()
+    var stride := 1 << lod
+    for z in size.z:
+        for x in size.x:
+            for y in size.y:
+                var sdf := float(origin_in_voxels.y + y * stride) - 4.0
                 out_buffer.set_voxel_f(sdf, x, y, z, VoxelBuffer.CHANNEL_SDF)
 
 func _get_used_channels_mask() -> int:
@@ -438,17 +410,16 @@ func _get_used_channels_mask() -> int:
 
 | Member | Kind | Notes |
 |---|---|---|
-| `_generate_block(out_buffer, origin_in_voxels, lod)` | virtual | Fills `out_buffer`, an empty 16³ buffer whose origin in voxels is `origin_in_voxels`. Without it the generator makes nothing, and says so once. |
+| `_generate_block(out_buffer, origin_in_voxels, lod)` | virtual | Fills `out_buffer`, a fresh buffer whose origin in voxels is `origin_in_voxels`. Without it the generator makes nothing, and says so once. |
 | `_get_used_channels_mask()` | virtual | The channels the generator writes. |
 
 Game code can call `generate_block(buffer, origin, lod)` on this resource.
 The wrapper calls `_generate_block` with a fresh buffer in the requested
 format and transfers its contents back to the caller.
 
-A script is slower than the built-in generators, which run natively: filling
-a 16³ block voxel by voxel takes a script about 0.7 ms in release, on the
-paging threads. A world that must load fast is better generated by the
-built-in generators or by `VoxelGeneratorGraph`.
+For large view distances, measure block generation time. Per-voxel GDScript
+calls cross the extension boundary. Native generators and compiled graphs
+keep that loop in Rust.
 
 ## FastNoise2 compatibility
 
@@ -470,15 +441,12 @@ own scale and transforms. Invalid data clears the previous result. Limits
 are 24 KiB of base64, 256 nodes, depth 24, 32 octaves and 4096 estimated
 evaluation units per sample after accounting for repeated references.
 
-
 Graph range analysis keeps the full interval for these sources to avoid
 discarding valid samples.
 
 ## Base classes
 
-`VoxelGenerator` and `VoxelStream`/`VoxelMesher` base resources exist for API
-parity with the original C++ module (each exposes `get_category()`). In this
-port the concrete generators are standalone `Resource` subclasses — they do
-not inherit from `VoxelGenerator` in the class hierarchy — and each carries the
-base's surface itself. A property typed with such a base (`VoxelTerrain.generator`,
-for one) takes any `Resource` here, and the terrain checks what it is given.
+Rivenfjord registers `VoxelGenerator`, `VoxelStream` and `VoxelMesher` for
+API compatibility. Concrete generators are independent `Resource` classes.
+Type a variable that holds different generators as `Resource`, or use the
+specific class for its methods. The terrain validates resources on assignment.

@@ -1,147 +1,130 @@
 # Editing voxels
 
-!!! note "Status"
-    - **Works:** single-voxel SDF edits on `VoxelTerrain`
-      (`set_voxel_sdf` / `get_voxel_sdf`) with automatic re-meshing; the
-      standalone `VoxelToolBuffer` (sphere/box/set/get on a buffer); and a
-      live `VoxelToolTerrain` or `VoxelToolLodTerrain` (obtained via
-      `get_voxel_tool()`) with sphere/box/hemisphere/smooth/paste, paths,
-      per-voxel metadata, and tags-aware blocky random-tick — all batched per
-      overlapping data block.
-    - Modifier nodes (`VoxelModifierSphere`, `VoxelModifierMesh`) change the
-      terrain a `VoxelLodTerrain` generates, and can be applied to a buffer by
-      hand. The single-LOD `VoxelTerrain` does not apply them.
-    - A mesh baked with `VoxelMeshSDF` is a brush for every `VoxelTool`
-      (`do_mesh`).
+Pick the target before choosing a brush. `get_voxel_tool()` returns the
+tool for a [standalone buffer](#voxeltoolbuffer), a `VoxelTerrain` or a
+`VoxelLodTerrain`. For a shape that should move with a node, use an
+[SDF modifier](#sdf-modifier-nodes) under `VoxelLodTerrain`.
 
 ## Editing the live terrain
 
-`VoxelTerrain` exposes direct SDF voxel access. SDF semantics: negative =
-solid, positive = empty. Writes mark the containing block dirty, and the block
-is re-meshed on the next process tick.
+Start with a smooth [terrain and viewer](terrain_setup.md). Call this
+function after the terrain is ready. It returns `false` if the required
+blocks have yet to load. Retry on a later frame while the viewer is nearby.
 
 ```gdscript
-# Raise a solid bump around world position (100, 40, 100).
-for x in range(-4, 5):
-    for z in range(-4, 5):
-        $Terrain.set_voxel_sdf(100 + x, 40, 100 + z, -2.0)
-
-# Read back.
-print($Terrain.get_voxel_sdf(100, 40, 100))   # ≈ -2.0
+func carve(terrain: VoxelTerrain, world_point: Vector3) -> bool:
+    var tool := terrain.get_voxel_tool()
+    if tool == null:
+        return false
+    var center := terrain.to_local(world_point)
+    var radius := 4.0
+    var extent := Vector3.ONE * (radius + 2.0)
+    var low := (center - extent).floor()
+    var high := (center + extent).ceil()
+    if not tool.is_area_editable(AABB(low, high - low)):
+        return false
+    tool.channel = VoxelBuffer.CHANNEL_SDF
+    tool.mode = VoxelToolTerrain.MODE_REMOVE
+    tool.do_sphere(center, radius)
+    return true
 ```
 
-`set_voxel_sdf()` returns `true` when the write landed, `false` if the terrain
-core is not initialised or the block is not loaded. For picking/selection use
-`raycast()` — see [physics & collision](physics_collision.md).
+Brush coordinates are local to the terrain. Use a world-space point from
+a physics query or the camera ray at the [tool hit distance](physics_collision.md#raycasting-against-terrain).
+A sphere needs two extra voxels on every side for blending. For a single
+sample on `VoxelTerrain`, use `set_voxel_sdf(x, y, z, value)` and
+`get_voxel_sdf(x, y, z)`. Negative values are solid and positive values are
+air. The setter returns `false` if the core or block is unavailable.
+
+Edits trigger remeshing. Visible meshes and [collision shapes](physics_collision.md)
+can update later. Use a [save tracker](streams.md#saving-edits) when the
+edit must survive a restart.
 
 ## What a tool is
 
-Every tool answers the surface of `VoxelTool`, with these properties:
+Each tool keeps its own channel, blend mode and brush settings. Set the
+channel explicitly before painting. For block models, set `value` to a
+valid [library index](meshers.md#blocky-models-and-types).
 
 | Property | Default | Notes |
 |---|---|---|
-| `channel` | `0` | The channel every operation reads and writes: `VoxelBuffer.CHANNEL_TYPE` (0), `CHANNEL_SDF` (1), ... |
-| `mode` | `0` | How a brush blends: `MODE_ADD` (0), `MODE_REMOVE` (1), `MODE_SET` (2) or `MODE_TEXTURE_PAINT` (3). |
-| `value` / `eraser_value` | `0` | What a Set, or a Remove, writes on a channel other than SDF. |
-| `sdf_scale` / `sdf_strength` | `1.0` | Scale of a brush's distance, and how much of it an Add or a Remove blends in. |
+| `channel` | `0` | The active channel. Use `VoxelBuffer.CHANNEL_TYPE` (0) or `CHANNEL_SDF` (1) for terrain edits. |
+| `mode` | `0` | Select `MODE_ADD` (0), `MODE_REMOVE` (1), `MODE_SET` (2) or `MODE_TEXTURE_PAINT` (3). |
+| `value` / `eraser_value` | `0` | Values written by add/set and remove on non-SDF channels. |
+| `sdf_scale` / `sdf_strength` | `1.0` | Scale the brush distance and control how much it affects the existing field. |
 
 | Method | Notes |
 |---|---|
-| `do_sphere(center, radius)` / `do_box(begin, end)` / `do_point(pos)` | Brushes: a sphere, a box whose two corners are included, one voxel. |
-| `do_path(points, radii)` | A tube along a polyline: one radius per point, and both arrays the same length. |
-| `grow_sphere(sphere_center, sphere_radius, strength)` / `smooth_sphere(sphere_center, sphere_radius, blur_radius)` | Grows the surface outward; blurs the SDF over a box, across block boundaries. |
+| `do_sphere(center, radius)` / `do_box(begin, end)` / `do_point(pos)` | Paint a sphere, an inclusive box or a single voxel. |
+| `do_path(points, radii)` | Paint a tube along a polyline. Supply one radius per point. |
+| `grow_sphere(sphere_center, sphere_radius, strength)` / `smooth_sphere(sphere_center, sphere_radius, blur_radius)` | Grow the surface or blur the SDF across block boundaries. |
 | `do_mesh(mesh_sdf, transform, isolevel = 0.0)` | Paints a mesh baked with `VoxelMeshSDF` (see below). |
 | `paste(dst_pos, src_buffer, channels_mask)` / `paste_masked(...)` / `copy(src_pos, dst_buffer, channels_mask, with_metadata)` | Move blocks of voxels between buffers and the target. |
 | `get_voxel(pos)` / `get_voxel_f(pos)` / `set_voxel(pos, v)` / `set_voxel_f(pos, value)` | Single voxels on the tool's channel. |
-| `set_voxel_metadata(pos, value)` / `get_voxel_metadata(pos)` / `for_each_voxel_metadata_in_area(voxel_area, callback)` | Per-voxel metadata: nil/int/float/String/PackedByteArray and the usual Variants; nil clears. |
-| `is_area_editable(box)` | Whether an edit over the whole `box` will go through. |
+| `set_voxel_metadata(pos, value)` / `get_voxel_metadata(pos)` / `for_each_voxel_metadata_in_area(voxel_area, callback)` | Read or write metadata. Use `null` to clear it. |
+| `is_area_editable(box)` | Whether the required area is available for editing. |
 | `raycast(origin, direction, max_distance, collision_mask)` | A `VoxelRaycastResult` — see [physics & collision](physics_collision.md). |
-
-A brush over an area that is not editable is refused with a warning and
-changes nothing.
 
 ## VoxelToolBuffer
 
-A tool over its own `VoxelBuffer`, obtained from the buffer: it does not edit a
-live terrain. What lies outside the buffer is left alone.
+Use a buffer to prepare shapes or test a brush without a scene. Buffer
+tools clip edits at the edges. Transfer the result to loaded terrain with
+`paste`.
 
 ```gdscript
 var buffer := VoxelBuffer.new()
 buffer.create(32, 32, 32)
 var tool := buffer.get_voxel_tool()
 tool.channel = VoxelBuffer.CHANNEL_SDF
-tool.do_sphere(Vector3(16, 16, 16), 8.0)        # MODE_ADD: a blob
+tool.do_sphere(Vector3(16, 16, 16), 8.0)        # Add a solid sphere
 tool.mode = tool.MODE_REMOVE
 tool.do_sphere(Vector3(16, 20, 16), 4.0)        # take part of it away
-tool.mode = tool.MODE_SET
+tool.mode = tool.MODE_ADD
 tool.do_box(Vector3i(0, 0, 0), Vector3i(31, 2, 31))   # a slab
 print(tool.get_voxel_f(Vector3i(16, 16, 16)))
 ```
 
-Use it for precomputing volumes or tests. To apply a prepared buffer to a
-live terrain, use `paste` (below).
-
 ## VoxelToolTerrain and VoxelToolLodTerrain
 
-Obtained from a terrain via `get_voxel_tool()`; edits the live terrain,
-batched into one storage transaction per overlapping data block.
+A live terrain batches writes by data block. In streaming mode, every block
+in the brush bounds must be loaded. A `VoxelLodTerrain` also needs the
+parent blocks that receive downscaled edits. Check `is_area_editable` on
+the full area, including padding. A terrain rejects a brush outside its
+editable area. For editing a world away from the viewer, see
+[sparse full-load mode](streams.md#sparse-full-load-mode).
 
-A terrain streams, so an edit needs the blocks it touches to be loaded. On a
-`VoxelLodTerrain` the edit also reaches the parent levels, so those blocks
-must be loaded too: a block that just arrived answers `false` to
-`is_area_editable` until they have. Wait for `true` before editing an area a
-viewer has just come into view of.
-
-```gdscript
-var tool := terrain.get_voxel_tool()
-tool.channel = VoxelBuffer.CHANNEL_SDF
-var area := AABB(Vector3(100, 40, 100) - Vector3(8, 8, 8), Vector3(16, 16, 16))
-if tool.is_area_editable(area):
-    tool.mode = tool.MODE_ADD
-    tool.do_sphere(Vector3(100, 40, 100), 8.0)
-```
-
-An edit made on a terrain that has no stream is kept in memory for as long as
-the terrain lives: it is still there when its block is loaded again.
+Without a stream, edits survive paging out and back in while the terrain
+lives.
 
 | Method | Notes |
 |---|---|
 | `do_hemisphere(center, radius, flat_direction, smoothness = 0.0)` | A sphere cut by the plane through `center` normal to `flat_direction`. |
-| `set_voxel_metadata(position, value)` / `get_voxel_metadata(position)` | Per-voxel metadata (nil/int/float/String/PackedByteArray; nil clears). |
+| `set_voxel_metadata(position, value)` / `get_voxel_metadata(position)` | Examples include int, float, String and PackedByteArray. Use `null` to clear. |
 | `for_each_voxel_metadata_in_area(aabb, callback)` | Visit metadata in a `[min, max)` box (inverted boxes are empty). |
-| `run_blocky_random_tick(aabb, count, callback, batch, tags_mask)` | Tick random-tickable blocky voxels matching `tags_mask`; the scan budget bounds candidates. |
+| `run_blocky_random_tick(aabb, count, callback, batch, tags_mask)` | Tick random-tickable blocky voxels matching `tags_mask` within a scan budget. |
 
-Smoothing reads the brush area and its `blur_radius` border before writing.
-That whole area must be loaded; otherwise the operation makes no changes. The
-source snapshot is limited to 16,777,216 voxels;
-oversized requests report an error. Only voxels inside the brush sphere are
-changed, including when the sphere crosses a data-block boundary.
+Smoothing also reads a `blur_radius` border. Load the whole area first.
+The source snapshot can contain at most 16,777,216 voxels. Only voxels
+inside the brush sphere change. Remeshing follows the changed voxels at
+each level. Repeating an edit that leaves values unchanged queues no meshes.
 
-After a brush, only the meshes around the voxels whose value changed are
-built again, at every level of detail, whatever the size of the data blocks
-the brush overlaps: a small brush costs a handful of meshes, where one mesh
-per block it touches can be dozens. A brush that writes the values already
-there builds none.
+<a id="brushes-that-do-not-stall-do_sphere_async-and-do_graph"></a>
 
-## Brushes that do not stall: `do_sphere_async` and `do_graph`
+## Large spheres and graph brushes
 
-Both are only on `VoxelToolLodTerrain`.
+`VoxelToolLodTerrain` offers two additional operations.
 
-`do_sphere_async(center, radius)` applies the brush within a sphere without
-stalling the frame. It returns once a first share is applied, and the rest
-follows over the terrain's next updates, rows of at most 8 blocks per share
-inside a time budget, so a large sphere is carved or added over several
-frames. Each share blends the brush over the values found when it applies.
-Upstream runs the edit on a thread instead. The area is refused like
-`do_sphere` when it is not editable.
+- `do_sphere_async(center, radius)` applies an initial portion immediately.
+  Later updates process rows of up to eight blocks within a time budget.
+  Each portion reads the values present when it runs. The whole area must
+  be editable before the operation starts.
+- `do_graph(graph, transform, area_size)` runs a graph as a brush. Its
+  `InputSdf` node receives the current distance at each voxel. The tool
+  blends `OutputSdf` with that distance using `sdf_strength`. Use `Min` for
+  union. The transform places, rotates and scales the area in local voxels.
 
-`do_graph(graph, transform, area_size)` uses a `VoxelGeneratorGraph` as a
-brush, which lets a brush be programmed. The graph reads the terrain's signed
-distance at each voxel through its `InputSdf` node, and what its `OutputSdf`
-returns replaces it, blended by `sdf_strength`. Describe a shape of
-`area_size` voxels (a unit one by default): `transform` places, turns and
-scales it in the terrain's coordinates. For example, an additive sphere
-brush is an `SdfSphere` of radius 1 combined with the input by a `Min`.
+With a ready `lod_terrain` and loaded blocks around the origin, this graph
+adds a sphere eight voxels wide.
 
 ```gdscript
 var graph := VoxelGeneratorGraph.new()
@@ -154,39 +137,37 @@ var sphere := graph.add_node("SdfSphere", x, y, z, one, 0.0)
 var union := graph.add_node("Min", sdf, sphere, -1, -1, 0.0)
 graph.add_node("OutputSdf", union, -1, -1, -1, 0.0)
 
-# A sphere 8 voxels wide, as a brush.
-tool.mode = tool.MODE_ADD
-tool.do_graph(graph, Transform3D(Basis().scaled(Vector3(4, 4, 4)), Vector3(100, 40, 100)), Vector3(2, 2, 2))
+var tool := lod_terrain.get_voxel_tool()
+tool.channel = VoxelBuffer.CHANNEL_SDF
+var placement := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 4.0), Vector3.ZERO)
+tool.do_graph(graph, placement, Vector3.ONE * 2.0)
 ```
 
-The brush may be built the other way too, through `get_main_function()` with
-`create_node` and `add_connection`: both ways edit the same nodes (see
-[VoxelGeneratorGraph](generators.md#voxelgeneratorgraph)). An `InputSdf`
-node reads the terrain's signed distance only through `do_graph`; a graph
-sampled on its own reads 0 there.
+You can also build a brush through [`get_main_function()`](generators.md#voxelgeneratorgraph).
+A standalone generator reads zero from `InputSdf`.
 
-## Floating chunks: `separate_floating_chunks`
+<a id="floating-chunks-separate_floating_chunks"></a>
 
-Only on `VoxelToolLodTerrain`. It turns the floating pieces of terrain inside
-a box into objects of their own:
+## Floating chunks
+
+`VoxelToolLodTerrain.separate_floating_chunks` turns detached groups of
+solid voxels into `RigidBody3D` children of the supplied parent.
 
 ```gdscript
-# The box is in the terrain's own coordinates.
-var bodies: Array = tool.separate_floating_chunks(AABB(Vector3(94, 34, 94), Vector3(12, 12, 12)), self)
+var tool := lod_terrain.get_voxel_tool()
+var box := AABB(Vector3(-6, -6, -6), Vector3(12, 12, 12))
+var bodies := tool.separate_floating_chunks(box, self)
 ```
 
-Every group of solid voxels inside the box that touches none of its borders is
-taken out of the terrain, and comes back as a `RigidBody3D` child of
-`parent_node`, where the island was: with the mesh the terrain's mesher
-builds, a convex collision shape and the terrain's material. A group reaching
-a border stays in the terrain, as it may hang on to land outside the box. The
-bodies start frozen, so they do not catch on the colliders the terrain is
-still updating, and turn rigid 0.2 seconds later.
+Choose a loaded box in terrain-local coordinates. A group touching the
+border stays attached because it could connect to terrain outside the box.
+Each extracted island receives a mesh, the terrain material and a convex
+collision shape. Bodies stay frozen for 0.2 seconds while terrain colliders
+update.
 
-The terrain must have the box loaded, and it is meant for small ones: one
-covering more than 64³ voxels is refused. The SDF channel is read and edited
-whatever `channel` is. A refused box, or one without a floating island, gives
-an empty array and changes nothing.
+The operation reads and edits SDF regardless of `channel` and rejects
+boxes larger than 64³ voxels. A rejected box or a box without detached
+groups returns an empty array.
 
 When the terrain's material is a `ShaderMaterial` whose shader declares
 `u_block_local_transform`, each chunk gets its own copy of it, with the
@@ -194,42 +175,35 @@ parameter set to the position of the chunk in the terrain.
 
 ## SDF modifier nodes
 
-A modifier blends a shape into the SDF terrain. Add one as a child of a
-`VoxelLodTerrain`: every block that terrain generates comes out with the shape
-added or removed. The terrain must be smooth (SDF).
+Add a modifier as a child of a smooth `VoxelLodTerrain`. It adds or removes
+a shape during generation. Changing or moving it regenerates affected
+procedural blocks at every level. Edited blocks and blocks loaded from a
+stream keep their contents. Large updates span multiple frames.
+`VoxelTerrain` ignores modifier nodes.
 
-When the node is added, moved or changed, the loaded blocks it covers are
-regenerated through the generator, at every level of detail. Where the shape
-moves away, the terrain returns to what the generator produces. A hand edit
-always wins: edited blocks, and blocks a stream holds, are not regenerated.
-
-A small modifier is applied at once. A large one is applied over several
-frames, a bounded share per frame, so moving it does not stall the game.
-
-**`VoxelModifierSphere`** — a sphere centered on the node:
+**`VoxelModifierSphere`** centers the sphere on the node.
 
 | Member | Kind | Notes |
 |---|---|---|
 | `radius` | property | Sphere radius in voxels. Default `10.0`. Negative and non-finite values are refused. |
 | `operation` | property | `OPERATION_ADD` (0) = union, `OPERATION_REMOVE` (1) = subtract. |
-| `smoothness` | property | Blend smoothing; `0` = hard edge. |
-| `apply_to_buffer(buffer, origin_x, origin_y, origin_z)` | method | Port extension. Blends the sphere, centered at the node's position, into the SDF channel of `buffer`; `origin_*` is the voxel position of the buffer's first voxel. Returns the number of voxels changed, or `-1` when `buffer` is not a `VoxelBuffer`. |
+| `smoothness` | property | Use `0` for a hard edge. |
+| `apply_to_buffer(buffer, origin_x, origin_y, origin_z)` | method | Blend the sphere into the SDF channel at the supplied buffer origin. Returns the number of voxels changed, or `-1` when `buffer` is not a `VoxelBuffer`. |
 
 **`VoxelModifierMesh`** — a mesh baked with `VoxelMeshSDF` (see below), placed
-by the node's transform, scale included:
+by the node's transform, including scale.
 
 | Member | Kind | Notes |
 |---|---|---|
 | `mesh_sdf` | property | The baked `VoxelMeshSDF`. The terrain only changes inside its bake area. |
-| `isolevel` | property | Offsets the surface of the shape: positive makes it thicker and smoother, negative thinner. Default `0.0`. |
+| `isolevel` | property | Positive offsets thicken the shape. Negative offsets thin it. Default `0.0`. |
 | `operation`, `smoothness` | properties | Same as the sphere. |
-| `apply_to_buffer(...)` | method | Same contract; `-1` when the resource is not baked. |
+| `apply_to_buffer(...)` | method | Returns `-1` for an unbaked resource. |
 
 A resource assigned before it is baked is picked up once its bake exists.
 
-gdext cannot make one extension class inherit another, so the two nodes are
-siblings of `VoxelModifier` rather than its subclasses, and each declares
-`operation` and `smoothness` itself.
+Both nodes expose `operation` and `smoothness` directly. Use their concrete
+types in GDScript.
 
 ```gdscript
 var terrain := VoxelLodTerrain.new()
@@ -238,12 +212,14 @@ var terrain := VoxelLodTerrain.new()
 var hole := VoxelModifierSphere.new()
 hole.radius = 8.0
 hole.operation = VoxelModifierSphere.OPERATION_REMOVE
-hole.position = Vector3(100.5, 39.5, 100.5)
+terrain.generator = VoxelGeneratorFlat.new()
 terrain.add_child(hole)
+terrain.add_child(VoxelViewer.new())
+add_child(terrain)
 ```
 
 ```gdscript
-# Port extension: the same shape, blended into a buffer by hand.
+# Apply the same shape to a standalone buffer.
 var buffer := VoxelBuffer.new()
 buffer.create(32, 16, 32)
 buffer.set_channel_depth(VoxelBuffer.CHANNEL_SDF, VoxelBuffer.DEPTH_32_BIT)
@@ -257,13 +233,10 @@ sphere.free()
 
 ## Baking a mesh into an SDF
 
-`VoxelMeshSDF` bakes a closed mesh into a signed distance field, stored in a
-`VoxelBuffer`. Assign a `mesh`, then call `bake()` (on the calling thread) or
-`bake_async(scene_tree)`, which bakes on another thread, is checked once a
-frame of that tree so the game keeps running, and emits `baked` when done.
-`is_baked()` and
-`is_baking()` tell the state, `get_aabb()` the baked area and
-`get_voxel_buffer()` the distances, in the SDF channel.
+Assign a closed `Mesh` to `VoxelMeshSDF.mesh`. Call `bake()` synchronously
+or `bake_async(get_tree())` to bake on a worker and receive the `baked`
+signal. Check `is_baking()` and `is_baked()` for progress, `get_aabb()` for
+the bake bounds and `get_voxel_buffer()` for the resulting SDF.
 
 | Member | Default | Notes |
 |---|---|---|
@@ -277,17 +250,23 @@ frame of that tree so the game keeps running, and emits `baked` when done.
 `debug_check_sdf(mesh)` returns up to two cells whose distance disagrees with
 the mesh, as a flat array of positions and triangles, or an empty array.
 
-Every `VoxelTool` paints the baked mesh with `do_mesh(mesh_sdf, transform,
-isolevel = 0.0)`: where the mesh is inside, the terrain becomes solid, and the
-rest of the buffer is left alone. `VoxelModifierMesh` does the same on the
-terrain a node generates.
+Use `do_mesh(mesh_sdf, transform, isolevel)` to apply the baked brush in
+the current mode. This example starts with an empty buffer. You can also
+assign the same resource to `VoxelModifierMesh`.
 
 ```gdscript
 var mesh_sdf := VoxelMeshSDF.new()
-mesh_sdf.mesh = load("res://rock.tscn").mesh  # any closed Mesh resource
+var box := BoxMesh.new()
+box.size = Vector3.ONE * 8.0
+mesh_sdf.mesh = box
+mesh_sdf.cell_count = 32
 mesh_sdf.bake()
+assert(mesh_sdf.is_baked())
 
-var tool: VoxelToolLodTerrain = lod_terrain.get_voxel_tool()
+var buffer := VoxelBuffer.new()
+buffer.create(32, 32, 32)
+var tool := buffer.get_voxel_tool()
 tool.channel = VoxelBuffer.CHANNEL_SDF
-tool.do_mesh(mesh_sdf, Transform3D(Basis(), Vector3(100, 40, 100)))
+tool.do_mesh(mesh_sdf, Transform3D(Basis.IDENTITY, Vector3(16, 16, 16)))
+assert(tool.get_voxel_f(Vector3i(16, 16, 16)) < 0.0)
 ```

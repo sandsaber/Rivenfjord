@@ -16,8 +16,7 @@ then:
     python3 ../api/render_class_reference.py /tmp/class_dump.json \
         > ../../../doc/source/api/class_reference.md
 
-Needs the upstream repository as a git remote or object store, as
-``compare_upstream.py`` does.
+Fetch the pinned C++ reference first, as described in rust/cpp-baseline/README.md.
 """
 
 from __future__ import annotations
@@ -36,63 +35,63 @@ VOID = upstream_api.VOID
 GLOSSES = {
     "VoxelGeneratorScript": "Extend this resource in GDScript to fill voxel blocks on the terrain’s paging threads.",
     "VoxelStreamScript": "Extend this resource in GDScript to load and save blocks on the terrain’s paging threads.",
-    "VoxelBuffer": "A cube of voxels in up to eight channels: what a generator fills, a mesher reads and a tool edits.",
+    "VoxelBuffer": "A rectangular grid of voxels with up to eight channels. Generators fill buffers, meshers read them and tools edit them.",
     "VoxelFormat": "The bit depth of each of the eight channels. `configure_buffer` and `create_buffer` give a buffer those depths.",
     "VoxelColorPalette": "The 256 colors the cubes mesher maps channel values to.",
-    "VoxelCompressedData": "A byte string and the compression it is stored with; `compress_bytes` and `decompress_bytes` convert between them.",
+    "VoxelCompressedData": "Stores compressed bytes. Use `compress_bytes` and `decompress_bytes` to convert a byte array.",
     "VoxelBlockSerializer": "Writes the voxels of a `VoxelBuffer` to bytes and reads them back, compressed or not.",
-    "VoxelRaycastResult": "What the `raycast` of a tool answers: the voxel hit, the one before it, the distance to the surface and the normal of the face entered. Read-only.",
+    "VoxelRaycastResult": "Read-only hit information from a voxel tool, including the hit voxel, previous voxel, surface distance and face normal.",
     "VoxelBlockRaycastResult": "A raycast hit that also keeps the id of the voxel. No tool answers it yet.",
     "VoxelDataBlockEnterInfo": "What `_on_data_block_entered` gives: the position and level of the block, whether its voxels were edited, the voxels, and the peer of the viewer that asked.",
     "VoxelSaveCompletionTracker": "Counts pending and completed blocks for one asynchronous save. Check `is_aborted()` after completion to detect a failed save.",
-    "VoxelTaskIndicator": "Counts the tasks in flight; `is_busy()` is true while there are any.",
-    "VoxelTerrain": "A terrain of one level of detail. It loads, generates, meshes and unloads the blocks around each viewer, and an edit remeshes the blocks it touches.",
-    "VoxelLodTerrain": "A terrain of several levels of detail, split and joined as viewers move.",
-    "VoxelViewer": "What a terrain loads around: its distances set the box, and it says whether it wants meshes and colliders there. A viewer that asks for neither only keeps the data of its box loaded, as a server wants around each of its players.",
+    "VoxelTaskIndicator": "Tracks active tasks. `is_busy()` stays true while work remains.",
+    "VoxelTerrain": "Pages fixed-resolution blocks around each viewer and remeshes affected blocks after edits.",
+    "VoxelLodTerrain": "Streams several levels of detail. Blocks split and merge as viewers move.",
+    "VoxelViewer": "Defines the area that a terrain loads and specifies whether to build visual meshes and colliders. A data-only viewer is useful on a headless server.",
     "VoxelNode": "Use `VoxelTerrain` or `VoxelLodTerrain` in scenes and scripts. Both implement this API directly on `Node3D`. Neither satisfies a `VoxelNode` type annotation. The `NODE_CONVERSION_INCLUDE_*` flags remain available on all three classes.",
-    "VoxelEngine": "The singleton a script names: the threads the terrains work with, their count and what they are doing, and the version. A terrain starts with half the threads of the machine. A plain `Object`.",
-    "VoxelTerrainReplicator": "Carries the edited blocks of a server's terrain to the terrains of its players, as byte frames over a transport a script provides. A server says where each peer watches and polls for its frames; a client takes them.",
-    "VoxelGenerator": "The base of the generators: `generate_block` on it does nothing.",
+    "VoxelEngine": "Godot singleton for thread settings, runtime statistics and version information. Each terrain owns a worker pool.",
+    "VoxelTerrainReplicator": "Tracks changed blocks per peer. The server polls for frames and the client applies them. Your game supplies the transport.",
+    "VoxelGenerator": "Base generator API. Calling `generate_block` on this class alone leaves the buffer unchanged.",
     "VoxelGeneratorFjord": "Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave galleries. Used by the Rivenfjord demo. Query the original terrain with `height_at` and `sdf_at`.",
-    "VoxelGeneratorFlat": "A flat ground: every voxel below `height` is solid.",
-    "VoxelGeneratorWaves": "A ground of waves, by `pattern_size` and `pattern_offset`.",
+    "VoxelGeneratorFlat": "Fills voxels below the configured `height`.",
+    "VoxelGeneratorWaves": "Generates rolling terrain controlled by `pattern_size` and `pattern_offset`.",
     "VoxelGeneratorNoise2D": "A heightmap terrain from a 2D noise, shaped by a curve.",
     "VoxelGeneratorNoise": "A terrain from a 3D noise: `height_start` and `height_range` pick an isosurface of it.",
     "VoxelGeneratorImage": "A terrain whose heights are the red channel of an image.",
-    "VoxelGeneratorHeightmap": "A terrain from a heightmap a script provides.",
-    "VoxelGeneratorGraph": "A terrain from a graph of nodes: the main function `get_main_function` hands out, built node by node, or with the port's first model of a graph (`add_node`, `get_graph_json`).",
-    "VoxelGeneratorMultipass": "Generators applied one after the other in passes. It is not the deferred `VoxelGeneratorMultipassCB` of upstream.",
+    "VoxelGeneratorHeightmap": "Builds a height field from seeded noise. Set `frequency` to control the scale of hills and `height_range` for their vertical extent.",
+    "VoxelGeneratorGraph": "Evaluates a node graph for each block. Edit the graph through `get_main_function()`. The older `add_node` and `get_graph_json` interface remains available.",
+    "VoxelGeneratorMultipass": "Applies generators in sequence. The upstream `VoxelGeneratorMultipassCB` API remains deferred.",
     "FastNoise2": "The noise of FastNoise2, sampled in 2D and 3D and as an image.",
     "ZN_FastNoiseLite": "The noise of FastNoiseLite, with the settings of upstream's own copy of it.",
     "ZN_FastNoiseLiteGradient": "The gradient of a `ZN_FastNoiseLite`, for domain warp.",
     "ZN_SpotNoise": "A noise of scattered spots: cells with a jittered point each, nearest to a position or within an area.",
     "NoisePattern2D": "A 2D noise pattern of a seed and a scale.",
-    "VoxelMesher": "The base of the meshers. `build_mesh` on it answers `null`, as upstream's does.",
-    "VoxelMesherTransvoxel": "The smooth mesher: triangles between the voxels an SDF surface separates, with transitions between levels.",
-    "VoxelMesherCubes": "Cubes, one per voxel: greedily merged, or colored from a palette.",
-    "VoxelMesherBlocky": "The mesher of blocky terrain: the model of a library for each voxel value.",
-    "VoxelBlockyLibrary": "A library of blocky models, one per voxel value: the first should be empty, so that 0 is air.",
-    "VoxelBlockyTypeLibrary": "A library of blocky types. A type has a model and attributes; each combination of their values is one model, and the library gives each a model index in an id map that is saved with it. Index 0 is kept for `air`.",
-    "VoxelBlockyType": "One blocky type: a base model, the attributes that give it variants, and a model for each variant that has one of its own. A variant without one is the base model, turned when the attribute is a rotation.",
-    "VoxelBlockyModel": "The base of the blocky models: color, transparency, collision boxes and mask, and a material and a collision switch per surface. The kinds of models are its siblings here and each carries all of it.",
+    "VoxelMesher": "Base mesher API. Use a concrete mesher to obtain a mesh from `build_mesh`.",
+    "VoxelMesherTransvoxel": "Extracts smooth triangle meshes from signed distances and joins neighbouring levels of detail.",
+    "VoxelMesherCubes": "Builds coloured cube faces with optional greedy merging and palette lookup.",
+    "VoxelMesherBlocky": "Selects a library model for each block type.",
+    "VoxelBlockyLibrary": "Maps voxel values to models. Reserve index zero for an empty model to represent air.",
+    "VoxelBlockyTypeLibrary": "Maps each combination of block type and attribute values to a model index. Save its ID map to preserve existing worlds. Index zero represents air.",
+    "VoxelBlockyType": "Defines a base model and variants. A variant can override the model or use a rotated copy of the base.",
+    "VoxelBlockyModel": "Describes colour, transparency, collision boxes and per-surface settings shared by block models.",
     "VoxelBlockyModelCube": "A cube with a tile per face. `height` makes it shorter; the six tiles are also the dynamic properties `tile_left`, `tile_right`, `tile_bottom`, `tile_top`, `tile_back` and `tile_front`.",
-    "VoxelBlockyModelEmpty": "An empty model: no block.",
-    "VoxelBlockyModelMesh": "A model baked from a mesh. Build the mesh in the 0..1 box of its voxel, as upstream asks: a mesh centered on the origin is drawn half a voxel off.",
+    "VoxelBlockyModelEmpty": "Represents empty space.",
+    "VoxelBlockyModelMesh": "Bakes a mesh in a voxel's unit box. A model centred on the origin will be offset by half a voxel.",
     "VoxelBlockyModelFluid": "A fluid at one level. Adjacent levels determine its surface slope.",
     "VoxelBlockyFluid": "The material and flow settings shared by a fluid’s levels.",
-    "VoxelBlockyAttribute": "The base of the attributes of a type. The kinds are its siblings here and each answers its four questions itself; a bare one is a one-valued attribute named `base`.",
-    "VoxelBlockyAttributeAxis": "The axis a block lies along: `x`, `y` or `z`, Z by default. A rotation: the variants without a model of their own are the base model turned onto the axis.",
-    "VoxelBlockyAttributeRotation": "How a block is turned: 12 of the 24 rotations of 90° that keep `up` up, all 24 with `horizontal_only`.",
-    "VoxelBlockyAttributeDirection": "The way a block faces, on six sides; `-z` by default. A rotation.",
-    "VoxelBlockyAttributeCustom": "An attribute of your own: `value_count` named values, each a variant of the type.",
-    "VoxelStream": "The base of the streams. On a `VoxelStream` of its own loading finds no block and saving does nothing.",
+    "VoxelBlockyAttribute": "Shared interface for block attributes. A bare instance has one value and the name `base`.",
+    "VoxelBlockyAttributeAxis": "Aligns the model with the X, Y or Z axis. Defaults to Z.",
+    "VoxelBlockyAttributeRotation": "Provides 12 orthogonal orientations by default. Call `set_horizontal_roll_enabled(true)` to allow all 24.",
+    "VoxelBlockyAttributeDirection": "Faces one of six directions. Defaults to negative Z.",
+    "VoxelBlockyAttributeCustom": "Defines named values for custom block variants.",
+    "VoxelStream": "Base stream API. Choose a concrete stream to load or save blocks.",
     "VoxelStreamMemory": "A stream that keeps its blocks in memory.",
     "VoxelStreamRegionFiles": "A stream that keeps its blocks in region files on disk.",
-    "VoxelStreamSQLite": "Registered, but SQLite streams are deferred in this port: the path is kept and nothing is read or written.",
-    "VoxelInstancer": "Scatters the items of a `VoxelInstanceLibrary` over the meshes of a terrain: one `MultiMeshInstance3D` per block for a mesh item, a scene per instance for a scene item, and a collider per instance of an item with collision shapes.",
-    "VoxelInstancerRigidBody": "The collider a `VoxelInstancer` makes for an instance whose item has collision shapes: a rigid body held still, with a `CollisionShape3D` per shape. Freeing it removes the instance.",
+    "VoxelStreamSQLite": "Stores the configured path only. Reading and writing SQLite databases remains deferred.",
+    "VoxelInstancer": "Scatters library items over terrain meshes. Mesh items use one MultiMesh per block. Scene items create one scene per instance.",
+    "VoxelInstancerRigidBody": "Provides a stationary rigid body with a collision node for each configured shape. Freeing the body removes the instance.",
     "VoxelInstanceLibrary": "The items an instancer places, by id.",
-    "VoxelInstanceLibraryItem": "The settings every item of a library has: how dense, how large, how it sits on the ground.",
+    "VoxelInstanceLibraryItem": "Shared placement settings for an item, including density, size and ground alignment.",
     "VoxelInstanceLibraryMultiMeshItem": "An item drawn as a `MultiMesh`, with meshes of several levels of detail and the colliders of its instances.",
     "VoxelInstanceLibrarySceneItem": "An item that is a scene, instantiated once per instance.",
     "VoxelInstanceComponent": "A child node that links a scene instance to its instancer and tracks removal.",
@@ -106,7 +105,7 @@ GLOSSES = {
     "VoxelToolLodTerrain": "The tool of a `VoxelLodTerrain`.",
     "VoxelBoxMover": "Tells how far a box-shaped character may move without crossing a voxel box.",
     "VoxelAStarGrid3D": "A* pathfinding for agents walking on blocky terrain.",
-    "VoxelGraphFunction": "The graph a script edits, node by node and wire by wire: typed nodes, their parameters, and function nodes calling other functions. A generator generates from its main one.",
+    "VoxelGraphFunction": "Describes nodes, parameters, connections and calls to other functions in a generator graph.",
     "VoxelGraphNode": "The type of a node of a graph.",
     "VoxelGraphConnection": "A connection between two ports of a graph.",
     "VoxelGraphPreview": "The resolution of a preview of a graph.",
@@ -239,18 +238,16 @@ def render_class(name: str, registered: dict, classes: dict, statuses: dict) -> 
         lines[-1] += " Abstract. Godot cannot instantiate this class."
     status = statuses.get(name, {}).get("status")
     if own:
-        lines[-1] += " This port's own class, with no counterpart upstream."
+        lines[-1] += " **Rivenfjord extension**."
     elif status == "complete":
-        lines[-1] += " **Complete**: it has every member upstream gives it."
+        lines[-1] += " **Complete** against the pinned API."
     elif status == "partial":
-        lines[-1] += " **Partial**: some of what upstream gives it is not here yet."
+        lines[-1] += " **Partial** support for the pinned API."
     else:
-        lines[-1] += " **Deferred**: upstream's class is intentionally not available here."
+        lines[-1] += " **Deferred**. The registered class is a placeholder."
     if name in FEATURE_CLASSES:
         lines[-1] += (
-            " Only in a build with the cargo feature `script-callbacks`,"
-            " `cargo build -p voxel-gdext --features script-callbacks`: the"
-            " feature guards every call from a script, so a plain build leaves it out."
+            " Requires the `script-callbacks` Cargo feature."
         )
     lines.append("")
     if name in GLOSSES:
@@ -315,7 +312,7 @@ def render_class(name: str, registered: dict, classes: dict, statuses: dict) -> 
     port_only += [f"`{key}(...)`" for key in registered["signals"] if key not in expected["signals"]]
     port_only += [f"`{key}`" for key in registered["constants"] if key not in expected["constants"]]
     if port_only:
-        lines += ["**This port's own:** " + ", ".join(port_only), ""]
+        lines += ["**Rivenfjord additions**", "", ", ".join(port_only), ""]
 
     missing = [
         upstream_method_line(key, value)
@@ -328,7 +325,7 @@ def render_class(name: str, registered: dict, classes: dict, statuses: dict) -> 
     missing += [f"`{key}(...)`" for key in expected["signals"] if key not in registered["signals"]]
     missing += [f"`{key}`" for key in expected["constants"] if key not in registered["constants"]]
     if missing:
-        lines += ["**Not in this port yet:** " + ", ".join(missing), ""]
+        lines += ["**Missing upstream members**", "", ", ".join(missing), ""]
     return lines + [""]
 
 
@@ -354,9 +351,29 @@ def main() -> int:
     out = [
         "# Class reference",
         "",
-        f"Of the {len(classes)} public classes in upstream `{commit[:8]}`, the manifest lists",
-        f"{counts['complete']} complete, {counts['partial']} partial and {counts['deferred']} deferred.",
-        f"This build registers {len(registered)} classes, including {own} specific to the Rust port.",
+        "Godot reports the methods, properties, signals and constants below.",
+        "This reference includes the optional `script-callbacks` feature,",
+        "which enables `VoxelGeneratorScript` and `VoxelStreamScript`.",
+        "",
+        f"Of {len(classes)} classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/{commit}),",
+        f"the [compatibility report](../status.md#api-compatibility) lists {counts['complete']} complete,",
+        f"{counts['partial']} partial and {counts['deferred']} deferred. This build registers {len(registered)} classes,",
+        f"including {own} Rivenfjord extensions.",
+        "",
+        "## Find a class",
+        "",
+    ]
+    for title, names in GROUPS:
+        links = [f"[`{name}`](#{name.lower()})" for name in names if name in registered]
+        if links:
+            out += [f"- **{title}** " + ", ".join(links)]
+    out += [
+        "",
+        "## Compatibility notes",
+        "",
+        "The binding preserves upstream class names. With gdext, extension classes",
+        "cannot inherit from each other. Each concrete class declares the shared",
+        "API directly, including the relevant `GeometryInstance3D` members.",
         "",
     ]
     if absent:
@@ -367,17 +384,7 @@ def main() -> int:
             "",
         ])
     out += [
-        "The binding preserves upstream class names. With gdext, extension classes",
-        "cannot inherit from each other. Each concrete class declares the shared",
-        "API directly, including the relevant `GeometryInstance3D` members.",
-        "",
-        "Build with `cargo build -p voxel-gdext --features script-callbacks` for",
-        "`VoxelGeneratorScript` and `VoxelStreamScript`. This feature guards calls",
-        "from scripts so that the terrain can invoke them on worker threads.",
-        "",
-        "See `rust/voxel-gdext/api/port_status.json` for coverage and behavioral",
-        "tests. The generation commands are in the docstring of",
-        "`rust/voxel-gdext/api/render_class_reference.py`.",
+        "See [contributing](../contributing.md#regenerate-the-class-reference) for the generation steps.",
         "",
     ]
     for title, names in GROUPS:

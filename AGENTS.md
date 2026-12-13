@@ -5,19 +5,18 @@ first.
 
 ## What this project is
 
-A voxel terrain engine for Godot 4 whose engine-agnostic runtime has been
-substantially ported from the original C++ module
-[Zylann/godot_voxel](https://github.com/Zylann/godot_voxel) to pure Rust. It
-ships as a Godot GDExtension (`.so`/`.dylib`/`.dll`). The C++ runtime module is
-gone and the Rust implementation is the source of truth, but the canonical
-Godot API and production variable-LOD runtime are still being completed.
+Rivenfjord is an independent voxel terrain engine for Godot 4.7+.
+It ships as a Rust GDExtension with fixed and variable LOD terrain.
+The original C++ module [Zylann/godot_voxel](https://github.com/Zylann/godot_voxel)
+remains the compatibility reference. See [credits](CREDITS.md).
 
-Do not use the number of registered classes as a completion metric. The pinned,
-machine-checked API status lives in
-[`rust/voxel-gdext/api/port_status.json`](rust/voxel-gdext/api/port_status.json).
+Check the [per-class manifest](rust/voxel-gdext/api/port_status.json) for
+coverage. Registration alone does not establish behavioral compatibility.
 
-The Rust code lives entirely under [`rust/`](rust/). The rest of the repo root
-is legacy Godot-module scaffolding that is no longer used.
+The [Rust workspace](rust/) includes the [playable demo](rust/demo/README.md).
+The [documentation](doc/source/index.md) builds from `doc/`.
+[Contributor instructions](doc/source/contributing.md) cover rebuilding
+the site and fetching the pinned C++ revision for API comparisons.
 
 ## Crate layout
 

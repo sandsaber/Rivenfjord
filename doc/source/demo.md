@@ -1,0 +1,103 @@
+# Explore the fjord
+
+![Aerial view of the island, channels and wooded slopes from the summit](images/summit.webp)
+
+The demo is a playable Godot project with a fixed seed of `731`. Take a
+short trip across the bay to see what the terrain engine handles and
+where the game adds its own logic.
+
+## Launch on Linux
+
+Use a Vulkan-capable Linux x86-64 machine, Godot 4.7+ and a Rust toolchain
+installed through rustup. The [build guide](setup/building.md) lists the
+compiler prerequisites. The launcher compiles a missing native library.
+
+```sh
+git clone https://github.com/sandsaber/Rivenfjord.git
+cd Rivenfjord
+bash rust/demo/start.sh
+```
+
+If you have the extracted Linux demo ZIP, run `bash start.sh` inside
+`Rivenfjord/`. It already contains the library. Set `GODOT` to the editor
+path if `godot` is missing from your PATH.
+
+## From the ridge to the water
+
+Use the mouse to look around and **W A S D** to move. Hold **Shift** to
+speed up. In flight, **E** rises and **Q** descends. **F** toggles walking
+and flight. Press **Space** to jump on foot. **0** returns to the ridge.
+
+Press **2** to visit the jetty. Fly over the boat, then press **4** for
+the summit. **F3** displays frame rate, block counts and video memory.
+Watch the counts change as terrain pages around the camera. **H** hides
+the interface.
+
+![The jetty and moored boat under the mountains](images/jetty.webp)
+
+The terrain spans 16,384 metres along each horizontal axis. A
+[procedural generator](generators.md#voxelgeneratorfjord) supplies the
+landscape. A `VoxelViewer` follows the camera, with a view distance of 192
+and five levels of terrain detail. The water is animated and supports
+swimming. The jetty, boat and crystals are scenery.
+
+## Open a wall
+
+1. Press **1** and aim at the timber beside the window. Roll the mouse
+   wheel until the brush reads **1.20 m**.
+2. Left-click once. The opening exposes the room. Press **F** to walk
+   and jump over the sill if needed.
+3. Press **F5**, wait for the save and reopen the project. The hole
+   should remain. Step back and right-click an edge to add timber.
+
+| Intact wall | After one brush stroke |
+| --- | --- |
+| ![Cabin exterior with a solid wall](images/wall.webp) | ![A player-sized opening into the room](images/breach.webp) |
+
+The [cabin](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/cabin.gd)
+has its own colour buffer at six cells per metre. A cut rebuilds affected
+24³ sections and their shared boundary faces, including collision.
+The [mesh stamp](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/cabin/mesh_stamp.gd)
+bakes a signed distance field from each gable mesh as the scene loads.
+
+This example expects one closed, consistently wound surface with at most
+85 cells on its longest axis. Thin details can disappear. The cabin
+supplies a material palette. Animated meshes, automatic texture transfer,
+debris and structural collapse are outside this example.
+
+## Dig into the hillside
+
+Press **3** to enter the cave and **L** to toggle the lamp. Follow the
+crystals towards daylight. Use the same buttons on rock to remove or add
+ground. If a brush reaches unloaded blocks, approach the surface and try
+again. The [terrain tool](editing.md) edits the signed distance field.
+The demo also clears vegetation around each brush stroke.
+
+![Blue crystals beside the cave passage leading to a skylight](images/light.webp)
+
+## Saves and repeatable checks
+
+The game saves two seconds after the last edit, on **F5** and on normal
+exit. Open the field guide with **Esc** or **F1**. On Linux the default
+save folder is `~/.local/share/godot/app_userdata/Rivenfjord/fjord-v1/`.
+Close the game before backing up the whole folder.
+
+[Region files](streams.md) store terrain changes. Two alternating JSON
+files store the camera, cabin edits, removed vegetation and sound setting.
+The game chooses the newest valid metadata file. This fallback covers
+metadata only. Region writes have their own lifetime.
+
+To test a save round trip without touching your world, run both commands
+in the same subshell from the repository root.
+
+```sh
+(
+  export XDG_DATA_HOME="$(mktemp -d)"
+  bash rust/demo/start.sh --headless -- --verify-write &&
+  bash rust/demo/start.sh --headless -- --verify-read
+)
+```
+
+Each process should print `VERIFY PASS`. For capture, controls and stress
+commands, see the [demo README](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/README.md)
+and the [Radeon 8060S report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/RIVENFJORD.md).

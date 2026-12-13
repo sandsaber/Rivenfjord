@@ -1,104 +1,128 @@
 # Terrain quickstart
 
-This page shows how to get visible voxel terrain into a scene using the two
-core nodes of the Rust port:
-
-- **`VoxelTerrain`** — a `Node3D` that pages in voxel data, meshes it and
-  uploads the meshes as child `MeshInstance3D` nodes.
-- **`VoxelViewer`** — a `Node3D` that marks a position the terrain streams
-  blocks around.
-
-Use `VoxelTerrain` for a fixed grid and `VoxelLodTerrain` for a terrain with
-1 to 23 levels of detail. Set `lod_count` before adding the node to the tree.
-`VoxelNode` is abstract. Scripts that previously created a `VoxelNode`
-should create a concrete terrain. Because gdext registers both terrains
-directly under `Node3D`, type a shared reference as `Node3D` or use the
-specific terrain type.
-
-Both are `tool` classes. A viewer streams in the editor only with
-`enabled_in_editor` on, which is off by default, as upstream's is.
-
-!!! note "Status: partially implemented"
-    What works today:
-
-    - Paging around `VoxelViewer` children, with one level of detail.
-      `VoxelLodTerrain` pages with several.
-    - Generators: `VoxelGeneratorWaves`, `VoxelGeneratorFlat`,
-      `VoxelGeneratorNoise`, `VoxelGeneratorHeightmap`, `VoxelGeneratorImage`,
-      `VoxelGeneratorGraph`, and one written in GDScript with
-      `VoxelGeneratorScript` (only in a build with the `script-callbacks`
-      feature; see [generators](generators.md)).
-    - Mesher selection via the `mesher` property: transvoxel (default),
-      cubes, blocky (see [meshers](meshers.md)).
-    - Streams: `VoxelStreamMemory`, `VoxelStreamRegionFiles`, and one written
-      in GDScript with `VoxelStreamScript` (the same feature; see
-      [streams](streams.md)).
-    - Per-block trimesh collision, voxel SDF editing, SDF raycasts
-      (see [physics & collision](physics_collision.md)).
-
-    To know:
-
-    - `VoxelTerrain` has one level of detail: `set_lod_count` accepts `1` only.
-    - The bounds are infinite by default, as upstream's are. `bounds` limits
-      the terrain to a box, in voxels.
-    - Only **direct children** of `VoxelTerrain` are picked up as viewers.
-    - Nothing loads while there is no viewer. A viewer added later starts
-      the streaming, and the blocks go when it leaves.
-    - The terrain streams: an edit needs blocks the terrain has loaded.
-      `get_voxel_tool().is_area_editable(box)` tells whether one will go
-      through.
+[Load Rivenfjord in Godot](setup/loading_in_godot.md) first. This example
+builds a small landscape with rolling hills. The camera determines what
+you see. A separate `VoxelViewer` tells the terrain where to load blocks.
 
 ## Minimal setup in GDScript
 
-The terrain builds its paging core in `_ready()`, so the generator, stream and
-LOD count must be assigned **before the node enters the tree**:
+Create a **3D Scene** with a single `Node3D` root. Attach the following
+script to the root, save the scene and press **F6**.
 
 ```gdscript
 extends Node3D
 
 func _ready() -> void:
+    var waves := VoxelGeneratorWaves.new()
+    waves.height_start = -8.0
+    waves.height_range = 16.0
+    waves.pattern_size = Vector2(24, 24)
+
     var terrain := VoxelTerrain.new()
     terrain.name = "Terrain"
-
-    var generator := VoxelGeneratorHeightmap.new()
-    var noise := ZN_FastNoiseLite.new()
-    noise.seed = 1234
-    noise.frequency = 0.01
-    generator.noise = noise            # the noise resource owns its settings
-    generator.height_range = 80.0
-    terrain.set_generator(generator)
-
+    terrain.generator = waves
     var viewer := VoxelViewer.new()
-    viewer.view_distance = 128          # voxels, and the default
-    viewer.position = Vector3(0, 100, 0)
-    terrain.add_child(viewer)           # must be a direct child
-
+    viewer.view_distance = 64
+    terrain.add_child(viewer)
     add_child(terrain)
+
+    var sun := DirectionalLight3D.new()
+    sun.rotation_degrees = Vector3(-50, -30, 0)
+    add_child(sun)
+
+    var camera := Camera3D.new()
+    camera.position = Vector3(0, 24, 32)
+    add_child(camera)
+    camera.look_at(Vector3.ZERO)
+    camera.make_current()
 ```
 
-If no generator is assigned, the terrain defaults to a waves generator
-(pattern size 128, height range 60). If no stream is assigned, the terrain is
-generated on the fly: edits are kept in memory for as long as the terrain
-lives, and reach no file.
+![The first terrain with smooth grey hills rendered by the example](images/terrain.webp)
+
+The viewer stays at the terrain origin. The camera looks down at the
+surface, which ranges from Y = −8 to Y = 8. Workers build the mesh blocks
+over several frames. In the **Remote** scene tree, expand `Terrain` to see
+the `VoxelViewer` and the generated `MeshInstance3D` children.
+
+The terrain resolves its `generator`, `mesher`, `format` and `stream` in
+`_ready()`. Assign them **before adding the terrain to the scene tree**.
+The parent node's `_ready()` is too late to configure a terrain already
+saved as its child. For that setup, assign resources in the Inspector.
+
+## Choose a terrain
+
+| Node | When to use it | Controls |
+|---|---|---|
+| `VoxelTerrain` | One resolution across the loaded area | `max_view_distance` defaults to 128 voxels. `set_lod_count()` accepts only 1. |
+| `VoxelLodTerrain` | Finer meshes near viewers and coarser meshes in the distance | Set `lod_count` from 1 to 23 before entering the tree. The default is 4. |
+
+Both classes extend `Node3D` directly. Use that type for a shared node
+reference or use the concrete class for its methods. `VoxelNode` is abstract.
+
+To try variable detail, replace the `var terrain := VoxelTerrain.new()`
+line in the example with the following lines, keeping the indentation.
+
+```gdscript
+    var terrain := VoxelLodTerrain.new()
+    terrain.lod_count = 3
+    terrain.lod_distance = 16.0
+```
+
+Both nodes stream by default. They need a `VoxelViewer` **directly under
+the terrain**. A viewer added later starts streaming. When the last viewer
+leaves, the terrain unloads its streamed blocks. To preview a terrain
+configured in the editor, add the viewer in the scene and turn on
+`enabled_in_editor`. The example script creates its nodes only at runtime.
+
+## Choose the data and surface
+
+- A [generator](generators.md) provides the initial voxel values. With no
+  generator assigned, the built-in waves use a 128 × 128 pattern size and
+  a height range of 60. A newly created `VoxelGeneratorWaves` resource
+  starts with a 30 × 30 pattern and a height range of 30.
+- The [mesher](meshers.md) must read the channel the generator writes.
+  The default Transvoxel mesher uses signed distances (SDF). Use
+  `VoxelMesherBlocky` with type IDs and a model library, or
+  `VoxelMesherCubes` with colors.
+- A [stream](streams.md) supplies saved blocks before the terrain asks the
+  generator for missing ones. With no stream, edits stay in memory during
+  the terrain's lifetime. Use `VoxelStreamRegionFiles` for disk storage.
+  `VoxelStreamMemory` lets other terrain instances reuse the same resource
+  in one session.
+
+For a noise heightmap, replace the waves setup and generator assignment
+inside `_ready()` with the following code. Keep the viewer, light and camera.
+
+```gdscript
+    var generator := VoxelGeneratorHeightmap.new()
+    generator.seed = 1234
+    generator.frequency = 0.01
+    generator.height_start = -10.0
+    generator.height_range = 20.0
+
+    var terrain := VoxelTerrain.new()
+    terrain.name = "Terrain"
+    terrain.generator = generator
+```
 
 ## VoxelTerrain API
 
-| Member | Kind | Notes |
-|---|---|---|
-| `stream` | exported property | `VoxelStreamMemory`, `VoxelStreamRegionFiles` or `VoxelStreamScript` (only in a build with the `script-callbacks` feature); also settable via `set_stream()` / `get_stream()`. Any other resource is rejected with an error. |
-| `set_generator(res)` / `get_generator()` | method | Generator resource; assign before `_ready`. |
-| `set_lod_count(n)` / `get_lod_count()` | method | Always `1`. `VoxelTerrain` has one level of detail; `VoxelLodTerrain` has several. |
-| `set_material_override(mat)` / `get_material_override()` | method | Material applied to every mesh block. |
-| `set_generate_collision(b)` / `get_generate_collision()` | method | Enables per-block trimesh collision (see [physics](physics_collision.md)). |
-| `set_voxel_sdf(x, y, z, value)` / `get_voxel_sdf(x, y, z)` | method | Read/write single SDF voxels. A write returns `false` and does nothing unless the block is loaded; one that goes through re-meshes the block (see [editing](editing.md)). |
-| `get_voxel_tool()` | method | A `VoxelToolTerrain` for brushes, paste, smooth, rays and metadata. |
-| `raycast(ox, oy, oz, dx, dy, dz, max_distance)` | method | This port's own: returns `[x, y, z, hit]`. |
-| `save_modified_blocks()` | method | Queue current edits and return a [save tracker](streams.md#saving-edits). |
-| `flush_pending_saves()` | method | Wait for pending saves. Returns false on failure. |
-| `get_mesh_block_count()` | method | Number of uploaded mesh blocks. |
-| `bounds` / `set_bounds(aabb)` / `get_bounds()` | property, methods | The box the terrain loads in, an `AABB` in voxels. Infinite by default. |
-| `get_statistics()` | method | A dictionary (`blocks_loaded`, `blocks_unloaded`, `meshes_built`, `meshes_dropped`, `updated_blocks`...), empty before `_ready`. |
-| `get_version()` | method | voxel-core version string. |
+| Member | Use |
+|---|---|
+| `bounds` | Limit the terrain to an `AABB` in voxels. The default bounds are effectively infinite. The equivalent property on `VoxelLodTerrain` is `voxel_bounds`. |
+| `material_override` | Set a material for mesh blocks before they upload. |
+| `generate_collisions` | Enable per-block [trimesh collision](physics_collision.md), on by default. |
+| `get_voxel_tool()` | Obtain a `VoxelToolTerrain` for [editing](editing.md), raycasts and metadata. |
+| `set_voxel_sdf(x, y, z, value)`, `get_voxel_sdf(x, y, z)` | Write or read a single SDF sample. A successful write schedules remeshing. Check the returned boolean. |
+| `raycast(ox, oy, oz, dx, dy, dz, max_distance)` | Return `[x, y, z, hit]` for valid inputs. Use the voxel tool's raycast for a `VoxelRaycastResult`. |
+| `save_modified_blocks()` | Queue edits and return a [save tracker](streams.md#saving-edits). |
+| `flush_pending_saves()` | Wait for pending saves. Check for `false` before closing the terrain. |
+| `get_version()` | Read the core version string. |
+
+Before a brush stroke, call `terrain.get_voxel_tool().is_area_editable(box)`
+for the entire edit area. Streaming requires the affected blocks to be
+loaded. A variable-LOD edit also needs the coarser parent blocks. A visible
+surface alone does not guarantee that the area is editable.
 
 ## Mesh and storage grids
 
@@ -111,36 +135,43 @@ geometry. For frequent brush edits, start with 16 and measure in your scene.
 A rendered block becomes a child `MeshInstance3D` named `mesh_lod0_X_Y_Z`
 at its origin. At LOD0, voxel (-24, 7, 24) belongs to data block (-2, 0, 1)
 and, with size 32, mesh block (-1, 0, 0). At each coarser LOD, double both
-strides. Align the bounds of a variable-LOD terrain to the coarsest mesh
-stride. Invalid bounds stop initialization to keep the terrain inside the
-specified volume. Fixed terrain rounds the storage area outward to whole
+strides.
+
+For finite variable-LOD bounds, align both ends of `voxel_bounds` to
+`mesh_block_size * (1 << (lod_count - 1))` voxels on every axis. For example,
+three levels and a mesh size of 16 require multiples of 64. Invalid bounds
+stop initialization. Fixed terrain rounds the storage area outward to whole
 meshes so larger blocks still cover the same ground as the default grid.
+
 A live change keeps the storage keys, dirty voxels and stream format.
 The old mesh nodes and colliders retire immediately. Replacements load on
 subsequent updates. Pause interactions that require ground contact until
-the corresponding colliders are active. An invalid size for the current
-bounds or a failed instance save prevents the change.
+the corresponding colliders are active. A grid incompatible with the
+current bounds or a failed instance save prevents the change.
 
 ## VoxelViewer API
 
-| Member | Kind | Notes |
-|---|---|---|
-| `view_distance` | property | View radius in voxels, within the terrain's `max_view_distance`. Default `128`, as upstream. |
-| `view_distance_vertical_ratio` | property | Vertical reach as a fraction of `view_distance`. Default `1.0`. |
-| `requires_visuals` / `requires_collisions` | property | What the viewer asks for around it: meshes, colliders. Both `true` by default. A viewer with both off only keeps the data of its box loaded. |
-| `network_peer_id` | property | The network peer the viewer stands for, `0` for none. For a server that keeps a viewer per player. |
-| `requires_data_block_notifications` | property | Off by default. On, the terrain reports each data block entering the viewer's reach, for a server that sends them (see [multiplayer](multiplayer.md)). |
-| `enabled_in_editor` | property | Off by default: a viewer streams in the editor only with it on. |
+| Property | Behavior |
+|---|---|
+| `view_distance` | View radius in voxels, capped by `max_view_distance` on fixed terrain. Default `128`. |
+| `view_distance_vertical_ratio` | Vertical reach as a fraction of `view_distance`. Default `1.0`. |
+| `requires_visuals` / `requires_collisions` | Request meshes and colliders. Both default to `true`. Disable both for a data-only viewer. |
+| `network_peer_id` | Identifies the player represented by a server-side viewer. Default `0` means no peer. |
+| `requires_data_block_notifications` | Request data block notifications for this peer on `VoxelTerrain`. Off by default. See [multiplayer](multiplayer.md). |
+| `enabled_in_editor` | Enable streaming in the editor. Off by default. |
 
-Add the viewer directly to the terrain. To follow a player elsewhere in
-the scene, update the viewer's global position from the player script.
+For a terrain created in the editor, attach this script to a separate
+player node and assign the terrain in the Inspector. Remove any stationary
+viewer if you want blocks at the starting point to unload.
 
 ```gdscript
+extends Node3D
+
 @export var terrain: Node3D
 var viewer := VoxelViewer.new()
 
 func _ready() -> void:
-    viewer.view_distance = 160
+    viewer.view_distance = 96
     terrain.add_child(viewer)
     viewer.global_position = global_position
 
@@ -154,24 +185,38 @@ func _exit_tree() -> void:
 
 ## Diagnostics
 
+Add this method to the quickstart script. It prints a single report when
+the first mesh arrives. If nothing appears, check the Output panel for
+errors, confirm that the viewer is a direct child and check that its
+vertical range includes the surface.
+
 ```gdscript
 func _process(_delta: float) -> void:
-    var stats = $Terrain.get_statistics()
-    if not stats.is_empty():
-        print("blocks: %d loaded, meshes: %d built, visible: %d" % [
-            stats.blocks_loaded, stats.meshes_built,
-            $Terrain.get_mesh_block_count()])
+    var terrain = $Terrain
+    if terrain.get_mesh_block_count() > 0:
+        print(terrain.get_statistics())
+        set_process(false)
 ```
 
+`get_statistics()` returns an empty dictionary before initialization.
+`blocks_loaded`, `blocks_unloaded`, `meshes_built` and `meshes_dropped`
+are cumulative. Use `get_mesh_block_count()` for the current number of
+uploaded blocks. The keys listed in `unmeasured` have placeholder zeros.
 
 ## Variable LOD updates
 
-`VoxelLodTerrain` uses multi-viewer clipboxes by default. To switch to the
-single-viewer system, set
+### Choose the streaming system
+
+`VoxelLodTerrain` uses multi-viewer clipboxes by default. Each viewer's
+requested distance is limited by the terrain's `view_distance` (default
+512) and the core's 192-voxel cap. The planner rounds demand to blocks at
+each level, so the resulting surface can extend beyond that distance.
+
+To switch to the single-viewer system, set
 `streaming_system = VoxelLodTerrain.STREAMING_SYSTEM_LEGACY_OCTREE`.
-Only the last active viewer participates. Moving or removing that viewer
-recomputes the forest. With no viewer the forest unloads. The subdivision
-test uses `lod_distance` at each level. The root cube uses the terrain's
+Only the last active viewer participates. The planner updates the octrees
+as that viewer moves. With no viewer the octrees unload. The subdivision
+test uses `lod_distance` at each level. The root region uses the terrain's
 `view_distance`, capped at 192 voxels by the core. The legacy planner rejects
 a request that exceeds 32,768 nodes or 65,536 data blocks, estimated from
 the per-level bounding boxes including meshing neighbors. Reduce the distances
@@ -181,6 +226,8 @@ if the terrain reports `OctreeDemandTooLarge`.
 in legacy mode. Each node contains a state (0 missing, 1 pending, 2 ready)
 and either eight children or null. Clipbox mode keeps its flat list of
 mesh block dictionaries.
+
+### Spread work across frames
 
 Loading, generation and meshing already use workers. Set
 `threaded_update_enabled = true` to move demand and coverage planning to
@@ -192,10 +239,12 @@ making progress. Turning the option off waits for the current plan to finish.
 
 Use `set_mesh_upload_budget(n)` to limit nonempty worker mesh completions
 per LOD terrain update. Zero is unlimited and remains the default. The
-Rivenfjord demo uses six. This spreads uploads and collision builds across
+[Rivenfjord demo](demo.md) uses six. This spreads uploads and collision builds across
 frames while preserving FIFO order. A smaller value can delay new meshes
 and collisions. This setting does not cap the time of an individual mesh
 or change explicit save and shutdown barriers.
+
+### Fade between levels
 
 `lod_fade_duration` sets the transition time in seconds, from 0 (off) to 1.
 With a current `Camera3D`, blocks in front of it fade as they enter, leave

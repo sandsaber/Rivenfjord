@@ -1,127 +1,112 @@
-# Rust Migration — Final Report
+# Rivenfjord migration report
 
-> **All milestones closed: M1 ✅ M2 ✅ M3 ✅ M4 ✅**
->
-> The voxel engine has been fully ported from C++ to Rust. The C++ module has
-> been removed. The project is now a pure Rust GDExtension for Godot 4.7+.
->
-> **Final numbers (audited 2026-08-03):**
-> - **2155 tests, 0 failed** (1379 voxel-core inline + 692 voxel-core integration + 82 voxel-gdext + 5 TSan, plus 13 doc-tests). `cargo test --workspace` green; `cargo clippy --workspace --all-targets` and `cargo fmt --check` warning-clean.
-> - **82 Godot-exposed classes registered** (834 `#[func]` methods). Canonical API completeness is tracked per-class in [`rust/voxel-gdext/api/port_status.json`](rust/voxel-gdext/api/port_status.json) against the pinned upstream commit: 3 `complete`, 55 `partial` (registered + partially exposed), 15 `deferred` (intentionally out of scope — see AGENTS.md). **Do not use the registered-class count as a completion metric.**
-> - 9 C++ features ported as new voxel-core APIs
-> - clippy/fmt clean (0 warnings), release build verified
-> - Godot 4.7 GDExtension loads
-> - Android aarch64 cross-compile builds; root-level C++ artifacts removed
->
-> See [`AGENTS.md`](AGENTS.md) for architecture, build/test/smoke commands, and conventions.
->
-> ---
->
-> **Historical Phase 0 report below (2026-07-03):**
+**Voxel Godot Rust Engine**
 
-# Phase 0 Pilot — Report & GO/NO-GO
+Rivenfjord runs a Rust voxel engine in Godot 4.7+ through a GDExtension.
+The original C++ module supplied the reference implementation. The
+[reference harnesses](rust/cpp-baseline/README.md) remain available for
+comparison. Building the extension requires no C++ module or custom Godot
+executable.
 
-> Branch: `rust/pilot` · Date: 2026-07-03 · Host: Linux x86_64, Rust 1.96.1, NDK r29
-> See [`AGENTS.md`](AGENTS.md) for architecture and conventions. This report covers Phase 0 (pilot).
-> Update 2026-07-06: the C++ stub-tree harness now supplies the committed mesh
-> goldens. H1 and H2 both pass; see `rust/cpp-baseline/README.md`.
+For current capabilities, see the [feature matrix](doc/source/status.md).
+The [roadmap](ROADMAP.md) explains the remaining API gaps. This report
+records the migration decisions and the measurements behind them.
 
-## TL;DR
+## From pilot to playable terrain
 
-**GO.** The Rust+gdext stack is viable for this engine: the build is
-reproducible, voxel-core cross-compiles to **every priority mobile target**
-(Android aarch64/x86_64 `.so`, iOS/macOS arm64 `.a`), and the transvoxel mesher
-runs at hundreds of millions of cells/sec. The lookup tables are proven
-byte-identical to upstream C++, and the regular mesh output matches C++ goldens
-structurally with a small float tolerance for JSON formatting/codegen drift.
-
-## The four hypotheses
-
-### H1 — Equivalence (Rust mesh == C++ mesh): **✅ PASS**
-
-| Evidence | Status |
-|---|---|
-| Lookup tables (REGULAR_CELL_CLASS / CELL_DATA / VERTEX_DATA) **byte-identical** to real upstream `transvoxel_tables.cpp` | ✅ proven — `transvoxel_tables_parity` test, dump from `rust/cpp-baseline/` |
-| Faithful port of `build_regular_mesh` (TEXTURES_NONE, regular cells), incl. the ZXY memory-layout fix | ✅ |
-| C++ golden mesh (sphere_16: 888 verts / 3912 idx; sphere_32: 3696 verts / 18600 idx) locks output against regressions | ✅ — `transvoxel_parity` framework + comparator |
-| Full regular mesh parity vs C++ | ✅ structural fields exact; float arrays within tolerance |
-
-What this means: the lookup backbone and regular-cell mesh body are both proven
-equivalent against the upstream C++ harness. The key parity fix was mirroring the
-C++ split between raw-SDF early-out and `sdf_as_float` samples used by case
-selection/interpolation.
-
-### H2 — Performance (Rust within 15% of C++): **✅ PASS**
-
-Criterion, release profile (`lto=fat`, `codegen-units=1`, `panic=abort`), SDF
-sphere, throughput = cells the mesher visits per second:
-
-| Impl | Time | Throughput |
-|---|---:|---:|
-| Rust criterion (16³ sphere) | 28.5 µs | 143 Melem/s |
-| C++ stub-tree harness | 44.1 µs | 93 Mvoxels/s |
-
-The Rust port is about 1.5× faster than the C++ reference harness at this size.
-See `rust/cpp-baseline/README.md` for the caveats and exact comparison.
-
-### H3 — Tooling (cargo+gdext builds cleanly): **✅ PASS**
-
-- `cargo build` / `test` / `clippy` / `fmt` all clean from a cold start in well
-  under the 30-minute budget (first build incl. criterion deps ≈ 30s).
-- Workspace pins toolchain, targets, and profile; reproducible via `rust-toolchain.toml`.
-- 32 tests pass (27 unit + 2 sphere + 2 mesh-parity + 1 table-parity), 1 ignored
-  golden-regenerator. Clippy clean across all targets.
-
-### H4 — Cross-compile to Android (and beyond): **✅ PASS (exceeded)**
-
-The plan asked for a voxel-core `.a` under `aarch64-linux-android`. Delivered
-that and more:
-
-| Artifact | Target | Notes |
+| Date | Milestone | What the evidence established |
 |---|---|---|
-| staticlib `.a` | aarch64-linux-android, x86_64-linux-android | pure Rust → **no NDK required** (rustc's bundled `llvm-ar`) |
-| shared lib `.so` | aarch64-linux-android, x86_64-linux-android | real Android ELF, linked against `libc.so`, API 21, NDK r29 |
-| staticlib `.a` | aarch64-apple-ios, aarch64-apple-darwin | Mach-O arm64, built from **Linux**, no SDK needed |
+| 2026-07-03 to 2026-07-06 | Phase 0 pilot | Regular-cell Transvoxel geometry matched the C++ fixtures. Rust met the pilot performance target and produced mobile cross-builds. |
+| 2026-08-03 | M1–M4 migration review | The Rust runtime replaced the C++ module. The review recorded workspace tests, lint and formatting checks, a release build, Godot 4.7 loading and an Android arm64 cross-build. API coverage was still partial. |
+| 2026-12-13 | [Terrain and demo merge](https://github.com/sandsaber/Rivenfjord/commit/885a3ee10cd970d5c47dd5bcdaad77b9e1f9ae57) | The engine supports live mesh grid changes, clipbox and octree streaming, and persistent instance layers in memory. The [Linux demo](rust/demo/README.md) exercises the seeded fjord generator, terrain edits, collision and saves. |
 
-Helper: `rust/scripts/android-build.sh` (handles `.a`/`.so`, target, profile).
+The migration review counted registered classes and tests. Neither count
+establishes compatibility. Today the [manifest](rust/voxel-gdext/api/port_status.json)
+records behavior, test references and remaining gaps for each pinned class.
+The default build uses pure Rust dependencies for the engine core. The
+optional `zstd` feature adds a native C library.
 
-**Key finding (de-risks Phase 2):** rustc 1.96.1 ships LLVM 22 while NDK r29
-ships LLVM 21; the NDK's `lld` rejects rustc objects (`Unknown attribute kind
-103`) at `.so` link time. Fix: keep the NDK clang as the driver (sysroot+libc)
-but force it to link with rust's bundled `lld` (LLVM 22) via `-fuse-ld=lld` +
-a `ld.lld` symlink. The script encodes this. (Transient — NDK r30+ will catch
-up to LLVM 22.)
+## Phase 0 pilot
 
-## Numbers at a glance
+The team chose to proceed with Rust after the four checks below. The pilot
+ran on Linux x86-64 on the former `rust/pilot` branch, with Rust 1.96.1 and
+Android NDK r29. The July 6 update added the upstream C++ mesh fixtures.
 
-- Rust ported: ~2248 LOC in `voxel-core/src` (+ ~689 tests/benches).
-- Tests: 32 pass, 1 ignored.
-- Commits on `rust/pilot` since `master`: see `git log master..HEAD`.
+### H1 — Regular-cell mesh equivalence
 
-## GO/NO-GO decision
+The [table test](rust/voxel-core/tests/transvoxel_tables_parity.rs) compares
+regular-cell lookup tables byte for byte. The
+[mesh test](rust/voxel-core/tests/transvoxel_parity.rs) checks counts,
+indices and integer masks exactly and allows a small tolerance for floating
+point arrays. These fixtures use untextured spheres.
 
-**GO** to proceed.
+| Fixture | Vertices | Indices | Triangles |
+|---|---:|---:|---:|
+| `sphere_16` | 888 | 3,912 | 1,304 |
+| `sphere_32` | 3,696 | 18,600 | 6,200 |
 
-The four hypotheses score H1✅ H2✅ H3✅ H4✅(+).
-Nothing observed suggests Rust is the wrong call; the remaining work is
-integration, not redesign. Starting Phase 1 (full math/containers core) in
-parallel is safe because the pilot gate is closed.
+The comparison exposed a sign mismatch. The C++ mesher checks raw signed
+distance values to skip empty cells, then uses `sdf_as_float` for case
+selection, interpolation and normals. Matching those two paths fixed the
+Rust output. These fixtures cover regular cells only.
 
-## What changed in this session (Phase 0 steps 0.7–0.10)
+### H2 — Meshing performance
 
-- **0.7** Parity framework: versioned `GoldenMesh` JSON schema + tolerance
-  comparator + C++ goldens for sphere_16/32.
-- **0.7 (real C++)** Table parity: standalone C++ dumper of upstream tables +
-  Rust byte-equality test (passing); mesh parity now also passes against C++
-  goldens.
-- **0.8** Criterion benches (16³/32³/64³) with cell/sec throughput.
-- **0.9** Android cross-compile targets + `.a`/`.so` verification + NDK/rust-lld
-  workaround + `android-build.sh`; Apple arm64 `.a` from Linux.
-- **0.10** This report.
-- Bonus: `rust/cpp-baseline/` scaffolding + scoped mesh-harness plan.
+The pilot allowed the Rust kernel to take up to 15% longer than the C++
+harness. On the 16³ sphere, the Rust release build used fat LTO, one codegen
+unit and `panic = "abort"`. The [current release profile](rust/Cargo.toml)
+uses `panic = "unwind"`.
 
-## Next session (priority order)
+| Implementation | Time per 16³ sphere | Cells per second |
+|---|---:|---:|
+| Rust, Criterion | 28.5 µs | 143 million |
+| C++ reference harness | 44.1 µs | 93 million |
 
-1. Continue Phase 4 multi-LOD / engine-orchestration work.
-2. Phase 2 on-device Android verification when SDK/device access is available.
-3. Phase 5 Godot binding/editor surface.
+The Rust kernel met the target. The C++ harness used an uncompressed float
+vector. The measurement excluded paging, mesh upload and Godot rendering.
+See the [harness notes](rust/cpp-baseline/README.md) for reproduction details.
+
+### H3 — Tooling
+
+The pilot recorded a cold build of about 30 seconds, 32 passing tests,
+one ignored fixture generator, and clean Clippy and formatting checks.
+The [toolchain file](rust/rust-toolchain.toml) selects the compiler when
+running Cargo from `rust/`. Current verification commands live in
+[AGENTS.md](AGENTS.md).
+
+### H4 — Cross-compilation
+
+| Pilot artifact | Target | Verification boundary |
+|---|---|---|
+| Core static archive | Android arm64 and x86-64 | Rust produced archives using its bundled `llvm-ar`. |
+| Shared library | Android arm64 and x86-64 | NDK r29 linked ELF libraries against Android libc at API 21. |
+| Core static archive | iOS and macOS arm64 | Linux produced Mach-O archives without an Apple SDK. |
+
+During the pilot, the LLVM 21 linker in NDK r29 rejected LLVM 22 objects
+from Rust 1.96.1 with `Unknown attribute kind 103`. The build used the NDK
+Clang driver for its sysroot and libc and selected Rust's bundled LLD.
+
+These cross-builds established that the compiler could produce the artifacts.
+Loading the extension in an exported mobile game needs separate device
+verification. Use the [integration guide](rust/docs/INTEGRATION.md) and
+[Android helper](rust/scripts/android-build.sh) for the current toolchain.
+
+## Later performance observations
+
+The following measurements come from earlier development runs. Hardware,
+workloads and code revisions varied. Each comparison applies only within
+its own row.
+
+| Workload | Recorded result |
+|---|---|
+| [Graph generation](rust/voxel-core/benches/graph_bench.rs), two noises and a plane in 16³ blocks | Per-thread scratch storage and graph execution changes reduced single-thread time from 464 to 93 µs per block. Sixteen-thread throughput rose from 1,900 to 86,000 blocks per second. |
+| [Stationary LOD viewer](rust/voxel-core/benches/variable_lod_bench.rs), Linux x86-64, three levels, 48-voxel distance | After convergence, avoiding redundant demand transactions reduced a core tick from 15.34 µs before optimization to 0.44–0.52 µs. No drawing or new generation was involved. |
+| Legacy octree, Linux x86-64, one-voxel motion at radius 128 | Reusing an unchanged frontier reduced the measured tick from about 440 to 5 µs. Crossing a split threshold still rebuilds demand. |
+| [Mesh grid](rust/scripts/bench-mesh-grid.gd), flat terrain with collision, 64-voxel view distance | Switching from 16³ to 32³ reduced visible meshes from 64 to 16. Median replacement time after a one-voxel edit rose from 0.52–0.61 ms to 1.87–2.02 ms across two headless runs. Each size used two warm-ups and ten samples. |
+| [Mesh tasks](rust/voxel-core/benches/block_task_bench.rs), macOS arm64, before padding-only gap fill | A 16³ sphere with a resident center took about 58 µs. Generating all 27 blocks took about 280 µs single-threaded. Throughput rose by 2.0×, 4.0× and 4.9× on two, four and eight threads, including thread startup. |
+| [Transvoxel kernel](rust/voxel-core/benches/transvoxel_bench.rs), macOS arm64 | The 16³, 32³ and 64³ sphere cases took about 25, 147 and 909 µs respectively. |
+
+For end-to-end rendering measurements, see the [demo stress report](rust/docs/RIVENFJORD.md).
+It records the GPU, renderer, frame timings and one shutdown stall after
+the first run wrote its results. Later runs exited normally. The cause
+of the stall remains unknown.

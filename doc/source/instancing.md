@@ -1,28 +1,57 @@
 # Instancing
 
-The instancer scatters items (trees, rocks, grass) over voxel surfaces.
+Use `VoxelInstancer` to scatter objects over a [terrain](terrain_setup.md).
+It follows the finest mesh blocks of its parent `VoxelTerrain` or
+`VoxelLodTerrain` and updates surface points after [edits](editing.md).
 
-!!! note "Status: implemented, with colliders, fading and planet-shaped terrain"
-    A `VoxelInstancer` takes its items from a `VoxelInstanceLibrary`, a
-    resource that survives scene save/reload: a
-    `VoxelInstanceLibraryMultiMeshItem` draws one `MultiMeshInstance3D` per
-    block, a `VoxelInstanceLibrarySceneItem` one tree of nodes per instance.
-    As a child of `VoxelTerrain` or `VoxelLodTerrain` the node streams one
-    instance block per paged LOD0 mesh block, with levels of detail for the
-    meshes, and follows edits of the terrain. It works on smooth and on
-    blocky terrain. An item with collision shapes gives each of its
-    instances a collider, everywhere or only near a viewer. Its debug draw
-    shows the blocks as boxes, and `debug_dump_as_scene` saves what it shows
-    as a scene. The canonical `VoxelInstanceGenerator` remains deferred.
+| Need | Library item | Cost |
+|---|---|---|
+| Many trees, stones or grass clumps | [MultiMesh item](#voxelinstancelibrarymultimeshitem) | One `MultiMeshInstance3D` per item per block, plus optional [colliders](#colliders). |
+| Scripts and independent node state | [Scene item](#voxelinstancelibrarysceneitem) | A new scene tree per instance. |
+| Check placement before importing art | [Basic item](#voxelinstancelibraryitem) | Boxes batched in a MultiMesh. |
 
-### Persistence
+## Scatter your first item
 
-Assign a `VoxelStreamMemory` to the terrain and enable `persistent` on the
+This example uses only built-in resources. Add it to the `_ready()` method
+of a `Node3D`. The viewer loads the floor and the instancer scatters small
+stones. The scene still needs a camera and lighting to display them.
+
+```gdscript
+var terrain := VoxelTerrain.new()
+terrain.generator = VoxelGeneratorFlat.new()
+var viewer := VoxelViewer.new()
+viewer.view_distance = 32
+terrain.add_child(viewer)
+
+var stone := VoxelInstanceLibraryMultiMeshItem.new()
+var mesh := SphereMesh.new()
+mesh.radius = 0.3
+mesh.height = 0.4
+stone.mesh = mesh
+stone.density = 0.1
+var library := VoxelInstanceLibrary.new()
+library.add_item(1, stone)
+
+var instancer := VoxelInstancer.new()
+instancer.library = library
+instancer.set_seed(731)
+terrain.add_child(instancer)
+add_child(terrain)
+```
+
+After paging, inspect `get_streamed_block_count()` and
+`debug_get_instance_counts()`. If no blocks arrive, check the parent and
+viewer. If blocks arrive empty, check `density`, `lod_index` and the
+[surface channel](#surface-points).
+
+## Persistence
+
+Assign a [`VoxelStreamMemory`](streams.md#voxelstreammemory) to the terrain and enable `persistent` on the
 library item. Edited LOD0 layers survive unloading and recreation while
 the same stream resource lives. Keep library IDs stable across loads.
 An empty saved layer suppresses respawn. Saved layers use the same 16³ data
-blocks for either mesh size. You can reopen them with a different mesh size. Region files and script streams
-store voxel data only.
+blocks for either mesh size. You can reopen them with a different mesh
+size. Region files and script streams store voxel data only.
 
 For scene items, the stream records the local position, rotation and uniform
 scale of the scene root, including changes made by scripts. The instance
@@ -33,13 +62,13 @@ from the layer.
 
 ## VoxelInstancer
 
-A `Node3D`. Its items come from its `library`, or from `add_item` when it
-has none.
+Configure this `Node3D` with a library or use `add_item` directly when
+no library is assigned.
 
 | Member | Kind | Notes |
 |---|---|---|
 | `library` | property | The `VoxelInstanceLibrary` the items come from. With none, the items are those `add_item` made. A change in the library or in one of its items is picked up by the next update. |
-| `up_mode` | property | Where "up" is on the terrain: `UP_MODE_POSITIVE_Y` (default) towards +Y, as on a plane, or `UP_MODE_SPHERE` away from the origin, as on a planet. It turns the instances that do not snap to the normal of their surface. See [where up is](#where-up-is). |
+| `up_mode` | property | Choose `UP_MODE_POSITIVE_Y` (default) towards +Y, as on a plane, or `UP_MODE_SPHERE` away from the origin, as on a planet. It turns the instances that do not snap to the normal of their surface. See [where up is](#where-up-is). |
 | `density_multiplier` | property | Multiplier of every item's density. Default `1.0`. A change scatters again. |
 | `mesh_lod_update_budget_microseconds` | property | How long one update of the mesh levels may take. Default `500`. |
 | `collision_update_budget_microseconds` | property | How long one update of the colliders limited to a distance may take. Default `500`. |
@@ -47,8 +76,8 @@ has none.
 | `add_item(name, density, min_scale, max_scale)` | method | Makes an item of the node itself and returns its index. Refused, with an error, while the node has a library. |
 | `get_item_count()` | method | Number of items. |
 | `set_seed(seed)` | method | Seed of the scatter. A change scatters again. |
-| `set_item_mesh(index, mesh)` | method | For an item made by `add_item`: the mesh it shows as a MultiMesh. Clears its scene. |
-| `set_item_scene(index, scene)` | method | For an item made by `add_item`: a `PackedScene` instantiated once per instance. Its root must be a `Node3D`. Clears its mesh. |
+| `set_item_mesh(index, mesh)` | method | Assign a mesh to an item made with `add_item`. Clears its scene. |
+| `set_item_scene(index, scene)` | method | Assign a `PackedScene` to an item made with `add_item`. Its root must be a `Node3D`. Clears its mesh. |
 | `get_item_scene(index)` | method | The scene of an item, or `null`. |
 | `scatter_from_buffer(buffer)` | method | Scatters every item over the surface of a `VoxelBuffer` and replaces the node's children with the result. Returns the instance count. |
 | `scatter_test(count)` | method | Scatters item 0 over `count` dummy points. |
@@ -57,95 +86,58 @@ has none.
 | `get_streamed_instance_count()` | method | Instances over all the blocks. |
 | `debug_get_block_count()` | method | Same as `get_streamed_block_count`. |
 | `debug_get_instance_counts()` | method | `{item id: count}` over the blocks. The id is the item's index, or its id in the library. |
-| `debug_get_block_infos(world_position, item_id)` | method | What the node holds in the block under `world_position` for an item: `lod_index`, `aabb`, `grid_position` and `allocated` when the block is not loaded; with it also `mesh_lod`, `instances` as transforms, `bodies` as the collider nodes and `scenes`. The transforms come from what the node generated, so they read the same with and without a renderer. |
+| `debug_get_block_infos(world_position, item_id)` | method | Read `lod_index`, `aabb`, `grid_position` and `allocated` at a world position. Loaded blocks also report `mesh_lod`, instance transforms in `instances`, `bodies` and `scenes`. |
 | `remove_instances_in_sphere(center, radius)` | method | Removes every instance whose origin is in the sphere. `center` is in the node's own coordinates. |
-| `debug_set_draw_enabled(enabled)` | method | Shows or hides the debug draw: a child `MeshInstance3D` of lines drawn through the terrain. Off by default. |
+| `debug_set_draw_enabled(enabled)` | method | Toggle a `MeshInstance3D` child that draws lines through terrain. Off by default. |
 | `debug_is_draw_enabled()` | method | Whether the debug draw shows. |
 | `debug_set_draw_flag(flag, enabled)` | method | `DEBUG_DRAW_ALL_BLOCKS` draws a box around every block the node holds, orange-red when it holds no instance. `DEBUG_DRAW_EDITED_BLOCKS` draws a box around each block an edit built again (green) and each block holding a removal nothing saved (yellow). An unknown flag is refused with an error. |
 | `debug_get_draw_flag(flag)` | method | Whether a draw flag is set. |
-| `debug_dump_as_scene(fpath)` | method | Saves what the node shows as a scene: a root named `VoxelInstancerRoot`, one child per MultiMesh item with a `MultiMeshInstance3D` per block, with the item's mesh, look and instances. Scene items are left out. |
-
-```gdscript
-# A library, in a script or saved as a resource.
-var library := VoxelInstanceLibrary.new()
-var tree := VoxelInstanceLibraryMultiMeshItem.new()
-tree.mesh = preload("res://tree_lod0.mesh")
-tree.mesh_lod1 = preload("res://tree_lod1.mesh")
-tree.density = 0.2
-library.add_item(1, tree)
-
-var rock := VoxelInstanceLibrarySceneItem.new()
-rock.scene = preload("res://rock.tscn")
-library.add_item(2, rock)
-
-$Terrain/VoxelInstancer.library = library
-```
+| `debug_dump_as_scene(fpath)` | method | Save the MultiMesh blocks under a root named `VoxelInstancerRoot`, one child per MultiMesh item with a `MultiMeshInstance3D` per block, with the item's mesh, look and instances. Scene items are left out. |
 
 ### Surface points
 
-Surface extraction follows the kind of terrain. On smooth terrain (every
-mesher but the blocky one, the default included), a surface point is where
-the signed distance crosses zero between a voxel and the one above it, along
-each column of cells: the point sits on the crossing and its normal comes
-from the slope of the distance, so instances follow the shape of the ground
-and lean on slopes. Each block also gets the last row of the block below it,
-so a surface lying exactly on the boundary between two blocks leaves no gap.
-On blocky terrain, each exposed top face gives a point with a +Y normal.
-The block containing the solid voxel owns that point. The instancer checks
-the bottom row of its upper neighbor so that a flat surface at Y = 16 still
-gets its instances. Both scans look up and skip vertical walls.
+`VoxelMesherBlocky` supplies exposed top faces with +Y normals. A point
+belongs to the block holding the solid voxel. The scan checks the bottom
+row of the next block above to handle a surface on a block boundary.
 
-What an instance gets — whether it exists, its scale, its yaw — is drawn
-from its point's position, not from its place in a list. An edit of the
-terrain therefore leaves alone every instance whose point did not move.
+Other meshers use vertical SDF zero crossings. The scan includes the last
+row of the block below, interpolates the crossing and uses the field slope
+for the normal. A color-only `VoxelMesherCubes` world therefore needs SDF
+data for this scan. Vertical walls do not produce points in either mode.
+
+The seed and point position determine selection, scale and yaw. A nearby
+edit leaves the random choices at unchanged points stable.
 
 ### Mesh levels of detail
 
-A `VoxelInstanceLibraryMultiMeshItem` has up to four meshes (`mesh`,
-`mesh_lod1`…`mesh_lod3`). Each block shows the mesh whose distance ratio the
-block's distance to the nearest viewer falls in: the finest up to
-`mesh_lod0_distance_ratio` (default `0.2`) of the view distance, the next up
-to `mesh_lod1_distance_ratio` (`0.35`), and so on. The view distance is the
-one the terrain loads its finest blocks at. The coarser mesh takes over a
-little further out than it gives way, so a viewer standing on a threshold
-does not see it flicker. With `hide_beyond_max_lod`, a block beyond the last
-mesh shows nothing.
+A MultiMesh item can supply up to four meshes. Distances are fractions of
+the finest terrain view distance. The default thresholds are 0.2, 0.35,
+0.6 and 1.0. A small overlap prevents flicker near a threshold.
+Enable `hide_beyond_max_lod` to hide blocks beyond the last mesh.
 
-The look of a MultiMesh item goes to its `MultiMeshInstance3D` nodes:
-`material_override`, `render_layer`, `cast_shadow` and `gi_mode`. A scene
-with `MeshInstance3D` children in it sets all of that at once: assigned to
-`scene`, or passed to `setup_from_template`, it gives the item its meshes by
-the names of its parts (what follows `LOD` is the level; a part without it
-is of the finest mesh) and the look of its last part.
+Set `material_override`, `render_layer`, `cast_shadow` and `gi_mode` on the
+item. To extract meshes from a template, assign `scene` or call
+`setup_from_template` with a node. Name mesh parts with `LOD` followed
+by the level. An unmarked part supplies the finest mesh. The last part
+supplies the rendering settings.
 
 ### Where up is
 
-An instance that does not `snap_to_normal` stands upright towards "up" on
-the terrain. With `UP_MODE_POSITIVE_Y` that is the +Y axis, as on a plane;
-with `UP_MODE_SPHERE` it is the direction away from the origin of the
-terrain, so a tree stands upright anywhere on a planet. Only instances that
-do not snap are turned; an instance that snaps follows the normal of its
-surface. A change of `up_mode` scatters the blocks again where their
-instances stand, and those removed on purpose stay removed. Upstream also
-reads `up_mode` in the slope and height filters of its instance generators,
-which this port does not have.
+With `snap_to_normal` enabled, each instance follows the surface normal.
+Disable it for upright trees. `UP_MODE_POSITIVE_Y` uses +Y, while
+`UP_MODE_SPHERE` points away from the terrain origin. Changing `up_mode`
+rescatters instances and preserves removals. The up mode controls orientation.
+It does not add slope or elevation filters.
 
 ### Colliders
 
-A `VoxelInstanceLibraryMultiMeshItem` gives its instances colliders with its
-`collision_shapes`: a list that alternates a `Shape3D` and the
-`Transform3D` of that shape on an instance. For each instance the instancer
-makes a `VoxelInstancerRigidBody`, a `RigidBody3D` held still (frozen, in
-the static mode) with a `CollisionShape3D` child per shape, standing where
-the instance does. The body is on the item's `collision_layer`, collides
-with its `collision_mask`, and joins the groups of
-`get_collider_group_names()`. A scene whose root is a physics body gives all
-of this to the item at once: assigned to `scene` or passed to
-`setup_from_template`, the root's layers, its `CollisionShape3D` children
-and its persistent groups become the item's colliders, along with its
-meshes.
+Set `collision_shapes` to alternating `Shape3D` and `Transform3D` entries.
+Each instance receives a frozen `VoxelInstancerRigidBody` with a
+`CollisionShape3D` child per shape. It uses the item's `collision_layer`,
+`collision_mask` and collider groups. A template with a physics body root
+can supply these settings, its shapes and persistent groups in one step.
 
-`collision_distance` (default `-1`) says where the colliders exist:
+Control the active range with `collision_distance`.
 
 | Value | Colliders |
 |---|---|
@@ -153,31 +145,28 @@ meshes.
 | `0` | None. |
 | Positive | While the box of the instance's block is within that distance of a viewer, in the node's coordinates. A block keeps them until it is 5% further out, so one at the threshold does not flip them. |
 
-So a forest can be seen far away and collided with only near the player. The
-update that gives and takes these colliders goes a few blocks at a time,
-within `collision_update_budget_microseconds` per frame.
+For a dense forest, keep collisions near the player and draw trees further
+out. The instancer updates distance-limited [physics bodies](physics_collision.md)
+over multiple frames using `collision_update_budget_microseconds`.
 
-Freeing a body removes its instance with it, for good while the block stays
-loaded: the instance does not come back when the block is scattered again
-after an edit. What the item's `removal_behavior` asks happens to it.
-`queue_free()` does that at the end of the frame, and
-`queue_free_and_notify_instancer()` tells the instancer at once.
+Freeing a body removes its instance and triggers the item's
+`removal_behavior`. `queue_free()` acts at frame end.
+`queue_free_and_notify_instancer()` notifies the instancer immediately.
 
 ### Fading
 
-With `fading_enabled`, a `MultiMeshInstance3D` fades in over
-`fading_duration` when its block loads and out when it unloads, staying in
-the tree until it has. The material of the instances has to do the fading
-with what the instancer writes to the instance shader parameter
-`u_lod_fade`, an `instance uniform vec2`: X goes from 0 to 1 over the fade,
-and Y is 1 while the instances appear and 0 while they vanish. A block that
-was scattered again after an edit does not fade.
+Enable `fading_enabled` and give the material an `instance uniform vec2
+u_lod_fade`. Its X component advances from zero to one over
+`fading_duration`. Y equals one for arrival and zero for departure. Use
+`u_lod_fade.y > 0.5 ? u_lod_fade.x : 1.0 - u_lod_fade.x` as the visible
+fraction in the shader. The old block stays in the tree until its fade
+finishes. Rescattering after an edit skips the fade.
 
 ### Removed instances
 
-When an edit of the terrain takes the ground from under an instance, or
-`remove_instances_in_sphere` removes one, the item's `removal_behavior`
-says what happens:
+An edit can remove the ground beneath an instance. You can also call
+`remove_instances_in_sphere` explicitly. Set `removal_behavior` on the
+MultiMesh item to choose the effect.
 
 | Value | What happens |
 |---|---|
@@ -185,15 +174,14 @@ says what happens:
 | `REMOVAL_BEHAVIOR_INSTANTIATE` | `removal_scene` is instantiated in its place, as a child of the instancer. |
 | `REMOVAL_BEHAVIOR_CALLBACK` | The item's `_on_instance_removed(instancer, transform)` is called. A script on the item overrides it. |
 
-The scenes and the calls are yours to clean up. The viewer walking away is
-no removal: the instances come back when it returns. A removal in a sphere
-lasts while the block stays loaded, edits of the terrain included.
+The game owns any scenes created on removal. Paging a block out skips
+removal effects. A deliberate removal persists while the block stays
+loaded. To keep it across reloads, enable [persistence](#persistence).
 
-An edit does not remove an instance whose point moved while the ground is
-still under it. Whether it is, the item decides with two properties:
-`floating_sdf_offset_along_normal` (default `-0.1`) is how far along the
-instance's up axis the signed distance is read, and `floating_sdf_threshold`
-(default `0`) how far from the surface counts as air.
+An instance can stay supported even if the surface point moves. For SDF
+terrain, `floating_sdf_offset_along_normal` (default `-0.1`) sets the
+sampling offset along the instance's up axis. `floating_sdf_threshold`
+(default `0`) determines when the sampled point counts as air.
 
 ## VoxelInstanceLibrary
 
@@ -211,24 +199,22 @@ A `Resource` that holds the items, by id. It survives scene save/reload.
 | `is_empty()` | method | Whether there is none. |
 | `clear()` | method | Takes every item out. |
 
-gdext cannot make one extension class inherit another, so the three kinds
-of item are siblings in the class database, and the library takes and
-returns them as `Resource`. `add_item` checks what it is given.
+The three item types are independent `Resource` classes. The library
+validates them in `add_item` and returns them as `Resource`.
 
 ## VoxelInstanceLibraryItem
 
-The base of the three kinds of item, and a usable item on its own, drawn as
-a MultiMesh of boxes.
+This item draws boxes. All three item classes expose these settings.
 
 | Property | Default | Notes |
 |---|---|---|
 | `name` | `""` | What `find_item_by_name` looks for. |
-| `density` | `0.1` | Probability that a surface point gets an instance, in `0..=1`. Upstream's is per square meter. |
+| `density` | `0.1` | Probability that a surface point gets an instance, in `0..=1`. |
 | `min_scale`, `max_scale` | `0.8`, `1.2` | Range of the random scale. |
 | `snap_to_normal` | `true` | Lean instances on the slope they stand on. |
 | `lod_index` | `0` | The level of terrain blocks the item spawns in. The instancer spawns in the finest ones only, so an item of another level gets none. |
 | `floating_sdf_offset_along_normal`, `floating_sdf_threshold` | `-0.1`, `0` | See [removed instances](#removed-instances). |
-| `generator` | | Kept, but this port has no instance generators: the item goes on scattering at random, and assigning one prints a warning. |
+| `generator` | | Custom instance generators are unavailable. Assigning one prints a warning and keeps random scattering. |
 | `persistent` | `false` | Save edited LOD0 layers to the assigned memory stream. |
 
 `get_average_scale()` is the midpoint of the scale range,
@@ -237,8 +223,7 @@ is not above zero.
 
 ## VoxelInstanceLibraryMultiMeshItem
 
-An item drawn with `MultiMeshInstance3D` nodes. Everything of
-`VoxelInstanceLibraryItem`, and:
+These settings extend the common properties for `MultiMeshInstance3D` nodes.
 
 | Member | Kind | Notes |
 |---|---|---|
@@ -249,22 +234,21 @@ An item drawn with `MultiMeshInstance3D` nodes. Everything of
 | `removal_behavior`, `removal_scene` | property | What takes the place of a removed instance. |
 | `scene` | property | A scene the item takes its meshes and look from when it is assigned. `setup_from_template(node)` does the same with a node. |
 | `_on_instance_removed(instancer, transform)` | method | Called for each removed instance while the behavior is `REMOVAL_BEHAVIOR_CALLBACK`. |
-| `collision_shapes` | property | A list alternating a `Shape3D` and its `Transform3D` on an instance; `get_collision_shapes()` and `set_collision_shapes(shape_infos)` reach it too. A list of odd length, or with an entry of another type, is refused as a whole. |
+| `collision_shapes` | property | A list alternating a `Shape3D` and its `Transform3D` on an instance. `get_collision_shapes()` and `set_collision_shapes(shape_infos)` reach it too. A list of odd length, or with an entry of another type, is refused as a whole. |
 | `collision_layer`, `collision_mask` | property | The physics layers of the colliders, both default `1`. |
 | `get_collider_group_names()`, `set_collider_group_names(names)` | method | The groups the collider nodes join. An empty name is left out. |
-| `collision_distance` | property | Where the colliders exist. Default `-1`: at every distance. See [colliders](#colliders). |
+| `collision_distance` | property | Where the colliders exist. Defaults to `-1` for every distance. See [colliders](#colliders). |
 
 See [colliders](#colliders) for what these make.
 
 ## VoxelInstancerRigidBody
 
-The collider a `VoxelInstancer` makes for an instance whose item has
-collision shapes: a `RigidBody3D` held still, a child of the instancer, with
-a `CollisionShape3D` per shape of the item.
+The instancer creates a frozen `RigidBody3D` child with one
+`CollisionShape3D` per configured shape.
 
 | Member | Kind | Notes |
 |---|---|---|
-| `get_library_item_id()` | method | The id in the library of the instancer of the item whose instance the body is for, or `-1` when no instancer owns the body. |
+| `get_library_item_id()` | method | Library item ID, or `-1` when no instancer owns this body. |
 | `queue_free_and_notify_instancer()` | method | Frees the body at the end of the frame and tells the instancer at once, so the instance goes with it. For a script that frees bodies from within a callback of the instancer. |
 
 Taking the body out of the tree in any other way, `queue_free()` included,
@@ -272,18 +256,17 @@ also removes its instance.
 
 ## VoxelInstanceLibrarySceneItem
 
-An item that instantiates a scene once per instance: every instance is a
-real tree of nodes, for what a MultiMesh cannot do. Everything of
-`VoxelInstanceLibraryItem`, and `scene`, the `PackedScene` to instantiate.
-Its root must be a `Node3D`.
+Assign a `PackedScene` with a `Node3D` root to `scene`. Each instance has
+its own nodes and scripts. The common density and scaling settings still
+apply.
 
 ## Related classes
 
-`VoxelInstanceComponent` links the scene root to the instancer. Put it
-directly under the root or let the instancer add it automatically. It now
-extends `Node`. Scenes using the earlier standalone resource should replace
-that resource with a child node.
+`VoxelInstanceComponent` links the scene root to the instancer. Put this
+`Node` directly under the root or let the instancer add it automatically.
+When migrating an earlier scene, replace the standalone resource with a
+child node.
 
-The editor plugin `VoxelInstancerEditorPlugin` adds an empty "Voxel Instancer"
-bottom panel and exposes `count_surface_points(buffer)`, which counts the same
-surface points `scatter_from_buffer` uses.
+The editor plugin `VoxelInstancerEditorPlugin` provides
+`count_surface_points(buffer)` for checking standalone scatter input.
+The **Voxel Instancer** bottom panel is currently empty.

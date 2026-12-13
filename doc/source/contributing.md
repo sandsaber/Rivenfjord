@@ -1,85 +1,94 @@
-# Contributing
+# Contributing to Rivenfjord
 
-## Ground rules
+Start with the [architecture](concepts/architecture.md) and
+[feature matrix](status.md). The repository's
+[development guide](https://github.com/sandsaber/Rivenfjord/blob/master/AGENTS.md)
+covers the build, threading rules and Godot-specific conventions.
 
-1. **Logic goes in `voxel-core`.** The binding crate (`voxel-gdext`) must stay
-   thin: type conversion + delegation. If you catch yourself writing loops or
-   math in a `#[func]`, move it into the core and forward to it.
-2. **No `unsafe` in production code.** `voxel-core` denies it
-   (`#![deny(unsafe_op_in_unsafe_fn)]`); the only `unsafe` is in test helpers
-   and in the `ExtensionLibrary` impl gdext requires of `voxel-gdext`.
-3. **Never panic across the FFI boundary.** The release profile uses
-   `panic = "unwind"` so unit tests can `catch_unwind`, but unwinding through
-   the Godot C ABI is undefined behaviour. Validate GDScript-supplied
-   indices/coordinates and return an error or a default; use `debug_assert!`
-   so misuse is caught in debug builds.
-4. Prefer `Result` / `Option` over `unwrap` / `expect` on paths reachable from
-   user input.
+## Choose the right layer
 
-## Workflow
+- Put algorithms, storage, paging and hot paths in `voxel-core`. Keep the
+  default build independent of Godot. Keep production code safe Rust.
+- Use `voxel-gdext` for Godot type conversion, resource lifetimes and scene
+  integration. Validate inputs before passing them to the core. Return a
+  result or a documented default on invalid input. Keep panics inside Rust.
+- Register canonical Godot class names with `#[class(rename = …)]`. Rust
+  wrappers keep their `GD` suffix internally. The canonical
+  `ZN_FastNoiseLite` and `ZN_SpotNoise` names avoid builtin conflicts.
+  `ZN_Curve` is a separate Rivenfjord helper.
+- Add a test next to the behaviour it covers. Keep GDScript smoke scenes
+  in `rust/voxel-gdext/smoke_test/` and register them in the driver.
+  Update the compatibility manifest when a class gains coverage.
+
+## Check a change
+
+Run Cargo in `rust/` for the pinned toolchain.
 
 ```sh
 cd rust
-cargo build --workspace
-cargo test --workspace                  # all must pass
-cargo clippy --workspace --all-targets  # must be warning-clean
-cargo fmt --check                       # must pass (cargo fmt to fix)
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
 
-The toolchain is pinned in `rust/rust-toolchain.toml`; `rustup` picks it up
-automatically.
-
-If you touch the Godot surface, also run the smoke tests (needs `godot` 4.7+
-on `PATH`), in both flavors when the script classes are touched:
+With Godot 4.7+ on PATH, run the binding tests from the same directory.
+Use the second command to exercise the two optional GDScript classes.
+A Vulkan desktop can also run the driver with `--render`.
 
 ```sh
-cd rust
 ./voxel-gdext/smoke_test/run_smoke_test.sh
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks
 ```
 
-A check that throws away code belongs in `/tmp`, not in the smoke project; a
-permanent one is a `.tscn` with its `.gd` there, listed in the driver.
+See the [fuzz targets](https://github.com/sandsaber/Rivenfjord/blob/master/rust/fuzz/README.md)
+for byte-level parsers. For terrain or persistence changes, also run the
+[demo save round trip](demo.md#saves-and-repeatable-checks).
 
-## Adding a Godot class
+## Regenerate the class reference
 
-- Register it under the **canonical upstream name** with
-  `#[class(rename = …)]`; keep the `GD` suffix on the Rust struct.
-- Only the three builtin-clashing classes keep the `ZN_` prefix.
-- Render the [class reference](api/class_reference.md) again rather than
-  editing it: `rust/voxel-gdext/smoke_test/class_dump.gd` dumps what the
-  extension registers and `rust/voxel-gdext/api/render_class_reference.py`
-  writes the page (the commands are in the latter's docstring).
+The API tools read a pinned Git object from Zylann's original repository.
+Fetch the revision once using the
+[reference instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/cpp-baseline/README.md#get-the-pinned-sources).
+Regular builds and tests use the fixtures already checked into Rivenfjord.
 
-## Tests
+Run the following from the repository root in a Bash shell. The smoke
+driver builds and installs the matching extension. The last step replaces
+the generated page only after the renderer succeeds.
 
-- Unit tests live in `#[cfg(test)]` modules next to the code; integration and
-  parity tests live in `voxel-core/tests/`.
-- Tests that pin numeric output should say where the expected value comes
-  from (C++ golden, hand-computed, or measured from the implementation).
-- Parity goldens must stay C++-generated (`cpp-baseline`); a Rust-regenerated
-  golden fails the parity guard on purpose.
-
-## Fuzzing
-
-Seed corpora are committed under `rust/fuzz/seed_corpus/`. Regenerate them
-after changing formats:
-
-```sh
-cargo run -p voxel-core --example gen_fuzz_seeds
+```bash
+set -e
+tmp=$(mktemp -d)
+cd rust
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks
+cd voxel-gdext/smoke_test
+godot --headless --path . --script api_dump.gd -- "$tmp/api.json"
+godot --headless --path . --script class_dump.gd -- "$tmp/classes.json"
+python3 ../api/compare_upstream.py "$tmp/api.json"
+python3 ../api/render_class_reference.py "$tmp/classes.json" > "$tmp/reference.md"
+cp "$tmp/reference.md" ../../../doc/source/api/class_reference.md
 ```
 
-Run campaigns on nightly: `cargo +nightly fuzz run <target> <seed_dir>` (see
-`rust/fuzz/README.md`).
+Review the differences against the [class reference](api/class_reference.md).
+The comparison reports known gaps. A strict comparison also fails on those
+gaps. Change the renderer or registered surface to correct generated text.
+Regenerate numeric reference fixtures from C++ using the reference harnesses.
 
-## Documentation
+## Build the documentation
 
-These pages are built with MkDocs from `doc/source/`:
+From the repository root, install the two documentation dependencies in an
+isolated environment. The strict build checks links and section anchors.
 
 ```sh
-pip install -r doc/requirements.txt
+python3 -m venv rust/target/docs-env
+. rust/target/docs-env/bin/activate
+python3 -m pip install -r doc/requirements.txt
+mkdocs build --strict -f doc/mkdocs.yml
 mkdocs serve -f doc/mkdocs.yml
 ```
 
-Keep docs honest about stubs: mark partial features with a status note rather
-than documenting aspirational behavior.
+The static site is in `rust/target/voxel-docs/`. Open `index.html` to browse locally.
+Use the server for full-text search. The development server
+previews changes at `http://127.0.0.1:8000/`. On Windows, activate the
+environment with `rust\target\docs-env\Scripts\Activate.ps1` in PowerShell.

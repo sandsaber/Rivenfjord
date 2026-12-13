@@ -1,302 +1,128 @@
-# Roadmap
+# Rivenfjord roadmap
 
-Big features after the C++ → Rust migration. Reference items as `R1`…`R9`
-in commits. Statuses: ⬜ not started · 🟡 in progress · ✅ done for the
-agreed product slice. Detail and the parity matrix live in
-[doc/source/status.md](doc/source/status.md).
+**Voxel Godot Rust Engine**
 
-GPU / SQLite / multipass / Rapier / v2/v3 region migration / the R3
-network product (sockets, RPCs, edit deltas) are **not** next. They need an
-explicit go-ahead.
+The Rust runtime ships as a Godot 4.7+ GDExtension. The
+[playable demo](rust/demo/README.md) uses five levels of terrain detail,
+a seeded coast and editable buildings. See the [feature matrix](doc/source/status.md)
+for integration limits and the [migration report](REPORT.md) for the original
+C++ comparison.
 
-## R1 — Blocky terrain end-to-end ✅
+## R9 — Canonical API compatibility
 
-Baked cube/mesh library + `VoxelMesherBlocky` reach `VoxelTerrain`.
+R9 is the outstanding compatibility goal. The
+[manifest](rust/voxel-gdext/api/port_status.json) compares Rivenfjord with
+[Zylann/godot_voxel at `44ef4bf1`](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2).
+As of 2026-12-13, it lists **61 complete, 5 partial and 7 deferred** classes.
+A complete class implements the pinned public API and cites executable
+behavioral tests. The manifest covers optional builds too. Rivenfjord additions
+such as `VoxelGeneratorFjord` and `VoxelTerrainReplicator` are tracked separately.
 
-- [x] Expose `VoxelBlockyLibrary` baking through the binding (models →
-      `BakedLibrary` + `bake_library`)
-- [x] Let `VoxelMesherBlocky` carry a library resource into the terrain
-      pipeline
-- [x] Smoke test: type-channel generator + blocky mesher renders visible
-      blocks
-- [x] `add_model` keeps Godot resources; cube/mesh/empty/fluid bake into the
-      library
-- [x] Bake assigned Godot mesh triangles (interior + cube-face split)
-- [x] Side-cutout / ortho-rotation on mesh bake (`side_vertex_tolerance`,
-      24 ortho bases, `side_cutout_enabled` → `bake_library`)
+### What keeps five classes partial
 
-The blocky parity scene also checks surface materials, fluid levels,
-tint and the six shadow-occluder flags. A terrain takes its library snapshot
-when it enters the tree.
+| Classes | Available now | Missing behavior |
+|---|---|---|
+| `VoxelTerrain`, `VoxelLodTerrain` | CPU generation, paging, editing, rendering, collision and saves | Both lack GPU block generation. The LOD terrain stores detail normal map settings without generating those maps. |
+| `VoxelInstanceLibraryItem`, `VoxelInstanceLibraryMultiMeshItem`, `VoxelInstanceLibrarySceneItem` | The instancer places items, tracks edits and saves persistent LOD0 layers in a memory stream. | The `generator` property depends on the deferred `VoxelInstanceGenerator`. |
 
-## R2 — VoxelLodTerrain paging & rendering ✅
+Both dependencies are outside the current scope. Completing these classes
+would require testing the missing behavior in Godot. Registering additional
+properties alone would leave the gaps open.
 
-Production clipbox planner is live (`VoxelTerrainCore::new_variable_lod` +
-`try_process`). The Godot node pages, meshes, splits/joins and uploads
-`ArrayMesh`es. A 3-LOD smoke scene covers viewer movement.
+### Review and evidence
 
-- [x] Wire planner decisions to stream load/save in the node
-- [x] Render LOD blocks through the shared mesh-lifecycle path
-- [x] Viewer-driven split/join in `_process`
-- [x] Consume `RenderTopologyChanged` / per-block transition masks in Godot
-- [x] Collision surfaces + inspector layer/mask/margin on both terrain nodes
-- [x] `block_loaded` / `mesh_block_entered` signals on `VoxelLodTerrain`
-- [x] Debug-draw overlay (clipbox leaves, volume bounds, viewer clipboxes,
-      edited/metadata boxes). Legacy mode also exposes the tree structure
-      through `debug_get_octrees_detailed()`.
-- [x] Single-viewer legacy octree and live switches to and from clipboxes.
+The eight R9 stages covered generators and noise, meshers and serialization,
+streams, terrain and engine, blocky libraries, tools, instancing, and auxiliary
+classes. Each cohort records its remaining exceptions in the manifest.
 
-Leftover: GPU/normalmap inspector fields are stored stubs (deferred by
-design with the GPU path).
+For an R9 change, compare the pinned surface, review runtime correctness and
+test coverage, and run formatting, Clippy, tests and Godot smoke checks before
+pushing to the working branch. The R9 process calls for separate reviewers for
+parity, runtime behavior, test quality and verification. Reviewers rotate by
+stage. Resolve blocking findings before pushing commits directly to the
+working branch. See the [contributor guide](doc/source/contributing.md)
+and [manifest checks](rust/voxel-gdext/tests/port_status.rs).
 
-## R3 — Multiplayer / areas ✅ (protocol slice)
+## Delivered milestones
 
-The boundary, interest index, and a transport-agnostic snapshot protocol
-are live in `voxel-core::terrain::replication`. The `VoxelTerrainReplicator`
-node bridges byte frames to any Godot transport (scripts own sockets/RPCs
-by design). See [multiplayer.md](doc/source/multiplayer.md) for what the
-node does, the frame, and its limits.
+The R1–R8 identifiers describe the original scope of each milestone. The
+sections below also record subsequent changes and known limits.
 
-- [x] Write the replication boundary: what is authoritative (edits vs whole
-      blocks), how it meets `try_edit_*`, dirty flags, LOD, and stream save
-- [x] Port `VoxelAreaFinder` (who cares about which box; what to load/send) —
-      `voxel-core::terrain::area_finder` reimplements upstream's linear
-      `get_viewers_in_area` query with a spatial hash, deterministic results,
-      a hostile-box cell budget, and `box_subtraction` for entered/exited
-      interest boxes
-- [x] Transport-agnostic protocol + reference bridge: length-prefixed
-      snapshot frames (kind + version + block + revision + v4 serializer
-      payload), per-peer interest via `VoxelAreaFinder`, revision-ordered
-      client install, `VoxelTerrainReplicator` node bridging frames to any
-      Godot transport. Sockets, RPCs and reliability are game-owned by
-      design.
-- [x] Audited end to end in Godot: a snapshot of a block the client does
-      not hold is kept by the client and served when the block loads (it
-      used to go into the storage ahead of the terrain, which then failed
-      paging that block); one that arrives while the block loads is written
-      after it; the server walks its terrain once per change, not once per
-      peer per poll, and gives at most 128 frames a poll; a peer's area is
-      loaded by a viewer that asks for no mesh, which the fixed-LOD terrain
-      now honours; a poll does not lose the first edit after an empty one; a
-      terrain without a viewer holds nothing, and a peer area needs its
-      terrain in the scene tree.
-- [ ] Network product: edit *deltas* (edits replicate as whole-block
-      snapshots today), rejoin/reconciliation beyond revision drop, LOD>0,
-      and actual socket/RPC wiring. Needs an explicit go-ahead.
+### R1 — Blocky terrain
 
-## R4 — Terrain editing tools ✅
+`VoxelMesherBlocky` accepts a model library or a type library. Both bake
+materials, fluids and model variants for terrain use. Mesh models support
+face splitting, orthogonal rotations and cutouts. The
+[blocky parity scene](rust/voxel-gdext/smoke_test/blocky_parity.gd) exercises
+tiles, collision boxes, tint, fluid levels and shadow occluders.
 
-`VoxelTerrain.get_voxel_tool()` and `VoxelLodTerrain.get_voxel_tool()` return
-a live `VoxelToolTerrain`. Sphere/box/hemisphere/smooth/paste run as one
-storage transaction per overlapping data block.
+### R2 — Variable LOD terrain
 
-- [x] `VoxelToolTerrain` backed by `VoxelTerrainCore` edits (sphere/box)
-- [x] Batch sphere/box path in `voxel-core` (`try_edit_sphere` / `try_edit_box`)
-- [x] Tool bound to `VoxelLodTerrain`
-- [x] Hemisphere brush (`do_hemisphere`) in core and `VoxelToolTerrain`
-- [x] Smooth mode (`do_smooth` box-blur) in core and `VoxelToolTerrain`
-- [x] Paste (`do_paste`) and tags-aware blocky random-tick
-- [x] In-memory per-voxel / block metadata + `for_each_voxel_metadata_in_area`
+`VoxelLodTerrain` streams multi-viewer clipboxes by default. It can switch
+to a single-viewer legacy octree at runtime. Split and join operations update
+transition masks, visible meshes and collision coverage. Both terrain nodes
+can switch between 16³ and 32³ mesh blocks while retaining the 16³ data grid.
+See [terrain setup](doc/source/terrain_setup.md) and the
+[LOD rendering check](rust/voxel-gdext/smoke_test/lod_render.gd).
 
-Persistence of that metadata is R7, not a hole in the tool.
+### R3 — Replication protocol
 
-## R5 — Instancing rendering ✅
+`VoxelTerrainReplicator` sends whole edited LOD0 blocks as revisioned frames.
+A peer's area loads through a data-only viewer. The client can retain a
+snapshot until the corresponding block loads. The game supplies transport,
+reliability and peer management. See the [protocol and limits](doc/source/multiplayer.md).
 
-- [x] MultiMesh upload from `scatter_from_buffer` / `scatter_test`
-- [x] `InstanceBlock` map + stream with terrain mesh-block paging
-- [x] Scene-item instancer: `VoxelInstancer.set_item_scene` switches an item
-      to scene mode; every scattered instance then spawns a real `Node3D`
-      (the scene root at the instance transform), streamed per LOD0 mesh
-      block and freed on block exit — alongside the MultiMesh path, not
-      replacing it.
-- [x] `VoxelInstanceLibrary` wired into the node (`library` property):
-      `VoxelInstanceLibraryMultiMeshItem` with up to four meshes as levels
-      of detail, the look of the item, `removal_behavior` and the
-      `_on_instance_removed` callback; `VoxelInstanceLibrarySceneItem` with
-      its scene. A stateless scatter and a per-block remesh check keep an
-      edit from moving the instances it does not touch.
-- [x] Colliders, fading and debug drawing: an item with collision shapes
-      gives each of its instances a `VoxelInstancerRigidBody` with the item's
-      layers and groups, within `collision_distance` of the viewer or
-      everywhere, and freeing the body removes the instance; blocks fade in
-      and out (`fading_enabled`, `fading_duration`); `up_mode` stands
-      instances upright or away from the origin; the debug draw shows the
-      blocks and `debug_dump_as_scene` saves what it shows.
+### R4 — Terrain editing
 
-Persistent LOD0 layers survive unloading and save to an explicit memory stream.
-Instance generators, direct scene transform tracking and asynchronous generation
-remain open.
+`get_voxel_tool()` returns `VoxelToolTerrain` for fixed terrain and
+`VoxelToolLodTerrain` for variable LOD. The tools support batched brushes,
+paste, raycasts and metadata. In streaming mode, check `is_area_editable`
+before writing. LOD edits also require the affected parent blocks.
+See [editing voxels](doc/source/editing.md).
 
-## R6 — Graph editor parity ✅
+### R5 — Instancing
 
-- [x] `add_node` / `clear_graph` / `compile_graph` programmatic API
-- [x] Assigning `VoxelGeneratorGraph` to terrain uses `GraphGenerator` (never silent Waves)
-- [x] Compact `set_graph_json` parse for the documented node list
-- [x] Wire `ExpressionNode` / `Image2D` into the graph runtime (`add_expression_node`, `add_image2d_node`)
-- [x] Visual GraphEdit addon: apply/compile against `add_node` / `compile_and_sample`
-- [x] `VoxelGraphFunction` with upstream's 32 methods, 3 properties, 2 signals and 58 constants, and `get_main_function()`: the graph is the generator's main function, in upstream's `graph_data` format
-- [x] Every node type is computed, the last being `SdfSphereHeightmap`; the outputs other than the SDF (type, single texture, weights by layer, in both texture modes); the performance tuning of the generator: a block far from the surface is filled without sampling, in sections, and the properties hold while a terrain runs
-- [x] Two node type constants upstream's enum has but its binding leaves out are bound (`NODE_OUTPUT_TYPE`, `NODE_CLAMP_C`)
+`VoxelInstancer` streams MultiMesh and scene items over LOD0 mesh blocks.
+It supports distance-based detail, colliders, fading and removal callbacks.
+A shared `VoxelStreamMemory` and stable item IDs preserve edited layers across
+unloads and terrain recreation. Scene items track local position, rotation,
+uniform scale and removal in the original block. See [instancing](doc/source/instancing.md).
 
-`use_optimized_execution_map` reaches the generator: a section runs only
-the nodes its gathered outputs need, and a node that gives one value over
-it on its first row only. A block is the same to the bit with the map on
-and off: three hundred random graphs in the core, a graph with weights in
-`graph_function.tscn`. With it came what a graph cost besides its noise. A
-terrain generates the blocks of a graph on all of its threads at once,
-where one scratch had them wait for each other. The compiled graph reads
-a port once per slice and keeps its buffers, and gives the four outputs of
-`Normalize3D`. It places the nodes that read no Y first, as upstream's
-does, which makes the XZ cache hold for a graph whose `InputY` comes
-early, as a graph of the editor's does. On a graph of two noises and a
-plane filling 16³ blocks: 464 µs a block on one thread before, 93 µs now,
-and on sixteen threads 1.9 thousand blocks a second before, where they
-waited for each other, and 86 thousand now (`graph_bench`).
+### R6 — Graph generation and editing
 
-Leftover: the generator lowers its graph again on every call of
-`generate_block`, `compile_and_sample`, `raycast_sdf_approx`,
-`generate_image_from_sdf` and the bakes (about 25 µs a block and 3 µs a
-sample in a debug build, for a four-node graph; a terrain lowers it
-once), where a cache keyed on every function involved would lower once per
-change; editor polish.
+`VoxelGeneratorGraph.get_main_function()` exposes typed nodes, connections
+and sub-functions through `VoxelGraphFunction`. The generator writes SDF,
+type, single-texture and weight outputs. Range analysis, XZ caching and the
+optimized execution map reduce work per section. The
+[graph scene](rust/voxel-gdext/smoke_test/graph_function.gd) covers resource
+round trips, live settings and output consistency. Editor polish and caching
+repeated direct graph calls remain possible improvements.
 
-The noise nodes came: the spots, the gradients (where a warp moves a
-position, an axis at a time) and `FastNoise2_2D`/`3D`, each giving what its
-resource gives. The range a noise node has over a box is what the noise can
-give there (upstream's analysis, with numbers taken from the engine, several
-of upstream's being below what the library does). And the engine under every
-noise of the port is the FastNoiseLite C++ of upstream in the same bits:
-`voxel-core/tests/fastnoise_parity.rs` checks 15 872 values against what the
-pinned header prints, which found three sums of the published Rust crate
-rounded another way, in a kernel whose seams turn a last bit into a jump. The
-workspace carries the crate with them as the C++ has them
-(`rust/vendor/fastnoise-lite`).
+### R7 — Streams and metadata
 
-## R7 — Streams & metadata ✅
+The v4 block serializer supports per-block and per-voxel metadata, including
+a subset of Godot Variants under tag 32. It upgrades v2 and v3 **block
+payloads** in memory. The [region reader](rust/voxel-core/src/streams/region/region_file.rs)
+requires v3 **region containers**. Offline [layout conversion](doc/source/streams.md)
+can change region, sector and block sizes within that format. Terrain paging
+requires 16³ data blocks. Region files have no cross-process locking.
 
-Forest format is locked on disk. `MetadataValue` persists through the v4
-block serializer metadata section — narrow types (nil/int/float/string/
-bytes) under app-specific tags; wide Godot Variants (Dictionary/Array/
-vectors/colors/packed arrays) under the C++ tag 32 with the exact upstream
-wire format. Engine-only Variant types (objects, callables, node paths,
-transforms) are skipped non-fatally, matching upstream's
-`allow_objects = false`.
+### R8 — Build and verification
 
-- [x] `VoxelStreamRegionFiles` region/sector size wired into the stream
-- [x] `convert_files` rewrites region/sector size on disk
-- [x] `meta.vxrm` locks forest format (block/region/sector size + 8 channel
-      depths)
-- [x] **Narrow:** persist our `MetadataValue` (`nil`/`int`/`float`/`string`/
-      `bytes`) in the v4 metadata section. Byte-compatible with C++ when the
-      section is empty; `nil`/`int` round-trip both ways. Our worlds survive
-      save/load, including `convert_files` rewrites and memory-stream paging.
-- [x] **Wide codec (landed):** `voxel-core::streams::variant_wire` — a
-      pure-Rust encoder/decoder for Godot's Variant binary wire format,
-      integrated into the v4 metadata section under tag 32. C++
-      custom-metadata entries with supported payloads (scalars, strings,
-      vectors/rects/plane/quaternion/AABB/color, Dictionary, Array, packed
-      arrays) now round-trip; engine-only payloads are skipped non-fatally.
-      `DecodeLimits`-guarded (depth + count budgets).
-- [x] **v2/v3 block-payload migration:** old-format block payloads (inside
-      v3 region containers) load transparently — v2→v3 remaps the SDF
-      channel from legacy unsigned snorm; v3→v4 converts raw Variant
-      metadata to tagged VoxelMetadata entries. Both migrations run
-      in-memory on deserialization. Leftover: region CONTAINERS older than
-      v3 are still rejected (`RegionError::UnsupportedVersion`); only the
-      block payloads inside v3 containers migrate.
+The [workflow definitions](.github/workflows) include Rust workspace checks,
+manual Godot and Android jobs, and scheduled ThreadSanitizer, fuzz and audit
+jobs. GitHub Actions settings and branch protection are repository settings.
+Check the [Actions page](https://github.com/sandsaber/Rivenfjord/actions)
+for actual runs. Local checks are documented in [AGENTS.md](AGENTS.md).
 
-## R8 — CI rework ✅
+## Deferred scope
 
-- [x] Automatic Rust CI on pushes and PRs (`verify`: fmt, tests, clippy in
-      both feature flavors, the release build, the manifest gate). The Godot
-      smoke tests and the Android build are `workflow_dispatch`.
-- [x] Scheduled TSan, bounded fuzz, and `cargo audit`
-- [x] Delete leftover C++ scons workflows
-- [x] Make `verify` a required status check on `master`
+The seven deferred API entries are `VoxelBlockyLibraryBase` (its methods
+live on both concrete libraries), `VoxelGeneratorMultipassCB`,
+`VoxelToolMultipassGenerator`, `VoxelInstanceGenerator`, `VoxelStreamSQLite`,
+`VoxelTerrainMultiplayerSynchronizer` and `ZN_ThreadedTask`.
 
-On GitHub the four workflows (`Rust`, `Rust TSan`, `Rust Fuzz`, `Rust
-Audit`) are disabled since 2026-11-29: none of the above runs on a push or a
-schedule there, and `master` still asks for `verify`, which only `Rust`
-gives. Enabling them is the owner's call.
-
-## R9 — Canonical API completion (machine-checked) 🟡
-
-**The standing goal after the Wave 3 port.** The tracker is
-[`rust/voxel-gdext/api/port_status.json`](rust/voxel-gdext/api/port_status.json):
-raise every non-deferred upstream class from `partial` to `complete`, where
-`complete` = the pinned upstream API surface is exposed **and** its runtime
-behavior is proven by an executable behavioral test. Kickoff state: 3/73
-`complete`, 56 `partial`, 14 `deferred` (deferred stays deferred — out of R9
-without an explicit go-ahead). Read the current counts and remaining gaps from the manifest.
-
-**Process — every stage passes multi-role review before it is pushed** to
-the working branch of `origin` (commits only; the project makes no pull
-requests): at least upstream-parity (pinned XML surface vs binding), runtime
-correctness, test-quality/evidence, and a verification runner
-(fmt/clippy/tests/smoke executed); findings of REQUEST CHANGES block the
-push until resolved. Roles rotate per stage.
-
-Stages are themed cohorts; the exact class list is resolved from
-`port_status.json` at stage kickoff (it is the source of truth, this list is
-the plan):
-
-- [x] **Stage 1 — Generators & noise** ✅ (7 of 11 flipped `complete`:
-      VoxelGenerator, Flat, Noise, Heightmap, Image, Waves, ZN_SpotNoise —
-      the latter with upstream-identical spot math. The 4 remaining
-      `partial` carried recorded structural blockers: VoxelGeneratorGraph (its
-      performance properties were stored; its panorama bakes and
-      `get_main_function` came since, then every property reached the
-      generator, the execution map last, and it writes every output of a
-      graph: it is `complete` now), VoxelGraphFunction (node types were not
-      computed; its typed node model, its noise nodes, the sphere heightmap
-      and the other outputs came since, and it is `complete` now), FastNoise2 (built-in sources and all encoded node kinds
-      now use the scalar backend), ZN_FastNoiseLite
-      (`warp_noise` needed ZN_FastNoiseLiteGradient; both came `complete`
-      since, with VoxelGeneratorNoise2D, their engine giving the bits of the
-      C++). Two multi-role review rounds preceded the merge.)
-- [x] **Stage 2 — Meshers & serialization**. Regular and transition
-      cells carry Mixel4 or Single S4 texture data. The optional pure-Rust
-      simplifier protects borders. Blocky models support fluids, tint and
-      shadow occluders. ZSTD is available through the optional `zstd` feature.
-- [x] **Stage 3 — Streams**. Script resources expose their inherited methods
-      and virtuals. Region files support offline layout conversion and a
-      bounded LRU. The memory stream keeps persistent instance layers.
-      A full-load LOD terrain imports the memory stream asynchronously.
-      Both terrain nodes return save trackers tied to exact block generations.
-- [x] **Stage 4 — Terrain nodes & engine**. Both terrain nodes can change
-      mesh size live without discarding edited voxels. `VoxelLodTerrain`
-      supports clipboxes and legacy octrees, threaded planning, transition
-      masks and camera-dependent fades. The abstract `VoxelNode` contract
-      is declared directly on both concrete types under gdext. The two
-      terrains remain `partial` for the deferred GPU backend. To complete
-      that path, connect GPU block generation and detail normal maps to
-      their inspector settings and compare their output in Godot. Level
-      count, bounds and resource selection are set before initialization.
-- [x] **Stage 5 — Blocky library surface**. The models include fluids.
-      Both library types bake materials and levels for the blocky mesher.
-- [x] **Stage 6 — Tools** (`VoxelTool`, `VoxelToolBuffer`, `VoxelToolTerrain`
-      and `VoxelToolLodTerrain` complete)
-- [x] **Stage 7 — Instancing**: `VoxelInstancer`, `VoxelInstanceLibrary`,
-      `VoxelInstanceComponent`, `VoxelInstancerRigidBody` and `VoxelMeshSDF`
-      are `complete`, with colliders, fading and `up_mode`. The three library
-      items stay `partial` because `VoxelInstanceGenerator` remains deferred.
-      `persistent` saves managed LOD0 layers to `VoxelStreamMemory`, including
-      scene transforms and removals in the original block.
-- [x] **Stage 8 — Aux**: `VoxelBoxMover`, `VoxelAStarGrid3D` and the two
-      modifiers, `VoxelVoxLoader` and `VoxelSaveCompletionTracker` are
-      `complete`. `VoxelFormat` is `complete` too: it saves the form a scene
-      of the original module holds.
-
-Done for a stage = every cohort class is `complete` in `port_status.json`
-with cited tests, or `partial`/`deferred` with a recorded reason and a
-concrete follow-up (structural blockers beyond the stage's scope are
-recorded in the class evidence, not silently dropped).
-
-## Deferred by design (no ETA)
-
-GPU compute path / detail rendering / shaders, SQLite streams, multipass
-generator, Rapier physics — intentionally out of scope to keep `voxel-core`
-pure-Rust and cross-compilable. The R7-wide Variant *codec* and the R3
-transport-agnostic *protocol* have landed; what still sits here is the
-v2/v3 region migration and the R3 *network product* (sockets, RPCs,
-reliability, edit deltas), until given a go-ahead.
+GPU generation and detail rendering, SQLite, multipass generation, Rapier,
+older region containers and additional networking features require a separate
+scope decision. That includes sockets or RPCs, edit deltas, reconciliation
+and replication above LOD0. No release date is assigned to these items.

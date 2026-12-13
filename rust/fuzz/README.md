@@ -1,46 +1,37 @@
-# `voxel-core-fuzz` — cargo-fuzz / libFuzzer targets
+# Rivenfjord parser tests
 
-Byte-level parser fuzzing for `voxel-core`. Three targets, one per untrusted
-input format:
+This separate Cargo workspace contains four `voxel-core` test targets.
+Their small starter inputs are in [seed_corpus](seed_corpus/).
 
-| Target | Entry point |
+| Target | Coverage |
 |---|---|
-| `vox_parser` | `format::vox::parse` (MagicaVoxel `.vox` files) |
-| `block_serializer` | `streams::block_serializer::decompress_and_deserialize` |
-| `region_file` | same envelope parser, as used by region-file block payloads |
+| `vox_parser` | MagicaVoxel model parsing |
+| `block_serializer` | Decompression and deserialization of voxel block envelopes |
+| `region_file` | Block payloads stored in region files. File headers, lookup tables and sector selection remain outside the test. |
+| `fastnoise2_tree` | Decoding and sampling encoded FastNoise2 trees |
 
-## Running
+## Run a local check
 
-Requires nightly and `cargo-fuzz`:
+Install the nightly toolchain and `cargo-fuzz`. Run the following commands
+from the repository root. The test writes new inputs to the ignored
+working corpus, keeping the checked-in starter files intact.
 
 ```sh
 rustup toolchain install nightly
-cargo install cargo-fuzz
-
+cargo install cargo-fuzz --locked
 cd rust
-cargo +nightly fuzz run vox_parser            # uses fuzz/corpus/vox_parser
+target=vox_parser
+mkdir -p "fuzz/corpus/$target"
+cp -R "fuzz/seed_corpus/$target/." "fuzz/corpus/$target/"
+cargo +nightly fuzz run "$target" -- -max_total_time=60
 ```
 
-## Seed corpora
+Choose another target from the table to exercise a different format.
+Local failure artifacts go in `fuzz/artifacts/`.
 
-The working corpus (`corpus/`) and crash artifacts (`artifacts/`) are
-git-ignored and machine-local. Committed, validated starter inputs live in
-`seed_corpus/<target>/`. Use them as the starting corpus:
+## Maintain the starter inputs
 
-```sh
-cargo +nightly fuzz run vox_parser fuzz/seed_corpus/vox_parser
-cargo +nightly fuzz run block_serializer fuzz/seed_corpus/block_serializer
-cargo +nightly fuzz run region_file fuzz/seed_corpus/region_file
-```
-
-Regenerate the seeds (they are produced by real voxel-core code paths, and the
-generator asserts every seed round-trips through the fuzzed entry point):
-
-```sh
-cargo run -p voxel-core --example gen_fuzz_seeds
-```
-
-## Known gap
-
-Full region-file header/LUT fuzzing is blocked on `RegionFile::load_header`
-being `pub(crate)`; the `region_file` target covers block payloads only.
+From `rust/`, run `cargo run -p voxel-core --example gen_fuzz_seeds`
+to rebuild the model and block examples. Review changes under
+`fuzz/seed_corpus/` before committing. The FastNoise2 examples are
+maintained separately.
