@@ -12,6 +12,7 @@
 mod blocky_model;
 mod blocky_types;
 mod debug_draw;
+mod destruction;
 mod editor;
 mod editor_data;
 mod engine;
@@ -86,6 +87,7 @@ unsafe impl ExtensionLibrary for VoxelGdExt {
             // `script_callbacks`).
             #[cfg(feature = "script-callbacks")]
             script_callbacks::release_kept();
+            destruction::shutdown();
             unregister_engine_singleton();
         }
     }
