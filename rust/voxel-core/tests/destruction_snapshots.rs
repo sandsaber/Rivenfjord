@@ -226,3 +226,118 @@ fn translated_fragment_keeps_paint_mass_and_air_baseline() {
         check_replay(&active, &snapshot);
     }
 }
+
+#[test]
+fn adjacent_fragment_crops_share_air_but_never_steal_each_others_solids() {
+    let base = source();
+    let mut parent = base.instance(Mode::Smooth);
+    paint_band(&mut parent);
+    for y in [-2., 2.] {
+        parent
+            .edit(
+                V::new(0., y, 0.),
+                Brush::Box(V::new(14., 0.5, 6.)),
+                Operation::Cut,
+            )
+            .unwrap();
+    }
+    parent
+        .edit(V::zero(), Brush::Box(V::new(0.5, 9., 7.)), Operation::Cut)
+        .unwrap();
+    let before = parent.clone();
+    let pieces = parent
+        .detach(
+            &[],
+            SupportConfig {
+                faces: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(pieces.len(), 6);
+    assert_eq!(parent.solid_count(), 0);
+    let mut owners = vec![0u8; base.sample_count()];
+    let mut overlapping_solids = 0;
+    for piece in pieces {
+        let offset = voxel_core::math::conv::round_to_int(piece.origin() - base.origin());
+        for p in Box3i::new(I::zero(), piece.size()).iter_cells_zxy() {
+            let at = p + offset;
+            let source = before.signed_sample(at).unwrap();
+            let d = piece.signed_sample(p).unwrap();
+            if source >= 0 {
+                assert_eq!(d, source);
+            } else if d < 0 {
+                assert_eq!(d, source);
+                owners[at.zxy_index(base.size()) as usize] += 1;
+            } else {
+                assert_eq!(d, i16::MAX);
+                overlapping_solids += 1;
+            }
+        }
+        let bytes = piece.delta();
+        assert_eq!(parent.fork_delta(&bytes).unwrap().delta(), bytes);
+    }
+    assert!(overlapping_solids > 0);
+    for (i, p) in Box3i::new(I::zero(), base.size())
+        .iter_cells_zxy()
+        .enumerate()
+    {
+        let d = before.signed_sample(p).unwrap();
+        assert_eq!(owners[i], u8::from(d < 0));
+        assert_eq!(
+            parent.signed_sample(p).unwrap(),
+            if d < 0 { i16::MAX } else { d }
+        );
+    }
+}
+
+#[test]
+fn oversized_crops_leave_all_parent_pages_and_pending_tiles_intact() {
+    // Each thin, disconnected path touches opposite corners of its own
+    // cube. Their combined crop sizes exceed the limit despite few solids.
+    let faces = cube(V::splat(75.5));
+    let identity = fingerprint(&faces);
+    let mesh = Arc::new(SourceMesh::new(faces).unwrap());
+    let base = Arc::new(Blueprint::prepare(mesh, 1., 0, false, identity).unwrap());
+    let mut object = base.instance(Mode::Smooth);
+    object
+        .edit(V::zero(), Brush::Box(V::splat(160.)), Operation::Cut)
+        .unwrap();
+    assert_eq!(object.solid_count(), 0);
+    for r in [75., 73., 71., 69., 67., 65., 63.] {
+        let corners = [
+            V::splat(-r),
+            V::new(r, -r, -r),
+            V::new(r, r, -r),
+            V::splat(r),
+        ];
+        for pair in corners.windows(2) {
+            object
+                .edit(
+                    pair[0],
+                    Brush::Capsule {
+                        end: pair[1],
+                        radius: 0.45,
+                    },
+                    Operation::Build(4),
+                )
+                .unwrap();
+        }
+    }
+    let snapshot = object.clone();
+    let config = SupportConfig {
+        faces: 0,
+        ..Default::default()
+    };
+    assert_eq!(
+        object.detach(&[], config).unwrap_err(),
+        "fragment grid budget exceeded"
+    );
+    assert_eq!(object.revision(), snapshot.revision());
+    assert_eq!(object.dirty_count(), snapshot.dirty_count());
+    assert_eq!(object.solid_count(), snapshot.solid_count());
+    for r in [75, 73, 71, 69, 67, 65, 63] {
+        let at = I::splat(78 + r);
+        assert!(object.signed_sample(at).unwrap() < 0);
+    }
+}
