@@ -433,6 +433,11 @@ worlds that mix saved and regenerated blocks before upgrading.
 The built-in sources have pinned scalar reference tests for 2D, 3D and
 tileable output. The backend reports `SIMD_SCALAR`.
 
+The R8, RG8, RGB8 and RGBA8 upload path follows the running engine's
+`Image.set_pixel` conversion. Half intensity produces 127 in Godot 4.7.2
+and 128 in 4.8. Use `Image.FORMAT_RF` to retain the sampled float or
+compare HDR values across these versions.
+
 `TYPE_ENCODED_NODE_TREE` accepts serialized FastNoise2 graphs, including
 hybrids and references to completed nodes. The 42 node kinds from the pinned
 source have C++ scalar fixtures. The resource decodes on change and shares

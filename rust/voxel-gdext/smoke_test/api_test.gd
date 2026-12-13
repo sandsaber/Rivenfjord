@@ -340,6 +340,21 @@ func fastnoise2_generate_image_writes_pixels() -> void:
 	noise.remap_output_max = 3.0
 	noise.generate_image(floats, true)
 	_ok(floats.get_pixel(5, 1).r == 2.0, "a constant remap keeps its HDR intensity")
+	# Compare against the running engine. Half intensity maps to 127 on
+	# 4.7 and 128 on 4.8. The same extension must also saturate HDR values.
+	for format in [Image.FORMAT_R8, Image.FORMAT_RG8, Image.FORMAT_RGB8, Image.FORMAT_RGBA8]:
+		var expected := Image.create_empty(3, 2, false, format)
+		var actual := Image.create_empty(3, 2, false, format)
+		var matches := true
+		for intensity: float in [-0.5, 0.25, 0.5, 1.5]:
+			noise.remap_output_min = 2.0 * intensity - 1.0
+			noise.remap_output_max = noise.remap_output_min
+			for y in 2:
+				for x in 3:
+					expected.set_pixel(x, y, Color(intensity, intensity, intensity, 1.0))
+			noise.generate_image(actual, true)
+			matches = matches and actual.get_data() == expected.get_data()
+		_ok(matches, "tileable byte conversion at half intensity and beyond SDR for format %d" % format)
 
 ## The scalar 44ef4bf1 fixture uses a scaled fractal and a multiply.
 ## Its Perlin and Add nodes are shared through back-references.
