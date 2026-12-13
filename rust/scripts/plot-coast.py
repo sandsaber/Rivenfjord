@@ -145,7 +145,7 @@ def chart(output, adapter, rows, timing):
     for tick in ticks:
         x = xpos(tick)
         svg.append(f'<path d="M{x:.1f} 101 V{height-30}" stroke="#d7e2e8"/>')
-        svg.append(f'<text x="{x:.1f}" y="91" text-anchor="middle">{tick:.3g}</text>')
+        svg.append(f'<text x="{x:.1f}" y="91" text-anchor="middle">{tick:g}</text>')
     for i, (key, role, row) in enumerate(rows):
         y = 124 + i * 44
         color = colors[role]
@@ -232,7 +232,7 @@ def main():
                     record = dict(build=role, scenario=key[0], mode=key[1], width=key[2], height=key[3],
                                   duration=key[4], warmup=key[5], **trial)
                     if writer is None:
-                        writer = csv.DictWriter(file, fieldnames=record)
+                        writer = csv.DictWriter(file, fieldnames=record, lineterminator="\n")
                         writer.writeheader()
                     writer.writerow(record)
     table(lines, "Frame rate", {"low1": "1% low", "low01": "0.1% low", "min_1s": "Worst second",
