@@ -5,6 +5,17 @@ library for its platform and a `.gdextension` descriptor. The desktop
 packager creates both. Use the [manual route](#manual-installation) for
 development builds or for a project that ships multiple architectures.
 
+## Opening a 4.7 project in Godot 4.8
+
+Replace the native library before opening a project that still uses
+godot-rust 0.5.4. The older extension can log a missing
+`GDScriptTextDocument::foldingRange` binding during startup even when
+the game scene runs and exits successfully. Rivenfjord keeps the 4.7
+GDExtension API target and uses [godot-rust 0.5.6](https://github.com/godot-rust/gdext/blob/v0.5.6/godot-codegen/src/special_cases/special_cases.rs#L80-L83),
+which skips the three editor methods removed in Godot 4.8. Rebuild with
+the checked-in lockfile. Preserve the existing script-callback and codec
+options. This change requires no conversion of voxel resources or saves.
+
 ## Desktop quick start
 
 Install Git, [rustup](https://rustup.rs/), Python 3, a native linker and the

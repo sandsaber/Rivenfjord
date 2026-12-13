@@ -260,7 +260,7 @@ impl VoxelGeneratorScript {
             return;
         }
         let mut wrapper = fresh_wrapper(out_buffer.bind().core_buffer());
-        Self::generate_block(this, wrapper.clone(), origin_in_voxels.cast_int(), lod);
+        Self::generate_block(this, wrapper.clone(), origin_in_voxels.to_vector3i(), lod);
         *out_buffer.bind_mut().core_buffer_mut() = take_buffer(&mut wrapper);
     }
 
