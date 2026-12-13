@@ -301,5 +301,4 @@ func _run() -> void:
 		world.stop(1)
 		return
 	print("ROCKFALL PASS ", FRAMES, " frames, maximum fragment travel ", max_travel, " m")
-	world.fortress.process_mode = Node.PROCESS_MODE_DISABLED
 	world.stop(0)
