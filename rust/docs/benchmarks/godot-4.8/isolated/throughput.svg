@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="240" viewBox="0 0 1250 240" role="img" aria-labelledby="title description">
+<title id="title">Frame rate and slow frames</title><desc id="description">AMD Radeon 8060S Graphics (RADV STRIX_HALO). Average FPS · whisker shows repeat range · circles show 1% and 0.1% lows.</desc>
+<rect width="100%" height="100%" fill="#f7fafb"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#20354b">
+<text x="25" y="34" font-size="23" font-weight="bold">Frame rate and slow frames</text>
+<text x="25" y="61" fill="#48657c">AMD Radeon 8060S Graphics (RADV STRIX_HALO)  ·  Average FPS · whisker shows repeat range · circles show 1% and 0.1% lows</text>
+<path d="M473.0 101 V210" stroke="#d7e2e8"/>
+<text x="473.0" y="91" text-anchor="middle">0</text>
+<path d="M580.5 101 V210" stroke="#d7e2e8"/>
+<text x="580.5" y="91" text-anchor="middle">130</text>
+<path d="M688.0 101 V210" stroke="#d7e2e8"/>
+<text x="688.0" y="91" text-anchor="middle">260</text>
+<path d="M795.5 101 V210" stroke="#d7e2e8"/>
+<text x="795.5" y="91" text-anchor="middle">390</text>
+<path d="M903.0 101 V210" stroke="#d7e2e8"/>
+<text x="903.0" y="91" text-anchor="middle">520</text>
+<path d="M1010.5 101 V210" stroke="#d7e2e8"/>
+<text x="1010.5" y="91" text-anchor="middle">650</text>
+<path d="M1118.0 101 V210" stroke="#d7e2e8"/>
+<text x="1118.0" y="91" text-anchor="middle">780</text>
+<text x="25" y="128" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="128">edit / smooth · 1920×1080 · 36s + 2s warm-up</text>
+<rect x="473" y="115" width="559.4" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="657.8" cy="124" r="5" fill="#132d41" stroke="white"><title>low1 223.5 FPS</title></circle>
+<circle cx="610.8" cy="124" r="5" fill="#ac5212" stroke="white"><title>low01 166.7 FPS</title></circle>
+<text x="1135" y="128" font-weight="bold">676.5 FPS</text>
+<text x="25" y="172" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="172">explore / smooth · 1920×1080 · 36s + 2s warm-up</text>
+<rect x="473" y="159" width="618.5" height="18" rx="4" fill="#128574" fill-opacity=".72"/>
+<circle cx="711.7" cy="168" r="5" fill="#132d41" stroke="white"><title>low1 288.6 FPS</title></circle>
+<circle cx="611.1" cy="168" r="5" fill="#ac5212" stroke="white"><title>low01 167.0 FPS</title></circle>
+<text x="1135" y="172" font-weight="bold">748.0 FPS</text>
+</g></svg>

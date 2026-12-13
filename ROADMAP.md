@@ -21,8 +21,9 @@ experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST
 The [Radeon measurements](rust/docs/benchmarks/README.md) cover rendering
 throughput and frame-time tails. A [software Vulkan run](rust/docs/benchmarks/runtime/README.md)
 exposed a streaming failure on a return flight. The fixed terrain now
-checks coverage on every circuit. Three [Radeon resets](rust/docs/benchmarks/README.md#device-interruptions)
-interrupted hardware testing. Investigate the desktop resets before
+checks coverage on every circuit. Four [Radeon resets](rust/docs/benchmarks/README.md#device-interruptions)
+interrupted hardware trials, including [collapse on Godot 4.8](rust/docs/benchmarks/godot-4.8/README.md#reserved-window)
+with competing-process checks. Investigate the desktop resets before
 repeating the ten-minute test and the release matrix on that host.
 Reserve the machine and use the [workload checks](rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
 to keep other Godot processes out of the comparison.
