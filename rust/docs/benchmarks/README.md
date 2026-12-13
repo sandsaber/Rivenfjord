@@ -11,6 +11,13 @@ tables below remain tied to the measured archive at `54b2881f`. Three GPU
 resets interrupted other trials, including a later endurance test of
 `98d6c9b2`.
 
+**Desktop load was uncontrolled.** Other Godot work was reported on
+the same host. The original runs did not log concurrent Godot processes,
+so no individual overlap or cause of a reset can be established. Treat the
+numbers below as observations on that desktop. Repeat the comparisons on
+a reserved machine with the [process checks](../COAST_BENCH.md#check-for-other-godot-workloads)
+enabled before using them as an isolated performance baseline.
+
 ## Packaged results
 
 The [full tables](shattered/report.md) cover 33 successful packaged
@@ -207,6 +214,12 @@ not identify a cause or establish leak behaviour. The private compositor
 shared the desktop GPU. Investigate the resets before further stress
 testing on that host. The current build still needs a successful hardware
 endurance run and fresh performance measurements.
+
+At 18:35:18 EET, outside any Rivenfjord hardware trial, the same host
+logged a timeout on `gfx_0.0.0` with a different process. The fourth
+reset completed at 18:35:24. This event is excluded from the trial count.
+It shows that a reset also occurred without the benchmark running on
+the GPU. It does not explain the earlier interruptions.
 
 ## Headless endurance and memory
 

@@ -19,7 +19,7 @@ def files(paths):
             yield path
 
 
-def read(paths):
+def read(paths, require_process_check=False):
     groups = defaultdict(list)
     identities = set()
     binaries = set()
@@ -34,9 +34,12 @@ def read(paths):
                 or data.get("max_fps", 0) != 0 or data.get("vsync_mode", 0) != 0):
             raise ValueError(f"{path} lacks a successful uncapped render with measured GPU times")
         run = data.get("run", {})
+        checked = run.get("godot_process_check") is True
+        if require_process_check and not checked:
+            raise ValueError(f"{path} lacks the competing Godot process check")
         if run.get("library_sha256"):
             binaries.add((run["library_sha256"], run["demo_sha256"]))
-        identities.add((data["adapter"], data["godot"]))
+        identities.add((data["adapter"], data["godot"], checked))
         width, height = map(int, re.findall(r"\d+", data["viewport"]))
         seconds = data.get("requested_seconds", round(data["wall_seconds"], 1))
         key = (data.get("scenario", "legacy"), data.get("mode", "route"), width, height,
@@ -79,7 +82,7 @@ def read(paths):
     if not groups:
         raise ValueError(f"No measured reports in {paths}")
     if len(identities) != 1 or len(binaries) > 1:
-        raise ValueError("Keep each input set to one GPU, Godot version and build")
+        raise ValueError("Keep each input set to one GPU, Godot version, build and process check setting")
     return groups, identities.pop()
 
 
@@ -194,19 +197,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--after", nargs="+", required=True, type=Path, help="Reports or directories")
     parser.add_argument("--before", nargs="+", type=Path, help="Optional matching baseline")
+    parser.add_argument("--require-process-check", action="store_true",
+                        help="Reject historical or shared runs without competing Godot checks")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    after, identity = read(args.after)
+    after, identity = read(args.after, args.require_process_check)
     before = {}
     if args.before:
-        before, other = read(args.before)
+        before, other = read(args.before, args.require_process_check)
         if other != identity:
-            raise ValueError("GPU or Godot version changed between builds")
+            raise ValueError("GPU, Godot version or process check setting changed between builds")
         if not set(before).intersection(after):
             raise ValueError("No matching workloads, modes, resolutions, durations and warm-ups")
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
-    lines = ["# Shattered Coast benchmark", "", f"{identity[0]} · Godot {identity[1]}", "",
+    isolation = ("The runner checked for competing Godot processes. Other GPU clients and short overlaps can go undetected."
+                 if identity[2] else
+                 "**Uncontrolled desktop load.** These trials did not check for competing Godot processes.")
+    lines = ["# Shattered Coast benchmark", "", f"{identity[0]} · Godot {identity[1]}", "", isolation, "",
              "Rows show the median of repeat measurements. The worst second and worst impact "
              "show the lowest value across all trials. Maxima and peaks are the largest observed. "
              "Slow frames count intervals above 16.67 ms across all repeats. Missing counters appear as a dash. "
