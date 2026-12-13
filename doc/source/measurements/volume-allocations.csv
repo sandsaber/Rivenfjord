@@ -1,0 +1,5 @@
+operation,dense_requested_bytes,paged_requested_bytes
+Create instance,1048616,0
+Cut a hole,2097336,87296
+Build with material,3145808,53712
+Replay the delta,3155944,113672
