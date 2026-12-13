@@ -118,6 +118,39 @@ For a Linux allocator comparison, repeat with a fresh data directory and
 prefix only that process with `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072`.
 Keep the allocator fixed for performance comparisons.
 
+## Profile edit snapshots
+
+The [volume probe](../scripts/bench-volume-edits.gd) runs entirely on
+the CPU. Use an extracted release and a separate data directory for each
+process. From `rust/`, run both workloads on the same pair of builds.
+
+```sh
+demo=/path/to/Rivenfjord
+data=$(mktemp -d)
+XDG_DATA_HOME="$data" bash "$demo/start.sh" --headless \
+    --script "$PWD/scripts/bench-volume-edits.gd"
+cp "$data/godot/app_userdata/Rivenfjord/volume-edits.json" "$data/local.json"
+XDG_DATA_HOME="$data" bash "$demo/start.sh" --headless \
+    --script "$PWD/scripts/bench-volume-edits.gd" -- --split
+cp "$data/godot/app_userdata/Rivenfjord/volume-edits.json" "$data/split.json"
+```
+
+Require `VOLUME EDITS PASS`, a clean exit and matching sample counts,
+hashes and work counters between builds. Each process excludes the bake
+and one warm-up cycle per grid. Alternate the order of the two builds
+across pairs. The local workload keeps an undo snapshot through each
+cut, build and restore. It times the snapshot and brush, synchronous
+remesh and draining of tile meshes and faces, delta encoding and replay.
+The split workload releases the top of a box after a horizontal cut.
+It times support and meshing together, then computes compound boxes,
+encodes both objects and reloads them. The final dense edit removes
+a fresh box without a support pass or mesh rebuild. All timers use
+microseconds. The probe does not install collision nodes or render frames.
+
+Run `cargo test --locked -p voxel-core --test destruction_allocation_guard -- --nocapture`
+to measure allocation requests separately. The test counts the full size
+of a reallocation request. Its totals differ from live memory and RSS.
+
 ## Compare physical fragments
 
 The [physics probe](../scripts/bench-debris-physics.gd) perforates and
