@@ -3,6 +3,7 @@ pub mod archive;
 pub mod debris;
 mod field;
 pub mod mesh;
+mod parallel;
 pub mod service;
 pub mod source;
 pub mod support;

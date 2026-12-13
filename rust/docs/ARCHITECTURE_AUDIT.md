@@ -70,6 +70,16 @@ carry them. Mixed Smooth triangles split along shared material boundaries.
 Track completed output bytes waiting for the main thread alongside queue
 depth. A fast worker can increase peak memory if uploads lag behind.
 
+**Tile rebuilds.** A batch of at least 12 dirty tiles can use up to eight
+CPU threads including the caller. The [helper limit](../voxel-core/src/destruction/parallel.rs)
+is shared with source sampling. Each participant owns a Transvoxel cache
+and fills disjoint output slots in the original tile order. The queue
+limits work in flight using the maximum number of vertices per tile.
+As the budget runs down, a single worker finishes the batch or rejects
+it. A failure preserves both pending tiles and the caller's vertex budget.
+The [budget regressions](../voxel-core/tests/destruction_snapshots.rs)
+exercise an exact fit, a one-vertex shortfall and a retry.
+
 **Fracture.** A local tile rebuild can still require whole-volume
 connectivity. A thin bridge may carry a tower far from the brush.
 [Support analysis](../voxel-core/src/destruction/support.rs) walks runs of

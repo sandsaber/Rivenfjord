@@ -122,7 +122,7 @@ Keep the allocator fixed for performance comparisons.
 
 The [volume probe](../scripts/bench-volume-edits.gd) runs entirely on
 the CPU. Use an extracted release and a separate data directory for each
-process. From `rust/`, run both workloads on the same pair of builds.
+process. From `rust/`, run all three workloads on each build.
 
 ```sh
 demo=/path/to/Rivenfjord
@@ -133,6 +133,9 @@ cp "$data/godot/app_userdata/Rivenfjord/volume-edits.json" "$data/local.json"
 XDG_DATA_HOME="$data" bash "$demo/start.sh" --headless \
     --script "$PWD/scripts/bench-volume-edits.gd" -- --split
 cp "$data/godot/app_userdata/Rivenfjord/volume-edits.json" "$data/split.json"
+XDG_DATA_HOME="$data" bash "$demo/start.sh" --headless \
+    --script "$PWD/scripts/bench-volume-edits.gd" -- --remesh
+cp "$data/godot/app_userdata/Rivenfjord/volume-edits.json" "$data/remesh.json"
 ```
 
 Require `VOLUME EDITS PASS`, a clean exit and matching sample counts,
@@ -144,7 +147,10 @@ remesh and draining of tile meshes and faces, delta encoding and replay.
 The split workload releases the top of a box after a horizontal cut.
 It times support and meshing together, then computes compound boxes,
 encodes both objects and reloads them. The final dense edit removes
-a fresh box without a support pass or mesh rebuild. All timers use
+a fresh box without a support pass or mesh rebuild. The remesh workload
+cuts once, then rebuilds every tile in Smooth and Blocky. It times the
+native rebuild and the creation of Godot meshes and face arrays separately.
+All timers use
 microseconds. The probe does not install collision nodes or render frames.
 
 Run `cargo test --locked -p voxel-core --test destruction_allocation_guard -- --nocapture`

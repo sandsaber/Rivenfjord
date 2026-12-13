@@ -1,5 +1,6 @@
 //! Local rebuilds with a one-cell derivative halo. Cubes share the same
 //! sample positions as Transvoxel, with faces halfway between neighbours.
+use super::parallel::Helpers;
 use super::volume::{index, Mode, Volume, AIR, TILE};
 use crate::math::{
     conv::{round_to_int, vec3i_to_vec3f as float},
@@ -44,6 +45,36 @@ pub struct Tile {
     pub surfaces: BTreeMap<Slot, Vec<Vertex>>,
     /// Allocated only for source surfaces that actually carry a second chart.
     pub secondary_uv: BTreeMap<Slot, Vec<[f32; 2]>>,
+}
+
+const OVER_BUDGET: &str = "surface budget exceeded, increase pitch";
+// A regular cell emits up to five triangles. Three different finishes
+// split each triangle into six. Cubes emit at most (TILE+1) × TILE²
+// quads per axis, below the same bound.
+const TILE_VERTICES: usize = (TILE as usize).pow(3) * 5 * 6 * 3;
+
+struct TileQueue<'a> {
+    pending: std::slice::IterMut<'a, Tile>,
+    remaining: Option<usize>,
+    active: usize,
+}
+
+impl<'a> TileQueue<'a> {
+    fn claim(&mut self, completed: Option<usize>) -> Result<Option<&'a mut Tile>, &'static str> {
+        if let Some(used) = completed {
+            self.active -= 1;
+            self.remaining = self.remaining.and_then(|left| left.checked_sub(used));
+        }
+        let left = self.remaining.ok_or(OVER_BUDGET)?;
+        // Retire helpers as the worst-case output of outstanding tiles
+        // approaches the budget. The last worker drains even empty tiles.
+        if self.active != 0 && self.active >= left / TILE_VERTICES {
+            return Ok(None);
+        }
+        let slot = self.pending.next();
+        self.active += usize::from(slot.is_some());
+        Ok(slot)
+    }
 }
 
 struct Grid {
@@ -128,30 +159,73 @@ impl Volume {
         &mut self,
         remaining: &mut usize,
     ) -> Result<Vec<Tile>, &'static str> {
-        let mut tiles = Vec::with_capacity(self.dirty.len());
-        let mut cache = Cache::default();
-        let mut total = 0usize;
-        for &[x, y, z] in &self.dirty {
-            let at = Vector3i::new(x, y, z);
-            let tile = self.tile(at, &mut cache);
-            total += tile.surfaces.values().map(Vec::len).sum::<usize>();
-            if total > *remaining {
-                return Err("surface budget exceeded, increase pitch");
-            }
-            tiles.push(tile);
-        }
-        *remaining -= total;
+        // A small local brush usually touches only a few tiles. Reserve
+        // helpers for wider damage and the first publication of an object.
+        let desired = if self.dirty.len() >= 12 {
+            self.dirty.len().div_ceil(6)
+        } else {
+            1
+        };
+        let helpers = Helpers::reserve(desired, 8.min(*remaining / TILE_VERTICES));
+        let mut tiles: Vec<_> = self
+            .dirty
+            .iter()
+            .map(|&[x, y, z]| Tile {
+                coordinate: Vector3i::new(x, y, z),
+                surfaces: BTreeMap::new(),
+                secondary_uv: BTreeMap::new(),
+            })
+            .collect();
+        let balance = self.fill_tiles(&mut tiles, *remaining, &helpers)?;
+        *remaining = balance;
         self.dirty.clear();
         Ok(tiles)
     }
 
-    fn tile(&self, coordinate: Vector3i, cache: &mut Cache) -> Tile {
-        let start = coordinate * TILE;
-        let mut tile = Tile {
-            coordinate,
-            surfaces: BTreeMap::new(),
-            secondary_uv: BTreeMap::new(),
+    fn fill_tiles(
+        &self,
+        tiles: &mut [Tile],
+        limit: usize,
+        helpers: &Helpers,
+    ) -> Result<usize, &'static str> {
+        let fill = |tile: &mut Tile, cache: &mut Cache| {
+            self.fill_tile(tile, cache);
+            tile.surfaces.values().map(Vec::len).sum::<usize>()
         };
+        if helpers.threads() == 1 {
+            let mut cache = Cache::default();
+            return tiles.iter_mut().try_fold(limit, |left, tile| {
+                left.checked_sub(fill(tile, &mut cache)).ok_or(OVER_BUDGET)
+            });
+        }
+        // Each worker owns a disjoint output slot. Charge its finished tile
+        // when requesting the next one, including on the last iteration.
+        // None cancels further work. Only a complete batch consumes budget.
+        let work = std::sync::Mutex::new(TileQueue {
+            pending: tiles.iter_mut(),
+            remaining: Some(limit),
+            active: 0,
+        });
+        helpers.run("RivenTile", || {
+            let mut cache = Cache::default();
+            let mut used = None;
+            loop {
+                let slot = work
+                    .lock()
+                    .map_err(|_| "tile worker stopped")?
+                    .claim(used)?;
+                let Some(tile) = slot else { return Ok(()) };
+                used = Some(fill(tile, &mut cache));
+            }
+        })?;
+        work.into_inner()
+            .map_err(|_| "tile worker stopped")?
+            .remaining
+            .ok_or(OVER_BUDGET)
+    }
+
+    fn fill_tile(&self, tile: &mut Tile, cache: &mut Cache) {
+        let start = tile.coordinate * TILE;
         let smooth = self.mode == Mode::Smooth;
         let size = (self.size - start).min(Vector3i::splat(TILE))
             + Vector3i::splat(if smooth { 3 } else { 2 });
@@ -188,7 +262,7 @@ impl Volume {
             }
         }
         if !solid || !empty {
-            return tile;
+            return;
         }
         let (positions, normals, indices, offset) = if smooth {
             let mut arrays = MeshArrays::default();
@@ -246,7 +320,7 @@ impl Volume {
             if smooth {
                 let materials = ids.map(|i| crossings[i].1);
                 split_finishes(points, normals, materials, |points, normals, finish| {
-                    self.emit(&mut tile, points, normals, face, finish);
+                    self.emit(tile, points, normals, face, finish);
                 });
             } else {
                 let center = (grid[0] + grid[1] + grid[2]) / 3.0;
@@ -254,10 +328,9 @@ impl Volume {
                     round_to_int(center - face * 0.5),
                     round_to_int(center + face * 0.5),
                 );
-                self.emit(&mut tile, points, normals, face, finish);
+                self.emit(tile, points, normals, face, finish);
             }
         }
-        tile
     }
 
     fn emit(
@@ -397,5 +470,72 @@ fn tangents(p: [Vector3f; 3], uv: [[f32; 2]; 3]) -> (Vector3f, Vector3f) {
         (tangent, bitangent)
     } else {
         (a, b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meshers::transvoxel::regular_tables::REGULAR_CELL_DATA;
+
+    fn queue(tiles: &mut [Tile], limit: usize) -> TileQueue<'_> {
+        TileQueue {
+            pending: tiles.iter_mut(),
+            remaining: Some(limit),
+            active: 0,
+        }
+    }
+
+    fn tiles() -> [Tile; 5] {
+        std::array::from_fn(|i| Tile {
+            coordinate: Vector3i::new(i as i32, 0, 0),
+            surfaces: BTreeMap::new(),
+            secondary_uv: BTreeMap::new(),
+        })
+    }
+
+    #[test]
+    fn workers_retire_before_overcommitting_the_remaining_vertices() {
+        assert!(REGULAR_CELL_DATA
+            .iter()
+            .all(|cell| cell.triangle_count() <= 5));
+        assert!(3 * (TILE + 1) * TILE * TILE * 6 <= TILE_VERTICES as i32);
+        let mut tiles = tiles();
+        let mut batch = queue(&mut tiles, TILE_VERTICES * 2);
+        assert_eq!(batch.claim(None).unwrap().unwrap().coordinate.x, 0);
+        assert_eq!(batch.claim(None).unwrap().unwrap().coordinate.x, 1);
+        assert!(batch.claim(None).unwrap().is_none());
+        assert!(batch.claim(Some(3)).unwrap().is_none());
+        assert_eq!(
+            batch
+                .claim(Some(TILE_VERTICES))
+                .unwrap()
+                .unwrap()
+                .coordinate
+                .x,
+            2
+        );
+        assert_eq!(
+            batch
+                .claim(Some(TILE_VERTICES - 3))
+                .unwrap()
+                .unwrap()
+                .coordinate
+                .x,
+            3
+        );
+        assert_eq!(batch.claim(Some(0)).unwrap().unwrap().coordinate.x, 4);
+        assert!(batch.claim(Some(0)).unwrap().is_none());
+        assert_eq!(batch.active, 0);
+        assert_eq!(batch.remaining, Some(0));
+    }
+
+    #[test]
+    fn last_tile_can_cancel_the_batch_without_claiming_another_slot() {
+        let mut tiles = tiles();
+        let mut batch = queue(&mut tiles[..1], 0);
+        assert!(batch.claim(None).unwrap().is_some());
+        assert_eq!(batch.claim(Some(3)).unwrap_err(), OVER_BUDGET);
+        assert!(batch.claim(None).is_err());
     }
 }

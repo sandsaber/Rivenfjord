@@ -62,3 +62,52 @@ fn shared_bakes_survive_clear_and_cancelled_publications() {
     drop(pool);
     cache.clear();
 }
+
+#[test]
+fn parallel_tile_builds_keep_readers_and_rollback_pages_isolated() {
+    let cache = Templates::default();
+    let (base, _) = cache
+        .prepare(fixture::cube(V::splat(1.25)), 0.0625, 2, false)
+        .unwrap();
+    let mut field = base.instance(Mode::Smooth);
+    field
+        .edit(V::zero(), Brush::Sphere(0.55), Operation::Cut)
+        .unwrap();
+    let saved = field.delta();
+    let initial = field.solid_count();
+    let barrier = Arc::new(Barrier::new(4));
+    let results = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..3)
+            .map(|_| {
+                let mut local = field.clone();
+                let barrier = barrier.clone();
+                scope.spawn(move || {
+                    barrier.wait();
+                    local
+                        .edit(V::zero(), Brush::Sphere(0.3), Operation::Build(4))
+                        .unwrap();
+                    local.invalidate_all();
+                    let tiles = local.rebuild().unwrap();
+                    let vertices: usize = tiles
+                        .iter()
+                        .flat_map(|t| t.surfaces.values())
+                        .map(Vec::len)
+                        .sum();
+                    assert!(tiles.len() > 12 && vertices > 0);
+                    assert!(local.solid_count() > initial);
+                    (vertices, local.delta())
+                })
+            })
+            .collect();
+        barrier.wait();
+        for _ in 0..8 {
+            assert_eq!(field.delta(), saved);
+            assert_eq!(field.solid_count(), initial);
+        }
+        jobs.into_iter()
+            .map(|job| job.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
+    assert_eq!(field.delta(), saved);
+}

@@ -5,46 +5,13 @@
 //! Y run. The nonzero winding rule preserves nested cavities and is independent
 //! of the nearest triangle's normal at concave edges and vertices.
 
+use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
 
 mod bvh;
 mod topology;
 
 use bvh::{Bvh, Hit};
-
-// A single large imported mesh should use spare CPU cores. Other bakes
-// already running on the object pool never multiply the helper count.
-static SLAB_HELPERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-struct SlabPermit(usize);
-
-impl SlabPermit {
-    fn reserve(count: usize, columns: usize, complex: bool) -> Self {
-        use std::sync::atomic::Ordering;
-        let grain = if complex { 8_192 } else { 32_768 };
-        if count <= grain * 2 || columns <= 8 || cfg!(target_arch = "wasm32") {
-            return Self(0);
-        }
-        let cap = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .div_ceil(2)
-            .min(if complex { 12 } else { 8 })
-            - 1;
-        let wanted = count.div_ceil(grain).min(columns.div_ceil(8)) - 1;
-        let mut added = 0;
-        let _ = SLAB_HELPERS.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-            added = cap.saturating_sub(used).min(wanted);
-            Some(used + added)
-        });
-        Self(added)
-    }
-}
-impl Drop for SlabPermit {
-    fn drop(&mut self) {
-        if self.0 != 0 {
-            SLAB_HELPERS.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-}
 
 /// Limits peak construction memory as well as indices in the hierarchy.
 pub const MAX_SOURCE_TRIANGLES: usize = 1 << 20;
@@ -272,13 +239,19 @@ impl SourceMesh {
         // A detailed source costs more per sample even on a small grid.
         // Device validation only needs occasional exact distances.
         let complex = self.triangles.len() >= 256 && device.is_none();
-        let permits = SlabPermit::reserve(count, columns, complex);
-        if permits.0 == 0 {
+        let grain = if complex { 8_192 } else { 32_768 };
+        let desired = if count > grain * 2 {
+            count.div_ceil(grain).min(columns.div_ceil(8))
+        } else {
+            1
+        };
+        let helpers = Helpers::reserve(desired, if complex { 12 } else { 8 });
+        if helpers.threads() == 1 {
             self.fill_columns(origin, pitch, size, 0, &mut result, device)?;
         } else {
             // BVH cost varies across the grid. Share small contiguous batches
             // and release the iterator lock before processing each batch.
-            let stride = (columns / ((permits.0 + 1) * 8)).max(8) * sy as usize;
+            let stride = (columns / (helpers.threads() * 8)).max(8) * sy as usize;
             let chunks = std::sync::Mutex::new(result.chunks_mut(stride).enumerate());
             let run = || -> Result<(), &'static str> {
                 loop {
@@ -289,22 +262,7 @@ impl SourceMesh {
                     self.fill_columns(origin, pitch, size, index * stride, output, device)?;
                 }
             };
-            std::thread::scope(|scope| -> Result<(), &'static str> {
-                let mut jobs = Vec::with_capacity(permits.0);
-                for _ in 0..permits.0 {
-                    jobs.push(
-                        std::thread::Builder::new()
-                            .name("RivenGrid".to_owned())
-                            .spawn_scoped(scope, run)
-                            .map_err(|_| "could not start a grid worker")?,
-                    );
-                }
-                run()?;
-                for job in jobs {
-                    job.join().map_err(|_| "grid worker stopped")??;
-                }
-                Ok(())
-            })?;
+            helpers.run("RivenGrid", run)?;
         }
         Ok(result)
     }
