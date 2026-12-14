@@ -95,11 +95,37 @@ journal stops the batch. The monitor can stop further work once the driver
 reports trouble. It cannot prevent a reset. The console log is checked
 for device loss even when journal monitoring is off.
 
-An interrupted trial may have only a `.log` with a `COAST STOP` line.
-Keep that log and the relevant kernel timestamps. Exclude the attempt
-from performance comparisons. Inspect the system log before scheduling
-further trials. Run the guard tests from `rust/` without a display or GPU
-using `python3 -m unittest discover -s scripts/tests -v`.
+With both `--check-host` and `--watch-amdgpu`, preflight also warns about
+earlier faults in this boot. The warning can appear even on a successful
+check. Investigate it before scheduling another run.
+
+For monitored runs, keep these files alongside the console log.
+
+| Suffix | Contents |
+|---|---|
+| `.trace.jsonl` | One flushed record before launch with the workload, build hashes and requested settings. A second record on exit gives the outcome, sample count and sensor status. A detected kernel fault can include its UTC timestamp, category and ring. |
+| `.host.csv` | Device readings roughly once per second, flushed as they arrive. Columns include UTC, elapsed seconds, DRM card, GPU busy percentage, VRAM and GTT usage in bytes and edge temperature in thousandths of a degree Celsius. |
+
+Elapsed time starts before the trial's host check. Sampling starts when
+the launcher starts and can cover warm-up, shutdown and report validation.
+These [memory counters](https://docs.kernel.org/gpu/amdgpu/driver-misc.html)
+and [temperature readings](https://docs.kernel.org/gpu/amdgpu/thermal.html)
+cover the whole card. Other applications can affect them. Missing readings
+stay blank. If several AMD cards are present, specify `--gpu-card card1`
+with the appropriate node. Without a unique match the runner skips the CSV.
+The option selects counters only. Verify the rendering device separately
+with `--adapter-contains`.
+
+The supervisor stops its trial group independently of the sensor reader.
+A stalled reader stops subsequent trials. A hard interruption may leave
+only the first trace record and some samples. A `validated` outcome means
+the Godot report passed validation. Publication can still fail, so use only
+the final result JSON for performance comparisons. Keep the `COAST STOP`
+line from the log when available and inspect the kernel journal before
+retrying. The trace omits raw kernel messages and process names.
+
+Run the guard tests from `rust/` without a display or GPU using
+`python3 -m unittest discover -s scripts/tests -v`.
 
 A custom Linux display harness can be supplied as `--runner /path/to/display.sh`.
 It receives `WIDTH HEIGHT DEMO` followed by all Godot arguments. It must start
