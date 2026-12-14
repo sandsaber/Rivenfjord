@@ -182,6 +182,13 @@ across separate objects from foundation IDs, directed pairs of supporting
 and supported IDs, and a set of removed IDs. The caller decides when to
 release each wave.
 
+`RivenVolume.worker_stats()` reports cumulative asynchronous jobs, active
+and waiting counts, input reservations and geometry awaiting upload.
+It can be called before the first bake without creating the pool.
+`volume.stats()` adds `prepare_wait_us` and `mesh_wait_us` to the existing
+request totals. The wait is included in each total and is zero for
+synchronous requests. See the [counter definitions](../docs/COAST_BENCH.md#interpreting-the-worker-counters).
+
 Use `prepared_data()` for a reusable pristine grid and `delta()` for an
 instance checkpoint. `restore_delta(bytes)` replaces the current field.
 `fork_delta(bytes)` returns a new volume sharing the blueprint, or null on

@@ -67,8 +67,23 @@ three million non-indexed vertices across parent and fragments. The
 or 192 MB of vertex payload at the limit, before upload copies.
 UV2 coordinates add eight bytes per vertex on the source surfaces that
 carry them. Mixed Smooth triangles split along shared material boundaries.
-Track completed output bytes waiting for the main thread alongside queue
-depth. A fast worker can increase peak memory if uploads lag behind.
+The [worker queue](../voxel-core/src/destruction/service/workers.rs) updates
+admission, dispatch and completion counters under the lock that protects
+the work list. It runs the job and sends the reply outside that lock.
+A computation panic disconnects its ticket. A separate unwind boundary
+protects the consumer if an abandoned reply panics during destruction.
+External shutdown drains the queue and joins its threads. If a Rust job
+owns the final pool reference, it signals shutdown without waiting for
+siblings that might need its reply.
+
+The [publication counters](../voxel-core/src/destruction/publication.rs)
+charge each completed tile batch once, before the worker hands it over.
+Moving a fragment to a separate volume preserves the charge. Taking a
+tile releases its payload and dropping an undrained batch releases the
+remainder. The [benchmark](COAST_BENCH.md#interpreting-the-worker-counters)
+reports exact high-water marks even for short bursts between samples.
+These counters measure payload volume and queue pressure. They do not
+limit outstanding output memory.
 
 **Tile rebuilds.** A batch of at least 12 dirty tiles can use up to eight
 CPU threads including the caller. The [helper limit](../voxel-core/src/destruction/parallel.rs)

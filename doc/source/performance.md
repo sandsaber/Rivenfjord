@@ -105,6 +105,28 @@ the initial bake, mesh output and physics. A cut spanning the whole object
 can change every page. The [replay check](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#replay-across-releases)
 compares geometry, compound boxes and saves across the storage change.
 
+## Where finished geometry waits
+
+![Mesh data waiting for Godot, comparing peaks at publication with periodic samples](images/performance/worker-queues.svg)
+
+When several pieces break at once, the game can accumulate finished
+meshes between frames. In one collapse check, sampling about twice a
+second saw **12.38 MiB** at most. Counting the payload as each batch
+became available captured a **15.88 MiB** peak. The debris workload
+showed 5.34 MiB in samples and an 8.22 MiB peak.
+
+The [eight workload checks](measurements/worker-queues.csv) used Godot
+4.8 and llvmpipe at 1280 × 720. Exploration and fast streaming did
+no object remeshing, so the chart omits both. The counters exclude
+renderer copies and spare capacity. These software runs verify queue
+accounting. They cannot establish hardware frame rates.
+
+Use [`RivenVolume.worker_stats()`](api/class_reference.md#rivenvolume)
+to check whether jobs are still waiting for a worker or completed meshes
+are waiting for the game. Compare `peak_pending_mesh_bytes` with
+`pending_mesh_bytes` after uploads finish. The [runtime report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#destruction-worker-windows)
+includes the raw reports and reproduction steps.
+
 ## Preparing impact colliders
 
 The Rust check on 64 chips from 16 wall impacts took **146 µs** per
@@ -130,6 +152,12 @@ the same [collision budget](physics_collision.md#rigid-debris) as your
 game. Use the same backend throughout a saved-world comparison.
 
 ## Saving and revisiting a district
+
+The [checkpoint test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md#ten-minute-checkpoint-test)
+ran without rendering for 607.6 seconds. It completed 73 saves and
+reloads, 2,679 wall edits and 6,110 asynchronous jobs. No pending mesh
+data, active debris or orphan nodes remained at any of the 73 resets.
+The test exercised the CPU path. The Radeon endurance run remains open.
 
 ![Free memory retained by the allocator during repeated checkpoints](images/performance/memory.svg)
 

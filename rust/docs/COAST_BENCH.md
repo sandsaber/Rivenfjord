@@ -129,8 +129,10 @@ requests a save during the collapse, reads the committed debris from disk,
 flies out of range, returns and checks the streamed wall and the restored
 generation. The test switches mesh mode between cycles. It samples RSS,
 nodes, objects, terrain blocks and district queues after draining the pool.
-It finishes the last cycle even if that takes longer than the requested
-duration. Check for `SOAK PASS`, a zero exit status and an empty JSON error.
+When the loaded library exposes `RivenVolume.worker_stats()`, every reset
+also requires an empty object queue, no outstanding input or mesh bytes,
+and balanced job and geometry counters. It finishes the last cycle even
+if that takes longer than the requested duration. Check for `SOAK PASS`, a zero exit status and an empty JSON error.
 Keep this result separate from the rendered endurance workload.
 
 For a quick real terrain regression, run
@@ -317,6 +319,56 @@ between samples. For object work, `fortress.peak_queued` tracks the highest
 sum of scheduled actors and pending structural releases at enqueue time.
 An actor can be waiting for a worker or for a main-thread upload. Debris
 activation and secondary edits have separate queue counts.
+
+The `destruction` object records the native object pool independently
+of terrain. `start` and `end` are snapshots, and `delta` subtracts their
+cumulative counters. Each half-second sample also includes a snapshot.
+The worker count and peaks cover the process lifetime, including warm-up.
+Use the deltas for the timed window.
+
+| Measurement | Scope |
+| --- | --- |
+| `jobs_per_second` | Asynchronous jobs that returned during the window divided by wall seconds. Includes results with application errors or an abandoned receiver. |
+| `mean_queue_wait_us` | Average time from admission to worker start for jobs that ended during the window. Null without observations. |
+| `mean_execution_us` | Average wall time inside those jobs. Parallel jobs overlap. This includes any wait for a shared template. |
+| `mesh_bytes_per_second` | Logical vertex and UV2 payload handed to Godot's upload code per second, including synchronous rebuilds. |
+| `queued`, `running`, `input_bytes` | Waiting jobs, executing jobs and their combined declared input bytes. |
+| `peak_queued`, `peak_running`, `peak_input_bytes` | High-water marks captured at admission and dispatch, including bursts between samples. |
+| `pending_mesh_bytes`, `peak_pending_mesh_bytes` | Completed mesh data waiting for consumption across parents, fragments and unpolled results. |
+
+For a queue snapshot, `submitted = queued + running + completed + panicked`.
+For a mesh snapshot, `produced_mesh_bytes = pending_mesh_bytes + taken_mesh_bytes + discarded_mesh_bytes`.
+The two snapshots are read independently. A job can publish tiles while
+another thread reads the counters. The payload excludes buffer capacity,
+voxel fields, collision copies, engine resources and device memory.
+A discarded result can come from cancellation or a failed batch.
+The workload rejects worker or delivery panics and either admission
+failure counter (`rejected_full` or `rejected_bytes`).
+
+In `timings_ms`, the `prepare_dispatch_wait` and `mesh_dispatch_wait`
+series start slightly earlier than native queue admission. They include
+pool initialization and the dispatch lock. The corresponding
+`prepare_execution` and `mesh_execution` series subtract that delay
+from each request before computing percentiles. They exclude the delay
+until Godot polls the result.
+
+Run the [object queue check](../demo/tools/workers_check.gd) in a fresh
+process from `rust/` to verify the counters without rendering.
+
+```sh
+bash demo/start.sh --headless --script res://tools/workers_check.gd
+```
+
+It submits 12 simultaneous first hits, verifies four pieces per wall,
+recounts the uploaded vertices and UV2 channels, then drops a synchronous
+result before consumption. Its window includes upload and verification
+overhead. Use it to check byte accounting. It runs without a graphics device.
+
+The [plotter](../scripts/plot-coast.py) adds a destruction table and CSV
+columns when an input has worker measurements. Older inputs retain blank
+cells when compared with newer builds. The [window validator](../scripts/coast_workers.py)
+checks both accounting identities, the deltas and the rates before
+accepting the new measurements. Historical reports remain readable.
 
 The frame table reports the single longest interval across repeats.
 Slow frames sum all intervals above 16.67 ms. The throughput table compares
