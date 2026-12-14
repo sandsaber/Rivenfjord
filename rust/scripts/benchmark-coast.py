@@ -16,6 +16,7 @@ import tempfile
 import time
 import zipfile
 
+from coast_workers import worker_columns
 from coast_process import BatchStopped, check_host, install_handlers, process_options, run_process
 
 
@@ -126,6 +127,7 @@ def command(args, scenario, size, demo):
 def validate(args, data, log, scenario, size, code):
     if data.get("software_renderer"):
         raise ValueError("A software viewport cannot establish GPU performance")
+    worker_columns(data)
     legacy = scenario == "legacy"
     marker = "PASS rendering measured" if legacy else f"COAST PASS {scenario} "
     if code != 0 or marker not in log or re.search(r"ERROR:|panicked at|leaked at exit|COAST FAIL|SCRIPT ERROR", log):

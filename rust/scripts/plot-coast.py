@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 from statistics import median
 
+from coast_workers import COLUMNS, worker_columns
+
 
 def files(paths):
     for path in paths:
@@ -54,6 +56,7 @@ def read(paths, require_process_check=False):
         phases = data.get("phases", [])
         impacts = [p for p in phases if p["phase"] == "impact"]
         groups[key].append({
+            **worker_columns(data),
             "slow_frames": data.get("over_16_67ms"),
             "loads_s": data.get("loads_per_second"), "meshes_s": data.get("meshes_per_second"),
             "queue_peak": data.get("fortress", {}).get("peak_queued"),
@@ -97,7 +100,8 @@ def aggregate(records):
             continue
         values = [record[key] for record in records if record[key] is not None]
         reducer = min if key in {"min_1s", "worst_impact_fps"} else median
-        if key in {"max", "rss_mib", "video_mib", "blocks", "peak_bodies", "peak_moving", "queue_peak"}:
+        if key in {"max", "rss_mib", "video_mib", "blocks", "peak_bodies", "peak_moving", "queue_peak",
+                   "object_queue_peak", "object_running_peak", "object_input_mib", "object_pending_mib"}:
             reducer = max
         elif key == "slow_frames":
             reducer = sum
@@ -209,6 +213,12 @@ def main():
             raise ValueError("GPU, Godot version or process check setting changed between builds")
         if not set(before).intersection(after):
             raise ValueError("No matching workloads, modes, resolutions, durations and warm-ups")
+    trials = [record for group in (before, after) for records in group.values() for record in records]
+    has_workers = any("object_jobs_s" in record for record in trials)
+    if has_workers:
+        for record in trials:
+            for name in COLUMNS:
+                record.setdefault(name, None)
     out = args.output
     out.mkdir(parents=True, exist_ok=True)
     isolation = ("The runner checked for competing Godot processes. Other GPU clients and short overlaps can go undetected."
@@ -250,6 +260,10 @@ def main():
                                               "gpu_p99": "GPU p99", "render_cpu_p50": "Render CPU p50"}, rows)
     table(lines, "Streaming and stalls", {"loads_s": "Blocks/s", "meshes_s": "Meshes/s",
                                            "queue_peak": "Peak district queue", "slow_frames": "Slow frames"}, rows)
+    if has_workers:
+        table(lines, "Destruction workers and pending geometry", COLUMNS, rows)
+        lines += ["", "Worker peaks include startup. Rates and mean job timings use the measured window. "
+                  "Geometry volume covers vertex and UV2 payload before Godot conversion."]
     table(lines, "Sampled resources", {"cpu_pct": "CPU %", "gpu_pct": "GPU %", "rss_mib": "Peak RSS MiB",
                                      "video_mib": "Peak video MiB", "draw_calls": "Draws",
                                      "visible_primitives": "Visible primitives", "blocks": "Peak blocks"}, rows)
