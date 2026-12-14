@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 514" role="img" aria-labelledby="title summary">
+<title id="title">Peak mesh payload waiting for Godot</title>
+<desc id="summary">For each route with geometry, compare periodic observations with the peak tracked at publication.</desc>
+<style>text{font-family:system-ui,sans-serif;fill:#143445;font-size:16px}.bold{font-weight:650}</style>
+<rect width="100%" height="100%" rx="15" fill="#f3f8fa"/>
+<text x="30" y="39" class="bold" style="font-size:24px">Peak mesh payload waiting for Godot</text>
+<text x="30" y="69">Software Vulkan · MiB of vertices and secondary UVs · one run per route</text>
+<rect x="30" y="88" width="14" height="14" fill="#147865"/><text x="52" y="101">Publication peak</text>
+<rect x="240" y="88" width="14" height="14" fill="#768ca8"/><text x="262" y="101">Periodic samples</text>
+<text x="30" y="148" class="bold">Collapse</text>
+<rect x="161" y="131" width="672.00" height="13" rx="3" fill="#147865"/>
+<text x="842.00" y="143">15.88</text>
+<rect x="161" y="150" width="523.86" height="13" rx="3" fill="#768ca8"/>
+<text x="693.86" y="162">12.38</text>
+<text x="30" y="206" class="bold">Debris</text>
+<rect x="161" y="189" width="347.96" height="13" rx="3" fill="#147865"/>
+<text x="517.96" y="201">8.22</text>
+<rect x="161" y="208" width="225.91" height="13" rx="3" fill="#768ca8"/>
+<text x="395.91" y="220">5.34</text>
+<text x="30" y="264" class="bold">Voxelize</text>
+<rect x="161" y="247" width="195.30" height="13" rx="3" fill="#147865"/>
+<text x="365.30" y="259">4.62</text>
+<rect x="161" y="266" width="185.44" height="13" rx="3" fill="#768ca8"/>
+<text x="355.44" y="278">4.38</text>
+<text x="30" y="322" class="bold">Edit</text>
+<rect x="161" y="305" width="53.43" height="13" rx="3" fill="#147865"/>
+<text x="223.43" y="317">1.26</text>
+<rect x="161" y="324" width="43.72" height="13" rx="3" fill="#768ca8"/>
+<text x="213.72" y="336">1.03</text>
+<text x="30" y="380" class="bold">Save</text>
+<rect x="161" y="363" width="53.43" height="13" rx="3" fill="#147865"/>
+<text x="223.43" y="375">1.26</text>
+<rect x="161" y="382" width="53.43" height="13" rx="3" fill="#768ca8"/>
+<text x="223.43" y="394">1.26</text>
+<text x="30" y="438" class="bold">Endurance</text>
+<rect x="161" y="421" width="53.43" height="13" rx="3" fill="#147865"/>
+<text x="223.43" y="433">1.26</text>
+<rect x="161" y="440" width="42.35" height="13" rx="3" fill="#768ca8"/>
+<text x="212.35" y="452">1.00</text>
+</svg>

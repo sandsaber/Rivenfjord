@@ -49,6 +49,8 @@ func _sample() -> void:
 		"nodes": get_node_count(), "orphans": Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
 		"objects": Performance.get_monitor(Performance.OBJECT_COUNT),
 		"blocks": w.terrain.debug_get_data_block_count(), "district": w.fortress.stats()}
+	if ClassDB.class_has_method("RivenVolume", "worker_stats"):
+		row.destruction = ClassDB.class_call_static("RivenVolume", "worker_stats")
 	rows.append(row)
 	print("SOAK ", JSON.stringify(row))
 
@@ -106,6 +108,14 @@ func _cycle() -> String:
 		return "pool did not drain"
 	cycles += 1
 	_sample()
+	var work: Dictionary = rows[-1].get("destruction", {})
+	if not work.is_empty():
+		if work.queued or work.running or work.input_bytes or work.pending_mesh_bytes:
+			return "destruction queue did not drain"
+		if work.panicked or work.delivery_panics or work.rejected_full or work.rejected_bytes \
+				or work.submitted != work.completed \
+				or work.produced_mesh_bytes != work.taken_mesh_bytes + work.discarded_mesh_bytes:
+			return "destruction accounting failure"
 	return ""
 
 
@@ -132,7 +142,8 @@ func _run() -> void:
 		failed = await _cycle()
 		if not failed.is_empty():
 			break
-	var result := {"headless": true, "seconds": (Time.get_ticks_msec()-started)*0.001,
+	var result := {"headless": true, "godot": Engine.get_version_info().string,
+		"backend": root.world_3d.direct_space_state.get_class(), "revision": VoxelEngine.get_version_git_hash(), "seconds": (Time.get_ticks_msec()-started)*0.001,
 		"cycles":cycles, "writes":writes, "strokes":strokes, "error":failed, "samples":rows}
 	var file := FileAccess.open("user://district-soak.json", FileAccess.WRITE)
 	if not file:
