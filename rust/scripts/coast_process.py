@@ -1,4 +1,6 @@
 """Linux trial supervision for the rendered and CPU-only Godot probes."""
+import datetime as dt
+import json
 import os
 from pathlib import Path
 import re
@@ -38,6 +40,31 @@ class BatchStopped(RuntimeError):
 class DeviceLost(BatchStopped):
     """Further trials may disrupt the host desktop."""
 
+    def __init__(self, message="GPU device lost", *, event=None):
+        super().__init__(message)
+        self.event = event
+
+
+def fault_event(raw):
+    """Extract only the first matching timestamp, fault class and optional ring."""
+    try:
+        row = json.loads(raw.splitlines()[0])
+        stamp = int(row["__REALTIME_TIMESTAMP"])
+        when = dt.datetime.fromtimestamp(stamp / 1e6, dt.timezone.utc)
+        message = row["MESSAGE"]
+        if not isinstance(message, str):
+            return None
+    except (ValueError, KeyError, TypeError, IndexError, OSError, OverflowError):
+        return None
+    ring = re.search(r"\bring ((?:gfx|comp|sdma)[_0-9.]{1,24}) timeout", message, re.I)
+    if ring:
+        return dict(utc=when.isoformat(), kind="ring_timeout", ring=ring[1])
+    for pattern, kind in [(r"(?:VM|page) fault", "memory_fault"), ("GPU reset", "gpu_reset"),
+                          ("timed out|timeout", "timeout"), ("RESET|reset legacy queue", "queue_reset")]:
+        if re.search(pattern, message, re.I):
+            return dict(utc=when.isoformat(), kind=kind)
+    return dict(utc=when.isoformat(), kind="amdgpu_fault")
+
 
 def check_device(log):
     if re.search(r"VK_ERROR_DEVICE_LOST|device (?:was )?lost|radv/amdgpu: .*context is lost", log, re.I):
@@ -46,15 +73,36 @@ def check_device(log):
         raise DeviceLost("AMDGPU fault reported, stopping all trials")
 
 
+def _journal(since):
+    return subprocess.run(
+        ["journalctl", "--dmesg", "--quiet", "--no-pager", "--output=json", "--output-fields=MESSAGE",
+         f"--since=@{since}", "--grep", "(?i)" + AMDGPU_FAULT],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+
+
+def boot_warning():
+    """Summarize prior trouble separately from the active batch's stop condition."""
+    try:
+        result = _journal(0)
+    except (OSError, subprocess.TimeoutExpired):
+        return "AMDGPU history unavailable"
+    if result.stdout:
+        events = (fault_event(line) for line in result.stdout.splitlines())
+        hits = [e for e in events if e and e["kind"] == "ring_timeout"]
+        unit = "ring timeout" if len(hits) == 1 else "ring timeouts"
+        detail = f" ({len(hits)} {unit}, last at {hits[-1]['utc']})" if hits else ""
+        return "AMDGPU faults in this boot" + detail + ". Investigate before stressing the device."
+    if result.returncode != 1 or result.stderr:
+        return "AMDGPU history unavailable"
+    return None
+
+
 def check_journal(since):
     """Check only the current boot. Keep unrelated kernel messages out of trial logs."""
     try:
-        result = subprocess.run(
-            ["journalctl", "--dmesg", "--quiet", "--no-pager", "--output=cat",
-             f"--since=@{since}", "--grep", "(?i)" + AMDGPU_FAULT],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+        result = _journal(since)
         if result.stdout:
-            raise DeviceLost("AMDGPU fault in kernel journal, stopping all trials")
+            raise DeviceLost("AMDGPU fault in kernel journal, stopping all trials", event=fault_event(result.stdout))
         # A grep with no matches returns 1, including on some hosts without journal access.
         if result.returncode == 1 and not result.stderr:
             access = subprocess.run(
@@ -141,13 +189,15 @@ def stop_group(process):
         process.wait(timeout=5)
 
 
-def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=()):
+def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=(), on_launch=None):
     with log_path.open("x", encoding="utf-8") as output, log_path.open(encoding="utf-8", errors="replace") as log:
         check_cancelled()
         check_host(watch_since, exclusive, extra)
         check_cancelled()
         process = subprocess.Popen(cmd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
+            if on_launch is not None:
+                on_launch()
             deadline = time.monotonic() + timeout
             next_check = time.monotonic() + 2
             tail = ""
@@ -170,6 +220,7 @@ def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, ext
         text = log.read()
         check_device(text)
         check_host(watch_since, exclusive, extra)
+        check_cancelled()
         if process.returncode == 75:
             raise BatchStopped("Display runner requested a batch stop (exit 75)")
         if process.returncode < 0 or 128 < process.returncode < 128 + signal.NSIG:

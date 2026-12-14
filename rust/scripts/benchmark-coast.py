@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the Shattered Coast workload matrix against a release checkout or package."""
 import argparse
+from contextlib import nullcontext
 import datetime as dt
 import hashlib
 import json
@@ -16,8 +17,10 @@ import tempfile
 import time
 import zipfile
 
+from coast_trace import TrialTrace
 from coast_workers import worker_columns
-from coast_process import BatchStopped, check_host, install_handlers, process_options, run_process
+from coast_process import (BatchStopped, boot_warning, check_cancelled, check_host,
+                           install_handlers, process_options, run_process)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +39,7 @@ def options():
     parser.add_argument("--audio-driver", help="For example Dummy for an isolated desktop")
     parser.add_argument("--adapter-contains", help="Require a substring of the renderer's GPU name")
     parser.add_argument("--gpu-card", help="Linux DRM node name when more than one device exposes gpu_busy_percent")
-    parser.add_argument("--watch-amdgpu", action="store_true", help="Stop on new AMDGPU faults in the kernel journal")
+    parser.add_argument("--watch-amdgpu", action="store_true", help="Stop on new AMDGPU faults and retain per-trial diagnostics")
     process_options(parser)
     parser.add_argument("--check-host", action="store_true", help="Check process and optional AMDGPU monitor access, then exit without launching Godot")
     parser.add_argument("--output", type=Path)
@@ -125,6 +128,8 @@ def command(args, scenario, size, demo):
 
 
 def validate(args, data, log, scenario, size, code):
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON report object")
     if data.get("software_renderer"):
         raise ValueError("A software viewport cannot establish GPU performance")
     worker_columns(data)
@@ -137,65 +142,107 @@ def validate(args, data, log, scenario, size, code):
         raise ValueError("Unexpected scenario, run status, mesh mode or frame limiter")
     if legacy and not data.get("saved"):
         raise ValueError("No save recorded by the legacy route")
-    if args.adapter_contains and args.adapter_contains.casefold() not in data["adapter"].casefold():
+    if args.adapter_contains and (not isinstance(data["adapter"], str)
+                                  or args.adapter_contains.casefold() not in data["adapter"].casefold()):
         raise ValueError(f"Wrong GPU: {data['adapter']}")
     if re.findall(r"\d+", data["viewport"]) != size.split("x"):
         raise ValueError(f"Wrong render resolution: {data['viewport']}")
     frames = data["frames"]
+    times = data["frame_ms_p50_p95_p99_p999_max"]
+    if (not isinstance(times, list) or len(times) != 5
+            or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in times)
+            or times != sorted(times)):
+        raise ValueError("Invalid frame time percentiles")
     if (frames < 2 or data["drawn"] < frames - 1 or data["gpu_samples"] < frames * .9
+            or type(data["average_fps"]) not in (float, int) or data["average_fps"] <= 0
             or not math.isfinite(data["average_fps"]) or data["wall_seconds"] + .05 < duration(args, scenario)):
         raise ValueError("Insufficient drawn frames, GPU timings or measurement duration")
 
 
 def run_case(args, demo, metadata, scenario, size, repeat):
+    check_cancelled()
     slug = f"{args.label}-{scenario}-{'route' if scenario == 'legacy' else args.mode}-{size}-{repeat}"
     print(f"Running {slug}", flush=True)
     target = args.output / f"{slug}.json"
     log_path = args.output / f"{slug}.log"
-    if any((args.output / f"{slug}{suffix}").exists() for suffix in (".json", ".log", ".failed.json")):
+    suffixes = (".json", ".log", ".failed.json", ".trace.jsonl", ".host.csv")
+    if any((args.output / f"{slug}{suffix}").exists() for suffix in suffixes):
         raise FileExistsError(f"Refusing to overwrite {slug}")
     cmd = command(args, scenario, size, demo)
     started = dt.datetime.now(dt.timezone.utc)
     with tempfile.TemporaryDirectory(prefix="coast-user-") as home:
         env = dict(os.environ, XDG_DATA_HOME=home, GODOT=args.godot)
         timeout = duration(args, scenario) + args.warmup + 120
+        trace = None
+        if args.watch_amdgpu:
+            attempt = dict(**metadata, scenario=scenario, mode="route" if scenario == "legacy" else args.mode,
+                           resolution=size, repeat=repeat, requested_seconds=duration(args, scenario),
+                           warmup_seconds=1 if scenario == "legacy" else args.warmup,
+                           godot_process_check=not args.allow_shared_godot,
+                           extra_process_checks=len(args.exclude_process), requested_card=args.gpu_card)
+            trace = TrialTrace(args.output / slug, args.gpu_card, attempt, args.watch_since)
         try:
-            code, log = run_process(cmd, env, log_path, timeout, args.watch_since,
-                                    exclusive=not args.allow_shared_godot, extra=args.exclude_process)
-        except (BatchStopped, subprocess.TimeoutExpired) as exc:
-            reason = "Trial timed out" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
-            with log_path.open("a", encoding="utf-8") as output:
-                print(f"\nCOAST STOP {reason}", file=output)
-            raise
-        legacy = scenario == "legacy"
-        prefix = "Report " if legacy else "COAST REPORT "
-        reports = [line[len(prefix):].strip() for line in log.splitlines() if line.startswith(prefix)]
-        expected = "stress.json" if legacy else f"coast-{scenario}.json"
-        if "COAST SOFTWARE " in log:
-            raise ValueError("A software viewport cannot establish GPU performance")
-        if len(reports) != 1 or Path(reports[0]).name != expected:
-            raise ValueError(f"Missing or ambiguous {expected} report")
-        path = Path(reports[0])
-        if path.stat().st_mtime + 1 < started.timestamp():
-            raise ValueError("Stale report")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        try:
-            validate(args, data, log, scenario, size, code)
-        except (ValueError, KeyError, TypeError):
-            shutil.copyfile(path, args.output / f"{slug}.failed.json")
-            raise
-        data["run"] = dict(metadata, label=args.label, repeat=repeat, scenario=scenario,
+            with trace or nullcontext():
+                code, log = run_process(cmd, env, log_path, timeout, args.watch_since,
+                                        exclusive=not args.allow_shared_godot, extra=args.exclude_process,
+                                        on_launch=trace.launch if trace else None)
+                run = dict(metadata, label=args.label, repeat=repeat, scenario=scenario,
                            watch_amdgpu=args.watch_amdgpu, godot_process_check=not args.allow_shared_godot,
-                           extra_process_checks=len(args.exclude_process),
-                           started_utc=started.isoformat(), platform=platform.platform(), args=cmd[cmd.index("--resolution"):])
-        with target.open("x", encoding="utf-8") as output:
-            json.dump(data, output, ensure_ascii=False, indent=2, allow_nan=False)
+                           extra_process_checks=len(args.exclude_process), started_utc=started.isoformat(),
+                           platform=platform.platform(), args=cmd[cmd.index("--resolution"):])
+                data, payload = read_report(args, log, scenario, size, code, started, slug, run)
+                check_cancelled()
+            # Publish only a fully written report, and never replace a concurrent result.
+            with tempfile.NamedTemporaryFile(dir=args.output, mode="w", encoding="utf-8") as output:
+                output.write(payload)
+                output.flush()
+                check_cancelled()
+                os.link(output.name, target)
+        except (BatchStopped, subprocess.TimeoutExpired, SystemExit, KeyboardInterrupt) as exc:
+            reason = str(exc) if isinstance(exc, BatchStopped) else (
+                "Trial timed out" if isinstance(exc, subprocess.TimeoutExpired) else "Trial cancelled")
+            try:
+                with log_path.open("a", encoding="utf-8") as output:
+                    print(f"\nCOAST STOP {reason}", file=output)
+            except OSError:
+                pass  # Preserve the stop condition even if the log is unavailable.
+            raise
         print(f"  {data['average_fps']:.1f} FPS, p99 {data['frame_ms_p50_p95_p99_p999_max'][2]:.2f} ms",
               flush=True)
 
 
+def read_report(args, log, scenario, size, code, started, slug, run):
+    legacy = scenario == "legacy"
+    prefix = "Report " if legacy else "COAST REPORT "
+    reports = [line[len(prefix):].strip() for line in log.splitlines() if line.startswith(prefix)]
+    expected = "stress.json" if legacy else f"coast-{scenario}.json"
+    if "COAST SOFTWARE " in log:
+        raise ValueError("A software viewport cannot establish GPU performance")
+    if len(reports) != 1 or Path(reports[0]).name != expected:
+        raise ValueError(f"Missing or ambiguous {expected} report")
+    path = Path(reports[0])
+    if path.stat().st_mtime + 1 < started.timestamp():
+        raise ValueError("Stale report")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        validate(args, data, log, scenario, size, code)
+        data["run"] = run
+        payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        with path.open("rb") as src, (args.output / f"{slug}.failed.json").open("xb") as dest:
+            shutil.copyfileobj(src, dest)
+        if isinstance(exc, OverflowError):
+            raise ValueError("Out-of-range report number") from exc
+        raise
+    return data, payload
+
+
 def main():
     args = options()
+    if args.check_host and args.watch_amdgpu:
+        warning = boot_warning()
+        if warning:
+            print(f"WARNING {warning}", file=sys.stderr)
     try:
         check_host(args.watch_since, not args.allow_shared_godot, args.exclude_process)
     except BatchStopped as exc:
@@ -214,10 +261,12 @@ def main():
                     try:
                         run_case(args, demo, metadata, scenario, size, repeat)
                     except (OSError, ValueError, KeyError, TypeError, BatchStopped, subprocess.TimeoutExpired) as exc:
-                        print(f"FAIL {scenario} {size} trial {repeat}: {exc}. See {args.output}", file=sys.stderr)
+                        reason = "Trial timed out" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+                        print(f"FAIL {scenario} {size} trial {repeat}: {reason}. See {args.output}", file=sys.stderr)
                         failures += 1
                         if not args.keep_going or not isinstance(exc, (ValueError, KeyError, TypeError)):
                             return 1
+    check_cancelled()
     return int(bool(failures))
 
 
