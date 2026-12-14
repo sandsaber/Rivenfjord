@@ -630,9 +630,18 @@ installation over frames. Each tile finishes as a unit.
 
 Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
 `prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
-The native timers include queue wait. Collider time is part of the apply
-time. These figures do not measure graphics hardware or end-to-end frame
-latency. The actor uses a full source grid and local tile rebuilds.
+The native totals include dispatch wait. Subtract `prepare_wait_us`
+from `prepare_us` or `mesh_wait_us` from `mesh_us` to estimate worker
+execution time. Collider time is part of the apply time. The native timers
+exclude rendering and frame presentation. The actor uses a full source
+grid and local tile rebuilds.
+
+Use `RivenVolume.worker_stats()` to distinguish waiting jobs from work
+that has already produced a mesh. Increasing `queued` indicates a backlog
+before execution. A nonzero `pending_mesh_bytes` after workers have
+finished means the caller still owns unconsumed output. Drain tiles
+and fragments, including each child's tiles. See the [benchmark guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COAST_BENCH.md#interpreting-the-worker-counters)
+for metrics, units and exclusions.
 
 From the repository root on Linux, run the demo checks against the native
 extension. The import check loads an external Blender-exported GLB with
@@ -644,6 +653,7 @@ bash rust/demo/start.sh --headless --script res://tools/debris_check.gd
 bash rust/demo/start.sh --headless --script res://tools/impact_check.gd
 bash rust/demo/start.sh --headless --script res://tools/damage_check.gd
 bash rust/demo/start.sh --headless --script res://tools/load_check.gd
+bash rust/demo/start.sh --headless --script res://tools/workers_check.gd
 bash rust/demo/start.sh --headless --script res://tools/import_check.gd -- \
     "$PWD/rust/voxel-gdext/tests/fixtures/panel.glb"
 ```
@@ -653,9 +663,9 @@ The impact check stages one body per frame, hits the same wall twice,
 checks both holes with physics rays and exercises rollback. `DAMAGE PASS`
 covers a real block falling onto another actor and a restored contact.
 `LOAD PASS` checks both repair and delayed failure on the same pier.
-The GLB check
-exercises two source materials, an embedded texture, UV coverage, cut
-collision and reload in both mesh modes. It checks the imported data and
+`WORKERS PASS` verifies the byte totals for uploaded and discarded meshes.
+The GLB check exercises two source materials, an embedded texture, UV
+coverage, cut collision and reload in both mesh modes. It checks the imported data and
 physics. Review the rendered result separately with your own lighting,
 materials and export settings. See the [native class reference](api/class_reference.md#rivenvolume)
 for lower-level access.

@@ -70,6 +70,86 @@ trajectories of different solvers. A separate 1920 × 720 software Vulkan
 capture of the imported panel on 4.7.2 matched the earlier image pixel
 for pixel. On 4.8 the cut counts matched, with small rendering differences.
 
+## Destruction worker windows
+
+![Exact and periodically sampled pending payload](../../../../doc/source/images/performance/worker-queues.svg)
+
+The [eight raw reports](worker-windows.zip) and [summary CSV](../../../../doc/source/measurements/worker-queues.csv)
+cover the standard release demo at [`e503e49f`](https://github.com/sandsaber/Rivenfjord/tree/e503e49f066125229e7f821ab282ac760a1dcd41).
+Each route started in a fresh Godot 4.8 process with the Godot Physics
+backend, Smooth mode, 1280 × 720, a two-second warm-up, VSync off and
+no FPS cap. A private Xvfb display ran the Vulkan Mobile renderer on
+llvmpipe with six CPU threads and no access to the physical GPU.
+Builds and other CPU checks overlapped some runs. This single series
+checks the workloads and counters. Use the separate hardware protocol
+for throughput comparisons.
+
+The six routes that changed objects completed 373 asynchronous requests
+and handed 220,726,464 bytes of vertex and UV2 data to the upload path.
+All eight finished with zero queued or running jobs, declared input bytes
+and pending mesh bytes. There were no rejected jobs or worker panics.
+The native peak includes short bursts missed by periodic sampling. The
+raw frame timings include each route's drain phase. The 35-second
+endurance route covered one full circuit. It does not qualify extended
+stability.
+
+To regenerate the table and graph from `rust/`, use a fresh directory.
+
+```sh
+work=$(mktemp -d)
+unzip -q docs/benchmarks/runtime/worker-windows.zip -d "$work/input"
+python3 scripts/report-object-workers.py "$work/input" "$work/output"
+```
+
+The [software report tool](../../../scripts/report-object-workers.py)
+checks the same [accounting identities](../../COAST_BENCH.md#interpreting-the-worker-counters)
+as the hardware runner. The GPU plotter rejects these files. Each report
+retains its adapter, viewport, request duration, activity samples and
+work counters.
+
+### Asynchronous preparation replay
+
+The [bake probe](../../../scripts/bench-object-bake.gd) ran in four pairs
+of fresh headless Godot 4.8 processes, alternating order between
+`47aa938a` and `e503e49f`. All 120 templates per process had the same
+source scale, sample and solid counts, cache decisions and binary hashes.
+The [eight recordings](worker-bakes.zip) give these summed wall intervals
+from request through successful poll. They exclude serialization and
+hashing. The repeat ranges overlap, so the small median difference does
+not establish a speedup.
+
+| Time for 120 preparations | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before (ms) | 986.17 | 982.40 | 1,021.21 | 949.32 | 984.29 |
+| After (ms) | 991.43 | 964.82 | 964.85 | 997.17 | 978.14 |
+
+### Ten-minute checkpoint test
+
+A separate [headless run](worker-soak.zip) used the same release and
+Godot Physics. It ran for 607.609 seconds, including the last complete
+cycle. Every cycle cut and repaired the wall, broke both bridge piers,
+saved during detachment, unloaded the district, returned to the wall,
+reloaded the disk checkpoint and reset the fortress. The two mesh modes
+alternated. The [checkpoint script](../../../scripts/check-world-soak.gd)
+samples after each reset.
+
+| Counter | Result |
+| --- | ---: |
+| Complete cycles and disk writes | 73 |
+| Wall edits | 2,679 |
+| Jobs submitted and completed | 6,110 |
+| Logical mesh bytes taken | 3,717,457,152 |
+| Peak logical bytes pending | 2,817,024 |
+| Job rejections, panics and discarded mesh bytes | 0 |
+| Orphans at each checkpoint | 0 |
+
+All 73 samples had zero outstanding jobs, reserved input bytes, pending
+mesh bytes and active debris. Scene nodes ranged from 1,876 to 1,878 and
+object counts from 5,211 to 5,215. RSS moved from 295.25 to 147.24 MiB
+while swap grew from zero to 88.30 MiB. Other CPU work ran on the same
+host. Use the job and ownership counts to assess drainage. This run cannot
+rule out every memory leak or establish GPU stability.
+
 ## Impact collider preparation
 
 The [collider timing check](../../../voxel-core/src/destruction/debris.rs)
