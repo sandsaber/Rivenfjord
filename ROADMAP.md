@@ -10,6 +10,9 @@ C++ comparison.
 
 ## Shattered Coast
 
+The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records the verified
+builds, outstanding hardware tests and steps to resume on another machine.
+
 The [fortress demo](doc/source/shattered-coast.md) and [destructible actor](doc/source/fracture.md)
 extend Rivenfjord beyond the pinned API. `RivenVolume` owns the sampled
 field, local mesh changes and versioned deltas. The actor keeps an intact
