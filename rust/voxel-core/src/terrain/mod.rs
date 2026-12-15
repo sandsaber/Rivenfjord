@@ -20,7 +20,8 @@ pub mod variable_lod_coverage;
 pub mod voxel_terrain_core;
 
 pub use a_star_grid_3d::{
-    AStarGrid3D, SearchError, SolidSource, VoxelAStarGrid3D, VoxelSolidSource,
+    region_is_searchable, AStarGrid3D, SearchError, SolidSource, VoxelAStarGrid3D,
+    VoxelSolidSource, MAX_REGION_CELLS, MAX_REGION_COORDINATE,
 };
 pub use clipbox_coordinator::MeshDemand;
 pub use lod_octree::{LodOctree, OctreeNodeData, OctreeUpdateActions};

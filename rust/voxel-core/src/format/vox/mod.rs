@@ -18,10 +18,12 @@
 //! println!("{} model(s)", data.model_count());
 //! ```
 
+mod cubes;
 pub mod data;
 mod loader;
 mod parser;
 
+pub use cubes::{cubes, Cubes, CubesError, MAX_CUBE_VOXELS};
 pub use data::{
     Data, GroupNode, Layer, Material, MaterialType, Model, Node, NodeCommon, Rotation, ShapeNode,
     TransformNode, MAX_MODEL_SIZE, PALETTE_SIZE,

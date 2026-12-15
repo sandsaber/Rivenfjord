@@ -87,119 +87,41 @@ impl VoxImporterPlugin {
         match voxel_core::format::vox::parse(raw) {
             Ok(data) => {
                 if let Some(model) = data.models.first() {
-                    let mut positions: Vec<Vector3> = Vec::new();
-                    let mut normals: Vec<Vector3> = Vec::new();
-                    let mut indices: Vec<i32> = Vec::new();
-                    let mut vi = 0i32;
-
-                    let sx = model.size.x as usize;
-                    let sy = model.size.y as usize;
-                    let sz = model.size.z as usize;
-                    for zi in 0..sz {
-                        for xi in 0..sx {
-                            for yi in 0..sy {
-                                let idx = yi + sy * (xi + sx * zi);
-                                let ci = model.color_indexes.get(idx).copied().unwrap_or(0);
-                                if ci == 0 {
-                                    continue;
-                                }
-                                let x = xi as f32;
-                                let y = yi as f32;
-                                let z = zi as f32;
-                                let c = data.palette[ci as usize];
-                                let _ = c; // Color8 available for material/vertex colors
-
-                                // 6 faces × 4 verts = 24 verts per voxel.
-                                let faces: [(Vector3, [[f32; 3]; 4]); 6] = [
-                                    // +X face
-                                    (
-                                        Vector3::new(1.0, 0.0, 0.0),
-                                        [
-                                            [x + 1.0, y, z],
-                                            [x + 1.0, y + 1.0, z],
-                                            [x + 1.0, y + 1.0, z + 1.0],
-                                            [x + 1.0, y, z + 1.0],
-                                        ],
-                                    ),
-                                    // -X face
-                                    (
-                                        Vector3::new(-1.0, 0.0, 0.0),
-                                        [
-                                            [x, y, z + 1.0],
-                                            [x, y + 1.0, z + 1.0],
-                                            [x, y + 1.0, z],
-                                            [x, y, z],
-                                        ],
-                                    ),
-                                    // +Y face (top)
-                                    (
-                                        Vector3::new(0.0, 1.0, 0.0),
-                                        [
-                                            [x, y + 1.0, z],
-                                            [x, y + 1.0, z + 1.0],
-                                            [x + 1.0, y + 1.0, z + 1.0],
-                                            [x + 1.0, y + 1.0, z],
-                                        ],
-                                    ),
-                                    // -Y face (bottom)
-                                    (
-                                        Vector3::new(0.0, -1.0, 0.0),
-                                        [
-                                            [x, y, z + 1.0],
-                                            [x, y, z],
-                                            [x + 1.0, y, z],
-                                            [x + 1.0, y, z + 1.0],
-                                        ],
-                                    ),
-                                    // +Z face
-                                    (
-                                        Vector3::new(0.0, 0.0, 1.0),
-                                        [
-                                            [x, y, z + 1.0],
-                                            [x + 1.0, y, z + 1.0],
-                                            [x + 1.0, y + 1.0, z + 1.0],
-                                            [x, y + 1.0, z + 1.0],
-                                        ],
-                                    ),
-                                    // -Z face
-                                    (
-                                        Vector3::new(0.0, 0.0, -1.0),
-                                        [
-                                            [x + 1.0, y, z],
-                                            [x, y, z],
-                                            [x, y + 1.0, z],
-                                            [x + 1.0, y + 1.0, z],
-                                        ],
-                                    ),
-                                ];
-
-                                for (normal, verts) in &faces {
-                                    for v in verts.iter() {
-                                        positions.push(Vector3::new(v[0], v[1], v[2]));
-                                        normals.push(*normal);
-                                    }
-                                    indices.extend_from_slice(&[
-                                        vi,
-                                        vi + 1,
-                                        vi + 2,
-                                        vi,
-                                        vi + 2,
-                                        vi + 3,
-                                    ]);
-                                    vi += 4;
-                                }
+                    match voxel_core::format::vox::cubes(model) {
+                        Ok(cubes) => {
+                            let positions: Vec<_> = cubes
+                                .positions
+                                .iter()
+                                .map(|p| Vector3::new(p.x, p.y, p.z))
+                                .collect();
+                            let normals: Vec<_> = cubes
+                                .normals
+                                .iter()
+                                .map(|n| Vector3::new(n.x, n.y, n.z))
+                                .collect();
+                            let indices: Vec<i32> =
+                                cubes.indices.iter().map(|&i| i as i32).collect();
+                            let mut arrays = Array::new();
+                            arrays.push(&PackedVector3Array::from(positions.as_slice()));
+                            arrays.push(&PackedVector3Array::from(normals.as_slice()));
+                            for _ in 2..12 {
+                                arrays.push(&Variant::nil());
                             }
+                            arrays.push(&PackedInt32Array::from(indices.as_slice()));
+                            mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+                        }
+                        Err(voxel_core::format::vox::CubesError::TooMany(solid)) => {
+                            godot_error!(
+                                "VoxImporterPlugin: the model has {solid} voxels, and the mesh import takes at most {}",
+                                voxel_core::format::vox::MAX_CUBE_VOXELS
+                            );
+                        }
+                        Err(voxel_core::format::vox::CubesError::NoMemory) => {
+                            godot_error!(
+                                "VoxImporterPlugin: cannot allocate the mesh of the model"
+                            );
                         }
                     }
-
-                    let mut arrays = Array::new();
-                    arrays.push(&PackedVector3Array::from(positions.as_slice()));
-                    arrays.push(&PackedVector3Array::from(normals.as_slice()));
-                    for _ in 2..12 {
-                        arrays.push(&Variant::nil());
-                    }
-                    arrays.push(&PackedInt32Array::from(indices.as_slice()));
-                    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
                 }
             }
             Err(e) => {

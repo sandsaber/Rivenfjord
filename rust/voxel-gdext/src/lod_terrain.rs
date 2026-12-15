@@ -827,7 +827,7 @@ impl VoxelLodTerrainGD {
             self.generate_collision,
         );
 
-        let pending_ops = {
+        let (pending_ops, told) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
@@ -840,36 +840,33 @@ impl VoxelLodTerrainGD {
             let events = match core.try_process(&viewers) {
                 Ok(events) => {
                     let data_block_size = core.data().block_size() as i32;
+                    let mut told = crate::terrain::Told::default();
                     for event in &events {
                         match event {
                             voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
                                 let p = loc.position * data_block_size;
-                                self.signals()
-                                    .block_loaded()
-                                    .emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.loaded
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
                             voxel_core::terrain::VoxelTerrainEvent::DataBlockUnloaded(loc) => {
                                 let p = loc.position * data_block_size;
-                                self.signals()
-                                    .block_unloaded()
-                                    .emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.unloaded
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
                             voxel_core::terrain::VoxelTerrainEvent::MeshBlockEntered(upload) => {
                                 let p = upload.key().location.position_in_blocks;
-                                self.signals()
-                                    .mesh_block_entered()
-                                    .emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.mesh_entered
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
                             voxel_core::terrain::VoxelTerrainEvent::MeshBlockExited(loc) => {
                                 let p = loc.position_in_blocks;
-                                self.signals()
-                                    .mesh_block_exited()
-                                    .emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.mesh_exited
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
                             _ => {}
                         }
                     }
-                    events
+                    (events, told)
                 }
                 Err(error) => {
                     godot_error!(
@@ -878,8 +875,29 @@ impl VoxelLodTerrainGD {
                     return;
                 }
             };
-            crate::terrain::reduce_render_events(&mut self.render_state, events)
+            (
+                crate::terrain::reduce_render_events(&mut self.render_state, events.0),
+                events.1,
+            )
         };
+        // Godot runs each handler at once, and it may read this terrain. The
+        // guard of the base holds no borrow of it for as long as they run.
+        {
+            let gd = self.to_gd();
+            let _base = self.base_mut();
+            for p in told.loaded {
+                gd.signals().block_loaded().emit(p);
+            }
+            for p in told.unloaded {
+                gd.signals().block_unloaded().emit(p);
+            }
+            for p in told.mesh_entered {
+                gd.signals().mesh_block_entered().emit(p);
+            }
+            for p in told.mesh_exited {
+                gd.signals().mesh_block_exited().emit(p);
+            }
+        }
         // Godot nodes are mutated only after the terrain core borrow ends.
         self.apply_render_ops(pending_ops);
         let policy = self.collision_policy();

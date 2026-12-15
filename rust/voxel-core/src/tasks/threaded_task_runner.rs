@@ -468,6 +468,9 @@ impl ThreadedTaskRunner {
             .saturating_add(state.refreshing_count)
     }
 
+    /// Waits for the queued tasks, then stops the threads. A pool paused with
+    /// `set_thread_count(0)` runs nothing more: what is still queued is
+    /// dropped with the threads.
     pub fn shutdown(&mut self) {
         if self.handles.is_empty() {
             return;
@@ -819,6 +822,14 @@ impl Shared {
                 .compare_exchange_weak(live, live - 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
+                // The count read above may predate a raise. With every access
+                // sequentially consistent, a raise that stored a larger count
+                // before this second read finds the worker still missing and
+                // starts a replacement; one that stored it after is seen here.
+                if live - 1 < self.thread_count.load(Ordering::SeqCst) {
+                    self.live_workers.fetch_add(1, Ordering::SeqCst);
+                    return false;
+                }
                 return true;
             }
         }
@@ -2298,5 +2309,39 @@ mod tests {
         ));
         runner.wait_for_all_tasks();
         assert_eq!(drain(&mut runner).len(), 1);
+    }
+
+    /// A worker woken to leave reads the wanted count a second time after it
+    /// gave up its place, so a raise stored in between keeps it. The interleaving
+    /// is too narrow to force from a test: this one pins what must hold after
+    /// many quick pauses and raises.
+    #[test]
+    fn quick_pauses_and_raises_leave_the_wanted_workers() {
+        let mut runner = ThreadedTaskRunner::new(6);
+        for _ in 0..200 {
+            runner.set_thread_count(0);
+            runner.set_thread_count(6);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while runner.shared.live_workers.load(Ordering::SeqCst) < 6 {
+            assert!(
+                Instant::now() < deadline,
+                "{} workers live",
+                runner.shared.live_workers.load(Ordering::SeqCst)
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(runner.shared.live_workers.load(Ordering::SeqCst), 6);
+        for _ in 0..12 {
+            runner.enqueue(ScheduledTask::new(
+                Box::new(FinishedMarkerTask {
+                    ran: Arc::new(AtomicBool::new(false)),
+                }),
+                TaskLane::Parallel,
+            ));
+        }
+        runner.wait_for_all_tasks();
+        assert_eq!(drain(&mut runner).len(), 12);
+        runner.shutdown();
     }
 }

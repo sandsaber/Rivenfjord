@@ -111,15 +111,17 @@ impl Bvh {
     }
 
     pub fn nearest(&self, faces: &[SourceTriangle], p: Vector3f, limit: f64) -> Hit {
-        self.nearest_where(faces, p, limit, |_| true)
+        self.nearest_where(faces, p, limit, |_, _| true)
     }
 
+    /// Nearest face that `accept` admits at its closest point. A refused face
+    /// does not shorten the search, so the result is the nearest accepted one.
     pub fn nearest_where(
         &self,
         faces: &[SourceTriangle],
         p: Vector3f,
         limit: f64,
-        accept: impl Fn(&SourceTriangle) -> bool,
+        accept: impl Fn(u32, [f64; 3]) -> bool,
     ) -> Hit {
         let mut best = Hit {
             index: u32::MAX,
@@ -133,12 +135,22 @@ impl Bvh {
     /// Dense grid sampling only consumes the distance. Avoid materializing
     /// barycentric weights and resolving ties for every grid point.
     pub fn squared_distance(&self, faces: &[SourceTriangle], p: Vector3f, limit: f64) -> f64 {
+        self.squared_distance_where(faces, p, limit, |_, _| true)
+    }
+
+    pub fn squared_distance_where(
+        &self,
+        faces: &[SourceTriangle],
+        p: Vector3f,
+        limit: f64,
+        accept: impl Fn(u32, [f64; 3]) -> bool,
+    ) -> f64 {
         let mut best = Hit {
             index: u32::MAX,
             weights: [0.0; 3],
             squared: limit,
         };
-        self.search::<false>(0, faces, wide(p), &mut best, &|_| true);
+        self.search::<false>(0, faces, wide(p), &mut best, &accept);
         best.squared
     }
 
@@ -148,7 +160,7 @@ impl Bvh {
         faces: &[SourceTriangle],
         p: Vector3d,
         best: &mut Hit,
-        accept: &impl Fn(&SourceTriangle) -> bool,
+        accept: &impl Fn(u32, [f64; 3]) -> bool,
     ) {
         let node = &self.nodes[id];
         if node.count == 0 {
@@ -169,15 +181,14 @@ impl Bvh {
             }
         } else {
             for &index in &self.order[node.start as usize..(node.start + node.count) as usize] {
-                if !accept(&faces[index as usize]) {
-                    continue;
-                }
                 let (squared, weights) = closest(p, faces[index as usize].vertices.map(wide));
                 if !ATTRIBUTES {
-                    if squared < best.squared {
+                    if squared < best.squared && accept(index, weights) {
                         best.squared = squared;
                     }
-                } else if squared < best.squared || (squared == best.squared && index < best.index)
+                } else if (squared < best.squared
+                    || (squared == best.squared && index < best.index))
+                    && accept(index, weights)
                 {
                     *best = Hit {
                         index,

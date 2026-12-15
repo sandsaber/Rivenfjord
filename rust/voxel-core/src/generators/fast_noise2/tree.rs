@@ -260,11 +260,11 @@ impl Node {
             {
                 return Err("invalid octave count")
             }
-            PowInt if !(2..=1024).contains(&self.i(0)) => return Err("invalid integer exponent"),
+            // Upstream bounds only the exponent's lower end; the work
+            // estimate below bounds its upper one.
+            PowInt if self.i(0) < 2 => return Err("invalid integer exponent"),
+            // Upstream divides by this width and returns infinities.
             Remap | ConvertRGBA8 if self.f(0) == self.f(1) => return Err("empty input range"),
-            Terrace if self.f(0) == 0.0 || self.f(1) < 0.0 => {
-                return Err("invalid terrace parameters")
-            }
             _ => {}
         }
         let mut repetitions = 1;

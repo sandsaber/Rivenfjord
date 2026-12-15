@@ -1,20 +1,37 @@
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CountingAllocator;
 
-static COUNTING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    // Made at compile time, so that reading it from the allocator neither
+    // allocates nor unwinds. Only the calling thread is counted, which lets
+    // the other tests of a binary run at the same time.
+    static COUNTING: Cell<bool> = const { Cell::new(false) };
+}
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
-// Only use in integration test binaries with one test. Counts include other
-// threads. A reallocation counts the entire new request, not the net growth.
+struct Measuring;
+
+impl Drop for Measuring {
+    fn drop(&mut self) {
+        COUNTING.with(|counting| counting.set(false));
+    }
+}
+
+/// A reallocation counts the entire new request, not the net growth. One
+/// measurement at a time on a thread.
 pub fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
+    COUNTING.with(|counting| {
+        assert!(!counting.replace(true), "a measurement inside another one");
+    });
+    let _measuring = Measuring;
     ALLOCATIONS.store(0, Ordering::SeqCst);
     BYTES.store(0, Ordering::SeqCst);
-    COUNTING.store(true, Ordering::SeqCst);
     let result = operation();
-    COUNTING.store(false, Ordering::SeqCst);
+    COUNTING.with(|counting| counting.set(false));
     (
         result,
         ALLOCATIONS.load(Ordering::SeqCst),
@@ -23,7 +40,7 @@ pub fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
 }
 
 fn record(pointer: *mut u8, size: usize) -> *mut u8 {
-    if !pointer.is_null() && COUNTING.load(Ordering::Relaxed) {
+    if !pointer.is_null() && COUNTING.with(Cell::get) {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         BYTES.fetch_add(size, Ordering::Relaxed);
     }

@@ -1184,7 +1184,13 @@ impl VoxelInstancerGD {
             floored(world_position.y),
             floored(world_position.z),
         ) >> shift;
-        let origin = block_position * block_size as i32;
+        // A position far outside the world saturates instead of overflowing.
+        let scaled = |value: i32| value.checked_mul(block_size as i32).unwrap_or(i32::MAX);
+        let origin = Vector3i::new(
+            scaled(block_position.x),
+            scaled(block_position.y),
+            scaled(block_position.z),
+        );
         dict.set("lod_index", &0_i64.to_variant());
         dict.set(
             "aabb",
@@ -1547,12 +1553,20 @@ impl VoxelInstancerGD {
         Some(terrain.core()?.stream().clone())
     }
 
+    /// The first half of [`Self::prepare_mesh_grid_change`]: the edits of
+    /// this instancer reach its stream, and nothing else changes. The
+    /// terrain asks every instancer first, so that a write that fails
+    /// leaves the others as they were.
+    pub(crate) fn flush_for_mesh_grid_change(&mut self, old_size: i32) -> bool {
+        self.capture_instance_changes(Some(old_size));
+        self.flush_instance_saves().succeeded
+    }
+
     /// Called by the terrain after forwarding pending surface edits. Its
     /// setter still holds the parent borrow, so neither query it nor run
     /// scene exit callbacks here. A failed write keeps the old grid alive.
     pub(crate) fn prepare_mesh_grid_change(&mut self, old_size: i32) -> bool {
-        self.capture_instance_changes(Some(old_size));
-        if !self.flush_instance_saves().succeeded {
+        if !self.flush_for_mesh_grid_change(old_size) {
             return false;
         }
         // Keep the stream available for edits made before the next process
@@ -2660,8 +2674,17 @@ impl VoxelInstancerGD {
             // A removal handler may save its parent terrain, which in turn
             // flushes this instancer's completed removal.
             let _base = self.base_mut();
-            item.bind_mut()
-                .announce_removed_instance(instancer.clone(), instance_transform(instance));
+            // The item, or the script on it, is told through the engine,
+            // which holds no borrow of the item while the handler reads it.
+            if item.get_script().is_some() {
+                item.call(
+                    "_on_instance_removed",
+                    &[
+                        instancer.clone().to_variant(),
+                        instance_transform(instance).to_variant(),
+                    ],
+                );
+            }
         }
     }
 
@@ -2722,7 +2745,8 @@ impl VoxelInstancerGD {
                 let ItemLook::MultiMesh(look) = &self.item_looks[*item_index] else {
                     continue;
                 };
-                if look.level_count() <= 1 {
+                // One the user freed is gone already.
+                if look.level_count() <= 1 || !instance.is_instance_valid() {
                     continue;
                 }
                 let wanted = level_towards(center, look, &viewers, max_distance, *level);
@@ -2749,6 +2773,9 @@ impl VoxelInstancerGD {
         fading: bool,
     ) -> Option<Gd<Node3D>> {
         let old = match node {
+            StreamedInstanceNode::MultiMesh { instance, .. } if !instance.is_instance_valid() => {
+                return None;
+            }
             StreamedInstanceNode::MultiMesh { instance, .. } => {
                 if fading && self.fading_enabled_value && instance.is_visible_in_tree() {
                     self.fade_out(instance);
@@ -2767,8 +2794,8 @@ impl VoxelInstancerGD {
                 }
                 scene.root
             }
-            // One freed by the user is gone already: nothing is left to
-            // untie, and the instance went with it.
+            // One the user freed is gone already: nothing is left to untie,
+            // and the instances went with it.
             StreamedInstanceNode::Body { body, .. } if !body.is_instance_valid() => return None,
             StreamedInstanceNode::Body { mut body, .. } => {
                 if body.get_parent() != Some(self.to_gd().upcast()) {
@@ -3147,6 +3174,11 @@ impl VoxelInstancerGD {
         let step = (delta / f64::from(self.fading_duration_value.max(0.0001))) as f32;
         let mut done = Vec::new();
         for (index, fading) in self.fading.iter_mut().enumerate() {
+            // One the user freed is gone already.
+            if !fading.node.is_instance_valid() {
+                done.push(index);
+                continue;
+            }
             fading.progress = (fading.progress + step).min(1.0);
             crate::instancer_body::set_lod_fade(
                 &mut fading.node,
@@ -3159,7 +3191,7 @@ impl VoxelInstancerGD {
         }
         for index in done.into_iter().rev() {
             let mut fading = self.fading.remove(index);
-            if !fading.appearing {
+            if !fading.appearing && fading.node.is_instance_valid() {
                 self.base_mut().remove_child(&fading.node);
                 fading.node.queue_free();
             }

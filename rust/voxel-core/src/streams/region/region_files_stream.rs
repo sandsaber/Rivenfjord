@@ -273,7 +273,8 @@ impl RegionFilesStream {
 
     /// Rewrite every `.vxr` under `source` into `destination` using
     /// `new_region_size` / `new_sector_size`. Returns the number of blocks
-    /// copied. Source files are left untouched.
+    /// copied. Source files are left untouched. Every stream over `source`
+    /// must be closed.
     pub fn convert_directory(
         source: PathBuf,
         destination: PathBuf,
@@ -284,7 +285,58 @@ impl RegionFilesStream {
     }
 
     /// Rewrite region files and `meta.vxrm` with an explicit `block_size_po2`.
+    /// Every stream over `source` must be closed.
     pub fn convert_directory_ex(
+        source: PathBuf,
+        destination: PathBuf,
+        new_region_size: i32,
+        new_sector_size: u32,
+        new_block_size_po2: u8,
+    ) -> Result<u32, VoxelStreamError> {
+        let source = normalize_directory(source);
+        let destination = normalize_directory(destination);
+        // A nested layout is read from `regions/`, which may be open as a
+        // world of its own.
+        let regions = regions_directory(&source);
+        if destination == source || destination == regions {
+            return Err(VoxelStreamError::Io(
+                "the destination is the source directory".into(),
+            ));
+        }
+        // The copy reads files that a live stream may be appending to or
+        // renaming, so all streams over the source must be closed first.
+        let live = || {
+            VoxelStreamError::Io(
+                "close streams using the source directory before copying it".into(),
+            )
+        };
+        let lock = forest_lock(source.clone());
+        let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if Arc::strong_count(&lock) != 1 {
+            return Err(live());
+        }
+        let nested = (regions != source).then(|| forest_lock(regions));
+        let _nested_guard = nested
+            .as_ref()
+            .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
+        if nested
+            .as_ref()
+            .is_some_and(|lock| Arc::strong_count(lock) != 1)
+        {
+            return Err(live());
+        }
+        Self::copy_directory(
+            source,
+            destination,
+            new_region_size,
+            new_sector_size,
+            new_block_size_po2,
+        )
+    }
+
+    /// [`Self::convert_directory_ex`] for a caller that holds every lock of
+    /// `source` for the whole copy.
+    fn copy_directory(
         source: PathBuf,
         destination: PathBuf,
         new_region_size: i32,
@@ -1429,6 +1481,62 @@ mod tests {
                 ChannelId::Type.index()
             ),
             2
+        );
+    }
+
+    #[test]
+    fn copying_a_directory_needs_its_streams_closed() {
+        let dir = TestDir::new();
+        let dest = TestDir::new();
+        let path = dir.path();
+        let live = RegionFilesStream::new(path.to_owned());
+        save(&live, Vector3i::zero(), 0, &sample_block(3)).unwrap();
+        live.flush().unwrap();
+        let copy = |source: &Path, destination: &Path| {
+            RegionFilesStream::convert_directory(
+                source.to_path_buf(),
+                destination.to_path_buf(),
+                16,
+                512,
+            )
+        };
+        assert_eq!(
+            copy(path, dest.path()).unwrap_err(),
+            VoxelStreamError::Io(
+                "close streams using the source directory before copying it".into()
+            )
+        );
+        assert!(
+            !dest.path().join(META_FILE_NAME).exists(),
+            "a refused copy writes nothing"
+        );
+        assert_eq!(
+            copy(path, path).unwrap_err(),
+            VoxelStreamError::Io("the destination is the source directory".into())
+        );
+        drop(live);
+        // A nested layout is read from `regions/`, which may be open as a
+        // world of its own.
+        std::fs::create_dir(path.join("regions")).unwrap();
+        std::fs::rename(path.join("lod0"), path.join("regions/lod0")).unwrap();
+        let alias = RegionFilesStream::new(path.join("regions"));
+        assert_eq!(
+            copy(path, dest.path()).unwrap_err(),
+            VoxelStreamError::Io(
+                "close streams using the source directory before copying it".into()
+            )
+        );
+        drop(alias);
+        assert_eq!(copy(path, dest.path()).unwrap(), 1);
+        let stream = RegionFilesStream::new(dest.path().to_owned());
+        assert_eq!(
+            load(&stream, Vector3i::zero(), 0).unwrap().1.get_voxel(
+                1,
+                2,
+                3,
+                ChannelId::Type.index()
+            ),
+            3
         );
     }
 

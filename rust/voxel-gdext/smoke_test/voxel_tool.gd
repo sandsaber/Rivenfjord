@@ -1265,6 +1265,11 @@ func _exercise_blocky_terrain() -> void:
 	var astar: RefCounted = ClassDB.instantiate("VoxelAStarGrid3D")
 	astar.set_terrain(terrain)
 	astar.set_region(AABB(Vector3(-6, 5, -6), Vector3(13, 5, 13)))
+	# A region past the budget is refused, and the old one stays.
+	astar.set_region(AABB(Vector3(-1000000, -1000000, -1000000), Vector3(2000000, 2000000, 2000000)))
+	_ok(
+		astar.get_region() == AABB(Vector3(-6, 5, -6), Vector3(13, 5, 13)),
+		"a region past the budget of voxels is refused and the old one stays")
 	var start := Vector3i(-3, 6, 0)
 	var goal := Vector3i(3, 6, 0)
 	var path: Array = astar.find_path(start, goal)
@@ -1297,10 +1302,18 @@ func _exercise_blocky_terrain() -> void:
 		"a search that could not start visits nothing"
 	)
 
-	# The asynchronous search spreads the same work over frames.
+	# The asynchronous search spreads the same work over frames. Its handler
+	# reads the grid that emits, through a weak reference: a handler that
+	# captured it would keep it alive past exit.
 	var results: Array = []
+	var read_back: Array = [true, 0]
+	var grid_ref: WeakRef = weakref(astar)
 	astar.async_search_completed.connect(
-		func(async_path: Array) -> void: results.append(async_path)
+		func(async_path: Array) -> void:
+			results.append(async_path)
+			var grid: RefCounted = grid_ref.get_ref()
+			read_back[0] = bool(grid.is_running_async())
+			read_back[1] = grid.debug_get_visited_positions().size()
 	)
 	astar.find_path_async(start, goal)
 	_ok(bool(astar.is_running_async()), "an asynchronous search is running")
@@ -1313,6 +1326,10 @@ func _exercise_blocky_terrain() -> void:
 		and results[0].size() == path.size()
 		and not bool(astar.is_running_async()),
 		"async_search_completed delivers the same path after %d frame(s)" % waited
+	)
+	_ok(
+		read_back[0] == false and read_back[1] > 0,
+		"the handler of async_search_completed reads the grid (running %s, %d visited)" % [read_back[0], read_back[1]]
 	)
 	astar = null
 

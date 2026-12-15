@@ -1195,17 +1195,6 @@ impl VoxelInstanceLibraryMultiMeshItemGD {
     }
 }
 
-impl VoxelInstanceLibraryMultiMeshItemGD {
-    /// Tell the item, or the script on it, that an instance of it went.
-    pub(crate) fn announce_removed_instance(
-        &mut self,
-        instancer: Gd<crate::instancer::VoxelInstancerGD>,
-        transform: Transform3D,
-    ) {
-        self.on_instance_removed(instancer, transform);
-    }
-}
-
 /// An item shown with a scene: one tree of nodes per instance. Upstream
 /// derives it from `VoxelInstanceLibraryItem`, a sibling class here, so it
 /// holds the same surface.

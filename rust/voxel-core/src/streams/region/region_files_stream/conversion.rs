@@ -146,7 +146,8 @@ impl RegionFilesStream {
             if use_nested {
                 fs::create_dir_all(new.join("regions/lod0")).map_err(|e| io_error(&new, e))?;
             }
-            let count = Self::convert_directory_ex(
+            // The locks taken above cover this copy.
+            let count = Self::copy_directory(
                 root.clone(),
                 new.clone(),
                 region_size,

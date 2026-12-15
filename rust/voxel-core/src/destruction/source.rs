@@ -3,7 +3,9 @@
 //! The same immutable hierarchy serves distance queries, finish projection and
 //! partial grid bakes. A column ray counts oriented crossings once for every
 //! Y run. The nonzero winding rule preserves nested cavities and is independent
-//! of the nearest triangle's normal at concave edges and vertices.
+//! of the nearest triangle's normal at concave edges and vertices. Shells that
+//! touch or overlap form the union of their solids: inside that union, a face
+//! covered by another shell has material on both sides and measures no depth.
 
 use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
@@ -12,6 +14,7 @@ mod bvh;
 mod topology;
 
 use bvh::{Bvh, Hit};
+use topology::Topology;
 
 /// Limits peak construction memory as well as indices in the hierarchy.
 pub const MAX_SOURCE_TRIANGLES: usize = 1 << 20;
@@ -45,23 +48,38 @@ pub struct SourceMesh {
     tree: Bvh,
     orientation: f64,
     uniform_color: bool,
+    /// More than one shell, or an edge shared by more than two faces.
+    covered: bool,
+    /// Per face, whether its shell meets another.
+    overlapped: Box<[bool]>,
+    /// Separates the two sides of a face in the winding test.
+    epsilon: f32,
 }
 
 impl SourceMesh {
-    /// Remove zero-area faces and check that all geometric edges have exactly
-    /// two opposite uses. If exact pairing fails, try welding roundoff at
+    /// Remove zero-area faces and check that every geometric edge has as many
+    /// uses in each direction. If exact pairing fails, try welding roundoff at
     /// split seams. This checks closure, not triangle self-intersections.
     pub fn new(mut triangles: Vec<SourceTriangle>) -> Result<Self, &'static str> {
-        let orientation = topology::prepare(&mut triangles)?;
+        let Topology {
+            orientation,
+            overlapped,
+        } = topology::prepare(&mut triangles)?;
         triangles.shrink_to_fit();
         let tree = Bvh::new(&triangles)?;
         let first = triangles[0].colors[0];
         let uniform_color = triangles.iter().all(|face| face.colors == [first; 3]);
+        let (lo, hi) = tree.bounds();
+        let extent = hi - lo;
         Ok(Self {
             triangles,
             tree,
             orientation,
             uniform_color,
+            covered: overlapped.iter().any(|flag| *flag),
+            overlapped,
+            epsilon: (extent.x.max(extent.y).max(extent.z) * (1.0 / 1048576.0))
+                .max(f32::MIN_POSITIVE),
         })
     }
 
@@ -74,23 +92,64 @@ impl SourceMesh {
         &self.triangles
     }
 
+    /// Another shell can lie on the far side of a face, so a sample inside
+    /// the union needs a winding test to find the boundary of the union.
+    pub fn has_covered_faces(&self) -> bool {
+        self.covered
+    }
+
+    /// Depth to the boundary of the union, negative in solid material.
     fn distance(&self, point: Vector3f, hit: Hit) -> f32 {
         let d = to_f32(hit.squared.sqrt());
         let (lo, hi) = self.bounds();
         if d == 0.0 || point.y < lo.y || point.y > hi.y {
             return d;
         }
+        if self.winding(point) == 0 {
+            d
+        } else {
+            -d
+        }
+    }
+
+    /// Oriented crossings of a downward ray from `point`. The edges of the
+    /// mesh balance, so this is the winding number of the mesh around it.
+    fn winding(&self, point: Vector3f) -> i32 {
         let mut winding = 0;
         self.tree.crossings(&self.triangles, point, |cross| {
             if cross.y <= f64::from(point.y) {
                 winding += cross.direction;
             }
         });
-        if winding == 0 {
-            d
+        winding
+    }
+
+    /// The nearest face on the boundary of the union, ties in source order.
+    fn locate(&self, point: Vector3f) -> Hit {
+        if self.covered && self.winding(point) != 0 {
+            self.tree
+                .nearest_where(&self.triangles, point, f64::INFINITY, |index, weights| {
+                    !self.is_covered(index, weights)
+                })
         } else {
-            -d
+            self.tree.nearest(&self.triangles, point, f64::INFINITY)
         }
+    }
+
+    /// Whether the material of the union lies on both sides of face `index`
+    /// at `weights`, the point of that face closest to a query inside it.
+    fn is_covered(&self, index: u32, weights: [f64; 3]) -> bool {
+        if !self.overlapped[index as usize] {
+            return false;
+        }
+        let [a, b, c] = self.triangles[index as usize].vertices.map(wide);
+        let q = a * weights[0] + b * weights[1] + c * weights[2];
+        let n = cross(c - a, b - a);
+        let n = n * (self.orientation / dot(n, n).sqrt());
+        // Stay clear of the rounding of the stored single-precision positions.
+        let reach = f64::from(self.epsilon)
+            .max(q.x.abs().max(q.y.abs()).max(q.z.abs()) * (1.0 / 1048576.0));
+        self.winding(narrow(q + n * reach)) != 0 && self.winding(narrow(q - n * reach)) != 0
     }
 
     /// Exact nearest-triangle distance, negative in solid material.
@@ -99,8 +158,7 @@ impl SourceMesh {
         if !finite(point) {
             return f32::MAX;
         }
-        let hit = self.tree.nearest(&self.triangles, point, f64::INFINITY);
-        self.distance(point, hit)
+        self.distance(point, self.locate(point))
     }
 
     /// Closest point attributes, with ties resolved in source order.
@@ -108,7 +166,7 @@ impl SourceMesh {
         if !finite(point) {
             return self.triangles[0].attributes([1.0, 0.0, 0.0], self.orientation, f32::MAX);
         }
-        let hit = self.tree.nearest(&self.triangles, point, f64::INFINITY);
+        let hit = self.locate(point);
         self.triangles[hit.index as usize].attributes(
             hit.weights,
             self.orientation,
@@ -135,8 +193,7 @@ impl SourceMesh {
         }
         let [a, b, c] = points.map(wide);
         let center = narrow((a + b + c) / 3.0);
-        let hit = self.tree.nearest(&self.triangles, center, f64::INFINITY);
-        let mut triangle = &self.triangles[hit.index as usize];
+        let mut triangle = &self.triangles[self.locate(center).index as usize];
         // At a box edge the closest source triangle can be perpendicular
         // to the emitted face. Look for its facing neighbour within one cell.
         if pitch > 0.0 {
@@ -150,7 +207,7 @@ impl SourceMesh {
                     &self.triangles,
                     center,
                     f64::from(pitch).powi(2),
-                    facing,
+                    |index, _| facing(&self.triangles[index as usize]),
                 );
                 if let Some(t) = self.triangles.get(other.index as usize) {
                     triangle = t;
@@ -174,7 +231,7 @@ impl SourceMesh {
                 // A bevel can join two different UV charts with one continuous
                 // color gradient. Sample color at the geometric corner, unless
                 // the source explicitly split its colors or materials there.
-                let corner = self.tree.nearest(&self.triangles, point, f64::INFINITY);
+                let corner = self.locate(point);
                 let adjacent = &self.triangles[corner.index as usize];
                 if std::ptr::eq(adjacent, triangle)
                     || (adjacent.surface == triangle.surface && !triangle.color_seam(adjacent))
@@ -226,8 +283,16 @@ impl SourceMesh {
             .filter(|&n| n <= MAX_GRID_SAMPLES)
             .ok_or("voxel grid exceeds the tile sample limit")?;
         let last = Vector3f::new((sx - 1) as f32, (sy - 1) as f32, (sz - 1) as f32);
-        if !finite(origin + last * pitch) {
+        let end = origin + last * pitch;
+        if !finite(end) {
             return Err("voxel grid coordinates overflow");
+        }
+        // Neighbouring samples must stay apart in single precision. Far from
+        // the origin the spacing of f32 exceeds a fine pitch, and a whole
+        // axis of samples collapses onto one position.
+        let quarter = pitch * 0.25;
+        if (0..3).any(|a| origin[a] + quarter == origin[a] || end[a] + quarter == end[a]) {
+            return Err("voxel grid pitch is below the precision of its coordinates");
         }
 
         let mut result = Vec::new();
@@ -319,17 +384,19 @@ impl SourceMesh {
                         *sample = (d * 256.0).round().clamp(-32767., 32767.) as i16;
                         continue;
                     }
-                    let exact = self
-                        .tree
-                        .nearest(&self.triangles, p, f64::INFINITY)
-                        .squared
-                        .sqrt()
-                        / f64::from(pitch);
+                    let exact = self.locate(p).squared.sqrt() / f64::from(pitch);
                     if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
                         return Err("device distance validation failed");
                     }
                 }
-                let squared = self.tree.squared_distance(&self.triangles, p, limit);
+                let squared = if self.covered && winding != 0 {
+                    self.tree
+                        .squared_distance_where(&self.triangles, p, limit, |index, weights| {
+                            !self.is_covered(index, weights)
+                        })
+                } else {
+                    self.tree.squared_distance(&self.triangles, p, limit)
+                };
                 let magnitude = (squared.sqrt() * scale).round() as i16;
                 *sample = if winding != 0 && squared > 0.0 {
                     -magnitude.max(1)

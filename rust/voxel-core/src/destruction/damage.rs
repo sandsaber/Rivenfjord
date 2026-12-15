@@ -69,6 +69,7 @@ pub struct Response {
 /// Split each supported mass equally between its surviving supports. The
 /// returned load excludes each node's own mass. Closed cycles have no unique
 /// load split here, so reject them without changing connectivity semantics.
+/// A support listed twice is one support.
 pub fn carried_masses(masses: &[f32], links: &[(usize, usize)]) -> Option<Vec<f32>> {
     let n = masses.len();
     if n > MAX_SUPPORT_NODES
@@ -79,7 +80,12 @@ pub fn carried_masses(masses: &[f32], links: &[(usize, usize)]) -> Option<Vec<f3
     }
     let mut parents = vec![Vec::new(); n];
     let mut children = vec![0usize; n];
+    let mut listed = std::collections::HashSet::with_capacity(links.len());
     for &(parent, child) in links {
+        // One piece can list the same support more than once.
+        if !listed.insert((parent, child)) {
+            continue;
+        }
         parents.get_mut(child)?.push(parent);
         *children.get_mut(parent)? += 1;
     }
@@ -144,5 +150,10 @@ mod tests {
         assert!(carried_masses(&masses, &[(2, 3), (3, 2)]).is_none());
         assert!(carried_masses(&masses, &[(4, 3)]).is_none());
         assert!(carried_masses(&[f32::NAN], &[]).is_none());
+        // A support listed twice still takes one share.
+        assert_eq!(
+            carried_masses(&masses, &[(2, 3), (0, 2), (1, 2), (1, 2)]).unwrap(),
+            [75., 75., 50., 0.]
+        );
     }
 }

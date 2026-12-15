@@ -298,7 +298,7 @@ fn adjacent_fragment_crops_share_air_but_never_steal_each_others_solids() {
 }
 
 #[test]
-fn oversized_crops_leave_all_parent_pages_and_pending_tiles_intact() {
+fn an_oversized_set_of_crops_leaves_the_parent_untouched() {
     // Each thin, disconnected path touches opposite corners of its own
     // cube. Their combined crop sizes exceed the limit despite few solids.
     let faces = cube(V::splat(75.5));

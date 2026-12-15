@@ -18,8 +18,9 @@ pub struct MassBoxes {
 impl Volume {
     /// Compact impact pieces can use a single convex contact shape to
     /// prevent adjacent voxel steps from locking together. Leave a small
-    /// contact skin, capped at one quarter of a cell. Thin or sparse crops
-    /// retain compound boxes so a large opening does not get filled in.
+    /// contact skin, capped at one quarter of a cell. Thin or sparse crops,
+    /// pieces with an opening and pieces whose hull would cover a notch
+    /// retain compound boxes.
     pub fn impact_hull(&self, props: &MassBoxes) -> Vec<Vector3f> {
         let span = self.size - Vector3i::splat(super::volume::GUARD * 2);
         if !self.fragment
@@ -27,7 +28,13 @@ impl Volume {
             || span.x.min(span.y).min(span.z) < 2
             || self.size.volume_u64() > 65_536
             || self.solid_count() * 5 < span.volume_u64() as usize
-            || !self.is_compact()
+        {
+            return Vec::new();
+        }
+        let mask = self.field.occupancy();
+        let boxes = self.cell_boxes(props);
+        if !self.is_compact(&mask)
+            || hull_fill(&mask, self.size, &boxes) * FILL_DENOMINATOR > self.solid_count()
         {
             return Vec::new();
         }
@@ -48,9 +55,26 @@ impl Volume {
         points
     }
 
-    fn is_compact(&self) -> bool {
-        let mask = self.field.occupancy();
-        if has_gap(&mask, self.size) {
+    /// The compound boxes of `props` in sample coordinates.
+    fn cell_boxes(&self, props: &MassBoxes) -> Vec<(Vector3i, Vector3i)> {
+        let pitch = self.base.pitch;
+        let corner = self.origin() - Vector3f::splat(pitch * 0.5);
+        let cell = |p: Vector3f| {
+            Vector3i::new(
+                ((p.x - corner.x) / pitch).round() as i32,
+                ((p.y - corner.y) / pitch).round() as i32,
+                ((p.z - corner.z) / pitch).round() as i32,
+            )
+        };
+        props
+            .boxes
+            .iter()
+            .map(|&(lo, hi)| (cell(lo), cell(hi)))
+            .collect()
+    }
+
+    fn is_compact(&self, mask: &[u8]) -> bool {
+        if has_gap(mask, self.size) {
             return false;
         }
         // Reject multiple islands even when they share no grid lines.
@@ -59,7 +83,7 @@ impl Volume {
             max_fragments: 0,
             ..Default::default()
         };
-        analyze_occupancy(self.size, mask.len(), &[], config, || mask)
+        analyze_occupancy(self.size, mask.len(), &[], config, || mask.to_vec())
             .is_ok_and(|(report, _)| report.detached_islands == 1)
     }
 
@@ -110,6 +134,110 @@ fn has_gap(mask: &[u8], size: Vector3i) -> bool {
         }
     }
     false
+}
+
+/// A hull may cover one cell in this many of the solid beyond one cell of
+/// material. Impact pieces stay far below it. The notch of an L whose arms
+/// are as wide as the notch reaches one in 25.
+const FILL_DENOMINATOR: usize = 32;
+
+/// Cells that a convex hull of the solid would cover beyond one cell of
+/// material, in sample coordinates. A hull smooths the voxel steps of a
+/// compact piece. It must not turn the notch of an L or the corner of a
+/// bracket into contact with empty space. Slices along Z are exact for
+/// boxes: the hull of a slice meets only the boxes that reach it.
+fn hull_fill(mask: &[u8], size: Vector3i, boxes: &[(Vector3i, Vector3i)]) -> usize {
+    let (sx, sz) = (size.x as usize, size.z as usize);
+    let mut fill = 0;
+    let mut points: Vec<(i32, i32)> = Vec::new();
+    for z in 0..sz {
+        points.clear();
+        for &(lo, hi) in boxes {
+            if !(lo.z..hi.z).contains(&(z as i32)) {
+                continue;
+            }
+            for x in [lo.x, hi.x] {
+                for y in [lo.y, hi.y] {
+                    points.push((x, y));
+                }
+            }
+        }
+        points.sort_unstable();
+        points.dedup();
+        let corners: Vec<_> = points
+            .iter()
+            .map(|&(x, y)| (f64::from(x), f64::from(y)))
+            .collect();
+        let hull = convex_outline(&corners);
+        if hull.len() < 3 {
+            continue;
+        }
+        let bottom = hull.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let top = hull.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        // The outline winds counter-clockwise: a rising edge bounds the
+        // right side of a row, a falling one the left.
+        for y in bottom as usize..top as usize {
+            let row = y as f64 + 0.5;
+            let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+            for (a, b) in hull.iter().zip(hull.iter().cycle().skip(1)) {
+                if (a.1 < row) == (b.1 < row) {
+                    continue;
+                }
+                let x = a.0 + (b.0 - a.0) * (row - a.1) / (b.1 - a.1);
+                if b.1 > a.1 {
+                    high = high.min(x);
+                } else {
+                    low = low.max(x);
+                }
+            }
+            // The cells whose centre the hull covers.
+            let from = (low - 0.5).ceil().max(0.0) as usize;
+            let to = (high - 0.5).ceil().clamp(0.0, sx as f64) as usize;
+            for x in from..to.min(sx) {
+                let cell = Vector3i::new(x as i32, y as i32, z as i32);
+                if !near_solid(mask, size, cell) {
+                    fill += 1;
+                }
+            }
+        }
+    }
+    fill
+}
+
+/// Whether a cell of `mask` or one of its 26 neighbours holds material.
+fn near_solid(mask: &[u8], size: Vector3i, cell: Vector3i) -> bool {
+    (0..27).any(|n| {
+        let p = cell + Vector3i::new(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1);
+        (0..3).all(|a| p[a] >= 0 && p[a] < size[a]) && mask[index(p, size)] != 0
+    })
+}
+
+/// The counter-clockwise outline of points sorted by X then Y, without
+/// points that lie on an edge of the result.
+fn convex_outline(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let turn = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let mut hull = Vec::with_capacity(2 * points.len());
+    for &p in points {
+        while hull.len() >= 2 && turn(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
+        }
+        hull.push(p);
+    }
+    let lower = hull.len() + 1;
+    for &p in points.iter().rev().skip(1) {
+        while hull.len() >= lower && turn(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
+        }
+        hull.push(p);
+    }
+    hull.pop();
+    // The edge that closes the outline can hold one too.
+    while hull.len() > 2 && turn(hull[hull.len() - 2], hull[hull.len() - 1], hull[0]) <= 0.0 {
+        hull.pop();
+    }
+    hull
 }
 
 fn decompose(
@@ -340,6 +468,145 @@ mod tests {
             mask[index(p, size)] = 1;
             assert!(has_gap(&mask, size));
         }
+    }
+
+    /// The occupancy of a shape and its compound boxes in sample coordinates.
+    fn shape(
+        size: Vector3i,
+        solid: impl Fn(Vector3i) -> bool,
+    ) -> (Vec<u8>, Vec<(Vector3i, Vector3i)>) {
+        let mask: Vec<u8> = (0..size.volume_u64() as usize)
+            .map(|i| u8::from(solid(position(i, size))))
+            .collect();
+        let sdf: Vec<i16> = mask
+            .iter()
+            .map(|&m| if m != 0 { -256 } else { 256 })
+            .collect();
+        let props = super::decompose(
+            &Field::from_source(&Arc::new(sdf), mask.iter().filter(|&m| *m != 0).count()),
+            size,
+            Vector3f::zero(),
+            1.0,
+            256,
+        );
+        let cells = props
+            .boxes
+            .iter()
+            .map(|&(lo, hi)| {
+                let cell = |p: Vector3f| {
+                    Vector3i::new(
+                        (p.x + 0.5).round() as i32,
+                        (p.y + 0.5).round() as i32,
+                        (p.z + 0.5).round() as i32,
+                    )
+                };
+                (cell(lo), cell(hi))
+            })
+            .collect();
+        (mask, cells)
+    }
+
+    #[test]
+    fn outline_skips_collinear_corners_and_winds_counter_clockwise() {
+        let square = [(0., 0.), (4., 0.), (4., 4.), (0., 4.)];
+        let points = [
+            (0., 0.),
+            (2., 0.),
+            (4., 0.),
+            (4., 4.),
+            (3., 4.),
+            (0., 4.),
+            (0., 2.),
+        ];
+        assert_eq!(convex_outline(&points), square);
+        assert_eq!(convex_outline(&[(0., 0.), (2., 0.), (4., 0.)]).len(), 2);
+    }
+
+    #[test]
+    fn hull_fill_counts_only_what_lies_beyond_one_cell_of_material() {
+        // An L of two boxes: the hull covers half of its notch, most of it
+        // within one cell of an arm.
+        let size = Vector3i::new(10, 10, 6);
+        let (mask, boxes) = shape(size, |p| p.x < 5 || p.y < 5);
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(hull_fill(&mask, size, &boxes), 18);
+        assert_eq!(hull_fill(&vec![1; 600], size, &boxes), 0);
+
+        // The steps of a slanted face are convex: the hull adds nothing.
+        for size in [Vector3i::new(16, 11, 4), Vector3i::new(18, 9, 4)] {
+            let slope = if size.x == 16 { 2 } else { 3 };
+            let (mask, boxes) = shape(size, |p| p.y >= p.x / slope && p.y < p.x / slope + 3);
+            assert!(boxes.len() > 1);
+            assert_eq!(hull_fill(&mask, size, &boxes), 0, "{size:?}");
+        }
+
+        // A corner bracket and a bent bar leave a large empty corner.
+        let size = Vector3i::new(10, 10, 10);
+        let (mask, boxes) = shape(size, |p| {
+            p.x < 3 && (p.y < 3 || p.z < 3) || p.y < 3 && p.z < 3
+        });
+        assert!(hull_fill(&mask, size, &boxes) * FILL_DENOMINATOR > 216);
+        let size = Vector3i::new(16, 3, 16);
+        let (mask, boxes) = shape(size, |p| {
+            (p.x - p.z).abs() <= 1 || (p.x + p.z - 15).abs() <= 1
+        });
+        assert!(hull_fill(&mask, size, &boxes) * FILL_DENOMINATOR > 264);
+    }
+
+    #[test]
+    fn a_hull_never_covers_the_notch_of_a_corner_piece() {
+        use crate::destruction::{
+            service::Templates,
+            volume::{Brush, Mode, Operation},
+        };
+        let (source, _) = Templates::default()
+            .prepare(fixture::cube(Vector3f::new(1., 1., 0.25)), 0.125, 3, false)
+            .unwrap();
+        // One impact takes every remaining solid of a slab as a single piece.
+        let piece = |cut: Option<(Vector3f, f32)>| {
+            let mut volume = source.instance(Mode::Smooth);
+            if let Some((center, half)) = cut {
+                volume
+                    .edit(
+                        center,
+                        Brush::Box(Vector3f::new(half, half, 2.)),
+                        Operation::Cut,
+                    )
+                    .unwrap();
+            }
+            volume
+                .impact(Vector3f::zero(), Vector3f::zero(), 5., 1, 1)
+                .unwrap()
+                .remove(0)
+        };
+        let whole = piece(None);
+        let nicked = piece(Some((Vector3f::new(1., 1., 0.), 0.25)));
+        let corner = piece(Some((Vector3f::new(0.6, 0.6, 0.), 0.6)));
+        assert_eq!(
+            (
+                whole.solid_count(),
+                nicked.solid_count(),
+                corner.solid_count()
+            ),
+            (1024, 1008, 768)
+        );
+        // A box needs one compound box and no hull.
+        assert_eq!(whole.mass_boxes(32).boxes.len(), 1);
+        assert!(whole.impact_hull(&whole.mass_boxes(32)).is_empty());
+        // A notch of two cells is a surface step: the hull covers little.
+        let props = nicked.mass_boxes(32);
+        assert!(props.boxes.len() > 1 && !nicked.impact_hull(&props).is_empty());
+        // Every earlier gate admits the corner piece: one island, no gap on
+        // an axis. Its hull would cover half of the notch.
+        let props = corner.mass_boxes(32);
+        assert!(props.boxes.len() > 1);
+        let mask = corner.field.occupancy();
+        assert!(corner.is_compact(&mask));
+        assert!(!has_gap(&mask, corner.size));
+        assert!(
+            corner.impact_hull(&props).is_empty(),
+            "a hull filled the notch"
+        );
     }
 
     mod fixture {

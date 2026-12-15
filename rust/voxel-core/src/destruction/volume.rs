@@ -160,7 +160,9 @@ impl BakePlan {
     pub fn fits_device(&self) -> bool {
         let n = self.size.x as usize * self.size.y as usize * self.size.z as usize;
         let faces = self.source.triangles().len();
-        n <= 65_536 && faces <= 640 && n * faces <= 26_127_360
+        // The device measures the plain nearest face. Covered faces need the
+        // winding test of the CPU path.
+        !self.source.has_covered_faces() && n <= 65_536 && faces <= 640 && n * faces <= 26_127_360
     }
 
     /// Pick the smallest coarser pitch that fits the requested budget. If
