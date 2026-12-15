@@ -511,7 +511,9 @@ impl SourceMesh {
     /// The face nearest to the sample `p`, its index and the point of it that
     /// lies in the cell of the sample, if the surface reaches into that cell.
     /// `squared` is the square of the distance to the surface, as far as a
-    /// query through single precision can tell.
+    /// query through single precision can tell. Only that nearest point
+    /// counts: a feature that clips a corner of the cell behind a surface
+    /// nearer to the sample leaves the sample as it is.
     fn passing(
         &self,
         p: Vector3f,
@@ -554,19 +556,25 @@ impl SourceMesh {
         self.winding(narrow(q - n * (pitch * (1.0 - 1.0 / 1024.0)))) == 0
     }
 
-    /// The signed distance that a bake of `pitch` gives `point`: a feature
-    /// thinner than the pitch has material in the cells it passes through.
-    pub(super) fn baked_distance(&self, point: Vector3f, pitch: f32) -> f32 {
+    /// The signed distance that a bake of `pitch` gives the sample `point` of
+    /// a field with its first sample at `origin`: a feature thinner than the
+    /// pitch has material in the cells it passes through. A stroke keeps the
+    /// verdicts it asks for, as a bake does.
+    pub(super) fn baked_distance(
+        &self,
+        point: Vector3f,
+        pitch: f32,
+        origin: Vector3f,
+        cache: &mut Thin,
+    ) -> f32 {
         let d = self.signed_distance(point);
-        let (pitch, squared) = (f64::from(pitch), f64::from(d).powi(2));
-        if d >= 0.0 && squared <= 0.75 * pitch.powi(2) && !self.is_sheet() {
-            let thin = match self.passing(point, squared, pitch) {
-                Some((face, _, q)) => self.thin_at(face, q, pitch),
-                None => false,
-            };
-            if thin {
-                return -d.max(f32::MIN_POSITIVE);
-            }
+        let squared = f64::from(d).powi(2);
+        if d >= 0.0
+            && squared <= 0.75 * f64::from(pitch).powi(2)
+            && self.open.is_none()
+            && self.thin_sample(origin, point, pitch, squared, cache)
+        {
+            return -d.max(f32::MIN_POSITIVE);
         }
         d
     }
@@ -581,7 +589,7 @@ struct Fill<'a> {
 
 /// The verdicts of the thin test, one per face and cell of the grid.
 #[derive(Default)]
-struct Thin(HashMap<(u32, [i64; 3]), bool>);
+pub(super) struct Thin(HashMap<(u32, [i64; 3]), bool>);
 
 impl SourceTriangle {
     fn color_seam(&self, other: &Self) -> bool {

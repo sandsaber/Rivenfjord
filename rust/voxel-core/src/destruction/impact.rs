@@ -1,5 +1,6 @@
 //! Transfer the actual material under a contact into independently editable
 //! pieces. Structural support is resolved separately on the remaining field.
+use super::source::Thin;
 use super::volume::{index, position, Brush, Volume, GUARD};
 use crate::math::{
     conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
@@ -39,6 +40,8 @@ impl Volume {
         // Keep a coherent broken rim in the source grid, even for later
         // impacts on cropped pieces. Never reach outside the requested shape.
         let roughness = (pitch * 1.5).min(radius * 0.22);
+        // A capsule asks for no verdict on thin material. A stamp does.
+        let mut thin = Thin::default();
         for p in Box3i::from_min_max(lo, hi).iter_cells_zxy() {
             let i = index(p, self.size);
             if self.field[i] >= 0 {
@@ -46,7 +49,7 @@ impl Volume {
             }
             let cell = (p + self.offset) / 2;
             let noise = hash(index(cell, self.base.size) as u32) & 255;
-            let d = brush.distance(origin + float(p) * pitch, center, pitch);
+            let d = brush.distance(origin + float(p) * pitch, center, pitch, origin, &mut thin);
             if d < -roughness * (noise as f32 / 255.0) {
                 hit.push(i as u32);
             }

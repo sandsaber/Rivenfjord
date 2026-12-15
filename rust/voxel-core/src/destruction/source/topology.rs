@@ -67,15 +67,32 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'sta
             }
         }
     };
-    let Some(shells) = shells else {
-        return match open_faces(faces)? {
-            Some(open) => Ok(Topology {
+    let form = match shells {
+        Some(shells) => Form::Closed(shells),
+        None => match open_faces(faces)? {
+            Some(open) => Form::Sheet(open),
+            // Faces take edges the same way as the faces they share them with.
+            // Give every part of the mesh the winding most of its faces came
+            // with, then see what the mesh is.
+            None if reorient(faces)? => match closed(faces)? {
+                Some(shells) => Form::Closed(shells),
+                None => open_faces(faces)?.map_or(Form::Torn, Form::Sheet),
+            },
+            None => Form::Torn,
+        },
+    };
+    let shells = match form {
+        Form::Torn => {
+            return Err("source mesh has open, non-manifold or inconsistently wound edges");
+        }
+        Form::Sheet(open) => {
+            return Ok(Topology {
                 orientation: 1.0,
                 overlapped: Box::from([]),
                 open,
-            }),
-            None => Err("source mesh has open, non-manifold or inconsistently wound edges"),
-        };
+            });
+        }
+        Form::Closed(shells) => shells,
     };
     // A sheet that lies in one plane is thickened. A closed one encloses nothing.
     if extent.x == 0.0 || extent.y == 0.0 || extent.z == 0.0 {
@@ -99,6 +116,13 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'sta
         overlapped: meet(faces, shells),
         open: Box::from([]),
     })
+}
+
+/// What a mesh is once its edges are paired.
+enum Form {
+    Closed(Shells),
+    Sheet(Box<[bool]>),
+    Torn,
 }
 
 fn has_area(t: &SourceTriangle) -> bool {
@@ -155,6 +179,8 @@ fn rising(group: &[Edge]) -> usize {
 /// alone: the boundary of the sheet. An edge that a second face takes in the
 /// same direction makes a torn or an inconsistently wound mesh. Returns
 /// nothing for such a mesh, and for one that has no boundary after all.
+/// `prepare` then has `reorient` turn the faces wound against their
+/// neighbours.
 fn open_faces(faces: &[SourceTriangle]) -> Result<Option<Box<[bool]>>, &'static str> {
     let edges = edges(faces)?;
     let mut parts = Shells::new(faces.len());
@@ -191,11 +217,84 @@ fn open_faces(faces: &[SourceTriangle]) -> Result<Option<Box<[bool]>>, &'static 
     ))
 }
 
+/// Turn the faces that are wound against their neighbours, so that every part
+/// of the mesh has the winding most of its faces came with: an export turns a
+/// few triangles, and the mesh is otherwise sound. Two faces that share an
+/// edge have to take it in opposite directions. Returns whether any face was
+/// turned. None is, and the mesh is left as it is, for a part that cannot be
+/// wound one way, such as a Möbius strip. An edge that three or more faces
+/// share tells nothing.
+fn reorient(faces: &mut [SourceTriangle]) -> Result<bool, &'static str> {
+    let count = faces.len();
+    // Per face and corner: the face that shares the edge the corner leaves,
+    // and whether both take it the same way.
+    let mut across = vec![[None; 3]; count];
+    for group in groups(&edges(faces)?) {
+        let [a, b] = group else {
+            continue;
+        };
+        let same = a.falling == b.falling;
+        across[a.face as usize][a.corner as usize] = Some((b.face, same));
+        across[b.face as usize][b.corner as usize] = Some((a.face, same));
+    }
+    let mut turned = vec![false; count];
+    let mut seen = vec![false; count];
+    let mut stack = Vec::new();
+    let mut any = false;
+    for seed in 0..count as u32 {
+        if seen[seed as usize] {
+            continue;
+        }
+        seen[seed as usize] = true;
+        stack.push(seed);
+        let mut part = Vec::new();
+        while let Some(face) = stack.pop() {
+            part.push(face);
+            for (next, same) in across[face as usize].into_iter().flatten() {
+                // A neighbour that takes the edge the same way as this face
+                // has to be turned the other way round from it.
+                let turn = turned[face as usize] != same;
+                if seen[next as usize] {
+                    if turned[next as usize] != turn {
+                        return Ok(false);
+                    }
+                } else {
+                    seen[next as usize] = true;
+                    turned[next as usize] = turn;
+                    stack.push(next);
+                }
+            }
+        }
+        // Most of a part keeps the winding it came with.
+        let flipped = part.iter().filter(|&&face| turned[face as usize]).count();
+        let invert = flipped * 2 > part.len();
+        any |= if invert {
+            flipped < part.len()
+        } else {
+            flipped > 0
+        };
+        for face in part {
+            turned[face as usize] ^= invert;
+        }
+    }
+    for (face, turn) in faces.iter_mut().zip(turned) {
+        if turn {
+            face.vertices.swap(1, 2);
+            face.uv.swap(1, 2);
+            if let Some(uv2) = face.uv2.as_mut() {
+                uv2.swap(1, 2);
+            }
+            face.colors.swap(1, 2);
+        }
+    }
+    Ok(any)
+}
+
 /// Close every open face into a solid behind its visible side. The back of a
-/// face is its reversed copy, each corner moved `thickness` along the sum of
-/// the normals of the open faces around it, and the boundary of a sheet gets
-/// a rim. A back or rim corner keeps the attributes of the front corner it
-/// moved from. The closed faces of the mesh stay as they are.
+/// face is its reversed copy, each corner moved along the mean of the normals
+/// of the open faces around it, and the boundary of a sheet gets a rim. A back
+/// or rim corner keeps the attributes of the front corner it moved from. The
+/// closed faces of the mesh stay as they are.
 pub(super) fn thicken(
     faces: &[SourceTriangle],
     open: &[bool],
@@ -203,30 +302,42 @@ pub(super) fn thicken(
 ) -> Result<Vec<SourceTriangle>, &'static str> {
     #[derive(Clone, Copy)]
     struct Back {
-        /// The sum of the face normals, each as long as twice the area of its face.
+        /// The unit normals of the faces around the vertex, each as long as
+        /// the angle the face has at the vertex.
         normal: Vector3d,
-        /// The lengths they would have had summed to.
+        /// The angles they would have had summed to.
         weight: f64,
         /// The least that a face around the vertex agrees with `normal`.
         shallow: f64,
         position: Vector3f,
     }
     let key = |p: Vector3f| [p.x, p.y, p.z].map(|x| (x + 0.0).to_bits());
-    let normal = |t: &SourceTriangle| {
+    let unit = |t: &SourceTriangle| {
         let [a, b, c] = t.vertices.map(wide);
-        cross(c - a, b - a)
+        let n = cross(c - a, b - a);
+        n / dot(n, n).sqrt()
     };
     let mut vertices: HashMap<[u32; 3], Back> = HashMap::new();
     for (t, &is_open) in faces.iter().zip(open) {
         if !is_open {
             continue;
         }
-        let n = normal(t);
-        let weight = dot(n, n).sqrt();
-        for p in t.vertices {
-            if let Some(v) = vertices.get_mut(&key(p)) {
-                v.normal += n;
-                v.weight += weight;
+        let direction = unit(t);
+        let [a, b, c] = t.vertices.map(wide);
+        // A face counts for the angle it has at a corner, not for its area: a
+        // small face folded against a large one has to count as much.
+        for (p, [u, v]) in [
+            (a, [b - a, c - a]),
+            (b, [c - b, a - b]),
+            (c, [a - c, b - c]),
+        ] {
+            let sine = cross(u, v);
+            let angle = dot(sine, sine).sqrt().atan2(dot(u, v));
+            let moved = direction * angle;
+            let p = narrow(p);
+            if let Some(back) = vertices.get_mut(&key(p)) {
+                back.normal += moved;
+                back.weight += angle;
                 continue;
             }
             vertices
@@ -235,8 +346,8 @@ pub(super) fn thicken(
             vertices.insert(
                 key(p),
                 Back {
-                    normal: n,
-                    weight,
+                    normal: moved,
+                    weight: angle,
                     shallow: f64::INFINITY,
                     position: p,
                 },
@@ -247,8 +358,7 @@ pub(super) fn thicken(
         if !is_open {
             continue;
         }
-        let n = normal(t);
-        let n = n / dot(n, n).sqrt();
+        let n = unit(t);
         for p in t.vertices {
             let Some(v) = vertices.get_mut(&key(p)) else {
                 continue;
@@ -266,8 +376,10 @@ pub(super) fn thicken(
             return Err(FOLDED);
         }
         // At a fold the vertex moves further, so that every face around it
-        // keeps the whole thickness and the others gain. The move stays short
-        // of a spike at a crease sharper than the thickness can follow.
+        // keeps the whole thickness and the others gain. The move stops at
+        // four thicknesses: past that, at a crease folded nearly back on
+        // itself, the solid is thinner than the thickness, and the bake keeps
+        // it as it keeps any feature thinner than its pitch.
         let scale = thickness / v.shallow.clamp(0.25, 1.0);
         v.position = narrow(wide(v.position) - v.normal * (scale / dot(v.normal, v.normal).sqrt()));
     }

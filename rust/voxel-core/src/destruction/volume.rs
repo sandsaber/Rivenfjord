@@ -1,7 +1,7 @@
 //! An immutable source field shared by instances, with copy-on-write edits.
 //! Distances use 1/256 of a cell so smooth and cube meshing share one grid.
 use super::field::Field;
-use super::source::{SourceMesh, SHEET_THICKNESS};
+use super::source::{SourceMesh, Thin, SHEET_THICKNESS};
 use super::support::{analyze_occupancy, SupportConfig};
 use crate::math::{
     conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
@@ -83,8 +83,17 @@ impl Brush<'_> {
     }
 
     /// Signed distance in metres. A stamp keeps a feature thinner than the
-    /// `pitch` of the field, as the bake of its source does.
-    pub(super) fn distance(&self, p: Vector3f, center: Vector3f, pitch: f32) -> f32 {
+    /// `pitch` of the field, as the bake of its source does. The sample `p`
+    /// and the first sample of the field, `origin`, are in the frame of the
+    /// field, and `thin` holds the verdicts so far, each for one cell.
+    pub(super) fn distance(
+        &self,
+        p: Vector3f,
+        center: Vector3f,
+        pitch: f32,
+        origin: Vector3f,
+        thin: &mut Thin,
+    ) -> f32 {
         let q = p - center;
         match *self {
             Self::Sphere(radius) => v::length(q) - radius,
@@ -98,7 +107,8 @@ impl Brush<'_> {
                     (v::dot(q, ab) / v::length_squared(ab).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
                 v::length(q - ab * t) - radius
             }
-            Self::Stamp(mesh) => mesh.baked_distance(q, pitch),
+            // The cells of the field, counted from where the stroke puts it.
+            Self::Stamp(mesh) => mesh.baked_distance(q, pitch, origin - center, thin),
         }
     }
 }
@@ -199,9 +209,11 @@ impl BakePlan {
         };
         // What thickening can add to the bounds of a sheet at `pitch`. The
         // search for a pitch uses them, and does not rebuild the solid per step.
+        // A vertex of a sharp crease moves up to four thicknesses, and either
+        // side of the bounds can grow by that much.
         let searched = |pitch: f32| {
             if source.is_sheet() {
-                extent + Vector3f::splat(2.0 * SHEET_THICKNESS * pitch)
+                extent + Vector3f::splat(8.0 * SHEET_THICKNESS * pitch)
             } else {
                 extent
             }
@@ -467,10 +479,12 @@ impl Volume {
         let mut first = hi;
         let mut last = lo;
         let mut changed = 0;
+        let mut thin = Thin::default();
         let mut writes = self.field.writer();
         for p in Box3i::from_min_max(lo, hi).iter_cells_zxy() {
             let i = index(p, self.size);
-            let d = shape.distance(origin + float(p) * pitch, center, pitch) / pitch;
+            let d =
+                shape.distance(origin + float(p) * pitch, center, pitch, origin, &mut thin) / pitch;
             let q = (d * 256.0).round().clamp(-32767.0, 32767.0) as i16;
             let q = if d < 0.0 {
                 q.min(-1)

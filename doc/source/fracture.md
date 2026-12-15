@@ -299,13 +299,16 @@ An actor that leaves the scene tree without being freed takes a record of
 its damage along and readies itself again when it returns. A freed actor
 keeps nothing. Wait for `is_busy()` to clear before moving one.
 
-Use a triangle mesh with consistent winding. A solid is closed. Separate
+Use a triangle mesh. A solid is closed. Separate
 vertices may share a geometric edge across a UV seam or a material boundary.
 Preparation discards zero-area triangles and can weld small gaps from
 floating-point roundoff. It also splits a face where a neighbour divides the
 edge they share, at the vertices the neighbour puts on it, so a seam or a
-finer mesh may end on a coarser triangle. Edges that two faces take in the
-same direction cause failure.
+finer mesh may end on a coarser triangle. Faces wound against their
+neighbours are turned: an export that flips a few triangles still gives the
+solid, because each connected part of the mesh takes the winding most of
+its faces have. What that leaves unpaired is refused: a part that cannot
+be wound one way, such as a Möbius strip, or an edge shared by three faces.
 
 An open sheet is accepted as well: a plane, a quad, a tube without caps, a
 model with single-sided cards. It becomes a solid 1.25 pitches thick behind
@@ -324,9 +327,12 @@ a small glyph, would leave no sample at all and drop out of the field, or
 fail the bake when the model has nothing else. A bake keeps it: a sample
 whose cell the surface passes through takes material when none lies a
 pitch behind that point of the surface. The feature then shows one or two
-samples deep, wherever it lies between the rows of the grid. A solid at
-least one pitch deep is sampled as before, and a stamp keeps its thin
-features the same way.
+samples deep wherever the rows of the grid miss it. The rule looks at
+the surface point nearest to a sample, and only when it lies in the
+sample's own cell, so a feature that merely clips a corner of a cell behind
+a nearer surface can still leave that row empty. A solid at least one pitch
+deep is sampled as before, and a stamp keeps its thin features the same
+way.
 Several closed shells in one mesh make one solid: shells that touch or
 overlap are their union, and a shell wound inward leaves a cavity. Each face
 keeps the material, UVs and colors of its own shell. The closure check
