@@ -299,7 +299,7 @@ fn parts_that_never_measure_depth_like_separate_solids() {
 }
 
 #[test]
-fn a_leaking_shell_with_abutting_faces_and_a_flipped_one_are_refused() {
+fn a_leaking_shell_with_abutting_faces_is_refused_and_a_flipped_one_is_turned() {
     let mut missing = l_shape();
     missing.remove(5);
     // Every cube of the L shares edges with the next, so the leak of one
@@ -311,9 +311,15 @@ fn a_leaking_shell_with_abutting_faces_and_a_flipped_one_are_refused() {
         sheet.solid_for(0.125).unwrap_err(),
         "an open part of the mesh folds onto its own front: close its holes"
     );
+    // A triangle wound against its neighbours is turned the way they are.
     let mut flipped = l_shape();
     flipped[7].vertices.swap(0, 1);
-    assert!(SourceMesh::new(flipped).is_err());
+    let flipped = SourceMesh::new(flipped).unwrap();
+    assert!(!flipped.is_sheet());
+    let plain = SourceMesh::new(l_shape()).unwrap();
+    let size = Vector3i::splat(17);
+    let grid = |mesh: &SourceMesh| mesh.sample_grid(V::splat(-0.5), 0.25, size);
+    assert_eq!(grid(&flipped).unwrap(), grid(&plain).unwrap());
     // A shell and its exact inward copy enclose no signed volume.
     let mut cancelled = cube(V::splat(1.));
     cancelled.extend(inverted(cube(V::splat(1.))));

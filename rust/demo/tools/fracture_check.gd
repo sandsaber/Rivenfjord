@@ -230,8 +230,8 @@ func _cylinder() -> void:
 	_ok(not _ray(actor, 0).is_empty(), "Construction stamp failed to fill the hole")
 	var intact := actor.solid_count()
 	actor.threaded = false
-	_ok(not actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, _torn_sheet()),
-			"Torn stamp must be rejected")
+	_ok(not actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, _fan()),
+			"A stamp whose faces take one edge the same way must be rejected")
 	_ok(actor.solid_count() == intact and not actor.is_busy(), "Invalid stamp damaged live volume")
 	_ok(_errors.size() == 1, "Expected exactly one error for invalid stamp %s" % [_errors])
 	_errors.clear()
@@ -484,12 +484,15 @@ func _joined_blocks() -> void:
 		source.free()
 
 
-## Two triangles of one square that take their shared edge in the same
-## direction. No rule makes a torn sheet into a solid.
-func _torn_sheet() -> ArrayMesh:
+## Three triangles that take the edge they share the same way. No rule makes
+## such a fan into a solid.
+func _fan() -> ArrayMesh:
+	var a := Vector3(-0.5, -0.5, 0)
+	var b := Vector3(0.5, -0.5, 0)
 	var faces := PackedVector3Array([
-		Vector3(-0.5, -0.5, 0), Vector3(0.5, -0.5, 0), Vector3(0.5, 0.5, 0),
-		Vector3(0.5, 0.5, 0), Vector3(-0.5, -0.5, 0), Vector3(-0.5, 0.5, 0),
+		a, b, Vector3(-0.5, 0.5, 0),
+		a, b, Vector3(-0.5, -0.5, 0.5),
+		a, b, Vector3(-0.5, 0.5, 0.5),
 	])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -532,6 +535,80 @@ func _divided_cube(divided: bool) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+## The exported cube with its first triangle wound the other way, as a broken
+## export leaves it. That triangle covers the half of the +X side where
+## `y + z < 0`.
+func _turned_cube() -> ArrayMesh:
+	var faces: PackedVector3Array = _divided_cube(false).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var second := faces[1]
+	faces[1] = faces[2]
+	faces[2] = second
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = faces
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## A triangle that an export wound against its neighbours is turned the way
+## they are: the model holds what the intact export holds, answers rays on
+## both triangles of that side alike and takes the same cut from it.
+func _turned_triangle() -> void:
+	var actors: Array[Fracture] = []
+	var sources: Array[MeshInstance3D] = []
+	var prepared := true
+	for i in 2:
+		var source := MeshInstance3D.new()
+		source.mesh = _turned_cube() if i == 0 else _divided_cube(false)
+		source.position = Vector3(1, 0.5 + 3.0 * i, 0.5)
+		root.add_child(source)
+		var actor := _actor()
+		actor.threaded = false
+		actor.support_faces = -1
+		actor.activation = Fracture.Activation.EAGER
+		prepared = actor.setup(source) and prepared
+		await _wait(actor)
+		actors.append(actor)
+		sources.append(source)
+	if not prepared:
+		_ok(false, "Turned-triangle setup failed %s" % [_errors])
+		for actor in actors:
+			actor.free()
+		for source in sources:
+			source.free()
+		return
+	_ok(actors[0].solid_count() > 0 and actors[0].solid_count() == actors[1].solid_count(),
+			"A turned triangle must hold the material of one box: %d vs %d" % [actors[0].solid_count(),
+				actors[1].solid_count()])
+	# Onto the turned triangle, then onto its neighbour on the same side.
+	var rays := [[Vector3(2, 0.2, -0.4), Vector3(-2, 0.2, -0.4)],
+		[Vector3(2, 0.4, 0.2), Vector3(-2, 0.4, 0.2)]]
+	for ray: Array in rays:
+		var hits: Array[Vector3] = []
+		for actor in actors:
+			var hit := _cast(actor, ray[0], ray[1])
+			hits.append(hit.position - actor.position if not hit.is_empty() else Vector3.INF)
+		_ok(hits[0].is_finite() and hits[0].distance_to(hits[1]) < 0.001,
+				"Ray from %s finds different collision: %s vs %s" % [ray[0], hits[0], hits[1]])
+		for actor in actors:
+			var hit := _cast(actor, ray[0], ray[1])
+			_ok(not hit.is_empty() and actor.sculpt(hit.position, hit.normal, 0.5, false),
+					"Cut from %s rejected %s" % [ray[0], _errors])
+		for actor in actors:
+			await _wait(actor)
+		_ok(actors[0].solid_count() == actors[1].solid_count(),
+				"Cut from %s removed different material: %d vs %d" % [ray[0], actors[0].solid_count(),
+					actors[1].solid_count()])
+		var surface := _geometry(actors[1])
+		_ok(surface.size() > 100 and _geometry(actors[0]) == surface,
+				"Cut from %s does not mesh like one box" % ray[0])
+	for actor in actors:
+		actor.free()
+	for source in sources:
+		source.free()
 
 
 ## A side that meets an edge of its neighbour in two triangles, where the
@@ -661,6 +738,8 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected joined-block errors %s" % [_errors])
 	await _split_edge()
 	_ok(_errors.is_empty(), "Unexpected split-edge errors %s" % [_errors])
+	await _turned_triangle()
+	_ok(_errors.is_empty(), "Unexpected turned-triangle errors %s" % [_errors])
 	await _reentered_actor()
 	_ok(_errors.is_empty(), "Unexpected re-entry errors %s" % [_errors])
 	_vertex_channels()

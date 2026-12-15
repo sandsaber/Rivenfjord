@@ -158,9 +158,16 @@ fn invalid_topology_attributes_queries_and_grids_are_safe() {
     let sheet = SourceMesh::new(valid[..11].to_vec()).unwrap();
     assert!(sheet.is_sheet());
     assert_eq!(sheet.triangles().len(), 11);
+    // A triangle wound against its neighbours is turned the way they are.
     let mut flipped = valid.clone();
     flipped[0].vertices.swap(0, 1);
-    assert!(SourceMesh::new(flipped).is_err());
+    let repaired = SourceMesh::new(flipped).unwrap();
+    assert!(!repaired.is_sheet());
+    assert_eq!(repaired.signed_distance(V::zero()), -1.);
+    assert_eq!(repaired.sample(X * 1.5).normal, X);
+    // Three faces that take one edge the same way are no mesh to make solid.
+    let fan = [Y, Z, Y + Z].map(|far| face([V::zero(), X, far], [[0.; 2]; 3], 12));
+    assert!(SourceMesh::new(fan.to_vec()).is_err());
     // The same closed shell twice is still one solid, not a torn mesh.
     let mut repeated = valid.clone();
     repeated.extend_from_slice(&valid);
@@ -384,6 +391,90 @@ fn an_open_sheet_becomes_a_solid_behind_its_visible_side() {
     assert_eq!(volume.signed_sample(Vector3i::new(8, 6, 8)), Some(224));
 }
 
+#[test]
+fn faces_wound_against_their_neighbours_are_turned_and_a_mobius_strip_is_refused() {
+    let mut plain = cube(V::splat(1.));
+    with_secondary_uv(&mut plain);
+    let plain = SourceMesh::new(plain).unwrap();
+    // An export turns one triangle, attributes and all. They travel back with
+    // its corners, so the point keeps the mapping it had.
+    let mut faces = cube(V::splat(1.));
+    with_secondary_uv(&mut faces);
+    faces[3].vertices.swap(0, 1);
+    faces[3].uv.swap(0, 1);
+    faces[3].uv2.as_mut().unwrap().swap(0, 1);
+    faces[3].colors.swap(0, 1);
+    let repaired = SourceMesh::new(faces).unwrap();
+    assert!(!repaired.is_sheet());
+    let s = repaired.sample(V::new(-1., 0.5, 0.5));
+    assert_eq!(
+        (s.normal, s.uv, s.uv2, s.surface),
+        (-X, [0.25, 0.75], Some([0.75, 0.25]), 1)
+    );
+    assert_eq!(s.color, [0.25, 0.75, 0.75, 0.625]);
+    let probes = [
+        V::new(-1., 0.5, 0.5),
+        V::new(0.875, -0.5, 0.5),
+        X * 1.5,
+        -X * 0.75,
+    ];
+    same_solid(
+        &repaired,
+        &plain,
+        &probes,
+        V::splat(-1.5),
+        Vector3i::splat(13),
+    );
+    // Most of a part decides the winding it keeps.
+    let mut majority = cube(V::splat(1.));
+    for f in &mut majority[..7] {
+        f.vertices.swap(1, 2);
+    }
+    let majority = SourceMesh::new(majority).unwrap();
+    assert!(!majority.is_sheet());
+    assert_eq!(majority.signed_distance(V::zero()), -1.);
+    for normal in [X, -X, Y, -Y, Z, -Z] {
+        assert_eq!(majority.sample(normal * 1.25).normal, normal);
+    }
+    // A sheet whose face is reversed against its neighbours is the sheet again.
+    let mut sheet = ceiling(0.);
+    sheet[1].vertices.swap(0, 1);
+    let solid = Arc::new(SourceMesh::new(sheet).unwrap())
+        .solid_for(0.25)
+        .unwrap();
+    assert_eq!(
+        solid.bounds(),
+        (V::new(-1., -0.3125, -1.), V::new(1., 0., 1.))
+    );
+    assert_eq!(solid.signed_distance(-Y * 0.1), -0.1);
+    assert_eq!(solid.signed_distance(Y * 0.2), 0.2);
+    assert_eq!(solid.triangles().len(), 12);
+    // A strip that turns over once on its way round has no winding at all.
+    let h = 3.0f32.sqrt() / 2.;
+    let stations = [
+        (X, Y),
+        (X * -0.5 + Z * h, V::new(-0.5 * h, 0.5, 0.75)),
+        (X * -0.5 - Z * h, V::new(-0.5 * h, -0.5, -0.75)),
+    ];
+    let side = |station: usize, sign: f32| stations[station].0 * 2. + stations[station].1 * sign;
+    let uv = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let mut strip = Vec::new();
+    for i in 0..3 {
+        // The last quad arrives at the first station turned over.
+        let (a, b, c, d) = if i == 2 {
+            (side(2, -1.), side(2, 1.), side(0, -1.), side(0, 1.))
+        } else {
+            (side(i, -1.), side(i, 1.), side(i + 1, 1.), side(i + 1, -1.))
+        };
+        strip.push(face([a, b, c], [uv[0], uv[1], uv[2]], 3));
+        strip.push(face([c, d, a], [uv[2], uv[3], uv[0]], 3));
+    }
+    assert_eq!(
+        SourceMesh::new(strip).unwrap_err(),
+        "source mesh has open, non-manifold or inconsistently wound edges"
+    );
+}
+
 /// A square of half-extents `right` and `down`, seen from the side that
 /// `down × right` points to.
 fn square(center: V, right: V, down: V) -> Vec<SourceTriangle> {
@@ -433,6 +524,31 @@ fn a_sheet_keeps_its_thickness_at_a_fold_and_its_side_on_a_slope() {
         V::new(0., -thickness - 0.05, thickness + 0.05),
         0.05 * 2.0_f32.sqrt(),
     );
+
+    // A small flap folded nearly back under a large sheet. It counts for the
+    // angle it has at the fold, not for its area beside the sheet.
+    let mut faces = square(V::new(40., 0., 0.), X * 40., Z * 0.5);
+    let fold = [V::new(80., 0., 0.5), V::new(80., 0., -0.5)];
+    let along = V::new(-0.985, -0.174, 0.);
+    faces.push(face(
+        [fold[0], fold[1], fold[1] + along * 3.],
+        [[0.; 2]; 3],
+        3,
+    ));
+    faces.push(face(
+        [fold[0], fold[1] + along * 3., fold[0] + along * 3.],
+        [[0.; 2]; 3],
+        3,
+    ));
+    let sheet = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(sheet.is_sheet());
+    let solid = sheet.solid_for(0.25).unwrap();
+    // The flap is seen from below, so its solid lies above it, and it reaches
+    // out from under the sheet.
+    let front = V::new(0.174, -0.985, 0.);
+    let out = (fold[0] + fold[1]) * 0.5 + along * 2.6;
+    assert!((solid.signed_distance(out - front * 0.05) + 0.05).abs() < 1e-3);
+    assert!((solid.signed_distance(out + front * 0.05) - 0.05).abs() < 1e-3);
 
     // One triangle on a slope.
     let blade = vec![face(
@@ -611,12 +727,11 @@ fn a_face_that_its_neighbour_divided_along_an_edge_is_split_to_meet_it() {
     let sheet = SourceMesh::new(faces.clone()).unwrap();
     assert!(sheet.is_sheet());
     assert_eq!(sheet.triangles().len(), 13);
-    // A face of that sheet reversed against its neighbour is still refused.
+    // A face of that sheet reversed against its neighbour is turned back.
     faces[0].vertices.swap(0, 1);
-    assert_eq!(
-        SourceMesh::new(faces).unwrap_err(),
-        "source mesh has open, non-manifold or inconsistently wound edges"
-    );
+    let repaired = SourceMesh::new(faces).unwrap();
+    assert!(repaired.is_sheet());
+    assert_eq!(repaired.triangles().len(), 13);
     // The seam ends a rounding away from the edge it lies on.
     let mut near = cube(V::splat(1.));
     let off = V::new(1. + 4.0 * f32::EPSILON, 1., 0.);
@@ -707,6 +822,40 @@ fn parallel_grid_matches_single_slice_bakes_at_non_binary_pitch() {
         }
         assert_eq!(parallel, reference);
     }
+}
+
+#[test]
+fn a_sheet_with_a_sharp_crease_still_finds_a_pitch_that_fits() {
+    // A long narrow notch, open towards +X, seen from the inside: two strips
+    // that meet at X = 0 and drift 20 degrees apart. The vertex of that
+    // crease moves four thicknesses behind it, past the end of the sheet.
+    let length = 80.;
+    let up = V::new(0.985, 0.174, 0.) * length;
+    let down = V::new(0.985, -0.174, 0.) * length;
+    let [p0, p1] = [V::new(0., 0., -0.5), V::new(0., 0., 0.5)];
+    let uv = [
+        [[0., 0.], [1., 0.], [1., 1.]],
+        [[0., 0.], [1., 1.], [0., 1.]],
+    ];
+    let mut faces = Vec::new();
+    for [a, b, c, d] in [[p0, p1, p1 + up, p0 + up], [p1, p0, p0 + down, p1 + down]] {
+        faces.push(face([a, b, c], uv[0], 3));
+        faces.push(face([a, c, d], uv[1], 3));
+    }
+    let sheet = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(sheet.is_sheet());
+    // Seen from inside the notch, each strip has its solid on the far side.
+    let solid = sheet.solid_for(0.25).unwrap();
+    assert!(solid.signed_distance(V::new(1., 0.3, 0.)) < 0.);
+    assert!(solid.signed_distance(V::new(1., -0.3, 0.)) < 0.);
+    assert!(solid.signed_distance(V::new(1., 0., 0.)) > 0.);
+    // Too long for one axis at the requested pitch.
+    let base = Blueprint::prepare(sheet, 0.01, 0, true, 3).unwrap();
+    assert!(base.pitch() > 0.01);
+    assert!(base.size().x <= 512);
+    let (lo, hi) = base.source().bounds();
+    assert!(lo.x < -4. * base.pitch(), "{lo:?}");
+    assert!(hi.x > 78., "{hi:?}");
 }
 
 fn moved(mut faces: Vec<SourceTriangle>, offset: V) -> Vec<SourceTriangle> {

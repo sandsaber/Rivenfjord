@@ -1,7 +1,7 @@
 #[path = "destruction/fixture.rs"]
 mod fixture;
 
-use fixture::cube;
+use fixture::{cube, face, X, Y, Z};
 use std::sync::{Arc, Barrier};
 use voxel_core::destruction::service::{Templates, Workers};
 use voxel_core::math::Vector3f as V;
@@ -37,11 +37,10 @@ fn simultaneous_cold_requests_share_one_blueprint() {
 fn rejected_inputs_and_clear_leave_the_cache_reusable() {
     let cache = Templates::default();
     let mesh = cube(V::splat(1.));
-    // One reversed triangle leaves edges that two faces take the same way.
-    let mut torn = mesh.clone();
-    torn[0].vertices.swap(0, 1);
+    // Three faces that take one edge the same way are no mesh to make solid.
+    let torn = [Y, Z, Y + Z].map(|far| face([V::zero(), X, far], [[0.; 2]; 3], 12));
     for _ in 0..2 {
-        assert!(cache.prepare(torn.clone(), 0.25, 1, false).is_err());
+        assert!(cache.prepare(torn.to_vec(), 0.25, 1, false).is_err());
         assert!(cache.prepare(mesh.clone(), f32::NAN, 1, false).is_err());
     }
     let prepare = || cache.prepare(mesh.clone(), 0.25, 1, false).unwrap();

@@ -1,7 +1,7 @@
 #[path = "destruction/fixture.rs"]
 mod fixture;
 
-use fixture::{cube, Y};
+use fixture::{cube, face, X, Y, Z};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use voxel_core::destruction::{
@@ -32,6 +32,27 @@ fn turned(mut faces: Vec<SourceTriangle>, yaw: f32, roll: f32) -> Vec<SourceTria
         }
     }
     faces
+}
+
+/// A ramp a quarter unit long along X, half a unit high along Y and half a
+/// unit deep along Z, its low edge on the Z axis: above a point of the bottom
+/// face the ramp is twice as high as that point is far from the low edge.
+fn ramp() -> Vec<SourceTriangle> {
+    let (p0, p1, p2) = (V::zero(), X * 0.25, X * 0.25 + Y * 0.5);
+    let (q0, q1, q2) = (p0 + Z * 0.5, p1 + Z * 0.5, p2 + Z * 0.5);
+    [
+        [p0, q0, q1],
+        [p0, q1, p1],
+        [p1, q1, q2],
+        [p1, q2, p2],
+        [p0, p2, q2],
+        [p0, q2, q0],
+        [p0, p1, p2],
+        [q0, q2, q1],
+    ]
+    .into_iter()
+    .map(|vertices| face(vertices, [[0.; 2]; 3], 2))
+    .collect()
 }
 
 fn tiles(v: &mut Volume) -> BTreeMap<[i32; 3], Tile> {
@@ -273,6 +294,45 @@ fn rejection_is_atomic_and_stamps_are_local() {
         .unwrap()
         .0;
     assert!(wrong.instance(Mode::Cubes).fork_delta(&delta).is_err());
+}
+
+#[test]
+fn a_stamp_weighs_how_thin_a_face_is_at_the_sample_it_answers() {
+    let a = base();
+    let hole = SourceMesh::new(cube(V::new(0.5, 0.25, 1.))).unwrap();
+    let ramp = Arc::new(SourceMesh::new(ramp()).unwrap());
+    // The centre of the stroke lies off the rows of samples, as one does.
+    let centre = V::new(0.05, -0.01, -0.25);
+    let mut field = a.instance(Mode::Smooth);
+    field
+        .edit(V::zero(), Brush::Stamp(&hole), Operation::Cut)
+        .unwrap();
+    assert!(
+        field
+            .edit(centre, Brush::Stamp(&ramp), Operation::Build(2))
+            .unwrap()
+            > 0
+    );
+    // The row of samples under the bottom face of the ramp is material where
+    // the cell's point of that face has less than a pitch above it, and is
+    // not further along the ramp.
+    for (x, thin) in [(0.0625, true), (0.1875, false)] {
+        let target = V::new(x, -0.0625, 0.0625);
+        let at = (target - field.origin()) / a.pitch();
+        let at = Vector3i::new(
+            at.x.round() as i32,
+            at.y.round() as i32,
+            at.z.round() as i32,
+        );
+        let sample = field.signed_sample(at);
+        assert_eq!(sample.is_some_and(|d| d < 0), thin, "{at:?}: {sample:?}");
+        assert!(
+            v::length(
+                field.origin() + V::new(at.x as f32, at.y as f32, at.z as f32) * a.pitch() - target,
+            ) < 1e-5,
+            "the sample is not where the ramp was aimed"
+        );
+    }
 }
 
 #[test]
