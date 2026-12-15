@@ -60,7 +60,9 @@ func check(terrain: Node3D) -> void:
 	var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
 	var generator := ClassDB.instantiate("VoxelGeneratorFlat") as Resource
 	generator.set("height", 10)
-	terrain.set_lod_count(2)
+	# The terrain of fixed LOD has one level, and refuses another.
+	if terrain.get_class() == "VoxelLodTerrain":
+		terrain.set_lod_count(2)
 	terrain.set_generator(generator)
 	viewer.set_view_distance(96)
 	terrain.add_child(viewer)
