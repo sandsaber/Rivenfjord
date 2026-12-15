@@ -2,6 +2,8 @@ extends SceneTree
 ## Source geometry and walking regression. Run from the demo directory with
 ## godot --headless --fixed-fps 60 --script res://fortress/check.gd
 ## This isolates the authored solids and terrain from damage and saved games.
+## The exit code covers the checks of this script. The packager, which runs it
+## too, also fails on any engine error in the log.
 
 const ROUTE := [
 	Vector3(-73, 5, -34), Vector3(-86, 5, -39), Vector3(-95, 5, -40),

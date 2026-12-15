@@ -46,8 +46,12 @@ func _wait(actor: Fracture) -> void:
 
 
 func _ray(actor: Fracture, x: float) -> Dictionary:
-	var query := PhysicsRayQueryParameters3D.create(
-			actor.to_global(Vector3(x, 0.031, 2)), actor.to_global(Vector3(x, 0.031, -2)), LAYER)
+	return _cast(actor, Vector3(x, 0.031, 2), Vector3(x, 0.031, -2))
+
+
+## A ray in the actor's own coordinates.
+func _cast(actor: Fracture, from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(actor.to_global(from), actor.to_global(to), LAYER)
 	return actor.get_world_3d().direct_space_state.intersect_ray(query)
 
 
@@ -367,6 +371,252 @@ func _vertex_channels() -> void:
 		_ok(seen.size() > 80, "Missing textured surface")
 
 
+func _geometry(actor: Fracture) -> Array:
+	var out: Array = []
+	for node in actor.get_node("Tiles").get_children():
+		if node is MeshInstance3D:
+			for i in node.mesh.get_surface_count():
+				var data: Array = node.mesh.surface_get_arrays(i)
+				var positions: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+				var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+				for j in positions.size():
+					out.append([node.transform * positions[j], node.transform.basis * normals[j]])
+	out.sort_custom(func(a, b): return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+	return out
+
+
+## Two closed boxes that share a whole face hold the same material as one box
+## of that size: the same samples, the same surface through a cut that crosses
+## the shared face and one that comes down on it, the same collision, and no
+## wall inside where the boxes meet.
+func _joined_blocks() -> void:
+	var faces := PackedVector3Array()
+	for x in [-0.5, 0.5]:
+		var box := BoxMesh.new()
+		box.size = Vector3.ONE
+		faces.append_array(Transform3D(Basis.IDENTITY, Vector3(x, 0, 0)) * box.get_faces())
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = faces
+	var joined := ArrayMesh.new()
+	joined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var whole := BoxMesh.new()
+	whole.size = Vector3(2, 1, 1)
+	var actors: Array[Fracture] = []
+	var sources: Array[MeshInstance3D] = []
+	for i in 2:
+		var source := MeshInstance3D.new()
+		source.mesh = joined if i == 0 else whole
+		source.position = Vector3(1, 0.5 + 3.0 * i, 0.5)
+		root.add_child(source)
+		var actor := _actor()
+		actor.threaded = false
+		actor.support_faces = -1
+		actor.activation = Fracture.Activation.EAGER
+		_ok(actor.setup(source), "Blocks setup failed %s" % [_errors])
+		await _wait(actor)
+		actors.append(actor)
+		sources.append(source)
+	_ok(actors[0].solid_count() == 1024,
+			"Two joined unit blocks must hold 2 x 8^3 samples, not %d" % actors[0].solid_count())
+	_ok(actors[0].solid_count() == actors[1].solid_count(),
+			"Joined blocks and one box hold different material")
+	# A cut through the front face that crosses the shared face, then one
+	# from above that comes down on it.
+	var cuts := [[Vector3(0.3, 0.031, 2), Vector3(0.3, 0.031, -2)],
+			[Vector3(0, 2, 0), Vector3(0, -2, 0)]]
+	var radius := [0.6, 0.5]
+	var previous := actors[0].solid_count()
+	for i in cuts.size():
+		for actor in actors:
+			var hit := _cast(actor, cuts[i][0], cuts[i][1])
+			_ok(not hit.is_empty() and actor.sculpt(hit.position, hit.normal, radius[i], false),
+					"Cut %d rejected %s" % [i, _errors])
+		for actor in actors:
+			await _wait(actor)
+		_ok(actors[0].solid_count() == actors[1].solid_count(),
+				"Cut %d removed different material: %d vs %d" % [i, actors[0].solid_count(),
+						actors[1].solid_count()])
+		var surface := _geometry(actors[1])
+		_ok(surface.size() > 100 and _geometry(actors[0]) == surface,
+				"Block %d does not mesh like one box" % i)
+		_ok(actors[0].solid_count() < previous, "Cut %d removed nothing" % i)
+		previous = actors[0].solid_count()
+	var rays := []
+	for x in [-0.95, -0.6, 0.0, 0.3, 0.6, 0.95]:
+		rays.append([Vector3(x, 0.031, 2), Vector3(x, 0.031, -2)])
+	for x in [-0.95, -0.4, 0.0, 0.4, 0.95]:
+		rays.append([Vector3(x, 2, 0), Vector3(x, -2, 0)])
+	# Through the cavity, from the left box into the right one. Tile
+	# collision answers front faces, so the ray starts in open material.
+	rays.append([Vector3(-0.3, 0.4375, 0.1), Vector3(2, 0.4375, 0.1)])
+	var found := []
+	for ray: Array in rays:
+		var hits: Array[Vector3] = []
+		for actor in actors:
+			var hit := _cast(actor, ray[0], ray[1])
+			hits.append(hit.position - actor.position if not hit.is_empty() else Vector3.INF)
+		found.append(hits[0])
+		_ok(hits[0].is_finite() and hits[0].distance_to(hits[1]) < 0.001,
+				"Ray from %s finds different collision: %s vs %s" % [ray[0], hits[0], hits[1]])
+	# The rim of a cut pulls a flat face in by less than a sample step.
+	_ok((found[0].distance_to(Vector3(-0.95, 0.031, 0.5)) < 0.05
+			and found[5].distance_to(Vector3(0.95, 0.031, 0.5)) < 0.05),
+			"Both ends keep their front face")
+	_ok(found[3].z < 0.0, "The cut that crosses the shared face is too shallow: %s" % found[3])
+	_ok((found[6].distance_to(Vector3(-0.95, 0.5, 0)) < 0.05
+			and found[10].distance_to(Vector3(0.95, 0.5, 0)) < 0.05),
+			"Both ends keep their top face")
+	_ok(found[8].y < 0.1, "The cut from above is too shallow: %s" % found[8])
+	_ok(found[11].x > 0.45, "A wall remains where the boxes meet: %s" % found[11])
+	for actor in actors:
+		actor.free()
+	for source in sources:
+		source.free()
+
+
+## A unit cube as a modeler exports it: two triangles on every side. With
+## `divided`, the +Y side meets the edge it shares with the +X side in two
+## triangles, whose common corner lies in the middle of the +X side's edge.
+func _divided_cube(divided: bool) -> ArrayMesh:
+	var sides := [
+		[Vector3.RIGHT, Vector3.FORWARD, Vector3.UP],
+		[Vector3.LEFT, Vector3.BACK, Vector3.UP],
+		[Vector3.UP, Vector3.BACK, Vector3.RIGHT],
+		[Vector3.DOWN, Vector3.RIGHT, Vector3.BACK],
+		[Vector3.BACK, Vector3.RIGHT, Vector3.UP],
+		[Vector3.FORWARD, Vector3.LEFT, Vector3.UP],
+	]
+	var faces := PackedVector3Array()
+	for i in sides.size():
+		var n: Vector3 = sides[i][0]
+		var r: Vector3 = sides[i][1]
+		var u: Vector3 = sides[i][2]
+		var quad := PackedVector3Array()
+		for corner: Vector3 in [n - r - u, n + r - u, n + r + u, n - r + u]:
+			quad.append(corner * 0.5)
+		faces.append_array(PackedVector3Array([quad[0], quad[1], quad[2]]))
+		if divided and i == 2:
+			var middle := Vector3(0.5, 0.5, 0)
+			faces.append_array(PackedVector3Array([quad[0], quad[2], middle]))
+			faces.append_array(PackedVector3Array([quad[0], middle, quad[3]]))
+		else:
+			faces.append_array(PackedVector3Array([quad[0], quad[2], quad[3]]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = faces
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## A side that meets an edge of its neighbour in two triangles, where the
+## neighbour meets it in one, is one closed solid: it holds what a box holds,
+## meshes like it, answers rays over both halves of its split side, and takes
+## the same cuts.
+func _split_edge() -> void:
+	var whole := BoxMesh.new()
+	whole.size = Vector3.ONE
+	var actors: Array[Fracture] = []
+	var sources: Array[MeshInstance3D] = []
+	var prepared := true
+	for i in 2:
+		var source := MeshInstance3D.new()
+		source.mesh = _divided_cube(true) if i == 0 else whole
+		source.position = Vector3(1, 0.5 + 3.0 * i, 0.5)
+		root.add_child(source)
+		var actor := _actor()
+		actor.threaded = false
+		actor.support_faces = -1
+		actor.activation = Fracture.Activation.EAGER
+		prepared = actor.setup(source) and prepared
+		await _wait(actor)
+		actors.append(actor)
+		sources.append(source)
+	if not prepared:
+		_ok(false, "Split-edge setup failed %s" % [_errors])
+		for actor in actors:
+			actor.free()
+		for source in sources:
+			source.free()
+		return
+	_ok(actors[0].solid_count() > 0 and actors[0].solid_count() == actors[1].solid_count(),
+			"A split edge must hold the material of one box: %d vs %d" % [actors[0].solid_count(),
+				actors[1].solid_count()])
+	# Onto the split side, on both halves of it, then a cut from above that
+	# comes down across the split edge.
+	var rays := [[Vector3(2, 0.3, 0.2), Vector3(-2, 0.3, 0.2)],
+		[Vector3(2, 0.3, -0.2), Vector3(-2, 0.3, -0.2)],
+		[Vector3(0.3, 2, 0.1), Vector3(0.3, -2, 0.1)]]
+	for ray: Array in rays:
+		var hits: Array[Vector3] = []
+		for actor in actors:
+			var hit := _cast(actor, ray[0], ray[1])
+			hits.append(hit.position - actor.position if not hit.is_empty() else Vector3.INF)
+		_ok(hits[0].is_finite() and hits[0].distance_to(hits[1]) < 0.001,
+				"Ray from %s finds different collision: %s vs %s" % [ray[0], hits[0], hits[1]])
+		for actor in actors:
+			var hit := _cast(actor, ray[0], ray[1])
+			_ok(not hit.is_empty() and actor.sculpt(hit.position, hit.normal, 0.5, false),
+					"Cut from %s rejected %s" % [ray[0], _errors])
+		for actor in actors:
+			await _wait(actor)
+		_ok(actors[0].solid_count() == actors[1].solid_count(),
+				"Cut from %s removed different material: %d vs %d" % [ray[0], actors[0].solid_count(),
+					actors[1].solid_count()])
+		var surface := _geometry(actors[1])
+		_ok(surface.size() > 100 and _geometry(actors[0]) == surface,
+				"Cut from %s does not mesh like one box" % ray[0])
+	for actor in actors:
+		actor.free()
+	for source in sources:
+		source.free()
+
+
+## An actor that leaves the tree without being freed takes its damage with
+## it, and readies itself again when it returns.
+func _reentered_actor() -> void:
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	source.mesh = box
+	source.position = Vector3(1, 0.5, 0.5)
+	root.add_child(source)
+	var actor := _actor()
+	actor.threaded = false
+	actor.activation = Fracture.Activation.EAGER
+	_ok(actor.setup(source), "Re-entry setup failed %s" % [_errors])
+	await _wait(actor)
+	var hit := _cast(actor, Vector3(2, 0, 0), Vector3(-2, 0, 0))
+	_ok(not hit.is_empty() and actor.sculpt(hit.position, hit.normal, 0.5, false),
+			"Cut before leaving rejected %s" % [_errors])
+	await _wait(actor)
+	var damaged := actor.solid_count()
+	_ok(damaged > 0 and damaged < 512,
+			"The cut before leaving took nothing or all: %d" % damaged)
+	var parent := actor.get_parent()
+	parent.remove_child(actor)
+	_ok(not actor.is_busy() and actor.solid_count() == -1,
+			"An actor out of the tree kept its volume")
+	parent.add_child(actor)
+	await _wait(actor)
+	_ok(actor.solid_count() == damaged,
+			"The damage was lost on the way back: %d, then %d" % [damaged, actor.solid_count()])
+	# The collision of the last visit goes at the end of the frame it left
+	# in, so the bodies of this one are the ones not on their way out.
+	var live_bodies := func(node: Node) -> bool:
+		return node is StaticBody3D and not node.is_queued_for_deletion()
+	_ok(actor.get_children().any(live_bodies) and source.layers == 0,
+			"Coming back did not replace the source with the grid")
+	hit = _cast(actor, Vector3(2, 0, 0), Vector3(-2, 0, 0))
+	_ok(not hit.is_empty() and actor.sculpt(hit.position, hit.normal, 0.5, false),
+			"Cut after returning rejected %s" % [_errors])
+	await _wait(actor)
+	_ok(actor.solid_count() < damaged, "The cut after returning took nothing")
+	actor.free()
+	source.free()
+
+
 func _run() -> void:
 	create_timer(60).timeout.connect(func(): quit(2))
 	_shared_collision()
@@ -382,6 +632,13 @@ func _run() -> void:
 	await _cylinder()
 	_ok(_errors.is_empty(), "Unexpected cylinder errors %s" % [_errors])
 	await _scale_roundtrip()
+	_ok(_errors.is_empty(), "Unexpected scale round-trip errors %s" % [_errors])
+	await _joined_blocks()
+	_ok(_errors.is_empty(), "Unexpected joined-block errors %s" % [_errors])
+	await _split_edge()
+	_ok(_errors.is_empty(), "Unexpected split-edge errors %s" % [_errors])
+	await _reentered_actor()
+	_ok(_errors.is_empty(), "Unexpected re-entry errors %s" % [_errors])
 	_vertex_channels()
 	for i in 5:
 		await process_frame

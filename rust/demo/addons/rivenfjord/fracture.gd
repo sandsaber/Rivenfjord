@@ -83,6 +83,8 @@ var _saved := PackedByteArray()
 var _rollback
 var _visible_grid := false
 var _encoded := ""
+var _resume := {}
+var _dying := false
 var _redraw := false
 var _pumping := false
 var _release_once := false
@@ -98,12 +100,31 @@ var _stats := {"prepare_us": 0, "mesh_us": 0, "cache_hit": false, "collider_us":
 
 func _ready() -> void:
 	set_process(false)
-	if not Engine.is_editor_hint() and source_mesh and not _tiles:
+	if Engine.is_editor_hint() or not source_mesh or _tiles:
+		return
+	if _resume.is_empty():
 		setup(source_mesh)
+	else:
+		# Back in the tree: what the actor took comes back with it.
+		var saved := _resume
+		_resume = {}
+		setup(source_mesh, saved)
 
 
 func _exit_tree() -> void:
+	# A freed actor keeps nothing. One that leaves the tree takes a snapshot
+	# of its edits along, and readies itself again when it returns.
+	if not _dying and source_mesh and not Engine.is_editor_hint():
+		if _visible_grid and volume:
+			_resume = {"delta": _encoded, "mode": volume.get_mode(),
+				"baked_scale": [_source_scale.x, _source_scale.y, _source_scale.z]}
+		request_ready()
 	_release()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_dying = true
 
 
 func _cancel_batch() -> void:
@@ -600,12 +621,13 @@ func _apply() -> bool:
 	_batch = null
 	_publisher = null
 	_with_pool = false
-	if not parts.is_empty():
-		fragments_ready.emit(parts)
 	_emit_effects()
 	changed.emit()
 	if is_instance_valid(contact_pool):
 		contact_pool.contact_published(self)
+	# Last: a handler may free the actor, and nothing may follow that.
+	if not parts.is_empty():
+		fragments_ready.emit(parts)
 	return true
 
 

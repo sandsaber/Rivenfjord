@@ -1,8 +1,12 @@
 extends RefCounted
 ## Region files own the voxel payloads. The sidecar keeps the player, cabin
 ## cells, fortress deltas, debris and foliage clearings. Rotate two generations so a partial write
-## cannot destroy the last complete sidecar.
+## cannot destroy the last complete sidecar. The two files commit apart: a crash after the terrain
+## ticket completes and before the sidecar is renamed reloads the older sidecar over newer terrain.
 const MAX_STATE_BYTES := 96 * 1024 * 1024
+## The digest of a slot this version could not read. The next generation
+## written to that slot replaces it: refusing would fail every later save.
+const UNREADABLE := "unreadable"
 const BodyState = preload("res://addons/rivenfjord/debris_state.gd")
 static var _publish_lock := Mutex.new()
 
@@ -93,16 +97,19 @@ func open(folder: String, seed_value: int) -> void:
 		error = "Не удалось создать каталог сохранений"
 	stream.directory = directory + "/terrain"
 	stream.region_size_po2 = 4
+	_sweep_staging()
 	for slot in 2:
 		var path := directory + "/state%d.json" % slot
 		var file := FileAccess.open(path, FileAccess.READ)
 		if not file:
 			if FileAccess.file_exists(path):
 				error = "Не удалось прочитать сохранение"
+				_hashes[slot] = UNREADABLE
 			continue
 		var decoder := JSON.new()
 		if file.get_length() > MAX_STATE_BYTES:
 			error = "Пропущена слишком большая запись"
+			_hashes[slot] = UNREADABLE
 			continue
 		var text := file.get_as_text()
 		_hashes[slot] = text.sha256_text()
@@ -119,6 +126,16 @@ func open(folder: String, seed_value: int) -> void:
 	for row in restored.get("cuts", []):
 		if row is Array and row.size() == 4:
 			cuts.append(row)
+
+
+## A crash between writing a record and renaming it into place leaves its
+## staging file behind. They all go now, before this process writes one of
+## its own: the engine cannot say which process left one, and a second
+## process writing the same save is unsupported either way.
+func _sweep_staging() -> void:
+	for entry in DirAccess.get_files_at(directory):
+		if entry.begins_with("state") and ".json.tmp." in entry:
+			DirAccess.remove_absolute(directory + "/" + entry)
 
 
 # One writer per open save. A large district can require several temporary
@@ -218,7 +235,8 @@ static func _store(payload: Dictionary, path: String, generation: int, previous:
 	# Detect stale handles opened on the same save. Cross-process writers
 	# are still unsupported, since terrain and metadata have separate files.
 	_publish_lock.lock()
-	var unchanged := not FileAccess.file_exists(path) if previous.is_empty() else FileAccess.get_sha256(path) == previous
+	var unchanged := not FileAccess.file_exists(path) if previous.is_empty() \
+			else previous == UNREADABLE or FileAccess.get_sha256(path) == previous
 	var published := unchanged and DirAccess.rename_absolute(temporary, path) == OK
 	_publish_lock.unlock()
 	if not published:
