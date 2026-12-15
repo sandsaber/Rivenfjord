@@ -17,7 +17,6 @@
 
 use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 mod bvh;
@@ -348,39 +347,32 @@ impl SourceMesh {
             .map_err(|_| "cannot allocate voxel grid")?;
         result.resize(count, 0);
         let columns = count / sy as usize;
-        // A detailed source costs more per sample even on a small grid.
-        // Device validation only needs occasional exact distances.
-        let complex = self.triangles.len() >= 256 && device.is_none();
-        let grain = if complex { 8_192 } else { 32_768 };
-        let desired = if count > grain * 2 {
-            count.div_ceil(grain).min(columns.div_ceil(8))
-        } else {
-            1
-        };
-        let helpers = Helpers::reserve(desired, if complex { 12 } else { 8 });
+        // A detailed source costs more per sample even on a small grid: about
+        // 150 ns for each, 0.7 ns more per face up to a thousand and 0.05 ns
+        // per face beyond that, as the hierarchy prunes better. Share the grid
+        // once one thread would have more than two milliseconds of it.
+        let faces = self.triangles.len();
+        let per_sample =
+            150 + faces.min(1024) as u64 * 7 / 10 + faces.saturating_sub(1024) as u64 / 20;
+        let work = count as u64 * per_sample;
+        let desired = work
+            .div_ceil(2_000_000)
+            .clamp(1, columns.div_ceil(8) as u64) as usize;
+        let helpers = Helpers::reserve(desired, if faces >= 256 { 12 } else { 8 });
         if helpers.threads() == 1 {
-            let mut fill = Fill {
-                device,
-                thin: Thin::default(),
-            };
-            self.fill_columns(origin, pitch, size, 0, &mut result, &mut fill)?;
+            self.fill_columns(origin, pitch, size, 0, &mut result, device)?;
         } else {
             // BVH cost varies across the grid. Share small contiguous batches
             // and release the iterator lock before processing each batch.
             let stride = (columns / (helpers.threads() * 8)).max(8) * sy as usize;
             let chunks = std::sync::Mutex::new(result.chunks_mut(stride).enumerate());
             let run = || -> Result<(), &'static str> {
-                // Each thread probes the faces that its own batches reach.
-                let mut fill = Fill {
-                    device,
-                    thin: Thin::default(),
-                };
                 loop {
                     let chunk = chunks.lock().unwrap_or_else(|e| e.into_inner()).next();
                     let Some((index, output)) = chunk else {
                         return Ok(());
                     };
-                    self.fill_columns(origin, pitch, size, index * stride, output, &mut fill)?;
+                    self.fill_columns(origin, pitch, size, index * stride, output, device)?;
                 }
             };
             helpers.run("RivenGrid", run)?;
@@ -395,13 +387,17 @@ impl SourceMesh {
         size: Vector3i,
         offset: usize,
         output: &mut [i16],
-        fill: &mut Fill,
+        device: Option<&[f32]>,
     ) -> Result<(), &'static str> {
-        let Fill { device, thin } = fill;
-        let (device, thin): (Option<&[f32]>, &mut Thin) = (*device, thin);
         let mut crossings = Vec::new();
         let scale = 256.0 / f64::from(pitch);
-        let limit = (32767.0 / scale).powi(2);
+        // A bake of the CPU may stop at the farthest distance the grid
+        // holds. A device bake searches as far for the samples it checks.
+        let limit = if device.is_some() {
+            f64::INFINITY
+        } else {
+            (32767.0 / scale).powi(2)
+        };
         // The farthest a surface can be from a sample whose cell it passes through.
         let reach = f64::from(pitch).powi(2) * 0.75;
         let sy = size.y as usize;
@@ -431,39 +427,56 @@ impl SourceMesh {
                     winding += crossings[next].direction;
                     next += 1;
                 }
-                let squared = if self.covered && winding != 0 {
-                    self.tree
-                        .squared_distance_where(&self.triangles, p, limit, |index, weights| {
-                            !self.is_covered(index, weights)
-                        })
-                } else {
-                    self.tree.squared_distance(&self.triangles, p, limit)
-                };
-                let magnitude = (squared.sqrt() * scale).round() as i16;
-                let solid = self.open.is_none() && winding != 0 && squared > 0.0;
-                let mut value = if solid { -magnitude.max(1) } else { magnitude };
-                if let Some(values) = device {
-                    let i = global * sy + y;
-                    let d = values[i];
+                let i = global * sy + y;
+                let d = device.map(|values| values[i]);
+                if let Some(d) = d {
                     if !d.is_finite() || d.abs() > 2048.0 {
                         return Err("invalid device distance");
                     }
                     if d.abs() >= 1.0 / 256.0 && (d < 0.0) != (winding != 0) {
                         return Err("device and CPU disagree about mesh interior");
                     }
+                    // No check asks for the exact distance, and the device has
+                    // the surface beyond the reach of the rule for thin
+                    // features, which stops short of nine tenths of a cell.
+                    // That trusts an unchecked sample here with the device's
+                    // error: one of more than 0.034 cells could hide a feature
+                    // thinner than the pitch, and the magnitudes are checked
+                    // at one sample in 257.
+                    if !i.is_multiple_of(257) && d.abs() >= 0.9 {
+                        *sample = quantized(d);
+                        continue;
+                    }
+                }
+                // The nearest face answers with its closest point, which the
+                // rule for thin features asks for as well.
+                let hit = if self.covered && winding != 0 {
+                    self.tree
+                        .nearest_where(&self.triangles, p, limit, |index, weights| {
+                            !self.is_covered(index, weights)
+                        })
+                } else {
+                    self.tree.nearest(&self.triangles, p, limit)
+                };
+                let squared = hit.squared;
+                // A sample on the surface is material only where the
+                // feature is thinner than a pitch, which the rule below decides.
+                let solid = self.open.is_none() && winding != 0 && squared > 0.0;
+                let magnitude = (squared.sqrt() * scale).round() as i16;
+                let mut value = if solid { -magnitude.max(1) } else { magnitude };
+                if let Some(d) = d {
                     if !i.is_multiple_of(257) && d.abs() >= 1.0 / 256.0 {
-                        value = (d * 256.0).round().clamp(-32767., 32767.) as i16;
-                    } else {
-                        let exact = self.locate(p).squared.sqrt() / f64::from(pitch);
-                        if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
-                            return Err("device distance validation failed");
-                        }
+                        value = quantized(d);
+                    } else if (squared.sqrt() / f64::from(pitch) - f64::from(d.abs())).abs()
+                        > 1.0 / 256.0
+                    {
+                        return Err("device distance validation failed");
                     }
                 }
                 if !solid
                     && self.open.is_none()
                     && squared <= reach
-                    && self.thin_sample(origin, p, pitch, squared, thin)
+                    && self.thin_behind(p, pitch, &hit)
                 {
                     value = -magnitude.max(1);
                 }
@@ -474,66 +487,19 @@ impl SourceMesh {
     }
 
     /// Whether the sample `p` lies in a cell that the surface passes through
-    /// where the material is thinner than `pitch`: `squared` is the square of
-    /// its distance to the surface, below the reach of its cell. The face
-    /// answers for one cell at a time, at the point of it nearest to the
-    /// centre of the cell, so that the threads of a bake agree.
-    fn thin_sample(
-        &self,
-        origin: Vector3f,
-        p: Vector3f,
-        pitch: f32,
-        squared: f64,
-        cache: &mut Thin,
-    ) -> bool {
-        let (face, index, q) = match self.passing(p, squared, f64::from(pitch)) {
-            Some(found) => found,
-            None => return false,
+    /// where the material is thinner than `pitch`: the face of `hit`, the
+    /// nearest one of the boundary, reaches into the cell of the sample. The
+    /// face answers at its point closest to the sample.
+    fn thin_behind(&self, p: Vector3f, pitch: f32, hit: &Hit) -> bool {
+        let Some(face) = self.triangles.get(hit.index as usize) else {
+            return false;
         };
-        // A cell has its sample at its centre.
-        let pitch = f64::from(pitch);
-        let cell: [i64; 3] =
-            std::array::from_fn(|k| ((q[k] - f64::from(origin[k])) / pitch + 0.5).floor() as i64);
-        if let Some(&thin) = cache.0.get(&(index, cell)) {
-            return thin;
-        }
-        let centre: [f64; 3] =
-            std::array::from_fn(|k| f64::from(origin[k]) + cell[k] as f64 * pitch);
-        let [u, v, w] = bvh::closest(Vector3d::new(centre[0], centre[1], centre[2]), face).1;
+        let face = face.vertices.map(wide);
         let [a, b, c] = face;
-        let thin = self.thin_at(face, a * u + b * v + c * w, pitch);
-        if cache.0.try_reserve(1).is_ok() {
-            cache.0.insert((index, cell), thin);
-        }
-        thin
-    }
-
-    /// The face nearest to the sample `p`, its index and the point of it that
-    /// lies in the cell of the sample, if the surface reaches into that cell.
-    /// `squared` is the square of the distance to the surface, as far as a
-    /// query through single precision can tell. Only that nearest point
-    /// counts: a feature that clips a corner of the cell behind a surface
-    /// nearer to the sample leaves the sample as it is.
-    fn passing(
-        &self,
-        p: Vector3f,
-        squared: f64,
-        pitch: f64,
-    ) -> Option<([Vector3d; 3], u32, Vector3d)> {
-        // That distance may have been rounded down: search a little beyond.
-        let hit = self.tree.nearest(
-            &self.triangles,
-            p,
-            squared * (1.0 + 1e-6) + f64::MIN_POSITIVE,
-        );
-        let face = self.triangles.get(hit.index as usize)?;
-        let vertices = face.vertices.map(wide);
-        let [a, b, c] = vertices;
         let [u, v, w] = hit.weights;
         let q = a * u + b * v + c * w;
-        (0..3)
-            .all(|k| (q[k] - f64::from(p[k])).abs() <= pitch * 0.5)
-            .then_some((vertices, hit.index, q))
+        (0..3).all(|k| (q[k] - f64::from(p[k])).abs() <= f64::from(pitch) * 0.5)
+            && self.thin_at(face, q, f64::from(pitch))
     }
 
     /// Whether the material behind the point `q` of the face ends within one
@@ -556,40 +522,21 @@ impl SourceMesh {
         self.winding(narrow(q - n * (pitch * (1.0 - 1.0 / 1024.0)))) == 0
     }
 
-    /// The signed distance that a bake of `pitch` gives the sample `point` of
-    /// a field with its first sample at `origin`: a feature thinner than the
-    /// pitch has material in the cells it passes through. A stroke keeps the
-    /// verdicts it asks for, as a bake does.
-    pub(super) fn baked_distance(
-        &self,
-        point: Vector3f,
-        pitch: f32,
-        origin: Vector3f,
-        cache: &mut Thin,
-    ) -> f32 {
-        let d = self.signed_distance(point);
-        let squared = f64::from(d).powi(2);
+    /// The signed distance that a bake of `pitch` gives `point`: a feature
+    /// thinner than the pitch has material in the cells it passes through.
+    pub(super) fn baked_distance(&self, point: Vector3f, pitch: f32) -> f32 {
+        let hit = self.locate(point);
+        let d = self.distance(point, hit);
         if d >= 0.0
-            && squared <= 0.75 * f64::from(pitch).powi(2)
+            && hit.squared <= 0.75 * f64::from(pitch).powi(2)
             && self.open.is_none()
-            && self.thin_sample(origin, point, pitch, squared, cache)
+            && self.thin_behind(point, pitch, &hit)
         {
             return -d.max(f32::MIN_POSITIVE);
         }
         d
     }
 }
-
-/// What a pass over the columns of a bake shares: the distances a device
-/// measured, to validate, and the verdicts of the thin test so far.
-struct Fill<'a> {
-    device: Option<&'a [f32]>,
-    thin: Thin,
-}
-
-/// The verdicts of the thin test, one per face and cell of the grid.
-#[derive(Default)]
-pub(super) struct Thin(HashMap<(u32, [i64; 3]), bool>);
 
 impl SourceTriangle {
     fn color_seam(&self, other: &Self) -> bool {
@@ -619,6 +566,11 @@ fn blend<const N: usize>([a, b, c]: [[f32; N]; 3], [u, v, w]: [f64; 3]) -> [f32;
 
 fn to_f32(x: f64) -> f32 {
     x.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
+}
+
+/// A device distance in cells as the grid stores it: signed, in 1/256 cell.
+fn quantized(d: f32) -> i16 {
+    (d * 256.0).round().clamp(-32767., 32767.) as i16
 }
 
 fn finite(v: Vector3f) -> bool {
