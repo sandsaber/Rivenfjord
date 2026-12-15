@@ -1,8 +1,9 @@
 # Shattered Coast measurements
 
 The [reproduction guide](../COAST_BENCH.md) describes the workloads, validity
-checks and timers. Measurements use the real renderer and uncapped
-wall-clock intervals. A fixed simulation step is used only for recording
+checks and timers. Measurements use the real renderer and wall-clock
+intervals, uncapped or at the frame cap of a workload. A fixed simulation
+step is used only for recording
 [the animation](../../../doc/source/images/shattered/collapse.webp).
 
 The [Godot 4.8 report](godot-4.8/README.md) covers the `2d7b2509` Linux
@@ -10,6 +11,11 @@ release at 1920 × 1080. It records individual runs, frame-time tails,
 brush latency and physical collapses. The [runtime checks](runtime/README.md)
 cover the updated sampler, checkpoint writer, mesh materials, streaming
 and physics.
+
+The [Teardown-class goals](teardown/README.md) report measures a later
+build against the [goals of the guide](../COAST_BENCH.md#product-goals):
+seven workloads uncapped and five at a cap of 60 on a private headless
+gamescope, with the latency before and after the publication budget.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
 `54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
