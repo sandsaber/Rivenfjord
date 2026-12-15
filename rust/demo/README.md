@@ -28,6 +28,12 @@ ending in `-jolt.zip`. Build it from `rust/` with
 only in that archive and checks the live physics implementation. Both
 variants use the same save folder. Close one before opening the other.
 
+## Run from source on macOS
+
+With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from
+`rust/demo/`. The launcher builds the release GDExtension with the pinned
+Rust toolchain and installs the `.dylib` in `bin/`.
+
 ## Explore and edit
 
 | Input | Action |

@@ -7,22 +7,26 @@ if ! command -v "$engine" >/dev/null; then
     echo "Install Godot 4.7+ or set GODOT to the editor executable." >&2
     exit 1
 fi
+library=libvoxel_gdext.so
+if [[ "$(uname -s)" == Darwin ]]; then
+    library=libvoxel_gdext.dylib
+fi
 if [[ -f ../voxel-gdext/Cargo.toml ]]; then
     # Ask Cargo to check freshness. A cached library may predate a demo API.
     mkdir -p bin
     (
         cd ..
         cargo build --locked --release -p voxel-gdext
-        lib="${CARGO_TARGET_DIR:-target}/release/libvoxel_gdext.so"
-        if ! cmp -s "$lib" demo/bin/libvoxel_gdext.so; then
+        lib="${CARGO_TARGET_DIR:-target}/release/$library"
+        if ! cmp -s "$lib" "demo/bin/$library"; then
             tmp=$(mktemp demo/bin/.voxel.XXXXXX)
             trap 'rm -f "$tmp"' EXIT
             install -m 755 "$lib" "$tmp"
-            mv -f "$tmp" demo/bin/libvoxel_gdext.so
+            mv -f "$tmp" "demo/bin/$library"
         fi
     )
-elif [[ ! -s bin/libvoxel_gdext.so ]]; then
-    echo "Missing bin/libvoxel_gdext.so. Extract the entire Rivenfjord package." >&2
+elif [[ ! -s "bin/$library" ]]; then
+    echo "Missing bin/$library. Use a package for this platform or a source checkout." >&2
     exit 1
 fi
 # GDScript resolves native class names before parsing the first scene.
