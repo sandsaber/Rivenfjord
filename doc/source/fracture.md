@@ -667,25 +667,48 @@ The portable path runs voxelization and meshing on the CPU. With
 Reading a Godot mesh, applying a brush, installing meshes and collision,
 and saving snapshots still use the calling thread. The actor queues up to
 128 strokes. Set `tiles_per_frame` and `apply_budget_us` to spread tile
-installation over frames. Each tile finishes as a unit.
+installation over frames. Each tile finishes as a unit, except in the
+publication of a stroke, which shows its tiles before their colliders are
+built.
 
 `Fracture.frame_budget_us` bounds what the actors publishing in one frame
 together spend on installation. Each takes at least its own
-`apply_budget_us`, so one alone may use the whole budget. A stroke may
-spend two, whatever else publishes in that frame, and is not held to
-`tiles_per_frame`: the publication a stroke asked for keeps `is_eager()`
-until it is published or aborted, the other publishers share what it
-leaves of the first budget, and a scheduler that asks for the flag serves
-the actor before the rest of its queue. The district of the demo does, so
-a cut is published in the frame its mesh arrives while a collapse or a
-reload is still publishing. A stroke that changes nothing is not eager,
-and neither is a collapse.
+`apply_budget_us`, so one alone may use the whole budget. A stroke is not
+held to `tiles_per_frame` and takes what the frame has to spare for it
+instead: the publication it asked for keeps `is_eager()` until its
+colliders are built or it is aborted, and a scheduler that asks for the
+flag serves the actor before the rest of its queue. The district of the
+demo does, so a cut is published while a collapse or a reload is still
+publishing. A stroke that changes nothing is not eager, and neither is a
+collapse.
+
+What a stroke may take of a frame is `Fracture.stroke_budget_us()`. Where
+`Engine.max_fps` or a synchronized display says how long a frame is, it is
+what the frame leaves beside the work done so far, the overrun of the last
+frame with a stroke and `Fracture.frame_margin_us`, and never more than
+two budgets. In that time the stroke waits for the job of its volume
+(`RivenVolume.poll_wait`) and shows its cut in the frame it was made in:
+the preparation takes all that is left, and the meshing twice what the
+last mesh took and a millisecond, or all of it when there was no last
+mesh. What the publication at least costs is kept out of both. The other
+publishers share the smaller of the frame budget and the budget of the
+stroke. Where nothing says how long a frame is, a stroke keeps to one
+budget and waits for no worker.
+
+The tree of a concave shape is built on the calling thread, so the tiles
+of a stroke are shown without their colliders. The colliders follow in the
+steps after, the oldest first and behind the strokes made in the
+meantime, and the actor is eager and `is_busy()` until the last of them. A
+collider of the add-on keeps a transparent debug color: in a debug build
+of the engine a collider hands its color to a new concave shape, which
+answers by building its tree again on the main thread.
 
 Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
 `prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
 The native totals include dispatch wait. Subtract `prepare_wait_us`
 from `prepare_us` or `mesh_wait_us` from `mesh_us` to estimate worker
-execution time. Collider time is part of the apply time. The native timers
+execution time. Collider time is part of the apply time, except what a
+stroke defers to the steps after its publication. The native timers
 exclude rendering and frame presentation. The actor uses a full source
 grid and local tile rebuilds.
 

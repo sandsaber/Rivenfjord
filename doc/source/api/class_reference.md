@@ -66,6 +66,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `matches_source() -> bool`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
+- `poll_wait(timeout_us: int) -> int`
 - `prepare(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool, threaded: bool) -> bool`
 - `prepared_data() -> PackedByteArray`
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
