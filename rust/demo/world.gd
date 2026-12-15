@@ -34,6 +34,7 @@ var fortress := preload("res://fortress/district.gd").new()
 var sculptor := preload("res://tools/sculptor.gd").new()
 var _save_waiting := false
 var _save_requested := false
+var _busy_frames := 0
 var cabin := preload("res://cabin/cabin.gd").new()
 var terrain := VoxelLodTerrain.new()
 var viewer := VoxelViewer.new()
@@ -41,6 +42,7 @@ var field := VoxelGeneratorFjord.new()
 var tool: VoxelToolLodTerrain
 var args := OS.get_cmdline_user_args()
 var _warm_effects: Node3D
+var _warm_tiles: Node3D
 var epoch := Time.get_ticks_usec()
 var playing := false
 var hit: Dictionary = {}
@@ -132,6 +134,10 @@ func _ready() -> void:
 	fortress.failed.connect(_district_error)
 	hud.sculptor = sculptor
 	fortress.setup(field, archive.restored.get("fortress", {}))
+	if DisplayServer.get_name() != "headless":
+		# The materials of a cut's tiles: compiled here, not in the first cut.
+		_warm_tiles = preload("res://addons/rivenfjord/fracture_tiles.gd").warm_up(explorer.camera,
+			fortress.publication_materials())
 	add_child(flora)
 	flora.setup(field,SEED)
 	for row in archive.cuts:
@@ -476,6 +482,9 @@ func _process(delta: float) -> void:
 			if _warm_effects:
 				_warm_effects.free()
 				_warm_effects = null
+			if _warm_tiles:
+				_warm_tiles.free()
+				_warm_tiles = null
 			hud.loading = false
 			playing = true
 			if run:
@@ -494,7 +503,10 @@ func _process(delta: float) -> void:
 	hud.wood = on_cabin(hit)
 	hud.fortress_target = fortress.owns(hit.get("collider"))
 	hud.impact_target = hud.fortress_target and hit.get("collider") is StaticBody3D
-	hud.working = fortress.is_busy()
+	# The sign of work shows after a few frames: the colliders of a stroke
+	# are built in one or two of them.
+	_busy_frames = _busy_frames + 1 if fortress.is_busy() else 0
+	hud.working = _busy_frames > 3
 	hud.debris_count = fortress.debris.active_count()
 	hud.flying = explorer.flying
 	if cave > .55 or (eye.x < -32 and eye.x > -104 and eye.y < 17 and absf(eye.z+25)<8):

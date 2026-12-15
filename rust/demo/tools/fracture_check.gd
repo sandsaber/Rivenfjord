@@ -739,21 +739,28 @@ func _served_strokes() -> void:
 	_ok(not actor.stroke(0, Vector3(50, 50, 50), Vector3.ONE * 0.5) or not actor.is_eager(),
 			"A stroke that changes nothing made the actor eager")
 	# A slab through the whole box changes a tile at each end. One tile per
-	# step is set, and the stroke still publishes both before it returns.
+	# step is set, and the stroke still shows both before it returns. Its
+	# colliders may still be building: the stroke stays eager until they are.
+	var seen := _changed
 	var accepted := actor.stroke(0, Vector3(1.5, 0.5, 0.5), Vector3(2, 0.3, 0.3), 1)
 	var whole: Dictionary = actor.stats()
-	_ok(accepted and not actor.is_busy() and not actor.is_eager() and int(whole.tiles) >= 2,
-			"A stroke was held to tiles_per_frame or stayed eager %s %s" % [_errors, whole])
+	_ok(accepted and _changed == seen + 1 and int(whole.tiles) >= 2,
+			"A stroke was held to tiles_per_frame %s %s" % [_errors, whole])
 	_ok(Fracture._publishing == publishing, "A publication that ended left the actor counted")
+	await _wait(actor)
+	_ok(not actor.is_busy() and not actor.is_eager() and Fracture._publishing == publishing,
+			"A published stroke kept its eagerness or its count")
 	# With no budget to spend, a stroke publishes one tile per step like the rest.
 	Fracture.frame_budget_us = 1
 	actor.apply_budget_us = 1
+	seen = _changed
 	accepted = actor.stroke(0, Vector3(1.5, 0.85, 0.5), Vector3(2, 0.1, 0.4), 1)
-	_ok(accepted and actor.is_busy() and actor.is_eager(), "A stroke's publication is not eager %s" % [_errors])
-	_ok(Fracture._publishing == publishing + 1, "A publishing actor is not counted")
+	_ok(accepted and actor.is_busy() and actor.is_eager() and seen == _changed
+			and Fracture._publishing == publishing + 1, "A stroke's publication is not eager %s %d" % [_errors, Fracture._publishing])
 	await _wait(actor)
 	_ok(not actor.is_eager() and Fracture._publishing == publishing,
 			"A published stroke kept its eagerness or its count")
+	seen = _changed
 	accepted = actor.stroke(0, Vector3(1.5, 0.15, 0.5), Vector3(2, 0.1, 0.4), 1)
 	_ok(accepted and actor.is_busy() and actor.is_eager(), "The third stroke did not publish in steps %s" % [_errors])
 	if _errors.is_empty() and actor.is_busy():
@@ -769,6 +776,124 @@ func _served_strokes() -> void:
 	if is_instance_valid(source):
 		source.free()
 	actor.free()
+
+
+## Every tile collider under the actor: how many, how many with a shape and enabled.
+func _colliders(actor: Fracture) -> Array[int]:
+	var out: Array[int] = [0, 0]
+	for collider in actor.get_node("Tiles").get_children():
+		if collider is CollisionShape3D:
+			out[0] += 1
+			out[1] += int(collider.shape != null and not collider.disabled)
+	return out
+
+
+## Where a cap says how long a frame is, a stroke waits for its jobs in the
+## time the frame has to spare and a fast job publishes before the stroke
+## returns; where nothing does, the stroke waits for no worker. A job is held
+## fast when it took less than the stroke was allowed to wait. A stroke shows
+## its tiles before their colliders are built, and builds them in its steps.
+## A tile collider keeps a transparent debug color: in a debug build of the
+## engine a collider hands its color to a new concave shape, which answers by
+## building its tree again on the main thread.
+func _waited_strokes() -> void:
+	var publishing: int = Fracture._publishing
+	var max_fps := Engine.max_fps
+	var frame_budget: int = Fracture.frame_budget_us
+	_ok(Engine.max_fps == 0 and Fracture.frame_interval_us() == 0
+			and Fracture.stroke_budget_us() == Fracture.frame_budget_us,
+			"Without a cap a frame has time to spare for a stroke")
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(6, 3, 2)
+	source.mesh = box
+	source.position = Vector3(3, 1.5, 1)
+	root.add_child(source)
+	var actor := _actor()
+	actor.tiles_per_frame = 1
+	_ok(actor.setup(source) and actor.is_busy() == false, "Setup of a first-hit actor prepared it %s" % [_errors])
+	# Uncapped: the stroke hands its jobs over and returns at once.
+	_ok(actor.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1) and actor.is_busy(),
+			"Without a cap a stroke waited for a worker %s" % [_errors])
+	await _wait(actor)
+	_ok(int(actor.stats().tiles) >= 2 and _errors.is_empty(), "The first stroke published %s %s" % [actor.stats(), _errors])
+	var colliders := _colliders(actor)
+	_ok(colliders[0] >= 2 and colliders[0] == colliders[1],
+			"Tiles were published without their colliders: %d tiles, %d colliders" % colliders)
+	var transparent := true
+	for collider in actor.get_node("Tiles").get_children():
+		if collider is CollisionShape3D:
+			transparent = transparent and collider.debug_color == Color(0, 0, 0, 0)
+	_ok(transparent, "A tile collider has a debug color the engine would hand to its shape")
+	Engine.max_fps = 60
+	for i in 2:
+		await process_frame
+	_ok(Fracture.frame_interval_us() in [16666, 16667], "The length of a capped frame: %d" % Fracture.frame_interval_us())
+	var before: Dictionary = actor.stats()
+	var budget: int = Fracture.stroke_budget_us()
+	_ok(budget > 0 and budget <= Fracture.frame_budget_us * 2, "The budget of a stroke under a cap: %d" % budget)
+	# The wait is twice the last meshing and a millisecond, inside the budget.
+	var allowed := mini(int(before.mesh_us) * 2 + 1000, budget - actor.apply_budget_us)
+	var seen := _changed
+	actor.stroke(0, Vector3(3, 2.6, 1), Vector3(4, 0.3, 0.4), 1)
+	var after: Dictionary = actor.stats()
+	if int(after.mesh_us) <= allowed:
+		_ok(_changed == seen + 1 and int(after.tiles) >= 2,
+				"A mesh of %d us was not published in its stroke, allowed to wait %d: %s" % [after.mesh_us, allowed, after])
+	else:
+		print("fracture_check: the second mesh took %d us, more than the %d us the stroke may wait" % [after.mesh_us, allowed])
+	await _wait(actor)
+	# Cold under the cap: the preparation and the mesh both come in the stroke.
+	# Both jobs may take the spare time beside the smallest publication.
+	var cold := _actor()
+	cold.tiles_per_frame = 1
+	_ok(cold.setup(source), "Setup of the second actor failed %s" % [_errors])
+	budget = Fracture.stroke_budget_us()
+	seen = _changed
+	cold.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1)
+	var stats: Dictionary = cold.stats()
+	var waited: int = budget - cold.apply_budget_us
+	if int(stats.prepare_us) <= waited and int(stats.mesh_us) <= waited:
+		_ok(_changed == seen + 1 and int(stats.tiles) >= 2,
+				"A cold stroke of %d and %d us did not publish in its stroke, allowed to wait %d: %s" % [
+					int(stats.prepare_us), int(stats.mesh_us), waited, stats])
+	else:
+		print("fracture_check: the cold stroke took %d and %d us, more than the %d us it may wait" % [
+			int(stats.prepare_us), int(stats.mesh_us), waited])
+	await _wait(cold)
+	_ok(_errors.is_empty() and not actor.is_busy() and not cold.is_busy() and Fracture._publishing == publishing,
+			"A waited stroke left work, an error or a count behind: %s %d" % [_errors, Fracture._publishing])
+	Engine.max_fps = max_fps
+	cold.free()
+	actor.free()
+	# With a budget that pays one tile a step, a stroke shows its tiles first
+	# and its colliders follow, one a step, until the actor is at rest.
+	Fracture.frame_budget_us = 1
+	var slow := _actor()
+	slow.threaded = false
+	slow.tiles_per_frame = 1
+	_ok(slow.setup(source), "Setup of the third actor failed %s" % [_errors])
+	seen = _changed
+	_ok(slow.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1) and slow.is_busy() and seen == _changed,
+			"A stroke with no budget published in its call %s" % [_errors])
+	for i in 4:
+		await process_frame
+	_ok(seen == _changed and slow.is_eager(), "A stroke in steps published at once or lost its eagerness")
+	var guard := 0
+	while seen == _changed and guard < 200:
+		await process_frame
+		guard += 1
+	colliders = _colliders(slow)
+	_ok(guard < 200 and slow.is_busy() and colliders[0] >= 2 and colliders[1] == 0,
+			"The tiles of a stroke were not shown before their colliders: %d tiles, %d colliders, %d frames" % [colliders[0], colliders[1], guard])
+	await _wait(slow)
+	colliders = _colliders(slow)
+	_ok(colliders[0] >= 2 and colliders[0] == colliders[1] and not slow.is_busy() and not slow.is_eager(),
+			"The colliders of a stroke did not follow its tiles: %d tiles, %d colliders" % [colliders[0], colliders[1]])
+	_ok(_errors.is_empty() and Fracture._publishing == publishing, "A stroke in steps left an error or a count behind: %s %d" % [_errors, Fracture._publishing])
+	Fracture.frame_budget_us = frame_budget
+	slow.free()
+	source.free()
 
 
 func _run() -> void:
@@ -797,6 +922,8 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected re-entry errors %s" % [_errors])
 	await _served_strokes()
 	_ok(_errors.is_empty(), "Unexpected eager-stroke errors %s" % [_errors])
+	await _waited_strokes()
+	_ok(_errors.is_empty(), "Unexpected waited-stroke errors %s" % [_errors])
 	_vertex_channels()
 	for i in 5:
 		await process_frame

@@ -102,6 +102,25 @@ func _spawn(id: String, saved: Dictionary) -> void:
 		_edited[id] = true
 
 
+## Every material a publication of the district draws: the outside of each
+## piece, the core under the stone and the six finishes. Their shaders are
+## compiled while the game loads, not in the frame of the first cut.
+func publication_materials() -> Array:
+	var materials: Array = []
+	var seen := {}
+	var add := func(material: Material) -> void:
+		if is_instance_valid(material) and not seen.has(material):
+			seen[material] = true
+			materials.append(material)
+	for source: MeshInstance3D in _pieces.values():
+		for surface in source.mesh.get_surface_count():
+			add.call(source.get_active_material(surface))
+	add.call(citadel.stone_core())
+	for id in range(1, 7):
+		add.call(Actor.Effects.finish(id))
+	return materials
+
+
 func _schedule(id: String) -> void:
 	if not _pending.has(id):
 		_pending[id] = true
@@ -230,7 +249,7 @@ func _pump() -> void:
 			_pending.erase(id)
 			_times.erase(id)
 		# Every actor publishing in this frame gets its share of the budget.
-		if Time.get_ticks_usec() - start > Actor.frame_budget_us:
+		if Time.get_ticks_usec() - start > Actor.publishing_left_us():
 			break
 	if _restoring:
 		_load_step()

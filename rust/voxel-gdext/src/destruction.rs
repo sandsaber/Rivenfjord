@@ -5,10 +5,10 @@ use geometry::{core, extract, gd, upload};
 use godot::classes::Mesh;
 use godot::prelude::*;
 use std::sync::{
-    mpsc::{Receiver, TryRecvError},
+    mpsc::{Receiver, RecvTimeoutError},
     Arc, Mutex,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use voxel_core::destruction::{
     archive::fingerprint,
     damage::{carried_masses, Material as DamageMaterial},
@@ -422,15 +422,23 @@ impl RivenVolumeGD {
 
     #[func]
     fn poll(&mut self) -> i32 {
+        self.poll_wait(0)
+    }
+    /// Answers as `poll()` does after waiting up to the given microseconds
+    /// for the job, for a caller with time to spare in its frame. The wait
+    /// is cut at a tenth of a second.
+    #[func]
+    fn poll_wait(&mut self, timeout_us: i64) -> i32 {
         if let Some(rx) = self.pending.as_ref() {
-            let reply = match rx.try_recv() {
-                Ok(reply) => reply,
-                Err(TryRecvError::Empty) => return 0,
-                // A job that failed leaves the same disconnect as a stopped pool.
-                Err(TryRecvError::Disconnected) => {
-                    Err("destruction job did not finish: its worker stopped or it failed")
-                }
-            };
+            let reply =
+                match rx.recv_timeout(Duration::from_micros(timeout_us.clamp(0, 100_000) as u64)) {
+                    Ok(reply) => reply,
+                    Err(RecvTimeoutError::Timeout) => return 0,
+                    // A job that failed leaves the same disconnect as a stopped pool.
+                    Err(RecvTimeoutError::Disconnected) => {
+                        Err("destruction job did not finish: its worker stopped or it failed")
+                    }
+                };
             self.pending = None;
             self.publish(reply);
         }
