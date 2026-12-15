@@ -82,7 +82,9 @@ impl Brush<'_> {
         Ok((lo, hi))
     }
 
-    pub(super) fn distance(&self, p: Vector3f, center: Vector3f) -> f32 {
+    /// Signed distance in metres. A stamp keeps a feature thinner than the
+    /// `pitch` of the field, as the bake of its source does.
+    pub(super) fn distance(&self, p: Vector3f, center: Vector3f, pitch: f32) -> f32 {
         let q = p - center;
         match *self {
             Self::Sphere(radius) => v::length(q) - radius,
@@ -96,7 +98,7 @@ impl Brush<'_> {
                     (v::dot(q, ab) / v::length_squared(ab).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
                 v::length(q - ab * t) - radius
             }
-            Self::Stamp(mesh) => mesh.signed_distance(q),
+            Self::Stamp(mesh) => mesh.baked_distance(q, pitch),
         }
     }
 }
@@ -468,7 +470,7 @@ impl Volume {
         let mut writes = self.field.writer();
         for p in Box3i::from_min_max(lo, hi).iter_cells_zxy() {
             let i = index(p, self.size);
-            let d = shape.distance(origin + float(p) * pitch, center) / pitch;
+            let d = shape.distance(origin + float(p) * pitch, center, pitch) / pitch;
             let q = (d * 256.0).round().clamp(-32767.0, 32767.0) as i16;
             let q = if d < 0.0 {
                 q.min(-1)

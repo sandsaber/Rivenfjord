@@ -1,24 +1,37 @@
 #[path = "destruction/fixture.rs"]
 mod fixture;
 
-use fixture::cube;
+use fixture::{cube, Y};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use voxel_core::destruction::{
     archive::{delta_mode, fingerprint},
     mesh::{Slot, Tile},
     service::{Templates, Workers},
-    source::SourceMesh,
+    source::{SourceMesh, SourceTriangle},
     support::SupportConfig,
     volume::{Blueprint, Brush, Mode, Operation, Volume},
 };
-use voxel_core::math::{vector3::math as v, Vector3f as V};
+use voxel_core::math::{vector3::math as v, Vector3f as V, Vector3i};
 
 fn base() -> Arc<Blueprint> {
     let triangles = cube(V::new(2., 1.5, 0.5));
     let identity = fingerprint(&triangles);
     let mesh = Arc::new(SourceMesh::new(triangles).unwrap());
     Arc::new(Blueprint::prepare(mesh, 0.125, 3, false, identity).unwrap())
+}
+
+/// Turn every vertex by `yaw` about Y and then by `roll` about X.
+fn turned(mut faces: Vec<SourceTriangle>, yaw: f32, roll: f32) -> Vec<SourceTriangle> {
+    let (cy, sy) = (yaw.cos(), yaw.sin());
+    let (cx, sx) = (roll.cos(), roll.sin());
+    for face in &mut faces {
+        for p in &mut face.vertices {
+            let q = V::new(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+            *p = V::new(q.x, q.y * cx - q.z * sx, q.y * sx + q.z * cx);
+        }
+    }
+    faces
 }
 
 fn tiles(v: &mut Volume) -> BTreeMap<[i32; 3], Tile> {
@@ -191,6 +204,58 @@ fn rejection_is_atomic_and_stamps_are_local() {
             > 0
     );
     assert!(v.solid_count() < after);
+    // A blade thinner than the pitch builds what a bake of it would hold,
+    // wherever it lies between the rows of the grid.
+    let hole = SourceMesh::new(cube(V::new(0.5, 0.25, 1.))).unwrap();
+    let blade = cube(V::new(0.5, 0.005, 0.5));
+    let offsets: Vec<V> = (0..6)
+        .map(|i| V::new(0., 0.0371 + 0.0397 * i as f32, 0.0131 * i as f32))
+        .collect();
+    for (faces, centres) in [
+        (blade.clone(), offsets.clone()),
+        (turned(blade.clone(), 0.6, 0.05), offsets),
+    ] {
+        let blade = Arc::new(SourceMesh::new(faces).unwrap());
+        for centre in centres {
+            let mut field = a.instance(Mode::Smooth);
+            field
+                .edit(V::zero(), Brush::Stamp(&hole), Operation::Cut)
+                .unwrap();
+            let before = field.solid_count();
+            assert!(
+                field
+                    .edit(centre, Brush::Stamp(&blade), Operation::Build(2))
+                    .unwrap()
+                    > 0
+            );
+            let built = field.solid_count() - before;
+            // The cells the blade passes through inside the hole: at least
+            // eight samples by eight of the one that lies along the axes.
+            assert!(built >= 40, "{centre:?}: {built} samples built");
+        }
+    }
+    // A face of the blade exactly on a row of samples: that row is material.
+    // A thickness and a position that single precision holds exactly.
+    let blade = Arc::new(SourceMesh::new(cube(V::new(0.5, 1. / 256., 0.5))).unwrap());
+    let mut field = a.instance(Mode::Smooth);
+    field
+        .edit(V::zero(), Brush::Stamp(&hole), Operation::Cut)
+        .unwrap();
+    let sample = V::new(0.0625, 0.0625, 0.);
+    let centre = sample + Y * (1. / 256.);
+    assert!(
+        field
+            .edit(centre, Brush::Stamp(&blade), Operation::Build(2))
+            .unwrap()
+            > 0
+    );
+    let at = (sample - field.origin()) / a.pitch();
+    let at = Vector3i::new(
+        at.x.round() as i32,
+        at.y.round() as i32,
+        at.z.round() as i32,
+    );
+    assert_eq!(field.signed_sample(at), Some(-1), "{at:?}");
     let delta = v.delta();
     assert_eq!(delta_mode(&delta, false), Ok(Mode::Smooth));
     for i in [0, 1, 6, 12, 16, delta.len() - 1] {

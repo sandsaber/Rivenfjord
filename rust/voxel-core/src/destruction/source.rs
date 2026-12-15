@@ -9,9 +9,15 @@
 //!
 //! An open sheet has no inside. It is accepted for what its visible side
 //! shows, and `solid_for` closes it into a thin solid behind that side.
+//!
+//! A bake keeps a feature that is thinner than its pitch: the surface passes
+//! through the cell of a sample that holds no material, and none lies a
+//! pitch behind that point of it. Such a sample takes material, or the
+//! feature would leave no sample at all.
 
 use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 mod bvh;
@@ -353,19 +359,28 @@ impl SourceMesh {
         };
         let helpers = Helpers::reserve(desired, if complex { 12 } else { 8 });
         if helpers.threads() == 1 {
-            self.fill_columns(origin, pitch, size, 0, &mut result, device)?;
+            let mut fill = Fill {
+                device,
+                thin: Thin::default(),
+            };
+            self.fill_columns(origin, pitch, size, 0, &mut result, &mut fill)?;
         } else {
             // BVH cost varies across the grid. Share small contiguous batches
             // and release the iterator lock before processing each batch.
             let stride = (columns / (helpers.threads() * 8)).max(8) * sy as usize;
             let chunks = std::sync::Mutex::new(result.chunks_mut(stride).enumerate());
             let run = || -> Result<(), &'static str> {
+                // Each thread probes the faces that its own batches reach.
+                let mut fill = Fill {
+                    device,
+                    thin: Thin::default(),
+                };
                 loop {
                     let chunk = chunks.lock().unwrap_or_else(|e| e.into_inner()).next();
                     let Some((index, output)) = chunk else {
                         return Ok(());
                     };
-                    self.fill_columns(origin, pitch, size, index * stride, output, device)?;
+                    self.fill_columns(origin, pitch, size, index * stride, output, &mut fill)?;
                 }
             };
             helpers.run("RivenGrid", run)?;
@@ -380,11 +395,15 @@ impl SourceMesh {
         size: Vector3i,
         offset: usize,
         output: &mut [i16],
-        device: Option<&[f32]>,
+        fill: &mut Fill,
     ) -> Result<(), &'static str> {
+        let Fill { device, thin } = fill;
+        let (device, thin): (Option<&[f32]>, &mut Thin) = (*device, thin);
         let mut crossings = Vec::new();
         let scale = 256.0 / f64::from(pitch);
         let limit = (32767.0 / scale).powi(2);
+        // The farthest a surface can be from a sample whose cell it passes through.
+        let reach = f64::from(pitch).powi(2) * 0.75;
         let sy = size.y as usize;
         for (row, column) in output.chunks_exact_mut(sy).enumerate() {
             let global = offset / sy + row;
@@ -412,6 +431,17 @@ impl SourceMesh {
                     winding += crossings[next].direction;
                     next += 1;
                 }
+                let squared = if self.covered && winding != 0 {
+                    self.tree
+                        .squared_distance_where(&self.triangles, p, limit, |index, weights| {
+                            !self.is_covered(index, weights)
+                        })
+                } else {
+                    self.tree.squared_distance(&self.triangles, p, limit)
+                };
+                let magnitude = (squared.sqrt() * scale).round() as i16;
+                let solid = self.open.is_none() && winding != 0 && squared > 0.0;
+                let mut value = if solid { -magnitude.max(1) } else { magnitude };
                 if let Some(values) = device {
                     let i = global * sy + y;
                     let d = values[i];
@@ -422,33 +452,136 @@ impl SourceMesh {
                         return Err("device and CPU disagree about mesh interior");
                     }
                     if !i.is_multiple_of(257) && d.abs() >= 1.0 / 256.0 {
-                        *sample = (d * 256.0).round().clamp(-32767., 32767.) as i16;
-                        continue;
-                    }
-                    let exact = self.locate(p).squared.sqrt() / f64::from(pitch);
-                    if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
-                        return Err("device distance validation failed");
+                        value = (d * 256.0).round().clamp(-32767., 32767.) as i16;
+                    } else {
+                        let exact = self.locate(p).squared.sqrt() / f64::from(pitch);
+                        if (exact - f64::from(d.abs())).abs() > 1.0 / 256.0 {
+                            return Err("device distance validation failed");
+                        }
                     }
                 }
-                let squared = if self.covered && winding != 0 {
-                    self.tree
-                        .squared_distance_where(&self.triangles, p, limit, |index, weights| {
-                            !self.is_covered(index, weights)
-                        })
-                } else {
-                    self.tree.squared_distance(&self.triangles, p, limit)
-                };
-                let magnitude = (squared.sqrt() * scale).round() as i16;
-                *sample = if self.open.is_none() && winding != 0 && squared > 0.0 {
-                    -magnitude.max(1)
-                } else {
-                    magnitude
-                };
+                if !solid
+                    && self.open.is_none()
+                    && squared <= reach
+                    && self.thin_sample(origin, p, pitch, squared, thin)
+                {
+                    value = -magnitude.max(1);
+                }
+                *sample = value;
             }
         }
         Ok(())
     }
+
+    /// Whether the sample `p` lies in a cell that the surface passes through
+    /// where the material is thinner than `pitch`: `squared` is the square of
+    /// its distance to the surface, below the reach of its cell. The face
+    /// answers for one cell at a time, at the point of it nearest to the
+    /// centre of the cell, so that the threads of a bake agree.
+    fn thin_sample(
+        &self,
+        origin: Vector3f,
+        p: Vector3f,
+        pitch: f32,
+        squared: f64,
+        cache: &mut Thin,
+    ) -> bool {
+        let (face, index, q) = match self.passing(p, squared, f64::from(pitch)) {
+            Some(found) => found,
+            None => return false,
+        };
+        // A cell has its sample at its centre.
+        let pitch = f64::from(pitch);
+        let cell: [i64; 3] =
+            std::array::from_fn(|k| ((q[k] - f64::from(origin[k])) / pitch + 0.5).floor() as i64);
+        if let Some(&thin) = cache.0.get(&(index, cell)) {
+            return thin;
+        }
+        let centre: [f64; 3] =
+            std::array::from_fn(|k| f64::from(origin[k]) + cell[k] as f64 * pitch);
+        let [u, v, w] = bvh::closest(Vector3d::new(centre[0], centre[1], centre[2]), face).1;
+        let [a, b, c] = face;
+        let thin = self.thin_at(face, a * u + b * v + c * w, pitch);
+        if cache.0.try_reserve(1).is_ok() {
+            cache.0.insert((index, cell), thin);
+        }
+        thin
+    }
+
+    /// The face nearest to the sample `p`, its index and the point of it that
+    /// lies in the cell of the sample, if the surface reaches into that cell.
+    /// `squared` is the square of the distance to the surface, as far as a
+    /// query through single precision can tell.
+    fn passing(
+        &self,
+        p: Vector3f,
+        squared: f64,
+        pitch: f64,
+    ) -> Option<([Vector3d; 3], u32, Vector3d)> {
+        // That distance may have been rounded down: search a little beyond.
+        let hit = self.tree.nearest(
+            &self.triangles,
+            p,
+            squared * (1.0 + 1e-6) + f64::MIN_POSITIVE,
+        );
+        let face = self.triangles.get(hit.index as usize)?;
+        let vertices = face.vertices.map(wide);
+        let [a, b, c] = vertices;
+        let [u, v, w] = hit.weights;
+        let q = a * u + b * v + c * w;
+        (0..3)
+            .all(|k| (q[k] - f64::from(p[k])).abs() <= pitch * 0.5)
+            .then_some((vertices, hit.index, q))
+    }
+
+    /// Whether the material behind the point `q` of the face ends within one
+    /// pitch: one pitch in, there is none.
+    fn thin_at(&self, [a, b, c]: [Vector3d; 3], q: Vector3d, pitch: f64) -> bool {
+        let n = cross(c - a, b - a);
+        let n = n * (self.orientation / dot(n, n).sqrt());
+        // A probe that sets out from an edge of the face can run along a face
+        // of the model, land on one, and count as outside. Start inside the
+        // face, and stop short of the pitch, so that material exactly one
+        // pitch deep still counts as thick.
+        let toward = (a + b + c) / 3.0 - q;
+        let length = dot(toward, toward).sqrt();
+        let step = (length * 0.25).min(pitch * 0.25);
+        let q = if length > 0.0 {
+            q + toward * (step / length)
+        } else {
+            q
+        };
+        self.winding(narrow(q - n * (pitch * (1.0 - 1.0 / 1024.0)))) == 0
+    }
+
+    /// The signed distance that a bake of `pitch` gives `point`: a feature
+    /// thinner than the pitch has material in the cells it passes through.
+    pub(super) fn baked_distance(&self, point: Vector3f, pitch: f32) -> f32 {
+        let d = self.signed_distance(point);
+        let (pitch, squared) = (f64::from(pitch), f64::from(d).powi(2));
+        if d >= 0.0 && squared <= 0.75 * pitch.powi(2) && !self.is_sheet() {
+            let thin = match self.passing(point, squared, pitch) {
+                Some((face, _, q)) => self.thin_at(face, q, pitch),
+                None => false,
+            };
+            if thin {
+                return -d.max(f32::MIN_POSITIVE);
+            }
+        }
+        d
+    }
 }
+
+/// What a pass over the columns of a bake shares: the distances a device
+/// measured, to validate, and the verdicts of the thin test so far.
+struct Fill<'a> {
+    device: Option<&'a [f32]>,
+    thin: Thin,
+}
+
+/// The verdicts of the thin test, one per face and cell of the grid.
+#[derive(Default)]
+struct Thin(HashMap<(u32, [i64; 3]), bool>);
 
 impl SourceTriangle {
     fn color_seam(&self, other: &Self) -> bool {
