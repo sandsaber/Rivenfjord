@@ -149,12 +149,25 @@ func _load_coast() -> void:
 	viewer.position = Vector3(-70, 24, -55)
 	_terrain.add_child(viewer)
 	root.add_child(_terrain)
+	# At a fixed frame rate the walk runs in a fraction of a second, while the
+	# threads build collision in real time and the parts of the route away
+	# from the viewer come last. Walking off the first ground that answers
+	# dropped the player off the route once in a packaged run, so the pool
+	# also has to stand idle.
 	var timeout := Time.get_ticks_msec() + 15000
+	var idle_since := -1
 	while Time.get_ticks_msec() < timeout:
 		await physics_frame
-		if not _player.cast(_player.position, Vector3.DOWN, 4, 1).is_empty() and not \
-				_player.cast(Vector3(-101, 8, -39), Vector3.DOWN, 6, 1).is_empty():
-			return
+		if _player.cast(_player.position, Vector3.DOWN, 4, 1).is_empty() or \
+				_player.cast(Vector3(-101, 8, -39), Vector3.DOWN, 6, 1).is_empty() or \
+				VoxelEngine.get_stats().thread_pools.general.tasks != 0:
+			idle_since = -1
+		else:
+			if idle_since < 0:
+				idle_since = Time.get_ticks_msec()
+			# Frames pass in milliseconds, so the idle time is clocked.
+			elif Time.get_ticks_msec() - idle_since >= 250:
+				return
 		OS.delay_msec(1)
 	_check(false, "terrain collision timeout")
 
