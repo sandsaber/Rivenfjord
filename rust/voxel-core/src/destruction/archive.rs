@@ -139,12 +139,15 @@ impl Blueprint {
         let mut next = || r.take().map(f32::from_le_bytes);
         let pitch = next()?;
         let origin = Vector3f::new(next()?, next()?, next()?);
+        if !(3..=35).contains(&padding) || !pitch.is_finite() || !(1.0e-5..=1.0e5).contains(&pitch)
+        {
+            return Err(INVALID);
+        }
+        // A sheet was thickened for this pitch when the record was written.
+        let source = source.solid_for(pitch)?;
         let (lo, hi) = source.bounds();
         let expected = lo + (hi - lo - float(size - Vector3i::splat(1)) * pitch) * 0.5;
-        if !(3..=35).contains(&padding)
-            || !pitch.is_finite()
-            || !(1.0e-5..=1.0e5).contains(&pitch)
-            || origin != expected
+        if origin != expected
             || r.0.len() != n * 2
             || (0..3).any(|axis| {
                 let cells = size[axis] - 2 * padding;

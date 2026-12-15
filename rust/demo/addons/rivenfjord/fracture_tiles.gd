@@ -28,7 +28,8 @@ static func _shape(mesh: Mesh, baked_scale: Vector3) -> ConcavePolygonShape3D:
 		if existing:
 			return existing
 	var bounds := mesh.get_aabb()
-	if not bounds.is_finite() or not bounds.has_volume() or not (bounds.end * baked_scale).is_finite() \
+	# A sheet may lie in one plane. The bake gives it a thickness behind it.
+	if not bounds.is_finite() or not (bounds.end * baked_scale).is_finite() \
 			or not (bounds.position * baked_scale).is_finite():
 		return null
 	var faces := mesh.get_faces()

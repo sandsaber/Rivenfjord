@@ -3,6 +3,7 @@
 //! interior sample measures its depth to the boundary of the union, never to
 //! a face that another shell covers. The reference is one closed shell that
 //! encloses the same solid.
+use std::sync::Arc;
 use voxel_core::destruction::source::{SourceMesh, SourceTriangle};
 use voxel_core::destruction::volume::{BakePlan, Brush, Mode, Operation};
 use voxel_core::math::{vector3::math as v3, Vector3f as V, Vector3i};
@@ -298,10 +299,18 @@ fn parts_that_never_measure_depth_like_separate_solids() {
 }
 
 #[test]
-fn a_shell_with_a_missing_flipped_or_open_face_is_still_refused() {
+fn a_leaking_shell_with_abutting_faces_and_a_flipped_one_are_refused() {
     let mut missing = l_shape();
     missing.remove(5);
-    assert!(SourceMesh::new(missing).is_err());
+    // Every cube of the L shares edges with the next, so the leak of one
+    // turns the whole shape into a sheet. The faces the cubes abut by face
+    // each other, so the sheet cannot be thickened: a bake refuses it.
+    let sheet = Arc::new(SourceMesh::new(missing).unwrap());
+    assert!(sheet.is_sheet());
+    assert_eq!(
+        sheet.solid_for(0.125).unwrap_err(),
+        "an open part of the mesh folds onto its own front: close its holes"
+    );
     let mut flipped = l_shape();
     flipped[7].vertices.swap(0, 1);
     assert!(SourceMesh::new(flipped).is_err());
@@ -309,13 +318,23 @@ fn a_shell_with_a_missing_flipped_or_open_face_is_still_refused() {
     let mut cancelled = cube(V::splat(1.));
     cancelled.extend(inverted(cube(V::splat(1.))));
     assert!(SourceMesh::new(cancelled).is_err());
+    // An open flap beside a closed shape leaves the shape solid.
     let mut with_flap = l_shape();
     with_flap.push(face(
         [V::new(0., 2., 0.), V::new(1., 2., 0.), V::new(0., 3., 0.)],
         [[0.; 2]; 3],
         3,
     ));
-    assert!(SourceMesh::new(with_flap).is_err());
+    let sheet = Arc::new(SourceMesh::new(with_flap).unwrap());
+    assert!(sheet.is_sheet());
+    let solid = sheet.solid_for(0.25).unwrap();
+    assert_eq!(solid.triangles().len(), 5 * 12 + 8);
+    assert_eq!(solid.signed_distance(V::new(0.5, 0.5, 0.5)), -0.5);
+    assert_eq!(solid.signed_distance(V::new(2.5, 2.5, 0.5)), -0.5);
+    // The flap is 1.25 pitches thick behind its visible side, which faces -Z.
+    assert_eq!(solid.signed_distance(V::new(0.2, 2.1, 0.05)), -0.05);
+    assert_eq!(solid.signed_distance(V::new(0.2, 2.1, -0.05)), 0.05);
+    assert_eq!(solid.signed_distance(V::new(0.2, 2.1, 0.4)), 0.4 - 0.3125);
 }
 
 #[test]

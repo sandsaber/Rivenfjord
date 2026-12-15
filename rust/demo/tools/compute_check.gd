@@ -110,8 +110,10 @@ func _run() -> void:
 	if not fallback or _report.fallback.backend != "cpu" or _report.fallback.reason.is_empty():
 		_finish("Missing CPU fallback")
 		return
+	# An open sheet bakes to the solid behind its drawn side, on either path.
 	_source.mesh = PlaneMesh.new()
-	if _baker.bake_resource(_source, 0.1) or _baker.stats().backend != "failed":
-		_finish("An open mesh produced a template")
+	var sheet := _case("open sheet", [_source.mesh], Vector3.ONE, 0.1)
+	if not sheet.is_empty():
+		_finish(sheet)
 		return
 	_finish()

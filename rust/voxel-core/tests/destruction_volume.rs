@@ -174,6 +174,23 @@ fn rejection_is_atomic_and_stamps_are_local() {
             .unwrap()
             > 0
     );
+    // A sheet has no inside to stamp. Thickened for the pitch of the field,
+    // it is a walled shape behind its drawn sides.
+    let sheet = Arc::new(SourceMesh::new(cube(V::splat(1.))[..11].to_vec()).unwrap());
+    let before = v.delta();
+    assert_eq!(
+        v.edit(V::zero(), Brush::Stamp(&sheet), Operation::Cut),
+        Err("brush needs a solid: thicken the sheet for a pitch first")
+    );
+    assert_eq!(before, v.delta());
+    let walls = sheet.solid_for(v.blueprint().pitch()).unwrap();
+    let after = v.solid_count();
+    assert!(
+        v.edit(V::zero(), Brush::Stamp(&walls), Operation::Cut)
+            .unwrap()
+            > 0
+    );
+    assert!(v.solid_count() < after);
     let delta = v.delta();
     assert_eq!(delta_mode(&delta, false), Ok(Mode::Smooth));
     for i in [0, 1, 6, 12, 16, delta.len() - 1] {

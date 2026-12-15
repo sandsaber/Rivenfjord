@@ -1,7 +1,7 @@
 //! An immutable source field shared by instances, with copy-on-write edits.
 //! Distances use 1/256 of a cell so smooth and cube meshing share one grid.
 use super::field::Field;
-use super::source::SourceMesh;
+use super::source::{SourceMesh, SHEET_THICKNESS};
 use super::support::{analyze_occupancy, SupportConfig};
 use crate::math::{
     conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
@@ -62,6 +62,9 @@ impl Brush<'_> {
                 )
             }
             Self::Stamp(mesh) => {
+                if mesh.is_sheet() {
+                    return Err("brush needs a solid: thicken the sheet for a pitch first");
+                }
                 let (a, b) = mesh.bounds();
                 (center + a, center + b)
             }
@@ -166,7 +169,8 @@ impl BakePlan {
     }
 
     /// Pick the smallest coarser pitch that fits the requested budget. If
-    /// adaptive sampling is disabled, refuse the bake before allocating.
+    /// adaptive sampling is disabled, refuse the bake before allocating. An
+    /// open sheet is thickened for the pitch that is left.
     pub fn prepare(
         source: Arc<SourceMesh>,
         requested: f32,
@@ -183,7 +187,7 @@ impl BakePlan {
         let (min, max) = source.bounds();
         let extent = max - min;
         let padding = GUARD + 1 + margin;
-        let grid = |pitch: f32| {
+        let grid = |pitch: f32, extent: Vector3f| {
             let raw = ceil_to_int(extent / pitch);
             if raw.x.max(raw.y).max(raw.z) > MAX_AXIS {
                 return None;
@@ -191,13 +195,22 @@ impl BakePlan {
             let size = raw + Vector3i::splat(2 * padding);
             count(size).ok().map(|_| size)
         };
+        // What thickening can add to the bounds of a sheet at `pitch`. The
+        // search for a pitch uses them, and does not rebuild the solid per step.
+        let searched = |pitch: f32| {
+            if source.is_sheet() {
+                extent + Vector3f::splat(2.0 * SHEET_THICKNESS * pitch)
+            } else {
+                extent
+            }
+        };
         let mut pitch = requested;
-        if grid(pitch).is_none() && adaptive {
+        if grid(pitch, searched(pitch)).is_none() && adaptive {
             let mut low = pitch;
             let mut high = extent.x.max(extent.y).max(extent.z);
             for _ in 0..28 {
                 let mid = (low + high) * 0.5;
-                if grid(mid).is_some() {
+                if grid(mid, searched(mid)).is_some() {
                     high = mid
                 } else {
                     low = mid
@@ -208,7 +221,11 @@ impl BakePlan {
         if !pitch.is_finite() || pitch > 1.0e5 {
             return Err("adaptive pitch exceeds supported range");
         }
-        let size = grid(pitch)
+        // The pitch is settled, so a sheet gets the thickness that goes with it.
+        let source = source.solid_for(pitch)?;
+        let (min, max) = source.bounds();
+        let extent = max - min;
+        let size = grid(pitch, extent)
             .ok_or("model exceeds sample budget, increase pitch or enable adaptive sampling")?;
         let origin = min + (extent - float(size - Vector3i::splat(1)) * pitch) * 0.5;
         Ok(Self {

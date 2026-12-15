@@ -1,7 +1,7 @@
 //! Geometric edge pairing deliberately ignores material, UV and vertex indices.
 
-use super::{cross, dot, finite, wide, SourceTriangle, MAX_SOURCE_TRIANGLES};
-use crate::math::{vector3::math as v3, Vector3f};
+use super::{cross, dot, finite, narrow, wide, SourceTriangle, MAX_SOURCE_TRIANGLES};
+use crate::math::{vector3::math as v3, Vector3d, Vector3f};
 use std::collections::HashMap;
 
 /// What the closure check established about a mesh.
@@ -13,6 +13,9 @@ pub(super) struct Topology {
     /// Per face: its shell meets another shell, which can then lie on the far
     /// side of it. Empty for a mesh that is one closed shell.
     pub overlapped: Box<[bool]>,
+    /// Per face, whether it belongs to an open part of the mesh. Such a sheet
+    /// has no inside of its own: only `thicken` gives it one.
+    pub open: Box<[bool]>,
 }
 
 pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'static str> {
@@ -43,7 +46,7 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'sta
         hi = v3::max(hi, v);
     }
     let extent = hi - lo;
-    if !finite(extent) || extent.x == 0.0 || extent.y == 0.0 || extent.z == 0.0 {
+    if !finite(extent) {
         return Err("source mesh has invalid or flat bounds");
     }
     let shells = match closed(faces)? {
@@ -65,8 +68,19 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'sta
         }
     };
     let Some(shells) = shells else {
-        return Err("source mesh has open, non-manifold or inconsistently wound edges");
+        return match open_faces(faces)? {
+            Some(open) => Ok(Topology {
+                orientation: 1.0,
+                overlapped: Box::from([]),
+                open,
+            }),
+            None => Err("source mesh has open, non-manifold or inconsistently wound edges"),
+        };
     };
+    // A sheet that lies in one plane is thickened. A closed one encloses nothing.
+    if extent.x == 0.0 || extent.y == 0.0 || extent.z == 0.0 {
+        return Err("source mesh has invalid or flat bounds");
+    }
     // A mirrored import reverses every normal. Keep corner attributes in
     // input order and apply this single orientation factor on projection.
     let origin = wide(lo);
@@ -83,6 +97,7 @@ pub(super) fn prepare(faces: &mut Vec<SourceTriangle>) -> Result<Topology, &'sta
     Ok(Topology {
         orientation: volume6.signum(),
         overlapped: meet(faces, shells),
+        open: Box::from([]),
     })
 }
 
@@ -103,12 +118,8 @@ fn closed(faces: &[SourceTriangle]) -> Result<Option<Shells>, &'static str> {
     }
     let edges = edges(faces)?;
     let mut shells = Shells::new(faces.len());
-    let mut i = 0;
-    while i < edges.len() {
-        let end =
-            i + edges[i..].partition_point(|e| (e.low, e.high) == (edges[i].low, edges[i].high));
-        let group = &edges[i..end];
-        let rising = group.iter().filter(|e| !e.falling).count();
+    for group in groups(&edges) {
+        let rising = rising(group);
         if rising != group.len() - rising {
             return Ok(None);
         }
@@ -119,9 +130,192 @@ fn closed(faces: &[SourceTriangle]) -> Result<Option<Shells>, &'static str> {
         for e in &group[1..] {
             shells.join(group[0].face, e.face);
         }
-        i = end;
     }
     Ok(Some(shells))
+}
+
+/// The uses of one edge at a time: every group holds the uses of one edge.
+fn groups(edges: &[Edge]) -> impl Iterator<Item = &[Edge]> {
+    let mut rest = edges;
+    std::iter::from_fn(move || {
+        let first = rest.first()?;
+        let end = rest.partition_point(|e| (e.low, e.high) == (first.low, first.high));
+        let (group, tail) = rest.split_at(end);
+        rest = tail;
+        Some(group)
+    })
+}
+
+fn rising(group: &[Edge]) -> usize {
+    group.iter().filter(|e| !e.falling).count()
+}
+
+/// Which faces of a mesh without closed shells lie on a sheet. Every edge is
+/// then shared by as many faces in each direction, or belongs to one face
+/// alone: the boundary of the sheet. An edge that a second face takes in the
+/// same direction makes a torn or an inconsistently wound mesh. Returns
+/// nothing for such a mesh, and for one that has no boundary after all.
+fn open_faces(faces: &[SourceTriangle]) -> Result<Option<Box<[bool]>>, &'static str> {
+    let edges = edges(faces)?;
+    let mut parts = Shells::new(faces.len());
+    let mut boundary = vec![false; faces.len()];
+    let mut sheet = vec![false; faces.len()];
+    for group in groups(&edges) {
+        let rising = rising(group);
+        if rising == group.len() - rising {
+            for e in &group[1..] {
+                parts.join(group[0].face, e.face);
+            }
+        } else if rising.min(group.len() - rising) == 0 {
+            if group.len() != 1 {
+                return Ok(None);
+            }
+            boundary[group[0].face as usize] = true;
+        } else {
+            return Ok(None);
+        }
+    }
+    // A part of the mesh is a sheet where one of its faces reaches the boundary.
+    for (face, edge) in boundary.into_iter().enumerate() {
+        if edge {
+            sheet[parts.root(face as u32) as usize] = true;
+        }
+    }
+    if !sheet.iter().any(|&flag| flag) {
+        return Ok(None);
+    }
+    Ok(Some(
+        (0..faces.len() as u32)
+            .map(|face| sheet[parts.root(face) as usize])
+            .collect(),
+    ))
+}
+
+/// Close every open face into a solid behind its visible side. The back of a
+/// face is its reversed copy, each corner moved `thickness` along the sum of
+/// the normals of the open faces around it, and the boundary of a sheet gets
+/// a rim. A back or rim corner keeps the attributes of the front corner it
+/// moved from. The closed faces of the mesh stay as they are.
+pub(super) fn thicken(
+    faces: &[SourceTriangle],
+    open: &[bool],
+    thickness: f64,
+) -> Result<Vec<SourceTriangle>, &'static str> {
+    #[derive(Clone, Copy)]
+    struct Back {
+        /// The sum of the face normals, each as long as twice the area of its face.
+        normal: Vector3d,
+        /// The lengths they would have had summed to.
+        weight: f64,
+        /// The least that a face around the vertex agrees with `normal`.
+        shallow: f64,
+        position: Vector3f,
+    }
+    let key = |p: Vector3f| [p.x, p.y, p.z].map(|x| (x + 0.0).to_bits());
+    let normal = |t: &SourceTriangle| {
+        let [a, b, c] = t.vertices.map(wide);
+        cross(c - a, b - a)
+    };
+    let mut vertices: HashMap<[u32; 3], Back> = HashMap::new();
+    for (t, &is_open) in faces.iter().zip(open) {
+        if !is_open {
+            continue;
+        }
+        let n = normal(t);
+        let weight = dot(n, n).sqrt();
+        for p in t.vertices {
+            if let Some(v) = vertices.get_mut(&key(p)) {
+                v.normal += n;
+                v.weight += weight;
+                continue;
+            }
+            vertices
+                .try_reserve(1)
+                .map_err(|_| "cannot allocate sheet vertices")?;
+            vertices.insert(
+                key(p),
+                Back {
+                    normal: n,
+                    weight,
+                    shallow: f64::INFINITY,
+                    position: p,
+                },
+            );
+        }
+    }
+    for (t, &is_open) in faces.iter().zip(open) {
+        if !is_open {
+            continue;
+        }
+        let n = normal(t);
+        let n = n / dot(n, n).sqrt();
+        for p in t.vertices {
+            let Some(v) = vertices.get_mut(&key(p)) else {
+                continue;
+            };
+            let length = dot(v.normal, v.normal).sqrt();
+            if length <= v.weight * 1e-9 {
+                return Err(FOLDED);
+            }
+            v.shallow = v.shallow.min(dot(v.normal, n) / length);
+        }
+    }
+    for v in vertices.values_mut() {
+        // A vertex where the faces leave no side to thicken towards.
+        if v.shallow <= 0.0 {
+            return Err(FOLDED);
+        }
+        // At a fold the vertex moves further, so that every face around it
+        // keeps the whole thickness and the others gain. The move stays short
+        // of a spike at a crease sharper than the thickness can follow.
+        let scale = thickness / v.shallow.clamp(0.25, 1.0);
+        v.position = narrow(wide(v.position) - v.normal * (scale / dot(v.normal, v.normal).sqrt()));
+    }
+    let back = |p: Vector3f| vertices[&key(p)].position;
+    let face =
+        |vertices: [Vector3f; 3], t: &SourceTriangle, [x, y, z]: [usize; 3]| SourceTriangle {
+            vertices,
+            uv: [t.uv[x], t.uv[y], t.uv[z]],
+            uv2: t.uv2.map(|uv| [uv[x], uv[y], uv[z]]),
+            colors: [t.colors[x], t.colors[y], t.colors[z]],
+            surface: t.surface,
+        };
+    let mut out = Vec::new();
+    let mut rim = vec![false; 3 * faces.len()];
+    let mut total = 0usize;
+    for group in groups(&edges(faces)?) {
+        if group.len() == 1 {
+            let e = &group[0];
+            rim[e.face as usize * 3 + e.corner as usize] = true;
+            total += 2;
+        }
+    }
+    total += faces.len() + open.iter().filter(|&&flag| flag).count();
+    if total > MAX_SOURCE_TRIANGLES {
+        return Err("source triangle limit exceeded");
+    }
+    out.try_reserve_exact(total)
+        .map_err(|_| "cannot allocate thickened faces")?;
+    for (i, (t, &is_open)) in faces.iter().zip(open).enumerate() {
+        out.push(t.clone());
+        if !is_open {
+            continue;
+        }
+        let [a, b, c] = t.vertices.map(back);
+        out.push(face([c, b, a], t, [2, 1, 0]));
+        // A boundary edge u -> w of the face meets its back copy in a quad.
+        for u in 0..3 {
+            if !rim[i * 3 + u] {
+                continue;
+            }
+            let w = (u + 1) % 3;
+            let (pu, pw) = (t.vertices[u], t.vertices[w]);
+            let (bu, bw) = (back(pu), back(pw));
+            out.push(face([pw, pu, bu], t, [w, u, u]));
+            out.push(face([pw, bu, bw], t, [w, u, w]));
+        }
+    }
+    Ok(out)
 }
 
 /// An edge of one face: its ends as position bits in rising order, the face
@@ -162,6 +356,10 @@ fn edges(faces: &[SourceTriangle]) -> Result<Vec<Edge>, &'static str> {
     Ok(edges)
 }
 
+/// A leak in an otherwise closed part makes that whole part a sheet, and its
+/// inside faces then face each other. Such a mesh cannot be thickened.
+const FOLDED: &str = "an open part of the mesh folds onto its own front: close its holes";
+
 /// The most candidates the search for a vertex on an edge examines.
 const T_JUNCTION_TESTS: usize = 1 << 24;
 
@@ -184,12 +382,8 @@ fn split_t_junctions(
     // Only an end of an unpaired edge can lie on another one.
     let mut loose: Vec<&Edge> = Vec::new();
     let mut points: Vec<Vector3f> = Vec::new();
-    let mut i = 0;
-    while i < edges.len() {
-        let end =
-            i + edges[i..].partition_point(|e| (e.low, e.high) == (edges[i].low, edges[i].high));
-        let group = &edges[i..end];
-        let rising = group.iter().filter(|e| !e.falling).count();
+    for group in groups(&edges) {
+        let rising = rising(group);
         if rising != group.len() - rising {
             for e in group {
                 loose.push(e);
@@ -202,7 +396,6 @@ fn split_t_junctions(
                 }
             }
         }
-        i = end;
     }
     points.sort_unstable_by(|a, b| {
         a.x.total_cmp(&b.x)
