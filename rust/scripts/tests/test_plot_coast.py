@@ -45,6 +45,34 @@ class PlotterReading(unittest.TestCase):
         target.write_text(json.dumps(report), encoding="utf-8")
         return target
 
+    def test_a_frame_cap_makes_a_lane_of_its_own(self):
+        # A capped trial measures latency: it never averages with uncapped ones.
+        first = self.write("capped-a.json", max_fps=60)
+        second = self.write("capped-b.json", max_fps=60, average_fps=60.0)
+        groups, identity = plotter.read([first, second])
+        self.assertEqual(identity, ("Test GPU", "4.7.1", False, 0))
+        ((key, records),) = groups.items()
+        self.assertEqual((key[4], key[6]), (60, 60))
+        self.assertEqual(len(records), 2)
+        self.assertIn("60 FPS cap", plotter.title(key))
+        self.assertNotIn("cap", plotter.title(key[:6] + (0,)))
+        self.assertEqual(plotter.read([self.write("plain.json")])[0].popitem()[0][6], 0)
+        with self.assertRaisesRegex(ValueError, "one frame cap"):
+            plotter.read([first, self.root / "plain.json"])
+        for cap in (59.5, -1, "60", None):
+            path = self.root / f"cap-{cap}.json"
+            path.write_text(json.dumps({"max_fps": cap, "average_fps": 1}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "whole-number frame cap"):
+                plotter.read([path])
+
+    def test_latency_columns_come_from_the_timings(self):
+        report = self.write("edit.json", scenario="edit", mode="smooth", success=True,
+                            timings_ms={"edit_to_next_frame": {"p50_p95_p99_p999_max": [20.0, 30.0, 40.0, 50.0, 60.0]},
+                                        "collapse_to_idle": {"p50_p95_p99_p999_max": [800.0] * 5}})
+        ((_, records),) = plotter.read([report])[0].items()
+        self.assertEqual((records[0]["next_p50"], records[0]["next_p95"], records[0]["settle_p50"]),
+                         (20.0, 30.0, 800.0))
+
     def test_legacy_reports_group_by_the_requested_duration(self):
         # Measured wall times straddling a 0.1 s boundary must not split the lane.
         first = self.write("before.json", wall_seconds=60.06)
