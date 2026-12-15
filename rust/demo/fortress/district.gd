@@ -380,8 +380,10 @@ func _load_step() -> void:
 		var id: String = _load.pop_front()
 		if _actors.has(id):
 			actor(id).free()
-		_pieces[id].visible = true
-		_spawn(id, _saved.get("objects", {}).get(id, {}))
+		var saved: Dictionary = _saved.get("objects", {}).get(id, {})
+		# A piece with edits stays out of sight until they are back.
+		_pieces[id].visible = saved.is_empty()
+		_spawn(id, saved)
 		if Time.get_ticks_usec() - start > 1400:
 			return
 	if not _pending.is_empty() or not _load.is_empty():

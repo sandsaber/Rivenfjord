@@ -92,6 +92,13 @@ var _editing := 0
 var _evictions := 0
 var _expired := 0
 var _last_install_us := 0
+var _closing := false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		# The bodies go with the pool: none of them is lost.
+		_closing = true
 
 
 func owns(collider: Object) -> bool:
@@ -220,6 +227,25 @@ func _retire(body: Body, reason: String) -> void:
 		_expired += 1
 	if reason != "clear":
 		retired.emit(id, reason)
+
+
+## A body freed outside the pool tells while its state can still be read.
+## Its reservation, its pending edit and its place in a batch leave with it.
+func forget(body: Body) -> void:
+	if _closing:
+		return
+	_idle.erase(body)
+	for batch in _batches.duplicate():
+		if not batch.cancelled and body in batch.bodies:
+			# What was staged with it cannot publish. The owner rolls back.
+			batch.bodies.erase(body)
+			cancel(batch)
+	if body in _active:
+		var id: String = body.source_id
+		_active.erase(body)
+		_reserved -= body.reserved
+		_editing -= int(body.pending != null)
+		retired.emit(id, "freed")
 
 
 func _evict() -> bool:
@@ -422,8 +448,13 @@ func _dispatch_contact() -> void:
 
 func _process(delta: float) -> void:
 	_dispatch_contact()
-	for i in range(_active.size() - 1, -1, -1):
-		var body := _active[i]
+	# A handler of `retired` may retire, clear or add bodies inside this
+	# pass. Walk a copy from the newest, and skip what left since.
+	var active := _active.duplicate()
+	for i in range(active.size() - 1, -1, -1):
+		var body: Body = active[i]
+		if _active.find(body) < 0:
+			continue
 		if body.pending:
 			_poll_edit(body)
 		elif body.remaining > 0:

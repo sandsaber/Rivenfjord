@@ -66,6 +66,16 @@ func _archive() -> void:
 	_check(result.serial == 1 and not result.error.is_empty(), "fall back on a damaged native record")
 	_check(result.start_commit(state) and result.finish_commit(true) == 1, "replace invalid second slot")
 	_check(_open("archive").cuts.size() == 1, "generation repaired")
+	# A slot this version cannot read is replaced as well, instead of
+	# refusing every later save to it.
+	var unreadable: String = a.directory + "/state%d.json" % ((result.serial + 1) % 2)
+	if OS.execute("chmod", ["000", ProjectSettings.globalize_path(unreadable)]) == 0:
+		var blocked := _open("archive")
+		_check(blocked.serial == 2 and not blocked.error.is_empty(), "a slot that cannot be read is reported")
+		_check(blocked.start_commit(state) and blocked.finish_commit(true) == 1 \
+				and _open("archive").serial == 3, "a slot that cannot be read is replaced")
+	else:
+		print("checkpoint: chmod unavailable, the unreadable slot is not checked")
 	var closing := _open("close")
 	_check(closing.start_commit(state), "schedule a write before disposal")
 	closing = null
@@ -111,7 +121,19 @@ func _pressure() -> void:
 	district.free()
 
 
+func _staging() -> void:
+	var directory := "user://checkpoint-%d-staging" % OS.get_process_id()
+	DirAccess.make_dir_recursive_absolute(directory)
+	var orphan := directory + "/state0.json.tmp.99999999.1"
+	var file := FileAccess.open(orphan, FileAccess.WRITE)
+	file.store_string("partial")
+	file.close()
+	_open("staging")
+	_check(not FileAccess.file_exists(orphan), "a staging file a crash left behind is removed")
+
+
 func _run() -> void:
+	_staging()
 	if OS.get_cmdline_user_args().has("--short-write"):
 		_short_write()
 	else:

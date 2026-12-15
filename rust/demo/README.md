@@ -174,8 +174,8 @@ separately from wall-clock frame times. `user://stress.json` includes the
 GPU name, viewport, drawn frames, timing percentiles, every frame over
 16.67 ms, mesh replacement times, block counts and sampled memory use.
 The test requires at least 60 frames in each full rolling second and a
-99th-percentile frame time at or below 16.67 ms. Capture saves seven PNGs
-under `user://`. Neither mode uses the player save.
+99th-percentile frame time at or below 16.67 ms. Capture saves 19 PNGs
+under `user://`, or 156 with `--movie`. Neither mode uses the player save.
 
 ## Capture the fortress
 

@@ -30,6 +30,14 @@ func _init() -> void:
 	can_sleep = true
 
 
+func _notification(what: int) -> void:
+	# Freed outside the pool: tell it while this body's state can still be read.
+	if what == NOTIFICATION_PREDELETE:
+		var pool = get_parent()
+		if pool and pool.has_method("forget"):
+			pool.forget(self)
+
+
 func arm(depth: int, used: bool, limit: int) -> void:
 	generation = depth
 	spent = used
@@ -162,6 +170,9 @@ func _install_boxes(boxes: Array, shapes: Dictionary) -> void:
 
 func install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
 		impact_hull: bool = false) -> void:
+	# A reinstall replaces every earlier contact shape.
+	for id in _owners:
+		shape_owner_clear_shapes(id)
 	set_detail(null)
 	volume = field
 	_encoded = Marshalls.raw_to_base64(field.delta())

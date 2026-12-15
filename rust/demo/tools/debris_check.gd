@@ -147,6 +147,29 @@ func _check() -> String:
 	if _pool.active_count() != 0 or _pool.stats().expired != 1:
 		return "Lifetime did not release a body"
 
+	# A body freed by hand leaves the pool's bookkeeping with it: the pool
+	# reports it, gives its slot back and goes on spawning.
+	_pool.max_bodies = 2
+	_pool.lifetime = 0
+	_pool.spawn([_source], pose, _material, LAYER, "wall")
+	if not await _sync() or _pool.active_count() != 1:
+		return "No body to free by hand"
+	var freed: Array = [0]
+	var count_freed := func(_id: String, reason: String) -> void:
+		if reason == "freed":
+			freed[0] += 1
+	_pool.retired.connect(count_freed)
+	var children: int = _pool.get_child_count()
+	_piece().free()
+	if not await _sync() or _pool.active_count() != 0 or freed[0] != 1 \
+			or _pool.available_count() != 2 or _pool.get_child_count() != children - 1:
+		return "A body freed by hand stayed in the pool: %s" % _pool.stats()
+	_pool.retired.disconnect(count_freed)
+	_pool.spawn([_source], pose, _material, LAYER, "wall")
+	if not await _sync() or _pool.active_count() != 1:
+		return "The pool did not go on after a body was freed by hand"
+	_pool.clear()
+
 	# A drained whole volume gets a full refresh on activation. Exercise the
 	# smooth mesher and verify a moving piece accepts construction too.
 	_source.set_mode(0)

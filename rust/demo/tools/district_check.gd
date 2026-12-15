@@ -1,5 +1,6 @@
 extends SceneTree
-## Use a fresh shared XDG_DATA_HOME for the write/read pair.
+## The write run empties the save directory first, so that the pair can run
+## again. Use a fresh shared XDG_DATA_HOME to keep other saves apart.
 const World = preload("res://world.tscn")
 const Archive = preload("res://archive.gd")
 const SAVE := "district-check"
@@ -173,7 +174,20 @@ func _read() -> void:
 	world.stop(1 if broken else 0)
 
 
+## Everything under `directory`, and the directory.
+func _wipe(directory: String) -> void:
+	if not DirAccess.dir_exists_absolute(directory):
+		return
+	for entry in DirAccess.get_directories_at(directory):
+		_wipe(directory + "/" + entry)
+	for entry in DirAccess.get_files_at(directory):
+		DirAccess.remove_absolute(directory + "/" + entry)
+	DirAccess.remove_absolute(directory)
+
+
 func _run() -> void:
+	if OS.get_cmdline_user_args().has("--write"):
+		_wipe("user://" + SAVE)
 	await _spawn()
 	if OS.get_cmdline_user_args().has("--write"):
 		await _write()
