@@ -6,9 +6,13 @@
 //! of the nearest triangle's normal at concave edges and vertices. Shells that
 //! touch or overlap form the union of their solids: inside that union, a face
 //! covered by another shell has material on both sides and measures no depth.
+//!
+//! An open sheet has no inside. It is accepted for what its visible side
+//! shows, and `solid_for` closes it into a thin solid behind that side.
 
 use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
+use std::sync::Arc;
 
 mod bvh;
 mod topology;
@@ -20,6 +24,10 @@ use topology::Topology;
 pub const MAX_SOURCE_TRIANGLES: usize = 1 << 20;
 /// Maximum number of samples in a single tile. Larger objects can bake in tiles.
 pub const MAX_GRID_SAMPLES: usize = 1 << 22;
+/// How many pitches of its bake an open sheet is thick, behind its visible
+/// side. More than one, so that a sample layer lies within it whatever the
+/// grid's offset: the layer keeps the drawn side where it is.
+pub const SHEET_THICKNESS: f32 = 1.25;
 
 /// A source face. Each corner keeps its own attributes across UV or material seams.
 #[derive(Clone, Debug)]
@@ -52,6 +60,9 @@ pub struct SourceMesh {
     covered: bool,
     /// Per face, whether its shell meets another.
     overlapped: Box<[bool]>,
+    /// Per face, whether it lies on an open sheet, which has no inside. Its
+    /// distances are unsigned until `solid_for` closes it.
+    open: Option<Box<[bool]>>,
     /// Separates the two sides of a face in the winding test.
     epsilon: f32,
 }
@@ -60,10 +71,13 @@ impl SourceMesh {
     /// Remove zero-area faces and check that every geometric edge has as many
     /// uses in each direction. If exact pairing fails, try welding roundoff at
     /// split seams. This checks closure, not triangle self-intersections.
+    /// An open sheet is kept as it is: only the part of a mesh that is closed
+    /// has an inside, and `solid_for` gives the rest one.
     pub fn new(mut triangles: Vec<SourceTriangle>) -> Result<Self, &'static str> {
         let Topology {
             orientation,
             overlapped,
+            open,
         } = topology::prepare(&mut triangles)?;
         triangles.shrink_to_fit();
         let tree = Bvh::new(&triangles)?;
@@ -78,9 +92,35 @@ impl SourceMesh {
             uniform_color,
             covered: overlapped.iter().any(|flag| *flag),
             overlapped,
+            open: open.iter().any(|flag| *flag).then_some(open),
             epsilon: (extent.x.max(extent.y).max(extent.z) * (1.0 / 1048576.0))
                 .max(f32::MIN_POSITIVE),
         })
+    }
+
+    /// Part of the mesh is an open sheet. Its queries answer unsigned
+    /// distances: it has no material until `solid_for` gives it a thickness.
+    pub fn is_sheet(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// The solid that a bake of `pitch` samples. A closed mesh is this one.
+    /// An open sheet becomes [`SHEET_THICKNESS`] pitches thick, behind the side
+    /// its winding shows, with a rim around its boundary.
+    pub fn solid_for(self: &Arc<Self>, pitch: f32) -> Result<Arc<Self>, &'static str> {
+        if !self.is_sheet() {
+            return Ok(self.clone());
+        }
+        if !pitch.is_finite() || pitch <= 0.0 {
+            return Err("invalid voxel pitch");
+        }
+        let open = self.open.as_deref().unwrap_or_default();
+        let faces = topology::thicken(&self.triangles, open, f64::from(SHEET_THICKNESS * pitch))?;
+        let solid = Arc::new(Self::new(faces)?);
+        if solid.is_sheet() {
+            return Err("sheet could not be closed into a solid");
+        }
+        Ok(solid)
     }
 
     pub fn bounds(&self) -> (Vector3f, Vector3f) {
@@ -98,11 +138,12 @@ impl SourceMesh {
         self.covered
     }
 
-    /// Depth to the boundary of the union, negative in solid material.
+    /// Depth to the boundary of the union, negative in solid material. An
+    /// open sheet has none, so every distance to it is unsigned.
     fn distance(&self, point: Vector3f, hit: Hit) -> f32 {
         let d = to_f32(hit.squared.sqrt());
         let (lo, hi) = self.bounds();
-        if d == 0.0 || point.y < lo.y || point.y > hi.y {
+        if d == 0.0 || self.open.is_some() || point.y < lo.y || point.y > hi.y {
             return d;
         }
         if self.winding(point) == 0 {
@@ -398,7 +439,7 @@ impl SourceMesh {
                     self.tree.squared_distance(&self.triangles, p, limit)
                 };
                 let magnitude = (squared.sqrt() * scale).round() as i16;
-                *sample = if winding != 0 && squared > 0.0 {
+                *sample = if self.open.is_none() && winding != 0 && squared > 0.0 {
                     -magnitude.max(1)
                 } else {
                     magnitude

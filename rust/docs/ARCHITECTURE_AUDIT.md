@@ -227,8 +227,9 @@ moved with them. Godot names and serialized properties remain unchanged.
    independently of graph evaluation. Keep node IDs and saved resources stable.
 3. **Share tested primitives where semantics agree.** The
    [terrain mesh brush](../voxel-core/src/edition/mesh_sdf.rs) supports
-   approximate bakes. The object source requires closed meshes, winding
-   tests and UV projection. Similarly, terrain floating chunks use search
+   approximate bakes. The object source closes an open sheet behind its
+   visible side, and otherwise requires closed meshes, with winding tests
+   and UV projection. Similarly, terrain floating chunks use search
    boundaries while moving bodies retain the largest island. Share grid
    indexing, triangle math and fixtures first. Preserve these distinct
    rules and the [legacy cabin component](../demo/addons/rivenfjord/destructible.gd)

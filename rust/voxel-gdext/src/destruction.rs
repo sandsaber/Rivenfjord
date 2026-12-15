@@ -572,6 +572,11 @@ impl RivenVolumeGD {
                 _ => return Err("invalid brush operation"),
             };
             let mesh;
+            // A sheet of a stamp takes the thickness of the field it edits.
+            let pitch = self
+                .current
+                .as_ref()
+                .map_or(0.0, |out| out.volume.blueprint().pitch());
             let brush = match shape {
                 0 => Brush::Sphere(extent.x),
                 1 => Brush::Box(core(extent)),
@@ -580,7 +585,11 @@ impl RivenVolumeGD {
                     radius: extent.x,
                 },
                 3 => {
-                    mesh = SourceMesh::new(extract(&stamp.ok_or("missing mesh stamp")?, extent)?)?;
+                    mesh = Arc::new(SourceMesh::new(extract(
+                        &stamp.ok_or("missing mesh stamp")?,
+                        extent,
+                    )?)?)
+                    .solid_for(pitch)?;
                     Brush::Stamp(&mesh)
                 }
                 _ => return Err("invalid brush shape"),

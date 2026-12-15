@@ -1,6 +1,8 @@
+use std::sync::Arc;
 use voxel_core::destruction::{
     service::Templates,
     source::{SourceMesh, SourceTriangle},
+    volume::{Blueprint, Mode},
 };
 use voxel_core::math::{vector3::math as v3, Vector3f as V, Vector3i};
 
@@ -152,7 +154,10 @@ fn hollow_shell_and_mirrored_import_keep_the_correct_sign() {
 fn invalid_topology_attributes_queries_and_grids_are_safe() {
     let valid = cube(V::splat(1.));
     assert!(SourceMesh::new(vec![]).is_err());
-    assert!(SourceMesh::new(valid[..11].to_vec()).is_err());
+    // A cube that lacks a triangle is a sheet around a cavity, not a solid.
+    let sheet = SourceMesh::new(valid[..11].to_vec()).unwrap();
+    assert!(sheet.is_sheet());
+    assert_eq!(sheet.triangles().len(), 11);
     let mut flipped = valid.clone();
     flipped[0].vertices.swap(0, 1);
     assert!(SourceMesh::new(flipped).is_err());
@@ -287,6 +292,255 @@ fn with_secondary_uv(faces: &mut [SourceTriangle]) {
     }
 }
 
+/// Two triangles of a 2 by 2 square at `height`, drawn for a viewer above it.
+fn ceiling(height: f32) -> Vec<SourceTriangle> {
+    let corners = [
+        V::new(-1., height, -1.),
+        V::new(1., height, -1.),
+        V::new(1., height, 1.),
+        V::new(-1., height, 1.),
+    ];
+    [
+        ([[0., 0.], [1., 0.], [1., 1.]], [0, 1, 2]),
+        ([[0., 0.], [1., 1.], [0., 1.]], [0, 2, 3]),
+    ]
+    .into_iter()
+    .map(|(uv, [a, b, c])| face([corners[a], corners[b], corners[c]], uv, 5))
+    .collect()
+}
+
+#[test]
+fn an_open_sheet_becomes_a_solid_behind_its_visible_side() {
+    let sheet = Arc::new(SourceMesh::new(ceiling(0.)).unwrap());
+    assert!(sheet.is_sheet());
+    // A sheet may lie in one plane, and nothing lies inside it.
+    assert_eq!(sheet.bounds(), (V::new(-1., 0., -1.), V::new(1., 0., 1.)));
+    assert_eq!(sheet.signed_distance(V::zero()), 0.);
+    assert_eq!(sheet.signed_distance(-Y * 0.5), 0.5);
+    assert_eq!(sheet.signed_distance(Y * 0.5), 0.5);
+    assert_eq!(
+        sheet
+            .sample_grid(-Y * 0.5, 0.25, Vector3i::new(1, 3, 1))
+            .unwrap(),
+        [512, 256, 0]
+    );
+    for pitch in [0., f32::NAN] {
+        assert_eq!(sheet.solid_for(pitch).unwrap_err(), "invalid voxel pitch");
+    }
+    let solid = sheet.solid_for(0.25).unwrap();
+    assert!(!solid.is_sheet());
+    // The drawn side stays where it is. The back lies 1.25 pitches behind it.
+    let thickness = 1.25 * 0.25;
+    let back = -Y * thickness;
+    assert_eq!(
+        solid.bounds(),
+        (V::new(-1., -thickness, -1.), V::new(1., 0., 1.))
+    );
+    assert_eq!(solid.triangles().len(), 12);
+    assert_eq!(solid.signed_distance(-Y * 0.1), -0.1);
+    assert_eq!(solid.signed_distance(Y * 0.2), 0.2);
+    assert_eq!(solid.signed_distance(back - Y * 0.5), 0.5);
+    // The rim closes the four sides.
+    assert!((solid.signed_distance(V::new(1.2, -0.1, 0.)) - 0.2).abs() < 1e-6);
+    // A back corner keeps the attributes of the front corner it moved from.
+    let s = solid.sample(V::new(0.2, -0.9, 0.));
+    assert!((s.distance - 0.5875).abs() < 1e-6);
+    assert_eq!((s.normal, s.uv, s.surface), (-Y, [0.6, 0.5], 5));
+    // So does a rim corner.
+    let s = solid.sample(V::new(1.1, -0.1, 0.2));
+    assert!((s.distance - 0.1).abs() < 1e-6);
+    assert_eq!((s.normal, s.uv), (X, [1., 0.6]));
+    let s = solid.sample(V::new(0., -0.1, -1.1));
+    assert!((s.distance - 0.1).abs() < 1e-6);
+    assert_eq!(s.uv, [0.5, 0.]);
+    assert!(v3::length(s.normal + Z) < 1e-6);
+    // Whatever the offset of the grid, a layer of samples lies behind the
+    // drawn side, and none lies in front of it.
+    let size = Vector3i::new(3, 8, 3);
+    for step in 0..8 {
+        let origin = V::new(-0.25, -0.5 + step as f32 * 0.03125, -0.25);
+        let grid = solid.sample_grid(origin, 0.25, size).unwrap();
+        let middle = &grid[32..40];
+        let layers = middle.iter().filter(|d| **d < 0).count();
+        assert!((1..=2).contains(&layers), "offset {step}: {middle:?}");
+        for (y, d) in middle.iter().enumerate() {
+            if *d < 0 {
+                let y = origin.y + y as f32 * 0.25;
+                assert!(y < 0. && y > -thickness, "{y}");
+            }
+        }
+    }
+    // The template a bake makes has that solid.
+    let (base, hit) = Templates::default()
+        .prepare(ceiling(0.), 0.25, 1, false)
+        .unwrap();
+    assert!(!hit);
+    assert!(!base.source().is_sheet());
+    assert_eq!(base.source().triangles().len(), 12);
+    let volume = base.instance(Mode::Smooth);
+    assert_eq!(volume.solid_count(), 128);
+    assert_eq!(volume.signed_sample(Vector3i::new(8, 4, 8)), Some(-32));
+    assert_eq!(volume.signed_sample(Vector3i::new(8, 5, 8)), Some(-32));
+    assert_eq!(volume.signed_sample(Vector3i::new(8, 6, 8)), Some(224));
+}
+
+/// A square of half-extents `right` and `down`, seen from the side that
+/// `down × right` points to.
+fn square(center: V, right: V, down: V) -> Vec<SourceTriangle> {
+    let corner = |[u, v]: [f32; 2]| center + right * (2. * u - 1.) + down * (2. * v - 1.);
+    [
+        [[0., 0.], [1., 0.], [1., 1.]],
+        [[0., 0.], [1., 1.], [0., 1.]],
+    ]
+    .into_iter()
+    .map(|uv| face(uv.map(corner), uv, 3))
+    .collect()
+}
+
+#[test]
+fn a_sheet_keeps_its_thickness_at_a_fold_and_its_side_on_a_slope() {
+    // The floor and the wall of a room: one seen from above, the other from
+    // the room. Each is behind the other's side of the edge they share, and
+    // both diagonals start at the same end of that edge.
+    let mut faces = square(V::new(0., 0., -0.5), X, Z * 0.5);
+    for (vertices, uv) in [
+        (
+            [V::new(1., 0., 0.), V::new(-1., 1., 0.), V::new(-1., 0., 0.)],
+            [[0., 0.], [1., 0.], [1., 1.]],
+        ),
+        (
+            [V::new(1., 0., 0.), V::new(1., 1., 0.), V::new(-1., 1., 0.)],
+            [[0., 0.], [1., 1.], [0., 1.]],
+        ),
+    ] {
+        faces.push(face(vertices, uv, 3));
+    }
+    let sheet = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(sheet.is_sheet());
+    let solid = sheet.solid_for(0.25).unwrap();
+    let thickness = 1.25 * 0.25;
+    let near = |p: V, d: f32| assert!((solid.signed_distance(p) - d).abs() < 1e-6, "{p:?}");
+    // Four faces, their four backs, and two triangles for each of six rim edges.
+    assert_eq!(solid.triangles().len(), 20);
+    near(V::new(0., 0.5, 0.05), -0.05);
+    // Behind the fold the floor is as thick as it is further away from it.
+    near(V::new(0.3, -0.05, -0.3), -0.05);
+    near(V::new(0.3, -thickness + 0.05, -0.3), -0.05);
+    near(V::new(0.3, -thickness - 0.1, -0.3), 0.1);
+    // The corner behind the fold is solid, up to the fold on both sides.
+    near(V::new(0., -0.05, 0.05), -0.05 * 2.0_f32.sqrt());
+    near(
+        V::new(0., -thickness - 0.05, thickness + 0.05),
+        0.05 * 2.0_f32.sqrt(),
+    );
+
+    // One triangle on a slope.
+    let blade = vec![face(
+        [V::zero(), V::new(0., 1., -1.), V::new(1., 0., -1.)],
+        [[0., 0.], [1., 0.], [0., 1.]],
+        7,
+    )];
+    let sheet = Arc::new(SourceMesh::new(blade).unwrap());
+    assert!(sheet.is_sheet());
+    let solid = sheet.solid_for(0.25).unwrap();
+    let normal = V::splat(1. / 3.0_f32.sqrt());
+    let centre = V::new(1., 1., -2.) / 3.;
+    // Behind the drawn side, up to the back: the face's own attributes.
+    let s = solid.sample(centre - normal * 0.1);
+    assert!((s.distance + 0.1).abs() < 1e-6);
+    assert!(v3::length(s.normal - normal) < 1e-6);
+    assert!((s.uv[0] - 1. / 3.).abs() < 1e-6 && (s.uv[1] - 1. / 3.).abs() < 1e-6);
+    assert_eq!(s.surface, 7);
+    assert!((solid.sample(centre + normal * 0.1).distance - 0.1).abs() < 1e-6);
+    let s = solid.sample(centre - normal * (thickness + 0.05));
+    assert!((s.distance - 0.05).abs() < 1e-6);
+    assert!(v3::length(s.normal + normal) < 1e-6);
+    assert!((solid.sample(centre - normal * (thickness + 0.1)).distance - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn the_closed_parts_of_a_mesh_stay_solid_beside_its_sheets() {
+    let mut faces = cube(V::splat(1.));
+    faces.extend(ceiling(0.).into_iter().map(|mut f| {
+        for vertex in &mut f.vertices {
+            *vertex += Y * 3.;
+        }
+        f
+    }));
+    let mesh = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(mesh.is_sheet());
+    let solid = mesh.solid_for(0.25).unwrap();
+    assert_eq!(solid.triangles().len(), 24);
+    assert_eq!(solid.signed_distance(V::zero()), -1.);
+    assert!((solid.signed_distance(V::new(0., 2.8, 0.)) + 0.1125).abs() < 1e-6);
+    assert!((solid.signed_distance(V::new(0., 3.2, 0.)) - 0.2).abs() < 1e-6);
+    // A cube that lacks a triangle is a walled cavity, open where the hole is.
+    let holed = Arc::new(SourceMesh::new(cube(V::splat(1.))[1..].to_vec()).unwrap());
+    assert!(holed.is_sheet());
+    let solid = holed.solid_for(0.25).unwrap();
+    // Half a face is missing at two corners of the hole, so the wall they
+    // still have keeps its thickness and the two others grow into the cavity.
+    assert!((solid.signed_distance(V::zero()) - 0.518).abs() < 1e-3);
+    assert!((solid.signed_distance(V::new(0.8, 0.5, -0.5)) + 0.1125).abs() < 1e-6);
+    // The hole opens the cavity.
+    assert!(solid.signed_distance(V::new(0.8, -0.5, 0.5)) > 0.);
+}
+
+#[test]
+fn a_sheet_folded_onto_its_front_is_refused_and_a_template_reloads() {
+    // The two faces share an edge and face away from each other.
+    let faces = vec![
+        face(
+            [V::zero(), V::new(0., 1., -1.), V::new(1., 0., -1.)],
+            [[0.; 2]; 3],
+            0,
+        ),
+        face(
+            [V::zero(), V::new(1., -1., 0.), V::new(0., 1., -1.)],
+            [[0.; 2]; 3],
+            0,
+        ),
+    ];
+    let sheet = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(sheet.is_sheet());
+    assert_eq!(
+        sheet.solid_for(0.25).unwrap_err(),
+        "an open part of the mesh folds onto its own front: close its holes"
+    );
+
+    let cache = Templates::default();
+    let (base, _) = cache.prepare(ceiling(0.), 0.25, 1, false).unwrap();
+    // A record carries its pitch: the sheet is thickened again for that one.
+    let sheet = Arc::new(SourceMesh::new(ceiling(0.)).unwrap());
+    let data = base.prepared_data();
+    let loaded = Blueprint::load_prepared(sheet, base.identity(), &data).unwrap();
+    assert_eq!(loaded.prepared_data(), data);
+    assert!(!loaded.source().is_sheet());
+    let (thick, hit) = cache.prepare(ceiling(0.), 0.5, 1, false).unwrap();
+    assert!(!hit);
+    assert_eq!(thick.source().bounds().0.y, -0.625);
+    // A sheet too large for the budget takes a coarser pitch, and is
+    // thickened for the pitch it takes.
+    let huge: Vec<_> = ceiling(0.)
+        .into_iter()
+        .map(|mut f| {
+            for vertex in &mut f.vertices {
+                *vertex *= 40.;
+            }
+            f
+        })
+        .collect();
+    let base =
+        Blueprint::prepare(Arc::new(SourceMesh::new(huge).unwrap()), 0.01, 0, true, 3).unwrap();
+    assert!(base.pitch() > 0.01);
+    assert!(!base.source().is_sheet());
+    let thickness = -base.source().bounds().0.y;
+    assert!(
+        (thickness / base.pitch() - 1.25).abs() < 1e-6,
+        "{thickness}"
+    );
+}
+
 #[test]
 fn a_face_that_its_neighbour_divided_along_an_edge_is_split_to_meet_it() {
     let probes = [
@@ -352,8 +606,13 @@ fn a_face_that_its_neighbour_divided_along_an_edge_is_split_to_meet_it() {
         V::new(-2.5, -1.5, -2.),
         Vector3i::new(21, 13, 17),
     );
-    // A missing face is still a hole.
+    // A missing face makes the cube a sheet around its cavity.
     faces.swap_remove(0);
+    let sheet = SourceMesh::new(faces.clone()).unwrap();
+    assert!(sheet.is_sheet());
+    assert_eq!(sheet.triangles().len(), 13);
+    // A face of that sheet reversed against its neighbour is still refused.
+    faces[0].vertices.swap(0, 1);
     assert_eq!(
         SourceMesh::new(faces).unwrap_err(),
         "source mesh has open, non-manifold or inconsistently wound edges"

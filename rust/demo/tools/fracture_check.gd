@@ -229,12 +229,21 @@ func _cylinder() -> void:
 	await _wait(actor)
 	_ok(not _ray(actor, 0).is_empty(), "Construction stamp failed to fill the hole")
 	var intact := actor.solid_count()
-	var bad := PlaneMesh.new()
 	actor.threaded = false
-	_ok(not actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, bad),
-			"Open stamp must be rejected")
+	_ok(not actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, _torn_sheet()),
+			"Torn stamp must be rejected")
 	_ok(actor.solid_count() == intact and not actor.is_busy(), "Invalid stamp damaged live volume")
 	_ok(_errors.size() == 1, "Expected exactly one error for invalid stamp %s" % [_errors])
+	_errors.clear()
+	# An open sheet is a slab behind its drawn side, as deep as its pitch allows.
+	_ok(actor.stroke(0, actor.global_position, Vector3.ONE, 3, Vector3.ZERO, PlaneMesh.new()),
+			"Sheet stamp was rejected")
+	await _wait(actor)
+	_ok(actor.solid_count() < intact and _errors.is_empty() \
+			and _cast(actor, Vector3(0, -0.05, 2), Vector3(0, -0.05, -2)).is_empty(),
+			"Sheet stamp did not slice the solid behind its drawn side %s" % [_errors])
+	_ok(not _cast(actor, Vector3(0, 0.05, 2), Vector3(0, 0.05, -2)).is_empty(),
+			"Sheet stamp cut in front of its drawn side")
 	_errors.clear()
 	actor.free()
 	var broken := _actor()
@@ -473,6 +482,21 @@ func _joined_blocks() -> void:
 		actor.free()
 	for source in sources:
 		source.free()
+
+
+## Two triangles of one square that take their shared edge in the same
+## direction. No rule makes a torn sheet into a solid.
+func _torn_sheet() -> ArrayMesh:
+	var faces := PackedVector3Array([
+		Vector3(-0.5, -0.5, 0), Vector3(0.5, -0.5, 0), Vector3(0.5, 0.5, 0),
+		Vector3(0.5, 0.5, 0), Vector3(-0.5, -0.5, 0), Vector3(-0.5, 0.5, 0),
+	])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = faces
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 ## A unit cube as a modeler exports it: two triangles on every side. With

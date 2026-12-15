@@ -37,10 +37,11 @@ fn simultaneous_cold_requests_share_one_blueprint() {
 fn rejected_inputs_and_clear_leave_the_cache_reusable() {
     let cache = Templates::default();
     let mesh = cube(V::splat(1.));
-    let mut open = mesh.clone();
-    open.pop();
+    // One reversed triangle leaves edges that two faces take the same way.
+    let mut torn = mesh.clone();
+    torn[0].vertices.swap(0, 1);
     for _ in 0..2 {
-        assert!(cache.prepare(open.clone(), 0.25, 1, false).is_err());
+        assert!(cache.prepare(torn.clone(), 0.25, 1, false).is_err());
         assert!(cache.prepare(mesh.clone(), f32::NAN, 1, false).is_err());
     }
     let prepare = || cache.prepare(mesh.clone(), 0.25, 1, false).unwrap();

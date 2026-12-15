@@ -299,13 +299,25 @@ An actor that leaves the scene tree without being freed takes a record of
 its damage along and readies itself again when it returns. A freed actor
 keeps nothing. Wait for `is_busy()` to clear before moving one.
 
-Use a closed triangle mesh with consistent winding. Separate vertices may
-share a geometric edge across a UV seam or a material boundary. Preparation
-discards zero-area triangles and can weld small gaps from floating-point
-roundoff. It also splits a face where a neighbour divides the edge they
-share, at the vertices the neighbour puts on it, so a seam or a finer mesh
-may end on a coarser triangle. Open, non-manifold or inconsistently paired
-edges cause failure.
+Use a triangle mesh with consistent winding. A solid is closed. Separate
+vertices may share a geometric edge across a UV seam or a material boundary.
+Preparation discards zero-area triangles and can weld small gaps from
+floating-point roundoff. It also splits a face where a neighbour divides the
+edge they share, at the vertices the neighbour puts on it, so a seam or a
+finer mesh may end on a coarser triangle. Edges that two faces take in the
+same direction cause failure.
+
+An open sheet is accepted as well: a plane, a quad, a tube without caps, a
+model with single-sided cards. It becomes a solid 1.25 pitches thick behind
+the side its winding shows, so the drawn side stays where it is and a layer
+of samples lies behind it at any offset of the grid. Each back corner keeps
+the UVs, color and surface of the front corner it moved from, and a rim
+closes the boundary. A closed part of the same mesh stays solid, as the
+trunk of a tree does beside cards that stand for leaves. A leak turns its
+whole part into a sheet around what it enclosed, a walled box rather than a
+solid. Where the inside faces of such a sheet meet front to front, as
+between blocks that abut, the bake refuses the mesh and names the holes to
+close. A sheet used as a stamp takes the thickness of the field it edits.
 Several closed shells in one mesh make one solid: shells that touch or
 overlap are their union, and a shell wound inward leaves a cavity. Each face
 keeps the material, UVs and colors of its own shell. The closure check
@@ -421,7 +433,7 @@ already detached physics bodies under the control of their pool.
 | Sphere | 0 | Radius in `extent.x`. This is the default shape. |
 | Box | 1 | Half-extents in metres along the actor axes. |
 | Capsule | 2 | From `world_point` to `world_end`, with radius `extent.x`. |
-| Mesh stamp | 3 | Closed `Mesh` with its origin at `world_point`. Positive `extent` components scale its local axes. |
+| Mesh stamp | 3 | `Mesh` with its origin at `world_point`, closed or an open sheet. Positive `extent` components scale its local axes. |
 
 For example, add this function to the first script and call it from an
 input action after the cut. It restores the centre of the original wall,
