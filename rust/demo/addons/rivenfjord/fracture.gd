@@ -9,8 +9,12 @@ const Debris = preload("debris.gd")
 const Tiles = preload("fracture_tiles.gd")
 const Effects = preload("fracture_effects.gd")
 const MAX_STROKES := 128
+## Where an actor processing order puts the colliders a stroke deferred:
+## after the strokes of the frame, which come first.
+const COLLIDING_PRIORITY := 1 << 30
 
-enum Phase { COLD, PREPARING, READY, MESHING, APPLYING }
+## COLLDING: the stroke is published, and the colliders it deferred are still being built.
+enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING }
 enum Activation { FIRST_HIT, EAGER, MANUAL }
 
 signal prepared
@@ -60,14 +64,30 @@ var structural_material := 0
 ## takes at least its own apply_budget_us, so a cut alone is published in
 ## the frame its mesh arrives, and a collapse keeps every frame short. What
 ## a stroke spends comes off the share of every other publisher of the
-## frame, and a stroke may spend two budgets in each of its steps. A
-## scheduler bounds the whole: the district stops after one frame budget.
+## frame. A scheduler bounds the whole: the district stops after one frame
+## budget.
 static var frame_budget_us := 6000
+## What a stroke leaves of a frame beside the work the frame already did,
+## where a cap or a display rate says how long a frame is: the nodes that
+## process after it, the hand-over to the renderer and the pacing.
+static var frame_margin_us := 2500
 ## Actors between the start and the end of a publication.
 static var _publishing := 0
-## The frame the strokes last published in, and what they spent on it.
+## The frame the strokes last took time in and what they took in it, and
+## the budget of the frame before that was found out.
 static var _taken_frame := -1
 static var _taken_us := 0
+static var _budget_frame := -1
+static var _budget_us := 0
+## When the current and the last frame began on the main thread, how much
+## the last frame with a stroke ran past its length, whether the physics tick
+## of the frame was noted already, and whether the class follows the frames
+## of the scene tree.
+static var _frame_began := 0
+static var _last_began := 0
+static var _ran_over_us := 0
+static var _ticked := false
+static var _following := false
 
 @export_group("Frame budgets")
 ## Soft budget of one publication step. One tile always finishes its geometry
@@ -107,6 +127,7 @@ var _pumping := false
 var _release_once := false
 var _counted := false
 var _eager := false
+var _stroke_prepares := false
 var _release_generation := 0
 var last_generation := 0
 var _last_error := ""
@@ -169,6 +190,7 @@ func _release() -> void:
 	_visible_grid = false
 	_redraw = false
 	_eager = false
+	process_priority = 0
 	_rollback = null
 	volume = null
 	initial_solid_count = -1
@@ -188,12 +210,14 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 	if _tiles or not is_inside_tree() or not is_instance_valid(source) or not source.is_inside_tree() \
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
-	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload"):
+	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload") \
+			or not ClassDB.class_has_method("RivenVolume", "poll_wait"):
 		return _error("Install matching RivenVolume and Rivenfjord add-on versions")
 	var pose_scale := Compute.scale_of(source.global_transform)
 	if pose_scale == Vector3.ZERO:
 		return _error("The source transform is singular or sheared")
 	_source_scale = pose_scale
+	_follow_frames()
 	_saved.clear()
 	if not saved.is_empty():
 		var encoded: Variant = saved.get("delta")
@@ -253,7 +277,8 @@ func stats() -> Dictionary:
 
 
 func is_busy() -> bool:
-	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING] or not _pending.is_empty() or _redraw
+	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING, Phase.COLLIDING] \
+		or not _pending.is_empty() or _redraw
 
 
 func solid_count() -> int:
@@ -310,6 +335,8 @@ func _editor_bake() -> void:
 
 
 func prepare() -> bool:
+	var for_stroke := _stroke_prepares
+	_stroke_prepares = false
 	if not _tiles or not is_instance_valid(source_mesh) or not source_mesh.mesh:
 		return _abort("Call setup with a static mesh first")
 	if _phase != Phase.COLD:
@@ -334,6 +361,11 @@ func prepare() -> bool:
 	elif not volume.prepare(source_mesh.mesh, _source_scale, pitch, margin, adaptive, threaded):
 		return _abort(volume.error_message())
 	_phase = Phase.PREPARING
+	if for_stroke:
+		# The stroke is served first from here on, and waits for this job
+		# where the frame has time to spare: a template from the cache is
+		# read in about two milliseconds.
+		_eager = true
 	return _advance()
 
 
@@ -362,8 +394,10 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 		return _error("Stroke queue is full")
 	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material_id, stamp])
 	if _phase == Phase.COLD:
+		_stroke_prepares = true
 		return prepare()
-	return _advance() if _phase == Phase.READY else true
+	# A stroke whose colliders are still being built takes the next request at once.
+	return _advance() if _phase in [Phase.READY, Phase.COLLIDING] else true
 
 
 ## A stroke changed the field since the last publication: the next one takes
@@ -431,6 +465,7 @@ func _strike(world_point: Vector3, world_end: Vector3, radius: float, pieces: in
 		"generation": generation, "energy_j": energy_j}
 	_redraw = true
 	if _phase == Phase.COLD:
+		_stroke_prepares = true
 		return prepare()
 	return _advance()
 
@@ -458,6 +493,7 @@ func _abort(reason: String) -> bool:
 	_bursts.clear()
 	_redraw = false
 	_eager = false
+	process_priority = 0
 	set_process(false)
 	if _rollback:
 		volume = _rollback
@@ -521,7 +557,7 @@ func _step() -> bool:
 	if not is_instance_valid(source_mesh):
 		return _abort("Source mesh was freed")
 	if _phase == Phase.PREPARING or _phase == Phase.MESHING:
-		var result: int = volume.poll()
+		var result: int = _await(_job_wait_us())
 		if result < 0:
 			return _abort(volume.error_message())
 		if result == 0:
@@ -543,6 +579,21 @@ func _step() -> bool:
 				return true
 	if _phase == Phase.APPLYING:
 		return _apply()
+	if _phase == Phase.COLLIDING:
+		# The colliders a stroke deferred: one tile at least, and more for
+		# what the frame has to spare for the stroke.
+		var start := Time.get_ticks_usec()
+		_tiles.build_collision(apply_budget_us if not _eager else _stroke_left_us())
+		var elapsed := Time.get_ticks_usec() - start
+		if _eager:
+			_enter_frame()
+			_taken_us += elapsed
+		_stats.collider_us += elapsed
+		if _tiles.collision_left() != 0:
+			return true
+		_phase = Phase.READY
+		_eager = false
+		process_priority = 0
 	if _phase != Phase.READY:
 		return true
 	if _visible_grid and (_redraw or not _pending.is_empty() or volume.get_mode() != mode):
@@ -586,8 +637,14 @@ func _step() -> bool:
 		_redraw = false
 		if not threaded:
 			return _step()
+		# A stroke waits for its mesh where the frame has time to spare,
+		# and the cut shows in the frame it was made in.
+		if _eager and _await(_job_wait_us()) != 0:
+			return _step()
 	else:
 		_rollback = null
+		# A stroke that changed nothing left the eagerness of its cold start.
+		_eager = false
 	return true
 
 
@@ -634,7 +691,7 @@ func _apply() -> bool:
 			return _abort("Debris capacity changed during handoff")
 	_tiles.publish()
 	_count_publication(false)
-	_eager = false
+	_eager = _tiles.collision_left() != 0
 	_visible_grid = true
 	_encoded = Marshalls.raw_to_base64(volume.delta())
 	_rollback = null
@@ -658,6 +715,11 @@ func _apply() -> bool:
 	changed.emit()
 	if is_instance_valid(contact_pool):
 		contact_pool.contact_published(self)
+	# The colliders the stroke deferred go on in the steps to come, behind
+	# the strokes made in the meantime.
+	if _tiles.collision_left() != 0:
+		_phase = Phase.COLLIDING
+		process_priority = COLLIDING_PRIORITY
 	# Last: a handler may free the actor, and nothing may follow that.
 	if not parts.is_empty():
 		fragments_ready.emit(parts)
@@ -671,38 +733,161 @@ func _count_publication(entering: bool) -> void:
 	_publishing += 1 if entering else -1
 
 
-func _apply_tiles() -> bool:
-	var start := Time.get_ticks_usec()
-	# Whoever publishes in this frame shares its budget: a cut alone shows in
-	# the frame its mesh arrives, and a collapse keeps to its per-actor share.
-	# A stroke may spend two, and the others share what it left of the frame.
+## The length of a frame where a cap or a display rate says it, else zero.
+static func frame_interval_us() -> int:
+	var interval := 0
+	if Engine.max_fps > 0:
+		interval = 1000000 / Engine.max_fps
+	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+		var rate := DisplayServer.screen_get_refresh_rate()
+		if rate > 0.0:
+			interval = maxi(interval, int(1000000.0 / rate))
+	return interval
+
+
+## Notes when each frame of the scene tree begins. The first actor to set
+## up connects this once.
+static func _follow_frames() -> void:
+	if _following or Engine.is_editor_hint():
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	tree.process_frame.connect(_note_process)
+	tree.physics_frame.connect(_note_physics)
+	_following = true
+
+
+static func _note_physics() -> void:
+	# The ticks of a frame run before its process step, and a new tick means
+	# the frame before is over: the first one begins the work of its frame.
+	if not _ticked:
+		_ticked = true
+		_frame_begins()
+
+
+static func _note_process() -> void:
+	if not _ticked:
+		_frame_begins()
+	_ticked = false
+
+
+static func _frame_begins() -> void:
+	_last_began = _frame_began
+	_frame_began = Time.get_ticks_usec()
+
+
+## What a stroke may take of the current frame: what its rate leaves beside
+## the work of the frame so far, the overrun of the last frame with a stroke
+## and a margin, and never more than two budgets. Where no rate says how
+## long a frame is, the frame ends as soon as its work ends: a stroke keeps
+## to one budget and waits for no worker.
+static func stroke_budget_us() -> int:
+	var interval := frame_interval_us()
+	if interval <= 0:
+		return frame_budget_us
+	var frame := Engine.get_process_frames()
+	if _budget_frame == frame:
+		return _budget_us
+	_budget_frame = frame
+	_follow_frames()
+	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began)
+	# A frame with a stroke that ran past its length leaves its overrun to the
+	# next stroke: what a frame does around a stroke is not known before it
+	# ends, as freeing what the stroke replaced. The overrun is forgotten
+	# while frames keep their length.
+	_ran_over_us = maxi(0, _ran_over_us - 500)
+	if _taken_frame == frame - 1 and _last_began > 0:
+		_ran_over_us = clampi(_frame_began - _last_began - interval, _ran_over_us, frame_budget_us)
+	_budget_us = clampi(interval - so_far - _ran_over_us - frame_margin_us, 0, frame_budget_us * 2)
+	return _budget_us
+
+
+## The frame counter of the strokes starts over with each frame.
+static func _enter_frame() -> void:
 	var frame := Engine.get_process_frames()
 	if _taken_frame != frame:
 		_taken_frame = frame
 		_taken_us = 0
-	var left := float(frame_budget_us) - float(_taken_us)
-	var budget := maxf(apply_budget_us, left / maxi(1, _publishing))
+
+
+## What the strokes have left of the current frame.
+static func _stroke_left_us() -> int:
+	var budget := stroke_budget_us()
+	_enter_frame()
+	return maxi(0, budget - _taken_us)
+
+
+## What the actors publishing in the current frame have left of its budget:
+## a stroke's time comes off it, and where a rate leaves the frame less time
+## than the budget, the stroke takes of that time.
+static func publishing_left_us() -> int:
+	var budget := mini(frame_budget_us, stroke_budget_us())
+	_enter_frame()
+	return maxi(0, budget - _taken_us)
+
+
+## How long an actor whose stroke is in flight waits for the job of its
+## volume in this step; the others only poll. The preparation gets all the
+## frame has to spare: a template from the cache is read in about two
+## milliseconds, and a bake takes what it takes. The mesh is waited for
+## twice as long as the last one took, or for all the spare time when there
+## was none. What the publication at least costs is kept out of both, and a
+## publication longer than what is left of the frame goes on in the next,
+## from what the wait already gained.
+func _job_wait_us() -> int:
+	if not _eager:
+		return 0
+	var left := _stroke_left_us() - apply_budget_us
+	if _phase == Phase.PREPARING:
+		return left
+	var known: int = _stats.mesh_us
+	return mini(known * 2 + 1000 if known > 0 else left, left)
+
+
+## Waits up to the given microseconds for the job of the volume, as far as
+## that is what the frame has to spare for a stroke, and charges the wait to
+## the stroke. Answers what poll() does.
+func _await(limit_us: int) -> int:
+	if not threaded or frame_interval_us() <= 0 or limit_us <= 0:
+		return volume.poll()
+	var left := _stroke_left_us()
+	if left <= 0:
+		return volume.poll()
+	var start := Time.get_ticks_usec()
+	var result: int = volume.poll_wait(mini(limit_us, left))
+	_taken_us += Time.get_ticks_usec() - start
+	return result
+
+
+func _apply_tiles() -> bool:
+	var start := Time.get_ticks_usec()
+	# Whoever publishes in this frame shares its budget: a cut alone shows in
+	# the frame its mesh arrives, and a collapse keeps to its per-actor share.
+	# A stroke takes what the frame has to spare for it. The others also keep
+	# to tiles_per_frame, so a collapse never empties the queue in one step.
+	var budget := maxf(apply_budget_us, float(publishing_left_us()) / maxi(1, _publishing))
+	# A stroke installs one tile at least, and more only for what is left.
 	if _eager:
-		# The first cut of a loaded object publishes every tile of it, about
-		# 7 ms for the wall. A frame of 60 holds two budgets beside its own work.
-		budget = maxf(apply_budget_us, float(frame_budget_us) * 2.0 - float(_taken_us))
-	# A stroke installs what its budget pays for. The others also keep to
-	# tiles_per_frame, so a collapse never empties the queue in one step.
+		budget = float(_stroke_left_us())
 	var cap := maxi(1, tiles_per_frame)
+	# A stroke shows its tiles at once and builds their colliders in the
+	# time left and in the frames after. The others install each tile whole:
+	# its mesh, its collider and its nodes. The budget holds between tiles.
 	var taken := 0
 	while volume.tiles_left() != 0 and (_eager or taken < cap):
 		for tile in volume.take_tiles(1, true):
-			_stats.collider_us += _tiles.apply(tile, material_for)
+			_stats.collider_us += _tiles.apply(tile, material_for, _eager)
 			_stats.tiles += 1
 		taken += 1
 		if Time.get_ticks_usec() - start >= budget:
 			break
-	var finished: bool = volume.tiles_left() == 0
 	var elapsed := Time.get_ticks_usec() - start
 	if _eager:
+		_enter_frame()
 		_taken_us += elapsed
 	_stats.apply_us += elapsed
-	return finished
+	return volume.tiles_left() == 0
 
 
 func _emit_effects() -> void:

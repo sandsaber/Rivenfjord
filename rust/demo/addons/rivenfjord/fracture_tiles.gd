@@ -12,6 +12,8 @@ var _body: StaticBody3D
 var _layer: int
 var _tiles: Dictionary[Vector3i, Array] = {}
 var _staged: Dictionary[Vector3i, Array] = {}
+## Published tiles that have no collider yet, oldest first: [position, faces].
+var _shapeless: Array[Array] = []
 var _defer := false
 var _disabled: Array[CollisionShape3D] = []
 
@@ -57,6 +59,18 @@ static func _shape(mesh: Mesh, baked_scale: Vector3) -> ConcavePolygonShape3D:
 	return shape
 
 
+## A collider of this add-on keeps a transparent debug color. In a debug
+## build of the engine, a collider that takes a shape gives it its own debug
+## color, and a concave shape answers a new color by building its tree again
+## on the calling thread. A shape starts out transparent, so the color is
+## never new, and the collider gives the shape nothing to build.
+static func _collider() -> CollisionShape3D:
+	var collider := CollisionShape3D.new()
+	if "debug_color" in collider:
+		collider.debug_color = Color(0, 0, 0, 0)
+	return collider
+
+
 func attach(actor: Node3D, source: MeshInstance3D, baked_scale: Vector3, layer: int,
 		shapes: Array[CollisionShape3D]) -> String:
 	# Automatically adopt only a body whose direct mesh and shape are unambiguous.
@@ -83,7 +97,7 @@ func attach(actor: Node3D, source: MeshInstance3D, baked_scale: Vector3, layer: 
 	_original.name = "Intact"
 	_original.collision_layer = layer
 	_original.collision_mask = 0
-	var collider := CollisionShape3D.new()
+	var collider := _collider()
 	collider.shape = shape
 	_original.add_child(collider)
 	actor.add_child(_original)
@@ -106,7 +120,64 @@ func stage(actor: Node3D, defer: bool = false) -> void:
 	actor.add_child(_body)
 
 
-func apply(tile: Dictionary, material_for: Callable) -> int:
+## Draws the shaders of a publication once behind a loading screen, so that
+## their first compilation stays away from the first cut of a game: a mesh in
+## the layout of the tiles, under each material. Free this node before the
+## viewport is revealed.
+static func warm_up(camera: Camera3D, materials: Array) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "TileWarmUp"
+	camera.add_child(holder)
+	# A surface with a second UV set has its own layout.
+	var samples := [_sample(false), _sample(true)]
+	var seen := {}
+	for material in materials:
+		if not material is Material or seen.has(material):
+			continue
+		seen[material] = true
+		for mesh: ArrayMesh in samples:
+			var visual := MeshInstance3D.new()
+			visual.mesh = mesh
+			visual.material_override = material
+			visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			visual.position = Vector3(0, 0, -2)
+			holder.add_child(visual)
+	return holder
+
+
+## Two triangles the size of a few pixels in front of a camera, in the layout
+## of a tile surface: unindexed, with a normal, a tangent, a color and UVs.
+static func _sample(secondary: bool) -> ArrayMesh:
+	var size := 0.04
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-size, size, 0), Vector3(size, size, 0), Vector3(size, -size, 0),
+		Vector3(-size, size, 0), Vector3(size, -size, 0), Vector3(-size, -size, 0)])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	var tangent := PackedFloat32Array()
+	for i in 6:
+		tangent.append_array([1.0, 0.0, 0.0, 1.0])
+	arrays[Mesh.ARRAY_TANGENT] = tangent
+	arrays[Mesh.ARRAY_COLOR] = PackedColorArray([
+		Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE])
+	var uv := PackedVector2Array([
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)])
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	if secondary:
+		arrays[Mesh.ARRAY_TEX_UV2] = uv
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Installs a tile, and answers the microseconds spent on its collider. The
+## tree of a concave shape is built on the calling thread: the physics
+## server queues what other threads ask of it, and runs it here. A tile
+## installed with its collider deferred shows at once and has no collision
+## until build_collision() gives it one.
+func apply(tile: Dictionary, material_for: Callable, defer_shape := false) -> int:
 	var pos: Vector3i = tile.coord
 	var mesh: ArrayMesh = tile.mesh
 	var nodes: Array = [] if _defer else _tiles.get(pos, [])
@@ -114,16 +185,18 @@ func apply(tile: Dictionary, material_for: Callable) -> int:
 		if _defer:
 			_staged[pos] = []
 			return 0
+		for i in _shapeless.size():
+			if _shapeless[i][0] == pos:
+				_shapeless.remove_at(i)
+				break
 		if nodes.is_empty():
 			return 0
-		var start := Time.get_ticks_usec()
 		nodes[1].free()
-		var elapsed := Time.get_ticks_usec() - start
 		nodes[0].free()
 		_tiles.erase(pos)
-		return elapsed
+		return 0
 	if nodes.is_empty():
-		nodes = [MeshInstance3D.new(), CollisionShape3D.new()]
+		nodes = [MeshInstance3D.new(), _collider()]
 		if _defer:
 			nodes[0].visible = false
 			nodes[1].disabled = true
@@ -139,10 +212,46 @@ func apply(tile: Dictionary, material_for: Callable) -> int:
 	visual.mesh = mesh
 	for surface in mesh.get_surface_count():
 		visual.set_surface_override_material(surface, material_for.call(tile.slots[surface]))
-	var start := Time.get_ticks_usec()
+	if not defer_shape:
+		var start := Time.get_ticks_usec()
+		nodes[1].shape = _shape_of(tile.faces)
+		return Time.get_ticks_usec() - start
+	# The collider keeps the last shape of the tile, if it had one, until the new one is built.
+	if not nodes[1].shape:
+		nodes[1].disabled = true
+	for entry in _shapeless:
+		if entry[0] == pos:
+			entry[1] = tile.faces
+			return 0
+	_shapeless.append([pos, tile.faces])
+	return 0
+
+
+static func _shape_of(faces: PackedVector3Array) -> ConcavePolygonShape3D:
 	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(tile.faces)
-	nodes[1].shape = shape
+	shape.set_faces(faces)
+	return shape
+
+
+## Published tiles that have no collider yet.
+func collision_left() -> int:
+	return _shapeless.size()
+
+
+## Builds the colliders of the tiles that have none, oldest first, for at
+## most the given time, and answers the microseconds spent.
+func build_collision(budget_us: int) -> int:
+	var start := Time.get_ticks_usec()
+	while not _shapeless.is_empty():
+		var entry: Array = _shapeless.pop_front()
+		# A tile that was removed since has nothing left to collide with.
+		if _tiles.has(entry[0]):
+			var nodes: Array = _tiles[entry[0]]
+			nodes[1].shape = _shape_of(entry[1])
+			# A tile staged for a later publication stays without collision until then.
+			nodes[1].disabled = _staged.has(entry[0])
+		if Time.get_ticks_usec() - start >= budget_us:
+			break
 	return Time.get_ticks_usec() - start
 
 
@@ -152,6 +261,7 @@ func discard() -> void:
 			node.free()
 	_staged.clear()
 	_defer = false
+	_shapeless = _shapeless.filter(func(entry: Array) -> bool: return _tiles.has(entry[0]))
 
 
 func publish() -> void:
@@ -189,3 +299,4 @@ func release() -> void:
 	_disabled.clear()
 	_tiles.clear()
 	_staged.clear()
+	_shapeless.clear()
