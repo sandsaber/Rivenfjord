@@ -214,7 +214,8 @@ directory. A game using the desktop ZIP already has its own descriptor.
 After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
 The default build includes this class. Neither optional Cargo feature is
 required for the CPU destruction path. The current actor checks for
-`ClassDB.class_has_method("RivenVolume", "rebuild_overload")` at setup.
+`ClassDB.class_has_method("RivenVolume", "rebuild_overload")` and for
+`poll_wait` at setup, and refuses a library of an older revision.
 
 To use [physical impacts](../../doc/source/fracture.md#knock-material-loose),
 assign `debris_pool` and a stable `debris_source_id` to the actor. Remove

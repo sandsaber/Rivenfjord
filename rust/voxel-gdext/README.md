@@ -111,9 +111,12 @@ adapter can follow the same sequence directly.
    supplied `fracture_compute.gd` wrapper.
 2. **Poll.** Check the boolean return from each request. For an accepted
    request, call `poll()` once per frame until it returns `1` for success
-   or `-1` for failure. A return of `0` means pending. Read
-   `error_message()` on failure. `is_ready()` describes availability of
-   a field and can still be true after a failed job with an older field.
+   or `-1` for failure. A return of `0` means pending. A caller with time
+   to spare in its frame calls `poll_wait(timeout_us)` instead, which
+   answers the same after waiting up to that many microseconds, at most a
+   tenth of a second. Read `error_message()` on failure. `is_ready()`
+   describes availability of a field and can still be true after a failed
+   job with an older field.
 3. **Edit.** Supply all seven arguments to
    `edit(operation, shape, center, extent, end, material, stamp)`. Pass
    `null` for the last argument unless using a mesh stamp. Coordinates
