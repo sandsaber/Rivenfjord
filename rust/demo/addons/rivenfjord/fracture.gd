@@ -56,9 +56,26 @@ var structural_material := 0
 ## Optional overrides in the order Stone, Wood, Brick, Concrete, Metal, Glass.
 @export var build_materials: Array[Material]
 
+## What the actors publishing in one frame aim to spend together on it. Each
+## takes at least its own apply_budget_us, so a cut alone is published in
+## the frame its mesh arrives, and a collapse keeps every frame short. What
+## a stroke spends comes off the share of every other publisher of the
+## frame, and a stroke may spend two budgets in each of its steps. A
+## scheduler bounds the whole: the district stops after one frame budget.
+static var frame_budget_us := 6000
+## Actors between the start and the end of a publication.
+static var _publishing := 0
+## The frame the strokes last published in, and what they spent on it.
+static var _taken_frame := -1
+static var _taken_us := 0
+
 @export_group("Frame budgets")
-## Soft budget. One tile always finishes its geometry and collision together.
+## Soft budget of one publication step. One tile always finishes its geometry
+## and collision together. Actors that publish in the same frame share
+## frame_budget_us in addition, so one alone may spend all of it.
 @export_range(1, 50000, 1, "suffix:us") var apply_budget_us := 1400
+## Tiles at most that one publication step installs. A stroke is held by its
+## budgets instead, so a cut on a large object does not wait a step per few tiles.
 @export_range(1, 128) var tiles_per_frame := 8
 @export_range(0, 10000, 1, "suffix:us") var effect_budget_us := 400
 @export_range(0, 64) var dust_count := 9
@@ -88,6 +105,8 @@ var _dying := false
 var _redraw := false
 var _pumping := false
 var _release_once := false
+var _counted := false
+var _eager := false
 var _release_generation := 0
 var last_generation := 0
 var _last_error := ""
@@ -138,6 +157,7 @@ func _cancel_batch() -> void:
 
 
 func _release() -> void:
+	_count_publication(false)
 	_cancel_batch()
 	if _tiles:
 		_tiles.release()
@@ -148,6 +168,7 @@ func _release() -> void:
 	_saved.clear()
 	_visible_grid = false
 	_redraw = false
+	_eager = false
 	_rollback = null
 	volume = null
 	initial_solid_count = -1
@@ -345,6 +366,12 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 	return _advance() if _phase == Phase.READY else true
 
 
+## A stroke changed the field since the last publication: the next one takes
+## the whole frame budget, and a scheduler that asks this serves the actor first.
+func is_eager() -> bool:
+	return _eager
+
+
 func substrate() -> int:
 	return structural_material if structural_material else material_id
 
@@ -419,6 +446,7 @@ func switch_mode(new_mode: int) -> bool:
 
 
 func _abort(reason: String) -> bool:
+	_count_publication(false)
 	_stats.impact_pieces = 0
 	_stats.impact_samples = 0
 	_cancel_batch()
@@ -429,6 +457,7 @@ func _abort(reason: String) -> bool:
 	_pending.clear()
 	_bursts.clear()
 	_redraw = false
+	_eager = false
 	set_process(false)
 	if _rollback:
 		volume = _rollback
@@ -530,6 +559,7 @@ func _step() -> bool:
 			return _abort(volume.error_message())
 		if count > 0:
 			_redraw = true
+			_eager = true
 			if request[0] == 0 and _bursts.size() < max_emitters:
 				_bursts.append([to_global(request[2]), request[5], request[3].x])
 	_pending.clear()
@@ -581,6 +611,7 @@ func _stage() -> bool:
 		return _abort("Insufficient debris capacity for the impact")
 	_phase = Phase.APPLYING
 	_tiles.stage(self, _with_pool and not _parts.is_empty())
+	_count_publication(true)
 	_stats.apply_us = 0
 	_stats.collider_us = 0
 	_stats.tiles = 0
@@ -602,6 +633,8 @@ func _apply() -> bool:
 		if not _publisher.publish(_batch):
 			return _abort("Debris capacity changed during handoff")
 	_tiles.publish()
+	_count_publication(false)
+	_eager = false
 	_visible_grid = true
 	_encoded = Marshalls.raw_to_base64(volume.delta())
 	_rollback = null
@@ -631,18 +664,44 @@ func _apply() -> bool:
 	return true
 
 
+func _count_publication(entering: bool) -> void:
+	if _counted == entering:
+		return
+	_counted = entering
+	_publishing += 1 if entering else -1
+
+
 func _apply_tiles() -> bool:
 	var start := Time.get_ticks_usec()
-	for i in maxi(1, tiles_per_frame):
-		if volume.tiles_left() == 0:
-			break
+	# Whoever publishes in this frame shares its budget: a cut alone shows in
+	# the frame its mesh arrives, and a collapse keeps to its per-actor share.
+	# A stroke may spend two, and the others share what it left of the frame.
+	var frame := Engine.get_process_frames()
+	if _taken_frame != frame:
+		_taken_frame = frame
+		_taken_us = 0
+	var left := float(frame_budget_us) - float(_taken_us)
+	var budget := maxf(apply_budget_us, left / maxi(1, _publishing))
+	if _eager:
+		# The first cut of a loaded object publishes every tile of it, about
+		# 7 ms for the wall. A frame of 60 holds two budgets beside its own work.
+		budget = maxf(apply_budget_us, float(frame_budget_us) * 2.0 - float(_taken_us))
+	# A stroke installs what its budget pays for. The others also keep to
+	# tiles_per_frame, so a collapse never empties the queue in one step.
+	var cap := maxi(1, tiles_per_frame)
+	var taken := 0
+	while volume.tiles_left() != 0 and (_eager or taken < cap):
 		for tile in volume.take_tiles(1, true):
 			_stats.collider_us += _tiles.apply(tile, material_for)
 			_stats.tiles += 1
-		if Time.get_ticks_usec() - start >= apply_budget_us:
+		taken += 1
+		if Time.get_ticks_usec() - start >= budget:
 			break
 	var finished: bool = volume.tiles_left() == 0
-	_stats.apply_us += Time.get_ticks_usec() - start
+	var elapsed := Time.get_ticks_usec() - start
+	if _eager:
+		_taken_us += elapsed
+	_stats.apply_us += elapsed
 	return finished
 
 

@@ -718,6 +718,59 @@ func _reentered_actor() -> void:
 	source.free()
 
 
+## A stroke's publication is eager from the stroke until it publishes and is
+## not held to tiles_per_frame, a stroke that changes nothing is not eager,
+## an abort drops the eagerness, and the counters of the class end at rest.
+func _served_strokes() -> void:
+	var publishing: int = Fracture._publishing
+	var frame_budget: int = Fracture.frame_budget_us
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(3, 1, 1)
+	source.mesh = box
+	source.position = Vector3(1.5, 0.5, 0.5)
+	root.add_child(source)
+	var actor := _actor()
+	actor.threaded = false
+	actor.activation = Fracture.Activation.EAGER
+	_ok(actor.setup(source) and not actor.is_eager(), "A prepared actor is eager %s" % [_errors])
+	await _wait(actor)
+	_ok(Fracture._publishing == publishing, "A publication that ended left the actor counted")
+	_ok(not actor.stroke(0, Vector3(50, 50, 50), Vector3.ONE * 0.5) or not actor.is_eager(),
+			"A stroke that changes nothing made the actor eager")
+	# A slab through the whole box changes a tile at each end. One tile per
+	# step is set, and the stroke still publishes both before it returns.
+	var accepted := actor.stroke(0, Vector3(1.5, 0.5, 0.5), Vector3(2, 0.3, 0.3), 1)
+	var whole: Dictionary = actor.stats()
+	_ok(accepted and not actor.is_busy() and not actor.is_eager() and int(whole.tiles) >= 2,
+			"A stroke was held to tiles_per_frame or stayed eager %s %s" % [_errors, whole])
+	_ok(Fracture._publishing == publishing, "A publication that ended left the actor counted")
+	# With no budget to spend, a stroke publishes one tile per step like the rest.
+	Fracture.frame_budget_us = 1
+	actor.apply_budget_us = 1
+	accepted = actor.stroke(0, Vector3(1.5, 0.85, 0.5), Vector3(2, 0.1, 0.4), 1)
+	_ok(accepted and actor.is_busy() and actor.is_eager(), "A stroke's publication is not eager %s" % [_errors])
+	_ok(Fracture._publishing == publishing + 1, "A publishing actor is not counted")
+	await _wait(actor)
+	_ok(not actor.is_eager() and Fracture._publishing == publishing,
+			"A published stroke kept its eagerness or its count")
+	accepted = actor.stroke(0, Vector3(1.5, 0.15, 0.5), Vector3(2, 0.1, 0.4), 1)
+	_ok(accepted and actor.is_busy() and actor.is_eager(), "The third stroke did not publish in steps %s" % [_errors])
+	if _errors.is_empty() and actor.is_busy():
+		# The source goes away mid-publication: what is left must be dropped.
+		source.free()
+		await process_frame
+		await process_frame
+		_ok(not actor.is_busy() and not actor.is_eager() and Fracture._publishing == publishing,
+				"An aborted publication kept its eagerness or its count")
+		_ok(_errors == ["Source mesh was freed"], "A freed source must fail the publication once: %s" % [_errors])
+	Fracture.frame_budget_us = frame_budget
+	_errors.clear()
+	if is_instance_valid(source):
+		source.free()
+	actor.free()
+
+
 func _run() -> void:
 	create_timer(60).timeout.connect(func(): quit(2))
 	_shared_collision()
@@ -742,9 +795,12 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected turned-triangle errors %s" % [_errors])
 	await _reentered_actor()
 	_ok(_errors.is_empty(), "Unexpected re-entry errors %s" % [_errors])
+	await _served_strokes()
+	_ok(_errors.is_empty(), "Unexpected eager-stroke errors %s" % [_errors])
 	_vertex_channels()
 	for i in 5:
 		await process_frame
+	_ok(Fracture._publishing == 0, "Actors are still counted as publishing: %d" % Fracture._publishing)
 	if _failures == 0:
 		print("FRACTURE PASS, %d preparations, %d mesh and collision updates" % [_prepared, _changed])
 	quit(0 if _failures == 0 else 1)
