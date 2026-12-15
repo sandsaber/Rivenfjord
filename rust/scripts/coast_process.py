@@ -2,12 +2,14 @@
 import datetime as dt
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
+import zipfile
 
 
 AMDGPU_FAULT = (r"amdgpu.*(?:ring .*timeout|GPU reset|(?:queue|job).*timed out|(?:VM|page) fault|"
@@ -174,19 +176,71 @@ def exited(pid):
 
 def stop_group(process):
     """Reap the launcher only after stopping any renderer left by the wrapper."""
+    failed = False
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-        deadline = time.monotonic() + 2
-        while not exited(process.pid) and time.monotonic() < deadline:
-            time.sleep(.05)
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except OSError as exc:
-        process.kill()
-        raise BatchStopped("Failed to stop the display process group") from exc
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            deadline = time.monotonic() + 2
+            while not exited(process.pid) and time.monotonic() < deadline:
+                time.sleep(.05)
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            failed = True
+            try:
+                # Wrapper children may still be signalled as a group; best effort.
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            process.kill()
+            raise BatchStopped("Failed to stop the display process group") from exc
     finally:
-        process.wait(timeout=5)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            if not failed:
+                raise  # A group that survives SIGKILL is its own stop reason.
+
+
+def run_to_end(cmd, cwd=None, env=None):
+    """Run a build step that has no deadline, and stop it on a stop request.
+
+    `subprocess.run` waits for the child to the end: PEP 475 makes the wait
+    resume when the stop handler has only noted the signal. A build takes
+    minutes, and nothing would say that the stop was seen.
+    """
+    check_cancelled()
+    process = subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True)
+    try:
+        while not exited(process.pid):
+            check_cancelled()
+            time.sleep(.1)
+    finally:
+        stop_group(process)
+    check_cancelled()
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, cmd)
+
+
+def extract(archive, destination):
+    """Extract a ZIP into `destination` and nowhere else.
+
+    Python 3.12 extracts with the `data` filter, which keeps a member from
+    writing outside the destination or restoring a link. Python 3.10 and 3.11
+    have no filter, so every member is checked first.
+    """
+    root = Path(destination).resolve()
+    for member in archive.infolist():
+        name = PurePosixPath(member.filename.replace("\\", "/"))
+        if (name.is_absolute() or ".." in name.parts
+                or stat.S_ISLNK(member.external_attr >> 16)
+                or not (root / name).resolve().is_relative_to(root)):
+            raise zipfile.BadZipFile(f"Archive member {member.filename!r} leaves {root}")
+    try:
+        archive.extractall(root, filter="data")
+    except TypeError:
+        archive.extractall(root)
 
 
 def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=(), on_launch=None):

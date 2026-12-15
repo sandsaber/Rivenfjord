@@ -6,9 +6,12 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -188,9 +191,131 @@ class BenchmarkGuard(unittest.TestCase):
         cmd = ["bash", "-c", 'trap "wait; echo cleaned; exit" TERM; sleep 15 & echo $!; wait']
         with self.assertRaises(subprocess.TimeoutExpired):
             guard.run_process(cmd, os.environ, self.log, .5, None)
-        pid, marker = self.log.read_text().splitlines()
+        # Bash may add a line of its own about the child it no longer waits for.
+        lines = [line for line in self.log.read_text().splitlines() if not line.startswith("bash:")]
+        pid, marker = lines
         self.assertEqual(marker, "cleaned")
         self.assertFalse(Path(f"/proc/{int(pid)}").exists())
+
+    def test_stop_request_interrupts_a_build_step(self):
+        # A build has no deadline of its own: a stop request must still end it.
+        spawn = subprocess.Popen
+        children = []
+        outcome = []
+
+        def record(*args, **kwargs):
+            children.append(spawn(*args, **kwargs))
+            return children[-1]
+
+        def build():
+            try:
+                guard.run_to_end(["sleep", "30"])
+            except SystemExit as exc:
+                outcome.append(exc.code)
+
+        with patch.object(guard.subprocess, "Popen", side_effect=record):
+            thread = threading.Thread(target=build)
+            thread.start()
+            deadline = time.monotonic() + 5
+            while not children and time.monotonic() < deadline:
+                time.sleep(.01)
+            guard.stop_signal = signal.SIGTERM
+            try:
+                thread.join(5)
+            finally:
+                guard.stop_signal = None
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcome, [128 + signal.SIGTERM])
+        self.assertFalse(Path(f"/proc/{children[0].pid}").exists())
+        guard.run_to_end(["true"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            guard.run_to_end(["false"])
+
+    def test_stop_group_survives_a_stuck_wait_and_signals_the_whole_group(self):
+        class Stuck:
+            pid = 987654
+            killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout):
+                raise subprocess.TimeoutExpired("bash", timeout)
+
+        stuck = Stuck()
+        with patch.object(guard.os, "killpg", side_effect=[PermissionError(), None]) as killpg:
+            with self.assertRaisesRegex(guard.BatchStopped, "display process group"):
+                guard.stop_group(stuck)
+        self.assertEqual([call.args for call in killpg.call_args_list],
+                         [(987654, signal.SIGTERM), (987654, signal.SIGKILL)])
+        self.assertTrue(stuck.killed)
+        # On the normal path an unkillable group stays its own stop reason.
+        with (patch.object(guard.os, "killpg", return_value=None),
+              patch.object(guard, "exited", return_value=True),
+              self.assertRaises(subprocess.TimeoutExpired)):
+            guard.stop_group(stuck)
+
+    def valid_report(self, scenario):
+        return {
+            "success": True, "scenario": scenario, "mode": "smooth", "vsync_mode": 0,
+            "max_fps": 0, "adapter": "Test GPU", "godot": "4.7.1", "viewport": "1920x1080",
+            "frames": 100, "drawn": 100, "gpu_samples": 100, "average_fps": 60.0,
+            "wall_seconds": 30.0, "startup_ms": 480.0, "lowest_rolling_1s_fps": 55.0,
+            "frame_ms_p50_p95_p99_p999_max": [10.0, 11.0, 12.0, 13.0, 14.0],
+            "gpu_ms_p50_p95_p99_p999_max": [8.0, 9.0, 10.0, 11.0, 12.0],
+        }
+
+    def test_trials_record_the_planned_batch_size(self):
+        wrapper = self.root / "runner.sh"
+        wrapper.write_text("exit 0")
+        logs = []
+        for scenario in ("edit", "save"):
+            report = self.root / f"coast-{scenario}.json"
+            report.write_text(json.dumps(self.valid_report(scenario)))
+            logs.append(f"COAST PASS {scenario} \nCOAST REPORT {report}\n")
+        args = [str(script), "--runner", str(wrapper), "--scenarios", "edit,save", "--repeats", "1",
+                "--resolutions", "1920x1080", "--output", str(self.root)]
+        with (patch.object(guard, "stop_signal", None),
+              patch.object(sys, "argv", args),
+              patch.object(bench, "materialize", return_value=(self.root, {})),
+              patch.object(bench, "run_process", side_effect=[(0, logs[0]), (0, logs[1])]),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            self.assertEqual(bench.main(), 0)
+        trials = [json.loads(p.read_text()) for p in sorted(self.root.glob("candidate-*.json"))]
+        self.assertEqual([trial["run"]["scenario"] for trial in trials], ["edit", "save"])
+        self.assertEqual({trial["run"]["planned_trials"] for trial in trials}, {2})
+        self.assertEqual(len({trial["run"]["batch_id"] for trial in trials}), 1)
+        # The plotter accepts the complete batch and refuses a partial one.
+        groups, _ = plotter.read(sorted(self.root.glob("candidate-*.json")))
+        self.assertEqual(len(groups), 2)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            plotter.read([self.root / "candidate-edit-smooth-1920x1080-1.json"])
+
+    def test_extraction_keeps_every_member_inside_the_destination(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        target = outside / "package"
+        archive = self.root / "demo.zip"
+        with zipfile.ZipFile(archive, "w") as package:
+            package.writestr(zipfile.ZipInfo("Rivenfjord/start.sh"), "exit 0")
+        with zipfile.ZipFile(archive) as package:
+            guard.extract(package, target)
+        self.assertEqual((target / "Rivenfjord/start.sh").read_text(), "exit 0")
+        link = zipfile.ZipInfo("Rivenfjord/link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        for index, member in enumerate(("../escaped.txt", "/tmp/coast-escaped.txt",
+                                        "Rivenfjord/../../escaped.txt")):
+            bad = self.root / f"bad{index}.zip"
+            with zipfile.ZipFile(bad, "w") as package:
+                package.writestr(member, "x")
+            with zipfile.ZipFile(bad) as package, self.assertRaises(zipfile.BadZipFile):
+                guard.extract(package, target)
+        with zipfile.ZipFile(self.root / "link.zip", "w") as package:
+            package.writestr(link, "../../etc")
+        with zipfile.ZipFile(self.root / "link.zip") as package, self.assertRaises(zipfile.BadZipFile):
+            guard.extract(package, target)
+        self.assertEqual(sorted(part.name for part in outside.iterdir()), ["package"])
+        self.assertEqual([part.name for part in (target / "Rivenfjord").iterdir()], ["start.sh"])
 
     def test_device_loss_interrupts_a_running_process(self):
         cmd = ["bash", "-c", "echo VK_ERROR_DEVICE_LOST; exec sleep 15"]
@@ -272,6 +397,46 @@ class BenchmarkGuard(unittest.TestCase):
 
     def test_ordinary_validation_error_can_continue(self):
         self.assertEqual(len(self.matrix("exit 1")), 2)
+
+
+class VolumeEditChecks(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+
+    def remesh_report(self, modes=None, operations=False):
+        steps = compare.SCENARIOS["remesh"][1]
+        rows = []
+        for index in range(10):
+            row = {"cycle": index // 2, "mode": (index % 2) if modes is None else modes,
+                   "tiles": 2, "vertices": 24, "mesh_sha256": "a" * 64,
+                   "rebuild_us": 2.0, "drain_us": 3.0}
+            if operations:
+                row["operation"] = steps[index % 2]
+            rows.append(row)
+        case = {"grid": [4, 4, 4], "samples": 64, "rows": rows}
+        return {"scenario": "remesh", "headless": True, "cycles": 5, "cases": [case, dict(case)]}
+
+    def test_remesh_mode_is_validated_before_use(self):
+        _, timings = compare.observations(self.remesh_report(), "remesh")
+        self.assertEqual({key[2] for key in timings}, {"smooth", "cubes"})
+        # An out-of-range mode must fail as an invalid workload, not as IndexError.
+        with self.assertRaisesRegex(ValueError, "mode"):
+            compare.observations(self.remesh_report(modes=2, operations=True), "remesh")
+        with self.assertRaisesRegex(ValueError, "operation"):
+            compare.observations(self.remesh_report(modes=2), "remesh")
+
+    def test_failure_paths_exit_as_a_one_line_message(self):
+        probe = script.with_name("compare-volume-edits.py")
+        result = subprocess.run(
+            [sys.executable, str(probe), "--before", "missing.zip", "--after", "missing.zip",
+             "--output", str(self.root / "out"), "--allow-shared-godot"],
+            cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertNotIn("Traceback", result.stdout)
 
 
 if __name__ == "__main__":

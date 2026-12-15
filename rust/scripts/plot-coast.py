@@ -21,10 +21,35 @@ def files(paths):
             yield path
 
 
+def launch_seconds(run, flag):
+    for arg in run.get("args") or []:
+        if arg.startswith(flag):
+            try:
+                return float(arg[len(flag):])
+            except ValueError:
+                return None
+    return None
+
+
+def percentiles(data, name, path):
+    values = data.get(name)
+    if (not isinstance(values, list) or len(values) != 5
+            or not all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in values)):
+        raise ValueError(f"{path} lacks five finite {name} values")
+    return values
+
+
+def required(data, name, path):
+    if name not in data:
+        raise ValueError(f"{path} lacks {name}")
+    return data[name]
+
+
 def read(paths, require_process_check=False):
     groups = defaultdict(list)
     identities = set()
     binaries = set()
+    batches = {}
     for path in dict.fromkeys(map(Path.resolve, files(paths))):
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or "average_fps" not in data:
@@ -41,13 +66,26 @@ def read(paths, require_process_check=False):
             raise ValueError(f"{path} lacks the competing Godot process check")
         if run.get("library_sha256"):
             binaries.add((run["library_sha256"], run["demo_sha256"]))
-        identities.add((data["adapter"], data["godot"], checked))
+        identities.add((data["adapter"], data["godot"], checked, run.get("extra_process_checks", 0)))
+        planned = run.get("planned_trials")
+        if planned is not None and run.get("batch_id"):
+            recorded = batches.setdefault(run["batch_id"], [run.get("label") or run["batch_id"], planned, 0])
+            recorded[2] += 1
         width, height = map(int, re.findall(r"\d+", data["viewport"]))
-        seconds = data.get("requested_seconds", round(data["wall_seconds"], 1))
+        seconds = data.get("requested_seconds")
+        warmup = data.get("warmup_seconds")
+        # Fall back to the recorded launch arguments (legacy reports carry neither
+        # requested field), then to the measured wall time.
+        if seconds is None:
+            seconds = launch_seconds(run, "--seconds=")
+        if seconds is None:
+            seconds = round(data["wall_seconds"], 1)
+        if warmup is None:
+            warmup = launch_seconds(run, "--warmup=")
         key = (data.get("scenario", "legacy"), data.get("mode", "route"), width, height,
-               seconds, data.get("warmup_seconds", 1))
-        frame = data["frame_ms_p50_p95_p99_p999_max"]
-        gpu = data["gpu_ms_p50_p95_p99_p999_max"]
+               seconds, 1 if warmup is None else warmup)
+        frame = percentiles(data, "frame_ms_p50_p95_p99_p999_max", path)
+        gpu = percentiles(data, "gpu_ms_p50_p95_p99_p999_max", path)
         if not all(math.isfinite(x) and x >= 0 for x in [*frame, *gpu, data["average_fps"]]):
             raise ValueError(f"Bad timings in {path}")
         samples = data.get("sample_p50_p95_p99_p999_max", {})
@@ -55,15 +93,16 @@ def read(paths, require_process_check=False):
         work = data.get("work", {})
         phases = data.get("phases", [])
         impacts = [p for p in phases if p["phase"] == "impact"]
+        publish = (timing.get("edit_to_publish") or {}).get("p50_p95_p99_p999_max") or []
         groups[key].append({
             **worker_columns(data),
             "slow_frames": data.get("over_16_67ms"),
             "loads_s": data.get("loads_per_second"), "meshes_s": data.get("meshes_per_second"),
             "queue_peak": data.get("fortress", {}).get("peak_queued"),
             "source": path.name, "fps": data["average_fps"], "low1": data.get("one_percent_low"),
-            "low01": data.get("point_one_percent_low"), "min_1s": data["lowest_rolling_1s_fps"],
+            "low01": data.get("point_one_percent_low"), "min_1s": required(data, "lowest_rolling_1s_fps", path),
             "p50": frame[0], "p95": frame[1], "p99": frame[2], "p999": frame[3], "max": frame[4],
-            "gpu_p50": gpu[0], "gpu_p99": gpu[2], "startup_ms": data["startup_ms"],
+            "gpu_p50": gpu[0], "gpu_p99": gpu[2], "startup_ms": required(data, "startup_ms", path),
             "render_cpu_p50": (data.get("render_cpu_ms_p50_p95_p99_p999_max") or [None])[0],
             "gpu_pct": (samples.get("gpu_pct") or [None])[0], "cpu_pct": (samples.get("cpu_pct") or [None])[0],
             "process_core_pct": (samples.get("process_core_pct") or [None])[0],
@@ -73,7 +112,7 @@ def read(paths, require_process_check=False):
             "visible_primitives": (samples.get("visible_primitives") or [None])[0],
             "blocks": data.get("peak_resident_blocks") or (samples.get("resident_blocks") or [None])[-1],
             "tasks": (samples.get("tasks") or [None])[-1],
-            "publish_p95": timing.get("edit_to_publish", {}).get("p50_p95_p99_p999_max", [None] * 2)[1],
+            "publish_p95": publish[1] if len(publish) == 5 else None,
             "first_impact_fps": impacts[0]["average_fps"] if impacts else None,
             "worst_impact_fps": min((item["average_fps"] for item in impacts), default=None),
             "wall_seconds": data["wall_seconds"], "frames": data["frames"],
@@ -84,8 +123,13 @@ def read(paths, require_process_check=False):
         })
     if not groups:
         raise ValueError(f"No measured reports in {paths}")
+    for label, planned, count in batches.values():
+        if count != planned:
+            raise ValueError(f"The {label} batch is incomplete: {count} of {planned} trials present. "
+                             "Plot only completed batches")
     if len(identities) != 1 or len(binaries) > 1:
-        raise ValueError("Keep each input set to one GPU, Godot version, build and process check setting")
+        raise ValueError("Keep each input set to one GPU, Godot version, build, process check "
+                         "setting and process filter count")
     return groups, identities.pop()
 
 
@@ -210,7 +254,8 @@ def main():
     if args.before:
         before, other = read(args.before, args.require_process_check)
         if other != identity:
-            raise ValueError("GPU, Godot version or process check setting changed between builds")
+            raise ValueError("GPU, Godot version, process check setting or process filter count "
+                             "changed between builds")
         if not set(before).intersection(after):
             raise ValueError("No matching workloads, modes, resolutions, durations and warm-ups")
     trials = [record for group in (before, after) for records in group.values() for record in records]

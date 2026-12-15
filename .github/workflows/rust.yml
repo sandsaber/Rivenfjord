@@ -109,9 +109,9 @@ jobs:
           sudo mv "godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
           godot --version
 
-      - name: Run Godot smoke tests (19 checks)
+      - name: Run Godot smoke tests (20 checks)
         # A plain build leaves out the two script classes; the driver skips
-        # their check. `--script-callbacks` builds with them and runs all 19.
+        # their check. `--script-callbacks` builds with them and runs all 20.
         run: |
           ./voxel-gdext/smoke_test/run_smoke_test.sh --release
           ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd

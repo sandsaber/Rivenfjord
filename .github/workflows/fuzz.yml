@@ -1,8 +1,8 @@
 name: Rust Fuzz
 
 # Phase E: scheduled bounded fuzzing of voxel-core's byte-level parsers
-# (region_file, block_serializer, vox_parser, fastnoise2_tree). Catches malformed-input
-# panics/UB without requiring a full run-to-completion.
+# (region_file, block_serializer, vox_parser, fastnoise2_tree, destruction_archive).
+# Catches malformed-input panics/UB without requiring a full run-to-completion.
 on:
   schedule:
     # Weekly, Sunday 03:00 UTC.
@@ -23,6 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         target: [region_file, block_serializer, vox_parser, fastnoise2_tree]
+        # A destruction archive holds whole meshes, and its target reads up to
+        # 64 KiB of a record; the other parsers are bounded well below 4 KiB.
+        include:
+          - target: destruction_archive
+            max_len: 65536
 
     steps:
       - name: Checkout
@@ -52,7 +57,7 @@ jobs:
         run: |
           # Cold builds can take longer than the entire fuzzing window.
           cargo +nightly fuzz build ${{ matrix.target }}
-          timeout 120 cargo +nightly fuzz run ${{ matrix.target }} fuzz/seed_corpus/${{ matrix.target }} -- -max_total_time=60 -max_len=4096
+          timeout 120 cargo +nightly fuzz run ${{ matrix.target }} fuzz/seed_corpus/${{ matrix.target }} -- -max_total_time=60 -max_len=${{ matrix.max_len || 4096 }}
 
       - name: Upload crash artifacts
         if: failure()

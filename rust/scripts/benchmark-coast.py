@@ -15,12 +15,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import zipfile
 
 from coast_trace import TrialTrace
 from coast_workers import worker_columns
-from coast_process import (BatchStopped, boot_warning, check_cancelled, check_host,
-                           install_handlers, process_options, run_process)
+from coast_process import (BatchStopped, boot_warning, check_cancelled, check_host, extract,
+                           install_handlers, process_options, run_process, run_to_end)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +75,9 @@ def options():
     if not re.fullmatch("[a-zA-Z0-9_-]+", args.label):
         parser.error("Use letters, digits, underscores and hyphens for the label")
     args.watch_since = int(time.time()) if args.watch_amdgpu else None
+    # Let the plotter refuse a batch cancelled before all planned trials finished.
+    args.batch_id = uuid.uuid4().hex
+    args.planned_trials = args.repeats * len(args.resolutions) * len(args.scenarios)
     return args
 
 
@@ -83,11 +87,10 @@ def materialize(args, work):
     library = args.library
     if src.is_file():
         with zipfile.ZipFile(src) as archive:
-            archive.extractall(work)
+            extract(archive, work)
     else:
         if not library and (src.parent / "voxel-gdext" / "Cargo.toml").is_file():
-            subprocess.run(["cargo", "build", "--locked", "--release", "-p", "voxel-gdext"],
-                           cwd=src.parent, check=True)
+            run_to_end(["cargo", "build", "--locked", "--release", "-p", "voxel-gdext"], cwd=src.parent)
             library = src.parent / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / LIBRARY
         shutil.copytree(src, demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
     target = demo / "bin" / LIBRARY
@@ -98,7 +101,7 @@ def materialize(args, work):
         raise ValueError(f"{src} is missing the Linux demo launcher or GDExtension")
     digest = hashlib.sha256()
     for path in sorted(demo.rglob("*")):
-        if path.suffix in {".gd", ".godot", ".tscn", ".gdshader", ".gdextension", ".sh"}:
+        if path.is_file() and path.suffix in {".gd", ".godot", ".tscn", ".gdshader", ".gdextension", ".sh"}:
             digest.update(path.relative_to(demo).as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return demo, {"demo_sha256": digest.hexdigest(), "library_sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
@@ -189,7 +192,8 @@ def run_case(args, demo, metadata, scenario, size, repeat):
                 run = dict(metadata, label=args.label, repeat=repeat, scenario=scenario,
                            watch_amdgpu=args.watch_amdgpu, godot_process_check=not args.allow_shared_godot,
                            extra_process_checks=len(args.exclude_process), started_utc=started.isoformat(),
-                           platform=platform.platform(), args=cmd[cmd.index("--resolution"):])
+                           platform=platform.platform(), args=cmd[cmd.index("--resolution"):],
+                           planned_trials=args.planned_trials, batch_id=args.batch_id)
                 data, payload = read_report(args, log, scenario, size, code, started, slug, run)
                 check_cancelled()
             # Publish only a fully written report, and never replace a concurrent result.
@@ -254,7 +258,11 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     failures = 0
     with tempfile.TemporaryDirectory(prefix="coast-demo-") as directory:
-        demo, metadata = materialize(args, Path(directory))
+        try:
+            demo, metadata = materialize(args, Path(directory))
+        except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+            print(f"FAIL build: {exc}. See {args.output}", file=sys.stderr)
+            return 1
         for repeat in range(1, args.repeats + 1):
             for size in args.resolutions:
                 for scenario in args.scenarios:

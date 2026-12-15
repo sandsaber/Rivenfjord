@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from coast_process import extract
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo"
@@ -29,7 +31,7 @@ def verify(archive, jolt=False):
     with tempfile.TemporaryDirectory(prefix="fjord-check-") as directory:
         path = Path(directory)
         with zipfile.ZipFile(archive) as package:
-            package.extractall(path)
+            extract(package, path)
         # Exercise first boot without any editor-generated files.
         probes = [
             (["--", "--verify-write"], "VERIFY PASS"),

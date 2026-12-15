@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from coast_process import extract
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "voxel-gdext/smoke_test"
@@ -34,16 +36,18 @@ def dependency_notices(features):
          "--filter-platform", host, *features], text=True, cwd=ROOT,
     ))
     scalar = ROOT / "voxel-core/src/generators/fast_noise2/scalar.rs"
-    notices = ["FastNoise2\n" + scalar.read_text().split("//!", 1)[0].strip()]
+    notices = ["FastNoise2\n" + scalar.read_text(encoding="utf-8").split("//!", 1)[0].strip()]
     for crate in metadata["packages"]:
         name, version = crate["name"], crate["version"]
         if (name, "v" + version) not in selected or name.startswith("voxel-"):
             continue
         root = Path(crate["manifest_path"]).parent
-        notices.append(f"{name} {version} ({crate['license']})\nhttps://crates.io/crates/{name}/{version}")
+        license_field = crate.get("license") or "no license field"
+        notices.append(f"{name} {version} ({license_field})\nhttps://crates.io/crates/{name}/{version}")
         if name == "fastnoise-lite":
-            notices.append((root / "src/lib.rs").read_text().split("// SOFTWARE.", 1)[0] + "// SOFTWARE.")
-            notices.append((root / "PATCH.md").read_text())
+            notices.append((root / "src/lib.rs").read_text(encoding="utf-8").split("// SOFTWARE.", 1)[0]
+                           + "// SOFTWARE.")
+            notices.append((root / "PATCH.md").read_text(encoding="utf-8"))
         elif name == "godot" or name.startswith("godot-"):
             notices.append("Copyright (c) godot-rust, Bromeon and contributors. MPL 2.0.")
         else:
@@ -53,7 +57,11 @@ def dependency_notices(features):
                 files.append(root / "zstd/LICENSE")
             if not files:
                 raise SystemExit(f"Missing packaged license for {name} {version}")
-            notices.extend(f.read_text() for f in files)
+            for file in files:
+                try:
+                    notices.append(file.read_text(encoding="utf-8"))
+                except UnicodeDecodeError as exc:
+                    raise SystemExit(f"Cannot decode license file {file} for {name} {version}") from exc
     return "\n\n".join(notices)
 
 
@@ -61,7 +69,7 @@ def verify(archive, expected_scripts):
     with tempfile.TemporaryDirectory(prefix="voxel-package-") as directory:
         project = Path(directory)
         with zipfile.ZipFile(archive) as package:
-            package.extractall(project)
+            extract(package, project)
         (project / "project.godot").write_text(
             'config_version=5\n[application]\nconfig/name="Voxel package check"\n'
             '[editor_plugins]\nenabled=PackedStringArray("res://addons/voxel_graph_editor/plugin.cfg")\n'
