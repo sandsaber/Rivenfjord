@@ -10,11 +10,13 @@ import os
 from pathlib import Path
 import re
 import statistics
+import subprocess
 import sys
 import tempfile
 import zipfile
 
-from coast_process import BatchStopped, check_godot, install_handlers, process_options, run_process
+from coast_process import (BatchStopped, check_godot, extract, install_handlers, process_options,
+                           run_process)
 
 
 PROBE = Path(__file__).with_name("bench-volume-edits.gd").resolve()
@@ -72,6 +74,8 @@ def observations(report, scenario):
                     re.fullmatch("[0-9a-f]{64}", digest) for digest in hashes):
                 raise ValueError(f"Missing or malformed checksum for {scenario}")
             saved["rows"].append({k: v for k, v in row.items() if not k.endswith("_us")})
+            if scenario == "remesh" and row["mode"] not in (0, 1):
+                raise ValueError(f"Unexpected mode in {scenario} row {index}")
             mode = ("smooth", "cubes")[row["mode"]] if scenario == "remesh" else "smooth"
             for metric, value in row.items():
                 if metric.endswith("_us"):
@@ -92,7 +96,7 @@ def compare(archives, output, pairs, exclusive, extra=()):
         for label, archive in zip(VERSIONS, archives):
             root = Path(temp) / label
             with zipfile.ZipFile(archive) as package:
-                package.extractall(root)
+                extract(package, root)
             demo = root / "Rivenfjord"
             demos[label] = (demo, {"archive_sha256": sha256(archive), "script_sha256": probe_hash,
                                     "library_sha256": sha256(demo / "bin/libvoxel_gdext.so")})
@@ -153,3 +157,5 @@ if __name__ == "__main__":
         main()
     except BatchStopped as exc:
         sys.exit(f"STOP {exc}")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(f"FAIL {exc}")
