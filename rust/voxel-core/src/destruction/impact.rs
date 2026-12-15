@@ -46,7 +46,7 @@ impl Volume {
             }
             let cell = (p + self.offset) / 2;
             let noise = hash(index(cell, self.base.size) as u32) & 255;
-            let d = brush.distance(origin + float(p) * pitch, center);
+            let d = brush.distance(origin + float(p) * pitch, center, pitch);
             if d < -roughness * (noise as f32 / 255.0) {
                 hit.push(i as u32);
             }

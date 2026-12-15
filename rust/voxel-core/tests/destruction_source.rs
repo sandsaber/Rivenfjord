@@ -708,3 +708,75 @@ fn parallel_grid_matches_single_slice_bakes_at_non_binary_pitch() {
         assert_eq!(parallel, reference);
     }
 }
+
+fn moved(mut faces: Vec<SourceTriangle>, offset: V) -> Vec<SourceTriangle> {
+    for face in &mut faces {
+        for vertex in &mut face.vertices {
+            *vertex += offset;
+        }
+    }
+    faces
+}
+
+#[test]
+fn a_feature_thinner_than_the_pitch_leaves_samples_in_the_cells_it_passes_through() {
+    // A closed plate a tenth of a metre thick, with no row of samples in it.
+    let plate = Arc::new(SourceMesh::new(cube(V::new(1., 0.05, 1.))).unwrap());
+    assert!(!plate.is_sheet());
+    assert_eq!(plate.signed_distance(V::new(0., 0.1, 0.)), 0.1_f32 - 0.05);
+    let pitch = 0.25;
+    let grid = plate
+        .sample_grid(V::new(-0.3, -0.15, -0.3), pitch, Vector3i::new(3, 5, 3))
+        .unwrap();
+    // The rows at -0.15 and at 0.1 lie in the cells of the plate's faces and
+    // become material. The rows further away stay air.
+    let column = [-102, -51, 307, 563, 819];
+    assert_eq!(grid, column.repeat(9));
+    // A plate a whole pitch thick holds a row wherever the grid falls, and
+    // the air around it stays air.
+    let thick = Arc::new(SourceMesh::new(cube(V::new(1., 0.125, 1.))).unwrap());
+    let grid = thick
+        .sample_grid(V::new(-0.3, -0.3, -0.3), pitch, Vector3i::new(1, 5, 1))
+        .unwrap();
+    assert_eq!(grid, [179, -77, 77, 333, 589]);
+
+    // A fin on a block keeps a row of its own above the block.
+    let mut faces = cube(V::splat(1.));
+    faces.extend(moved(cube(V::new(1., 0.025, 1.)), Y * 1.5));
+    let finned = Arc::new(SourceMesh::new(faces).unwrap());
+    assert!(!finned.is_sheet());
+    let grid = finned
+        .sample_grid(V::new(-0.3, 0.05, -0.3), pitch, Vector3i::new(3, 8, 3))
+        .unwrap();
+    let middle = &grid[32..40];
+    let signs: Vec<i32> = middle.iter().map(|d| (*d < 0) as i32).collect();
+    assert_eq!(signs, [1, 1, 1, 1, 0, 0, 1, 0], "{middle:?}");
+    assert_eq!(middle[4], 51);
+    assert_eq!(middle[5], 179);
+    assert_eq!(middle[6], -26);
+    assert_eq!(middle[7], 282);
+    // The faces of the block answer for a cell at a time on every thread.
+    let (origin, pitch, size) = (V::new(-0.21, 1.2, -0.13), 0.06237, Vector3i::new(7, 9, 5));
+    let whole = finned.sample_grid(origin, pitch, size).unwrap();
+    let mut slices = Vec::new();
+    for z in 0..size.z {
+        slices.extend(
+            finned
+                .sample_grid(
+                    origin + Z * (z as f32 * pitch),
+                    pitch,
+                    Vector3i::new(size.x, size.y, 1),
+                )
+                .unwrap(),
+        );
+    }
+    assert_eq!(whole, slices);
+    assert!(slices.iter().any(|d| *d < 0) && slices.iter().any(|d| *d > 0));
+
+    // A solid smaller than a cell, with the middle of its bounds on its
+    // surface: it used to bake to nothing.
+    let mut speck = cube(V::splat(0.01));
+    speck.extend(moved(cube(V::splat(0.01)), X * 0.02));
+    let (base, _) = Templates::default().prepare(speck, 0.25, 1, false).unwrap();
+    assert!(base.instance(Mode::Smooth).solid_count() > 0);
+}

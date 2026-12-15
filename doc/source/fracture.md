@@ -318,6 +318,15 @@ whole part into a sheet around what it enclosed, a walled box rather than a
 solid. Where the inside faces of such a sheet meet front to front, as
 between blocks that abut, the bake refuses the mesh and names the holes to
 close. A sheet used as a stamp takes the thickness of the field it edits.
+
+A closed feature thinner than one pitch, such as a pane, a blade, a wire or
+a small glyph, would leave no sample at all and drop out of the field, or
+fail the bake when the model has nothing else. A bake keeps it: a sample
+whose cell the surface passes through takes material when none lies a
+pitch behind that point of the surface. The feature then shows one or two
+samples deep, wherever it lies between the rows of the grid. A solid at
+least one pitch deep is sampled as before, and a stamp keeps its thin
+features the same way.
 Several closed shells in one mesh make one solid: shells that touch or
 overlap are their union, and a shell wound inward leaves a cavity. Each face
 keeps the material, UVs and colors of its own shell. The closure check
