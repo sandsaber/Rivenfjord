@@ -291,6 +291,44 @@ class BenchmarkGuard(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             plotter.read([self.root / "candidate-edit-smooth-1920x1080-1.json"])
 
+    def test_a_frame_cap_reaches_the_game_and_is_checked(self):
+        argv = [str(script), "--frame-cap", "60", "--output", str(self.root)]
+        with patch.object(sys, "argv", argv):
+            args = bench.options()
+        cmd = bench.command(args, "edit", "1920x1080", self.root)
+        self.assertEqual(cmd[cmd.index("--") + 1:], ["--coast-bench", "--scenario=edit", "--seconds=30",
+                                                    "--warmup=2", "--mode=smooth", "--fps-cap=60"])
+        kept = dict(self.valid_report("edit"), max_fps=60, average_fps=60.0)
+        bench.validate(args, kept, "COAST PASS edit ", "edit", "1920x1080", 0)
+        with self.assertRaisesRegex(ValueError, "frame cap"):
+            bench.validate(args, dict(kept, average_fps=240.0), "COAST PASS edit ", "edit", "1920x1080", 0)
+        with self.assertRaisesRegex(ValueError, "frame cap"):
+            bench.validate(args, dict(kept, average_fps=50.0), "COAST PASS edit ", "edit", "1920x1080", 0)
+        with self.assertRaisesRegex(ValueError, "frame limiter"):
+            bench.validate(args, self.valid_report("edit"), "COAST PASS edit ", "edit", "1920x1080", 0)
+        with self.assertRaisesRegex(ValueError, "frame limiter"):
+            bench.validate(args, dict(kept, max_fps=0), "COAST PASS edit ", "edit", "1920x1080", 0)
+        # A report without the rate fails the shared check with its sentence.
+        mute = dict(kept)
+        del mute["average_fps"]
+        with self.assertRaisesRegex(ValueError, "Insufficient drawn frames"):
+            bench.validate(args, mute, "COAST PASS edit ", "edit", "1920x1080", 0)
+        with (patch.object(sys, "argv", [str(script), "--frame-cap", "5000", "--output", str(self.root)]),
+              redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
+            bench.options()
+        # No cap, asked for or left out, sends no frame cap to the game.
+        for extra in ([], ["--frame-cap", "0"]):
+            with patch.object(sys, "argv", [str(script), "--output", str(self.root), *extra]):
+                plain = bench.options()
+            uncapped = bench.command(plain, "edit", "1920x1080", self.root)
+            self.assertFalse(any(arg.startswith("--fps-cap") for arg in uncapped))
+        errors = io.StringIO()
+        with (patch.object(sys, "argv", [str(script), "--frame-cap", "60", "--scenarios", "edit,legacy",
+                                         "--output", str(self.root)]),
+              redirect_stderr(errors), self.assertRaises(SystemExit)):
+            bench.options()
+        self.assertIn("legacy route takes no --frame-cap", errors.getvalue())
+
     def test_extraction_keeps_every_member_inside_the_destination(self):
         outside = self.root / "outside"
         outside.mkdir()

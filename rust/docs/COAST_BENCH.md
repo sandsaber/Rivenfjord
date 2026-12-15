@@ -134,9 +134,31 @@ the exit code and stdout, and keep the printed JSON path available until the
 runner has copied it. Keep child processes in the launcher's process
 group so cancellation also stops the renderer. Exit 75 requests an
 immediate batch stop, even if the wrapper has no log message. Do not
-pass an FPS cap, fixed timestep or Godot's
+pass an FPS cap other than `--frame-cap`, a fixed timestep or Godot's
 `--headless` flag. A compositor with no physical output still needs a real
 GPU-backed viewport and timing samples to produce a valid result.
+
+On a desktop in use, the compositor presents a window at the refresh rate of
+its display. The game then draws only that many frames and every trial fails
+the drawn-frame check, whatever the machine could do.
+[gamescope-display.sh](../scripts/gamescope-display.sh) is a harness for that
+case: a private headless gamescope draws on the real GPU, presents every
+frame and opens no window. It needs gamescope 3.14 or later.
+
+```sh
+python3 scripts/benchmark-coast.py --runner scripts/gamescope-display.sh \
+    --display-driver x11 --audio-driver Dummy --adapter-contains 8060S \
+    --scenarios edit --resolutions 1920x1080 --repeats 1 --seconds 6 --output target/measure/display-check
+```
+
+`--frame-cap 60` holds the game at 60 frames per second, as a display of that
+rate holds a game with VSync on. Use it for latency: `edit_to_next_frame`
+then counts the frames a cut takes to appear, and a publication spread over
+twelve frames shows as a fifth of a second. The frame rate is the cap and
+says nothing about the machine. The plotter keeps capped trials in a lane
+of their own and refuses to average them with uncapped ones. Without a cap
+the same publication takes a few frames of about a millisecond each and
+hides. The legacy route takes no cap: the harness refuses the combination.
 
 ## Check district persistence without rendering
 
@@ -259,7 +281,7 @@ collection. Never convert these numbers into a graphics benchmark.
 | `voxelize` | First hits on 9,216-triangle torus meshes in pairs. Each pair gets a distinct scale and shares a bake. Requires real cache hits and misses, fewer solid samples after cutting and publication of updated geometry. |
 | `edit` | Repeated cuts and restorations at the centre of NorthWall1. Requests run at up to 20 Hz and wait for the actor's changed signal and a subsequent frame. Each cut must remove material and each restoration must recover the initial solid count. |
 | `collapse` | Issues ten structural cuts in the same frame against tower, bridge and curtain foundations. Measures the first second of impact separately from settling and can repeat after the live queues drain and the fortress resets. Requires structural loss and rigid body motion. |
-| `debris` | Staggers the same cuts by 140 ms, then raycasts and cuts live fragments. Checks secondary hits, motion and at least 24 active fragments, or the configured pool limit if lower. |
+| `debris` | Staggers the same cuts by 140 ms, then raycasts and cuts live fragments. Checks secondary hits, motion and at least 24 active fragments, or the configured pool limit if lower. A support that is still rebuilding the impact of an earlier fragment is waited for, for at most two seconds in all. |
 | `save` | Cuts a wall and calls the normal terrain and sidecar save. Clears the fortress, reopens the committed sidecar from disk, reloads the fortress and checks the wall's remaining solid count and mesh mode. Requires two complete cycles. This measures a live fortress reload. Use the separate restart checks for terrain persistence across processes. |
 | `endurance` | Loops between six seconds of edits and a 24-second flight that crosses the streaming boundary and returns. Requires edits, repairs, travel and terrain unloads. Compare memory, object counts and queues at matching points in successive loops. |
 
@@ -276,6 +298,37 @@ these reports. The software run can still exercise the actual scene.
 A success marker
 means the workload and measurement checks passed. Compare FPS to the product
 goals separately, including the worst rolling second under collapse.
+
+## Product goals
+
+The goals are numbers for a scene of the Teardown class: a streamed world
+whose terrain and every object cut, collapse and persist as voxels. They are
+this project's reading of that class, not measurements of the game. Each is
+a field of the reports at 1920 × 1080 in Smooth mode on the reference machine
+of the protocol. A release meets a goal when every repeat of its workload
+meets it; a single trial is one observation, not a verdict.
+
+| Goal | Workload | Measure | Target |
+|---|---|---|---|
+| No second drops | every workload, uncapped | worst rolling second | at least 60 FPS |
+| A cut is seen at once | `edit`, `save`, `voxelize` at `--frame-cap 60` | next frame p50, then p95 | within two frames of the cap (33.3 ms at 60), then within three (50 ms) |
+| A collapse costs no long frame | `collapse`, `debris` at `--frame-cap 60` | frame time p99, then maximum | at most 20 ms, then 50 ms |
+| Objects are ready at load | `voxelize` | `prepare_execution` p95 of a 9,216-triangle model | at most 50 ms |
+| Damage persists | `save` | the checks of the workload | pass |
+| Nothing accumulates | `endurance` | resident memory and object counts at one point of successive loops | no rise after the first three loops |
+
+Exploration also has a comfort goal of 144 FPS uncapped and editing one of
+120 FPS. The capped frame time carries the jitter of the cap, so its p99
+may exceed one frame, 16.7 ms at 60, by about a fifth. The standing of the
+current build is in the newest report under [benchmarks](benchmarks/).
+
+A trial gets a private data folder, so the engine compiles the shaders and
+pipelines that the first cut of a fortress uses anew in every process. That
+is the longest frame of such a trial at a cap: 41–46 ms in the
+[goal measurement](benchmarks/teardown/README.md). It belongs to the first
+launch of a game: the same trial run again on the same folder has no frame
+above 18 ms. The maximum of a capped trial measures that compilation unless
+the folder is warm, and a report should say which of the two it shows.
 
 ## Read and compare
 

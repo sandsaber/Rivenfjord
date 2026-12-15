@@ -1,6 +1,8 @@
 extends Node
 ## Opt-in workloads for the live demo. A headless invocation can exercise the
 ## workload but always fails the rendering checks and cannot produce a pass.
+## A frame cap (--fps-cap=N) measures latency at the rate of a display; the
+## frame rate itself then says nothing about the machine.
 
 const Metrics = preload("res://tools/coast_bench_metrics.gd")
 const Archive = preload("res://archive.gd")
@@ -30,6 +32,8 @@ var _scenario := "explore"
 var _mode := 0
 var _seconds := 30.0
 var _warmup := 2.0
+var _cap := 0
+var _cap_text := ""
 var _boot_ms := 0.0
 var _ready_us := 0
 var _done := false
@@ -55,6 +59,8 @@ var _serial := 0
 var _stage_us := 0
 var _wave_start := -1.0
 var _support := 0
+var _busy_since := -1.0
+var _busy_total := 0.0
 var _scan_at := 0.0
 var _lap_start := {}
 
@@ -70,19 +76,25 @@ func begin(scene, elapsed: float) -> void:
 			_seconds = arg.trim_prefix("--seconds=").to_float()
 		elif arg.begins_with("--warmup="):
 			_warmup = arg.trim_prefix("--warmup=").to_float()
+		elif arg.begins_with("--fps-cap="):
+			_cap_text = arg.trim_prefix("--fps-cap=")
 		elif arg.begins_with("--gpu-card="):
 			card = arg.trim_prefix("--gpu-card=")
 		elif arg.begins_with("--mode="):
 			_mode = ["smooth", "blocky"].find(arg.trim_prefix("--mode="))
+	# A cap written any other way than as a whole number is not no cap.
+	var cap_valid: bool = _cap_text.is_empty() \
+			or (_cap_text.is_valid_int() and int(_cap_text) >= 0 and int(_cap_text) <= 1000)
 	if _scenario not in SCENARIOS or _mode < 0 or not is_finite(_seconds) or not is_finite(_warmup) \
-			or _seconds < 3 or _seconds > 7200 or _warmup < 1 or _warmup > 60:
-		_abort("Invalid scenario, mode, duration (3..7200) or warm-up (1..60)")
+			or _seconds < 3 or _seconds > 7200 or _warmup < 1 or _warmup > 60 or not cap_valid:
+		_abort("Invalid scenario, mode, duration (3..7200), warm-up (1..60) or frame cap (0..1000)")
 		return
+	_cap = 0 if _cap_text.is_empty() else int(_cap_text)
 	if world.demo_mode != "--coast-bench" or not world.archive.directory.begins_with("user://test-") \
 			or world.archive.serial != 0:
 		_abort("Expected an isolated empty test save")
 		return
-	Engine.max_fps = 0
+	Engine.max_fps = _cap
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	_meter.configure(get_viewport(), card)
 	if _scenario == "voxelize":
@@ -99,7 +111,8 @@ func begin(scene, elapsed: float) -> void:
 		_log.model_triangles = _model.get_faces().size() / 3.0
 	_move(0.0)
 	_ready_us = Time.get_ticks_usec() + roundi(_warmup * 1000000)
-	print("COAST BEGIN ", _scenario, " mode=", _mode, " duration=", _seconds, " warmup=", _warmup)
+	print("COAST BEGIN ", _scenario, " mode=", _mode, " duration=", _seconds, " warmup=", _warmup,
+			" cap=", _cap if _cap else "none")
 
 
 func _abort(reason: String) -> void:
@@ -273,9 +286,12 @@ func _check_stroke(now: int) -> void:
 		if stats.cache_hit:
 			_log.cache_hits += 1
 			_observe("cached_prepare", stats.prepare_us)
+			# A prepared model is what a game has at load; keep its latency apart.
+			_observe("cached_next_frame", now - _request_us)
 		else:
 			_log.cache_misses += 1
 			_observe("uncached_prepare", stats.prepare_us)
+			_observe("uncached_next_frame", now - _request_us)
 	if _op == REPAIR:
 		_log.repairs += 1
 	else:
@@ -330,6 +346,8 @@ func _collapse(t: float, draining: bool) -> void:
 			return
 		_wave_start = t
 		_support = 0
+		_busy_since = -1.0
+		_busy_total = 0.0
 		_stage = "falling"
 	_phase = "impact" if t - _wave_start < 1.0 else "falling"
 	while _support < SUPPORTS.size():
@@ -337,9 +355,26 @@ func _collapse(t: float, draining: bool) -> void:
 			return
 		var id: String = SUPPORTS[_support]
 		var actor = fort.actor(id)
-		if not is_instance_valid(actor) or not actor.switch_mode(_mode) or not fort.break_support(id):
+		if not is_instance_valid(actor):
 			_fail("Failed to cut structural support " + id)
 			return
+		# A fragment of an earlier cut can have this support rebuilding an
+		# impact when its turn comes. A busy actor is the workload: the cut
+		# waits for it, but not for more than two seconds in all.
+		if actor.is_busy():
+			if _busy_since < 0.0:
+				_busy_since = t
+			else:
+				_busy_total += t - _busy_since
+				_busy_since = t
+				if _busy_total > 2.0:
+					_fail("Structural support %s stayed busy" % id)
+			return
+		_busy_since = -1.0
+		if not actor.switch_mode(_mode) or not fort.break_support(id):
+			_fail("Failed to cut structural support " + id)
+			return
+		_busy_total = 0.0
 		_log.support_cuts += 1
 		_support += 1
 	if _stage == "falling" and not fort.is_busy():
@@ -469,8 +504,8 @@ func _validate(result: Dictionary) -> void:
 				_fail("Expected multiple complete save and load cycles")
 	if world.save_failed or world.fortress.stats().failed:
 		_fail("The live demo reported an error")
-	if result.vsync_mode != DisplayServer.VSYNC_DISABLED or result.max_fps != 0:
-		_fail("Frame limiter or VSync enabled")
+	if result.vsync_mode != DisplayServer.VSYNC_DISABLED or result.max_fps != _cap:
+		_fail("Another frame cap or VSync than requested")
 	if DisplayServer.get_name() == "headless" or result.frames < 2 or result.drawn < result.frames - 1 \
 			or result.gpu_samples < result.frames * .9:
 		_fail("A measured GPU viewport and real rendered frames are required")

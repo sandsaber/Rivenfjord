@@ -48,6 +48,7 @@ def required(data, name, path):
 def read(paths, require_process_check=False):
     groups = defaultdict(list)
     identities = set()
+    caps = set()
     binaries = set()
     batches = {}
     for path in dict.fromkeys(map(Path.resolve, files(paths))):
@@ -56,10 +57,13 @@ def read(paths, require_process_check=False):
             continue
         legacy = "scenario" not in data
         passed = data.get("saved") if legacy else data.get("success")
+        cap = data.get("max_fps", 0)
+        if type(cap) is not int or cap < 0:
+            raise ValueError(f"{path} has no whole-number frame cap")
         if (path.name.endswith(".failed.json") or data.get("software_renderer") or not passed or data["frames"] < 2
                 or data["gpu_samples"] < data["frames"] * .9 or data["drawn"] < data["frames"] - 1
-                or data.get("max_fps", 0) != 0 or data.get("vsync_mode", 0) != 0):
-            raise ValueError(f"{path} lacks a successful uncapped render with measured GPU times")
+                or data.get("vsync_mode", 0) != 0):
+            raise ValueError(f"{path} lacks a successful {'capped' if cap else 'uncapped'} render with measured GPU times")
         run = data.get("run", {})
         checked = run.get("godot_process_check") is True
         if require_process_check and not checked:
@@ -67,6 +71,7 @@ def read(paths, require_process_check=False):
         if run.get("library_sha256"):
             binaries.add((run["library_sha256"], run["demo_sha256"]))
         identities.add((data["adapter"], data["godot"], checked, run.get("extra_process_checks", 0)))
+        caps.add(cap)
         planned = run.get("planned_trials")
         if planned is not None and run.get("batch_id"):
             recorded = batches.setdefault(run["batch_id"], [run.get("label") or run["batch_id"], planned, 0])
@@ -83,7 +88,7 @@ def read(paths, require_process_check=False):
         if warmup is None:
             warmup = launch_seconds(run, "--warmup=")
         key = (data.get("scenario", "legacy"), data.get("mode", "route"), width, height,
-               seconds, 1 if warmup is None else warmup)
+               seconds, 1 if warmup is None else warmup, cap)
         frame = percentiles(data, "frame_ms_p50_p95_p99_p999_max", path)
         gpu = percentiles(data, "gpu_ms_p50_p95_p99_p999_max", path)
         if not all(math.isfinite(x) and x >= 0 for x in [*frame, *gpu, data["average_fps"]]):
@@ -94,6 +99,10 @@ def read(paths, require_process_check=False):
         phases = data.get("phases", [])
         impacts = [p for p in phases if p["phase"] == "impact"]
         publish = (timing.get("edit_to_publish") or {}).get("p50_p95_p99_p999_max") or []
+        # From an accepted brush request to the next frame after publication,
+        # and from a wave of cuts to bodies at rest.
+        following = (timing.get("edit_to_next_frame") or {}).get("p50_p95_p99_p999_max") or []
+        settling = (timing.get("collapse_to_idle") or {}).get("p50_p95_p99_p999_max") or []
         groups[key].append({
             **worker_columns(data),
             "slow_frames": data.get("over_16_67ms"),
@@ -113,6 +122,9 @@ def read(paths, require_process_check=False):
             "blocks": data.get("peak_resident_blocks") or (samples.get("resident_blocks") or [None])[-1],
             "tasks": (samples.get("tasks") or [None])[-1],
             "publish_p95": publish[1] if len(publish) == 5 else None,
+            "next_p50": following[0] if len(following) == 5 else None,
+            "next_p95": following[1] if len(following) == 5 else None,
+            "settle_p50": settling[0] if len(settling) == 5 else None,
             "first_impact_fps": impacts[0]["average_fps"] if impacts else None,
             "worst_impact_fps": min((item["average_fps"] for item in impacts), default=None),
             "wall_seconds": data["wall_seconds"], "frames": data["frames"],
@@ -130,6 +142,9 @@ def read(paths, require_process_check=False):
     if len(identities) != 1 or len(binaries) > 1:
         raise ValueError("Keep each input set to one GPU, Godot version, build, process check "
                          "setting and process filter count")
+    if len(caps) != 1:
+        raise ValueError("Keep each input set to one frame cap: capped trials measure latency, "
+                         "uncapped ones throughput")
     return groups, identities.pop()
 
 
@@ -155,9 +170,9 @@ def aggregate(records):
 
 
 def title(key):
-    scenario, mode, width, height, seconds, warmup = key
+    scenario, mode, width, height, seconds, warmup, cap = key
     label = scenario if mode == "route" else f"{scenario} / {mode}"
-    return f"{label} · {width}×{height} · {seconds:g}s + {warmup:g}s warm-up"
+    return f"{label} · {width}×{height} · {seconds:g}s + {warmup:g}s warm-up" + (f" · {cap} FPS cap" if cap else "")
 
 
 def fmt(value, decimals=1):
@@ -228,7 +243,8 @@ def chart(output, adapter, rows, timing):
 def table(lines, caption, keys, rows):
     lines += ["", f"## {caption}", "", "| Route | Build | " + " | ".join(keys.values()) + " |",
               "|---|---|" + "---:|" * len(keys)]
-    milliseconds = {"p50", "p95", "p99", "p999", "max", "gpu_p50", "gpu_p99", "render_cpu_p50", "publish_p95"}
+    milliseconds = {"p50", "p95", "p99", "p999", "max", "gpu_p50", "gpu_p99", "render_cpu_p50", "publish_p95",
+                    "next_p50", "next_p95", "settle_p50"}
     counts = {"draw_calls", "visible_primitives", "blocks", "cuts", "repairs", "support_cuts",
               "waves", "peak_bodies", "saves", "loads", "models", "debris_hits"}
     for key, role, row in rows:
@@ -257,7 +273,7 @@ def main():
             raise ValueError("GPU, Godot version, process check setting or process filter count "
                              "changed between builds")
         if not set(before).intersection(after):
-            raise ValueError("No matching workloads, modes, resolutions, durations and warm-ups")
+            raise ValueError("No matching workloads, modes, resolutions, durations, warm-ups and frame caps")
     trials = [record for group in (before, after) for records in group.values() for record in records]
     has_workers = any("object_jobs_s" in record for record in trials)
     if has_workers:
@@ -293,7 +309,7 @@ def main():
                              f'{row["minimum"]:.1f}–{row["maximum"]:.1f} | {change} |')
                 for trial in inputs[key]:
                     record = dict(build=role, scenario=key[0], mode=key[1], width=key[2], height=key[3],
-                                  duration=key[4], warmup=key[5], **trial)
+                                  duration=key[4], warmup=key[5], frame_cap=key[6], **trial)
                     if writer is None:
                         writer = csv.DictWriter(file, fieldnames=record, lineterminator="\n")
                         writer.writeheader()
@@ -313,6 +329,8 @@ def main():
                                      "video_mib": "Peak video MiB", "draw_calls": "Draws",
                                      "visible_primitives": "Visible primitives", "blocks": "Peak blocks"}, rows)
     table(lines, "Work completed", {"cuts": "Cuts", "repairs": "Repairs", "publish_p95": "Publish p95 ms",
+                                    "next_p50": "Next frame p50 ms", "next_p95": "Next frame p95 ms",
+                                    "settle_p50": "Settle p50 ms",
                                     "support_cuts": "Support cuts", "waves": "Waves", "peak_bodies": "Peak bodies",
                                     "debris_hits": "Debris cuts", "saves": "Saves", "loads": "Reloads",
                                     "models": "Models"}, rows)

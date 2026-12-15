@@ -55,6 +55,9 @@ def options():
     parser.add_argument("--endurance-seconds", type=float, default=600)
     parser.add_argument("--legacy-seconds", type=float, default=60)
     parser.add_argument("--keep-going", action="store_true", help="Continue after ordinary validation failures")
+    parser.add_argument("--frame-cap", type=int, default=0,
+                        help="Cap the game at this many frames per second, as a display of that rate does; "
+                             "0 leaves it uncapped. The frame rate is then the cap: read the latencies.")
     args = parser.parse_args()
     if args.output is None and not args.check_host:
         parser.error("--output is required for a measurement")
@@ -72,6 +75,10 @@ def options():
         parser.error("Invalid repeats, warm-up (1..60) or duration (3..7200, endurance 8..7200, legacy 45..600)")
     if args.gpu_card and not re.fullmatch(r"card\d+", args.gpu_card):
         parser.error("--gpu-card requires a DRM node such as card1")
+    if not 0 <= args.frame_cap <= 1000:
+        parser.error("--frame-cap is a whole number of frames per second from 0 to 1000")
+    if args.frame_cap and "legacy" in args.scenarios:
+        parser.error("The legacy route takes no --frame-cap: measure it in a batch of its own")
     if not re.fullmatch("[a-zA-Z0-9_-]+", args.label):
         parser.error("Use letters, digits, underscores and hyphens for the label")
     args.watch_since = int(time.time()) if args.watch_amdgpu else None
@@ -127,6 +134,9 @@ def command(args, scenario, size, demo):
             f"--warmup={args.warmup}", f"--mode={args.mode}"]
     if args.gpu_card:
         cmd += [f"--gpu-card={args.gpu_card}"]
+    # A cap belongs to the workload: it follows the engine's own arguments.
+    if args.frame_cap:
+        cmd += [f"--fps-cap={args.frame_cap}"]
     return cmd
 
 
@@ -141,7 +151,8 @@ def validate(args, data, log, scenario, size, code):
     if code != 0 or marker not in log or re.search(r"ERROR:|panicked at|leaked at exit|COAST FAIL|SCRIPT ERROR", log):
         raise ValueError(f"Godot failed (exit {code}) or logged errors")
     if not legacy and (data.get("success") is not True or data.get("scenario") != scenario
-                       or data.get("mode") != args.mode or data.get("vsync_mode") != 0 or data.get("max_fps") != 0):
+                       or data.get("mode") != args.mode or data.get("vsync_mode") != 0
+                       or data.get("max_fps") != args.frame_cap):
         raise ValueError("Unexpected scenario, run status, mesh mode or frame limiter")
     if legacy and not data.get("saved"):
         raise ValueError("No save recorded by the legacy route")
@@ -157,9 +168,11 @@ def validate(args, data, log, scenario, size, code):
             or times != sorted(times)):
         raise ValueError("Invalid frame time percentiles")
     if (frames < 2 or data["drawn"] < frames - 1 or data["gpu_samples"] < frames * .9
-            or type(data["average_fps"]) not in (float, int) or data["average_fps"] <= 0
+            or type(data.get("average_fps")) not in (float, int) or data["average_fps"] <= 0
             or not math.isfinite(data["average_fps"]) or data["wall_seconds"] + .05 < duration(args, scenario)):
         raise ValueError("Insufficient drawn frames, GPU timings or measurement duration")
+    if args.frame_cap and not args.frame_cap * .9 <= data["average_fps"] <= args.frame_cap * 1.02 + 1:
+        raise ValueError("The game did not keep the requested frame cap")
 
 
 def run_case(args, demo, metadata, scenario, size, repeat):
