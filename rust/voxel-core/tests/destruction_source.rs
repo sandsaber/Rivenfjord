@@ -767,22 +767,82 @@ fn worker_tiles_reproduce_the_same_zxy_field() {
 }
 
 /// Run with `cargo test --release -p voxel-core --test destruction_source -- --ignored --nocapture`.
+/// A torus about the Y axis, of Godot's TorusMesh proportions: the ring
+/// 0.74 metres from the axis and the tube 0.34 metres in radius.
+fn torus(rings: usize, segments: usize) -> Vec<SourceTriangle> {
+    let point = |i: usize, j: usize| {
+        let u = std::f32::consts::TAU * i as f32 / rings as f32;
+        let v = std::f32::consts::TAU * j as f32 / segments as f32;
+        V::new(
+            (0.74 + 0.34 * v.cos()) * u.cos(),
+            0.34 * v.sin(),
+            (0.74 + 0.34 * v.cos()) * u.sin(),
+        )
+    };
+    let mut faces = Vec::new();
+    for i in 0..rings {
+        for j in 0..segments {
+            let (a, b, c, d) = (
+                point(i, j),
+                point(i + 1, j),
+                point(i + 1, j + 1),
+                point(i, j + 1),
+            );
+            faces.push(face([a, b, c], [[0.; 2]; 3], 0));
+            faces.push(face([a, c, d], [[0.; 2]; 3], 0));
+        }
+    }
+    faces
+}
+
 #[test]
-#[ignore = "CPU timing for mesh preparation and dense voxelization"]
+#[ignore = "CPU timing of the bake; run with --release -- --ignored --nocapture"]
 fn dense_mesh_bake_timing() {
     use std::time::Instant;
 
-    for faces in [cube(V::splat(1.)), cylinder(512)] {
+    let dense = Vector3i::splat(64);
+    let toruses = [
+        (24, 12, 0.085f32, Vector3i::new(29, 15, 29)),
+        (96, 48, 0.02, Vector3i::new(125, 43, 125)),
+    ];
+    let mut cases: Vec<(&str, Vec<SourceTriangle>, V, f32, Vector3i)> = vec![
+        (
+            "cube",
+            cube(V::splat(1.)),
+            V::splat(-1.125),
+            2.25 / 64.,
+            dense,
+        ),
+        (
+            "cylinder",
+            cylinder(512),
+            V::splat(-1.125),
+            2.25 / 64.,
+            dense,
+        ),
+    ];
+    for (rings, segments, pitch, size) in toruses {
+        cases.push((
+            "torus",
+            torus(rings, segments),
+            V::new(
+                -size.x as f32 * 0.5 * pitch,
+                -size.y as f32 * 0.5 * pitch,
+                -size.z as f32 * 0.5 * pitch,
+            ),
+            pitch,
+            size,
+        ));
+    }
+    for (name, faces, origin, pitch, size) in cases {
         let start = Instant::now();
         let mesh = SourceMesh::new(faces).unwrap();
         let build = start.elapsed();
         let mut times = Vec::new();
         let mut previous = None;
-        for _ in 0..4 {
+        for _ in 0..5 {
             let start = Instant::now();
-            let tile = mesh
-                .sample_grid(V::splat(-1.125), 2.25 / 64., Vector3i::splat(64))
-                .unwrap();
+            let tile = mesh.sample_grid(origin, pitch, size).unwrap();
             times.push(start.elapsed());
             if let Some(ref other) = previous {
                 assert_eq!(&tile, other);
@@ -793,7 +853,11 @@ fn dense_mesh_bake_timing() {
         let solid = field.iter().filter(|v| **v < 0).count();
         let checksum = field.iter().map(|&v| i64::from(v)).sum::<i64>();
         assert!(solid > 0 && solid < field.len());
-        eprintln!("{} triangles, index {build:?}, {} samples, bakes {times:?}, solid {solid}, sum {checksum}",mesh.triangles().len(),field.len());
+        eprintln!(
+            "{name}: {} triangles, index {build:?}, {} samples, bakes {times:?}, solid {solid}, sum {checksum}",
+            mesh.triangles().len(),
+            field.len()
+        );
     }
 }
 
