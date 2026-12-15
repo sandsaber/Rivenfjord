@@ -301,7 +301,8 @@ rows. Whiskers span the observed repeat range. The worst second and worst
 impact use the minimum across all repeats to keep short stalls visible.
 A legacy JSON file has fewer counters. Missing measurements stay blank or
 appear as dashes. The plotter refuses failed runs, mismatched GPU or Godot
-versions, and mixed source or binary hashes within one input set when metadata
+versions, mixed source or binary hashes within one input set, different
+numbers of extra process filters, and an incomplete batch when metadata
 is available. A raw JSON file cannot prove the driver's settings. Retain the
 run log and launch arguments.
 

@@ -444,7 +444,9 @@ source have C++ scalar fixtures. The resource decodes on change and shares
 the immutable result with the terrain workers. Encoded graphs define their
 own scale and transforms. Invalid data clears the previous result. Limits
 are 24 KiB of base64, 256 nodes, depth 24, 32 octaves and 4096 estimated
-evaluation units per sample after accounting for repeated references.
+evaluation units per sample after accounting for repeated references. A tree
+that upstream decodes and this one refuses: a `Remap` or `ConvertRGBA8` with
+an empty input range, which upstream evaluates as a division by zero.
 
 Graph range analysis keeps the full interval for these sources to avoid
 discarding valid samples.

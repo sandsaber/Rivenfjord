@@ -57,6 +57,19 @@ The delta encoder visits changed pages in Z-X-Y order and stores the same
 sample indices as before. Storage pages and 16³ mesh tiles have independent
 boundaries. A tile's normal halo can read across two pages in one row.
 
+**Source meshes.** [Preparation](../voxel-core/src/destruction/source/topology.rs)
+pairs every geometric edge with as many uses in each direction, whatever
+material, UV or vertex index separates them. A face whose neighbour
+divides an edge they share is split at the vertices on that edge first.
+Shells that touch or overlap are the union of their solids, and a shell
+wound inward is a cavity. The sign is the winding number, and depth skips
+the faces another shell covers. Up to 64 shells are matched by a sweep
+over their extents and more by a grid of cells as wide as the median
+shell; a pair budget that runs out counts every shell as meeting another.
+The device baker measures the nearest face, so it takes a mesh only while
+no face lies under another shell. The [union tests](../voxel-core/tests/destruction_unions.rs)
+compare each union with the one closed shell of the same solid.
+
 The [object worker service](../voxel-core/src/destruction/service.rs)
 has 32 queue slots, a 256 MiB admission limit on declared job inputs and
 a separate 96 MiB template cache estimate. Live instances hold references
@@ -145,8 +158,10 @@ use [compound boxes](../voxel-core/src/destruction/debris.rs) and a
 diagonal inertia tensor in object axes. Fresh, compact impact fragments
 can use a single inset convex hull. This reduces interlocking between
 neighbouring voxel steps. Multiple islands, gaps of two or more cells
-on an axis, thin or sparse crops and fields above 65,536 samples fall
-back to boxes. A later edit of a moving piece also uses boxes. Both
+on an axis, thin or sparse crops, fields above 65,536 samples and a hull
+that would cover more than one cell in 32 of the piece beyond one cell of
+material fall back to boxes. The last rule keeps the hull out of the
+notch of an L and the inside of a bracket. A later edit of a moving piece also uses boxes. Both
 approximations can bridge small openings. The [core tests](../voxel-core/tests/destruction_impact.rs)
 check shared edges, paint, doorways, attachment points, archive replay
 and exact ownership by sample position.

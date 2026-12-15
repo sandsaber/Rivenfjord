@@ -295,12 +295,22 @@ assumes upright actors and omits bending, shear and cumulative fatigue.
    static mesh nodes. Use one actor per independently editable mesh. Skin
    deformation, animation and blend shapes are outside this workflow.
 
+An actor that leaves the scene tree without being freed takes a record of
+its damage along and readies itself again when it returns. A freed actor
+keeps nothing. Wait for `is_busy()` to clear before moving one.
+
 Use a closed triangle mesh with consistent winding. Separate vertices may
 share a geometric edge across a UV seam or a material boundary. Preparation
 discards zero-area triangles and can weld small gaps from floating-point
-roundoff. Open, non-manifold or inconsistently paired edges cause failure.
-The closure check cannot detect every self-intersection or repair overlapping
-solids. The input limits are 256 surfaces and 1,048,576 triangles per mesh.
+roundoff. It also splits a face where a neighbour divides the edge they
+share, at the vertices the neighbour puts on it, so a seam or a finer mesh
+may end on a coarser triangle. Open, non-manifold or inconsistently paired
+edges cause failure.
+Several closed shells in one mesh make one solid: shells that touch or
+overlap are their union, and a shell wound inward leaves a cavity. Each face
+keeps the material, UVs and colors of its own shell. The closure check
+does not detect a single shell that passes through itself. The input limits
+are 256 surfaces and 1,048,576 triangles per mesh.
 
 ### Compare an imported GLB in both meshers
 
@@ -361,13 +371,16 @@ New templates and snapshots store the exact signed scale used for baking.
 This keeps a rotation from invalidating the source fingerprint when Godot
 decomposes the transform with a slightly different rounding. The tolerance
 is one part per million on each axis. Open older resources and saves at
-their original scale and pose before re-saving or re-baking.
+their original scale and pose before re-saving or re-baking. A template
+that an earlier version baked from overlapping shells ends the material at
+the faces where they overlap. Bake it again.
 
 **Compute Bake** is off by default. Turn it on before pressing **Bake
 source grid** to try a local GPU compute device. This also applies to an
 explicit `bake_resource()` call. First-hit edits continue to use the CPU.
 The device path accepts at most 640 triangles, 65,536 samples and
-26,127,360 triangle/sample pairs per mesh. The baker retries on the CPU
+26,127,360 triangle/sample pairs per mesh. It measures the nearest face, so
+shells must neither touch nor overlap. The baker retries on the CPU
 if the workload exceeds a limit, the device is unavailable or validation
 fails. Invalid meshes can still fail on both paths. For several assets,
 reuse a single baker to amortize device setup and shader compilation.
@@ -496,9 +509,10 @@ Use `pool.owns(hit.collider)` to route a moving-body ray hit to
 additions. The largest connected piece keeps the body when it splits.
 Set `lifetime = 0` to disable timed retirement. The `max_bodies` limit
 still applies. Listen to `retired(source_id, reason)` for eviction,
-expiry or destruction. `spawns_per_frame` and `activation_budget_us` limit
+expiry, destruction, or a body the game freed (`freed`). `spawns_per_frame` and `activation_budget_us` limit
 body preparation per frame. A single installation can exceed the time
-budget. A staged batch enables all its prepared bodies together.
+budget. A staged batch enables all its prepared bodies together. A body
+the game frees on its own leaves its batch and the pool with it.
 
 ## Save a wall and its falling pieces
 
