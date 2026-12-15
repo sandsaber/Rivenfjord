@@ -669,6 +669,18 @@ and saving snapshots still use the calling thread. The actor queues up to
 128 strokes. Set `tiles_per_frame` and `apply_budget_us` to spread tile
 installation over frames. Each tile finishes as a unit.
 
+`Fracture.frame_budget_us` bounds what the actors publishing in one frame
+together spend on installation. Each takes at least its own
+`apply_budget_us`, so one alone may use the whole budget. A stroke may
+spend two, whatever else publishes in that frame, and is not held to
+`tiles_per_frame`: the publication a stroke asked for keeps `is_eager()`
+until it is published or aborted, the other publishers share what it
+leaves of the first budget, and a scheduler that asks for the flag serves
+the actor before the rest of its queue. The district of the demo does, so
+a cut is published in the frame its mesh arrives while a collapse or a
+reload is still publishing. A stroke that changes nothing is not eager,
+and neither is a collapse.
+
 Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
 `prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
 The native totals include dispatch wait. Subtract `prepare_wait_us`

@@ -214,13 +214,23 @@ func break_support(id: String) -> bool:
 
 func _pump() -> void:
 	var start := Time.get_ticks_usec()
-	for id: String in _pending.keys():
+	# A stroke waits on no other publication, whatever its place in the queue.
+	var order: Array[String] = []
+	var later: Array[String] = []
+	for id: String in _pending:
+		if actor(id).is_eager():
+			order.append(id)
+		else:
+			later.append(id)
+	order.append_array(later)
+	for id: String in order:
 		var part := actor(id)
 		part.advance_work()
 		if not part.is_busy():
 			_pending.erase(id)
 			_times.erase(id)
-		if Time.get_ticks_usec() - start > 2400:
+		# Every actor publishing in this frame gets its share of the budget.
+		if Time.get_ticks_usec() - start > Actor.frame_budget_us:
 			break
 	if _restoring:
 		_load_step()
