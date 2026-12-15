@@ -77,6 +77,31 @@ impl PartialOrd for OpenEntry {
 /// Agents are boxes of [`Self::set_agent_size`] voxels that stand on solid
 /// voxels, move along the eight horizontal directions, climb one voxel and
 /// fall up to [`Self::set_max_fall_height`] voxels.
+/// Most voxels a search region may hold. A search that finds no path looks
+/// at every voxel it can reach.
+pub const MAX_REGION_CELLS: u64 = 1 << 20;
+/// Farthest coordinate of a search region, on either side of the origin.
+/// Two of them differ and negate without overflowing an `i32`.
+pub const MAX_REGION_COORDINATE: i32 = (1 << 30) - 1;
+
+/// Whether a search may run inside `region`: no negative extent, at most
+/// [`MAX_REGION_CELLS`] voxels and every coordinate within
+/// [`MAX_REGION_COORDINATE`].
+pub fn region_is_searchable(region: Box3i) -> bool {
+    if (0..3).any(|a| region.size[a] < 0) {
+        return false;
+    }
+    // The far corner is exclusive. A box reaching past the opposite side of
+    // the origin overflows its extent.
+    (0..3).all(|a| {
+        region.position[a]
+            .checked_add(region.size[a])
+            .is_some_and(|end| {
+                region.position[a] >= -MAX_REGION_COORDINATE && end <= MAX_REGION_COORDINATE + 1
+            })
+    }) && region.size.volume_u64() <= MAX_REGION_CELLS
+}
+
 pub struct AStarGrid3D<S> {
     source: S,
     agent_size: Vector3f,
@@ -157,9 +182,11 @@ impl<S: SolidSource> AStarGrid3D<S> {
         self.max_path_cost
     }
 
-    /// Volume the search stays inside. Returns `false` for a negative extent.
+    /// Volume the search stays inside. Returns `false` for a negative
+    /// extent, for more voxels than [`MAX_REGION_CELLS`] or for a coordinate
+    /// beyond [`MAX_REGION_COORDINATE`]. The region then stays as it was.
     pub fn set_region(&mut self, region: Box3i) -> bool {
-        if region.size.x < 0 || region.size.y < 0 || region.size.z < 0 {
+        if !region_is_searchable(region) {
             return false;
         }
         self.region = region;
@@ -185,7 +212,7 @@ impl<S: SolidSource> AStarGrid3D<S> {
     ) -> Result<(), SearchError> {
         self.clear();
         self.target = target_position;
-        if self.region.size.x < 0 || self.region.size.y < 0 || self.region.size.z < 0 {
+        if !region_is_searchable(self.region) {
             return Err(SearchError::InvalidRegion);
         }
         if !self.region.contains_point(from_position)
@@ -566,7 +593,7 @@ impl VoxelAStarGrid3D {
         }
     }
 
-    /// See [`AStarGrid3D::set_region`]. Also resets the solidity cache.
+    /// See [`AStarGrid3D::set_region`] and [`region_is_searchable`].
     pub fn set_region(&mut self, region: Box3i) -> bool {
         if !self.grid.set_region(region) {
             return false;
@@ -780,6 +807,32 @@ mod tests {
             .unwrap();
         while grid.step() {}
         assert_eq!(grid.path().len(), 5);
+    }
+
+    #[test]
+    fn a_region_past_its_budget_is_refused_and_the_old_one_stays() {
+        let side = 1 + (MAX_REGION_CELLS as f64).powf(1.0 / 3.0).floor() as i32;
+        let mut grid = AStarGrid3D::new(Predicate(ground(|_| false)));
+        assert!(grid.set_region(wide()));
+        // One more voxel than the budget, in the flattest of shapes.
+        assert!(!grid.set_region(Box3i::new(
+            Vector3i::zero(),
+            Vector3i::new(MAX_REGION_CELLS as i32 + 1, 1, 1)
+        )));
+        assert!(!grid.set_region(Box3i::new(Vector3i::splat(side), Vector3i::splat(side + 1))));
+        // Where two coordinates could no longer differ in an i32.
+        let far = MAX_REGION_COORDINATE;
+        assert!(grid.set_region(Box3i::new(Vector3i::splat(-far), Vector3i::splat(2))));
+        assert!(!grid.set_region(Box3i::new(Vector3i::splat(-far - 1), Vector3i::splat(2))));
+        assert!(!grid.set_region(Box3i::new(Vector3i::splat(far), Vector3i::splat(2))));
+        assert!(!grid.set_region(Box3i::new(
+            Vector3i::splat(i32::MAX - 1),
+            Vector3i::splat(i32::MAX)
+        )));
+        assert_eq!(
+            grid.region(),
+            Box3i::new(Vector3i::splat(-far), Vector3i::splat(2))
+        );
     }
 
     #[test]

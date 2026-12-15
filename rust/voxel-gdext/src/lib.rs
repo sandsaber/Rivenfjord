@@ -54,8 +54,12 @@ struct VoxelGdExt;
 /// The engine keeps a bare pointer: the instance is freed when it goes.
 fn register_engine_singleton() {
     let mut engine = godot::classes::Engine::singleton();
+    // Asking for a name the engine does not hold is an error it logs.
     if engine.has_singleton("VoxelEngine") {
-        engine.unregister_singleton("VoxelEngine");
+        if let Some(instance) = engine.get_singleton("VoxelEngine") {
+            engine.unregister_singleton("VoxelEngine");
+            instance.free();
+        }
     }
     let instance: Gd<godot::classes::Object> =
         Gd::from_init_fn(engine::VoxelEngineGD::init).upcast();
@@ -64,9 +68,11 @@ fn register_engine_singleton() {
 
 fn unregister_engine_singleton() {
     let mut engine = godot::classes::Engine::singleton();
-    if let Some(instance) = engine.get_singleton("VoxelEngine") {
-        engine.unregister_singleton("VoxelEngine");
-        instance.free();
+    if engine.has_singleton("VoxelEngine") {
+        if let Some(instance) = engine.get_singleton("VoxelEngine") {
+            engine.unregister_singleton("VoxelEngine");
+            instance.free();
+        }
     }
 }
 

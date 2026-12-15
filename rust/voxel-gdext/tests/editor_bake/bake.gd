@@ -8,6 +8,12 @@ func _enter_tree() -> void:
 	_bake.call_deferred()
 
 
+## The editor would otherwise run on to its frame limit and exit with 0.
+func _fail(reason: String) -> void:
+	push_error(reason)
+	get_tree().quit(1)
+
+
 func _bake() -> void:
 	for frame in 100:
 		await get_tree().process_frame
@@ -16,7 +22,7 @@ func _bake() -> void:
 			continue
 		var actor := scene.get_node("Actor")
 		if actor.source_mesh != scene.get_node("Model") or actor.prepared_resource:
-			push_error("Expected a fresh actor with a saved source mesh reference")
+			_fail("Expected a fresh actor with a saved source mesh reference")
 			return
 		EditorInterface.inspect_object(actor)
 		for tick in 12:
@@ -28,20 +34,20 @@ func _bake() -> void:
 			control.pressed.emit()
 			var template: Resource = actor.prepared_resource
 			if not template or template.data.size() < 16 or template.data.slice(0, 4).get_string_from_ascii() != "RVT1":
-				push_error("Inspector did not produce a valid template")
+				_fail("Inspector did not produce a valid template")
 				return
 			var path := "res://grid.res"
 			if ResourceSaver.save(template, path) != OK:
-				push_error("Could not save inspector template")
+				_fail("Could not save inspector template")
 				return
 			actor.prepared_resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
 			# The headless editor has no texture for a scene thumbnail.
 			EditorInterface.save_scene_as(SCENE, false)
 			if EditorInterface.close_scene() != OK:
-				push_error("Could not close the baked scene")
+				_fail("Could not close the baked scene")
 				return
 			print("INSPECTOR BAKE PASS ", template.data.size(), " bytes")
 			return
-		push_error("Bake source grid button missing or disabled")
+		_fail("Bake source grid button missing or disabled")
 		return
-	push_error("The editor did not open the fixture")
+	_fail("The editor did not open the fixture")

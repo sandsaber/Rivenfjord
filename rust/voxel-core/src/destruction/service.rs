@@ -133,7 +133,7 @@ impl Templates {
             cache: &self.0,
             key,
             slot,
-            result: Err("template worker stopped"),
+            result: Err("template bake did not finish"),
         };
         active.result = bake();
         active.result.clone().map(|base| (base, false))
@@ -197,7 +197,7 @@ mod tests {
                 release.send(()).unwrap();
                 assert_eq!(owner.join().is_err(), unwind);
                 let expected = if unwind {
-                    "template worker stopped"
+                    "template bake did not finish"
                 } else {
                     "invalid mesh"
                 };

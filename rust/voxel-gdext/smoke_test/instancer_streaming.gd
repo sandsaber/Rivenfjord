@@ -112,6 +112,15 @@ func _process(_delta: float) -> void:
 			)
 			for child in instancer.get_children():
 				streamed_refs.append(weakref(child))
+			# A game may free a streamed node of its own accord. The instancer
+			# lets it go and goes on when its block leaves.
+			var freed_by_game: Node = null
+			for child in instancer.get_children():
+				if child is MultiMeshInstance3D:
+					freed_by_game = child
+					break
+			freed_by_game.free()
+			_ok(not is_instance_valid(freed_by_game), "a streamed node a game freed is gone")
 			viewer.position = Vector3(4096.0, 4096.0, 4096.0)
 			deadline_msec = Time.get_ticks_msec() + CONVERGENCE_TIMEOUT_MSEC
 			phase = 3

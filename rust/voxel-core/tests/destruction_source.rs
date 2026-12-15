@@ -1,4 +1,7 @@
-use voxel_core::destruction::source::{SourceMesh, SourceTriangle};
+use voxel_core::destruction::{
+    service::Templates,
+    source::{SourceMesh, SourceTriangle},
+};
 use voxel_core::math::{vector3::math as v3, Vector3f as V, Vector3i};
 
 #[path = "destruction/fixture.rs"]
@@ -153,9 +156,10 @@ fn invalid_topology_attributes_queries_and_grids_are_safe() {
     let mut flipped = valid.clone();
     flipped[0].vertices.swap(0, 1);
     assert!(SourceMesh::new(flipped).is_err());
-    let mut duplicated = valid.clone();
-    duplicated.extend_from_slice(&valid);
-    assert!(SourceMesh::new(duplicated).is_err());
+    // The same closed shell twice is still one solid, not a torn mesh.
+    let mut repeated = valid.clone();
+    repeated.extend_from_slice(&valid);
+    assert!(SourceMesh::new(repeated).is_ok());
     for attr in 0..3 {
         let mut bad = valid.clone();
         match attr {
@@ -183,6 +187,192 @@ fn invalid_topology_attributes_queries_and_grids_are_safe() {
     assert!(mesh
         .sample_grid(X * f32::MAX, f32::MAX, Vector3i::splat(2))
         .is_err());
+}
+
+#[test]
+fn a_grid_too_far_from_the_origin_for_its_pitch_is_refused() {
+    // At 2^21 single precision steps by 0.25: twice the pitch. Every sample
+    // of an axis would take one position, and a solid would fill the field.
+    for (far, ok) in [(32_768., true), (2_097_152., false)] {
+        let mut faces = cube(V::splat(1.0));
+        for face in &mut faces {
+            for vertex in &mut face.vertices {
+                *vertex += V::new(far, 0., 0.);
+            }
+        }
+        let mesh = SourceMesh::new(faces).unwrap();
+        let grid = mesh.sample_grid(V::new(far - 2., -2., -2.), 0.125, Vector3i::splat(33));
+        assert_eq!(grid.is_ok(), ok, "at {far}");
+        let baked = Templates::default().prepare(
+            {
+                let mut faces = cube(V::splat(1.0));
+                for face in &mut faces {
+                    for vertex in &mut face.vertices {
+                        *vertex += V::new(far, 0., 0.);
+                    }
+                }
+                faces
+            },
+            0.125,
+            3,
+            false,
+        );
+        assert_eq!(baked.is_ok(), ok, "baked at {far}");
+        if !ok {
+            assert_eq!(
+                baked.unwrap_err(),
+                "voxel grid pitch is below the precision of its coordinates"
+            );
+        }
+    }
+}
+
+/// `cube`, with the sides in `fine` divided into a 3 by 3 grid of quads.
+fn with_fine_sides(extent: V, fine: &[usize]) -> Vec<SourceTriangle> {
+    let mut faces = Vec::new();
+    for (side, (n, right, down)) in [
+        (X, Z, Y),
+        (-X, -Z, Y),
+        (Y, X, Z),
+        (-Y, -X, Z),
+        (Z, Y, X),
+        (-Z, -Y, X),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let corner = |u: f32, v: f32| (n + right * (2. * u - 1.) + down * (2. * v - 1.)) * extent;
+        let steps = if fine.contains(&side) { 3 } else { 1 };
+        for i in 0..steps {
+            for j in 0..steps {
+                let (u, v) = (i as f32 / steps as f32, j as f32 / steps as f32);
+                let (s, t) = ((i + 1) as f32 / steps as f32, (j + 1) as f32 / steps as f32);
+                let uv = [[u, v], [s, v], [s, t], [u, t]];
+                let [a, b, c, d] = uv.map(|[u, v]| corner(u, v));
+                faces.push(face([a, b, c], [uv[0], uv[1], uv[2]], side as u16));
+                faces.push(face([a, c, d], [uv[0], uv[2], uv[3]], side as u16));
+            }
+        }
+    }
+    faces
+}
+
+/// Two meshes of one solid answer alike: the same surface at the same
+/// distance, and a mapping that differs only by the rounding of a triangle.
+fn same_solid(a: &SourceMesh, b: &SourceMesh, probes: &[V], origin: V, size: Vector3i) {
+    for &p in probes {
+        let (x, y) = (a.sample(p), b.sample(p));
+        assert_eq!(
+            (x.distance, x.normal, x.surface),
+            (y.distance, y.normal, y.surface),
+            "{p:?}"
+        );
+        let near = |x: f32, y: f32| (x - y).abs() <= 1e-5;
+        assert!(x.uv.iter().zip(y.uv).all(|(x, y)| near(*x, y)), "{p:?}");
+        assert!(
+            x.color.iter().zip(y.color).all(|(x, y)| near(*x, y)),
+            "{p:?}"
+        );
+        if let (Some(x), Some(y)) = (x.uv2, y.uv2) {
+            assert!(x.iter().zip(y).all(|(x, y)| near(*x, y)), "{p:?}");
+        }
+    }
+    let grid = |mesh: &SourceMesh| mesh.sample_grid(origin, 0.25, size);
+    assert_eq!(grid(a).unwrap(), grid(b).unwrap());
+}
+
+fn with_secondary_uv(faces: &mut [SourceTriangle]) {
+    for face in faces {
+        face.uv2 = Some(face.uv.map(|[u, v]| [v, u]));
+    }
+}
+
+#[test]
+fn a_face_that_its_neighbour_divided_along_an_edge_is_split_to_meet_it() {
+    let probes = [
+        V::new(1.1, 0.75, 0.5),
+        V::zero(),
+        V::new(1.3, 1.3, 0.3),
+        V::splat(0.5),
+        V::new(0.9, 1.2, -0.4),
+        V::new(-1.05, 0.1, 0.95),
+        V::new(0.2, -0.7, -1.1),
+        V::new(1., 0.9, 0.7),
+        V::new(1.2, 1., 0.),
+        V::new(1.1, 0.95, 0.1),
+        V::new(-1.05, -0.4, -0.95),
+        V::new(-0.4, -1.05, 0.95),
+    ];
+    // The +Y side meets the edge (1, 1, z) in two triangles, and the +X
+    // side meets it in one: a seam that ends in the middle of a face.
+    let mut faces = cube(V::splat(1.));
+    let middle = X + Y;
+    assert_eq!(faces[4].vertices, [Y - X - Z, Y + X - Z, Y + X + Z]);
+    faces[4].vertices[2] = middle;
+    faces[4].uv[2] = [1., 0.5];
+    faces[4].colors[2] = [1., 0.5, 0., 0.5];
+    faces.push(face(
+        [Y - X - Z, middle, Y + X + Z],
+        [[0., 0.], [1., 0.5], [1., 1.]],
+        2,
+    ));
+    with_secondary_uv(&mut faces);
+    let mut whole = cube(V::splat(1.));
+    with_secondary_uv(&mut whole);
+    let (torn, plain) = (
+        SourceMesh::new(faces.clone()).unwrap(),
+        SourceMesh::new(whole).unwrap(),
+    );
+    assert_eq!(torn.triangles().len(), 14);
+    same_solid(&torn, &plain, &probes, V::splat(-1.5), Vector3i::splat(13));
+    let s = torn.sample(V::new(1.1, 0.95, 0.1));
+    assert_eq!(s.surface, 0);
+    assert_eq!(s.uv, [0.55, 0.975]);
+    assert_eq!(s.uv2, Some([0.975, 0.55]));
+    // Three sides divided three ways against three left whole. A coarse
+    // triangle along one divided edge becomes three, and one in the corner
+    // of two becomes seven.
+    let torn = SourceMesh::new(with_fine_sides(V::splat(1.), &[2, 4, 5])).unwrap();
+    assert_eq!(torn.triangles().len(), 80);
+    let plain = SourceMesh::new(cube(V::splat(1.))).unwrap();
+    same_solid(&torn, &plain, &probes, V::splat(-1.5), Vector3i::splat(13));
+    // A box that is not a cube, with five sides divided.
+    let extent = V::new(2., 0.75, 1.5);
+    let torn = SourceMesh::new(with_fine_sides(extent, &[0, 1, 3, 4, 5])).unwrap();
+    assert_eq!(torn.triangles().len(), 104);
+    let plain = SourceMesh::new(cube(extent)).unwrap();
+    let far: Vec<_> = probes
+        .iter()
+        .map(|p| V::new(p.x * 2., p.y * 0.75, p.z * 1.5))
+        .collect();
+    same_solid(
+        &torn,
+        &plain,
+        &far,
+        V::new(-2.5, -1.5, -2.),
+        Vector3i::new(21, 13, 17),
+    );
+    // A missing face is still a hole.
+    faces.swap_remove(0);
+    assert_eq!(
+        SourceMesh::new(faces).unwrap_err(),
+        "source mesh has open, non-manifold or inconsistently wound edges"
+    );
+    // The seam ends a rounding away from the edge it lies on.
+    let mut near = cube(V::splat(1.));
+    let off = V::new(1. + 4.0 * f32::EPSILON, 1., 0.);
+    near[4].vertices[2] = off;
+    near.push(face(
+        [Y - X - Z, off, Y + X + Z],
+        [[0., 0.], [1., 0.5], [1., 1.]],
+        2,
+    ));
+    let torn = SourceMesh::new(near).unwrap();
+    assert_eq!(torn.triangles().len(), 14);
+    assert_eq!(
+        torn.bounds(),
+        (V::splat(-1.), V::new(1. + 4.0 * f32::EPSILON, 1., 1.))
+    );
 }
 
 #[test]

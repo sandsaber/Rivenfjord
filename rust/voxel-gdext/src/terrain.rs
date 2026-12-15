@@ -631,6 +631,18 @@ pub(crate) fn change_mesh_grid(
     if !update_child_instance_saves(core, children.clone(), smooth, true).succeeded {
         return false;
     }
+    // Every instancer saves before any of them lets go of its blocks: a
+    // write that fails then leaves them all as they were.
+    for child in children.iter_shared() {
+        if let Ok(mut instancer) = child.try_cast::<crate::instancer::VoxelInstancerGD>() {
+            if !instancer
+                .bind_mut()
+                .flush_for_mesh_grid_change(core.mesh_block_size())
+            {
+                return false;
+            }
+        }
+    }
     for child in children.iter_shared() {
         if let Ok(mut instancer) = child.try_cast::<crate::instancer::VoxelInstancerGD>() {
             if !instancer
@@ -1016,6 +1028,18 @@ pub(crate) fn sdf_top_down_images(
         }
     }
     images
+}
+
+/// What a tick of a terrain tells: its lifecycle signals and the infos for
+/// the script override `_on_data_block_entered`. They are kept until no
+/// borrow of the terrain is held, because Godot runs each handler at once.
+#[derive(Default)]
+pub(crate) struct Told {
+    pub loaded: Vec<Vector3iGd>,
+    pub unloaded: Vec<Vector3iGd>,
+    pub mesh_entered: Vec<Vector3iGd>,
+    pub mesh_exited: Vec<Vector3iGd>,
+    pub entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>>,
 }
 
 pub(crate) fn reduce_render_events(
@@ -1502,7 +1526,7 @@ impl INode3D for VoxelTerrain {
             }
         };
         core.automatic_loading_enabled = self.automatic_loading_enabled_value;
-        core.max_view_distance_voxels = self.max_view_distance_value;
+        core.set_max_view_distance_voxels(self.max_view_distance_value);
         self.core = Some(core);
     }
 
@@ -1519,7 +1543,8 @@ impl INode3D for VoxelTerrain {
             self.generate_collision,
         );
 
-        let (pending_ops, edited_areas) = {
+        let tell_areas = self.area_edit_notification_enabled_value;
+        let (pending_ops, edited_areas, told) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
@@ -1529,13 +1554,18 @@ impl INode3D for VoxelTerrain {
                 surface_is_smooth(self.mesher_resource.as_ref()),
                 false,
             );
-            let edited_areas = core.take_edited_areas();
+            let edited_areas: Vec<_> = core
+                .take_edited_areas()
+                .into_iter()
+                .map(|area| {
+                    (
+                        godot_vector3i_from_core(area.position),
+                        godot_vector3i_from_core(area.size),
+                    )
+                })
+                .collect();
             let events = match core.try_process(&viewers) {
                 Ok(events) => {
-                    // Emit canonical VoxelTerrain signals for the lifecycle
-                    // events produced this tick, with block positions like
-                    // upstream. godot-rust allows only one signal configured
-                    // per `signals()` borrow, so re-acquire it per emit.
                     // A block is told apart to every viewer when the node asks
                     // for it, and to a viewer that asks for it itself when the
                     // block is within its reach.
@@ -1544,61 +1574,62 @@ impl INode3D for VoxelTerrain {
                     let asking_exists = viewer_scripts
                         .iter()
                         .any(|script| script.requires_data_block_notifications);
-                    let entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>> = if tell_all
-                        || asking_exists
-                    {
-                        events
-                                .iter()
-                                .filter_map(|event| match event {
-                                    voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                                        // The first viewer asking for it that watches the block.
-                                        let asking = viewers.iter().enumerate().find(|(index, viewer)| {
+                    let mut told = Told::default();
+                    if tell_all || asking_exists {
+                        told.entered = events
+                            .iter()
+                            .filter_map(|event| match event {
+                                voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
+                                    // The first viewer asking for it that watches the block.
+                                    let asking =
+                                        viewers.iter().enumerate().find(|(index, viewer)| {
                                             viewer_scripts.get(*index).is_some_and(|script| {
                                                 script.requires_data_block_notifications
-                                            }) && viewer_watches_block(viewer, loc.position, block_size)
+                                            }) && viewer_watches_block(
+                                                viewer,
+                                                loc.position,
+                                                block_size,
+                                            )
                                         });
-                                        if !tell_all && asking.is_none() {
-                                            return None;
-                                        }
-                                        let peer_id = asking
-                                            .and_then(|(index, _)| viewer_scripts.get(index))
-                                            .map_or(0, |script| script.network_peer_id);
-                                        Some(data_block_enter_info(core, loc.position, peer_id))
+                                    if !tell_all && asking.is_none() {
+                                        return None;
                                     }
-                                    _ => None,
-                                })
-                                .collect()
-                    } else {
-                        Vec::new()
-                    };
+                                    let peer_id = asking
+                                        .and_then(|(index, _)| viewer_scripts.get(index))
+                                        .map_or(0, |script| script.network_peer_id);
+                                    Some(data_block_enter_info(core, loc.position, peer_id))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                    }
                     for event in &events {
+                        use voxel_core::terrain::VoxelTerrainEvent as E;
                         match event {
-                            voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                                self.signals().block_loaded().emit(godot::builtin::Vector3i::new(loc.position.x, loc.position.y, loc.position.z));
+                            E::DataBlockLoaded(loc) => {
+                                told.loaded.push(godot_vector3i_from_core(loc.position));
                             }
-                            voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::DataBlockUnloaded(loc) => {
-                                self.signals().block_unloaded().emit(godot::builtin::Vector3i::new(loc.position.x, loc.position.y, loc.position.z));
+                            E::DataBlockUnloaded(loc) => {
+                                told.unloaded.push(godot_vector3i_from_core(loc.position));
                             }
-                            voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::MeshBlockEntered(upload) => {
+                            E::MeshBlockEntered(upload) => {
                                 let p = upload.key().location.position_in_blocks;
-                                self.signals().mesh_block_entered().emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.mesh_entered
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
-                            voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::MeshBlockExited(loc) => {
+                            E::MeshBlockExited(loc) => {
                                 let p = loc.position_in_blocks;
-                                self.signals().mesh_block_exited().emit(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                                told.mesh_exited
+                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
                             }
                             // The reducer advanced the stored topology revision and
                             // refreshed the transition masks. Nothing here shows a
                             // change of topology, so there is nothing to apply.
-                            voxel_core::terrain::voxel_terrain_core::VoxelTerrainEvent::RenderTopologyChanged(_) => {}
+                            E::RenderTopologyChanged(_) => {}
                             _ => {}
                         }
                     }
-                    // Script overrides run once the core borrow ended.
-                    for info in entered {
-                        self.on_data_block_entered(info);
-                    }
-                    events
+                    (events, told)
                 }
                 Err(error) => {
                     godot_error!("VoxelTerrain.process: core rejected the viewer update: {error}");
@@ -1606,16 +1637,40 @@ impl INode3D for VoxelTerrain {
                 }
             };
             (
-                reduce_render_events(&mut self.render_state, events),
+                reduce_render_events(&mut self.render_state, events.0),
                 edited_areas,
+                events.1,
             )
         };
-        // Scripts run only after the terrain core borrow ends.
-        if self.area_edit_notification_enabled_value {
-            for area in edited_areas {
-                let origin = godot_vector3i_from_core(area.position);
-                let size = godot_vector3i_from_core(area.size);
-                self.on_area_edited(origin, size);
+        // Godot runs each handler and each script override at once, and they
+        // may read this terrain. The guard of the base holds no borrow of it
+        // for as long as they run.
+        {
+            let mut gd = self.to_gd();
+            let _base = self.base_mut();
+            for p in told.loaded {
+                gd.signals().block_loaded().emit(p);
+            }
+            for p in told.unloaded {
+                gd.signals().block_unloaded().emit(p);
+            }
+            for p in told.mesh_entered {
+                gd.signals().mesh_block_entered().emit(p);
+            }
+            for p in told.mesh_exited {
+                gd.signals().mesh_block_exited().emit(p);
+            }
+            // A script override is reached through the engine, which holds
+            // no borrow of the terrain while it runs.
+            if gd.get_script().is_some() {
+                for info in told.entered {
+                    gd.call("_on_data_block_entered", &[info.to_variant()]);
+                }
+                if tell_areas {
+                    for (origin, size) in edited_areas {
+                        gd.call("_on_area_edited", &[origin.to_variant(), size.to_variant()]);
+                    }
+                }
             }
         }
 
@@ -3900,7 +3955,7 @@ impl VoxelTerrain {
         let clamped = distance.max(0);
         self.max_view_distance_value = clamped;
         if let Some(core) = self.core.as_mut() {
-            core.max_view_distance_voxels = clamped;
+            core.set_max_view_distance_voxels(clamped);
         }
     }
 

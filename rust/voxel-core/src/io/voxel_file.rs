@@ -158,6 +158,9 @@ impl VoxelFile for StdVoxelFile {
         self.file.set_len(len)
     }
 
+    // Hands the bytes to the system, and no more. A journal commit that
+    // ends here survives the end of a process, not a loss of power: only
+    // `replace_contents` syncs, before it renames.
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
     }

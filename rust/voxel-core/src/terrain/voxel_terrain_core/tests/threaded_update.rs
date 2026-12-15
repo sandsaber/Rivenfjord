@@ -168,3 +168,80 @@ fn limited_ticks_keep_fifo_ownership_and_finish_the_same_frontier() {
     core.try_process(&[]).unwrap();
     core.shutdown_and_flush().unwrap();
 }
+
+#[test]
+fn an_upload_an_edit_superseded_takes_no_slot_of_the_upload_budget() {
+    let mut core = generated_core();
+    core.set_threaded_update_enabled(true).unwrap();
+    for _ in 0..8 {
+        tick(&mut core);
+    }
+    // Two blocks apart: an edit of the first leaves the mesh of the second
+    // valid.
+    let first = Vector3i::new(-1, 0, 0);
+    let second = Vector3i::new(1, 0, 0);
+    let applied = |core: &VoxelTerrainCore, pos: Vector3i| core.mesh_maps[0][&pos].applied_revision;
+    let requested =
+        |core: &VoxelTerrainCore, pos: Vector3i| core.mesh_maps[0][&pos].requested_revision;
+    assert_eq!(applied(&core, first), requested(&core, first));
+    assert_eq!(applied(&core, second), requested(&core, second));
+    // Both blocks remesh, and both results wait for the owner.
+    for pos in [first, second] {
+        core.try_edit_voxel(42, pos * 16 + Vector3i::splat(8), ChannelId::Type.index())
+            .unwrap()
+            .unwrap();
+    }
+    core.try_process(&[viewer()]).unwrap();
+    core.wait_for_pending_tasks();
+    core.task_runner
+        .try_drain_completed_into(&mut core.raw_completion_inbox)
+        .unwrap();
+    core.try_normalize_raw_completions().unwrap();
+    // The meshes of level 0. Higher levels cover the first block as well.
+    let block_of = |completion: &DurableCompletion| match completion {
+        DurableCompletion::MeshFinished { output, .. } => {
+            let location = output.upload().key().location;
+            (location.lod_index == 0).then_some(location.position_in_blocks)
+        }
+        _ => None,
+    };
+    // The result of the first block comes ahead of the second one, and an
+    // edit supersedes it before the owner applies anything.
+    // The result of the first block comes first, the one of the second block
+    // right after it, and an edit supersedes the first before the owner
+    // applies anything.
+    let mut inbox = std::mem::take(&mut core.durable_completion_inbox);
+    let index = |inbox: &VecDeque<DurableCompletion>, pos: Vector3i| {
+        inbox
+            .iter()
+            .position(|completion| block_of(completion) == Some(pos))
+            .unwrap()
+    };
+    let (a, b) = (index(&inbox, first), index(&inbox, second));
+    let first_done = inbox.remove(a).unwrap();
+    let first_done_upload = match &first_done {
+        DurableCompletion::MeshFinished { output, .. } => output.upload().key().revision,
+        _ => unreachable!(),
+    };
+    let b = if b > a { b - 1 } else { b };
+    let second_done = inbox.remove(b).unwrap();
+    core.durable_completion_inbox = [first_done, second_done].into_iter().chain(inbox).collect();
+    core.try_edit_voxel(43, first * 16 + Vector3i::splat(8), ChannelId::Type.index())
+        .unwrap()
+        .unwrap();
+    assert!(requested(&core, first).unwrap() > first_done_upload);
+    let awaited = requested(&core, second);
+    core.set_mesh_upload_budget(1);
+    // The superseded result uploads nothing, so the other takes the slot.
+    core.try_process(&[viewer()]).unwrap();
+    assert_eq!(applied(&core, second), awaited);
+    assert_ne!(applied(&core, first), requested(&core, first));
+    core.set_mesh_upload_budget(0);
+    for _ in 0..8 {
+        tick(&mut core);
+    }
+    assert_eq!(applied(&core, first), requested(&core, first));
+    assert_eq!(applied(&core, second), requested(&core, second));
+    core.try_process(&[]).unwrap();
+    core.shutdown_and_flush().unwrap();
+}

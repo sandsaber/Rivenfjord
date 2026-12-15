@@ -414,9 +414,18 @@ impl VoxelAStarGrid3DGD {
             godot_error!("VoxelAStarGrid3D.set_region: size must be non-negative");
             return;
         }
+        let region = astar_region(box_);
+        if !voxel_core::terrain::region_is_searchable(region) {
+            godot_error!(
+                "VoxelAStarGrid3D.set_region: the region takes at most {} voxels within {} voxels of the origin",
+                voxel_core::terrain::MAX_REGION_CELLS,
+                voxel_core::terrain::MAX_REGION_COORDINATE
+            );
+            return;
+        }
         self.region = box_;
         if let Some(pathfinder) = self.pathfinder.as_mut() {
-            pathfinder.set_region(astar_region(box_));
+            pathfinder.set_region(region);
         }
     }
 

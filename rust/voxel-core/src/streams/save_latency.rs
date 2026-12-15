@@ -35,6 +35,13 @@ impl<S: VoxelStream> SaveLatencyStream<S> {
     pub fn set_latency_usec(&self, usec: u32) {
         self.latency_usec.store(usec, Ordering::Relaxed);
     }
+
+    fn wait(&self) {
+        let latency_usec = self.latency_usec();
+        if latency_usec > 0 {
+            std::thread::sleep(Duration::from_micros(u64::from(latency_usec)));
+        }
+    }
 }
 
 impl<S: VoxelStream> VoxelStream for SaveLatencyStream<S> {
@@ -43,10 +50,7 @@ impl<S: VoxelStream> VoxelStream for SaveLatencyStream<S> {
     }
 
     fn save_voxel_block(&self, query: VoxelSaveQuery<'_>) -> StreamResult<()> {
-        let latency_usec = self.latency_usec();
-        if latency_usec > 0 {
-            std::thread::sleep(Duration::from_micros(u64::from(latency_usec)));
-        }
+        self.wait();
         self.stream.save_voxel_block(query)
     }
 
@@ -58,6 +62,9 @@ impl<S: VoxelStream> VoxelStream for SaveLatencyStream<S> {
     }
 
     fn save_voxel_blocks(&self, queries: &[VoxelSaveQuery<'_>]) -> Vec<StreamResult<()>> {
+        for _ in queries {
+            self.wait();
+        }
         self.stream.save_voxel_blocks(queries)
     }
 
@@ -137,6 +144,24 @@ mod tests {
             .unwrap();
         assert!(start.elapsed() >= Duration::from_micros(20_000));
         assert_eq!(memory.len(), 1, "the block is saved after the wait");
+    }
+
+    #[test]
+    fn a_batch_takes_the_latency_of_each_of_its_blocks() {
+        let memory = Arc::new(crate::streams::MemoryStream::new());
+        let slow = SaveLatencyStream::new(memory.clone());
+        slow.set_latency_usec(20_000);
+        let buffer = VoxelBuffer::with_size(Vector3i::splat(16));
+        let queries: Vec<_> = (0..3)
+            .map(|x| VoxelSaveQuery::new(&buffer, Vector3i::new(x, 0, 0), 0))
+            .collect();
+        let start = Instant::now();
+        assert!(slow
+            .save_voxel_blocks(&queries)
+            .into_iter()
+            .all(|saved| saved.is_ok()));
+        assert!(start.elapsed() >= Duration::from_micros(60_000));
+        assert_eq!(memory.len(), 3);
     }
 
     #[test]

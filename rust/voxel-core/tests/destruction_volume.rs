@@ -302,6 +302,10 @@ fn material_contact_checks_a_local_patch_on_the_bearing_surface() {
 #[test]
 fn checked_device_distances_keep_cpu_occupancy_and_reject_a_bad_field() {
     use voxel_core::destruction::volume::BakePlan;
+    // The supplied distances come from the CPU path of the same mesh. So
+    // this pins the merge of what a device gives with the CPU winding, and
+    // not the arithmetic of either path: a wrong winding would pass here.
+    // The compute probe cross-checks the two against each other.
     let triangles = cube(V::splat(1.));
     let identity = fingerprint(&triangles);
     let mesh = Arc::new(SourceMesh::new(triangles).unwrap());

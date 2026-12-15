@@ -452,9 +452,12 @@ func _check_template_and_callback() -> void:
 		"extends VoxelInstanceLibraryMultiMeshItem",
 		"var removed: Array = []",
 		"var removed_from: Node = null",
+		"var read_name: String = ''",
 		"func _on_instance_removed(instancer, transform):",
 		"\tremoved.append(transform)",
 		"\tremoved_from = instancer",
+		"\t# The handler reads the item it is on.",
+		"\tread_name = get_item_name()",
 	])
 	callback_script.reload()
 	var callback_item: Resource = ClassDB.instantiate("VoxelInstanceLibraryMultiMeshItem")
@@ -482,6 +485,9 @@ func _check_template_and_callback() -> void:
 		if Vector2(transform.origin.x - 24.5, transform.origin.z - 24.5).length() >= 4.0:
 			all_inside = false
 	_ok(all_inside, "every instance it is told of stood inside the sphere")
+	_ok(
+		callback_item.get("read_name") == callback_item.get_item_name(),
+		"the handler reads the item it is on")
 
 
 func _persistence_terrain(kind: String, stream: Resource, items: Resource, height := -0.5,

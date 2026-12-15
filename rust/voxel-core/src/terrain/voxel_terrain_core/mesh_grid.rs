@@ -116,21 +116,45 @@ impl VoxelTerrainCore {
         Ok(())
     }
 
+    /// Set the greatest view distance in voxels. The octree distance is
+    /// clamped to it when it is set, so it is clamped again here: a lower
+    /// maximum takes effect without another request.
+    pub fn set_max_view_distance_voxels(&mut self, distance: i32) {
+        self.max_view_distance_voxels = distance.max(0);
+        if let Some(runtime) = &mut self.variable_lod {
+            let distance = runtime
+                .coordinator
+                .octree_view_distance()
+                .map(|radius| radius.min(self.max_view_distance_voxels));
+            runtime.coordinator.set_octree_view_distance(distance);
+        }
+    }
+
+    /// Whether a forest of `radius` fits the node and block budgets around
+    /// every paired viewer. With none, the one at the origin stands for the
+    /// viewers to come: otherwise an oversized distance would be committed
+    /// and fail every tick once a viewer arrives.
     pub(super) fn validate_live_forest(
         &self,
         settings: LodClipboxSettings,
         distance: Option<i32>,
     ) -> Result<(), CoordinatorError> {
-        if let (Some(runtime), Some(radius), Some(viewer)) =
-            (&self.variable_lod, distance, self.paired_viewers.last())
-        {
-            runtime.coordinator.validate_forest(
-                viewer.state.local_position_voxels,
-                settings,
-                radius,
-            )?;
+        let (Some(runtime), Some(radius)) = (&self.variable_lod, distance) else {
+            return Ok(());
+        };
+        if self.paired_viewers.is_empty() {
+            runtime
+                .coordinator
+                .validate_forest(Vector3i::zero(), settings, radius)
+        } else {
+            self.paired_viewers.iter().try_for_each(|viewer| {
+                runtime.coordinator.validate_forest(
+                    viewer.state.local_position_voxels,
+                    settings,
+                    radius,
+                )
+            })
         }
-        Ok(())
     }
 
     pub fn uses_octrees(&self) -> bool {

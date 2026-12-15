@@ -15591,6 +15591,24 @@ impl VoxelTerrainCore {
         Ok(())
     }
 
+    /// Whether applying `upload` now replaces the mesh of its block: its
+    /// revision is the one asked for and not the one in place.
+    fn mesh_upload_is_awaited(&self, upload: &MeshUploadSnapshot) -> bool {
+        if self.shutdown_epoch.is_some() {
+            return false;
+        }
+        let key = upload.key();
+        let lod = usize::from(key.location.lod_index);
+        self.mesh_maps.get(lod).is_some_and(|mesh_map| {
+            mesh_map
+                .get(&key.location.position_in_blocks)
+                .is_some_and(|entry| {
+                    entry.requested_revision == Some(key.revision)
+                        && entry.applied_revision != Some(key.revision)
+                })
+        })
+    }
+
     fn mesh_upload_will_publish(&self, upload: &MeshUploadSnapshot, dropped: bool) -> bool {
         if dropped {
             return false;
@@ -15852,7 +15870,12 @@ impl VoxelTerrainCore {
             let mut uploads = 0;
             for (index, completion) in self.durable_completion_inbox.iter().enumerate() {
                 if let DurableCompletion::MeshFinished { output, .. } = completion {
-                    if !output.dropped() && output.upload().has_built_payload() {
+                    // An upload that no longer replaces the mesh of its block
+                    // uploads nothing, so it takes no slot.
+                    if !output.dropped()
+                        && output.upload().has_built_payload()
+                        && self.mesh_upload_is_awaited(output.upload())
+                    {
                         uploads += 1;
                         if uploads == budget {
                             completion_count = index + 1;

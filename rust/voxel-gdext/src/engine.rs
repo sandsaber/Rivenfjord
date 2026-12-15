@@ -376,9 +376,10 @@ impl VoxelEngineGD {
         general.set("tasks", count_as_i64(stats.tasks));
         general.set("active_threads", count_as_i64(stats.active_threads));
         general.set("thread_count", count_as_i64(stats.thread_count));
-        // One name a thread, empty where the thread is idle.
+        // One name a thread, empty where the thread is idle. A pool resized
+        // down keeps running what its surplus threads started.
         let mut task_names = PackedStringArray::new();
-        task_names.resize(stats.thread_count);
+        task_names.resize(stats.thread_count.max(stats.running_task_names.len()));
         for (index, name) in stats.running_task_names.iter().enumerate() {
             task_names[index] = name.to_godot();
         }

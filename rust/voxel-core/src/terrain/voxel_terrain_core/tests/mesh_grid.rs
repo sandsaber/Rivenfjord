@@ -293,6 +293,79 @@ fn over_budget_live_octree_resize_keeps_the_old_grid_and_edit() {
         .is_modified());
 }
 
+/// A terrain of two levels whose finest level covers the whole radius, so
+/// that a radius of 576 voxels in blocks of 32 exceeds the node budget.
+fn octree_core() -> VoxelTerrainCore {
+    let generator = Arc::new(Flat {
+        height: 7.0,
+        ..Flat::default()
+    });
+    let mut data = VoxelData::new();
+    data.set_bounds(Box3i::new(Vector3i::splat(-2048), Vector3i::splat(4096)));
+    data.set_generator(Some(generator.clone()));
+    let settings = LodClipboxSettings {
+        data_block_size: 16,
+        mesh_block_size: 32,
+        lod_count: 2,
+        lod0_distance_voxels: 0,
+        secondary_distance_voxels: 16,
+        unload_hysteresis_blocks: 1,
+    };
+    VoxelTerrainCore::new_variable_lod(
+        data,
+        Arc::new(MemoryStream::new()),
+        MeshingDependency::new(Arc::new(TransvoxelMesher::new()), Some(generator)),
+        settings,
+    )
+    .unwrap()
+}
+
+fn octree_distance(core: &VoxelTerrainCore) -> Option<i32> {
+    core.variable_lod
+        .as_ref()
+        .unwrap()
+        .coordinator
+        .octree_view_distance()
+}
+
+#[test]
+fn an_oversized_octree_distance_is_refused_before_any_viewer_arrives() {
+    let mut core = octree_core();
+    core.max_view_distance_voxels = i32::MAX;
+    // No viewer is paired yet.
+    assert_eq!(
+        core.try_set_octree_view_distance(Some(576)),
+        Err(CoordinatorError::OctreeDemandTooLarge)
+    );
+    assert!(!core.uses_octrees());
+    core.try_set_octree_view_distance(Some(48)).unwrap();
+    assert!(core.uses_octrees());
+}
+
+#[test]
+fn a_lower_maximum_view_distance_takes_the_octree_distance_down_with_it() {
+    let mut core = octree_core();
+    core.max_view_distance_voxels = i32::MAX;
+    core.try_set_octree_view_distance(Some(48)).unwrap();
+    assert_eq!(octree_distance(&core), Some(48));
+    // A negative maximum counts as none, and a wider one raises nothing.
+    core.set_max_view_distance_voxels(32);
+    assert_eq!(
+        (core.max_view_distance_voxels, octree_distance(&core)),
+        (32, Some(32))
+    );
+    core.set_max_view_distance_voxels(-1);
+    assert_eq!(
+        (core.max_view_distance_voxels, octree_distance(&core)),
+        (0, Some(0))
+    );
+    core.set_max_view_distance_voxels(1_000);
+    assert_eq!(octree_distance(&core), Some(0));
+    // The wider maximum lets the distance be set again.
+    core.try_set_octree_view_distance(Some(48)).unwrap();
+    assert_eq!(octree_distance(&core), Some(48));
+}
+
 #[test]
 fn single_level_and_deep_lod_terrains_page_and_release_their_real_frontier() {
     for lod_count in [7, 23, 1] {

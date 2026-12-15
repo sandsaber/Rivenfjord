@@ -231,8 +231,9 @@ impl RivenVolumeGD {
         }
         self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
             let mut parts = Vec::new();
-            if let Some(hit) = impact {
-                parts = match hit {
+            let hit = impact.is_some();
+            if let Some(request) = impact {
+                parts = match request {
                     Impact::Contact {
                         center,
                         end,
@@ -250,12 +251,11 @@ impl RivenVolumeGD {
                         min_samples as usize,
                     )?,
                 };
-                if parts.is_empty() {
-                    return Ok(Output::new(volume));
-                }
             }
             let impact_pieces = parts.len();
             let impact_samples = parts.iter().map(Volume::solid_count).sum();
+            // A hit that took nothing may still free what an earlier
+            // rebuild had to leave attached, for want of fragments.
             if support_faces >= 0 && max_fragments > 0 {
                 parts.extend(volume.detach(
                     &boxes,
@@ -267,6 +267,10 @@ impl RivenVolumeGD {
                         ..Default::default()
                     },
                 )?);
+            }
+            // A hit that took nothing and freed nothing changes nothing.
+            if hit && parts.is_empty() {
+                return Ok(Output::new(volume));
             }
             let mut remaining = 3_000_000;
             let mut out = Output::remesh(volume, &mut remaining)?;
@@ -422,7 +426,10 @@ impl RivenVolumeGD {
             let reply = match rx.try_recv() {
                 Ok(reply) => reply,
                 Err(TryRecvError::Empty) => return 0,
-                Err(TryRecvError::Disconnected) => Err("destruction worker stopped"),
+                // A job that failed leaves the same disconnect as a stopped pool.
+                Err(TryRecvError::Disconnected) => {
+                    Err("destruction job did not finish: its worker stopped or it failed")
+                }
             };
             self.pending = None;
             self.publish(reply);
@@ -841,8 +848,16 @@ impl RivenVolumeGD {
     }
     #[func]
     fn fork_delta(&self, bytes: PackedByteArray) -> Option<Gd<Self>> {
-        let v = self.volume()?.fork_delta(bytes.as_slice()).ok()?;
-        Some(Self::from_output(Output::new(v)))
+        let volume = self.volume()?;
+        match volume.fork_delta(bytes.as_slice()) {
+            Ok(v) => Some(Self::from_output(Output::new(v))),
+            // Said here, where a log keeps it: this method makes no volume
+            // whose `error_message()` could carry it.
+            Err(error) => {
+                godot_error!("RivenVolume.fork_delta: {error}");
+                None
+            }
+        }
     }
     #[func]
     fn restore_delta(&mut self, bytes: PackedByteArray) -> bool {

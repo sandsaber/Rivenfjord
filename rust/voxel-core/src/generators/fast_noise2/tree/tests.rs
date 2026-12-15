@@ -75,6 +75,52 @@ fn rejects_malformed_and_unsupported_trees() {
 }
 
 #[test]
+fn accepts_the_ranges_upstream_accepts_and_bounds_the_work() {
+    // A terrace of no steps passes its source through, as upstream runs it,
+    // and a negative smoothness steps hard.
+    let plain = [8, 0];
+    let flat = [34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0];
+    let hard = [34, 0, 0, 0, 128, 63, 0, 0, 128, 191, 8, 0];
+    for bytes in [plain.as_slice(), flat.as_slice(), hard.as_slice()] {
+        assert!(Tree::from_bytes(bytes).is_ok(), "{bytes:?}");
+    }
+    for p in [[0.25, -0.5, 0.75], [2.5, 3.25, -4.5]] {
+        let source = Tree::from_bytes(&plain).unwrap().sample(1337, p);
+        assert_eq!(
+            Tree::from_bytes(&flat).unwrap().sample(1337, p).to_bits(),
+            source.to_bits()
+        );
+    }
+    // An exponent above the old limit of 1024 decodes; the work estimate
+    // refuses what would cost too much per sample.
+    let power = |pow: i32| {
+        let mut bytes = vec![36, 0];
+        bytes.extend_from_slice(&pow.to_le_bytes());
+        bytes.extend_from_slice(&[8, 0]);
+        bytes
+    };
+    assert!(Tree::from_bytes(&power(2)).is_ok());
+    assert!(Tree::from_bytes(&power(2_000)).is_ok());
+    assert_eq!(
+        Tree::from_bytes(&power(4_096)).unwrap_err(),
+        "encoded tree exceeds the evaluation limit"
+    );
+    assert_eq!(
+        Tree::from_bytes(&power(1)).unwrap_err(),
+        "invalid integer exponent"
+    );
+    assert_eq!(
+        Tree::from_bytes(&power(-1)).unwrap_err(),
+        "invalid integer exponent"
+    );
+    // An empty remap range divides by zero upstream.
+    let remap = [
+        23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 128, 63, 8, 0,
+    ];
+    assert_eq!(Tree::from_bytes(&remap).unwrap_err(), "empty input range");
+}
+
+#[test]
 fn bounds_depth_repeated_references_and_nested_fractals() {
     let mut deep = [40, 0].repeat(MAX_DEPTH - 1);
     deep.extend([8, 0]);

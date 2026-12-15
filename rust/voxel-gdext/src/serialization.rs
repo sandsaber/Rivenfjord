@@ -120,7 +120,10 @@ impl VoxelBlockSerializerGD {
         let mut data = Vec::new();
         match voxel_core::streams::block_serializer::serialize(&self.buffer, &mut data) {
             Ok(_) => PackedByteArray::from(data.as_slice()),
-            Err(_) => PackedByteArray::new(),
+            Err(error) => {
+                godot_error!("VoxelBlockSerializer.serialize failed: {error:?}");
+                PackedByteArray::new()
+            }
         }
     }
 
@@ -128,7 +131,13 @@ impl VoxelBlockSerializerGD {
     #[func]
     fn deserialize(&mut self, data: PackedByteArray) -> bool {
         let raw = data.as_slice();
-        voxel_core::streams::block_serializer::deserialize(raw, &mut self.buffer).is_ok()
+        match voxel_core::streams::block_serializer::deserialize(raw, &mut self.buffer) {
+            Ok(()) => true,
+            Err(error) => {
+                godot_error!("VoxelBlockSerializer.deserialize failed: {error:?}");
+                false
+            }
+        }
     }
 
     /// Serialize + LZ4-compress the internal buffer.
@@ -141,7 +150,10 @@ impl VoxelBlockSerializerGD {
             voxel_core::streams::compressed_data::Compression::Lz4,
         ) {
             Ok(_) => PackedByteArray::from(data.as_slice()),
-            Err(_) => PackedByteArray::new(),
+            Err(error) => {
+                godot_error!("VoxelBlockSerializer.serialize_compressed failed: {error:?}");
+                PackedByteArray::new()
+            }
         }
     }
 
@@ -149,8 +161,16 @@ impl VoxelBlockSerializerGD {
     #[func]
     fn decompress_and_deserialize(&mut self, data: PackedByteArray) -> bool {
         let raw = data.as_slice();
-        voxel_core::streams::block_serializer::decompress_and_deserialize(raw, &mut self.buffer)
-            .is_ok()
+        match voxel_core::streams::block_serializer::decompress_and_deserialize(
+            raw,
+            &mut self.buffer,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                godot_error!("VoxelBlockSerializer.decompress_and_deserialize failed: {error:?}");
+                false
+            }
+        }
     }
 
     // -----------------------------------------------------------------

@@ -156,6 +156,11 @@ impl Workers {
             }
         });
         let mut state = self.queue.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // The workers leave once this is set. A job admitted afterwards would
+        // only be dropped with the queue.
+        if state.closing {
+            return Err("destruction workers are stopping");
+        }
         let stats = &mut state.stats;
         if bytes > MAX_INPUT_BYTES - stats.input_bytes {
             stats.rejected_bytes += 1;
@@ -249,6 +254,22 @@ mod tests {
             .unwrap()
             .recv()
             .unwrap();
+    }
+
+    #[test]
+    fn a_pool_that_is_stopping_refuses_new_work() {
+        let workers = Workers::new(1).unwrap();
+        workers.queue.inner.lock().unwrap().closing = true;
+        assert_eq!(
+            workers.submit(|| 1).unwrap_err(),
+            "destruction workers are stopping"
+        );
+        assert_eq!(
+            workers.submit_sized(8, || 1).unwrap_err(),
+            "destruction workers are stopping"
+        );
+        assert_eq!(workers.stats().submitted, 0);
+        assert_eq!(workers.stats().input_bytes, 0);
     }
 
     #[test]
