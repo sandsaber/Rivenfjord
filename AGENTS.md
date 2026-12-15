@@ -27,7 +27,7 @@ A single Cargo workspace at `rust/`:
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox, block_serializer, region_file, fastnoise2_tree, destruction_archive). Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive). Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`vendor/`](rust/vendor/) | Copies of crates the port needs to differ from what crates.io publishes, taken through `[patch.crates-io]`. Kept as published but for a listed patch. | — |
 
@@ -126,18 +126,18 @@ checkout build it first via the driver:
 
 ```sh
 cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh          # builds library + runs all 19 checks
+./voxel-gdext/smoke_test/run_smoke_test.sh          # builds library + runs all 20 checks
 # (api_test, runtime paging, smoke scene, runtime correctness,
 #  3-LOD variable LOD, blocky terrain, voxel tools, graph function, instancer streaming,
 #  instancer library, instancer collision, mesher API, modifiers,
 #  LOD terrain API, blocky parity, type library, script classes,
-#  replication, persistence)
+#  replication, persistence, re-entrancy)
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # the build with the two script classes
 ```
 
 A plain build leaves out the script classes (a cargo feature, see the
 conventions below) and the driver skips their check; `--script-callbacks`
-builds with the feature and runs all nineteen. A check fails on the failures
+builds with the feature and runs all twenty. A check fails on the failures
 the scene reports, and on what only its log shows: a Rust panic, a GDScript
 error (it aborts the function it is in, so the assertions after it never
 run), a terrain that could not shut down, or instances left behind at exit.
@@ -186,8 +186,11 @@ with the `script-callbacks` feature), `replication.tscn` (the edited blocks
 of a server's terrain reaching a client as byte frames through a
 `VoxelTerrainReplicator`: only edited blocks, each revision once, a server
 with no player of its own that holds nothing without a viewer, a client
-keeping the frames of blocks it does not hold) and `persistence.tscn` (every stored property of every registered
-Resource and Node class survives a save and a load). A permanent check is a
+keeping the frames of blocks it does not hold), `persistence.tscn` (every stored property of every registered
+Resource and Node class survives a save and a load) and `reentrancy.tscn` (the handlers of
+the four lifecycle signals of a terrain, and a script's `_on_data_block_entered`
+and `_on_area_edited`, read the terrain and set a property of it while the terrain
+is updating). A permanent check is a
 `.tscn` with its `.gd` in the smoke project, listed in `run_smoke_test.sh`; a
 throwaway probe lives outside the repository.
 Requires `godot` (4.7+) on `PATH`.
@@ -231,7 +234,7 @@ driver runs.
   usage: no inspector shows it and no scene saves it. Every property also
   carries `#[export]`, and where upstream makes an exception,
   `#[var(usage_flags = [STORAGE])]` or `[EDITOR]` next to it.
-- **Use a bare identifier for a method rename.** In gdext 0.5.4
+- **Use a bare identifier for a method rename.** In gdext 0.5.6
   `#[func(rename = "name")]` includes the quotes in the registered name.
   Keep a virtual's Rust name unchanged so Godot adds the underscore.
   A separate wrapper with `#[func(gd_self, rename = generate_block)]`
