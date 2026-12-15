@@ -72,7 +72,11 @@ the CPU determines the final sign and distance. It also recomputes exact
 magnitudes at indices divisible by 257. A magnitude discrepancy above one
 quantum on a checked sample, or a sign mismatch outside the ambiguous band,
 rejects the result. Unchecked magnitudes are quantized from the device
-values. Validation samples the magnitudes, so it cannot establish exact
+values. The CPU search of a checked sample also applies the rule for a
+feature thinner than the pitch. An unchecked sample nine tenths of a cell
+or more from the surface keeps the device distance: the rule reaches less
+than nine tenths of a cell, so the CPU search could not change such a
+sample. Validation samples the magnitudes, so it cannot establish exact
 distance parity for an arbitrary model.
 
 The baker uses a fresh CPU volume on failure, including device, pipeline,
@@ -118,8 +122,9 @@ The second command runs [compute_check.gd](../demo/tools/compute_check.gd).
 Its `COMPUTE_CHECK` record covers complete resources. It compares all
 serialized samples with a CPU bake, requires matching signs and a maximum
 distance difference of one quantum, then reloads the template. The cases
-include both torus grids, a reflected cylinder, a box, a larger box that
-must fall back to CPU and an open plane that must fail. Without
+include both torus grids, a reflected cylinder, a box, an open sheet, which
+bakes to the solid behind its drawn side, and a larger box that must fall
+back to CPU. Without
 `--require-gpu`, a headless run exercises the CPU fallback. A passing GPU
 run requires `hardware: true` and a GPU bake for each in-budget case.
 
@@ -240,6 +245,47 @@ extra repeated input. Median sums across three processes were 238.072 ms
 for CPU preparation and 67.668 ms for the compute path. These sums omit
 benchmark checks between calls and are specific to ten uncached source
 variants. Reusing a previously baked resource avoids the work entirely.
+
+### Complete templates on Godot 4.8
+
+The same check ran with `--require-gpu` on Godot 4.8 stable `6b1d9928d` in
+three fresh release processes on the display harness of the benchmark
+protocol. All three passed on the hardware device (Vulkan 1.4.363, Forward
+Mobile), and every in-budget case was baked on the device. Each cell is
+the median over the processes.
+
+| Model | Samples | CPU miss (ms) | First call per model (ms) | Warm GPU (ms) | Of which verification | GPU alone | CPU miss / warm GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Torus, 0.085 m | 15,360 | 3.199 | 66.926 | 1.650 | 0.594 | 0.553 | 1.9× |
+| Torus, 0.052 m | 45,360 | 3.403 | 2.040 | 1.831 | 0.580 | 0.717 | 1.9× |
+| Reflected cylinder | 5,850 | 2.146 | 0.840 | 0.669 | 0.338 | 0.135 | 3.2× |
+| Box | 2,744 | 0.676 | 0.465 | 0.344 | 0.211 | 0.052 | 2.0× |
+| Open sheet | 5,408 | 1.282 | 0.581 | 0.513 | 0.346 | 0.054 | 2.5× |
+
+Only the first row's first call creates the device and its pipeline. The
+out-of-budget box took 4.45 ms on the CPU.
+
+Against the 4.7.2 table a CPU miss takes a quarter of the time on the
+small torus grid (12.809 → 3.199 ms) and a tenth on the large one
+(34.637 → 3.403 ms): the bake shares its grid between threads once one
+thread would have more than two milliseconds of it, and it searches only
+the samples a device bake does not settle. The warm device path moved by
+less than a millisecond either way: 0.38 ms slower on the small torus,
+0.62 ms faster on the large one, 0.22 ms slower on the cylinder and
+0.16 ms on the box. Its verification includes the CPU search that the
+rule for features thinner than the pitch needs, and until this build that
+search repeated a whole bake on one thread. In one process before the
+change it took a median of 10.2 ms on the small torus grid and 22.4 ms on
+the large one; in the first process after it, 0.56 and 0.62 ms. The
+device keeps a lead of 1.9–3.2× on these models. A cache hit and a warm
+device bake both finish within two milliseconds, so what matters for
+latency is to prepare a template once and reuse it.
+
+A model of 9,216 triangles is beyond the device budget. Its bake runs on
+the CPU workers: in the `voxelize` workload of the
+[goal measurement](benchmarks/teardown/README.md) an uncached bake took a
+median of 25–29 ms and a 95th percentile of 30–32 ms, and a cached one
+1.5–1.6 ms.
 
 ### Kernel probe
 
