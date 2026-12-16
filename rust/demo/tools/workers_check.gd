@@ -104,6 +104,18 @@ func _run() -> void:
 	var end := _read()
 	_check(end.completed == drained.completed and end.pending_mesh_bytes == 0
 		and end.discarded_mesh_bytes > drained.discarded_mesh_bytes, "Abandoned output leaked")
+	# poll_wait answers as poll does, after waiting for the job: a negative
+	# time waits for none, and a long one is cut at a tenth of a second.
+	var waited := RivenVolume.new()
+	_check(waited.prepare(box, Vector3.ONE, 0.125, 1, false, true), "Preparation rejected")
+	_check(waited.poll_wait(-1) >= 0, "A negative wait did not answer like poll")
+	var began := Time.get_ticks_usec()
+	var state := 0
+	while state == 0 and Time.get_ticks_usec() - began < 200000:
+		state = waited.poll_wait(100000)
+	_check(state == 1 and waited.is_ready(), "A wait did not end in a ready field")
+	_check(Time.get_ticks_usec() - began <= 110000, "A wait lasted past a tenth of a second")
+	_check(waited.poll_wait(1000) == 1 and waited.poll() == 1, "poll_wait after completion does not answer like poll")
 	if not broken:
 		print("WORKERS PASS ", JSON.stringify(window))
 	quit(int(broken))
