@@ -144,6 +144,9 @@ impl ExpressionNode {
     }
 }
 
+/// Recurses as deep as the tree: at most `expression_parser::MAX_DEPTH` nodes,
+/// because the parser refuses a deeper one. That is what lets an expression be
+/// evaluated on a thread with a small stack.
 fn eval_node(node: &AstNode, vars: &[(String, usize)], inputs: &[f32]) -> f32 {
     use expression_parser::{Node as AstNode, Op};
     match node {
@@ -251,5 +254,30 @@ mod tests {
         let node = ExpressionNode::new("1 / 0.001", &[]).unwrap();
         let v = node.evaluate(&[]);
         assert!(v.is_finite() && v > 0.0, "should be finite positive: {v}");
+    }
+
+    #[test]
+    fn expression_parser_depth_limit_evaluates_on_a_256_kib_stack() {
+        // The deepest sum the parser admits: 256 summands, so 256 nested
+        // evaluations. The node is built and dropped on that stack too, where
+        // the parser's constant folder and the drop recurse as deep.
+        let terms = expression_parser::MAX_DEPTH as usize;
+        let text = format!("x+{}1", "1+".repeat(terms - 2));
+        let one_deeper = format!("x+{}1", "1+".repeat(terms - 1));
+        assert!(
+            ExpressionNode::new(&one_deeper, &[("x", 0)]).is_err(),
+            "one summand more is past the limit"
+        );
+        let value = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let node = ExpressionNode::new(&text, &[("x", 0)]).unwrap();
+                node.evaluate(&[1.0])
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        // 1 for x, and one for each of the other summands.
+        assert_eq!(value, terms as f32);
     }
 }
