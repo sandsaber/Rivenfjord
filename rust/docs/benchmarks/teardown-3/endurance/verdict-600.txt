@@ -1,0 +1,40 @@
+
+=== goals3-endurance600-endurance-smooth-1920x1080-1.json =================
+  adapter='AMD Radeon 8060S Graphics (RADV STRIX_HALO)' mode='smooth' requested=600.0 s + 2.0 s warm-up wall=600.0 s
+  run: process_check=True watch_amdgpu=True label='goals3-endurance600' batch=1ea038b0 planned_trials=1
+  t is the trial clock (starts after warm-up); circuit k (0-based) spans [30k, 30k+30) s.
+  Levels sit at the circuit's matching point. dLoads/dUnload/dMesh are what the circuit
+  streamed, between its point and the next one (the last circuit runs to the final sample).
+  objQ/objR/pend are the destruction queue; objPk* and peak_rss are lifetime highs (ratchet).
+  loop      t_s   phase   blocks   meshed    rssMiB   vidMiB    objs  orph  bod  fBod  tasks  wrk  objQ  objR  pendMiB  objQpk  objRpk  pendPkMiB   fQpk  dLoads   dUnl  dMesh
+     1     0.00   start    1,658      323     886.3     90.3   5,276     0    0     0      0    0     0     0     0.00       0       0       0.00      0  12,504 12,174  6,272
+     2    30.05    edit    1,988      423     911.3     93.4   5,680     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     3    60.09    edit    1,988      423     916.0     93.4   5,687     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     4    90.13    edit    1,988      423     918.0     93.4   5,687     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     5   120.18    edit    1,988      423     920.2     93.4   5,685     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     6   150.23    edit    1,988      423     922.0     93.4   5,678     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     7   180.28    edit    1,988      423     923.1     93.4   5,685     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     8   210.32    edit    1,988      423     923.3     93.5   5,695     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     9   240.37    edit    1,988      423     925.2     93.5   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    10   270.42    edit    1,988      423     926.2     93.5   5,696     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    11   300.47    edit    1,988      423     927.0     93.5   5,684     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    12   330.02    edit    1,988      423     927.5     93.5   5,685     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    13   360.07    edit    1,988      423     929.2     93.5   5,675     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    14   390.12    edit    1,988      423     931.0     93.4   5,685     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    15   420.18    edit    1,988      423     931.9     93.6   5,691     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    16   450.22    edit    1,988      423     932.8     93.4   5,691     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    17   480.28    edit    1,988      423     933.7     93.4   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    18   510.33    edit    1,988      423     934.6     93.4   5,690     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    19   540.40    edit    1,988      423     937.8     93.4   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    20   570.44    edit    1,988      423     938.0     93.4   5,690     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+  work totals: cuts=1189 repairs=1189 circuits=20 distance=40,419.3 m  (per-circuit cut and repair counts are not in the report)
+  Verdict — goal: no rise after the first three loops. Reference: circuit 3, t=60.09 s. 17 later circuits: 4..20.
+            metric    reference    later max       spread    tolerance         exceed
+   resident blocks        1,988        1,988            0           22           none
+     meshed blocks          423          423            0            6           none
+               RSS        916.0        938.0         19.9         25.2           none
+      video memory         93.4         93.6          0.2         16.9           none
+           objects        5,687        5,697           22           61           none
+      orphan nodes            0            0            0            2           none
+    physics bodies            1            1            0            2           none
+  PASS: no metric rises above tolerance in circuits 4..20. One trial is one observation, not a verdict: every repeat of the workload must meet the goal.

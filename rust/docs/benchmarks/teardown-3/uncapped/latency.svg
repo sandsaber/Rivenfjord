@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="460" viewBox="0 0 1250 460" role="img" aria-labelledby="title description">
+<title id="title">Frame time distribution</title><desc id="description">AMD Radeon 8060S Graphics (RADV STRIX_HALO). Median, p95, p99, p99.9 and maximum · log scale in ms.</desc>
+<rect width="100%" height="100%" fill="#f7fafb"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#20354b">
+<text x="25" y="34" font-size="23" font-weight="bold">Frame time distribution</text>
+<text x="25" y="61" fill="#48657c">AMD Radeon 8060S Graphics (RADV STRIX_HALO)  ·  Median, p95, p99, p99.9 and maximum · log scale in ms</text>
+<path d="M473.0 101 V430" stroke="#d7e2e8"/>
+<text x="473.0" y="91" text-anchor="middle">0.5</text>
+<path d="M580.5 101 V430" stroke="#d7e2e8"/>
+<text x="580.5" y="91" text-anchor="middle">1</text>
+<path d="M688.0 101 V430" stroke="#d7e2e8"/>
+<text x="688.0" y="91" text-anchor="middle">2</text>
+<path d="M795.5 101 V430" stroke="#d7e2e8"/>
+<text x="795.5" y="91" text-anchor="middle">4</text>
+<path d="M903.0 101 V430" stroke="#d7e2e8"/>
+<text x="903.0" y="91" text-anchor="middle">8</text>
+<path d="M1010.5 101 V430" stroke="#d7e2e8"/>
+<text x="1010.5" y="91" text-anchor="middle">16</text>
+<path d="M1118.0 101 V430" stroke="#d7e2e8"/>
+<text x="1118.0" y="91" text-anchor="middle">32</text>
+<text x="25" y="128" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="128">collapse / smooth · 1920×1080 · 16s + 2s warm-up</text>
+<path d="M636.3 124 H1031.3" stroke="#128574" stroke-width="2"/>
+<circle cx="636.3" cy="124" r="7" fill="#128574" stroke="white"><title>p50 1.433 ms</title></circle>
+<circle cx="784.6" cy="124" r="5" fill="#128574" stroke="white"><title>p95 3.728 ms</title></circle>
+<circle cx="837.8" cy="124" r="5" fill="#128574" stroke="white"><title>p99 5.254 ms</title></circle>
+<circle cx="964.3" cy="124" r="4" fill="#128574" stroke="white"><title>p999 11.877 ms</title></circle>
+<circle cx="1031.3" cy="124" r="3" fill="#128574" stroke="white"><title>max 18.293 ms</title></circle>
+<text x="1135" y="128" font-weight="bold">p99 5.25 ms</text>
+<text x="25" y="172" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="172">debris / smooth · 1920×1080 · 16s + 2s warm-up</text>
+<path d="M636.3 168 H1023.0" stroke="#128574" stroke-width="2"/>
+<circle cx="636.3" cy="168" r="7" fill="#128574" stroke="white"><title>p50 1.433 ms</title></circle>
+<circle cx="784.3" cy="168" r="5" fill="#128574" stroke="white"><title>p95 3.721 ms</title></circle>
+<circle cx="834.7" cy="168" r="5" fill="#128574" stroke="white"><title>p99 5.150 ms</title></circle>
+<circle cx="936.1" cy="168" r="4" fill="#128574" stroke="white"><title>p999 9.902 ms</title></circle>
+<circle cx="1023.0" cy="168" r="3" fill="#128574" stroke="white"><title>max 17.342 ms</title></circle>
+<text x="1135" y="172" font-weight="bold">p99 5.15 ms</text>
+<text x="25" y="216" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="216">edit / smooth · 1920×1080 · 16s + 2s warm-up</text>
+<path d="M616.3 212 H945.3" stroke="#128574" stroke-width="2"/>
+<circle cx="616.3" cy="212" r="7" fill="#128574" stroke="white"><title>p50 1.260 ms</title></circle>
+<circle cx="704.1" cy="212" r="5" fill="#128574" stroke="white"><title>p95 2.219 ms</title></circle>
+<circle cx="881.2" cy="212" r="5" fill="#128574" stroke="white"><title>p99 6.950 ms</title></circle>
+<circle cx="918.9" cy="212" r="4" fill="#128574" stroke="white"><title>p999 8.863 ms</title></circle>
+<circle cx="945.3" cy="212" r="3" fill="#128574" stroke="white"><title>max 10.508 ms</title></circle>
+<text x="1135" y="216" font-weight="bold">p99 6.95 ms</text>
+<text x="25" y="260" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="260">explore / smooth · 1920×1080 · 36s + 2s warm-up</text>
+<path d="M620.7 256 H953.8" stroke="#128574" stroke-width="2"/>
+<circle cx="620.7" cy="256" r="7" fill="#128574" stroke="white"><title>p50 1.296 ms</title></circle>
+<circle cx="678.9" cy="256" r="5" fill="#128574" stroke="white"><title>p95 1.886 ms</title></circle>
+<circle cx="722.9" cy="256" r="5" fill="#128574" stroke="white"><title>p99 2.505 ms</title></circle>
+<circle cx="826.4" cy="256" r="4" fill="#128574" stroke="white"><title>p999 4.881 ms</title></circle>
+<circle cx="953.8" cy="256" r="3" fill="#128574" stroke="white"><title>max 11.100 ms</title></circle>
+<text x="1135" y="260" font-weight="bold">p99 2.50 ms</text>
+<text x="25" y="304" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="304">save / smooth · 1920×1080 · 16s + 2s warm-up</text>
+<path d="M618.4 300 H962.6" stroke="#128574" stroke-width="2"/>
+<circle cx="618.4" cy="300" r="7" fill="#128574" stroke="white"><title>p50 1.277 ms</title></circle>
+<circle cx="713.1" cy="300" r="5" fill="#128574" stroke="white"><title>p95 2.352 ms</title></circle>
+<circle cx="897.9" cy="300" r="5" fill="#128574" stroke="white"><title>p99 7.742 ms</title></circle>
+<circle cx="924.1" cy="300" r="4" fill="#128574" stroke="white"><title>p999 9.163 ms</title></circle>
+<circle cx="962.6" cy="300" r="3" fill="#128574" stroke="white"><title>max 11.751 ms</title></circle>
+<text x="1135" y="304" font-weight="bold">p99 7.74 ms</text>
+<text x="25" y="348" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="348">stream / smooth · 1920×1080 · 36s + 2s warm-up</text>
+<path d="M549.3 344 H996.0" stroke="#128574" stroke-width="2"/>
+<circle cx="549.3" cy="344" r="7" fill="#128574" stroke="white"><title>p50 0.818 ms</title></circle>
+<circle cx="677.1" cy="344" r="5" fill="#128574" stroke="white"><title>p95 1.864 ms</title></circle>
+<circle cx="767.1" cy="344" r="5" fill="#128574" stroke="white"><title>p99 3.332 ms</title></circle>
+<circle cx="911.5" cy="344" r="4" fill="#128574" stroke="white"><title>p999 8.450 ms</title></circle>
+<circle cx="996.0" cy="344" r="3" fill="#128574" stroke="white"><title>max 14.572 ms</title></circle>
+<text x="1135" y="348" font-weight="bold">p99 3.33 ms</text>
+<text x="25" y="392" fill="#128574" font-weight="bold">Measured</text>
+<text x="112" y="392">voxelize / smooth · 1920×1080 · 16s + 2s warm-up</text>
+<path d="M601.9 388 H1000.8" stroke="#128574" stroke-width="2"/>
+<circle cx="601.9" cy="388" r="7" fill="#128574" stroke="white"><title>p50 1.148 ms</title></circle>
+<circle cx="901.8" cy="388" r="5" fill="#128574" stroke="white"><title>p95 7.936 ms</title></circle>
+<circle cx="924.6" cy="388" r="5" fill="#128574" stroke="white"><title>p99 9.194 ms</title></circle>
+<circle cx="967.3" cy="388" r="4" fill="#128574" stroke="white"><title>p999 12.108 ms</title></circle>
+<circle cx="1000.8" cy="388" r="3" fill="#128574" stroke="white"><title>max 15.031 ms</title></circle>
+<text x="1135" y="392" font-weight="bold">p99 9.19 ms</text>
+</g></svg>

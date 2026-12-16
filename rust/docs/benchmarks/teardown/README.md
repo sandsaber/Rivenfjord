@@ -12,7 +12,9 @@ trials ran, and every one passed the checks of its workload.
 
 The [second measurement](../teardown-2/README.md) stands against the same
 goals for the build that took the frame after a request, and the shaders
-of the first cut, out of the way of a cut.
+of the first cut, out of the way of a cut; the
+[third](../teardown-3/README.md) for the build that builds the collider of
+a cut in the frame that shows it, with the sixth goal measured.
 
 ## Protocol
 

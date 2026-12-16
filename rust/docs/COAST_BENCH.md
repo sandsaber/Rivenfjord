@@ -330,7 +330,8 @@ was the longest frame of such a trial at a cap: 41–46 ms in the
 the first launch of a game (the same trial run again on the same folder
 had no frame above 18 ms). The demo draws the materials of a publication
 while it loads now, and the longest frame of `edit` and `save` is 16.9–17.6 ms
-in the [second](benchmarks/teardown-2/README.md). A game that does not
+in the [second](benchmarks/teardown-2/README.md) and 16.9–17.2 ms in the
+[third](benchmarks/teardown-3/README.md). A game that does not
 draw them pays the compilation in its first cut: the maximum of a capped
 trial measures what the measured build does about it, and a report should
 say which of the two it shows.
@@ -348,6 +349,13 @@ in the physics server. The exit code is 0 when nothing rises, 1 when
 something does, and 2 when the report cannot be judged: fewer than four
 circuits, a trial that failed, a software viewport, or a run without the
 process check.
+
+The [third goal measurement](benchmarks/teardown-3/README.md#nothing-accumulates)
+is the first with this workload on the GPU. Its twenty circuits pass the
+rule, and its resident memory rose 1.3 MiB a circuit without one fall:
+the tolerance admits that for twenty-three circuits. A pass is the rule
+met in the circuits a trial ran; read the RSS column of the table before
+calling the goal met.
 
 ## Read and compare
 
