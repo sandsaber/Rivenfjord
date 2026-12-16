@@ -17,10 +17,10 @@ build against the [goals of the guide](../COAST_BENCH.md#product-goals):
 seven workloads uncapped and five at a cap of 60 on a private headless
 gamescope, with the latency before and after the publication budget.
 
-The [second measurement](teardown-2/README.md) is the standing of the
-current build: a stroke waits for its job inside its frame, a cut is on
-screen before its colliders are built, and the demo draws the shaders of
-a publication while it loads. A cut on the wall is seen 16.6 ms after its
+The [second measurement](teardown-2/README.md) is the newest record, of
+the build it names: a stroke waits for its job inside its frame, a cut is on
+screen before its colliders are built, and the demo draws the shaders of a
+publication while it loads. A cut on the wall is seen 16.6 ms after its
 request at a cap of 60, where the first measurement had 33.2 ms.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at

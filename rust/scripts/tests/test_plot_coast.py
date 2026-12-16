@@ -76,6 +76,59 @@ class PlotterReading(unittest.TestCase):
         # A stroke is seen before its collider is built; the two are kept apart.
         self.assertEqual((records[0]["collide_p50"], records[0]["collide_p95"]), (35.0, 36.0))
 
+    def test_broken_timing_lists_are_rejected(self):
+        # A short or corrupt list would print as a blank cell or as a number.
+        for name, values in (("edit_to_next_frame", [20.0, 30.0]),
+                             ("edit_to_collider", [float("nan"), 30.0, 40.0, 50.0, 60.0]),
+                             ("edit_to_publish", [-5.0, 30.0, 40.0, 50.0, 60.0]),
+                             ("collapse_to_idle", [800.0] * 4),
+                             ("edit_to_publish", "16.6")):
+            report = self.write("broken.json", scenario="edit", mode="smooth", success=True,
+                                timings_ms={name: {"p50_p95_p99_p999_max": values}})
+            with self.subTest(name=name, values=values), self.assertRaisesRegex(ValueError, f"five finite {name}"):
+                plotter.read([report])
+
+    def test_a_collider_before_the_next_frame_is_rejected(self):
+        # The actor is at rest no earlier than the update after its publication.
+        timing = {"edit_to_next_frame": {"p50_p95_p99_p999_max": [33.0, 34.0, 40.0, 50.0, 60.0]},
+                  "edit_to_collider": {"p50_p95_p99_p999_max": [16.6, 34.0, 40.0, 50.0, 60.0]}}
+        report = self.write("order.json", scenario="edit", mode="smooth", success=True, timings_ms=timing)
+        with self.assertRaisesRegex(ValueError, "edit_to_collider before edit_to_next_frame"):
+            plotter.read([report])
+        # Equal is the cut whose colliders are built inside its frame interval.
+        timing["edit_to_collider"]["p50_p95_p99_p999_max"][0] = 33.0
+        report = self.write("order.json", scenario="edit", mode="smooth", success=True, timings_ms=timing)
+        ((_, records),) = plotter.read([report])[0].items()
+        self.assertEqual(records[0]["collide_p50"], 33.0)
+
+    def test_a_timing_of_some_trials_only_is_rejected(self):
+        # The median of the one trial that carries a timing would pass for the lane's value.
+        five = {"p50_p95_p99_p999_max": [16.6] * 5}
+        first = self.write("one.json", scenario="edit", mode="smooth", success=True,
+                           timings_ms={"edit_to_next_frame": five, "edit_to_collider": five})
+        second = self.write("two.json", scenario="edit", mode="smooth", success=True,
+                            timings_ms={"edit_to_next_frame": five})
+        with self.assertRaisesRegex(ValueError, "carries edit_to_collider in some trials only"):
+            plotter.read([first, second])
+        # Trials that all lack a timing are a workload without it.
+        third = self.write("three.json", scenario="edit", mode="smooth", success=True, timings_ms={})
+        fourth = self.write("four.json", scenario="edit", mode="smooth", success=True)
+        ((_, records),) = plotter.read([third, fourth])[0].items()
+        self.assertEqual((records[0]["next_p50"], records[0]["collide_p50"]), (None, None))
+
+    def test_the_report_names_the_collider_latency_for_what_it_is(self):
+        # The column is the request to the actor at rest, not the time its colliders took.
+        five = {"p50_p95_p99_p999_max": [16.6] * 5}
+        after = self.write("edit.json", scenario="edit", mode="smooth", success=True,
+                           timings_ms={"edit_to_next_frame": five, "edit_to_collider": five})
+        out = self.root / "out"
+        with patch.object(sys, "argv", ["plot-coast.py", "--after", str(after), "--output", str(out)]):
+            plotter.main()
+        report = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("To collider p50 ms", report)
+        self.assertNotIn("Collider p50 ms", report)
+        self.assertIn("first update with the actor at rest", report)
+
     def test_legacy_reports_group_by_the_requested_duration(self):
         # Measured wall times straddling a 0.1 s boundary must not split the lane.
         first = self.write("before.json", wall_seconds=60.06)

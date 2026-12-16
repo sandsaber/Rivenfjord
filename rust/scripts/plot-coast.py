@@ -45,12 +45,25 @@ def required(data, name, path):
     return data[name]
 
 
+def timing_percentiles(timing, name, path):
+    """Five finite, non-negative values of one timing; none when the report lacks the timing."""
+    entry = timing.get(name)
+    values = entry.get("p50_p95_p99_p999_max") if isinstance(entry, dict) else None
+    if values is None:
+        return []
+    if (not isinstance(values, list) or len(values) != 5
+            or not all(isinstance(x, (int, float)) and math.isfinite(x) and x >= 0 for x in values)):
+        raise ValueError(f"{path} lacks five finite {name} values")
+    return values
+
+
 def read(paths, require_process_check=False):
     groups = defaultdict(list)
     identities = set()
     caps = set()
     binaries = set()
     batches = {}
+    timings = defaultdict(list)
     for path in dict.fromkeys(map(Path.resolve, files(paths))):
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or "average_fps" not in data:
@@ -98,13 +111,20 @@ def read(paths, require_process_check=False):
         work = data.get("work", {})
         phases = data.get("phases", [])
         impacts = [p for p in phases if p["phase"] == "impact"]
-        publish = (timing.get("edit_to_publish") or {}).get("p50_p95_p99_p999_max") or []
-        # From an accepted brush request to the next frame after publication,
-        # to the actor at rest with the collider of the cut, and from a wave
-        # of cuts to bodies at rest.
-        following = (timing.get("edit_to_next_frame") or {}).get("p50_p95_p99_p999_max") or []
-        colliding = (timing.get("edit_to_collider") or {}).get("p50_p95_p99_p999_max") or []
-        settling = (timing.get("collapse_to_idle") or {}).get("p50_p95_p99_p999_max") or []
+        # From an accepted brush request to the changed signal, to the next
+        # frame after publication, to the actor at rest with the collider of
+        # the cut, and from a wave of cuts to bodies at rest.
+        publish = timing_percentiles(timing, "edit_to_publish", path)
+        following = timing_percentiles(timing, "edit_to_next_frame", path)
+        colliding = timing_percentiles(timing, "edit_to_collider", path)
+        settling = timing_percentiles(timing, "collapse_to_idle", path)
+        # The actor is at rest no earlier than the update after its publication.
+        if any(rest < seen for rest, seen in zip(colliding, following)):
+            raise ValueError(f"{path} has edit_to_collider before edit_to_next_frame")
+        timings[key].append({name for name, values in (("edit_to_publish", publish),
+                                                        ("edit_to_next_frame", following),
+                                                        ("edit_to_collider", colliding),
+                                                        ("collapse_to_idle", settling)) if values})
         groups[key].append({
             **worker_columns(data),
             "slow_frames": data.get("over_16_67ms"),
@@ -143,6 +163,11 @@ def read(paths, require_process_check=False):
         if count != planned:
             raise ValueError(f"The {label} batch is incomplete: {count} of {planned} trials present. "
                              "Plot only completed batches")
+    for key, measured in timings.items():
+        # A median of the trials that carry a timing would pass for the lane's value.
+        uneven = set.union(*measured) - set.intersection(*measured)
+        if uneven:
+            raise ValueError(f"{title(key)} carries {', '.join(sorted(uneven))} in some trials only")
     if len(identities) != 1 or len(binaries) > 1:
         raise ValueError("Keep each input set to one GPU, Godot version, build, process check "
                          "setting and process filter count")
@@ -334,12 +359,15 @@ def main():
                                      "visible_primitives": "Visible primitives", "blocks": "Peak blocks"}, rows)
     table(lines, "Work completed", {"cuts": "Cuts", "repairs": "Repairs", "publish_p95": "Publish p95 ms",
                                     "next_p50": "Next frame p50 ms", "next_p95": "Next frame p95 ms",
-                                    "collide_p50": "Collider p50 ms", "collide_p95": "Collider p95 ms",
+                                    "collide_p50": "To collider p50 ms", "collide_p95": "To collider p95 ms",
                                     "settle_p50": "Settle p50 ms",
                                     "support_cuts": "Support cuts", "waves": "Waves", "peak_bodies": "Peak bodies",
                                     "debris_hits": "Debris cuts", "saves": "Saves", "loads": "Reloads",
                                     "models": "Models"}, rows)
-    lines += ["", "Sampled CPU, GPU and draw values use the per-run median. Peak memory, blocks and bodies "
+    lines += ["", "\"Publish\" counts from the request to the changed signal, \"Next frame\" to the first "
+              "update after the publication and \"To collider\" to the first update with the actor at rest, "
+              "the collider of the cut built. \"Settle\" counts from a wave of cuts to bodies at rest.",
+              "Sampled CPU, GPU and draw values use the per-run median. Peak memory, blocks and bodies "
               "use per-run maxima. Raw trial values are available in [runs.csv](runs.csv)."]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     chart(out / "throughput.svg", identity[0], rows, False)
