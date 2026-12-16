@@ -589,21 +589,8 @@ func _step() -> bool:
 				return true
 	if _phase == Phase.APPLYING:
 		return _apply()
-	if _phase == Phase.COLLIDING:
-		# The colliders a stroke deferred: one tile at least, and more for
-		# what the frame has to spare for the stroke. The phase is entered
-		# eager and left when the last collider is built.
-		var start := Time.get_ticks_usec()
-		_tiles.build_collision(_stroke_left_us())
-		var elapsed := Time.get_ticks_usec() - start
-		_enter_frame()
-		_taken_us += elapsed
-		_stats.collider_us += elapsed
-		if _tiles.collision_left() != 0:
-			return true
-		_phase = Phase.READY
-		_eager = false
-		process_priority = 0
+	if _phase == Phase.COLLIDING and _build_colliders():
+		return true
 	if _phase != Phase.READY:
 		return true
 	if _visible_grid and (_redraw or not _pending.is_empty() or volume.get_mode() != mode):
@@ -729,12 +716,33 @@ func _apply() -> bool:
 		process_priority = COLLIDING_PRIORITY
 	_emit_effects()
 	changed.emit()
+	# What the frame has left of the stroke builds the colliders now, so
+	# that the cut is drawn with them. The rest go on in the steps to come.
+	if _phase == Phase.COLLIDING and _stroke_left_us() > 0:
+		_build_colliders()
 	if is_instance_valid(contact_pool):
 		contact_pool.contact_published(self)
 	# Last: a handler may free the actor, and nothing may follow that.
 	if not parts.is_empty():
 		fragments_ready.emit(parts)
 	return true
+
+
+## The colliders a stroke deferred: one tile at least, and more for what the
+## frame has to spare for the stroke. Answers whether any are left. The
+## phase is entered eager and left when the last collider is built.
+func _build_colliders() -> bool:
+	var start := Time.get_ticks_usec()
+	_tiles.build_collision(_stroke_left_us())
+	var elapsed := Time.get_ticks_usec() - start
+	_enter_frame()
+	_taken_us += elapsed
+	_stats.collider_us += elapsed
+	if _tiles.collision_left() == 0:
+		_phase = Phase.READY
+		_eager = false
+		process_priority = 0
+	return _phase == Phase.COLLIDING
 
 
 func _count_publication(entering: bool) -> void:
