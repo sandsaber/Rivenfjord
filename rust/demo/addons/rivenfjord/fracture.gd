@@ -840,11 +840,18 @@ static func _stroke_left_us() -> int:
 
 ## What the actors publishing in the current frame have left of its budget:
 ## a stroke's time comes off it, and where a rate leaves the frame less time
-## than the budget, the stroke takes of that time.
+## than the budget, the stroke takes of that time. Under a rate, what the
+## frame spent is counted from its beginning: a stroke that waited in the
+## frame and the publishers that ran already are in it, so neither is taken
+## off a second time.
 static func publishing_left_us() -> int:
-	var budget := mini(frame_budget_us, stroke_budget_us())
 	_enter_frame()
-	return maxi(0, budget - _taken_us)
+	var stroke := stroke_budget_us()
+	if frame_interval_us() <= 0:
+		return maxi(0, stroke - _taken_us)
+	# Before the first frame was noted, nothing of it was spent.
+	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began) if _frame_began > 0 else 0
+	return clampi(frame_interval_us() - so_far - _ran_over_us - frame_margin_us, 0, frame_budget_us)
 
 
 ## How long an actor whose stroke is in flight waits for the job of its

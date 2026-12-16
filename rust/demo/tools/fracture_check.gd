@@ -967,6 +967,25 @@ func _budget_in_a_physics_tick() -> void:
 	Engine.max_fps = max_fps
 
 
+## Under a rate, a stroke that waited in a frame does not take the time of
+## the other publishers of that frame: what it waited is already in what the
+## frame spent, which is counted from the beginning of the frame.
+func _publishers_after_a_wait() -> void:
+	var max_fps := Engine.max_fps
+	Engine.max_fps = 60
+	for i in 2:
+		await process_frame
+	# As if a stroke had used the whole budget of this frame.
+	Fracture._taken_frame = Engine.get_process_frames()
+	Fracture._taken_us = Fracture.stroke_budget_us()
+	var left: int = Fracture.publishing_left_us()
+	_ok(left > Fracture.frame_budget_us / 2,
+			"A stroke's wait left the other publishers %d us of the frame" % left)
+	Fracture._taken_us = 0
+	Fracture._taken_frame = -1
+	Engine.max_fps = max_fps
+
+
 ## The warm-up draws under the camera of the player a mesh in the layout of
 ## a tile, in both layouts, under every distinct material of a publication,
 ## for the game to free with its loading screen.
@@ -1022,6 +1041,8 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected waited-stroke errors %s" % [_errors])
 	await _budget_in_a_physics_tick()
 	_ok(_errors.is_empty(), "Unexpected physics-tick errors %s" % [_errors])
+	_publishers_after_a_wait()
+	_ok(_errors.is_empty(), "Unexpected publisher-budget errors %s" % [_errors])
 	_tile_warm_up()
 	_ok(_errors.is_empty(), "Unexpected warm-up errors %s" % [_errors])
 	_vertex_channels()

@@ -254,8 +254,9 @@ func _pump() -> void:
 		if not part.is_busy():
 			_pending.erase(id)
 			_times.erase(id)
-		# Every actor publishing in this frame gets its share of the budget.
-		if Time.get_ticks_usec() - start > Actor.publishing_left_us():
+		# Every actor publishing in this frame gets its share of the budget,
+		# and none starts a step that the frame has no time for.
+		if Time.get_ticks_usec() - start > Actor.frame_budget_us or Actor.publishing_left_us() <= 0:
 			break
 	if _restoring:
 		_load_step()
