@@ -707,6 +707,23 @@ A collider of the add-on keeps a transparent debug color: in a debug build
 of the engine a collider hands its color to a new concave shape, which
 answers by building its tree again on the main thread.
 
+A cut compiles the shaders of its tiles the first time the engine draws
+them. With a cold cache that is one long frame at the first cut of a
+process, 41–46 ms at a cap of 60 in the
+[first goal measurement](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/teardown/README.md),
+and no budget of a stroke hides it. A game that draws them once while it
+loads does not pay it: `FractureTiles.warm_up(camera, materials)` puts a
+small mesh in the layout of a tile, with and without a second UV set,
+under every distinct material of the array, two units in front of the
+camera, and returns the node that holds them. Free that node before the
+first frame of play, and pass every material a cut can show. The demo
+passes `District.publication_materials()`: the outside of each piece, the
+core under the stone and the six finishes. With that the longest frame of
+a cut on the wall is 17 ms in the
+[second measurement](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/teardown-2/README.md).
+A material the warm-up leaves out is compiled at the first cut that uses
+it.
+
 Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
 `prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
 The native totals include dispatch wait. Subtract `prepare_wait_us`
