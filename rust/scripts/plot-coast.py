@@ -100,8 +100,10 @@ def read(paths, require_process_check=False):
         impacts = [p for p in phases if p["phase"] == "impact"]
         publish = (timing.get("edit_to_publish") or {}).get("p50_p95_p99_p999_max") or []
         # From an accepted brush request to the next frame after publication,
-        # and from a wave of cuts to bodies at rest.
+        # to the actor at rest with the collider of the cut, and from a wave
+        # of cuts to bodies at rest.
         following = (timing.get("edit_to_next_frame") or {}).get("p50_p95_p99_p999_max") or []
+        colliding = (timing.get("edit_to_collider") or {}).get("p50_p95_p99_p999_max") or []
         settling = (timing.get("collapse_to_idle") or {}).get("p50_p95_p99_p999_max") or []
         groups[key].append({
             **worker_columns(data),
@@ -124,6 +126,8 @@ def read(paths, require_process_check=False):
             "publish_p95": publish[1] if len(publish) == 5 else None,
             "next_p50": following[0] if len(following) == 5 else None,
             "next_p95": following[1] if len(following) == 5 else None,
+            "collide_p50": colliding[0] if len(colliding) == 5 else None,
+            "collide_p95": colliding[1] if len(colliding) == 5 else None,
             "settle_p50": settling[0] if len(settling) == 5 else None,
             "first_impact_fps": impacts[0]["average_fps"] if impacts else None,
             "worst_impact_fps": min((item["average_fps"] for item in impacts), default=None),
@@ -244,7 +248,7 @@ def table(lines, caption, keys, rows):
     lines += ["", f"## {caption}", "", "| Route | Build | " + " | ".join(keys.values()) + " |",
               "|---|---|" + "---:|" * len(keys)]
     milliseconds = {"p50", "p95", "p99", "p999", "max", "gpu_p50", "gpu_p99", "render_cpu_p50", "publish_p95",
-                    "next_p50", "next_p95", "settle_p50"}
+                    "next_p50", "next_p95", "collide_p50", "collide_p95", "settle_p50"}
     counts = {"draw_calls", "visible_primitives", "blocks", "cuts", "repairs", "support_cuts",
               "waves", "peak_bodies", "saves", "loads", "models", "debris_hits"}
     for key, role, row in rows:
@@ -330,6 +334,7 @@ def main():
                                      "visible_primitives": "Visible primitives", "blocks": "Peak blocks"}, rows)
     table(lines, "Work completed", {"cuts": "Cuts", "repairs": "Repairs", "publish_p95": "Publish p95 ms",
                                     "next_p50": "Next frame p50 ms", "next_p95": "Next frame p95 ms",
+                                    "collide_p50": "Collider p50 ms", "collide_p95": "Collider p95 ms",
                                     "settle_p50": "Settle p50 ms",
                                     "support_cuts": "Support cuts", "waves": "Waves", "peak_bodies": "Peak bodies",
                                     "debris_hits": "Debris cuts", "saves": "Saves", "loads": "Reloads",

@@ -369,10 +369,14 @@ run log and launch arguments.
 - `gpu_ms_p50_p95_p99_p999_max` and `render_cpu_ms_p50_p95_p99_p999_max`
   sample the viewport every frame. Rendering telemetry can lag submission.
   Viewport CPU time covers rendering work only. `timings_ms` includes the
-  actor's mesh, apply and collider costs where available. Collider time is
-  included in apply time. `edit_to_publish` ends at the changed signal after
-  geometry and collision installation. `edit_to_next_frame` extends through the
-  next update and does not measure monitor scan-out latency.
+  actor's mesh, apply and collider costs where available. `edit_to_publish`
+  ends at the changed signal, when the tiles of the cut are installed.
+  `edit_to_next_frame` extends through the next update, when the cut is on
+  screen, and does not measure monitor scan-out latency. A stroke builds the
+  colliders of its tiles after their publication: `edit_to_collider` ends at
+  the first update with the actor at rest, its collider built, and `collider`
+  is the time of that work, outside `apply`. A publication that is not a
+  stroke installs each tile with its collider, inside `apply`.
 - `samples` captures the start, half-second intervals and the tail. Inspect
   resident and meshed blocks, task and worker counts, draw calls, visible and
   shadow primitives, physics activity, pending work, objects and orphan nodes.
