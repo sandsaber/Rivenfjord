@@ -21,6 +21,8 @@ pub enum VoxelValues {
 pub enum WriteModelError {
     /// The channel holds 32 or 64 bits a voxel, where a model has 8 or 16.
     UnsupportedDepth(ChannelDepth),
+    /// The data has no model.
+    NoModels,
 }
 
 /// Writes the first model of `data` into `voxels`, which takes the model's
@@ -28,14 +30,17 @@ pub enum WriteModelError {
 /// `channel`, each as `values` tells: its index in the palette of the file,
 /// or that color packed. A color is packed into 2 bits a component where the
 /// channel holds 8 bits, and 4 where it holds 16. A channel of another depth
-/// is refused, once the buffer has the model's size.
+/// is refused, once the buffer has the model's size. Data with no model is
+/// refused before the buffer is touched.
 pub fn write_model(
     data: &Data,
     voxels: &mut VoxelBuffer,
     channel: usize,
     values: VoxelValues,
 ) -> Result<(), WriteModelError> {
-    let model = data.model(0);
+    let Some(model) = data.models.first() else {
+        return Err(WriteModelError::NoModels);
+    };
     voxels.create(model.size);
     let index = channel;
     voxels.decompress_channel(index);

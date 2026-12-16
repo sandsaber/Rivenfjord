@@ -181,7 +181,12 @@ impl Data {
         self.models.len()
     }
 
-    /// `Data::get_model`.
+    /// `Data::get_model`. Write the first model of data that may have none
+    /// with [`write_model`](super::write_model), which refuses it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is not the index of a model.
     pub fn model(&self, index: usize) -> &Model {
         &self.models[index]
     }
