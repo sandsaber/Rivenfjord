@@ -818,9 +818,20 @@ func _waited_strokes() -> void:
 	# Uncapped: the stroke hands its jobs over and returns at once.
 	_ok(actor.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1) and actor.is_busy(),
 			"Without a cap a stroke waited for a worker %s" % [_errors])
+	# What the frame of the publication has left of the stroke builds the
+	# colliders in it: the cut is drawn with them.
+	var published := _changed
+	var frames := 0
+	while _changed == published and frames < 200:
+		await process_frame
+		frames += 1
+	var colliders := _colliders(actor)
+	_ok(frames < 200 and not actor.is_busy() and not actor.is_eager() and colliders[0] >= 2 and colliders[0] == colliders[1],
+			"The colliders of a stroke were not built in the frame of its publication: %d tiles, %d colliders, busy %s" % [
+				colliders[0], colliders[1], actor.is_busy()])
 	await _wait(actor)
 	_ok(int(actor.stats().tiles) >= 2 and _errors.is_empty(), "The first stroke published %s %s" % [actor.stats(), _errors])
-	var colliders := _colliders(actor)
+	colliders = _colliders(actor)
 	_ok(colliders[0] >= 2 and colliders[0] == colliders[1],
 			"Tiles were published without their colliders: %d tiles, %d colliders" % colliders)
 	var transparent := true
