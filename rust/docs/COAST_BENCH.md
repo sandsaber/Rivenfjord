@@ -283,7 +283,7 @@ collection. Never convert these numbers into a graphics benchmark.
 | `collapse` | Issues ten structural cuts in the same frame against tower, bridge and curtain foundations. Measures the first second of impact separately from settling and can repeat after the live queues drain and the fortress resets. Requires structural loss and rigid body motion. |
 | `debris` | Staggers the same cuts by 140 ms, then raycasts and cuts live fragments. Checks secondary hits, motion and at least 24 active fragments, or the configured pool limit if lower. A support that is still rebuilding the impact of an earlier fragment is waited for, for at most two seconds in all. |
 | `save` | Cuts a wall and calls the normal terrain and sidecar save. Clears the fortress, reopens the committed sidecar from disk, reloads the fortress and checks the wall's remaining solid count and mesh mode. Requires two complete cycles. This measures a live fortress reload. Use the separate restart checks for terrain persistence across processes. |
-| `endurance` | Loops between six seconds of edits and a 24-second flight that crosses the streaming boundary and returns. Requires edits, repairs, travel and terrain unloads. Compare memory, object counts and queues at matching points in successive loops. |
+| `endurance` | Loops between six seconds of edits and a 24-second flight that crosses the streaming boundary and returns. Requires edits, repairs, travel and terrain unloads. Compare memory, object counts and queues at matching points in successive loops; [endurance-growth.py](../scripts/endurance-growth.py) judges a report. |
 
 `--mode` selects Smooth or Blocky for strokes sent by the benchmark. Ambient
 world objects retain their normal setup. The legacy route has no mode switch.
@@ -333,6 +333,20 @@ in the [second](benchmarks/teardown-2/README.md). A game that does not
 draw them pays the compilation in its first cut: the maximum of a capped
 trial measures what the measured build does about it, and a report should
 say which of the two it shows.
+
+The `endurance` workload is judged by
+[endurance-growth.py](../scripts/endurance-growth.py). One circuit is 30
+seconds: six of cuts and repairs on the wall, then a flight that crosses
+the streaming boundary and returns; 600 seconds give twenty. The script
+takes the level of each completed circuit at the same point of it, the
+start of its cuts, and compares every circuit after the third with the
+third. A metric rises when a later circuit is above the third by more
+than its tolerance: 16 MiB and 1% of the third for resident and for video
+memory, two blocks, four objects, two orphan nodes and 5%, and two bodies
+in the physics server. The exit code is 0 when nothing rises, 1 when
+something does, and 2 when the report cannot be judged: fewer than four
+circuits, a trial that failed, a software viewport, or a run without the
+process check.
 
 ## Read and compare
 
