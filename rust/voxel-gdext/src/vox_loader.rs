@@ -16,9 +16,12 @@ fn load_vox_model(
     values: VoxelValues,
 ) -> Result<voxel_core::format::vox::Data, VoxLoadFailure> {
     let data = voxel_core::format::vox::parse(bytes).map_err(VoxLoadFailure::Parse)?;
-    voxel_core::format::vox::write_model(&data, voxels, channel, values).map_err(
-        |WriteModelError::UnsupportedDepth(depth)| VoxLoadFailure::UnsupportedDepth(depth),
-    )?;
+    voxel_core::format::vox::write_model(&data, voxels, channel, values).map_err(|error| {
+        match error {
+            WriteModelError::UnsupportedDepth(depth) => VoxLoadFailure::UnsupportedDepth(depth),
+            WriteModelError::NoModels => VoxLoadFailure::NoModels,
+        }
+    })?;
     Ok(data)
 }
 
@@ -29,6 +32,8 @@ enum VoxLoadFailure {
     Parse(VoxError),
     /// The channel holds 32 or 64 bits a voxel.
     UnsupportedDepth(ChannelDepth),
+    /// The file has no model.
+    NoModels,
 }
 
 impl VoxLoadFailure {
@@ -40,6 +45,7 @@ impl VoxLoadFailure {
             }
             Self::Parse(_) => godot::global::Error::ERR_INVALID_DATA,
             Self::UnsupportedDepth(_) => godot::global::Error::ERR_INVALID_PARAMETER,
+            Self::NoModels => godot::global::Error::ERR_INVALID_DATA,
         }
     }
 }
@@ -76,7 +82,8 @@ impl VoxelVoxLoaderGD {
     /// `palette`, each voxel is its index in the palette of the file, which
     /// the palette then holds. Without one, each voxel is its color, packed
     /// into 2 bits a component where the channel holds 8 bits, and 4 where
-    /// it holds 16. A channel of another depth is refused.
+    /// it holds 16. A channel of another depth is refused, and so is a file
+    /// that has no model, which leaves the buffer as it was.
     ///
     /// Returns an `Error` code, `OK` once the model is loaded.
     #[func]
@@ -121,6 +128,7 @@ impl VoxelVoxLoaderGD {
                         VoxLoadFailure::UnsupportedDepth(depth) => {
                             format!("the channel holds {depth:?}, where 8 or 16 bits are needed")
                         }
+                        VoxLoadFailure::NoModels => "the file has no model".to_string(),
                     };
                     godot_error!(
                         "VoxelVoxLoader.load_from_file: '{fpath}' was not loaded: {message}"
@@ -245,5 +253,22 @@ mod vox_loader_tests {
             VoxLoadFailure::Parse(VoxError::InvalidData("duplicate".into())).code(),
             Error::ERR_INVALID_DATA
         );
+    }
+
+    #[test]
+    fn a_file_with_no_model_is_refused() {
+        use godot::global::Error;
+        // The header of a file, with no chunk after it: the parser reads it,
+        // and it has no model.
+        let mut bytes = b"VOX ".to_vec();
+        bytes.extend_from_slice(&150u32.to_le_bytes());
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(9));
+        assert_eq!(
+            load_vox_model(&bytes, &mut voxels, 0, VoxelValues::Index).err(),
+            Some(VoxLoadFailure::NoModels)
+        );
+        // There is no size to give the buffer: it keeps its own.
+        assert_eq!(voxels.size(), Vector3i::splat(9));
+        assert_eq!(VoxLoadFailure::NoModels.code(), Error::ERR_INVALID_DATA);
     }
 }

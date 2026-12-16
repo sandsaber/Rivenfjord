@@ -188,6 +188,26 @@ fn a_channel_of_32_bits_is_refused_once_the_buffer_is_resized() {
     }
 }
 
+#[test]
+fn write_model_with_no_models_is_an_error() {
+    // A file of its header alone parses, and has no model. The other way to
+    // such data is data no file was parsed into.
+    let header_only = parse(&vox_file(&[])).unwrap();
+    assert_eq!(header_only.model_count(), 0);
+    let empty = Data::default();
+    for data in [&header_only, &empty] {
+        for values in [VoxelValues::Index, VoxelValues::PackedColor] {
+            let mut voxels = VoxelBuffer::with_size(Vector3i::splat(5));
+            assert_eq!(
+                write_model(data, &mut voxels, ChannelId::Color.index(), values),
+                Err(WriteModelError::NoModels)
+            );
+            // There is no size to give the buffer: it keeps what it held.
+            assert_eq!(voxels.size(), Vector3i::splat(5));
+        }
+    }
+}
+
 // ===========================================================================
 // Default palette
 // ===========================================================================

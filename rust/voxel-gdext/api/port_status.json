@@ -1156,7 +1156,7 @@
    "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelVoxLoader",
-   "evidence": "`load_from_file` is registered as upstream binds it: a static method of a `RefCounted`, taking a path, a `VoxelBuffer`, a palette and a destination channel that defaults to the color one. It reads the file through Godot's file access, so `res://` and `user://` paths work (the port read it with the file system of the host, which knows neither), and gives the error code of Godot for a file that cannot be opened or parsed. The first model goes into the buffer, which takes the model's size in the axes upstream gives it (the port wrote into the buffer it was given, as far as that one reached). With a palette, a voxel is its index, 0 included, and the palette takes the colors of the file; without one it is its color, in 2 bits a component where the channel holds 8 bits and 4 where it holds 16. A channel of another depth is refused with `ERR_INVALID_PARAMETER` once the buffer is resized, as upstream does, and so are a channel that is none and a missing buffer. One difference kept on purpose: the depth read is that of the channel written, where upstream reads the color channel's. This port's own: `supports_extension`.",
+   "evidence": "`load_from_file` is registered as upstream binds it: a static method of a `RefCounted`, taking a path, a `VoxelBuffer`, a palette and a destination channel that defaults to the color one. It reads the file through Godot's file access, so `res://` and `user://` paths work (the port read it with the file system of the host, which knows neither), and gives the error code of Godot for a file that cannot be opened or parsed. The first model goes into the buffer, which takes the model's size in the axes upstream gives it (the port wrote into the buffer it was given, as far as that one reached). With a palette, a voxel is its index, 0 included, and the palette takes the colors of the file; without one it is its color, in 2 bits a component where the channel holds 8 bits and 4 where it holds 16. A channel of another depth is refused with `ERR_INVALID_PARAMETER` once the buffer is resized, as upstream does, and so are a channel that is none and a missing buffer. A file that has no model is refused with `ERR_INVALID_DATA`, and the buffer keeps what it held. One difference kept on purpose: the depth read is that of the channel written, where upstream reads the color channel's. Another: a file with no model is refused, where the `get_model(0)` of upstream stops on a `CRASH_COND`. This port's own: `supports_extension`.",
    "source_paths": [
     "upstream:doc/classes/VoxelVoxLoader.xml",
     "rust/voxel-gdext/src/vox_loader.rs"
@@ -1164,7 +1164,8 @@
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/mesher_api.gd#vox_loader",
     "rust/voxel-gdext/src/vox_loader.rs#the_first_model_goes_into_a_buffer_of_its_size",
-    "rust/voxel-gdext/src/vox_loader.rs#what_is_refused_gives_its_error_code"
+    "rust/voxel-gdext/src/vox_loader.rs#what_is_refused_gives_its_error_code",
+    "rust/voxel-gdext/src/vox_loader.rs#a_file_with_no_model_is_refused"
    ]
   },
   {
