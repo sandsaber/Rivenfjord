@@ -79,20 +79,23 @@ static var _taken_frame := -1
 static var _taken_us := 0
 static var _budget_frame := -1
 static var _budget_us := 0
-## When the current and the last frame began on the main thread, how much
-## the last frame with a stroke ran past its length, whether the physics tick
-## of the frame was noted already, and whether the class follows the frames
-## of the scene tree.
+## When the current and the last frame began on the main thread, and which
+## frame was noted last; how much the last frame with a stroke ran past its
+## length; whether the physics tick of the frame was noted already, and
+## whether the class follows the frames of the scene tree.
 static var _frame_began := 0
 static var _last_began := 0
+static var _noted_frame := -1
 static var _ran_over_us := 0
 static var _ticked := false
 static var _following := false
 
 @export_group("Frame budgets")
-## Soft budget of one publication step. One tile always finishes its geometry
-## and collision together. Actors that publish in the same frame share
-## frame_budget_us in addition, so one alone may spend all of it.
+## Soft budget of one publication step. A tile of a collapse finishes its
+## geometry and collision together; a stroke shows a tile at once and builds
+## its collider in the time the frame has left and in the steps after. Actors
+## that publish in the same frame share frame_budget_us in addition, so one
+## alone may spend all of it.
 @export_range(1, 50000, 1, "suffix:us") var apply_budget_us := 1400
 ## Tiles at most that one publication step installs. A stroke is held by its
 ## budgets instead, so a cut on a large object does not wait a step per few tiles.
@@ -547,9 +550,12 @@ func _advance() -> bool:
 	if _pumping:
 		return true
 	_pumping = true
-	# Keep the selected destination through preparation, meshing and upload.
-	# A freed pool must never silently turn a job into signal-only delivery.
-	if not _with_pool and is_instance_valid(debris_pool) and _phase in [Phase.PREPARING, Phase.READY]:
+	# Keep the selected destination through preparation, meshing and upload,
+	# and from a stroke made while the colliders of the stroke before are
+	# still built. A freed pool must never silently turn a job into
+	# signal-only delivery.
+	if not _with_pool and is_instance_valid(debris_pool) \
+			and (_phase in [Phase.PREPARING, Phase.READY] or (_phase == Phase.COLLIDING and not _pending.is_empty())):
 		_publisher = debris_pool
 		_with_pool = true
 	var ok := _step()
@@ -623,6 +629,9 @@ func _step() -> bool:
 		if _impact.is_empty():
 			accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)
 		elif _impact.has("carried_kg"):
+			# The pool of an overload can go in a handler of the publication before.
+			if not is_instance_valid(_publisher):
+				return _abort("Debris destination was removed")
 			accepted = volume.rebuild_overload(_impact.material, _publisher.density, _impact.carried_kg,
 				threaded, faces, max_fragments, min_samples, boxes)
 		else:
@@ -710,7 +719,7 @@ func _apply() -> bool:
 	_with_pool = false
 	# The colliders the stroke deferred go on in the steps to come, behind
 	# the strokes made in the meantime. Set before a handler runs: a handler
-	# of the signals below may free the actor.
+	# of the signals below may queue the actor for freeing.
 	if _tiles.collision_left() != 0:
 		_phase = Phase.COLLIDING
 		process_priority = COLLIDING_PRIORITY
@@ -722,7 +731,8 @@ func _apply() -> bool:
 		_build_colliders()
 	if is_instance_valid(contact_pool):
 		contact_pool.contact_published(self)
-	# Last: a handler may free the actor, and nothing may follow that.
+	# Last: a handler may queue the actor for freeing, and nothing may
+	# follow that.
 	if not parts.is_empty():
 		fragments_ready.emit(parts)
 	return true
@@ -794,6 +804,17 @@ static func _note_process() -> void:
 static func _frame_begins() -> void:
 	_last_began = _frame_began
 	_frame_began = Time.get_ticks_usec()
+	_noted_frame = Engine.get_process_frames()
+
+
+## What the current frame spent of its length so far. Before the beginning of
+## a frame was noted, nothing of it was spent: a subscriber that runs ahead
+## of the notes, on the first tick or at the start of the process step, is
+## the first work of its frame.
+static func _frame_spent_us() -> int:
+	if _frame_began <= 0 or _noted_frame != Engine.get_process_frames():
+		return 0
+	return maxi(0, Time.get_ticks_usec() - _frame_began)
 
 
 ## What a stroke may take of the current frame: what its rate leaves beside
@@ -810,8 +831,7 @@ static func stroke_budget_us() -> int:
 		return _budget_us
 	_budget_frame = frame
 	_follow_frames()
-	# Before the first frame was noted, nothing of it was spent.
-	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began) if _frame_began > 0 else 0
+	var so_far := _frame_spent_us()
 	# A frame with a stroke that ran past its length leaves its overrun to the
 	# next stroke: what a frame does around a stroke is not known before it
 	# ends, as freeing what the stroke replaced. The overrun is forgotten
@@ -849,8 +869,7 @@ static func publishing_left_us() -> int:
 	var stroke := stroke_budget_us()
 	if frame_interval_us() <= 0:
 		return maxi(0, stroke - _taken_us)
-	# Before the first frame was noted, nothing of it was spent.
-	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began) if _frame_began > 0 else 0
+	var so_far := _frame_spent_us()
 	return clampi(frame_interval_us() - so_far - _ran_over_us - frame_margin_us, 0, frame_budget_us)
 
 

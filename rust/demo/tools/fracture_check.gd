@@ -4,6 +4,7 @@ extends SceneTree
 
 const Fracture = preload("res://addons/rivenfjord/fracture.gd")
 const Tiles = preload("res://addons/rivenfjord/fracture_tiles.gd")
+const Debris = preload("res://addons/rivenfjord/debris.gd")
 const LAYER := 8
 
 var _failures := 0
@@ -11,9 +12,14 @@ var _changed := 0
 var _prepared := 0
 var _errors: Array[String] = []
 var _parts: Array = []
+var _early_actor: Fracture
+var _early_point := Vector3.ZERO
+var _early_budget := -1
 
 
 func _initialize() -> void:
+	# Ahead of the frame notes of the add-on, which the first stroke connects.
+	physics_frame.connect(_stroke_ahead_of_the_frame)
 	_run.call_deferred()
 
 
@@ -719,9 +725,10 @@ func _reentered_actor() -> void:
 	source.free()
 
 
-## A stroke's publication is eager from the stroke until it publishes and is
-## not held to tiles_per_frame, a stroke that changes nothing is not eager,
-## an abort drops the eagerness, and the counters of the class end at rest.
+## A stroke is eager from the stroke until the colliders of its publication
+## are built and is not held to tiles_per_frame, a stroke that changes
+## nothing is not eager, an abort drops the eagerness, and the counters of
+## the class end at rest.
 func _served_strokes() -> void:
 	var publishing: int = Fracture._publishing
 	var frame_budget: int = Fracture.frame_budget_us
@@ -986,6 +993,203 @@ func _publishers_after_a_wait() -> void:
 	Engine.max_fps = max_fps
 
 
+## A source of the given size with an actor over it that hands its fragments
+## to a pool, cut by slabs. One tile a step is not held back: the frame
+## budget is what stops a stroke here.
+func _pooled_actor(size: Vector3) -> Array:
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	source.mesh = box
+	root.add_child(source)
+	var pool := Debris.new()
+	root.add_child(pool)
+	var actor := _actor()
+	actor.support_faces = 4
+	actor.threaded = false
+	actor.tiles_per_frame = 128
+	actor.apply_budget_us = 50000
+	actor.debris_pool = pool
+	return [source, actor, pool]
+
+
+## What the pool holds: the bodies in it and the parts on their way.
+func _held(pool: Debris) -> int:
+	var stats: Dictionary = pool.stats()
+	return pool.active_count() + int(stats.queued) + int(stats.staged)
+
+
+## A stroke made while the colliders of the stroke before are still built
+## takes the debris pool selected then: the fragments it detaches reach the
+## pool like those of any stroke.
+func _stroke_while_colliding() -> void:
+	var publishing: int = Fracture._publishing
+	var frame_budget: int = Fracture.frame_budget_us
+	Fracture.frame_budget_us = 1
+	var fixture := _pooled_actor(Vector3(4, 4, 1.5))
+	var actor: Fracture = fixture[1]
+	var pool: Debris = fixture[2]
+	_ok(actor.setup(fixture[0]), "Setup of the pooled actor failed %s" % [_errors])
+	var fragments := _parts.size()
+	_ok(actor.stroke(0, Vector3.ZERO, Vector3(4, 0.21, 1), 1), "The first cut was refused %s" % [_errors])
+	var guard := 0
+	while not actor.is_colliding() and actor.is_busy() and guard < 200:
+		await process_frame
+		guard += 1
+	_ok(guard < 200 and actor.is_colliding() and _parts.size() == fragments + 1 and _held(pool) == 1,
+			"The first cut left no colliders to build, or no fragment in the pool: %d frames, %d fragments, %d bodies; %s; %s; budget %d of %d, interval %d, max fps %d" % [
+				guard, _parts.size() - fragments, _held(pool), actor.stats(), _errors, Fracture.stroke_budget_us(),
+				Fracture.frame_budget_us, Fracture.frame_interval_us(), Engine.max_fps])
+	_ok(actor.stroke(0, Vector3(0, -1.0, 0), Vector3(4, 0.21, 1), 1) and actor.is_busy()
+			and _parts.size() == fragments + 1,
+			"A stroke made while colliding was refused or published at once %s" % [_errors])
+	await _wait(actor)
+	_ok(_parts.size() == fragments + 2 and _held(pool) == 2,
+			"A stroke made while colliding dropped its fragments: %d fragments, %d bodies" % [
+				_parts.size() - fragments, _held(pool)])
+	_ok(not actor.is_colliding() and not actor.is_busy() and not actor.is_eager()
+			and Fracture._publishing == publishing and _errors.is_empty(),
+			"A stroke made while colliding left work or an error behind: %s %d" % [_errors, Fracture._publishing])
+	Fracture.frame_budget_us = frame_budget
+	actor.free()
+	pool.free()
+	fixture[0].free()
+
+
+## How many shown tiles have no collider, a disabled one, or one of another
+## face count than their mesh.
+func _colliders_of_other_faces(actor: Fracture) -> int:
+	var other := 0
+	for pos: Vector3i in actor._tiles._tiles:
+		var nodes: Array = actor._tiles._tiles[pos]
+		if nodes[1].shape == null or nodes[1].disabled \
+				or nodes[0].mesh.get_faces().size() != nodes[1].shape.get_faces().size():
+			other += 1
+	return other
+
+
+## A publication staged for a handoff to the pool that is aborted leaves the
+## tiles shown before with the colliders of their own faces: the colliders
+## the staged tiles deferred left with them.
+func _aborted_handoff_keeps_colliders() -> void:
+	var publishing: int = Fracture._publishing
+	var frame_budget: int = Fracture.frame_budget_us
+	Fracture.frame_budget_us = 1
+	var fixture := _pooled_actor(Vector3(4, 4, 1.5))
+	var actor: Fracture = fixture[1]
+	var pool: Debris = fixture[2]
+	_ok(actor.setup(fixture[0]), "Setup of the pooled actor failed %s" % [_errors])
+	_ok(actor.stroke(0, Vector3.ZERO, Vector3(4, 0.21, 1), 1), "The first cut was refused %s" % [_errors])
+	await _wait(actor)
+	var shown: int = actor._tiles._tiles.size()
+	# The stroke returns with its publication in steps, its handoff staged.
+	_ok(actor.stroke(0, Vector3(0, -1.0, 0), Vector3(4, 0.21, 1), 1) and actor._batch != null,
+			"The second cut left no staged handoff to cancel %s" % [_errors])
+	pool.cancel(actor._batch)
+	await _wait(actor)
+	_ok(_errors == ["Debris handoff cancelled"], "The cancelled handoff failed otherwise: %s" % [_errors])
+	var other := _colliders_of_other_faces(actor)
+	_ok(shown > 0 and actor._tiles._tiles.size() == shown and actor._tiles.collision_left() == 0 and other == 0
+			and not actor.is_busy() and not actor.is_eager() and actor.process_priority == 0
+			and Fracture._publishing == publishing,
+			"An aborted handoff changed the tiles shown or left them other colliders: %d tiles, %d before, %d without their own" % [
+				actor._tiles._tiles.size(), shown, other])
+	Fracture.frame_budget_us = frame_budget
+	# The cancelled handoff failed the actor once, as it must.
+	_errors.clear()
+	actor.free()
+	pool.free()
+	fixture[0].free()
+
+
+## An overload asked for in a handler of a publication, with the pool freed
+## in the same handler, ends in an abort when its turn comes: the actor comes
+## to rest instead of waiting on a destination that is gone.
+func _overload_without_its_pool() -> void:
+	var publishing: int = Fracture._publishing
+	var fixture := _pooled_actor(Vector3(4, 3, 1.5))
+	var actor: Fracture = fixture[1]
+	var pool: Debris = fixture[2]
+	pool.max_bodies = 8
+	actor.threaded = true
+	actor.tiles_per_frame = 1
+	var seen := [0]
+	var asked := [false]
+	actor.changed.connect(func():
+		seen[0] += 1
+		if seen[0] == 2:
+			asked[0] = actor.crush_overload(500000.0)
+			pool.free())
+	_ok(actor.setup(fixture[0]), "Setup of the pooled actor failed %s" % [_errors])
+	_ok(actor.stroke(0, Vector3.ZERO, Vector3(4.0, 0.5, 1.5), 1), "The cut was refused %s" % [_errors])
+	await _wait(actor)
+	_ok(seen[0] == 1, "The cut published %d times" % seen[0])
+	# A change of mode publishes with its colliders built at once, and the
+	# actor is at rest while its handlers run.
+	_ok(actor.switch_mode(1), "The change of mode was refused")
+	await _wait(actor)
+	_ok(asked[0] and not is_instance_valid(pool) and seen[0] == 2,
+			"The handler of the publication did not ask for an overload: %s, %d publications" % [asked, seen[0]])
+	_ok(not actor.is_busy() and not actor.is_eager() and Fracture._publishing == publishing
+			and _errors == ["Debris destination was removed"],
+			"An overload without its pool left the actor busy or failed otherwise: busy %s, %s" % [
+				actor.is_busy(), _errors])
+	# The pool that was gone failed the actor once, as it must.
+	_errors.clear()
+	actor.free()
+	fixture[0].free()
+
+
+## Connected before any actor: this runs ahead of the frame notes of the
+## add-on, which the first stroke connects. In the first tick of a frame the
+## beginning of that frame is not noted yet.
+func _stroke_ahead_of_the_frame() -> void:
+	if not is_instance_valid(_early_actor):
+		return
+	var actor: Fracture = _early_actor
+	_early_actor = null
+	if Time.get_ticks_usec() - Fracture._frame_began < Fracture.frame_interval_us() - 2000:
+		return  # A later tick of a frame that began already.
+	actor.stroke(0, _early_point, Vector3(1.2, 0.3, 0.3), 1)
+	_early_budget = Fracture.stroke_budget_us()
+
+
+## A stroke issued before the add-on notes the beginning of its frame, as one
+## from a subscriber of the physics frame connected before the first actor,
+## finds the budget of its frame whole. The frame before began one interval
+## ago: that is not what this frame spent.
+func _stroke_ahead_of_the_frame_note() -> void:
+	var max_fps := Engine.max_fps
+	Engine.max_fps = 60
+	for i in 3:
+		await process_frame
+	var source := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(1, 1, 1)
+	source.mesh = box
+	source.position = Vector3(40, 5, 3)
+	root.add_child(source)
+	var actor := _actor()
+	actor.activation = Fracture.Activation.EAGER
+	actor.threaded = false
+	_ok(actor.setup(source), "Setup of the eager actor failed %s" % [_errors])
+	await _wait(actor)
+	_early_point = source.position
+	var tries := 0
+	_early_budget = -1
+	while _early_budget < 0 and tries < 30:
+		_early_actor = actor
+		await physics_frame
+		tries += 1
+	_ok(_early_budget > 0, "A stroke ahead of its frame's note found a budget of %d us, in %d tries" % [_early_budget, tries])
+	await _wait(actor)
+	_ok(tries < 30 and not actor.is_busy() and _errors.is_empty(),
+			"A stroke ahead of its frame's note left work or an error behind: busy %s, %s" % [actor.is_busy(), _errors])
+	Engine.max_fps = max_fps
+	actor.free()
+	source.free()
+
+
 ## The warm-up draws under the camera of the player a mesh in the layout of
 ## a tile, in both layouts, under every distinct material of a publication,
 ## for the game to free with its loading screen.
@@ -1041,8 +1245,16 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected waited-stroke errors %s" % [_errors])
 	await _budget_in_a_physics_tick()
 	_ok(_errors.is_empty(), "Unexpected physics-tick errors %s" % [_errors])
-	_publishers_after_a_wait()
+	await _publishers_after_a_wait()
 	_ok(_errors.is_empty(), "Unexpected publisher-budget errors %s" % [_errors])
+	await _stroke_while_colliding()
+	_ok(_errors.is_empty(), "Unexpected colliding-stroke errors %s" % [_errors])
+	await _aborted_handoff_keeps_colliders()
+	_ok(_errors.is_empty(), "Unexpected aborted-handoff errors %s" % [_errors])
+	await _overload_without_its_pool()
+	_ok(_errors.is_empty(), "Unexpected pool-less overload errors %s" % [_errors])
+	await _stroke_ahead_of_the_frame_note()
+	_ok(_errors.is_empty(), "Unexpected early-stroke errors %s" % [_errors])
 	_tile_warm_up()
 	_ok(_errors.is_empty(), "Unexpected warm-up errors %s" % [_errors])
 	_vertex_channels()
