@@ -323,12 +323,16 @@ may exceed one frame, 16.7 ms at 60, by about a fifth. The standing of the
 current build is in the newest report under [benchmarks](benchmarks/).
 
 A trial gets a private data folder, so the engine compiles the shaders and
-pipelines that the first cut of a fortress uses anew in every process. That
-is the longest frame of such a trial at a cap: 41–46 ms in the
-[goal measurement](benchmarks/teardown/README.md). It belongs to the first
-launch of a game: the same trial run again on the same folder has no frame
-above 18 ms. The maximum of a capped trial measures that compilation unless
-the folder is warm, and a report should say which of the two it shows.
+pipelines that the first cut of a fortress uses anew in every process. It
+was the longest frame of such a trial at a cap: 41–46 ms in the
+[first goal measurement](benchmarks/teardown/README.md), which belongs to
+the first launch of a game (the same trial run again on the same folder
+had no frame above 18 ms). The demo draws the materials of a publication
+while it loads now, and the longest frame of `edit` and `save` is 17.3 ms
+in the [second](benchmarks/teardown-2/README.md). A game that does not
+draw them pays the compilation in its first cut: the maximum of a capped
+trial measures what the measured build does about it, and a report should
+say which of the two it shows.
 
 ## Read and compare
 

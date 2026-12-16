@@ -10,6 +10,10 @@ bake shared between threads by its work, the publication budget that
 serves a stroke first, and the frame cap of the harness. Twenty-four
 trials ran, and every one passed the checks of its workload.
 
+The [second measurement](../teardown-2/README.md) stands against the same
+goals for the build that took the frame after a request, and the shaders
+of the first cut, out of the way of a cut.
+
 ## Protocol
 
 - Ryzen AI Max+ 395, Radeon 8060S, Mesa 26.3.2 RADV, Linux 7.3.8, CPU
