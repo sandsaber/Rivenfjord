@@ -68,10 +68,13 @@ class PlotterReading(unittest.TestCase):
     def test_latency_columns_come_from_the_timings(self):
         report = self.write("edit.json", scenario="edit", mode="smooth", success=True,
                             timings_ms={"edit_to_next_frame": {"p50_p95_p99_p999_max": [20.0, 30.0, 40.0, 50.0, 60.0]},
+                                        "edit_to_collider": {"p50_p95_p99_p999_max": [35.0, 36.0, 40.0, 50.0, 60.0]},
                                         "collapse_to_idle": {"p50_p95_p99_p999_max": [800.0] * 5}})
         ((_, records),) = plotter.read([report])[0].items()
         self.assertEqual((records[0]["next_p50"], records[0]["next_p95"], records[0]["settle_p50"]),
                          (20.0, 30.0, 800.0))
+        # A stroke is seen before its collider is built; the two are kept apart.
+        self.assertEqual((records[0]["collide_p50"], records[0]["collide_p95"]), (35.0, 36.0))
 
     def test_legacy_reports_group_by_the_requested_duration(self):
         # Measured wall times straddling a 0.1 s boundary must not split the lane.

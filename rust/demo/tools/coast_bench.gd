@@ -49,6 +49,8 @@ var _timings := {}
 var _request_us := 0
 var _changed_us := 0
 var _sent_frame := 0
+## The update after the publication was observed: the cut is on screen.
+var _seen := false
 var _op := 0
 var _pending
 var _model: TorusMesh
@@ -248,6 +250,8 @@ func _stroke(actor, op: int, center: Vector3, radius: float) -> void:
 	_pending = actor
 	_request_us = Time.get_ticks_usec()
 	_changed_us = 0
+	_sent_frame = 0
+	_seen = false
 	actor.changed.connect(_published, CONNECT_ONE_SHOT)
 	if not actor.failed.is_connected(_fail):
 		actor.failed.connect(_fail)
@@ -264,17 +268,32 @@ func _check_stroke(now: int) -> void:
 	if now - _request_us > 15000000 or not is_instance_valid(_pending):
 		_fail("Stroke did not reach a visible mesh and collider")
 		return
-	if not _changed_us or Engine.get_process_frames() <= _sent_frame or _pending.is_busy():
+	if not _changed_us or Engine.get_process_frames() <= _sent_frame:
 		return
-	var count: int = _pending.solid_count()
-	if count <= 0 or (_op == 0 and count >= _pending.initial_solid_count) \
-			or (_op == REPAIR and count != _pending.initial_solid_count):
-		_fail("Unexpected solid count after publication: %d / %d" % [count, _pending.initial_solid_count])
+	var actor = _pending
+	if not _seen:
+		# The first update after the publication: the cut is on screen. A
+		# stroke shows its tiles before their colliders are built, so this
+		# does not wait for the actor to be at rest.
+		_seen = true
+		_observe("edit_to_next_frame", now - _request_us)
+		if _scenario == "voxelize":
+			# A prepared model is what a game has at load; keep its latency apart.
+			var prepared: bool = actor.stats().cache_hit
+			_observe("cached_next_frame" if prepared else "uncached_next_frame", now - _request_us)
+	if actor.is_busy():
+		# The colliders a stroke deferred are still being built.
+		return
+	# The actor is at rest: the cut has its mesh and its collider.
+	_observe("edit_to_collider", now - _request_us)
+	var count: int = actor.solid_count()
+	if count <= 0 or (_op == 0 and count >= actor.initial_solid_count) \
+			or (_op == REPAIR and count != actor.initial_solid_count):
+		_fail("Unexpected solid count after publication: %d / %d" % [count, actor.initial_solid_count])
 		return
 	_last_count = count
-	var stats: Dictionary = _pending.stats()
+	var stats: Dictionary = actor.stats()
 	_observe("edit_to_publish", _changed_us - _request_us)
-	_observe("edit_to_next_frame", now - _request_us)
 	_observe("mesh_dispatch_wait", stats.mesh_wait_us)
 	_observe("mesh_execution", stats.mesh_us - stats.mesh_wait_us)
 	for key in ["mesh", "apply", "collider", "effects"]:
@@ -286,12 +305,9 @@ func _check_stroke(now: int) -> void:
 		if stats.cache_hit:
 			_log.cache_hits += 1
 			_observe("cached_prepare", stats.prepare_us)
-			# A prepared model is what a game has at load; keep its latency apart.
-			_observe("cached_next_frame", now - _request_us)
 		else:
 			_log.cache_misses += 1
 			_observe("uncached_prepare", stats.prepare_us)
-			_observe("uncached_next_frame", now - _request_us)
 	if _op == REPAIR:
 		_log.repairs += 1
 	else:
