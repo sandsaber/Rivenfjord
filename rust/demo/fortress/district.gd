@@ -234,13 +234,19 @@ func break_support(id: String) -> bool:
 func _pump() -> void:
 	var start := Time.get_ticks_usec()
 	# A stroke waits on no other publication, whatever its place in the queue.
+	# The colliders a stroke deferred come after a stroke made in the meantime.
 	var order: Array[String] = []
+	var colliders: Array[String] = []
 	var later: Array[String] = []
 	for id: String in _pending:
-		if actor(id).is_eager():
-			order.append(id)
-		else:
+		var part := actor(id)
+		if not part.is_eager():
 			later.append(id)
+		elif part.is_colliding():
+			colliders.append(id)
+		else:
+			order.append(id)
+	order.append_array(colliders)
 	order.append_array(later)
 	for id: String in order:
 		var part := actor(id)

@@ -699,7 +699,11 @@ The tree of a concave shape is built on the calling thread, so the tiles
 of a stroke are shown without their colliders. The colliders follow in the
 steps after, the oldest first and behind the strokes made in the
 meantime, and the actor is eager and `is_busy()` until the last of them. A
-collider of the add-on keeps a transparent debug color: in a debug build
+stroke made meanwhile is taken at once and waits for them. An aborted
+publication leaves none to build later: it builds the colliders of the
+tiles it leaves shown.
+
+A collider of the add-on keeps a transparent debug color: in a debug build
 of the engine a collider hands its color to a new concave shape, which
 answers by building its tree again on the main thread.
 

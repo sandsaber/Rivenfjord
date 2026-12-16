@@ -189,6 +189,11 @@ func _run() -> void:
 	if OS.get_cmdline_user_args().has("--write"):
 		_wipe("user://" + SAVE)
 	await _spawn()
+	# The shaders of a cut are drawn once behind the loading screen, under the
+	# materials of the pieces, the core and the finishes.
+	var materials: Array = world.fortress.publication_materials()
+	_assert(not materials.is_empty() and materials.all(func(item): return item is Material),
+		"the district names the materials of a publication")
 	if OS.get_cmdline_user_args().has("--write"):
 		await _write()
 	else:
