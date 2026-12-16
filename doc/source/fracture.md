@@ -55,9 +55,11 @@ func _failed(reason: String) -> void:
 
 The actor installs an intact triangle collider at setup. The first accepted
 stroke starts preparation and waits in a queue. The original mesh remains
-visible until the first set of replacement tiles and their collision shapes
-are ready. The actor then sets the source's render layers to zero, leaving
-its children in place. Subsequent brush edits can replace tiles individually.
+visible until the first set of replacement tiles is shown. The collision
+shapes of those tiles follow in the same frame as far as its budget pays,
+and in the steps after. The actor then sets the source's render layers to
+zero, leaving its children in place. Subsequent brush edits can replace
+tiles individually.
 When a pool stages falling pieces, the actor holds the affected tiles until
 the corresponding bodies are ready.
 Allow physics to synchronize before casting another ray through a new hole.
@@ -77,10 +79,11 @@ setup because synchronous work can finish inside the call.
 | Signal or query | When to use it |
 |---|---|
 | `prepared` | Read the initial solid count or `wall.volume.actual_pitch()`. The original may still be visible. |
-| `changed` | A batch of edits, a mode change or a restored grid has finished updating its mesh and collision. |
+| `changed` | A batch of edits, a mode change or a restored grid has finished updating its mesh. A stroke emits it while the colliders it deferred may still be building. |
 | `fragments_ready(parts)` | Inspect the detached volumes. When `debris_pool` is assigned, the actor already handles them. Otherwise forward the parts to your pool. |
 | `failed(reason)` | Report a failed preparation, invalid stamp, queue overflow or failed rebuild. Also check boolean return values for rejected input. |
-| `is_busy()` | Wait for preparation, queued edits, remeshing and tile installation before saving or unloading. |
+| `is_busy()` | Wait for preparation, queued edits, remeshing, tile installation and the colliders a stroke deferred before saving or unloading. |
+| `is_colliding()` | A stroke is published and its colliders are still being built. Serve a stroke made in the meantime before them. |
 | `solid_count()` | Returns `-1` before preparation finishes. A fully removed wall can have zero solid samples. |
 
 A successful stroke request can still leave the field unchanged, for
@@ -156,7 +159,9 @@ during an impact. An accepted request can miss the grid. A miss produces
 no fragments. The actor reserves space in the assigned pool once the
 worker knows how many pieces it needs. Each update can prepare a few
 bodies with collisions disabled. The old wall stays visible and collidable
-until the new tiles and bodies can take over together. If the pool is
+until the new tiles and bodies can take over together. A hit on an actor
+that is still cold starts its preparation, and that publication is a
+stroke: its tiles are shown before their colliders are built. If the pool is
 full, a hit can return `false` immediately. A later capacity failure or
 cancelled batch emits `failed` and keeps the previous wall.
 
@@ -677,8 +682,10 @@ together spend on installation. Each takes at least its own
 held to `tiles_per_frame` and takes what the frame has to spare for it
 instead: the publication it asked for keeps `is_eager()` until its
 colliders are built or it is aborted, and a scheduler that asks for the
-flag serves the actor before the rest of its queue. The district of the
-demo does, so a cut is published while a collapse or a reload is still
+flag serves the actor before the rest of its queue. While those colliders
+are pending `is_colliding()` is true, and a stroke made in the meantime is
+served before them: it takes the debris pool selected then. The district of
+the demo does, so a cut is published while a collapse or a reload is still
 publishing. A stroke that changes nothing is not eager, and neither is a
 collapse.
 
@@ -728,8 +735,9 @@ Inspect `wall.stats()` for `prepare_us`, `mesh_us`, `cache_hit`,
 `prepared_resource`, `apply_us`, `collider_us`, `effects_us` and `tiles`.
 The native totals include dispatch wait. Subtract `prepare_wait_us`
 from `prepare_us` or `mesh_wait_us` from `mesh_us` to estimate worker
-execution time. Collider time is part of the apply time, except what a
-stroke defers to the steps after its publication. The native timers
+execution time. Collider time is part of the apply time, except for a
+stroke: its colliders are built after its tiles and counted apart, in the
+frame of the publication or in the steps after. The native timers
 exclude rendering and frame presentation. The actor uses a full source
 grid and local tile rebuilds.
 

@@ -14,6 +14,10 @@ var _tiles: Dictionary[Vector3i, Array] = {}
 var _staged: Dictionary[Vector3i, Array] = {}
 ## Published tiles that have no collider yet, oldest first: [position, faces].
 var _shapeless: Array[Array] = []
+## The same of the tiles a publication staged and does not show yet. They are
+## owed once their publication shows them, and never to the tile a staged
+## one replaces: that keeps the debt of its own faces.
+var _staged_shapeless: Array[Array] = []
 var _defer := false
 var _disabled: Array[CollisionShape3D] = []
 
@@ -219,6 +223,9 @@ func apply(tile: Dictionary, material_for: Callable, defer_shape := false) -> in
 	# The collider keeps the last shape of the tile, if it had one, until the new one is built.
 	if not nodes[1].shape:
 		nodes[1].disabled = true
+	if _defer:
+		_staged_shapeless.append([pos, tile.faces])
+		return 0
 	for entry in _shapeless:
 		if entry[0] == pos:
 			entry[1] = tile.faces
@@ -256,15 +263,20 @@ func build_collision(budget_us: int, every := false) -> int:
 	return Time.get_ticks_usec() - start
 
 
+## Drops what a publication staged. The tiles shown keep their meshes, and
+## each of them keeps the collider it owes for its own faces: what the staged
+## tiles deferred left with them.
 func discard() -> void:
 	for nodes: Array in _staged.values():
 		for node in nodes:
 			node.free()
 	_staged.clear()
 	_defer = false
+	_staged_shapeless.clear()
 	_shapeless = _shapeless.filter(func(entry: Array) -> bool: return _tiles.has(entry[0]))
 
 
+## Shows what a publication staged in place of the tiles it replaces.
 func publish() -> void:
 	for pos in _staged:
 		for node in _tiles.get(pos, []):
@@ -278,6 +290,15 @@ func publish() -> void:
 			pair[1].disabled = false
 	_staged.clear()
 	_defer = false
+	# A tile the publication removed owes no collider. What the tiles it
+	# shows deferred is owed from now; the pair each replaced took its own
+	# debt along.
+	_shapeless = _shapeless.filter(func(entry: Array) -> bool: return _tiles.has(entry[0]))
+	for entry in _staged_shapeless:
+		if _tiles.has(entry[0]):
+			_shapeless = _shapeless.filter(func(old: Array) -> bool: return old[0] != entry[0])
+			_shapeless.append(entry)
+	_staged_shapeless.clear()
 	if not _original:
 		return
 	# Leave child attachments visible and the source resource untouched.
@@ -301,3 +322,4 @@ func release() -> void:
 	_tiles.clear()
 	_staged.clear()
 	_shapeless.clear()
+	_staged_shapeless.clear()
