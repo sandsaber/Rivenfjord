@@ -3,6 +3,7 @@ extends SceneTree
 ## godot --headless --path . --script res://tools/fracture_check.gd
 
 const Fracture = preload("res://addons/rivenfjord/fracture.gd")
+const Tiles = preload("res://addons/rivenfjord/fracture_tiles.gd")
 const LAYER := 8
 
 var _failures := 0
@@ -770,6 +771,8 @@ func _served_strokes() -> void:
 		await process_frame
 		_ok(not actor.is_busy() and not actor.is_eager() and Fracture._publishing == publishing,
 				"An aborted publication kept its eagerness or its count")
+		var shown := _colliders(actor)
+		_ok(shown[0] == shown[1], "An aborted publication left the tiles shown without their colliders: %d tiles, %d colliders" % shown)
 		_ok(_errors == ["Source mesh was freed"], "A freed source must fail the publication once: %s" % [_errors])
 	Fracture.frame_budget_us = frame_budget
 	_errors.clear()
@@ -828,7 +831,8 @@ func _waited_strokes() -> void:
 	Engine.max_fps = 60
 	for i in 2:
 		await process_frame
-	_ok(Fracture.frame_interval_us() in [16666, 16667], "The length of a capped frame: %d" % Fracture.frame_interval_us())
+	# A synchronized display makes a frame longer than the cap alone does.
+	_ok(Fracture.frame_interval_us() >= 16666, "The length of a capped frame: %d" % Fracture.frame_interval_us())
 	var before: Dictionary = actor.stats()
 	var budget: int = Fracture.stroke_budget_us()
 	_ok(budget > 0 and budget <= Fracture.frame_budget_us * 2, "The budget of a stroke under a cap: %d" % budget)
@@ -886,14 +890,95 @@ func _waited_strokes() -> void:
 	colliders = _colliders(slow)
 	_ok(guard < 200 and slow.is_busy() and colliders[0] >= 2 and colliders[1] == 0,
 			"The tiles of a stroke were not shown before their colliders: %d tiles, %d colliders, %d frames" % [colliders[0], colliders[1], guard])
+	_ok(slow.is_colliding() and slow.is_eager(), "A stroke whose colliders are pending is not colliding")
+	# A stroke made meanwhile is taken at once and waits for those colliders.
+	_ok(slow.stroke(0, Vector3(3, 0.6, 1), Vector3(4, 0.2, 0.4), 1) and slow.is_busy() and _changed == seen + 1,
+			"A stroke made during the colliders was refused or published at once %s" % [_errors])
 	await _wait(slow)
 	colliders = _colliders(slow)
-	_ok(colliders[0] >= 2 and colliders[0] == colliders[1] and not slow.is_busy() and not slow.is_eager(),
-			"The colliders of a stroke did not follow its tiles: %d tiles, %d colliders" % [colliders[0], colliders[1]])
+	_ok(_changed == seen + 2 and not slow.is_colliding() and colliders[0] >= 2 and colliders[0] == colliders[1]
+			and not slow.is_busy() and not slow.is_eager(),
+			"The colliders of a stroke did not follow its tiles, or the stroke made meanwhile was lost: %d tiles, %d colliders, %d publications" % [
+				colliders[0], colliders[1], _changed - seen])
 	_ok(_errors.is_empty() and Fracture._publishing == publishing, "A stroke in steps left an error or a count behind: %s %d" % [_errors, Fracture._publishing])
-	Fracture.frame_budget_us = frame_budget
 	slow.free()
-	source.free()
+	# An abort with colliders pending builds them: no step follows an abort.
+	var cut := _actor()
+	cut.threaded = false
+	cut.tiles_per_frame = 1
+	_ok(cut.setup(source), "Setup of the fourth actor failed %s" % [_errors])
+	seen = _changed
+	cut.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1)
+	guard = 0
+	while seen == _changed and guard < 200:
+		await process_frame
+		guard += 1
+	colliders = _colliders(cut)
+	var pending: bool = guard < 200 and cut.is_colliding() and colliders[1] == 0
+	_ok(pending, "The fourth stroke published no tile without its collider: %d tiles, %d colliders" % colliders)
+	if pending:
+		source.free()
+		await process_frame
+		await process_frame
+		colliders = _colliders(cut)
+		_ok(not cut.is_busy() and colliders[0] >= 2 and colliders[0] == colliders[1] and _errors == ["Source mesh was freed"],
+				"An abort left the tiles shown without their colliders: %d tiles, %d colliders, errors %s" % [colliders[0], colliders[1], _errors])
+	Fracture.frame_budget_us = frame_budget
+	# The freed source failed the actor once, as it must.
+	_errors.clear()
+	cut.free()
+	if is_instance_valid(source):
+		source.free()
+
+
+## The engine counts a frame after its process step, so the physics ticks
+## of a frame and its process step share a number, and a tick comes first.
+## A stroke issued in a tick, as the cuts of the player are, is the first to
+## ask for the budget of its frame and finds it whole, whatever the frame
+## before left in it.
+func _budget_in_a_physics_tick() -> void:
+	var max_fps := Engine.max_fps
+	Engine.max_fps = 60
+	for i in 2:
+		await process_frame
+	# Eight milliseconds into a frame, there is less to spare.
+	var began: int = Fracture._frame_began
+	Fracture._frame_began = Time.get_ticks_usec() - 8000
+	var late: int = Fracture.stroke_budget_us()
+	Fracture._frame_began = began
+	var guard := 0
+	while Fracture._frame_began == began and guard < 20:
+		await physics_frame
+		guard += 1
+	var fresh: int = Fracture.stroke_budget_us()
+	_ok(guard < 20 and fresh > late,
+			"A stroke in a physics tick budgeted against the frame before: %d us, after %d us" % [fresh, late])
+	Engine.max_fps = max_fps
+
+
+## The warm-up draws under the camera of the player a mesh in the layout of
+## a tile, in both layouts, under every distinct material of a publication,
+## for the game to free with its loading screen.
+func _tile_warm_up() -> void:
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	var first := StandardMaterial3D.new()
+	var second := StandardMaterial3D.new()
+	var holder: Node3D = Tiles.warm_up(camera, [first, first, second, null, "not a material"])
+	_ok(holder.get_parent() == camera and holder.get_child_count() == 4,
+			"The warm-up draws two samples under each material: %d nodes" % holder.get_child_count())
+	var layouts := [0, 0]
+	var under := {first: 0, second: 0}
+	for visual in holder.get_children():
+		if visual is MeshInstance3D and visual.mesh is ArrayMesh and visual.mesh.get_surface_count() == 1:
+			layouts[int(visual.mesh.surface_get_format(0) & Mesh.ARRAY_FORMAT_TEX_UV2 != 0)] += 1
+			if under.has(visual.material_override):
+				under[visual.material_override] += 1
+	_ok(layouts == [2, 2] and under[first] == 2 and under[second] == 2,
+			"The samples of the warm-up: %s layouts, %s" % [layouts, under])
+	holder.free()
+	_ok(not is_instance_valid(holder), "The warm-up node is freed with the loading screen")
+	camera.free()
 
 
 func _run() -> void:
@@ -924,6 +1009,10 @@ func _run() -> void:
 	_ok(_errors.is_empty(), "Unexpected eager-stroke errors %s" % [_errors])
 	await _waited_strokes()
 	_ok(_errors.is_empty(), "Unexpected waited-stroke errors %s" % [_errors])
+	await _budget_in_a_physics_tick()
+	_ok(_errors.is_empty(), "Unexpected physics-tick errors %s" % [_errors])
+	_tile_warm_up()
+	_ok(_errors.is_empty(), "Unexpected warm-up errors %s" % [_errors])
 	_vertex_channels()
 	for i in 5:
 		await process_frame

@@ -400,10 +400,17 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 	return _advance() if _phase in [Phase.READY, Phase.COLLIDING] else true
 
 
-## A stroke changed the field since the last publication: the next one takes
-## the whole frame budget, and a scheduler that asks this serves the actor first.
+## A stroke is in flight, or the colliders it deferred are being built: a
+## scheduler that asks this serves the actor before the rest of its queue,
+## and asks is_colliding() to serve a stroke made in the meantime first.
 func is_eager() -> bool:
 	return _eager
+
+
+## The stroke is published, and the colliders it deferred are still being
+## built.
+func is_colliding() -> bool:
+	return _phase == Phase.COLLIDING
 
 
 func substrate() -> int:
@@ -487,6 +494,9 @@ func _abort(reason: String) -> bool:
 	_cancel_batch()
 	if _tiles:
 		_tiles.discard()
+		# The tiles a publication left stay as they are shown. Their deferred
+		# colliders are built now: no step follows that would build them.
+		_tiles.build_collision(0, true)
 	_release_once = false
 	_release_generation = 0
 	_pending.clear()
@@ -581,13 +591,13 @@ func _step() -> bool:
 		return _apply()
 	if _phase == Phase.COLLIDING:
 		# The colliders a stroke deferred: one tile at least, and more for
-		# what the frame has to spare for the stroke.
+		# what the frame has to spare for the stroke. The phase is entered
+		# eager and left when the last collider is built.
 		var start := Time.get_ticks_usec()
-		_tiles.build_collision(apply_budget_us if not _eager else _stroke_left_us())
+		_tiles.build_collision(_stroke_left_us())
 		var elapsed := Time.get_ticks_usec() - start
-		if _eager:
-			_enter_frame()
-			_taken_us += elapsed
+		_enter_frame()
+		_taken_us += elapsed
 		_stats.collider_us += elapsed
 		if _tiles.collision_left() != 0:
 			return true
@@ -711,15 +721,16 @@ func _apply() -> bool:
 	_batch = null
 	_publisher = null
 	_with_pool = false
+	# The colliders the stroke deferred go on in the steps to come, behind
+	# the strokes made in the meantime. Set before a handler runs: a handler
+	# of the signals below may free the actor.
+	if _tiles.collision_left() != 0:
+		_phase = Phase.COLLIDING
+		process_priority = COLLIDING_PRIORITY
 	_emit_effects()
 	changed.emit()
 	if is_instance_valid(contact_pool):
 		contact_pool.contact_published(self)
-	# The colliders the stroke deferred go on in the steps to come, behind
-	# the strokes made in the meantime.
-	if _tiles.collision_left() != 0:
-		_phase = Phase.COLLIDING
-		process_priority = COLLIDING_PRIORITY
 	# Last: a handler may free the actor, and nothing may follow that.
 	if not parts.is_empty():
 		fragments_ready.emit(parts)
@@ -791,7 +802,8 @@ static func stroke_budget_us() -> int:
 		return _budget_us
 	_budget_frame = frame
 	_follow_frames()
-	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began)
+	# Before the first frame was noted, nothing of it was spent.
+	var so_far := maxi(0, Time.get_ticks_usec() - _frame_began) if _frame_began > 0 else 0
 	# A frame with a stroke that ran past its length leaves its overrun to the
 	# next stroke: what a frame does around a stroke is not known before it
 	# ends, as freeing what the stroke replaced. The overrun is forgotten

@@ -239,8 +239,9 @@ func collision_left() -> int:
 
 
 ## Builds the colliders of the tiles that have none, oldest first, for at
-## most the given time, and answers the microseconds spent.
-func build_collision(budget_us: int) -> int:
+## most the given time, and answers the microseconds spent. With `every`
+## set, the budget does not stop it.
+func build_collision(budget_us: int, every := false) -> int:
 	var start := Time.get_ticks_usec()
 	while not _shapeless.is_empty():
 		var entry: Array = _shapeless.pop_front()
@@ -250,7 +251,7 @@ func build_collision(budget_us: int) -> int:
 			nodes[1].shape = _shape_of(entry[1])
 			# A tile staged for a later publication stays without collision until then.
 			nodes[1].disabled = _staged.has(entry[0])
-		if Time.get_ticks_usec() - start >= budget_us:
+		if not every and Time.get_ticks_usec() - start >= budget_us:
 			break
 	return Time.get_ticks_usec() - start
 
