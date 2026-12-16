@@ -17,11 +17,17 @@ build against the [goals of the guide](../COAST_BENCH.md#product-goals):
 seven workloads uncapped and five at a cap of 60 on a private headless
 gamescope, with the latency before and after the publication budget.
 
-The [second measurement](teardown-2/README.md) is the newest record, of
-the build it names: a stroke waits for its job inside its frame, a cut is on
+The [second measurement](teardown-2/README.md) is the record of the
+build it names: a stroke waits for its job inside its frame, a cut is on
 screen before its colliders are built, and the demo draws the shaders of a
 publication while it loads. A cut on the wall is seen 16.6 ms after its
 request at a cap of 60, where the first measurement had 33.2 ms.
+
+The [third measurement](teardown-3/README.md) is the newest record: the
+collider of a cut is built in the frame that shows it, and the sixth goal
+is measured on the GPU. The script that judges `endurance` passes twenty
+loops, and resident memory rises 22 MiB in them without coming down: what
+grows is not known, and the record says so.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
 `54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later

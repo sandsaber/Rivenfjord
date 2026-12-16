@@ -16,8 +16,8 @@ checks of its workload.
 Two commits after that build changed what a stroke does after its
 publication, and nothing here measures them: `111cd779` builds the first
 colliders of a stroke in the frame that shows its tiles, and `b1b6b969`
-leaves the other publishers of a frame the time a stroke waited. A later
-record measures them.
+leaves the other publishers of a frame the time a stroke waited. The
+[third measurement](../teardown-3/README.md) measures them.
 
 ## Protocol
 
@@ -203,7 +203,9 @@ was the first cut of the process.
   25.6 ms against 42.9 ms.
 - **Nothing accumulates was not measured on the GPU**, for the reason the
   [first measurement](../teardown/README.md#what-this-does-not-cover)
-  gives: long trials on this host have ended in GPU resets.
+  gives: long trials on this host have ended in GPU resets. The
+  [third measurement](../teardown-3/README.md#nothing-accumulates) runs
+  it.
 - **The standing depends on the warm-up.** A trial starts with a private
   data folder, and the demo compiles the shaders of a publication while it
   loads. A game that does not draw them pays the compilation in its first
