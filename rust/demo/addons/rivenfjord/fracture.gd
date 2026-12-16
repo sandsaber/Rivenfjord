@@ -13,7 +13,7 @@ const MAX_STROKES := 128
 ## after the strokes of the frame, which come first.
 const COLLIDING_PRIORITY := 1 << 30
 
-## COLLDING: the stroke is published, and the colliders it deferred are still being built.
+## COLLIDING: the stroke is published, and the colliders it deferred are still being built.
 enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING }
 enum Activation { FIRST_HIT, EAGER, MANUAL }
 
