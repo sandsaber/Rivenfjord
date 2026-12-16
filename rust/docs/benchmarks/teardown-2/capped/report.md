@@ -104,7 +104,7 @@ Worker peaks include startup. Rates and mean job timings use the measured window
 
 ## Work completed
 
-| Route | Build | Cuts | Repairs | Publish p95 ms | Next frame p50 ms | Next frame p95 ms | Collider p50 ms | Collider p95 ms | Settle p50 ms | Support cuts | Waves | Peak bodies | Debris cuts | Saves | Reloads | Models |
+| Route | Build | Cuts | Repairs | Publish p95 ms | Next frame p50 ms | Next frame p95 ms | To collider p50 ms | To collider p95 ms | Settle p50 ms | Support cuts | Waves | Peak bodies | Debris cuts | Saves | Reloads | Models |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | collapse / smooth · 1920×1080 · 16s + 2s warm-up · 60 FPS cap | Before | 0 | 0 | — | — | — | — | — | 838.71 | 50 | 5 | 64 | 0 | 0 | 0 | 0 |
 | collapse / smooth · 1920×1080 · 16s + 2s warm-up · 60 FPS cap | After | 0 | 0 | — | — | — | — | — | 868.28 | 50 | 5 | 64 | 0 | 0 | 0 | 0 |
@@ -117,4 +117,5 @@ Worker peaks include startup. Rates and mean job timings use the measured window
 | voxelize / smooth · 1920×1080 · 16s + 2s warm-up · 60 FPS cap | Before | 199 | 0 | 80.00 | 58.94 | 91.95 | — | — | — | 0 | 0 | 0 | 0 | 0 | 0 | 199 |
 | voxelize / smooth · 1920×1080 · 16s + 2s warm-up · 60 FPS cap | After | 314.5 | 0 | 36.84 | 34.99 | 45.94 | 51.93 | 62.67 | — | 0 | 0 | 0 | 0 | 0 | 0 | 314.5 |
 
+"Publish" counts from the request to the changed signal, "Next frame" to the first update after the publication and "To collider" to the first update with the actor at rest, the collider of the cut built. "Settle" counts from a wave of cuts to bodies at rest.
 Sampled CPU, GPU and draw values use the per-run median. Peak memory, blocks and bodies use per-run maxima. Raw trial values are available in [runs.csv](runs.csv).

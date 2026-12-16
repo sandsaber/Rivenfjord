@@ -319,8 +319,9 @@ meets it; a single trial is one observation, not a verdict.
 
 Exploration also has a comfort goal of 144 FPS uncapped and editing one of
 120 FPS. The capped frame time carries the jitter of the cap, so its p99
-may exceed one frame, 16.7 ms at 60, by about a fifth. The standing of the
-current build is in the newest report under [benchmarks](benchmarks/).
+may exceed one frame, 16.7 ms at 60, by about a fifth. The newest
+measurement is the newest report under [benchmarks](benchmarks/): it
+records the build it names.
 
 A trial gets a private data folder, so the engine compiles the shaders and
 pipelines that the first cut of a fortress uses anew in every process. It
@@ -328,7 +329,7 @@ was the longest frame of such a trial at a cap: 41–46 ms in the
 [first goal measurement](benchmarks/teardown/README.md), which belongs to
 the first launch of a game (the same trial run again on the same folder
 had no frame above 18 ms). The demo draws the materials of a publication
-while it loads now, and the longest frame of `edit` and `save` is 17.3 ms
+while it loads now, and the longest frame of `edit` and `save` is 16.9–17.6 ms
 in the [second](benchmarks/teardown-2/README.md). A game that does not
 draw them pays the compilation in its first cut: the maximum of a capped
 trial measures what the measured build does about it, and a report should
@@ -390,11 +391,13 @@ run log and launch arguments.
   actor's mesh, apply and collider costs where available. `edit_to_publish`
   ends at the changed signal, when the tiles of the cut are installed.
   `edit_to_next_frame` extends through the next update, when the cut is on
-  screen, and does not measure monitor scan-out latency. A stroke builds the
-  colliders of its tiles after their publication: `edit_to_collider` ends at
-  the first update with the actor at rest, its collider built, and `collider`
-  is the time of that work, outside `apply`. A publication that is not a
-  stroke installs each tile with its collider, inside `apply`.
+  screen, and does not measure monitor scan-out latency. A stroke shows its
+  tiles before their colliders are built and builds them in what the frame
+  of the publication has left and in the steps after: `edit_to_collider`
+  ends at the first update with the actor at rest, its collider built, and
+  `collider` is the time of that work, counted apart from `apply` wherever
+  in the frame it ran. A publication that is not a stroke installs each
+  tile with its collider, inside `apply`.
 - `samples` captures the start, half-second intervals and the tail. Inspect
   resident and meshed blocks, task and worker counts, draw calls, visible and
   shadow primitives, physics activity, pending work, objects and orphan nodes.

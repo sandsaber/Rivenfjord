@@ -13,6 +13,12 @@ steps after; and the demo draws the shaders of a publication once behind
 its loading screen. Twenty-four trials ran, and every one passed the
 checks of its workload.
 
+Two commits after that build changed what a stroke does after its
+publication, and nothing here measures them: `111cd779` builds the first
+colliders of a stroke in the frame that shows its tiles, and `b1b6b969`
+leaves the other publishers of a frame the time a stroke waited. A later
+record measures them.
+
 ## Protocol
 
 The protocol of the first measurement, unchanged. Ryzen AI Max+ 395,
@@ -44,10 +50,10 @@ the two compare.
 
 | Goal | Standing | Evidence |
 |---|---|---|
-| No second drops | Met | The worst rolling second of the seven uncapped workloads is 404 FPS, in `collapse`. The other six stay at 449 FPS or more. |
-| A cut is seen at once | Met for `edit` and `save` in one frame, and for a prepared model in two. The first bake of a model takes three | At a cap of 60 the update after a cut on the wall comes 16.6 ms after the request at the median and 16.7 ms at the 95th percentile, where the first measurement had 33.2 and 33.4. A prepared model of `voxelize`: 12.6 and 26.9 ms. Its first bake: 45.8 and 46.0 ms, within three frames (50 ms) and not within two (33.3 ms). |
-| A collapse costs no long frame | Met | `collapse`: frame time p99 18.4 and 18.5 ms, maximum 25.4 and 25.6 ms. `debris`: p99 18.1 and 18.8 ms, maximum 22.6 and 23.0 ms, where the first measurement had 42.9 and 43.9–45.5 ms. |
-| Objects are ready at load | Met | `prepare_execution` of a 9,216-triangle model at the 95th percentile: 35.3 and 34.2 ms uncapped, 26.9 ms in both capped trials. The first measurement had 31.0 and 30.8 ms uncapped, and 27.4 ms capped. |
+| No second drops | Met on seven workloads; `endurance` was not run | The worst rolling second of the seven uncapped workloads is 404 FPS, in `collapse`. The other six stay at 449 FPS or more. |
+| A cut is seen at once | Met for `edit` and `save` in one frame, and for a prepared model in two. The first bake of a model takes three | At a cap of 60 the update after a cut on the wall comes 16.6 ms after the request at the median and 16.7 ms at the 95th percentile, where the first measurement had 33.2 and 33.4. A prepared model of `voxelize`: 12.5 and 26.9 ms. Its first bake: 45.8 and 46.0 ms, within three frames (50 ms) and not within two (33.3 ms). |
+| A collapse costs no long frame | Met | `collapse`: frame time p99 18.4 and 18.5 ms, maximum 25.4 and 25.6 ms. `debris`: p99 18.1 and 18.8 ms, maximum 22.6 and 22.9 ms, where the first measurement had 42.9 and 43.9–45.5 ms. |
+| Objects are ready at load | Met | `prepare_execution` of a 9,216-triangle model at the 95th percentile: 35.3 and 34.2 ms uncapped, 26.9 and 26.8 ms capped. The first measurement had 31.0 and 30.8 ms uncapped, and 27.4 ms capped. |
 | Damage persists | Met | Every save workload passed its checks: 116–117 cut, save and reload cycles in each uncapped trial, 61–62 in each capped one. |
 | Nothing accumulates | Not measured | See below. |
 
@@ -60,7 +66,7 @@ than that this measure cannot show.
 
 Medians of the two trials; the worst second is the lower one.
 
-| Workload | p50 ms | p95 ms | p99 ms | p99.9 ms | Max ms | 1% low | 0.1% low | Worst second |
+| Workload | p50 ms | p95 ms | p99 ms | p99.9 ms | Max ms (median) | 1% low | 0.1% low | Worst second |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Edit | 16.67 | 16.83 | 17.08 | 17.25 | 17.25 | 58.4 | 58.0 | 59 |
 | Save | 16.67 | 16.81 | 16.87 | 17.32 | 17.32 | 58.8 | 57.7 | 59 |
@@ -115,7 +121,7 @@ had 83.4.
 `voxelize` alternates a bake and a template from the cache, so a median
 over all its models falls in one or the other; read the two rows apart.
 The installation of a model no longer pays its colliders: 2.1 ms at the
-median against 14.9 ms. They take 6.7 ms at the median and 10.0 ms at the
+median against 15.0 ms. They take 6.7 ms at the median and 9.8 ms at the
 95th percentile, in the steps after the publication.
 
 ## Before and after the stroke that waits
@@ -157,7 +163,7 @@ in shorter frames. The [complete tables](capped/report.md) and
 FPS of trial 1 / trial 2; the other columns are medians, except the worst
 second, which is the lower one.
 
-| Workload | FPS | Median FPS | Worst second | 1% low | p99 ms | Max ms |
+| Workload | FPS | Median FPS | Worst second | 1% low | p99 ms | Max ms (median) |
 |---|---:|---:|---:|---:|---:|---:|
 | Explore | 759.3 / 762.1 | 760.7 | 579 | 312.5 | 2.46 | 11.96 |
 | Stream | 1039.7 / 1025.8 | 1032.7 | 692 | 181.5 | 3.32 | 14.74 |
@@ -172,12 +178,13 @@ second, which is the lower one.
 ![Uncapped frame times](uncapped/latency.svg)
 
 `voxelize` rose from 355 to 489 FPS, and its p99 frame time fell from 14.4
-to 8.7 ms: the colliders of the tiles of a model, 13–15 ms of the 15–18 ms
+to 8.6 ms: the colliders of the tiles of a model, 13–15 ms of the 15–18 ms
 a publication took, are built after it now, in steps that keep to the
 frame budget. The other six workloads are within 1.5% of the first
 measurement in median FPS. The longest frame of `edit`, `save`, `collapse`
-and `debris` is 14.5 ms at most, where the first measurement had
-42.0–53.2 ms: that too was the first cut of the process.
+and `debris` is 14.5 ms at most in the median of the trials and 16.0 ms in
+the worst trial, where the first measurement had 38.5–53.2 ms: that too
+was the first cut of the process.
 
 ## What this does not cover
 
@@ -185,10 +192,12 @@ and `debris` is 14.5 ms at most, where the first measurement had
   takes 25–29 ms on the CPU workers, as before. A frame of work waits for
   it, then the mesh; the cut is seen in the third frame. A game prepares
   its models at load, and a prepared model is seen in one or two.
-- **A cut is on screen before it has its collider.** The collider follows
-  in the next frame at the median. In `save` one cut in a hundred waits a
-  third frame for it, and the colliders of a model take 10 ms at the 95th
-  percentile after its publication.
+- **A cut is on screen before it has its collider.** Its colliders take
+  2.1–2.2 ms after its tiles are shown and are built inside the frame
+  interval at the median: the update after the publication finds the actor
+  at rest in `edit`. In `save` one cut in a hundred waits a third frame for
+  it, and the colliders of a model take 9.7–10.0 ms at the 95th percentile
+  after its publication.
 - **A collapse settles 3.5% later**: 868 ms from ten cuts to idle at the
   median, against 839 ms in the first measurement, for a longest frame of
   25.6 ms against 42.9 ms.
