@@ -94,6 +94,33 @@ cargo fmt --check                       # must pass
 cargo build -p voxel-core --target aarch64-linux-android   # cross-compile (pure-Rust core)
 ```
 
+The gate itself is one command. `scripts/verify.sh` runs the `verify` job of
+[`.github/workflows/rust.yml`](.github/workflows/rust.yml) from `rust/` — its
+ten cargo commands, in its order — then the Python tests of `scripts/tests`,
+and stops at the first step that fails. The ten live in the workflow and in
+the script: change both, `scripts/tests/test_verify.py` fails where the two
+lists differ. A step left out prints `[skip]` with the reason.
+
+```sh
+scripts/verify.sh                # the job's ten commands and the Python tests
+scripts/verify.sh --with-godot   # and the smoke driver, with the two script classes
+scripts/verify.sh --with-api     # and the API dumps, compared with the pinned upstream
+scripts/verify.sh --with-tsan    # and the TSan tests, on nightly
+scripts/verify.sh --with-audit   # and cargo audit of both lockfiles
+scripts/verify.sh --skip-build   # without the two `cargo build` steps
+scripts/verify.sh --dry-run      # prints the commands and runs none
+```
+
+The flags combine: `--with-godot --with-api --with-tsan --with-audit` is
+everything a machine has the tools for. `--with-api` builds the library with
+the two script classes, dumps it with `api_dump.gd` and `class_dump.gd`, and
+compares the API dump with the pinned upstream. That comparison fails the run
+on a differing declaration only if `compare_upstream.py` takes
+`--fail-on-differ`; without the flag it reports and prints `[skip]` for the
+gate. `--with-audit` prints `[skip]` with the reason where cargo-audit is not
+installed or the network is down. The three that need Godot or nightly stop
+before the first command when theirs is missing.
+
 > For loading the built extension into a Godot project (desktop + Android + iOS,
 > debug vs release, the `.gdextension` setup), see
 > [`rust/docs/INTEGRATION.md`](rust/docs/INTEGRATION.md).
@@ -272,7 +299,8 @@ driver runs.
   (`.github/workflows/rust.yml`) builds, lints and tests code under the
   feature with it on, and the smoke driver runs its scene with
   `--script-callbacks`. On GitHub the workflows are disabled (since
-  2026-11-29), so a push starts none of them: run the commands of this file.
+  2026-11-29), so a push starts none of them: run the commands of this file,
+  or `scripts/verify.sh`, which runs the `verify` job's in its order.
   A plain build also answers the main thread only: gdext hands the engine's
   interface to that thread, so a script calling the extension from another
   one panics there. The paging threads of a terrain are Rust and run core

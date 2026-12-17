@@ -73,6 +73,10 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace
 
+        # The cargo commands of this job also live in rust/scripts/verify.sh, in
+        # this order: a command changed here is changed there too.
+        # rust/scripts/tests/test_verify.py fails where the two lists differ.
+
   godot-smoke:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
