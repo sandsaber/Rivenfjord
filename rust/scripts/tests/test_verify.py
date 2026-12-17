@@ -41,19 +41,24 @@ exit 0
 """
 
 
-def workflow_cargo_commands():
-    """The `cargo` commands of the workflow's `verify` job, in its order."""
-    commands = []
-    job = None
+def workflow_job(name):
+    """The lines of the workflow's job `name`, without their indentation."""
+    job, lines = None, []
     for line in WORKFLOW.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if line.startswith("  ") and not line.startswith("   ") and stripped.endswith(":"):
             job = stripped[:-1]
-        if job == "verify":
-            run = stripped.removeprefix("run: ")
-            if run.startswith("cargo "):
-                commands.append(run)
-    return commands
+        if job == name:
+            lines.append(stripped)
+    return lines
+
+
+def workflow_cargo_commands():
+    """The `cargo` commands of the workflow's `verify` job, in its order."""
+    return [
+        line.removeprefix("run: ") for line in workflow_job("verify")
+        if line.removeprefix("run: ").startswith("cargo ")
+    ]
 
 
 def documented_tsan():
@@ -62,6 +67,15 @@ def documented_tsan():
     found = re.search(r"cargo \+nightly test -p tsan[^`]*", text)
     assert found, "AGENTS.md no longer gives the TSan command"
     return found.group(0)
+
+
+def documented_reference():
+    """The two lines cpp-baseline/README.md has a clone fetch the pinned
+    revision with."""
+    text = (RUST / "cpp-baseline" / "README.md").read_text(encoding="utf-8")
+    found = re.findall(r"^(?:pin=|git fetch --no-tags )[^\n]*", text, re.M)
+    assert len(found) == 2, "cpp-baseline/README.md no longer gives the fetch commands"
+    return found
 
 
 class VerifyScript(unittest.TestCase):
@@ -265,6 +279,25 @@ class VerifyScript(unittest.TestCase):
         result = self.verify("--no-such-flag")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), "unknown arg: --no-such-flag")
+
+
+class Workflow(unittest.TestCase):
+    def test_the_verify_job_runs_the_python_tests_after_its_cargo_commands(self):
+        runs = [line.removeprefix("run: ") for line in workflow_job("verify")
+                if line.removeprefix("run: ").startswith(("cargo ", "python3 "))]
+        self.assertEqual(runs, workflow_cargo_commands() + [PYTHON_TESTS])
+
+    def test_the_godot_smoke_job_compares_the_api_as_a_gate(self):
+        # The pinned reference, fetched as cpp-baseline/README.md says; the
+        # dumps of the build with the two script classes, which the reference
+        # lists; the comparison with the flag that fails on a difference.
+        smoke = "\n".join(workflow_job("godot-smoke"))
+        for command in documented_reference():
+            self.assertIn(command, smoke)
+        for command in ("cargo build --locked -p voxel-gdext --features script-callbacks",
+                        "--script api_dump.gd", "--script class_dump.gd",
+                        f"{COMPARE} --fail-on-differ"):
+            self.assertIn(command, smoke)
 
 
 if __name__ == "__main__":

@@ -55,7 +55,9 @@ for byte-level parsers. For terrain or persistence changes, also run the
 The API tools read a pinned Git object from Zylann's original repository.
 Fetch the revision once using the
 [reference instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/cpp-baseline/README.md#get-the-pinned-sources).
-Regular builds and tests use the fixtures already checked into Rivenfjord.
+The `godot-smoke` job of the workflow fetches it the same way before it
+compares the API. Regular builds and tests use the fixtures already checked
+into Rivenfjord.
 
 Run the following from the repository root in a Bash shell. The smoke
 driver builds and installs the matching extension. The last step replaces
@@ -75,8 +77,12 @@ cp "$tmp/reference.md" ../../../doc/source/api/class_reference.md
 ```
 
 Review the differences against the [class reference](api/class_reference.md).
-The comparison reports known gaps. A strict comparison also fails on those
-gaps. Change the renderer or registered surface to correct generated text.
+The comparison reports known gaps. `--fail-on-differ` fails where a present
+member is declared otherwise than upstream, and allows what is missing, which
+`port_status.json` records; `--strict` also fails on the gaps. The `godot-smoke`
+job of the workflow runs the first on dumps of a build with the two script
+classes, so a declaration that drifts from upstream fails that job. Change the
+renderer or registered surface to correct generated text.
 Regenerate numeric reference fixtures from C++ using the reference harnesses.
 
 ## Build the documentation

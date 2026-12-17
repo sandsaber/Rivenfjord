@@ -1,8 +1,8 @@
 name: Rust
 
 # A push to a working branch, or a pull request, runs the cheap workspace
-# gate. The Godot smoke tests and the Android build run from Actions →
-# "Rust" → Run workflow.
+# gate. The Godot smoke tests, the API comparison with the pinned upstream and
+# the Android build run from Actions → "Rust" → Run workflow.
 on:
   push:
     branches: [master, "hardening/**"]
@@ -73,8 +73,12 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace
 
+      - name: Python tests (scripts/tests)
+        run: python3 -m unittest discover -s scripts/tests
+
         # The cargo commands of this job also live in rust/scripts/verify.sh, in
-        # this order: a command changed here is changed there too.
+        # this order, and so does the Python test step after them: a command
+        # changed here is changed there too.
         # rust/scripts/tests/test_verify.py fails where the two lists differ.
 
   godot-smoke:
@@ -101,6 +105,16 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show
 
+      - name: Fetch the pinned upstream reference
+        # compare_upstream.py reads upstream's doc/classes/*.xml and property
+        # registration from the Git object database, at the revision
+        # port_status.json pins. A clone does not have that object.
+        run: |
+          set -euo pipefail
+          pin=$(python3 -c 'import json; print(json.load(open("voxel-gdext/api/port_status.json"))["upstream"]["commit"])')
+          git fetch --no-tags https://github.com/Zylann/godot_voxel.git "$pin:refs/rivenfjord/reference/$pin"
+          test "$(git cat-file -t "$pin")" = commit
+
       - name: Install Godot 4.7 (headless)
         run: |
           set -euo pipefail
@@ -112,6 +126,21 @@ jobs:
           # Expose as `godot` on PATH for the smoke driver.
           sudo mv "godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
           godot --version
+
+      - name: Compare the registered API with the pinned upstream
+        # The two script classes are a cargo feature that a plain build leaves
+        # out, and the reference lists them: the dump is of the build with it.
+        # The comparison fails where a present member is declared otherwise
+        # than upstream; what is missing is what port_status.json records.
+        run: |
+          set -euo pipefail
+          cargo build --locked -p voxel-gdext --features script-callbacks
+          cp target/debug/libvoxel_gdext.so voxel-gdext/smoke_test/libvoxel_gdext.so
+          api=$(mktemp -d)
+          godot --headless --path voxel-gdext/smoke_test --script api_dump.gd -- "$api/api_dump.json"
+          godot --headless --path voxel-gdext/smoke_test --script class_dump.gd -- "$api/class_dump.json"
+          test -s "$api/api_dump.json" -a -s "$api/class_dump.json"
+          python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "$api/api_dump.json"
 
       - name: Run Godot smoke tests (20 checks)
         # A plain build leaves out the two script classes; the driver skips

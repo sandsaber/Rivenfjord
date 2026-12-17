@@ -16,7 +16,9 @@ reference is the ``doc/classes/*.xml`` of the upstream commit recorded in
 presents the properties and what a fresh instance answers for each are
 compared with upstream's registration and documentation too. With ``--strict``
 the exit status is non-zero when anything differs, so the report can gate a
-change.
+change. With ``--fail-on-differ`` it is non-zero only where a present class
+declares a member otherwise than upstream: what is missing, a class or a
+member, is what ``port_status.json`` records, and does not fail a build.
 
 This is a development tool. The committed status record is
 ``port_status.json``; this script only tells which pinned names are still
@@ -516,6 +518,11 @@ def main() -> int:
         "--class", dest="only", action="append", default=[], help="limit to these classes"
     )
     parser.add_argument("--strict", action="store_true", help="fail when anything differs")
+    parser.add_argument(
+        "--fail-on-differ",
+        action="store_true",
+        help="fail where a present member is declared otherwise; what is missing does not fail",
+    )
     arguments = parser.parse_args()
 
     commit = arguments.commit or pinned_commit()
@@ -691,6 +698,8 @@ def main() -> int:
         f"{differing} declarations differ, {untypable} take any Resource where"
         " upstream names a base class (the registered ones are siblings) or an engine one"
     )
+    if arguments.fail_on_differ and differing:
+        return 1
     return 1 if arguments.strict and (any(missing.values()) or differing) else 0
 
 
