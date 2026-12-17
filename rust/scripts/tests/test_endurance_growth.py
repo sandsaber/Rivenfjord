@@ -24,23 +24,32 @@ growth = load_script("endurance-growth")
 MIB = 2 ** 20
 
 
-def report(circuits=8, rss_growth_mib=0.0, objects_growth=0, video=True, **overrides):
+def report(circuits=8, rss_growth_mib=0.0, objects_growth=0, video=True, probes=False,
+           meter_growth_mib=0.0, static_growth_mib=0.0, **overrides):
     """A report in the schema of coast_bench_metrics.gd: one sample every half
-    second, the levels of circuit k (0-based) grown by what came after the third."""
+    second, the levels of circuit k (0-based) grown by what came after the third.
+    With probes, every row carries what a build with the memory probes writes:
+    the meter's storage (1 MiB and meter_growth_mib more a circuit, part of RSS
+    and of what Godot accounts), what Godot accounts and the threads."""
     rows = []
     t = 0.0
     while t <= circuits * 30.0 + 0.6:
         circuit = min(int(t // 30.0), circuits)
         wobble = (len(rows) % 7) - 3
         later = max(0, circuit - 3)
+        meter = 1.0 + meter_growth_mib * circuit if probes else 0.0
         row = {
             "s": round(t, 3), "phase": "start" if not rows else ("edit" if t % 30.0 < 6 else "stream"),
             "resident_blocks": 1988 + wobble, "mesh_blocks": 760 + wobble,
-            "rss_bytes": int((700.0 + rss_growth_mib * later + wobble * 0.3) * MIB),
+            "rss_bytes": int((700.0 + rss_growth_mib * later + meter + wobble * 0.3) * MIB),
             "objects": 5500 + wobble + objects_growth * later, "orphans": abs(wobble) % 3,
             "physics_active": int(len(rows) % 5 == 0),
             "loads": 1200 + int(t * 2), "unloads": 1180 + int(t * 2), "meshes": 600 + int(t),
         }
+        if probes:
+            row["meter_bytes"] = int(meter * MIB)
+            row["static_bytes"] = int((600.0 + static_growth_mib * later + meter + wobble * 0.2) * MIB)
+            row["threads"] = 60 + int(circuit % 5 == 0)
         if video:
             row["video_bytes"] = int((112.0 + wobble * 0.5) * MIB)
         rows.append(row)
@@ -67,6 +76,12 @@ def judge(data, *options):
         with patch.object(sys, "argv", ["endurance-growth.py", *options, str(path)]), redirect_stdout(out):
             code = growth.main()
     return code, out.getvalue()
+
+
+def slope_of(out, label):
+    """The slope line's MiB a loop."""
+    line = next(line for line in out.splitlines() if line.rstrip().endswith("MiB") and label in line)
+    return float(line.split(":")[-1].split()[0])
 
 
 class EnduranceGrowth(unittest.TestCase):
@@ -116,6 +131,53 @@ class EnduranceGrowth(unittest.TestCase):
         # A percent is a percent: one is the default share.
         code, out = judge(rising, "--rel-pct", "1")
         self.assertEqual(code, 1, out)
+
+    def test_the_meters_own_storage_is_no_growth(self):
+        # 5 MiB a loop of timing arrays and sampler rows: 25 MiB by the eighth loop,
+        # beyond the 23 MiB tolerance of the raw figure, and none of it the goal's.
+        code, out = judge(report(probes=True, meter_growth_mib=5.0))
+        self.assertEqual(code, 0, out)
+        self.assertIn("RSS is judged without the meter's storage: 11.00 MiB at the reference, "
+                      "36.00 MiB at the last circuit.", out)
+        self.assertIn("PASS", out)
+        self.assertAlmostEqual(slope_of(out, "RSS:"), 4.94, places=2)  # 5 MiB and the wobble of the samples
+        self.assertAlmostEqual(slope_of(out, "the meter's storage"), 5.0, places=2)
+        self.assertAlmostEqual(slope_of(out, "what Godot accounts:"), 4.96, places=2)
+        self.assertAlmostEqual(slope_of(out, "what Godot accounts without the meter"), -0.04, places=2)
+        self.assertAlmostEqual(slope_of(out, "the judged one"), -0.06, places=2)
+
+    def test_a_rise_beyond_the_meters_storage_still_fails(self):
+        # 10 MiB a loop of RSS, 2 of them the meter: the 8 that remain are growth.
+        code, out = judge(report(probes=True, rss_growth_mib=10.0, meter_growth_mib=2.0))
+        self.assertEqual(code, 1, out)
+        self.assertIn("RISE", out)
+        # 700 at the reference, 740 without the meter at the eighth loop: past the 23 MiB tolerance.
+        self.assertIn("- RSS: circuit 8 is 39.7 MiB above the reference", out)
+        self.assertAlmostEqual(slope_of(out, "the judged one"), 8.51, places=2)
+        # The other metrics are not touched by the subtraction.
+        self.assertIn("resident blocks", out)
+        self.assertNotIn("resident blocks -", out)
+
+    def test_a_report_without_probes_is_judged_on_its_rss(self):
+        # No meter_bytes in the rows: 10 MiB a loop is 40 by the eighth loop, 23 of tolerance.
+        code, out = judge(report(rss_growth_mib=10.0))
+        self.assertEqual(code, 1, out)
+        self.assertIn("- RSS: circuit 8 is 39.7 MiB above the reference", out)
+        self.assertIn("RSS is judged as it is: a matching point carries no meter_bytes.", out)
+        self.assertIn("the meter's storage: — MiB", out)
+
+    def test_the_table_shows_the_division_of_rss(self):
+        code, out = judge(report(probes=True, rss_growth_mib=1.0, meter_growth_mib=0.5))
+        self.assertEqual(code, 0, out)
+        header = next(line for line in out.splitlines() if line.startswith("  loop "))
+        for column in ("rssMiB", "statMiB", "mtrMiB", "thr", "vidMiB", "objs"):
+            self.assertIn(column, header)
+        self.assertIn("threads, least and most: 60..61", out)
+        # The fit starts at the third loop, so the MiB a loop of the later loops weigh 6/7.
+        self.assertAlmostEqual(slope_of(out, "RSS:"), 1.30, places=2)
+        self.assertAlmostEqual(slope_of(out, "the meter's storage"), 0.5, places=2)
+        self.assertAlmostEqual(slope_of(out, "the judged one"), 0.80, places=2)
+        # Only the matching points are fitted: the 61 threads of loop 1 are not among them.
 
 
 if __name__ == "__main__":

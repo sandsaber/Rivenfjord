@@ -1,8 +1,12 @@
 extends RefCounted
 ## Wall intervals and the two viewport timers are collected every frame.
-## Engine counters and Linux device files are sampled twice a second.
+## Engine counters and Linux device files are sampled twice a second. A
+## sample also says what divides RSS: what Godot's allocator accounts, the
+## bytes the meter keeps for itself (part of the former) and the threads.
 
 const INTERVAL := 500000
+## Sampler rows built and freed once to learn what one keeps.
+const ROWS_MEASURED := 128
 
 var frames := PackedFloat32Array()
 var gpu := PackedFloat32Array()
@@ -24,6 +28,7 @@ var _phases := []
 var _phase_start := 0
 var _initial_terrain := {}
 var _initial_workers := {}
+var _row_bytes := 0
 
 
 func configure(view: Viewport, card: String) -> void:
@@ -51,6 +56,22 @@ func configure(view: Viewport, card: String) -> void:
 	# Reading an arbitrary adapter would misattribute another GPU's load.
 	if candidates.size() == 1:
 		_gpu_file = candidates[0]
+
+
+func calibrate(world) -> void:
+	# The sampler's own rows are the meter's storage as well. What one keeps
+	# is measured in Godot's accounting before the trial's clock starts: in
+	# the trial, what the paging threads allocate blurs such a difference.
+	var rows := []
+	var before := OS.get_static_memory_usage()
+	for i in ROWS_MEASURED:
+		rows.append(_row(world, 0, "edit"))
+	_row_bytes = (OS.get_static_memory_usage() - before) / ROWS_MEASURED
+
+
+## Bytes the meter keeps: the timing arrays and the sampler rows so far.
+func storage_bytes() -> int:
+	return (frames.size() + gpu.size() + cpu.size()) * 4 + samples.size() * _row_bytes
 
 
 func begin(world, now: int) -> void:
@@ -116,11 +137,11 @@ func _cpu_load(row: Dictionary) -> void:
 	_previous_cpu = PackedInt64Array([ticks, idle, used])
 
 
-func _sample(world, now: int, phase: String) -> void:
+func _row(world, now: int, phase: String) -> Dictionary:
 	var view: Viewport = world.get_viewport()
 	var engine: Dictionary = VoxelEngine.get_stats()
 	var terrain: Dictionary = world.terrain.get_statistics()
-	var row := {
+	return {
 		"s": (now - begin_us) * .000001, "phase": phase,
 		"video_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
 		"draw_calls": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
@@ -139,6 +160,14 @@ func _sample(world, now: int, phase: String) -> void:
 		"destruction": RivenVolume.worker_stats(),
 		"fortress": world.fortress.stats()
 	}
+
+
+func _sample(world, now: int, phase: String) -> void:
+	var row := _row(world, now, phase)
+	# What Godot accounts and what the meter keeps for itself, both as bytes;
+	# the thread count comes with the status file below.
+	row.static_bytes = OS.get_static_memory_usage()
+	row.meter_bytes = storage_bytes()
 	if now > _sample_us and frames.size() > _sample_index:
 		row.fps = (frames.size() - _sample_index) * 1000000.0 / (now - _sample_us)
 	_sample_index = frames.size()
@@ -157,6 +186,14 @@ func _sample(world, now: int, phase: String) -> void:
 				row.peak_rss_bytes = line.get_slice(":", 1).to_int() * 1024
 			elif line.begins_with("VmSwap:"):
 				row.swap_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("RssAnon:"):
+				row.rss_anon_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("RssFile:"):
+				row.rss_file_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("RssShmem:"):
+				row.rss_shmem_bytes = line.get_slice(":", 1).to_int() * 1024
+			elif line.begins_with("Threads:"):
+				row.threads = line.get_slice(":", 1).strip_edges().to_int()
 				break
 	samples.append(row)
 
@@ -233,9 +270,9 @@ func finish(world) -> Dictionary:
 	var ordered := frames.duplicate()
 	ordered.sort()
 	var info := {}
-	for key in ["cpu_pct", "process_core_pct", "gpu_pct", "rss_bytes", "video_bytes",
+	for key in ["cpu_pct", "process_core_pct", "gpu_pct", "rss_bytes", "video_bytes", "static_bytes",
 			"visible_primitives", "shadow_primitives", "draw_calls", "resident_blocks",
-			"mesh_blocks", "objects", "orphans", "physics_active", "physics_pairs", "tasks"]:
+			"mesh_blocks", "objects", "orphans", "physics_active", "physics_pairs", "tasks", "threads"]:
 		var values := PackedFloat32Array()
 		for sample in samples:
 			if sample.has(key):
@@ -251,6 +288,7 @@ func finish(world) -> Dictionary:
 		"physics_backend": world.get_world_3d().direct_space_state.get_class(),
 		"gpu_utilization_file": _gpu_file, "vsync_mode": DisplayServer.window_get_vsync_mode(),
 		"max_fps": Engine.max_fps, "wall_seconds": elapsed, "frames": frames.size(),
+		"meter_bytes": storage_bytes(), "sample_row_bytes": _row_bytes,
 		"drawn": Engine.get_frames_drawn() - _first_draw,
 		"average_fps": frames.size() / maxf(elapsed, .000001),
 		"one_percent_low": _low(ordered, .01), "point_one_percent_low": _low(ordered, .001),

@@ -99,6 +99,7 @@ func begin(scene, elapsed: float) -> void:
 	Engine.max_fps = _cap
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	_meter.configure(get_viewport(), card)
+	_meter.calibrate(world)
 	if _scenario == "voxelize":
 		_model = TorusMesh.new()
 		_model.inner_radius = 2.1
