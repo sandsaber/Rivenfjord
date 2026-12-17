@@ -2,6 +2,7 @@ mod c2c_c2_matrix_atomic_prefix;
 mod c2c_c2_matrix_concurrency;
 mod mesh_grid;
 mod threaded_update;
+mod timings;
 mod tracked_save;
 
 use super::*;

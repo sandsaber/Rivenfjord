@@ -211,9 +211,16 @@ stroke of the demo's brush, five at rest with an empty pool and five in
 flight, with the frames and milliseconds from the stroke until one of the 27
 mesh blocks around it has another mesh. A stroke the terrain cannot take is
 `editable=0` and counted in `outside`; `left=1` is a stroke the flight
-outran, whose block left the finest level before any mesh changed. The probe
-costs a frame what `probe_us` says. `--budget=N` is the mesh upload budget
-and `--threads=N` the threads of the pool, zero for the automatic count;
+outran, whose block left the finest level before any mesh changed. Each line
+also gives what the updates of the phase spent publishing, which is reducing
+their events, building the meshes and applying the colliders that are due:
+`publish_usec_max`, the worst update of the phase, `publish_usec_sum`, the
+phase, `render_ops` and `render_uploads`, the render operations it applied
+and the meshes among them, and `publish_usec_op` and `publish_usec_upload`,
+all of it per operation and the uploads per upload. A terrain measures these
+only while a script reads its statistics, which the probe does every frame.
+The probe costs a frame what `probe_us` says. `--budget=N` is the mesh upload
+budget and `--threads=N` the threads of the pool, zero for the automatic count;
 without them it takes the demo's 6 and its automatic count. `hardware_threads`
 is what the machine gives the process, within its CPU affinity and cgroup
 quota, and `pool_threads` the count the pool has.
@@ -337,6 +344,46 @@ arrival calmed in 634–676 ms, the teleport in 482–483 and the flight in
 thread cannot show such a stall, and the locks do not depend on the budget,
 so run the probe with `--edit` and eight threads, without the scope too,
 before trusting a build.
+
+What a publication costs, on the working tree of 746cc7c4 with Godot 4.8 on
+32 hardware threads, the automatic count and no scope, each run once a row
+with the machine reserved. An upload is the mesh of a block, and its collider
+on the two levels that have one; the other operations change an activity or a
+transition mask or remove a block.
+
+| Run | Phase | Publication in ms: worst update, the phase | Operations, uploads | In µs: an operation, an upload |
+|---|---|---|---|---|
+| budget 6 | arrival | 5.2, 54.3 | 842, 200 | 65, 246 |
+| budget 6 | teleport | 5.6, 42.3 | 1288, 147 | 33, 261 |
+| budget 6 | flight | 7.2, 656.6 | 9100, 1063 | 72, 576 |
+| budget 6, `--edit` | arrival | 5.2, 55.7 | 864, 200 | 65, 250 |
+| budget 6, `--edit` | teleport | 4.3, 40.6 | 1302, 147 | 31, 252 |
+| budget 6, `--edit` | flight | 6.8, 645.4 | 9081, 1063 | 71, 567 |
+| budget 0, `--edit` | arrival | 39.9, 40.4 | 792, 200 | 51, 187 |
+| budget 0, `--edit` | teleport | 31.1, 32.3 | 1257, 147 | 26, 206 |
+| budget 0, `--edit` | flight | 25.7, 563.6 | 8808, 1063 | 64, 492 |
+
+An upload took 190–260 µs while the viewer stood still and 490–580 µs in
+the flight, whose uploads are mostly the two levels with a collider, and the
+other operations 2–9 µs each. The worst update published 4.3–7.2 ms with a
+budget of 6. Without one, one update of the arrival published 200 meshes and
+592 other operations in 39.9 ms, in a frame of 40.6 ms, and fourteen frames
+of the flight went over 18 ms. The timers cost the idle update of a terrain
+about 0.23 µs while its statistics are read, 645 ns against 417 ns in the
+`3-LOD converged` bench of `variable_lod_bench`, and nothing a run can tell
+from the noise when none reads them: in 38 rounds alternated with the build of
+746cc7c4, on one core and unpinned, the update after them took 1.5 ns more at
+the median and 0.1 ns at the mean, a single round from 12.5 ns less to
+17.5 ns more.
+
+The four other times of the statistics were taken by a probe outside the
+repository, on the terrain of this probe over 600 frames under `--max-fps 60`,
+twice with the machine reserved: telling the blocks apart and committing took
+302–305 ms, making the tasks to load 10.1–10.3 and those to mesh 17.7–18.7,
+and taking back what the workers finished 108–111. The planner makes the
+tasks of both kinds inside its commit, and the time of each is in the key of
+its request, not in the first; until it was, the tasks to load showed
+0.25–0.27 ms for the same frames.
 
 ## Profile edit snapshots
 

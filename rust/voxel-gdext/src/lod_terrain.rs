@@ -156,6 +156,8 @@ pub struct VoxelLodTerrainGD {
     debug_edit_items: Vec<(voxel_core::math::Box3i, u8)>,
     /// See `VoxelTerrain::mesh_revision` — same contract for the LOD node.
     mesh_revision: u64,
+    /// How long the last update took, while the statistics are read.
+    update_timings: crate::terrain::UpdateTimings,
     generator_resource: Option<Gd<Resource>>,
     mesher_resource: Option<Gd<Resource>>,
     /// The material of each index the blocky models of the mesher's library
@@ -480,6 +482,7 @@ impl INode3D for VoxelLodTerrainGD {
             full_load: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
+            update_timings: crate::terrain::UpdateTimings::default(),
             render_state: crate::terrain::RenderState::default(),
             deferred_collision_updates: Vec::new(),
             debug_mesh_update_items: Vec::new(),
@@ -810,6 +813,7 @@ impl VoxelLodTerrainGD {
 
     /// One step of streaming on the main thread, by the callback in use.
     fn advance(&mut self, delta: f64) {
+        let timed = self.update_timings.begin_update();
         if self.lod_fade_duration_value > 0.0 {
             self.lod_fades.advance(
                 delta as f32,
@@ -837,37 +841,9 @@ impl VoxelLodTerrainGD {
                 crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
                 false,
             );
-            let events = match core.try_process(&viewers) {
-                Ok(events) => {
-                    let data_block_size = core.data().block_size() as i32;
-                    let mut told = crate::terrain::Told::default();
-                    for event in &events {
-                        match event {
-                            voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                                let p = loc.position * data_block_size;
-                                told.loaded
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            voxel_core::terrain::VoxelTerrainEvent::DataBlockUnloaded(loc) => {
-                                let p = loc.position * data_block_size;
-                                told.unloaded
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            voxel_core::terrain::VoxelTerrainEvent::MeshBlockEntered(upload) => {
-                                let p = upload.key().location.position_in_blocks;
-                                told.mesh_entered
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            voxel_core::terrain::VoxelTerrainEvent::MeshBlockExited(loc) => {
-                                let p = loc.position_in_blocks;
-                                told.mesh_exited
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            _ => {}
-                        }
-                    }
-                    (events, told)
-                }
+            core.set_timings_enabled(timed);
+            let report = match core.try_process_timed(&viewers) {
+                Ok(report) => report,
                 Err(error) => {
                     godot_error!(
                         "VoxelLodTerrain.process: core rejected the viewer update: {error}"
@@ -875,10 +851,41 @@ impl VoxelLodTerrainGD {
                     return;
                 }
             };
-            (
-                crate::terrain::reduce_render_events(&mut self.render_state, events.0),
-                events.1,
-            )
+            let events = report.events;
+            let data_block_size = core.data().block_size() as i32;
+            let mut told = crate::terrain::Told::default();
+            for event in &events {
+                match event {
+                    voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
+                        let p = loc.position * data_block_size;
+                        told.loaded
+                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                    }
+                    voxel_core::terrain::VoxelTerrainEvent::DataBlockUnloaded(loc) => {
+                        let p = loc.position * data_block_size;
+                        told.unloaded
+                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                    }
+                    voxel_core::terrain::VoxelTerrainEvent::MeshBlockEntered(upload) => {
+                        let p = upload.key().location.position_in_blocks;
+                        told.mesh_entered
+                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                    }
+                    voxel_core::terrain::VoxelTerrainEvent::MeshBlockExited(loc) => {
+                        let p = loc.position_in_blocks;
+                        told.mesh_exited
+                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                    }
+                    _ => {}
+                }
+            }
+            // The publication is what the mesh of a block costs the main
+            // thread: the operations here, the nodes and colliders below.
+            let started = crate::terrain::publication_started(timed);
+            let pending_ops = crate::terrain::reduce_render_events(&mut self.render_state, events);
+            self.update_timings.ticked(report.timings, &pending_ops);
+            crate::terrain::published(&mut self.update_timings, started);
+            (pending_ops, told)
         };
         // Godot runs each handler at once, and it may read this terrain. The
         // guard of the base holds no borrow of it for as long as they run.
@@ -899,12 +906,15 @@ impl VoxelLodTerrainGD {
             }
         }
         // Godot nodes are mutated only after the terrain core borrow ends.
-        self.apply_render_ops(pending_ops);
+        // Each operation is timed where it is applied; these are the rest.
+        self.apply_render_ops(pending_ops, timed);
         let policy = self.collision_policy();
+        let started = crate::terrain::publication_started(timed);
         policy.apply_due_colliders(
             &mut self.mesh_instances,
             &mut self.deferred_collision_updates,
         );
+        crate::terrain::published(&mut self.update_timings, started);
         self.refresh_debug_draw();
     }
 }
@@ -1009,11 +1019,17 @@ impl VoxelLodTerrainGD {
     }
 
     /// Debug information about paging. Before `_ready` the dictionary is
-    /// empty. Keys the core does not measure are 0 and listed in `unmeasured`.
+    /// empty. The `time_*` keys are the phases of the last update, in
+    /// microseconds, `render_ops` the render operations it applied,
+    /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
+    /// their time. A terrain times its updates from the first read on, so
+    /// that read gives zeroes for the times. A key the terrain does not
+    /// measure is 0 and listed in `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
+        self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => crate::terrain::statistics_dictionary(core.stats()),
+            Some(core) => crate::terrain::statistics_dictionary(core.stats(), &self.update_timings),
             None => VarDictionary::new(),
         }
     }
@@ -1064,7 +1080,8 @@ impl VoxelLodTerrainGD {
                 Ok(())
             })
         };
-        self.apply_render_ops(pending_ops);
+        // Not the update of the terrain: its times are not the statistics'.
+        self.apply_render_ops(pending_ops, false);
         let succeeded = match result {
             Ok(succeeded) => succeeded,
             Err(error) => {
@@ -2475,7 +2492,8 @@ impl VoxelLodTerrainGD {
         true
     }
 
-    fn apply_render_ops(&mut self, ops: Vec<crate::terrain::PendingRenderOp>) {
+    /// The operations are applied in order, each timed when the update is.
+    fn apply_render_ops(&mut self, ops: Vec<crate::terrain::PendingRenderOp>, timed: bool) {
         if ops.is_empty() {
             return;
         }
@@ -2486,7 +2504,10 @@ impl VoxelLodTerrainGD {
             None
         };
         for op in ops {
+            let started = crate::terrain::publication_started(timed);
+            let upload = matches!(op, crate::terrain::PendingRenderOp::Upload { .. });
             self.apply_render_op(op, &mut base_node, camera.as_ref());
+            crate::terrain::applied(&mut self.update_timings, started, upload);
         }
     }
 

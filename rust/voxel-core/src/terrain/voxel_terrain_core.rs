@@ -296,6 +296,84 @@ pub struct VoxelTerrainStats {
     pub meshes_dropped: u64,
 }
 
+/// How long one update of a terrain took, and the phases it is made of, which
+/// are the five times upstream's `get_statistics` gives. The fifth is here
+/// only the meshes of edits the core takes back: publishing the meshes to the
+/// scene is not the core's, and a binding measures it where it builds them,
+/// adding it to [`Self::process_update_responses`]. What is no phase of these
+/// — the edits a modifier left to refresh, the checkpoints that begin on
+/// their own, the progress of the saves — is [`Self::total`] less the sum of
+/// the phases.
+///
+/// A terrain times its updates only while [`VoxelTerrainCore::set_timings_enabled`]
+/// is on: a clock reading is a large part of an idle update. Off, every phase
+/// is zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TickTimings {
+    /// Telling which blocks the viewers require, at which levels, and
+    /// committing the difference with what the terrain holds. Reserving the
+    /// batch of their tasks and linking it to the pool is part of the commit.
+    pub detect_required_blocks: std::time::Duration,
+    /// Making the task of each block to load, and, on a terrain of several
+    /// levels, handing the saves to the stream.
+    pub request_blocks_to_load: std::time::Duration,
+    /// Taking back what the workers finished: loaded blocks into the terrain,
+    /// meshed ones into their maps.
+    pub process_load_responses: std::time::Duration,
+    /// Making the task of each block to mesh.
+    pub request_blocks_to_update: std::time::Duration,
+    /// Taking back the meshes an edit built for its blocks, straight into
+    /// their maps. A binding adds the time it took to publish them.
+    pub process_update_responses: std::time::Duration,
+    /// The whole update.
+    pub total: std::time::Duration,
+}
+
+/// One phase of an update that [`TickTimings`] gives, or the whole update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    DetectRequiredBlocks,
+    RequestBlocksToLoad,
+    ProcessLoadResponses,
+    RequestBlocksToUpdate,
+    ProcessUpdateResponses,
+    Total,
+}
+
+impl Phase {
+    #[inline]
+    fn add(self, timings: &mut TickTimings, spent: std::time::Duration) {
+        *match self {
+            Self::DetectRequiredBlocks => &mut timings.detect_required_blocks,
+            Self::RequestBlocksToLoad => &mut timings.request_blocks_to_load,
+            Self::ProcessLoadResponses => &mut timings.process_load_responses,
+            Self::RequestBlocksToUpdate => &mut timings.request_blocks_to_update,
+            Self::ProcessUpdateResponses => &mut timings.process_update_responses,
+            Self::Total => &mut timings.total,
+        } += spent;
+    }
+}
+
+impl TickTimings {
+    /// The five phases together, which never exceed [`Self::total`].
+    pub fn sum(&self) -> std::time::Duration {
+        self.detect_required_blocks
+            + self.request_blocks_to_load
+            + self.process_load_responses
+            + self.request_blocks_to_update
+            + self.process_update_responses
+    }
+}
+
+/// What one update of a terrain gives back: the events it emitted and how
+/// long it took. [`VoxelTerrainCore::try_process`] is the same update without
+/// the timings.
+#[derive(Debug)]
+pub struct TickReport {
+    pub events: Vec<VoxelTerrainEvent>,
+    pub timings: TickTimings,
+}
+
 /// Lifecycle events emitted by [`VoxelTerrainCore::try_process`]. A Godot binding
 /// can drain these to fire signals; tests inspect them to verify paging.
 #[derive(Debug, Clone)]
@@ -3208,6 +3286,12 @@ pub struct VoxelTerrainCore {
     pub max_view_distance_voxels: i32,
     pub automatic_loading_enabled: bool,
     pub stats: VoxelTerrainStats,
+    /// Whether an update times its phases, and the phases of the last one.
+    timings_enabled: bool,
+    tick_timings: TickTimings,
+    /// How many phases of the last update were timed, by [`Phase`].
+    #[cfg(test)]
+    timed_phases: [u32; 6],
     /// When `true`, `try_process` for `lod_count > 1` uses the production
     /// `prepare_variable_physical_slice` planner. The constructor sets this
     /// to `true`; [`Self::use_legacy_variable_path_for_test`] is the
@@ -3502,6 +3586,10 @@ impl VoxelTerrainCore {
             max_view_distance_voxels: 192,
             automatic_loading_enabled: true,
             stats: VoxelTerrainStats::default(),
+            timings_enabled: false,
+            tick_timings: TickTimings::default(),
+            #[cfg(test)]
+            timed_phases: [0; 6],
             // Planner is the production multi-LOD route. The legacy
             // three-stage path stays behind `use_legacy_variable_path_for_test`.
             variable_use_planner_path: true,
@@ -5758,6 +5846,7 @@ impl VoxelTerrainCore {
         shutdown_owned_capture: bool,
     ) -> Result<(), VoxelTerrainRuntimeError> {
         debug_assert_eq!(self.lod_count, 1);
+        let started = self.start_phase();
         if shutdown_owned_capture {
             let permit = self.shutdown_mutation_permit.as_ref().ok_or(
                 VoxelTerrainRuntimeError::DataMutation(
@@ -6326,6 +6415,7 @@ impl VoxelTerrainCore {
             *shadow = Some(entry);
         }
 
+        self.end_phase(started, Phase::DetectRequiredBlocks);
         let completion_count = self.durable_completion_inbox.len();
         let direct_mesh_prefix_len = self.direct_mesh_retry_inbox.len();
         #[cfg(test)]
@@ -6727,6 +6817,7 @@ impl VoxelTerrainCore {
             }
         }
 
+        let started = self.start_phase();
         for (inbox_index, completion) in self.durable_completion_inbox.iter().enumerate() {
             let mut publish_followups = false;
             let disposition = match completion {
@@ -7385,6 +7476,8 @@ impl VoxelTerrainCore {
             });
         }
 
+        self.end_phase(started, Phase::ProcessLoadResponses);
+        let started = self.start_phase();
         let mut direct_mesh_plans = Vec::new();
         direct_mesh_plans
             .try_reserve_exact(direct_mesh_prefix_len)
@@ -7495,6 +7588,7 @@ impl VoxelTerrainCore {
             }
         }
 
+        self.end_phase(started, Phase::ProcessUpdateResponses);
         topology_changes
             .try_reserve_exact(
                 mesh_shadow
@@ -7718,6 +7812,7 @@ impl VoxelTerrainCore {
         if !pending_load_positions.is_empty() {
             self.fixed_capacity_checkpoint_for_test(FixedCapacityDestination::PendingLoadQueue)?;
         }
+        let started = self.start_phase();
         let mut final_pending_load = Vec::new();
         final_pending_load
             .try_reserve_exact(pending_load_positions.len())
@@ -7767,10 +7862,12 @@ impl VoxelTerrainCore {
                 TaskLane::Parallel,
             ));
         }
+        self.end_phase(started, Phase::RequestBlocksToLoad);
         #[cfg(test)]
         if !pending_mesh_positions.is_empty() {
             self.fixed_capacity_checkpoint_for_test(FixedCapacityDestination::PendingMeshQueue)?;
         }
+        let started = self.start_phase();
         let mut final_pending_mesh = Vec::new();
         final_pending_mesh
             .try_reserve_exact(pending_mesh_positions.len())
@@ -7851,6 +7948,7 @@ impl VoxelTerrainCore {
                 TaskLane::Parallel,
             ));
         }
+        self.end_phase(started, Phase::RequestBlocksToUpdate);
         data_snapshots.sort_unstable_by_key(|snapshot| {
             (
                 snapshot.location().lod_index,
@@ -8843,6 +8941,8 @@ impl VoxelTerrainCore {
         if task_count != 0 {
             self.fixed_capacity_checkpoint_for_test(FixedCapacityDestination::PreparedTaskBatch)?;
         }
+        // The commit begins with the batch of tasks.
+        let started = self.start_phase();
         let mut prepared_task_batch = self
             .task_runner
             .try_prepare_enqueue(task_count)
@@ -8882,6 +8982,7 @@ impl VoxelTerrainCore {
         let prepared_task_batch = prepared_task_batch
             .try_into_filled()
             .unwrap_or_else(|_| unreachable!("checked exact task count fills the batch"));
+        self.end_phase(started, Phase::DetectRequiredBlocks);
 
         let consume_save_panic_hook = {
             #[cfg(test)]
@@ -8920,6 +9021,7 @@ impl VoxelTerrainCore {
                 final_viewers: insert.final_viewers,
             });
         }
+        let started = self.start_phase();
         let mut data_tx = match data_preview.prepare_transaction(data_operations, &data_snapshots) {
             Ok(transaction) => transaction,
             Err(error) => {
@@ -9011,7 +9113,9 @@ impl VoxelTerrainCore {
         if std::mem::take(&mut self.fixed_after_prepare_settings_conflict_for_test) {
             self.data.increment_test_settings_revision();
         }
-        self.commit_terrain_draft_no_fail(draft)
+        let committed = self.commit_terrain_draft_no_fail(draft);
+        self.end_phase(started, Phase::DetectRequiredBlocks);
+        committed
     }
 
     fn restore_load_insert_escrow(
@@ -11652,6 +11756,8 @@ impl VoxelTerrainCore {
                 ) && residency_grew);
             let dispatch = entry.request_state == LoadRequestState::Queued || needs_fresh;
             if dispatch {
+                // The request of the block is the task made here.
+                let started = self.start_phase();
                 if needs_fresh {
                     let (generation, request) = allocate_physical_request(
                         self.request_epoch,
@@ -11681,6 +11787,7 @@ impl VoxelTerrainCore {
                     ),
                     TaskLane::Parallel,
                 ));
+                self.end_phase(started, Phase::RequestBlocksToLoad);
             }
             let expected_generation = shadow
                 .expected_loading
@@ -11771,6 +11878,8 @@ impl VoxelTerrainCore {
                 continue;
             }
             entry.is_in_update_list = false;
+            // The request of the block is the task made here.
+            let started = self.start_phase();
             let request = entry
                 .physical_request
                 .as_ref()
@@ -11798,6 +11907,7 @@ impl VoxelTerrainCore {
                 ),
                 TaskLane::Parallel,
             ));
+            self.end_phase(started, Phase::RequestBlocksToUpdate);
         }
 
         let mut mesh_diffs = Vec::new();
@@ -12498,11 +12608,13 @@ impl VoxelTerrainCore {
         capture_resident_dirty: bool,
         shutdown_owned_capture: bool,
     ) -> Result<(), VoxelTerrainRuntimeError> {
+        let started = self.start_phase();
         self.task_runner
             .try_drain_completed_into(&mut self.raw_completion_inbox)
             .map_err(CompletionDrainError::from)?;
         self.try_normalize_raw_completions()
             .map_err(VoxelTerrainRuntimeError::from)?;
+        self.end_phase(started, Phase::ProcessLoadResponses);
         if !capture_resident_dirty {
             return self.prepare_fixed_viewer_transaction(
                 viewers,
@@ -12548,6 +12660,7 @@ impl VoxelTerrainCore {
 
         // Drain raw completions and normalize them into the durable inbox,
         // exactly like the fixed path.
+        let started = self.start_phase();
         self.task_runner
             .try_drain_completed_into(&mut self.raw_completion_inbox)
             .map_err(CompletionDrainError::from)?;
@@ -12556,6 +12669,7 @@ impl VoxelTerrainCore {
         // Apply the admitted FIFO prefix before the planner snapshots the
         // maps. Deferred uploads remain pending until a subsequent tick.
         self.apply_variable_completion_prefix(self.mesh_upload_budget)?;
+        self.end_phase(started, Phase::ProcessLoadResponses);
 
         // A paused terrain still drains completions and saves. Never publish
         // new in-flight requests whose tasks would then have to be discarded.
@@ -12581,10 +12695,18 @@ impl VoxelTerrainCore {
                 demand: update.demand,
             });
         }
-        let Some(plan) = self.next_variable_plan(clipbox_viewers)? else {
-            return self.dispatch_variable_work();
+        let started = self.start_phase();
+        // The planner makes the tasks of the blocks inside: their time is
+        // the request's, not the detection's.
+        let requested = self.requested_so_far();
+        let committed = match self.next_variable_plan(clipbox_viewers) {
+            Ok(Some(plan)) => self.commit_variable_plan(plan),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
         };
-        self.commit_variable_plan(plan)?;
+        let within = self.requested_so_far().saturating_sub(requested);
+        self.end_phase_without(started, Phase::DetectRequiredBlocks, within);
+        committed?;
         self.dispatch_variable_work()
     }
 
@@ -12797,11 +12919,15 @@ impl VoxelTerrainCore {
         // apply any direct mesh uploads that arrived. Deferring these keeps
         // them from racing the planner's map publication.
         let deferred_keys = std::mem::take(&mut self.deferred_save_dispatch_keys);
+        let started = self.start_phase();
         self.dispatch_queued_saves_except(&deferred_keys);
         if !std::mem::take(&mut self.deferred_checkpoint_dispatch) {
             self.dispatch_pending_checkpoint();
         }
+        self.end_phase(started, Phase::RequestBlocksToLoad);
+        let started = self.start_phase();
         self.legacy_variable_apply_direct_fifo()?;
+        self.end_phase(started, Phase::ProcessUpdateResponses);
         if !self.automatic_loading_enabled || self.shutdown_in_progress {
             return Ok(());
         }
@@ -12812,13 +12938,17 @@ impl VoxelTerrainCore {
             .iter()
             .any(|queue| !queue.is_empty())
         {
+            let started = self.start_phase();
             self.send_data_load_requests();
+            self.end_phase(started, Phase::RequestBlocksToLoad);
         }
         // Stationary ticks skip the coordinator slice. Halo data that became
         // resident after the last delta is dispatched here with the same
         // MeshBlockTask hints the planner uses, so remesh features cannot
         // drift from the production path.
+        let started = self.start_phase();
         self.enqueue_ready_mesh_block_tasks()?;
+        self.end_phase(started, Phase::RequestBlocksToUpdate);
         Ok(())
     }
 
@@ -13090,9 +13220,77 @@ impl VoxelTerrainCore {
         &mut self,
         viewers: &[ViewerUpdate],
     ) -> Result<Vec<VoxelTerrainEvent>, VoxelTerrainRuntimeError> {
+        Ok(self.try_process_timed(viewers)?.events)
+    }
+
+    /// [`Self::try_process`], with how long the update and its phases took.
+    pub fn try_process_timed(
+        &mut self,
+        viewers: &[ViewerUpdate],
+    ) -> Result<TickReport, VoxelTerrainRuntimeError> {
+        if self.timings_enabled {
+            self.tick_timings = TickTimings::default();
+            #[cfg(test)]
+            {
+                self.timed_phases = [0; 6];
+            }
+        }
+        let started = self.start_phase();
         let result = self.process_tick(viewers);
         self.update_save_progress(false);
-        result
+        self.end_phase(started, Phase::Total);
+        result.map(|events| TickReport {
+            events,
+            timings: if self.timings_enabled {
+                self.tick_timings
+            } else {
+                TickTimings::default()
+            },
+        })
+    }
+
+    /// Turns the timers of [`Self::try_process_timed`] on or off. Off, an
+    /// update reads no clock.
+    pub fn set_timings_enabled(&mut self, enabled: bool) {
+        self.timings_enabled = enabled;
+    }
+
+    /// When the phase of an update that starts now started, when the terrain
+    /// times its updates.
+    #[inline]
+    fn start_phase(&self) -> Option<std::time::Instant> {
+        self.timings_enabled.then(std::time::Instant::now)
+    }
+
+    /// Gives `phase` the time since `started`.
+    #[inline]
+    fn end_phase(&mut self, started: Option<std::time::Instant>, phase: Phase) {
+        self.end_phase_without(started, phase, std::time::Duration::ZERO);
+    }
+
+    /// Gives `phase` the time since `started`, less `within`: what the other
+    /// phases took while it ran, which a phase around them leaves out.
+    fn end_phase_without(
+        &mut self,
+        started: Option<std::time::Instant>,
+        phase: Phase,
+        within: std::time::Duration,
+    ) {
+        if let Some(started) = started {
+            let spent = started.elapsed().saturating_sub(within);
+            phase.add(&mut self.tick_timings, spent);
+            #[cfg(test)]
+            {
+                self.timed_phases[phase as usize] += 1;
+            }
+        }
+    }
+
+    /// What the requests took so far in the update.
+    fn requested_so_far(&self) -> std::time::Duration {
+        self.tick_timings
+            .request_blocks_to_load
+            .saturating_add(self.tick_timings.request_blocks_to_update)
     }
 
     fn process_tick(

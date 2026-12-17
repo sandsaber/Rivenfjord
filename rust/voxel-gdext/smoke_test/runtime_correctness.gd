@@ -1057,6 +1057,79 @@ func _run_terrain_api_checks() -> void:
 		_ok(_remove_generated_directory(directory), "temporary terrain API directory is safely removed")
 
 
+## The times of the statistics are those of the last update. A terrain
+## measures them while a script reads them: the first read gives zeroes and
+## turns the timers on, and from then on each of the five times is spent while
+## a viewer brings new blocks in, with `render_ops` counting what one update
+## published, `render_uploads` the meshes among them and `time_render_uploads`
+## their time.
+func _run_statistics_checks() -> void:
+	print("=== runtime correctness: the times of the statistics ===")
+	var times := [
+		"time_detect_required_blocks",
+		"time_request_blocks_to_load",
+		"time_process_load_responses",
+		"time_request_blocks_to_update",
+		"time_process_update_responses",
+	]
+	for kind in ["VoxelTerrain", "VoxelLodTerrain"]:
+		var terrain := ClassDB.instantiate(kind) as Node3D
+		terrain.set_generator(VoxelGeneratorWaves.new())
+		var viewer := VoxelViewer.new()
+		viewer.view_distance = 32
+		terrain.add_child(viewer)
+		add_child(terrain)
+		# Two updates run before anything asks for their time.
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var unread: Dictionary = terrain.get_statistics()
+		var zero := true
+		for time in times:
+			zero = zero and unread.has(time) and int(unread[time]) == 0
+		_ok(zero, "%s gives the five times, at zero until they are read" % kind)
+
+		# The viewer walks out, so that new blocks load and mesh each few frames.
+		var longest := {}
+		for time in times:
+			longest[time] = 0
+		var most_ops := 0
+		var most_uploads := 0
+		var longest_uploads := 0
+		var frames := 0
+		var all_spent := false
+		while frames < 600 and not all_spent:
+			frames += 1
+			viewer.position.x += 2.0
+			await get_tree().process_frame
+			var statistics: Dictionary = terrain.get_statistics()
+			all_spent = true
+			for time in times:
+				longest[time] = maxi(longest[time], int(statistics[time]))
+				all_spent = all_spent and longest[time] > 0
+			most_ops = maxi(most_ops, int(statistics["render_ops"]))
+			most_uploads = maxi(most_uploads, int(statistics["render_uploads"]))
+			longest_uploads = maxi(longest_uploads, int(statistics["time_render_uploads"]))
+		_ok(
+			all_spent,
+			"%s measures each time of an update while a viewer streams: %s in %d frames"
+				% [kind, str(longest), frames]
+		)
+		_ok(
+			most_uploads > 0 and most_uploads <= most_ops and longest_uploads > 0,
+			"%s counts the render operations of an update, its uploads and their time: up to %d, %d and %d us"
+				% [kind, most_ops, most_uploads, longest_uploads]
+		)
+		var unmeasured: PackedStringArray = terrain.get_statistics()["unmeasured"]
+		var listed := false
+		for time in times:
+			listed = listed or unmeasured.has(time)
+		_ok(
+			not listed and unmeasured.has("remaining_main_thread_blocks"),
+			"%s lists in `unmeasured` what it does not measure, and no time: %s" % [kind, str(unmeasured)]
+		)
+		terrain.free()
+
+
 ## Generators registered under their canonical name feed the terrain the same
 ## way: `VoxelGeneratorNoise2D` takes its sampler from a noise resource.
 func _run_generator_checks() -> void:
@@ -2332,6 +2405,7 @@ func _run() -> void:
 	await _run_async_save_checks("VoxelLodTerrain")
 	await _run_engine_checks()
 	await _run_terrain_api_checks()
+	await _run_statistics_checks()
 	await _run_node_checks()
 	await _run_viewer_notification_checks()
 	print("=== runtime correctness result: %d failure(s) ===" % failures)
