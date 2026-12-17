@@ -1,0 +1,286 @@
+extends SceneTree
+## Paging of the demo's terrain in a headless process under --max-fps 60, with
+## a fresh library: COAST_BENCH.md has the command and the numbers to expect.
+## One PROBE line each for the arrival, a teleport and a flight: the time to
+## calm, which is an empty pool and no new mesh for half a second, the worst
+## frame and the frames over 18 and 25 ms. With --edit, a line per stroke of
+## the demo's brush, five at rest and five in flight: the frames and the
+## milliseconds until one of the 27 mesh blocks around the stroke has another
+## mesh than when the stroke was made. A stroke the terrain cannot take is
+## counted apart, and so is one the flight outran: `left` when its block is no
+## longer shown at the finest level and no mesh has changed. A terrain that
+## does not calm down fails the probe with a `PROBE stalled` line, which
+## names what its pool kept running.
+const HOME := Vector3(11, 24, 20)
+const FAR := Vector3(1024, 8, 1024)
+const STEP := Vector3(0, 0, -4)
+const FLIGHT_FRAMES := 300
+const QUIET_USEC := 500_000
+const SETTLE_USEC := 60_000_000
+const WATCH_SEC := 200
+const STROKES := 5
+const STROKE_FIRST := 62
+const STROKE_EVERY := 45
+const RADIUS := 3.0
+const CENTER := 13
+
+
+class Stroke:
+	var phase := ""
+	var index := 0
+	var mode := ""
+	var outside := 0
+	var editable := false
+	var paths: Array[NodePath] = []
+	var nodes: Array = []
+	var meshes: Array = []
+	var start := 0
+	var block := Vector3i.ZERO
+	var frame := 0
+	var frames := -1
+	var msec := -1.0
+	var left := false
+
+
+var terrain: VoxelLodTerrain
+var viewer: VoxelViewer
+var tool: VoxelToolLodTerrain
+var budget := 6
+var threads := 8
+var edits := false
+var failed := false
+var stalled := false
+var built := 0
+var held := 0
+var outside := 0
+var strokes: Array[Stroke] = []
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+# Not a path to quit: the shutdown of a terrain whose pool never empties
+# waits for that pool, so the process is ended where it stands.
+func _watchdog() -> void:
+	push_error("stream_probe: not finished in %d seconds" % WATCH_SEC)
+	OS.kill(OS.get_process_id())
+
+
+func _arguments() -> bool:
+	for arg: String in OS.get_cmdline_user_args():
+		var value := arg.get_slice("=", 1)
+		if arg == "--edit":
+			edits = true
+		elif arg.begins_with("--budget=") and value.is_valid_int() and int(value) >= 0:
+			budget = int(value)
+		elif arg.begins_with("--threads=") and value.is_valid_int() and int(value) in range(1, 129):
+			threads = int(value)
+		else:
+			push_error("stream_probe: %s is not --budget=N, --threads=N or --edit" % arg)
+			return false
+	if Engine.max_fps != 60:
+		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
+		return false
+	print("PROBE build=%s godot=%s" % [VoxelEngine.get_version_git_hash().left(8), Engine.get_version_info().string])
+	return true
+
+
+func _run() -> void:
+	create_timer(WATCH_SEC).timeout.connect(_watchdog)
+	if not _arguments():
+		quit(1)
+		return
+	terrain = VoxelLodTerrain.new()
+	viewer = VoxelViewer.new()
+	var field := VoxelGeneratorFjord.new()
+	field.seed = 731
+	var stream := VoxelStreamRegionFiles.new()
+	stream.directory = "user://test-%s/terrain" % OS.get_process_id()
+	stream.region_size_po2 = 4
+	VoxelEngine.set_thread_count(threads)
+	terrain.voxel_bounds = AABB(Vector3(-8192, -256, -8192), Vector3(16384, 512, 16384))
+	terrain.set_generator(field)
+	terrain.set_stream(stream)
+	terrain.set_lod_count(5)
+	terrain.set_lod_distance(24)
+	terrain.set_secondary_lod_distance(24)
+	terrain.set_threaded_update_enabled(true)
+	terrain.set_collision_lod_count(2)
+	terrain.set_collision_update_delay(0)
+	terrain.set_mesh_upload_budget(budget)
+	viewer.view_distance = 192
+	viewer.view_distance_vertical_ratio = .4
+	viewer.position = HOME
+	terrain.add_child(viewer)
+	root.add_child(terrain)
+	_report("arrival", await _settle())
+	viewer.position = FAR
+	_report("teleport", await _settle())
+	_report("flight", await _settle(true))
+	if edits:
+		tool = terrain.get_voxel_tool()
+		tool.channel = VoxelBuffer.CHANNEL_SDF
+		# A stroke at rest is made with an empty pool, and the pool empties again before the next.
+		for index in STROKES:
+			await _settle()
+			_stroke("rest", index)
+			await _settle()
+		await _settle(true, true)
+	tool = null
+	if stalled:
+		# Such a terrain cannot be shut down either.
+		OS.kill(OS.get_process_id())
+	terrain.queue_free()
+	await process_frame
+	quit(1 if failed else 0)
+
+
+# Frames until the pool is empty and no mesh has come for QUIET_USEC, the
+# viewer flying STEP a frame for FLIGHT_FRAMES frames when `flying`. A flying
+# phase with `editing` strokes at the viewer from frame STROKE_FIRST on, every
+# STROKE_EVERY frames.
+func _settle(flying := false, editing := false) -> Dictionary:
+	var now := Time.get_ticks_usec()
+	var moving := FLIGHT_FRAMES if flying else 0
+	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
+		"over25": 0, "probe": 0, "frame": 0, "issued": 0, "editing": editing, "moving": moving}
+	while _tick(p):
+		await process_frame
+	for stroke in strokes:
+		# Not shown, and the pool is empty. Left is one whose block the flight
+		# has left behind at a coarser level; the others changed no mesh at all.
+		stroke.left = not terrain.debug_get_mesh_block_info(Vector3(stroke.block), 0).get("visual_active", false)
+		if not stroke.left:
+			push_error("stream_probe: the %s stroke %d changed no mesh" % [stroke.phase, stroke.index + 1])
+			failed = true
+		_print_stroke(stroke)
+	strokes.clear()
+	if Time.get_ticks_usec() - p.start >= SETTLE_USEC:
+		push_error("stream_probe: the terrain did not calm down in %d seconds" % (SETTLE_USEC / 1000000))
+		failed = true
+		stalled = true
+		# A stall is told by what the pool keeps running.
+		var pool: Dictionary = VoxelEngine.get_stats().thread_pools.general
+		var running := PackedStringArray()
+		for task: String in pool.task_names:
+			if not task.is_empty():
+				running.append(task)
+		running.sort()
+		print("PROBE stalled max_fps=%d budget=%d threads=%d pending=%d active=%d running=%s" % [
+			Engine.max_fps, budget, threads, pool.tasks, pool.active_threads, ",".join(running)])
+	return p
+
+
+# One frame of a phase, at its start. Returns false once the phase is over.
+func _tick(p: Dictionary) -> bool:
+	var now := Time.get_ticks_usec()
+	if p.frame > 0:
+		var interval: int = now - p.last
+		p.worst = maxi(p.worst, interval)
+		p.over18 += int(interval > 18000)
+		p.over25 += int(interval > 25000)
+	p.last = now
+	p.frame += 1
+	if p.frame <= p.moving:
+		viewer.position += STEP
+		p.moved = now
+	var probe := Time.get_ticks_usec()
+	if p.editing and p.frame >= STROKE_FIRST and (p.frame - STROKE_FIRST) % STROKE_EVERY == 0 \
+			and p.issued < STROKES:
+		p.issued += 1
+		_stroke("flight", p.issued - 1)
+	for index in range(strokes.size() - 1, -1, -1):
+		if _shown(strokes[index]):
+			var stroke: Stroke = strokes[index]
+			stroke.frames = Engine.get_process_frames() - stroke.frame
+			stroke.msec = (now - stroke.start) * .001
+			strokes.remove_at(index)
+			_print_stroke(stroke)
+	if VoxelEngine.get_pending_count() > 0 or _meshes_moved():
+		p.busy = now
+	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
+	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
+
+
+# The mesh blocks the terrain holds and the meshes it applied since the last frame.
+func _meshes_moved() -> bool:
+	var count := terrain.get_mesh_block_count()
+	var made: int = terrain.get_statistics().meshes_built
+	var moved := count != held or made != built
+	held = count
+	built = made
+	return moved
+
+
+# A sphere of the demo's brush at the viewer, dug where the voxel is solid and
+# raised where it is air, so that each stroke changes a mesh. A stroke the
+# terrain cannot take is counted apart and has no latency.
+func _stroke(phase: String, index: int) -> void:
+	var stroke := Stroke.new()
+	stroke.phase = phase
+	stroke.index = index
+	stroke.outside = outside
+	var cell := Vector3i(viewer.position.floor())
+	var center := Vector3(cell)
+	var extent := Vector3.ONE * (RADIUS + 2.0)
+	stroke.editable = tool.is_area_editable(AABB(center - extent, 2 * extent))
+	if not stroke.editable:
+		outside += 1
+		_print_stroke(stroke)
+		return
+	var block := Vector3i((center / terrain.mesh_block_size).floor())
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for z in range(-1, 2):
+				var path := NodePath("mesh_lod0_%d_%d_%d" % [block.x + x, block.y + y, block.z + z])
+				var node := terrain.get_node_or_null(path) as MeshInstance3D
+				# A block without a mesh is left to the flight, the block of the stroke excepted.
+				if node != null and node.mesh == null and Vector3i(x, y, z) != Vector3i.ZERO:
+					node = null
+				stroke.paths.append(path)
+				stroke.nodes.append(node)
+				stroke.meshes.append(node.mesh if node else null)
+	stroke.block = block
+	stroke.mode = "remove" if tool.get_voxel_f(cell) < 0.0 else "add"
+	tool.mode = VoxelTool.MODE_REMOVE if stroke.mode == "remove" else VoxelTool.MODE_ADD
+	stroke.start = Time.get_ticks_usec()
+	stroke.frame = Engine.get_process_frames()
+	tool.do_sphere(center, RADIUS)
+	strokes.append(stroke)
+
+
+# Whether one of the 27 blocks has another mesh than at the stroke. A block
+# without a mesh at the stroke, or one that left since, is not watched: the
+# flight brings its mesh, not the stroke. The block of the stroke itself is,
+# its first mesh may be what the stroke made.
+func _shown(stroke: Stroke) -> bool:
+	for index in 27:
+		# Untyped: a typed variable refuses a freed instance with a script error.
+		var node = stroke.nodes[index]
+		if node != null and not is_instance_valid(node):
+			node = null
+			stroke.nodes[index] = node
+		if node == null:
+			if index != CENTER:
+				continue
+			node = terrain.get_node_or_null(stroke.paths[index])
+			stroke.nodes[index] = node
+		if node != null and node.mesh != stroke.meshes[index]:
+			return true
+	return false
+
+
+func _report(phase: String, p: Dictionary) -> void:
+	# The time to calm counts from the arrival, the teleport or the last frame of the flight.
+	var calm := maxi(0, p.busy - maxi(p.start, p.moved)) * .001
+	print("PROBE %s max_fps=%d budget=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d" % [
+		phase, Engine.max_fps, budget, threads, OS.get_processor_count(), VoxelEngine.get_thread_count(),
+		calm, p.worst * .001, p.over18, p.over25, p.probe])
+
+
+func _print_stroke(stroke: Stroke) -> void:
+	print("PROBE edit %s n=%d max_fps=%d budget=%d threads=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
+		stroke.phase, stroke.index + 1, Engine.max_fps, budget, threads,
+		"none" if stroke.mode.is_empty() else stroke.mode, int(stroke.editable), stroke.outside,
+		int(stroke.left), stroke.frames, stroke.msec])
