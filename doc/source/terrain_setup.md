@@ -257,11 +257,28 @@ invalidate a plan, the terrain can recompute it on the main thread to keep
 making progress. Turning the option off waits for the current plan to finish.
 
 Use `set_mesh_upload_budget(n)` to limit nonempty worker mesh completions
-per LOD terrain update. Zero is unlimited and remains the default. The
-[Rivenfjord demo](demo.md) uses six. This spreads uploads and collision builds across
-frames while preserving FIFO order. A smaller value can delay new meshes
-and collisions. This setting does not cap the time of an individual mesh
-or change explicit save and shutdown barriers.
+per LOD terrain update. Zero is unlimited and remains the default. This
+spreads uploads and collision builds across frames while preserving FIFO
+order. A smaller value can delay new meshes and collisions. This setting
+does not cap the time of an individual mesh or change explicit save and
+shutdown barriers.
+
+A limit in meshes does not know what a mesh costs. Six an update made one
+CPU wait out frames its workers had left empty.
+`mesh_upload_time_budget_usec` limits an update by time instead: it publishes
+the mesh events the workers finished while that many microseconds last, and
+the rest in the updates after, the oldest first. One event always comes,
+whatever it costs, so the queue empties on any machine. Data blocks and
+topology changes are never held back. Zero is no limit. A flush of the saves
+(`flush_pending_saves`) does not publish the waiting meshes either: it adds
+what it got to the queue, and the updates publish it within the budget, each
+mesh told of by `mesh_block_entered` as it comes. The time is the main
+thread's, spent where a mesh becomes an `ArrayMesh`, a node and its collider.
+The [Rivenfjord demo](demo.md) sets no limit in meshes and a time budget of
+8000 µs. On one CPU shared by two cores at 60 frames a second, the arrival
+of a viewer then calms in 217 ms and a teleport in 166 ms, with no frame over
+18 ms; with six meshes an update they took 667–684 and 499–517 ms, and with no
+limit 166–169 and 133–135 ms in frames of up to 36 ms.
 
 ### Fade between levels
 

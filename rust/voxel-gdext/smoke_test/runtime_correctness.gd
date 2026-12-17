@@ -1130,6 +1130,193 @@ func _run_statistics_checks() -> void:
 		terrain.free()
 
 
+## A LOD terrain holds the mesh events an update reports to the time its
+## `mesh_upload_time_budget_usec` gives it: one event whatever that one costs,
+## and the rest in the updates after, the oldest first. The terrain is
+## processed one frame at a time, so that the workers finish all they were
+## asked before an update reports it: every mesh of the viewer's blocks is
+## ready in one update. Without a budget that update shows them all. With one
+## of a microsecond no update shows more than one node: the one that shows
+## the first shows one, and the rest come one to an update. A flush of the
+## saves shows none of them: it adds what it got to the queue. The terrain of
+## fixed LOD has no budget of time.
+func _run_publication_budget_checks() -> void:
+	print("=== runtime correctness: the time budget of a publication ===")
+	var shown_and_saved := false
+	for p in ClassDB.class_get_property_list("VoxelLodTerrain", true):
+		if p.name == "mesh_upload_time_budget_usec":
+			shown_and_saved = (int(p.usage) & (PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE)) == (
+				PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE
+			)
+	_ok(shown_and_saved, "a LOD terrain shows and saves `mesh_upload_time_budget_usec`")
+	var absent := not ClassDB.class_has_method("VoxelTerrain", "set_mesh_upload_time_budget_usec")
+	for p in ClassDB.class_get_property_list("VoxelTerrain", true):
+		absent = absent and p.name != "mesh_upload_time_budget_usec"
+	_ok(absent, "the terrain of fixed LOD has no budget of time")
+
+	# Every mesh ready in one update, and no budget: all of them are shown.
+	var free_running: Node3D = await _terrain_before_its_meshes(0)
+	if free_running == null:
+		return
+	var default_budget: int = free_running.get_mesh_upload_time_budget_usec()
+	free_running.set_mesh_upload_time_budget_usec(2500)
+	var round_trip: int = free_running.get_mesh_upload_time_budget_usec()
+	free_running.set("mesh_upload_time_budget_usec", 4000)
+	var by_property: int = free_running.get_mesh_upload_time_budget_usec()
+	free_running.set_mesh_upload_time_budget_usec(-7)
+	var negative: int = free_running.get_mesh_upload_time_budget_usec()
+	_ok(
+		default_budget == 0 and round_trip == 2500 and by_property == 4000 and negative == 0,
+		"the budget is none by default, takes a value by its setter and by its property, and none below zero: %d, %d, %d, %d"
+			% [default_budget, round_trip, by_property, negative]
+	)
+	free_running.set_mesh_upload_time_budget_usec(0)
+	await _update_once(free_running)
+	var shown := _mesh_lod_nodes(free_running)
+	_ok(shown >= 30, "without a budget one update shows the %d meshes the workers finished" % shown)
+	free_running.queue_free()
+	await get_tree().process_frame
+
+	# The same update with a budget of a microsecond: no update shows more than
+	# one node, and the one that shows the first shows one, however many are
+	# ready. The rest come one to an update until as many are shown as the
+	# update without a budget showed at once.
+	var gated: Node3D = await _terrain_before_its_meshes(1)
+	if gated == null:
+		return
+	var entered: Array[Vector3i] = []
+	var exited: Array[Vector3i] = []
+	gated.connect("mesh_block_entered", func(position: Vector3i) -> void: entered.append(position))
+	gated.connect("mesh_block_exited", func(position: Vector3i) -> void: exited.append(position))
+	var nodes := 0
+	var updates := 0
+	var most_in_an_update := 0
+	var first_shown := 0
+	while nodes < shown and updates < 4 * shown:
+		updates += 1
+		await _update_once(gated)
+		var now := _mesh_lod_nodes(gated)
+		most_in_an_update = maxi(most_in_an_update, now - nodes)
+		if nodes == 0:
+			first_shown = now
+		nodes = now
+	_ok(
+		nodes >= shown and most_in_an_update == 1 and first_shown == 1 and entered.size() == nodes and exited.is_empty(),
+		"with a budget of a microsecond the update that shows the first of them shows one node, and no update shows more: %d nodes in %d updates, at most %d in one, %d told of, %d left"
+			% [nodes, updates, most_in_an_update, entered.size(), exited.size()]
+	)
+	gated.queue_free()
+	await get_tree().process_frame
+
+	# A flush of the saves is no way around the budget. With every mesh ready
+	# and no update run, the flush gets the lot from the workers and shows none
+	# of it: it joins the queue. The updates after show it one to an update,
+	# each told of as it comes, and a flush in between shows nothing more.
+	var flushed: Node3D = await _terrain_before_its_meshes(1)
+	if flushed == null:
+		return
+	var flush_entered: Array[Vector3i] = []
+	flushed.connect("mesh_block_entered", func(position: Vector3i) -> void: flush_entered.append(position))
+	var flush_ok: bool = flushed.flush_pending_saves()
+	_ok(
+		_mesh_lod_nodes(flushed) == 0 and flush_entered.is_empty(),
+		"a flush of the saves with the %d meshes ready and no update run shows no node and tells of none: %d nodes, %d told of, flush reports %s"
+			% [shown, _mesh_lod_nodes(flushed), flush_entered.size(), flush_ok]
+	)
+	await _update_once(flushed)
+	var shown_by_the_update := _mesh_lod_nodes(flushed)
+	var told_by_the_update := flush_entered.size()
+	flushed.flush_pending_saves()
+	_ok(
+		_mesh_lod_nodes(flushed) == shown_by_the_update
+		and flush_entered.size() == told_by_the_update,
+		"and a flush after an update shows none of the %d still waiting and tells of none: %d before and %d after"
+			% [shown - shown_by_the_update, shown_by_the_update, _mesh_lod_nodes(flushed)]
+	)
+	var flushed_nodes := shown_by_the_update
+	var flushed_updates := 0
+	var most_in_a_later_update := 0
+	while flushed_nodes < shown and flushed_updates < 4 * shown:
+		flushed_updates += 1
+		await _update_once(flushed)
+		var now := _mesh_lod_nodes(flushed)
+		most_in_a_later_update = maxi(most_in_a_later_update, now - flushed_nodes)
+		flushed_nodes = now
+	_ok(
+		flushed_nodes >= shown
+		and most_in_a_later_update == 1
+		and flush_entered.size() == flushed_nodes,
+		"the updates after show what the flush got as any other, one to an update and each told of: %d nodes in %d updates, at most %d in one, %d told of"
+			% [flushed_nodes, flushed_updates, most_in_a_later_update, flush_entered.size()]
+	)
+	flushed.queue_free()
+	await get_tree().process_frame
+
+
+## The nodes of a terrain that show the mesh of a block.
+func _mesh_lod_nodes(terrain: Node3D) -> int:
+	var count := 0
+	for child in terrain.get_children():
+		if String(child.name).begins_with("mesh_lod"):
+			count += 1
+	return count
+
+
+## One update of a terrain that is not processed by the frame: its node is
+## processed in one frame and in none after it. `process_frame` comes before
+## the nodes of a frame are processed, so switching the node on then makes it
+## update in that frame, and switching it off at the next one stops it there.
+## A node added to the tree in a frame is not processed in that frame even so,
+## which is why a terrain waits one out before its first update.
+func _update_once(terrain: Node3D) -> void:
+	terrain.set_process(true)
+	await get_tree().process_frame
+	terrain.set_process(false)
+
+
+## A LOD terrain of two levels around its viewer, processed by no frame unless
+## asked, brought to the update before the one that reports its meshes: an
+## update asked for the blocks, the workers loaded them, an update took them
+## and asked for their meshes, and the workers meshed them. `None` when the
+## workers did not finish in time: the terrain is then gone.
+func _terrain_before_its_meshes(budget_usec: int) -> Node3D:
+	var terrain := ClassDB.instantiate("VoxelLodTerrain") as Node3D
+	# A small world: about a hundred blocks show a mesh, well over thirty.
+	terrain.set_lod_count(2)
+	terrain.set_lod_distance(24)
+	terrain.set_secondary_lod_distance(24)
+	terrain.set_generator(VoxelGeneratorWaves.new())
+	terrain.set_mesh_upload_time_budget_usec(budget_usec)
+	var viewer := VoxelViewer.new()
+	viewer.view_distance = 96
+	viewer.view_distance_vertical_ratio = 0.125
+	terrain.add_child(viewer)
+	add_child(terrain)
+	terrain.set_process(false)
+	await get_tree().process_frame
+	for tick in range(2):
+		await _update_once(terrain)
+		if not await _workers_finished():
+			_ok(false, "the workers did not finish what update %d asked of them" % (tick + 1))
+			terrain.queue_free()
+			await get_tree().process_frame
+			return null
+	return terrain
+
+
+## Whether the workers finished what the terrains asked of them in time.
+func _workers_finished() -> bool:
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	var idle := 0
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		# Idle three frames a row: a task an update just asked for is counted.
+		idle = idle + 1 if VoxelEngine.get_pending_count() == 0 else 0
+		if idle >= 3:
+			return true
+	return false
+
+
 ## Generators registered under their canonical name feed the terrain the same
 ## way: `VoxelGeneratorNoise2D` takes its sampler from a noise resource.
 func _run_generator_checks() -> void:
@@ -2406,6 +2593,7 @@ func _run() -> void:
 	await _run_engine_checks()
 	await _run_terrain_api_checks()
 	await _run_statistics_checks()
+	await _run_publication_budget_checks()
 	await _run_node_checks()
 	await _run_viewer_notification_checks()
 	print("=== runtime correctness result: %d failure(s) ===" % failures)

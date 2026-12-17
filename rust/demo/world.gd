@@ -121,7 +121,10 @@ func _ready() -> void:
 	terrain.set_material(atmosphere.terrain_material)
 	terrain.set_collision_lod_count(2)
 	terrain.set_collision_update_delay(0)
-	terrain.set_mesh_upload_budget(6)
+	# No limit in meshes: six an update made a slow machine wait out frames its
+	# pool had left empty. An update publishes meshes for this long, at least
+	# one, and the rest in the updates after.
+	terrain.set_mesh_upload_time_budget_usec(8000)
 	viewer.view_distance = 192
 	viewer.view_distance_vertical_ratio = .4
 	viewer.position = explorer.camera.global_position
