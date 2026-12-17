@@ -4,6 +4,8 @@ Rivenfjord is a native Godot 4.7+ GDExtension. A game project needs a shared
 library for its platform and a `.gdextension` descriptor. The desktop
 packager creates both. Use the [manual route](#manual-installation) for
 development builds or for a project that ships multiple architectures.
+The engine core also runs with no Godot in the process, in a dedicated
+server: [HEADLESS.md](HEADLESS.md) covers that.
 
 ## Opening a 4.7 project in Godot 4.8
 
@@ -295,7 +297,9 @@ Android device or emulator.
 For the default pure Rust core alone,
 `cargo build --locked -p voxel-core --target aarch64-linux-android` needs
 only the Rust target. The resulting Rust library cannot load as a Godot
-extension.
+extension. A server links the core as a library of its own, with no Godot
+in the process: see [HEADLESS.md](HEADLESS.md) for the dependency, the
+threads, the saving, the one writer a world allows and a complete example.
 
 ### iOS
 
