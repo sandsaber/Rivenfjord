@@ -4,15 +4,21 @@ extends SceneTree
 ## One PROBE line each for the arrival, a teleport and a flight: the time to
 ## calm, which is an empty pool and no new mesh for half a second, the worst
 ## frame and the frames over 18 and 25 ms, the threads the machine gives the
-## process and the count the pool has. `--threads=N` sets the count, and
-## `--threads=0`, the one without it, leaves the automatic count. With --edit,
-## a line per stroke of the demo's brush, five at rest and five in flight: the
-## frames and the milliseconds until one of the 27 mesh blocks around the
-## stroke has another mesh than when the stroke was made. A stroke the terrain
-## cannot take is counted apart, and so is one the flight outran: `left` when
-## its block is no longer shown at the finest level and no mesh has changed. A
-## terrain that does not calm down fails the probe with a `PROBE stalled` line,
-## which names what its pool kept running.
+## process and the count the pool has; and what its updates spent publishing,
+## which is reducing their events, building the meshes and the colliders due:
+## `publish_usec_max` is the worst update and `publish_usec_sum` the phase,
+## `render_ops` the operations they applied, `render_uploads` those among them
+## that gave a block its mesh, and `publish_usec_op` all of it per operation
+## and `publish_usec_upload` the uploads per upload: the price of a block on
+## the main thread. `--threads=N` sets the count, and `--threads=0`, the one
+## without it, leaves the automatic count. With --edit, a line per stroke of
+## the demo's brush, five at rest and five in flight: the frames and the
+## milliseconds until one of the 27 mesh blocks around the stroke has another
+## mesh than when the stroke was made. A stroke the terrain cannot take is
+## counted apart, and so is one the flight outran: `left` when its block is no
+## longer shown at the finest level and no mesh has changed. A terrain that
+## does not calm down fails the probe with a `PROBE stalled` line, which names
+## what its pool kept running.
 const HOME := Vector3(11, 24, 20)
 const FAR := Vector3(1024, 8, 1024)
 const STEP := Vector3(0, 0, -4)
@@ -146,7 +152,9 @@ func _settle(flying := false, editing := false) -> Dictionary:
 	var now := Time.get_ticks_usec()
 	var moving := FLIGHT_FRAMES if flying else 0
 	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
-		"over25": 0, "probe": 0, "frame": 0, "issued": 0, "editing": editing, "moving": moving}
+		"over25": 0, "probe": 0, "frame": 0, "issued": 0, "editing": editing, "moving": moving,
+		"publish": 0, "publish_sum": 0, "ops": 0,
+		"uploads": 0, "upload_sum": 0}
 	while _tick(p):
 		await process_frame
 	for stroke in strokes:
@@ -199,16 +207,25 @@ func _tick(p: Dictionary) -> bool:
 			stroke.msec = (now - stroke.start) * .001
 			strokes.remove_at(index)
 			_print_stroke(stroke)
-	if VoxelEngine.get_pending_count() > 0 or _meshes_moved():
+	# Reading the statistics keeps the timers of the terrain on.
+	var statistics: Dictionary = terrain.get_statistics()
+	if VoxelEngine.get_pending_count() > 0 or _meshes_moved(statistics):
 		p.busy = now
+	# What the last update spent publishing its meshes and colliders.
+	var publish: int = statistics["time_process_update_responses"]
+	p.publish = maxi(p.publish, publish)
+	p.publish_sum += publish
+	p.ops += int(statistics["render_ops"])
+	p.uploads += int(statistics["render_uploads"])
+	p.upload_sum += int(statistics["time_render_uploads"])
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
 	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
 
 
 # The mesh blocks the terrain holds and the meshes it applied since the last frame.
-func _meshes_moved() -> bool:
+func _meshes_moved(statistics: Dictionary) -> bool:
 	var count := terrain.get_mesh_block_count()
-	var made: int = terrain.get_statistics().meshes_built
+	var made: int = statistics["meshes_built"]
 	var moved := count != held or made != built
 	held = count
 	built = made
@@ -278,9 +295,13 @@ func _report(phase: String, p: Dictionary) -> void:
 	var calm := maxi(0, p.busy - maxi(p.start, p.moved)) * .001
 	# The pool's count is read from the pool: with --threads=0 it is the automatic one.
 	var pool: Dictionary = VoxelEngine.get_stats().thread_pools.general
-	print("PROBE %s max_fps=%d budget=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d" % [
+	# A phase without a publication has no price for one.
+	var per_op: float = float(p.publish_sum) / p.ops if p.ops > 0 else 0.0
+	var per_upload: float = float(p.upload_sum) / p.uploads if p.uploads > 0 else 0.0
+	print("PROBE %s max_fps=%d budget=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f" % [
 		phase, Engine.max_fps, budget, threads, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
-		calm, p.worst * .001, p.over18, p.over25, p.probe])
+		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
+		per_op, per_upload])
 
 
 func _print_stroke(stroke: Stroke) -> void:

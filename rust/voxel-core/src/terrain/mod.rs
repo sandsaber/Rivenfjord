@@ -36,10 +36,10 @@ pub use voxel_terrain_core::{
     IndeterminateIoResolution, JournalPersistenceState, MeshBlockEntry,
     MeshLifecycleEventDescriptor, MeshLifecycleEventKind, MeshOutputApplyError, MeshRefField,
     PairedViewer, PersistenceOperation, PreparedPublicationConflict, SaveFlushError, SaveProgress,
-    TerrainDebugSnapshot, UnsavedBlockSave, UnsavedBlockSaveDetails, VariableLodConstructionError,
-    VariableLodCoverageHoldError, ViewerId, ViewerInputError, ViewerState, ViewerUpdate,
-    VoxelEditOutcome, VoxelTerrainCore, VoxelTerrainDataView, VoxelTerrainEvent,
-    VoxelTerrainRuntimeError, VoxelTerrainStats,
+    TerrainDebugSnapshot, TickReport, TickTimings, UnsavedBlockSave, UnsavedBlockSaveDetails,
+    VariableLodConstructionError, VariableLodCoverageHoldError, ViewerId, ViewerInputError,
+    ViewerState, ViewerUpdate, VoxelEditOutcome, VoxelTerrainCore, VoxelTerrainDataView,
+    VoxelTerrainEvent, VoxelTerrainRuntimeError, VoxelTerrainStats,
 };
 
 // Task 4/6 integration seam. These zero-runtime function-pointer contracts

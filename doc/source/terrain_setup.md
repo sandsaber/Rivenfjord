@@ -203,6 +203,25 @@ func _process(_delta: float) -> void:
 are cumulative. Use `get_mesh_block_count()` for the current number of
 uploaded blocks. The keys listed in `unmeasured` have placeholder zeros.
 
+The five `time_*` keys are the phases of the last update, in microseconds:
+telling which blocks the viewers require and committing the difference,
+with the batch of tasks reserved and linked to the pool in the commit
+(`time_detect_required_blocks`), making the task of each block to load and,
+on a terrain of several levels, handing it the saves to write
+(`time_request_blocks_to_load`), taking back what the workers finished
+(`time_process_load_responses`), making the task of each block to mesh
+(`time_request_blocks_to_update`), and taking the meshes of edits back and
+publishing meshes and colliders to the scene
+(`time_process_update_responses`). `render_ops` is the number of render
+operations that update applied and `render_uploads` how many of them gave a
+block its mesh; `time_render_uploads` is the time of those, so the price of
+a block on the main thread is their sum per upload. A terrain times its
+updates only while a script reads the statistics: the first read gives zeroes
+for the times and turns the timers on, which stay on for a second after the
+last read, so a script that reads every update measures them all and a game
+that never reads pays nothing. Read the statistics each frame into a maximum
+to judge a phase; one update may have had nothing to do in it.
+
 ## Variable LOD updates
 
 ### Choose the streaming system

@@ -35,36 +35,51 @@ fn make_terrain() -> VoxelTerrainCore {
     VoxelTerrainCore::new_variable_lod(data, Arc::new(MemoryStream::new()), dep, settings).unwrap()
 }
 
+/// A terrain paged to calm around one viewer, and that viewer.
+fn converged_terrain() -> (VoxelTerrainCore, ViewerUpdate) {
+    let mut core = make_terrain();
+    let viewer = ViewerUpdate {
+        id: 1,
+        world_position_voxels: Vector3i::zero(),
+        horizontal_view_distance_voxels: 48,
+        vertical_view_distance_voxels: 48,
+        demand: MeshDemand {
+            visuals: true,
+            collisions: false,
+        },
+    };
+    for _ in 0..10 {
+        core.try_process(&[viewer]).unwrap();
+        core.wait_for_pending_tasks();
+    }
+    assert_eq!(core.pending_task_count(), 0);
+    assert!(core.mesh_blocks()[&Vector3i::zero()]
+        .accepted_upload()
+        .is_some());
+    (core, viewer)
+}
+
 /// Benchmark: a full `try_process` tick with a converged viewer (steady state).
 /// Measures the per-tick overhead of the planner + drain + process_meshing
-/// path when there is little new work to do.
+/// path when there is little new work to do. The second is the same tick with
+/// the timers of `try_process_timed` on, which shows what they cost: off,
+/// which a terrain is unless a binding turns them on, a tick reads no clock.
 fn bench_steady_state_tick(c: &mut Criterion) {
     let mut group = c.benchmark_group("variable_lod/steady_state_tick");
     group.throughput(Throughput::Elements(1));
 
     group.bench_function("3-LOD converged", |b| {
-        let mut core = make_terrain();
-        let viewer = ViewerUpdate {
-            id: 1,
-            world_position_voxels: Vector3i::zero(),
-            horizontal_view_distance_voxels: 48,
-            vertical_view_distance_voxels: 48,
-            demand: MeshDemand {
-                visuals: true,
-                collisions: false,
-            },
-        };
-        // Converge first.
-        for _ in 0..10 {
-            core.try_process(&[viewer]).unwrap();
-            core.wait_for_pending_tasks();
-        }
-        assert_eq!(core.pending_task_count(), 0);
-        assert!(core.mesh_blocks()[&Vector3i::zero()]
-            .accepted_upload()
-            .is_some());
+        let (mut core, viewer) = converged_terrain();
         b.iter(|| {
             core.try_process(black_box(&[viewer])).unwrap();
+        });
+    });
+
+    group.bench_function("3-LOD converged, timings on", |b| {
+        let (mut core, viewer) = converged_terrain();
+        core.set_timings_enabled(true);
+        b.iter(|| {
+            let _ = core.try_process_timed(black_box(&[viewer])).unwrap();
         });
     });
 

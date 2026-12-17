@@ -8,8 +8,10 @@
 
 pub(crate) mod lod_fade;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use godot::classes::mesh::{ArrayCustomFormat, ArrayFormat, PrimitiveType};
 use godot::classes::{
@@ -26,8 +28,8 @@ use voxel_core::meshers::{
 };
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelData, VoxelFormat};
 use voxel_core::terrain::{
-    CoverageFeature, MeshDemand, SaveFlushError, TransitionMask, ViewerUpdate, VoxelTerrainCore,
-    VoxelTerrainEvent, VoxelTerrainRuntimeError,
+    CoverageFeature, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerUpdate,
+    VoxelTerrainCore, VoxelTerrainEvent, VoxelTerrainRuntimeError,
 };
 
 /// Alias for the Godot-side `Vector3i` (`godot::builtin::Vector3i`). Used in
@@ -475,32 +477,25 @@ pub(crate) enum PendingRenderOp {
     },
 }
 
-/// Reduces terrain lifecycle events to the exact renderer operations required
-/// for this frame. It never scans resident core maps: update events address a
-/// single `(position, LOD, revision)` and only that current output is copied.
-///
-/// Topology events (C2) advance `RenderState`'s topology revision and refresh
-/// the stored transition masks (C3). A topology-only event never produces an
-/// [`PendingRenderOp::Upload`]; when a refreshed mask targets a block that is
-/// already rendered it yields an [`PendingRenderOp::UpdateTransitionMask`]
-/// instead, so mesh/node identity is preserved across a mask-only change.
 /// `get_statistics` of the terrains. Upstream's keys are kept so scripts can
 /// read them: `updated_blocks` counts mesh updates and `dropped_block_meshs`
 /// the mesh results dropped as stale. The core also counts blocks and meshes
-/// in its own terms, under their own keys. Keys it does not measure are 0 and
-/// listed in `unmeasured`.
+/// in its own terms, under its own keys. The five `time_*` keys are the
+/// phases of the last update, in microseconds, `render_ops` how many render
+/// operations it applied, `render_uploads` how many of them uploaded a mesh
+/// and `time_render_uploads` the time of those, which is in
+/// `time_process_update_responses` too. A terrain times its updates while a
+/// script reads the statistics, see [`UpdateTimings`], and always keeps the
+/// two counts. A key it does not measure is 0 and listed in `unmeasured`.
 pub(crate) fn statistics_dictionary(
     stats: &voxel_core::terrain::VoxelTerrainStats,
+    timings: &UpdateTimings,
 ) -> VarDictionary {
-    const UNMEASURED: [&str; 6] = [
-        "time_detect_required_blocks",
-        "time_request_blocks_to_load",
-        "time_process_load_responses",
-        "time_request_blocks_to_update",
-        "time_process_update_responses",
-        "remaining_main_thread_blocks",
-    ];
+    const UNMEASURED: [&str; 1] = ["remaining_main_thread_blocks"];
     let saturating = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    let microseconds = |spent: Duration| i64::try_from(spent.as_micros()).unwrap_or(i64::MAX);
+    let count = |value: usize| i64::try_from(value).unwrap_or(i64::MAX);
+    let phases = &timings.phases;
     let mut dictionary = VarDictionary::new();
     for key in UNMEASURED {
         dictionary.set(key, 0_i64);
@@ -512,12 +507,121 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("blocks_unloaded", saturating(stats.blocks_unloaded));
     dictionary.set("meshes_built", saturating(stats.meshes_built));
     dictionary.set("meshes_dropped", saturating(stats.meshes_dropped));
+    dictionary.set(
+        "time_detect_required_blocks",
+        microseconds(phases.detect_required_blocks),
+    );
+    dictionary.set(
+        "time_request_blocks_to_load",
+        microseconds(phases.request_blocks_to_load),
+    );
+    dictionary.set(
+        "time_process_load_responses",
+        microseconds(phases.process_load_responses),
+    );
+    dictionary.set(
+        "time_request_blocks_to_update",
+        microseconds(phases.request_blocks_to_update),
+    );
+    dictionary.set(
+        "time_process_update_responses",
+        microseconds(phases.process_update_responses),
+    );
+    dictionary.set("render_ops", count(timings.render_ops));
+    dictionary.set("render_uploads", count(timings.render_uploads));
+    dictionary.set("time_render_uploads", microseconds(timings.uploads));
     let mut unmeasured = PackedStringArray::new();
     for key in UNMEASURED {
         unmeasured.push(key);
     }
     dictionary.set("unmeasured", &unmeasured);
     dictionary
+}
+
+/// How long an update stays timed after a read of the statistics.
+const TIMED_FOR: Duration = Duration::from_secs(1);
+
+/// How long the last update of a terrain took: the phases of its tick, which
+/// the core times, and the publication to the scene, which the core does not
+/// see. Both are in [`Self::phases`], the publication with the meshes of
+/// edits the core took back, under `time_process_update_responses`. The times
+/// cost a clock reading a phase, so a terrain measures them only while a
+/// script reads them: the first `get_statistics` after a pause gives zeroes
+/// and turns the timers on, which stay on [`TIMED_FOR`] after the last read.
+/// A script reading them every frame measures every update.
+#[derive(Default)]
+pub(crate) struct UpdateTimings {
+    timed_until: Cell<Option<Instant>>,
+    phases: TickTimings,
+    /// The render operations the last update applied, and how many of them
+    /// uploaded a mesh.
+    render_ops: usize,
+    render_uploads: usize,
+    /// What the uploads of the last update took: the mesh of each block, and
+    /// its collider when it was due at once. A part of
+    /// `phases.process_update_responses`.
+    uploads: Duration,
+}
+
+impl UpdateTimings {
+    /// The statistics are read: the updates are timed from this one on.
+    pub(crate) fn read(&self) {
+        self.timed_until.set(Some(Instant::now() + TIMED_FOR));
+    }
+
+    /// An update begins, and what the last one took is forgotten. Whether
+    /// this one is timed.
+    pub(crate) fn begin_update(&mut self) -> bool {
+        let timed = self
+            .timed_until
+            .get()
+            .is_some_and(|until| Instant::now() < until);
+        if !timed {
+            self.timed_until.set(None);
+        }
+        self.phases = TickTimings::default();
+        self.render_ops = 0;
+        self.render_uploads = 0;
+        self.uploads = Duration::ZERO;
+        timed
+    }
+
+    /// An update the core timed: these are its phases, and these the render
+    /// operations its events came to.
+    pub(crate) fn ticked(&mut self, phases: TickTimings, ops: &[PendingRenderOp]) {
+        self.phases = phases;
+        self.render_ops = ops.len();
+        self.render_uploads = ops
+            .iter()
+            .filter(|op| matches!(op, PendingRenderOp::Upload { .. }))
+            .count();
+    }
+}
+
+/// When a part of the publication of an update starts, when the update is
+/// timed.
+pub(crate) fn publication_started(timed: bool) -> Option<Instant> {
+    timed.then(Instant::now)
+}
+
+/// A part of the publication of an update is over: it took the time since
+/// `started`.
+pub(crate) fn published(timings: &mut UpdateTimings, started: Option<Instant>) {
+    if let Some(started) = started {
+        timings.phases.process_update_responses += started.elapsed();
+    }
+}
+
+/// A render operation of a timed update is over: it took the time since
+/// `started`, and is an upload or not.
+pub(crate) fn applied(timings: &mut UpdateTimings, started: Option<Instant>, upload: bool) {
+    if let Some(started) = started {
+        let spent = started.elapsed();
+        timings.phases.process_update_responses += spent;
+        if upload {
+            timings.uploads += spent;
+        }
+    }
 }
 
 /// The cell a floating coordinate falls in: `None` when it is not finite or
@@ -1042,6 +1146,15 @@ pub(crate) struct Told {
     pub entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>>,
 }
 
+/// Reduces terrain lifecycle events to the exact renderer operations required
+/// for this frame. It never scans resident core maps: update events address a
+/// single `(position, LOD, revision)` and only that current output is copied.
+///
+/// Topology events (C2) advance `RenderState`'s topology revision and refresh
+/// the stored transition masks (C3). A topology-only event never produces an
+/// [`PendingRenderOp::Upload`]; when a refreshed mask targets a block that is
+/// already rendered it yields an [`PendingRenderOp::UpdateTransitionMask`]
+/// instead, so mesh/node identity is preserved across a mask-only change.
 pub(crate) fn reduce_render_events(
     state: &mut RenderState,
     drained: Vec<VoxelTerrainEvent>,
@@ -1256,6 +1369,8 @@ pub struct VoxelTerrain {
     /// or removed. The instancer uses it to detect terrain edits (remeshes
     /// reuse the same mesh-block keys) and rescatter its instances.
     mesh_revision: u64,
+    /// How long the last update took, while the statistics are read.
+    update_timings: UpdateTimings,
     generator_resource: Option<Gd<Resource>>,
     mesher_resource: Option<Gd<Resource>>,
     /// The material of each index the blocky models of the mesher's library
@@ -1418,6 +1533,7 @@ impl INode3D for VoxelTerrain {
             core: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
+            update_timings: UpdateTimings::default(),
             render_state: RenderState::default(),
             generator_resource: None,
             mesher_resource: None,
@@ -1534,6 +1650,7 @@ impl INode3D for VoxelTerrain {
         if self.core.is_none() {
             return;
         }
+        let timed = self.update_timings.begin_update();
         let children = self.base().get_children();
         let (viewers, viewer_scripts) = collect_child_viewers_with_scripts(
             children.iter_shared(),
@@ -1564,8 +1681,10 @@ impl INode3D for VoxelTerrain {
                     )
                 })
                 .collect();
-            let events = match core.try_process(&viewers) {
-                Ok(events) => {
+            core.set_timings_enabled(timed);
+            let report = match core.try_process_timed(&viewers) {
+                Ok(report) => {
+                    let events = report.events;
                     // A block is told apart to every viewer when the node asks
                     // for it, and to a viewer that asks for it itself when the
                     // block is within its reach.
@@ -1629,18 +1748,18 @@ impl INode3D for VoxelTerrain {
                             _ => {}
                         }
                     }
-                    (events, told)
+                    (events, told, report.timings)
                 }
                 Err(error) => {
                     godot_error!("VoxelTerrain.process: core rejected the viewer update: {error}");
                     return;
                 }
             };
-            (
-                reduce_render_events(&mut self.render_state, events.0),
-                edited_areas,
-                events.1,
-            )
+            let started = publication_started(timed);
+            let pending_ops = reduce_render_events(&mut self.render_state, report.0);
+            self.update_timings.ticked(report.2, &pending_ops);
+            published(&mut self.update_timings, started);
+            (pending_ops, edited_areas, report.1)
         };
         // Godot runs each handler and each script override at once, and they
         // may read this terrain. The guard of the base holds no borrow of it
@@ -1675,8 +1794,12 @@ impl INode3D for VoxelTerrain {
         }
 
         // Godot nodes are mutated only after the terrain core borrow ends.
+        // Each operation is timed where it is applied.
         for op in pending_ops {
+            let started = publication_started(timed);
+            let upload = matches!(op, PendingRenderOp::Upload { .. });
             self.apply_render_op(op);
+            applied(&mut self.update_timings, started, upload);
         }
         self.refresh_debug_draw();
     }
@@ -3089,11 +3212,17 @@ impl VoxelTerrain {
     }
 
     /// Debug information about paging. Before `_ready` the dictionary is
-    /// empty. Keys the core does not measure are 0 and listed in `unmeasured`.
+    /// empty. The `time_*` keys are the phases of the last update, in
+    /// microseconds, `render_ops` the render operations it applied,
+    /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
+    /// their time. A terrain times its updates from the first read on, so
+    /// that read gives zeroes for the times. A key the terrain does not
+    /// measure is 0 and listed in `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
+        self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => statistics_dictionary(core.stats()),
+            Some(core) => statistics_dictionary(core.stats(), &self.update_timings),
             None => VarDictionary::new(),
         }
     }
