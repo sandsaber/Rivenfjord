@@ -23,11 +23,16 @@ func _assert(ok: bool, label: String) -> void:
 
 func _wait_idle() -> void:
 	var deadline := Time.get_ticks_msec() + 30000
-	while world.fortress.is_busy() and Time.get_ticks_msec() < deadline:
-		await process_frame
-	_assert(not world.fortress.is_busy(), "all fracture jobs drained")
-	for i in 3:
-		await physics_frame
+	# A chip still in flight strikes a wall in a physics tick of its own and
+	# keeps the district busy again. Idle holds only when three of them pass.
+	var idle := false
+	while Time.get_ticks_msec() < deadline and not idle:
+		while world.fortress.is_busy() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		for i in 3:
+			await physics_frame
+		idle = not world.fortress.is_busy()
+	_assert(idle, "all fracture jobs drained")
 
 
 func _spawn() -> void:
@@ -133,13 +138,17 @@ func _write() -> void:
 	while world.ticket and Time.get_ticks_msec()<deadline:
 		await process_frame
 	_assert(world.archive.serial == 1 and not world.save_failed, "checkpoint written asynchronously")
-	# A second F5 is in flight when the player starts editing and closes.
+	# A second F5 is in flight when the player starts editing and closes. A chip
+	# can strike a wall while the first checkpoint writes, and a save asked for
+	# then waits for the district: it is drained first, in the frame of the request.
+	await _wait_idle()
 	world.save_world(true)
 	_assert(world.ticket != null, "previous checkpoint still active")
 	world.hud.muted = not world.hud.muted
 	_assert(actor.switch_mode(1) and actor.stroke(0, Vector3(-54.7,30.5,-66), Vector3.ONE * 0.8), "edit queued during mode switch")
 	world._command("exit")
 	_assert(world.pending_exit and not world.exiting, "close waits for outstanding edit")
+	deadline = Time.get_ticks_msec()+20000
 	while not world.exiting and Time.get_ticks_msec()<deadline:
 		await process_frame
 	_assert(world.archive.serial >= 3 and world.exiting and actor.solid_count() < sample, "final generation includes queued edit")
