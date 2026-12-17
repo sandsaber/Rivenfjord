@@ -226,6 +226,14 @@ zero for none or for the automatic count; without them it takes what the demo
 does, no budget in meshes, eight milliseconds and its automatic count.
 `hardware_threads` is what the machine gives the process, within its CPU
 affinity and cgroup quota, and `pool_threads` the count the pool has.
+`--profile=low`, `medium`, `high` or `auto` is the profile of the demo,
+`demo/quality.gd`: its levels of detail, its view distance and the levels
+with colliders. `auto` is the profile the machine picks for itself from its
+hardware threads, its memory and its adapter, and the default: within the
+scope below, which gives the process one thread, it is `low`. `profile` in a
+line is the one the probe ran with. The base K and the table below were taken
+before the profiles existed, with what is now `high`: pass `--profile=high`
+to compare with them on a machine whose `auto` is lower.
 
 Before any probe of the demo that is started with `godot` directly, build
 the library and copy it where the demo loads it from, as `demo/start.sh`
@@ -314,6 +322,30 @@ eight and no limit. Taken the same way on build aa870939, before the change
 and once each, eight threads on one CPU calmed in 650 and 483 ms, against 684
 and 516 with one, and cost a frame of 30.0 ms; with no limit eight gave 617
 and 466 ms. On that build the probe printed `hardware_threads=32` on one CPU.
+
+The profiles of `demo/quality.gd` on build b688c09b with the budget of eight
+milliseconds, `--threads=8` on 32 hardware threads and `--threads=1` in the
+scope, three runs a row with the machine reserved: the range over the runs
+and one number where they agree. `high` is the terrain of every row above.
+`medium` keeps its five levels and leaves colliders on LOD 0 only; `low` has
+four levels, colliders on LOD 0 only and the viewer within 80 voxels. Within
+the scope `auto` picks `low`, and a run without `--profile` there gave the
+row of it, once. Publication is `publish_usec_sum` of the phase.
+
+| Machine | Profile | Time to calm in ms: arrival, teleport, flight | Publication in ms: arrival, flight | Worst frame in ms: arrival, teleport, flight | Frames over 18 ms, over 25 ms |
+|---|---|---|---|---|---|
+| one CPU on two cores | low | 150, 133, 0 | 15.0–15.2, 373–374 | 16.8–17.0, 16.8, 17.1–17.4 | 0, 0 |
+| one CPU on two cores | medium | 167–184, 150, 0 | 17.4–28.7, 372–374 | 16.8, 16.8, 16.8–17.1 | 0, 0 |
+| one CPU on two cores | high | 217–234, 166, 0 | 42.5–43.9, 557–567 | 16.7–17.1, 16.8–16.9, 16.8–17.1 | 0, 0 |
+| no limit | low | 84, 100, 0 | 14.3–15.8, 368–390 | 16.8–17.0, 16.7–17.1, 16.8–17.1 | 0, 0 |
+| no limit | medium | 100, 100, 0 | 16.7–18.2, 373–382 | 16.7–16.8, 16.7–16.8, 16.8–16.9 | 0, 0 |
+| no limit | high | 150, 116–133, 0 | 43.3–45.8, 580–596 | 16.8–16.9, 16.8–16.9, 17.3–18.9 | 0–1, 0 |
+
+What a profile saves is the colliders: `medium` publishes the 200 meshes of
+the arrival that `high` does in 36–68 per cent of the time, and `low` 152 of
+them in 31–36. Against `high`, `low` shortens the arrival by a third in the
+scope and by 44 per cent with no limit, and `medium` by 22 and by 33. No
+frame went over 25 ms in any run.
 
 With eight pool threads the flight after the strokes used to stall, whatever
 the row: the pool kept seven loads and a save running and none finished, some
