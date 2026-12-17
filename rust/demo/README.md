@@ -2,8 +2,9 @@
 
 Explore a procedural Nordic coast with the Rivenfjord GDExtension for Godot 4.7+.
 The terrain is 16,384 metres on each horizontal axis. Five levels of detail
-stream around the player. A seed of 731 keeps the trail, cave mouths and
-building site in the same places on each visit.
+stream around the player, four on a machine the demo classes as `low`. A seed
+of 731 keeps the trail, cave mouths and building site in the same places on
+each visit.
 
 ## Run on Linux
 
@@ -27,6 +28,21 @@ at least one: a two-thread machine gets one worker, and the CPU quota of a
 container counts. To set the count yourself, add `-- --threads=N` after the
 other arguments, from 1 to 128. `--threads=0` is the automatic count, and
 the default.
+
+The demo also takes from the machine how much terrain to stream: a quality
+profile, `low`, `medium` or `high`, chosen in `quality.gd` from the threads
+the machine gives the game (the count the pool is taken from, with the CPU
+affinity and the container quota in account), its memory and its video
+adapter. `high` streams five levels of detail within 192 voxels of the
+viewer, with colliders on the two finest levels; `medium` five levels within
+128 voxels, with colliders on the finest; `low` four levels within 80 voxels.
+A machine that gives the game up to four threads is `low`, from five `medium`
+and from sixteen `high`; one with less than 4 GiB of memory is `low` and one
+with less than 8 GiB no more than `medium`, and a software rasterizer makes
+it `low`. These thresholds are starting numbers. To set the profile yourself,
+add `-- --profile=low`, `medium` or `high` after the other arguments;
+`--profile=auto` is the machine's own and the default. The startup log names
+the profile the game took and what the machine gave to decide it.
 
 To try the same project with Godot's built-in Jolt backend, use the ZIP
 ending in `-jolt.zip`. Build it from `rust/` with
@@ -155,6 +171,7 @@ export XDG_DATA_HOME="$(mktemp -d)"
 bash start.sh --headless -- --verify-write
 bash start.sh --headless -- --verify-read
 bash start.sh --headless --script res://tools/controls.gd
+bash start.sh --headless --script res://tools/quality_check.gd
 bash start.sh --headless --script res://tools/wall_benchmark.gd
 bash start.sh --headless --script res://tools/destructible_check.gd
 bash start.sh --headless --script res://tools/fracture_check.gd
@@ -177,6 +194,13 @@ bash start.sh --resolution 1920x1080 -- --capture
 The wall benchmark measures 100 alternating cuts and repairs on a separate
 cabin after ten warm-up strokes. It prints microseconds per stroke and
 leaves your save untouched.
+
+The quality check prints the table of the classifier, by threads, by memory
+and by adapter; the settings each profile reads back as from a terrain and
+its viewer; what each profile streams at the pose the demo opens with, its
+meshes and colliders by level of detail; and the profile `auto` picks on
+your machine. In a scope that gives the game one CPU on two cores
+(`COAST_BENCH.md` has it) the `auto` line names `low`.
 
 The stress route runs the actual renderer. It opens and repairs the house,
 sculpts the shore four times, saves, enters the cave, climbs above the bay

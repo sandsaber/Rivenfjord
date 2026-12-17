@@ -20,6 +20,7 @@ const NAMES := ["Сосновая бухта","Лесной дом","Север�
 const IMPACT := -2
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
+const Quality := preload("res://quality.gd")
 
 var atmosphere := preload("res://art/atmosphere.gd").new()
 var audio := preload("res://art/soundscape.gd").new()
@@ -59,6 +60,7 @@ var pending_exit := false
 var saving_manual := false
 var last_stats := 0
 var demo_mode := ""
+var profile := ""
 var run: Node
 var stable := 0
 var _loading_updates := 0
@@ -90,6 +92,14 @@ func _ready() -> void:
 		if arg.begins_with("--threads=") and arg.trim_prefix("--threads=").is_valid_int():
 			threads = int(arg.trim_prefix("--threads="))
 	VoxelEngine.set_thread_count(threads)
+	# --profile=low, medium or high sets what the terrain asks of the machine,
+	# and --profile=auto, the default, leaves it to the machine.
+	var choice := Quality.from_arguments(args)
+	if not Quality.is_choice(choice):
+		push_error("--profile= takes %s or %s, not %s" % [", ".join(Quality.PROFILES), Quality.AUTO, choice])
+		choice = Quality.AUTO
+	profile = Quality.resolve(choice)
+	print("PROFILE ", profile, " for ", choice, ": ", Quality.describe())
 	field.seed = SEED
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
@@ -114,19 +124,14 @@ func _ready() -> void:
 	terrain.voxel_bounds = AABB(Vector3(-8192,-256,-8192), Vector3(16384,512,16384))
 	terrain.set_generator(field)
 	terrain.set_stream(archive.stream)
-	terrain.set_lod_count(5)
-	terrain.set_lod_distance(24)
-	terrain.set_secondary_lod_distance(24)
+	Quality.apply(profile, terrain, viewer)
 	terrain.set_threaded_update_enabled(true)
 	terrain.set_material(atmosphere.terrain_material)
-	terrain.set_collision_lod_count(2)
 	terrain.set_collision_update_delay(0)
 	# No limit in meshes: six an update made a slow machine wait out frames its
 	# pool had left empty. An update publishes meshes for this long, at least
 	# one, and the rest in the updates after.
 	terrain.set_mesh_upload_time_budget_usec(8000)
-	viewer.view_distance = 192
-	viewer.view_distance_vertical_ratio = .4
 	viewer.position = explorer.camera.global_position
 	terrain.add_child(viewer)
 	add_child(terrain)
