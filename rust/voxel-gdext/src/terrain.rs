@@ -586,15 +586,19 @@ impl UpdateTimings {
         timed
     }
 
-    /// An update the core timed: these are its phases, and these the render
-    /// operations its events came to.
-    pub(crate) fn ticked(&mut self, phases: TickTimings, ops: &[PendingRenderOp]) {
+    /// An update the core timed: these are its phases. What its events came
+    /// to is counted as they are published, by [`Self::rendered`].
+    pub(crate) fn ticked(&mut self, phases: TickTimings) {
         self.phases = phases;
-        self.render_ops = ops.len();
-        self.render_uploads = ops
-            .iter()
-            .filter(|op| matches!(op, PendingRenderOp::Upload { .. }))
-            .count();
+        self.render_ops = 0;
+        self.render_uploads = 0;
+    }
+
+    /// The render operations the events of an update came to, and how many of
+    /// them uploaded a mesh.
+    pub(crate) fn rendered(&mut self, operations: usize, uploads: usize) {
+        self.render_ops += operations;
+        self.render_uploads += uploads;
     }
 }
 
@@ -1757,7 +1761,14 @@ impl INode3D for VoxelTerrain {
             };
             let started = publication_started(timed);
             let pending_ops = reduce_render_events(&mut self.render_state, report.0);
-            self.update_timings.ticked(report.2, &pending_ops);
+            self.update_timings.ticked(report.2);
+            self.update_timings.rendered(
+                pending_ops.len(),
+                pending_ops
+                    .iter()
+                    .filter(|op| matches!(op, PendingRenderOp::Upload { .. }))
+                    .count(),
+            );
             published(&mut self.update_timings, started);
             (pending_ops, edited_areas, report.1)
         };

@@ -11,8 +11,11 @@ extends SceneTree
 ## that gave a block its mesh, and `publish_usec_op` all of it per operation
 ## and `publish_usec_upload` the uploads per upload: the price of a block on
 ## the main thread. `--threads=N` sets the count, and `--threads=0`, the one
-## without it, leaves the automatic count. With --edit, a line per stroke of
-## the demo's brush, five at rest and five in flight: the frames and the
+## without it, leaves the automatic count. `--budget=N` is the budget in
+## meshes an update may publish and `--budget-msec=N` the one in milliseconds;
+## zero is none for either. Without them the probe takes what the demo does,
+## eight milliseconds and no budget in meshes. With --edit, a line per stroke
+## of the demo's brush, five at rest and five in flight: the frames and the
 ## milliseconds until one of the 27 mesh blocks around the stroke has another
 ## mesh than when the stroke was made. A stroke the terrain cannot take is
 ## counted apart, and so is one the flight outran: `left` when its block is no
@@ -53,7 +56,8 @@ class Stroke:
 var terrain: VoxelLodTerrain
 var viewer: VoxelViewer
 var tool: VoxelToolLodTerrain
-var budget := 6
+var budget := 0
+var budget_msec := 8
 var threads := 0
 var edits := false
 var failed := false
@@ -82,10 +86,12 @@ func _arguments() -> bool:
 			edits = true
 		elif arg.begins_with("--budget=") and value.is_valid_int() and int(value) >= 0:
 			budget = int(value)
+		elif arg.begins_with("--budget-msec=") and value.is_valid_int() and int(value) >= 0:
+			budget_msec = int(value)
 		elif arg.begins_with("--threads=") and value.is_valid_int() and int(value) in range(0, 129):
 			threads = int(value)
 		else:
-			push_error("stream_probe: %s is not --budget=N, --threads=N or --edit" % arg)
+			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N or --edit" % arg)
 			return false
 	if Engine.max_fps != 60:
 		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
@@ -117,6 +123,7 @@ func _run() -> void:
 	terrain.set_collision_lod_count(2)
 	terrain.set_collision_update_delay(0)
 	terrain.set_mesh_upload_budget(budget)
+	terrain.set_mesh_upload_time_budget_usec(budget_msec * 1000)
 	viewer.view_distance = 192
 	viewer.view_distance_vertical_ratio = .4
 	viewer.position = HOME
@@ -177,8 +184,8 @@ func _settle(flying := false, editing := false) -> Dictionary:
 			if not task.is_empty():
 				running.append(task)
 		running.sort()
-		print("PROBE stalled max_fps=%d budget=%d threads=%d pending=%d active=%d running=%s" % [
-			Engine.max_fps, budget, int(pool.thread_count), pool.tasks, pool.active_threads, ",".join(running)])
+		print("PROBE stalled max_fps=%d budget=%d budget_msec=%d threads=%d pending=%d active=%d running=%s" % [
+			Engine.max_fps, budget, budget_msec, int(pool.thread_count), pool.tasks, pool.active_threads, ",".join(running)])
 	return p
 
 
@@ -298,14 +305,14 @@ func _report(phase: String, p: Dictionary) -> void:
 	# A phase without a publication has no price for one.
 	var per_op: float = float(p.publish_sum) / p.ops if p.ops > 0 else 0.0
 	var per_upload: float = float(p.upload_sum) / p.uploads if p.uploads > 0 else 0.0
-	print("PROBE %s max_fps=%d budget=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f" % [
-		phase, Engine.max_fps, budget, threads, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f" % [
+		phase, Engine.max_fps, budget, budget_msec, threads, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
 		per_op, per_upload])
 
 
 func _print_stroke(stroke: Stroke) -> void:
-	print("PROBE edit %s n=%d max_fps=%d budget=%d threads=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
-		stroke.phase, stroke.index + 1, Engine.max_fps, budget, threads,
+	print("PROBE edit %s n=%d max_fps=%d budget=%d budget_msec=%d threads=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
+		stroke.phase, stroke.index + 1, Engine.max_fps, budget, budget_msec, threads,
 		"none" if stroke.mode.is_empty() else stroke.mode, int(stroke.editable), stroke.outside,
 		int(stroke.left), stroke.frames, stroke.msec])

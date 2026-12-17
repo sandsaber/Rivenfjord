@@ -219,11 +219,13 @@ phase, `render_ops` and `render_uploads`, the render operations it applied
 and the meshes among them, and `publish_usec_op` and `publish_usec_upload`,
 all of it per operation and the uploads per upload. A terrain measures these
 only while a script reads its statistics, which the probe does every frame.
-The probe costs a frame what `probe_us` says. `--budget=N` is the mesh upload
-budget and `--threads=N` the threads of the pool, zero for the automatic count;
-without them it takes the demo's 6 and its automatic count. `hardware_threads`
-is what the machine gives the process, within its CPU affinity and cgroup
-quota, and `pool_threads` the count the pool has.
+The probe costs a frame what `probe_us` says. `--budget=N` is the budget in
+meshes, `--budget-msec=N` the budget in milliseconds
+(`mesh_upload_time_budget_usec`) and `--threads=N` the threads of the pool,
+zero for none or for the automatic count; without them it takes what the demo
+does, no budget in meshes, eight milliseconds and its automatic count.
+`hardware_threads` is what the machine gives the process, within its CPU
+affinity and cgroup quota, and `pool_threads` the count the pool has.
 
 Before any probe of the demo that is started with `godot` directly, build
 the library and copy it where the demo loads it from, as `demo/start.sh`
@@ -375,6 +377,36 @@ from the noise when none reads them: in 38 rounds alternated with the build of
 746cc7c4, on one core and unpinned, the update after them took 1.5 ns more at
 the median and 0.1 ns at the mean, a single round from 12.5 ns less to
 17.5 ns more.
+
+The time budget of the publication, on the working tree of 8f5d1030 with the
+gate in it, with Godot 4.8 on one CPU shared by two cores under `--max-fps
+60`, the automatic count, which is one thread there, three runs a
+configuration. `mesh_upload_time_budget_usec` holds the mesh events an update
+reports to a time: one is published whatever it costs and the rest in the
+updates after, the oldest first. The probe takes it as `--budget-msec=N`. A
+time budget of 8000 µs is what the demo sets, with no budget in meshes. The
+rows of six meshes and of no budget were taken with `--budget-msec=0`, since
+the probe takes the demo's eight milliseconds without the argument.
+
+| Budget | Time to calm in ms: arrival, teleport, flight | Worst frame in ms: arrival, teleport, flight | The worst update's publication in ms: arrival, teleport, flight |
+|---|---|---|---|
+| 6 meshes | 667–684, 499–517, 66–67 | 17.2–17.4, 17.2–17.3, 17.4–17.9 | 3.9–5.3, 4.1–5.5, 6.9–7.0 |
+| none | 166–169, 133–135, 0 | 29.2–33.6, 30.3–35.2, 25.5–26.6 | 29–33, 30–35, 25–26 |
+| 2000 µs | 500–518, 382–399, 117–133 | 17.2–17.4, 17.2–17.4, 17.6–17.8 | 2.9–3.4, 2.8–2.9, 3.8–4.1 |
+| 4000 µs | 300–318, 249, 33 | 17.3–17.4, 17.1–17.3, 17.5–17.7 | 4.6–5.0, 4.6–4.7, 5.9–6.0 |
+| 6000 µs | 234–251, 200, 0 | 17.2–17.5, 17.1–17.3, 17.5–17.6 | 6.7–6.8, 6.6–6.7, 7.5–8.0 |
+| 8000 µs | 217, 166–167, 0 | 17.1–17.3, 17.1–17.3, 17.3–17.9 | 8.7–9.5, 8.6–8.8, 9.1–10.4 |
+
+No frame of a time budget went over 18 or 25 ms, as with six meshes. The
+publication of an update ends a mesh over its budget, which is the one that
+always comes: 0.6–2.4 ms past it at 8000 µs. Six meshes an update calmed the
+arrival in 667–684 ms and the teleport in 499–517; 8000 µs in 217 and
+166–167, and no budget in 166–169 and 133–135. The time budget is thus
+3.0–3.2 times quicker than the count on one CPU, and 1.2–1.3 times slower
+than no budget, whose frames ran to 36 ms. A budget of 2000 µs is 1.3–1.4
+times quicker than the count; the calm shrinks with the budget from 4000 µs
+on, 300–318, 234–251 and 217 ms on the arrival and 249, 200 and 166–167 ms
+on the teleport, while the worst frame stays within 0.3 ms of the count's.
 
 The four other times of the statistics were taken by a probe outside the
 repository, on the terrain of this probe over 600 frames under `--max-fps 60`,

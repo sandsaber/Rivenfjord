@@ -601,6 +601,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 - `get_mesh_block_size() -> int`
 - `get_mesh_revision() -> int`
 - `get_mesh_upload_budget() -> int`
+- `get_mesh_upload_time_budget_usec() -> int`
 - `get_mesher() -> Resource`
 - `get_normalmap_begin_lod_index() -> int`
 - `get_normalmap_generator_override() -> Resource`
@@ -660,6 +661,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 - `set_material_override(value: Material)`
 - `set_mesh_block_size(size: int)`
 - `set_mesh_upload_budget(uploads: int)`
+- `set_mesh_upload_time_budget_usec(microseconds: int)`
 - `set_mesher(value: Resource)`
 - `set_normalmap_begin_lod_index(index: int)`
 - `set_normalmap_enabled(enabled: bool)`
@@ -715,6 +717,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 - `lod_fade_duration: float` = 0.0
 - `material: Material` = null
 - `mesh_block_size: int` = 16
+- `mesh_upload_time_budget_usec: int` = 0
 - `mesher: Resource` = null
 - `normalmap_begin_lod_index: int` = 2
 - `normalmap_enabled: bool` = false
@@ -745,7 +748,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 
 **Rivenfjord additions**
 
-`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
+`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_mesh_upload_time_budget_usec() -> int`, `get_octree_node_count() -> int`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `set_mesh_upload_time_budget_usec(microseconds: int)`, `mesh_upload_time_budget_usec`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
 
 
 ### VoxelViewer

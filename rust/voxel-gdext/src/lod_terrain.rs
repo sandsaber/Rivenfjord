@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use godot::classes::{Material, Node};
 use godot::prelude::*;
@@ -203,6 +204,12 @@ pub struct VoxelLodTerrainGD {
     full_load_mode_enabled_value: bool,
     threaded_update_enabled_value: bool,
     mesh_upload_budget: u32,
+    /// The mesh events the updates reported and the budget of time has not
+    /// given out yet, the oldest first.
+    publication_gate: voxel_core::terrain::PublicationGate,
+    /// How long an update may spend publishing mesh events, in microseconds.
+    /// Zero is no limit.
+    mesh_upload_time_budget_usec_value: i64,
     use_gpu_generation_value: bool,
     streaming_system_value: i32,
     process_callback_value: i32,
@@ -375,6 +382,14 @@ pub struct VoxelLodTerrainGD {
     #[export]
     #[var(hint = ENUM, hint_string = "Octree (legacy),Clipbox", get = get_streaming_system, set = set_streaming_system)]
     streaming_system: PhantomVar<i32>,
+    /// How long an update may spend publishing mesh events, in microseconds.
+    /// Zero is no limit. One event always comes in an update, whatever it takes.
+    #[export]
+    #[var(
+        get = get_mesh_upload_time_budget_usec,
+        set = set_mesh_upload_time_budget_usec
+    )]
+    mesh_upload_time_budget_usec: PhantomVar<i64>,
     /// The pinned GDScript-facing `debug_draw_enabled` property.
     #[export_group(name = "Debug Drawing", prefix = "debug_")]
     #[export]
@@ -512,6 +527,8 @@ impl INode3D for VoxelLodTerrainGD {
             full_load_mode_enabled_value: false,
             threaded_update_enabled_value: false,
             mesh_upload_budget: 0,
+            publication_gate: voxel_core::terrain::PublicationGate::new(),
+            mesh_upload_time_budget_usec_value: 0,
             use_gpu_generation_value: false,
             streaming_system_value: 1,
             process_callback_value: 0,
@@ -564,6 +581,7 @@ impl INode3D for VoxelLodTerrainGD {
             format: PhantomVar::default(),
 
             streaming_system: PhantomVar::default(),
+            mesh_upload_time_budget_usec: PhantomVar::default(),
             normalmap_enabled: PhantomVar::default(),
             normalmap_begin_lod_index: PhantomVar::default(),
             normalmap_max_deviation_degrees: PhantomVar::default(),
@@ -768,6 +786,8 @@ impl INode3D for VoxelLodTerrainGD {
             &[],
         );
         self.render_state.reset();
+        // Nothing of the scene the waiting events were made for is left.
+        self.publication_gate.clear();
     }
 }
 
@@ -831,7 +851,7 @@ impl VoxelLodTerrainGD {
             self.generate_collision,
         );
 
-        let (pending_ops, told) = {
+        let (events, data_block_size) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
@@ -851,63 +871,19 @@ impl VoxelLodTerrainGD {
                     return;
                 }
             };
-            let events = report.events;
             let data_block_size = core.data().block_size() as i32;
-            let mut told = crate::terrain::Told::default();
-            for event in &events {
-                match event {
-                    voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                        let p = loc.position * data_block_size;
-                        told.loaded
-                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                    }
-                    voxel_core::terrain::VoxelTerrainEvent::DataBlockUnloaded(loc) => {
-                        let p = loc.position * data_block_size;
-                        told.unloaded
-                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                    }
-                    voxel_core::terrain::VoxelTerrainEvent::MeshBlockEntered(upload) => {
-                        let p = upload.key().location.position_in_blocks;
-                        told.mesh_entered
-                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                    }
-                    voxel_core::terrain::VoxelTerrainEvent::MeshBlockExited(loc) => {
-                        let p = loc.position_in_blocks;
-                        told.mesh_exited
-                            .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                    }
-                    _ => {}
-                }
-            }
-            // The publication is what the mesh of a block costs the main
-            // thread: the operations here, the nodes and colliders below.
-            let started = crate::terrain::publication_started(timed);
-            let pending_ops = crate::terrain::reduce_render_events(&mut self.render_state, events);
-            self.update_timings.ticked(report.timings, &pending_ops);
-            crate::terrain::published(&mut self.update_timings, started);
-            (pending_ops, told)
+            self.update_timings.ticked(report.timings);
+            (report.events, data_block_size)
         };
-        // Godot runs each handler at once, and it may read this terrain. The
-        // guard of the base holds no borrow of it for as long as they run.
-        {
-            let gd = self.to_gd();
-            let _base = self.base_mut();
-            for p in told.loaded {
-                gd.signals().block_loaded().emit(p);
-            }
-            for p in told.unloaded {
-                gd.signals().block_unloaded().emit(p);
-            }
-            for p in told.mesh_entered {
-                gd.signals().mesh_block_entered().emit(p);
-            }
-            for p in told.mesh_exited {
-                gd.signals().mesh_block_exited().emit(p);
-            }
-        }
         // Godot nodes are mutated only after the terrain core borrow ends.
-        // Each operation is timed where it is applied; these are the rest.
-        self.apply_render_ops(pending_ops, timed);
+        let budget = self.mesh_upload_time_budget();
+        let (reported_operations, reported_uploads) =
+            self.take_reported(events, data_block_size, true, timed);
+        let (waiting_operations, waiting_uploads) = self.publish_waiting(budget, true, timed);
+        self.update_timings.rendered(
+            reported_operations + waiting_operations,
+            reported_uploads + waiting_uploads,
+        );
         let policy = self.collision_policy();
         let started = crate::terrain::publication_started(timed);
         policy.apply_due_colliders(
@@ -917,6 +893,146 @@ impl VoxelLodTerrainGD {
         crate::terrain::published(&mut self.update_timings, started);
         self.refresh_debug_draw();
     }
+
+    /// The events an update or a flush reported, into the gate. Data and
+    /// topology events pass at once: the data blocks are told to the scripts
+    /// where `told` says so, and the topology is reduced and applied here. A
+    /// mesh event joins the queue behind those waiting, and
+    /// [`Self::publish_waiting`] gives it out. Gives how many render
+    /// operations came of it and how many of them uploaded a mesh.
+    fn take_reported(
+        &mut self,
+        events: Vec<voxel_core::terrain::VoxelTerrainEvent>,
+        data_block_size: i32,
+        told: bool,
+        timed: bool,
+    ) -> (usize, usize) {
+        use voxel_core::terrain::VoxelTerrainEvent;
+        let mut blocks = crate::terrain::Told::default();
+        let mut at_once = Vec::new();
+        for event in events {
+            match self.publication_gate.push(event) {
+                Some(VoxelTerrainEvent::DataBlockLoaded(loc)) => {
+                    let p = loc.position * data_block_size;
+                    blocks
+                        .loaded
+                        .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                }
+                Some(VoxelTerrainEvent::DataBlockUnloaded(loc)) => {
+                    let p = loc.position * data_block_size;
+                    blocks
+                        .unloaded
+                        .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
+                }
+                Some(event) => at_once.push(event),
+                None => {}
+            }
+        }
+        // Godot runs each handler at once, and it may read this terrain. The
+        // guard of the base holds no borrow of it for as long as they run.
+        if told {
+            let gd = self.to_gd();
+            let _base = self.base_mut();
+            for p in blocks.loaded {
+                gd.signals().block_loaded().emit(p);
+            }
+            for p in blocks.unloaded {
+                gd.signals().block_unloaded().emit(p);
+            }
+        }
+        let mut operations = 0;
+        let mut uploads = 0;
+        for event in at_once {
+            let (event_operations, event_uploads) = self.publish_event(event, None, timed);
+            operations += event_operations;
+            uploads += event_uploads;
+        }
+        (operations, uploads)
+    }
+
+    /// The mesh events the gate holds, to the scene: as many as `budget`
+    /// allows, the oldest first, each reduced, told to the scripts and
+    /// applied on its own, so that the budget sees what the one before it
+    /// cost; the rest wait for the next update. `None` is no budget. Gives
+    /// how many render operations came of it and how many of them uploaded
+    /// a mesh.
+    fn publish_waiting(
+        &mut self,
+        budget: Option<Duration>,
+        told: bool,
+        timed: bool,
+    ) -> (usize, usize) {
+        let mut operations = 0;
+        let mut uploads = 0;
+        // The gate is out of the terrain while the batch is given out. A
+        // handler of a signal may have the terrain report events of its own, a
+        // flush: the gate of the terrain takes them and they line up behind
+        // what the batch leaves.
+        let mesh_block_size = self.mesh_block_size_value;
+        let mut gate = std::mem::take(&mut self.publication_gate);
+        for event in gate.batch(budget) {
+            let signal = told.then(|| mesh_signal(&event)).flatten();
+            let (event_operations, event_uploads) = self.publish_event(event, signal, timed);
+            operations += event_operations;
+            uploads += event_uploads;
+            // A handler took the terrain out of its tree or changed its mesh
+            // grid: the scene the waiting events were made for is gone.
+            if self.core.is_none() || self.mesh_block_size_value != mesh_block_size {
+                gate.clear();
+                break;
+            }
+        }
+        gate.append(&mut self.publication_gate);
+        self.publication_gate = gate;
+        (operations, uploads)
+    }
+
+    /// One event to the scene: reduced to its render operations, told to the
+    /// scripts where it is one of the two mesh signals, and applied.
+    fn publish_event(
+        &mut self,
+        event: voxel_core::terrain::VoxelTerrainEvent,
+        signal: Option<(bool, godot::builtin::Vector3i)>,
+        timed: bool,
+    ) -> (usize, usize) {
+        let started = crate::terrain::publication_started(timed);
+        let pending = crate::terrain::reduce_render_events(&mut self.render_state, vec![event]);
+        crate::terrain::published(&mut self.update_timings, started);
+        let operations = pending.len();
+        let uploads = pending
+            .iter()
+            .filter(|op| matches!(op, crate::terrain::PendingRenderOp::Upload { .. }))
+            .count();
+        if let Some((entered, position)) = signal {
+            // Godot runs each handler at once, and it may read this terrain.
+            // The guard of the base holds no borrow of it while they run.
+            let gd = self.to_gd();
+            let _base = self.base_mut();
+            if entered {
+                gd.signals().mesh_block_entered().emit(position);
+            } else {
+                gd.signals().mesh_block_exited().emit(position);
+            }
+        }
+        self.apply_render_ops(pending, timed);
+        (operations, uploads)
+    }
+}
+
+/// The signal an event gives, and the block it names: a mesh block entering
+/// or leaving, and none for any other event.
+fn mesh_signal(
+    event: &voxel_core::terrain::VoxelTerrainEvent,
+) -> Option<(bool, godot::builtin::Vector3i)> {
+    use voxel_core::terrain::VoxelTerrainEvent;
+    let (entered, p) = match event {
+        VoxelTerrainEvent::MeshBlockEntered(upload) => {
+            (true, upload.key().location.position_in_blocks)
+        }
+        VoxelTerrainEvent::MeshBlockExited(location) => (false, location.position_in_blocks),
+        _ => return None,
+    };
+    Some((entered, godot::builtin::Vector3i::new(p.x, p.y, p.z)))
 }
 
 #[godot_api]
@@ -1047,6 +1163,8 @@ impl VoxelLodTerrainGD {
     /// Persist dirty and retry-journaled terrain blocks without shutting down
     /// paging. Returns `false` before `_ready` or when any bounded save/stream
     /// flush attempt fails; failed payloads remain owned for a later retry.
+    /// The meshes the workers finished by then are published by the updates
+    /// after, as any other, not by the flush.
     #[func]
     fn flush_pending_saves(&mut self) -> bool {
         self.flush_saves_counted()
@@ -1064,24 +1182,34 @@ impl VoxelLodTerrainGD {
             smooth,
             true,
         );
-        let mut pending_ops = Vec::new();
+        let data_block_size = self
+            .core
+            .as_ref()
+            .map_or(0, |core| core.data().block_size() as i32);
+        let mut events = Vec::new();
         let mut total_tasks = 0;
         let result: Result<bool, voxel_core::terrain::SaveFlushError> = {
             let core_slot = &mut self.core;
-            let render_state = &mut self.render_state;
             let total_tasks = &mut total_tasks;
+            let events = &mut events;
             crate::terrain::flush_core_if_ready(core_slot, |core| {
                 let flush_result = core.flush_pending_saves();
                 *total_tasks = core.explicit_flush_block_count();
-                let events = crate::terrain::combine_flush_and_event_drain(flush_result, || {
+                *events = crate::terrain::combine_flush_and_event_drain(flush_result, || {
                     core.try_drain_completed_tasks()
                 })?;
-                pending_ops = crate::terrain::reduce_render_events(render_state, events);
                 Ok(())
             })
         };
-        // Not the update of the terrain: its times are not the statistics'.
-        self.apply_render_ops(pending_ops, false);
+        // A flush is a barrier of the saves, not a way around the budget of
+        // the publication. What it got the workers to finish passes at once
+        // or joins the queue behind what waits there: the updates publish it
+        // as they publish the rest, one to an update at the budget's pace,
+        // and tell the scripts of each mesh as it comes. Its times are not
+        // the statistics': it is not an update of the terrain.
+        if result.is_ok() {
+            self.take_reported(events, data_block_size, false, false);
+        }
         let succeeded = match result {
             Ok(succeeded) => succeeded,
             Err(error) => {
@@ -1788,6 +1916,8 @@ impl VoxelLodTerrainGD {
                 &mut self.render_state,
                 settings,
             );
+            // The meshes that waited were made for the grid that is gone.
+            self.publication_gate.clear();
             self.mesh_revision = self.mesh_revision.wrapping_add(1);
         }
         self.mesh_block_size_value = size;
@@ -1984,6 +2114,33 @@ impl VoxelLodTerrainGD {
     #[func]
     fn get_mesh_upload_budget(&self) -> u32 {
         self.mesh_upload_budget
+    }
+
+    /// How long an update may spend publishing mesh events, in microseconds.
+    /// Zero is no limit. One event comes in an update whatever it costs.
+    #[func]
+    fn get_mesh_upload_time_budget_usec(&self) -> i64 {
+        self.mesh_upload_time_budget_usec_value
+    }
+
+    /// Sets how long an update may spend publishing mesh events, in
+    /// microseconds. An update gives out the mesh events the workers finished
+    /// until the time is spent; what is left comes in the next update, the
+    /// oldest first. One event always comes, whatever it costs, and data
+    /// blocks and topology are never held back. A flush of the saves adds
+    /// what it got to the queue and publishes none of it. Zero is no limit,
+    /// the default.
+    #[func]
+    fn set_mesh_upload_time_budget_usec(&mut self, microseconds: i64) {
+        self.mesh_upload_time_budget_usec_value = microseconds.max(0);
+    }
+
+    /// The budget of time as the gate takes it: `None` when there is none.
+    fn mesh_upload_time_budget(&self) -> Option<Duration> {
+        u64::try_from(self.mesh_upload_time_budget_usec_value)
+            .ok()
+            .filter(|microseconds| *microseconds > 0)
+            .map(Duration::from_micros)
     }
 
     /// Whether blocks are generated on the GPU. The GPU path is deferred,
