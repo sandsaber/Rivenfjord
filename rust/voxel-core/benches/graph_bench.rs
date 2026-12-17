@@ -7,13 +7,21 @@
 //! - `block_task_bench` — gather + mesh, with a generator that costs little.
 //! - this bench — the generator alone: [`GraphGenerator::generate_block`] on a
 //!   graph of two noises and a plane, the shape of a terrain graph.
+//! - `generator_bench` — the generators that are no graph: the simple noise
+//!   and the fjord.
 //!
-//! Two groups:
-//! - `graph/single` — one thread filling blocks of one size.
+//! Three groups:
+//! - `graph/single` — one thread filling blocks of one size: the ground with
+//!   the detail on it, and without the 3D noise of the detail. The share of
+//!   that noise in a block is what the two differ by, over the block with it.
 //! - `graph/threads` — N threads, each filling blocks of a region of its own:
 //!   how a terrain's pool scales.
+//! - `graph/parts` — the parts of a block's generation apart: the 3D noise by
+//!   the crate's API on the voxels of the block, which the share of a block is
+//!   read against; a row; the analysis.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use fastnoise_lite::FractalType;
 use std::sync::Arc;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
 use voxel_core::generators::graph::{
@@ -23,9 +31,43 @@ use voxel_core::generators::simple::NoiseConfig;
 use voxel_core::math::{Interval, Vector3i};
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelBuffer, VoxelFormat};
 
+/// The frequency of the detail's 3D noise.
+const DETAIL_FREQUENCY: f32 = 0.05;
+
+/// The detail [`terrain_graph`] puts on its ground: what its 3D noise gives.
+#[derive(Debug, Clone, Copy)]
+enum Detail {
+    /// None: the graph is the ground alone, the 2D noise and the plane.
+    None,
+    /// One sample of the noise per voxel.
+    Single,
+    /// Three octaves of it, fractal Brownian motion.
+    Fbm,
+}
+
+impl Detail {
+    /// The settings of the detail's noise node, if the graph has one.
+    fn noise(self) -> Option<NoiseConfig> {
+        match self {
+            Self::None => None,
+            Self::Single => Some(NoiseConfig {
+                frequency: Some(DETAIL_FREQUENCY),
+                ..NoiseConfig::default()
+            }),
+            Self::Fbm => Some(NoiseConfig {
+                frequency: Some(DETAIL_FREQUENCY),
+                fractal_type: Some(FractalType::FBm),
+                fractal_octaves: Some(3),
+                ..NoiseConfig::default()
+            }),
+        }
+    }
+}
+
 /// `sdf = y - 40 * noise2d(x, z) + 2 * noise3d(x, y, z)`: ground with a
-/// detail on it.
-fn terrain_graph() -> Graph {
+/// detail on it. `detail` is what the 3D noise of the detail gives, or none:
+/// the ground alone.
+fn terrain_graph(detail: Detail) -> Graph {
     let port = |node| Some(GraphPort::new(node));
     let noise = |frequency| NoiseConfig {
         frequency: Some(frequency),
@@ -49,21 +91,26 @@ fn terrain_graph() -> Graph {
         y: port(y),
         height: port(height),
     });
-    let detail = graph.push(NodeKind::Noise3D {
-        x: port(x),
-        y: port(y),
-        z: port(z),
-        noise: noise(0.05),
-    });
-    let detail_amplitude = graph.push(NodeKind::Constant(2.0));
-    let detail_height = graph.push(NodeKind::Multiply {
-        a: port(detail),
-        b: port(detail_amplitude),
-    });
-    let sdf = graph.push(NodeKind::Add {
-        a: port(plane),
-        b: port(detail_height),
-    });
+    let sdf = match detail.noise() {
+        None => plane,
+        Some(noise) => {
+            let detail_noise = graph.push(NodeKind::Noise3D {
+                x: port(x),
+                y: port(y),
+                z: port(z),
+                noise,
+            });
+            let detail_amplitude = graph.push(NodeKind::Constant(2.0));
+            let detail_height = graph.push(NodeKind::Multiply {
+                a: port(detail_noise),
+                b: port(detail_amplitude),
+            });
+            graph.push(NodeKind::Add {
+                a: port(plane),
+                b: port(detail_height),
+            })
+        }
+    };
     graph.push(NodeKind::OutputSdf { a: port(sdf) });
     graph
 }
@@ -97,9 +144,11 @@ fn fill_blocks(generator: &GraphGenerator, size: i32, first: Vector3i, count: i3
 }
 
 /// The parts of a block's generation apart: what the graph costs a row, what
-/// its analysis costs a section, and the writing of a block as a whole.
+/// its analysis costs a section, the 3D noise of a block by the crate's API,
+/// and the writing of a block as a whole.
 fn bench_parts(c: &mut Criterion) {
-    let compiled = CompiledGraph::compile(&terrain_graph()).expect("the graph compiles");
+    let compiled =
+        CompiledGraph::compile(&terrain_graph(Detail::Single)).expect("the graph compiles");
     let size = 16;
     let side = size as usize;
     let xs: Vec<f32> = (0..side * side)
@@ -137,32 +186,62 @@ fn bench_parts(c: &mut Criterion) {
             std::hint::black_box(compiled.analyze_outputs(x, y, z));
         });
     });
+
+    // The sampler of the detail's node, by the crate's own API: one call per
+    // voxel of the block `graph/single` fills, on the same positions, a row
+    // at a time as the graph writes it. It is the base a block is read
+    // against: the detail node costs a block what `ground_16` differs from
+    // `ground_16_no_noise3d`, and of that, this is the noise alone.
+    let noise = Detail::Single
+        .noise()
+        .expect("the single detail has a noise node")
+        .build();
+    let mut values = vec![0.0; side * side];
+    group.throughput(Throughput::Elements(
+        u64::try_from(side * side * side).expect("a block"),
+    ));
+    group.bench_function("noise3d_16", |b| {
+        b.iter(|| {
+            for row in 0..side {
+                let y = inputs.y + row as f32;
+                for (i, value) in values.iter_mut().enumerate() {
+                    *value = noise.get_noise_3d(xs[i], y, zs[i]);
+                }
+            }
+            std::hint::black_box(&values);
+        });
+    });
     group.finish();
 }
 
 fn bench_single(c: &mut Criterion) {
-    let generator = Arc::new(GraphGenerator::new(terrain_graph()));
     let size = 16;
-    // The setup has to sample: a block filled without a sample would time
-    // nothing.
-    assert_ne!(
-        fill_blocks(&generator, size, Vector3i::new(1000, -8, 1000), 1),
-        fill_blocks(&generator, size, Vector3i::new(1016, -8, 1000), 1),
-        "two blocks of the ground give the same voxel: nothing is sampled"
-    );
-
+    let first = Vector3i::new(1000, -8, 1000);
+    let next = first + Vector3i::new(size, 0, 0);
     let mut group = c.benchmark_group("graph/single");
     group.throughput(Throughput::Elements(1));
-    group.bench_function("ground_16", |b| {
-        b.iter(|| {
-            std::hint::black_box(fill_blocks(
-                &generator,
-                size,
-                Vector3i::new(1000, -8, 1000),
-                1,
-            ));
+    // The ground with each detail, and the ground alone next to it: the share
+    // of the detail's 3D noise in a block is what the two differ by, over the
+    // block with the detail. The ground alone is one graph; it is timed next
+    // to each, so that a share is read off two blocks timed together.
+    for (name, detail) in [
+        ("ground_16", Detail::Single),
+        ("ground_16_no_noise3d", Detail::None),
+        ("ground_16_fbm", Detail::Fbm),
+        ("ground_16_fbm_no_noise3d", Detail::None),
+    ] {
+        let generator = Arc::new(GraphGenerator::new(terrain_graph(detail)));
+        // The setup has to sample: a block filled without a sample would time
+        // nothing.
+        assert_ne!(
+            fill_blocks(&generator, size, first, 1),
+            fill_blocks(&generator, size, next, 1),
+            "two blocks of the ground give the same voxel: nothing is sampled"
+        );
+        group.bench_function(name, |b| {
+            b.iter(|| std::hint::black_box(fill_blocks(&generator, size, first, 1)));
         });
-    });
+    }
     group.finish();
 }
 
@@ -170,7 +249,7 @@ fn bench_single(c: &mut Criterion) {
 /// others at the same time, so that the time of the whole is what a pool of
 /// `threads` takes for `threads * blocks` blocks.
 fn bench_threads(c: &mut Criterion) {
-    let generator = Arc::new(GraphGenerator::new(terrain_graph()));
+    let generator = Arc::new(GraphGenerator::new(terrain_graph(Detail::Single)));
     let (size, blocks) = (16, 64);
     let mut group = c.benchmark_group("graph/threads");
     for threads in [1, 2, 4, 8, 16] {

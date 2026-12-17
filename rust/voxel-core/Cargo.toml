@@ -86,3 +86,9 @@ harness = false
 [[bench]]
 name = "graph_bench"
 harness = false
+
+# The generators that are no graph: the simple noise and the fjord of the demo
+# filling a block, and the noise of a block apart.
+[[bench]]
+name = "generator_bench"
+harness = false
