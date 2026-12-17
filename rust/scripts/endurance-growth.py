@@ -42,7 +42,14 @@ Matching point (the definition this script implements):
 Levels, queues and work:
     Levels at the point: resident_blocks, mesh_blocks, rss_bytes (RSS MiB),
     video_bytes (video MiB, when the renderer reports it), objects, orphans,
-    physics_active and fortress.active_bodies (bodies). The terrain runner
+    physics_active and fortress.active_bodies (bodies). A report of a build
+    with the memory probes also divides RSS at the point, and the table shows
+    it: static_bytes, what Godot's allocator accounts (objects, arrays,
+    resources); meter_bytes, the storage the measurement keeps for itself, the
+    timing arrays and the sampler rows; threads, the threads of the process.
+    meter_bytes is part of static_bytes. What is of neither is outside Godot's
+    accounting: the Rust heap, the C libraries, the stacks, and what the C
+    allocator holds after a free. The terrain runner
     (tasks, workers) and the destruction queues (queued, running, pending
     mesh bytes) are printed for investigation but are not part of the
     goal's verdict. peak_queued, peak_running, peak_pending_mesh_bytes and
@@ -60,11 +67,15 @@ Verdict:
     tolerance = floor + rel% * reference. Defaults: 16 MiB floors for RSS
     and video memory, 2 blocks / 4 objects / 2 orphans / 2 bodies for the
     counters, 1% relative (5% for orphans). The floors cover half-second
-    sampling jitter, allocator arena retention between matching points and
-    the meter's own timing arrays (about 12 bytes per frame, ~4 MiB per 600
-    uncapped seconds); the relative part scales with the scene. The spread
-    among the later circuits is printed so the tolerance can be read
-    against the trial's own noise band.
+    sampling jitter and allocator arena retention between matching points;
+    the relative part scales with the scene. The spread among the later
+    circuits is printed so the tolerance can be read against the trial's
+    own noise band. The meter's storage is known and is no object of the
+    goal: where every judged matching point carries meter_bytes, RSS is
+    judged without it; a report without the probes is judged on its RSS as
+    it is. After the table the slopes say where a rise is: the least-squares
+    rise a loop over loops 3..N of RSS, of the meter's storage, of what Godot
+    accounts, and of each without the meter.
 
 With several reports the exit code is 1 if any judged report rises, else 2
 if any report cannot be judged, else 0. Standard library only, Python 3.10+.
@@ -237,6 +248,31 @@ def level(row, key):
     return number(row.get(key)) if row is not None else None
 
 
+def without_meter(row, key):
+    """A level less the meter's storage, where the row carries both."""
+    value, meter = level(row, key), level(row, "meter_bytes")
+    return value - meter if value is not None and meter is not None else None
+
+
+def has_meter(row):
+    return row is not None and level(row, "meter_bytes") is not None
+
+
+def slope(points, read):
+    """Least-squares rise a loop, in MiB, of a level over the given matching points."""
+    xs, ys = [], []
+    for k, row in points.items():
+        y = read(row)
+        if y is not None:
+            xs.append(CIRCUIT_SECONDS * k)
+            ys.append(y / 2**20)
+    if len(xs) < 2:
+        return None
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    spread = sum((x - mx) ** 2 for x in xs)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / spread * CIRCUIT_SECONDS if spread else None
+
+
 def table(path, data, circuits, points, samples):
     if not circuits or not points:
         print("  no circuits to tabulate")
@@ -246,8 +282,9 @@ def table(path, data, circuits, points, samples):
     print("  Levels sit at the circuit's matching point. dLoads/dUnload/dMesh are what the circuit")
     print("  streamed, between its point and the next one (the last circuit runs to the final sample).")
     print("  objQ/objR/pend are the destruction queue; objPk* and peak_rss are lifetime highs (ratchet).")
+    print("  statMiB is what Godot's allocator accounts, mtrMiB the storage the measurement keeps (part of it), thr the threads.")
     header = (f"  {'loop':>4} {'t_s':>8} {'phase':>7} {'blocks':>8} {'meshed':>8} {'rssMiB':>9} "
-              f"{'vidMiB':>8} {'objs':>7} {'orph':>5} {'bod':>4} {'fBod':>5} {'tasks':>6} {'wrk':>4} "
+              f"{'statMiB':>8} {'mtrMiB':>7} {'thr':>4} {'vidMiB':>8} {'objs':>7} {'orph':>5} {'bod':>4} {'fBod':>5} {'tasks':>6} {'wrk':>4} "
               f"{'objQ':>5} {'objR':>5} {'pendMiB':>8} {'objQpk':>7} {'objRpk':>7} {'pendPkMiB':>10} "
               f"{'fQpk':>6} {'dLoads':>7} {'dUnl':>6} {'dMesh':>6}")
     print(header)
@@ -264,7 +301,9 @@ def table(path, data, circuits, points, samples):
         cells = [
             f"{k + 1:>4}", f"{row.get('s'):>8.2f}", f"{str(row.get('phase', '—'))[:7]:>7}",
             show(level(row, "resident_blocks")), show(level(row, "mesh_blocks")),
-            show(mib(level(row, "rss_bytes")), 1), show(mib(level(row, "video_bytes")), 1),
+            show(mib(level(row, "rss_bytes")), 1), show(mib(level(row, "static_bytes")), 1),
+            show(mib(level(row, "meter_bytes")), 2), show(level(row, "threads")),
+            show(mib(level(row, "video_bytes")), 1),
             show(level(row, "objects")), show(level(row, "orphans")),
             show(level(row, "physics_active")), show(nested(row, "fortress", "active_bodies")),
             show(level(row, "tasks")), show(level(row, "workers")),
@@ -276,7 +315,7 @@ def table(path, data, circuits, points, samples):
             show(nested(row, "fortress", "peak_queued")),
             *deltas,
         ]
-        widths = [4, 8, 7, 8, 8, 9, 8, 7, 5, 4, 5, 6, 4, 5, 5, 8, 7, 7, 10, 6, 7, 6, 6]
+        widths = [4, 8, 7, 8, 8, 9, 8, 7, 4, 8, 7, 5, 4, 5, 6, 4, 5, 5, 8, 7, 7, 10, 6, 7, 6, 6]
         print("  " + " ".join(f"{cell:>{width}}" for cell, width in zip(cells, widths)))
     totals = data.get("work") or {}
     print(f"  work totals: cuts={totals.get('cuts')} repairs={totals.get('repairs')} "
@@ -292,6 +331,33 @@ def verdict(data, circuits, points, args):
     floors = {"rss_bytes": args.rss_floor_mib * 2**20, "video_bytes": args.video_floor_mib * 2**20}
     rising = []
     byte_metrics = {"rss_bytes", "video_bytes"}
+    # The meter's storage is known and is no object of the goal: RSS goes without it
+    # wherever every judged point carries it; a report without the probes goes as it is.
+    metered = has_meter(reference_row) and all(has_meter(row) for row in later.values())
+
+    def value(row, key):
+        return without_meter(row, key) if metered and key == "rss_bytes" else level(row, key)
+
+    judged = {2: reference_row, **later}
+    slopes = [("RSS", lambda row: level(row, "rss_bytes")),
+              ("the meter's storage", lambda row: level(row, "meter_bytes")),
+              ("what Godot accounts", lambda row: level(row, "static_bytes")),
+              ("what Godot accounts without the meter", lambda row: without_meter(row, "static_bytes"))]
+    if metered:
+        slopes.append(("RSS without the meter, the judged one", lambda row: without_meter(row, "rss_bytes")))
+    print(f"  Slope is the least-squares rise a loop over loops 3..{circuits}:")
+    for label, read in slopes:
+        print(f"  {label:>38}: {show(slope(judged, read), 2)} MiB")
+    threads = [t for t in (level(row, "threads") for row in judged.values()) if t is not None]
+    if threads:
+        print(f"  {'threads, least and most':>38}: {show(min(threads))}..{show(max(threads))}")
+    if metered:
+        last = max(later.values(), key=lambda row: row["s"]) if later else reference_row
+        print(f"  RSS is judged without the meter's storage: "
+              f"{show(mib(level(reference_row, 'meter_bytes')), 2)} MiB at the reference, "
+              f"{show(mib(level(last, 'meter_bytes')), 2)} MiB at the last circuit.")
+    else:
+        print("  RSS is judged as it is: a matching point carries no meter_bytes.")
 
     def cell(value, key):
         return show(mib(value), 1) if key in byte_metrics else show(value)
@@ -301,8 +367,8 @@ def verdict(data, circuits, points, args):
     for key, label, floor, rel in GOAL_METRICS:
         floor = floors.get(key, floor)
         rel = args.rel_pct / 100.0 if args.rel_pct is not None else rel
-        ref = level(reference_row, key)
-        values = {k: level(row, key) for k, row in later.items() if level(row, key) is not None}
+        ref = value(reference_row, key)
+        values = {k: value(row, key) for k, row in later.items() if value(row, key) is not None}
         if ref is None or not values:
             print(f"  {label:>16} {'—':>12}  (not carried by every matching point; skipped)")
             continue

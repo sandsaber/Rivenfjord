@@ -170,6 +170,14 @@ what it takes; `max_process_us` of the example is that number for a
 frame. When a viewer stands still, paging calms down and the update is
 short.
 
+**The allocator's arenas.** On glibc a thread that frees leaves the memory
+in the arena it allocated from, and a long run that streams takes more
+resident memory than it holds: in the demo's endurance workload a circuit
+of 30 seconds left 0.4 to 0.5 MiB that way, with nothing live growing. A
+server that runs for days can set `MALLOC_ARENA_MAX=2` in its environment
+or choose its own global allocator. The numbers are in the [benchmark
+protocol](COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
+
 ## Viewers
 
 A viewer is a position in voxels, a horizontal and a vertical distance,

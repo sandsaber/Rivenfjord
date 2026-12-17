@@ -488,14 +488,73 @@ memory, two blocks, four objects, two orphan nodes and 5%, and two bodies
 in the physics server. The exit code is 0 when nothing rises, 1 when
 something does, and 2 when the report cannot be judged: fewer than four
 circuits, a trial that failed, a software viewport, or a run without the
-process check.
+process check. Where a matching point carries the memory probes, the
+script judges resident memory without the meter's storage and prints, over
+loops 3..N, the slopes of RSS, of that storage, of what Godot accounts and
+of each without the meter.
 
 The [third goal measurement](benchmarks/teardown-3/README.md#nothing-accumulates)
 is the first with this workload on the GPU. Its twenty circuits pass the
 rule, and its resident memory rose 1.3 MiB a circuit without one fall:
 the tolerance admits that for twenty-three circuits. A pass is the rule
 met in the circuits a trial ran; read the RSS column of the table before
-calling the goal met.
+calling the goal met. Where that rise is, the next section says.
+
+### Where the rise of the third measurement is
+
+A sample of a current build divides RSS. `static_bytes` is what Godot's
+allocator accounts; `meter_bytes` is the storage the measurement keeps for
+itself, its three timing arrays and its sampler rows, 8,806 bytes a row in
+Godot's accounting in these trials; `threads` is the threads of the
+process. The meter's bytes are part of what Godot accounts. What is in
+neither is outside Godot's accounting: the Rust heap, the C libraries, the
+stacks and what the C allocator keeps after a free. Four trials of 180
+seconds ran one after another on the machine and under the protocol of
+the third measurement. Their slopes are the least-squares rise a loop over
+loops 3–6, in MiB:
+
+| Trial | FPS | RSS | The meter's storage | What Godot accounts | RSS without the meter | RSS at loop 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| As is | 866.0 | 1.34 | 0.80 | 0.85 | 0.54 | 944.8 MiB |
+| As is, repeated | 870.7 | 1.20 | 0.80 | 0.92 | 0.40 | 932.2 MiB |
+| Timing arrays capped at 20,000 frames | 863.4 | 1.03 | 0.50 | 0.57 | 0.53 | 923.5 MiB |
+| `MALLOC_ARENA_MAX=2` in the launch environment | 861.1 | 0.01 | 0.80 | 0.85 | -0.79 | 779.5 MiB |
+
+The capped trial is a copy of the demo whose three timing arrays stop
+growing; its report fails the frame check on purpose, and its samples are
+what it ran for. Each trial ran 67 threads from its second loop on, and in
+each the file-backed 138 MiB and the shared 10 MiB of RSS stayed where
+they were: all of the rise is anonymous memory.
+
+The rise has two owners, and neither is the engine or the core. The
+measurement keeps 0.80 MiB a loop, 0.5 in sampler rows and 0.3 in timing
+arrays at 12 bytes a frame, and in the default allocator RSS follows
+those bytes one to one: capping the arrays takes 0.2 to 0.3 off the
+slope. The rest, 0.4 to 0.5 MiB a loop, is the C allocator's retention.
+With glibc's default arenas the threads that allocate get arenas of their
+own, up to eight a core, and a free leaves the memory in its arena, so a
+flight leaves behind what no later loop reuses: RSS rises in the flight
+and never falls. With two arenas every thread shares the free memory, and
+RSS stands at 779.5 MiB through loops 3–6, the meter's storage included,
+which then lands where a free left room.
+
+Nothing live grows. What Godot accounts less the meter is 99.9 to 100.7
+MiB at the least of every circuit, in all four trials. A headless trial of
+600 seconds with a diagnostic library that counts the Rust heap had it at
+65.6 MiB in the second loop, 68.1 in the fourth and 67.2 to 68.5 from the
+fifth to the twentieth, with 8,790 live allocations in the second and
+8,818 in the last: the first loops are the mesh buffers the core pools for
+reuse growing to their largest mesh and keeping the capacity. Read so,
+the third measurement's 22.0 MiB are 5.3 of timing arrays for 466,700
+frames and about 8 each of its 1,020 sampler rows and of the allocator's
+retention.
+
+The script judges RSS without the meter's storage, which is known and is
+no object of the goal. The retention is for the host to remove: a server
+that runs for days on glibc can set `MALLOC_ARENA_MAX=2`, which in these
+trials took 153 to 165 MiB off RSS and, in single trials, cost p99 4.75
+against 5.03 ms and 871 against 861 FPS. The extension leaves the arena
+count to its host.
 
 ## Read and compare
 
@@ -556,12 +615,18 @@ run log and launch arguments.
   values can exceed 100. `gpu_pct` reads the DRM device's
   `gpu_busy_percent` and includes other clients. Pass `--gpu-card card1`
   when several DRM devices expose this file. Unavailable device or process
-  counters stay absent. RSS comes from `/proc/self/status`. Godot video
+  counters stay absent. RSS comes from `/proc/self/status`, with its split
+  into anonymous (`rss_anon_bytes`), file-backed (`rss_file_bytes`) and
+  shared (`rss_shmem_bytes`). Godot video
   memory accounts for renderer allocations. On a shared-memory GPU the two
   figures can overlap and should never be summed. The measurement process
   retains three 32-bit timing arrays, up to 12 bytes per frame before
-  allocation overhead, plus the half-second samples. Account for that storage
-  when checking RSS growth over a long endurance run.
+  allocation overhead, plus the half-second samples, 8.8 KB a row in Godot's
+  accounting. Every sample carries that storage in `meter_bytes`, what
+  Godot's allocator accounts in `static_bytes` and the threads of the
+  process in `threads`, and the endurance script judges RSS without the
+  meter's bytes: [where the rise of the third measurement
+  is](#where-the-rise-of-the-third-measurement-is).
 
 ## Interpreting the worker counters
 
