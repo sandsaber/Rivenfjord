@@ -251,9 +251,11 @@ and neither `SCRIPT ERROR` nor `ERROR`. A terrain that does not calm down in
 60 seconds fails the probe with a `PROBE stalled` line naming what its pool
 kept running, and the probe ends the process itself, since the shutdown of
 such a terrain waits for its pool: the status is 137 then. One thread cannot
-show the stall described below: run the probe with `--threads=8` and without
-the scope too before trusting a build. `--fps-cap` is an argument of
-`coast_bench.gd`: given to Godot it is ignored and `Engine.max_fps` stays 0.
+show the stall of the first save described below, and neither can a run
+without `--edit`, which saves no block: run the probe with `--edit`,
+`--threads=8` and without the scope too before trusting a build. `--fps-cap`
+is an argument of `coast_bench.gd`: given to Godot it is ignored and
+`Engine.max_fps` stays 0.
 
 The base K, taken under `--max-fps 60` before this probe existed: without a
 budget the arrival took 167–184 ms and the teleport 167 ms, with a worst
@@ -304,20 +306,37 @@ and once each, eight threads on one CPU calmed in 650 and 483 ms, against 684
 and 516 with one, and cost a frame of 30.0 ms; with no limit eight gave 617
 and 466 ms. On that build the probe printed `hardware_threads=32` on one CPU.
 
-With eight pool threads the flight after the strokes can stall, whatever the
-row: the pool keeps seven loads and a save running and none finishes, some
-4,830 tasks wait, the viewer's blocks of the two finest levels never load
-and every stroke is refused as not editable. Over nine runs a row it stalled
-in four with a budget of 6 and no limit, in one with a budget of 6 on one
-CPU and in none without a budget. A row with one thread cannot show it, and
-the locks the cause takes do not depend on the budget, so no row with more
-than one thread is safe. The stacks of the threads, taken under `gdb` in a
-stalled run, show the cause, the first save into a directory that did not
-exist when the loads began: `ensure_meta_loaded` holds the meta mutex of the
-region stream and asks for its forest lock, which `persist_meta_from_block`
-holds while it asks for the meta mutex. The demo has the same condition:
-`archive.gd` makes the folder of the save and the first save makes the
-folder of the terrain. This build does not fix it.
+With eight pool threads the flight after the strokes used to stall, whatever
+the row: the pool kept seven loads and a save running and none finished, some
+4,830 tasks waited, the viewer's blocks of the two finest levels never loaded
+and every stroke was refused as not editable. On build aa870939, over nine
+runs a row, it stalled in four with a budget of 6 and no limit, in one with a
+budget of 6 on one CPU and in none without a budget. The cause was the first
+save into a directory that did not exist when the loads began, as the stacks
+of the threads, taken under `gdb` in a stalled run, showed: `ensure_meta_loaded`
+held the meta mutex of the region stream and asked for its forest lock, which
+`persist_meta_from_block` held while it asked for the meta mutex. The demo
+has the same condition: `archive.gd` makes the folder of the save and the
+first save makes the folder of the terrain. Only `--edit` can show it: a
+stroke is what makes the terrain save, and without the strokes the probe
+writes no block. The region stream now takes its forest before its meta on
+both paths. A test of `voxel-core` sets seven loads against a first save into
+a directory that does not exist, a hundred times under a deadline of ten
+seconds each; with the load taking its meta before its forest, as before, it
+fails at that deadline in every run, in a debug and in a release build, and
+the stacks of its threads under `gdb` are the two above. On 04ce5b1c without
+the change, with `--budget=6 --threads=8 --edit` on 32 hardware threads and
+no limit, the probe stalled in two of nine runs. With the change it stalled
+in none of nine with `--edit` and of nine without, the arrival calming in
+616.8–617.5 ms, the teleport in 465.5–466.9 and the flight in 66.1–67.4,
+with a worst frame of 17.0–17.9 ms, no frame over 18 ms and a stroke in the
+frames of the table. On one CPU, in the scope of the table, nine runs with
+`--edit` stalled neither without the change nor with it; after it the
+arrival calmed in 634–676 ms, the teleport in 482–483 and the flight in
+66.4–67.3, with a worst frame of 58.0 ms, as in that row. A row with one
+thread cannot show such a stall, and the locks do not depend on the budget,
+so run the probe with `--edit` and eight threads, without the scope too,
+before trusting a build.
 
 ## Profile edit snapshots
 

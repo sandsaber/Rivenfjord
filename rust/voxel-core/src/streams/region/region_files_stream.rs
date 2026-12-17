@@ -156,6 +156,8 @@ pub struct RegionFilesStream {
     block_size_po2: u8,
     /// Compression written into saved blocks.
     compression: AtomicU8,
+    /// A forest lock is taken before this one, never under it: a first save
+    /// holds its forest until it has committed the meta here.
     meta: Mutex<MetaState>,
     save_generator_output: AtomicBool,
     regions: Mutex<RegionCache>,
@@ -548,18 +550,14 @@ impl RegionFilesStream {
     }
 
     fn ensure_meta_loaded(&self) -> Result<bool, VoxelStreamError> {
+        // Never under the meta: a first save holds its forest until it has
+        // taken the meta (`persist_meta_from_block`), so a load that asked
+        // for the forest under the meta and that save would wait for each
+        // other for ever. The forest comes first on every path.
+        self.pin_physical_forest();
         let mut state = self.lock_meta();
         if state.saved {
             return Ok(true);
-        }
-        // The parent may have become a symlink since construction. Pin
-        // its physical identity as soon as the directory is observable.
-        if self.physical_forest.get().is_none() {
-            if let Ok(path) = self.directory.canonicalize() {
-                let lock = forest_lock(path);
-                drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
-                let _ = self.physical_forest.set(lock);
-            }
         }
         if !state.loaded && self.directory.join(conversion::STAGING).is_dir() {
             return Err(VoxelStreamError::Io(format!(
@@ -587,6 +585,20 @@ impl RegionFilesStream {
                     "{}: {message}",
                     self.directory.join(META_FILE_NAME).display()
                 )))
+            }
+        }
+    }
+
+    /// Pins the physical identity of the directory once it is observable, and
+    /// takes its lock for that: the parent may have become a symlink since
+    /// construction. Called before the meta is taken, never under it; the one
+    /// wait is for a first save or a conversion that holds the forest.
+    fn pin_physical_forest(&self) {
+        if self.physical_forest.get().is_none() {
+            if let Ok(path) = self.directory.canonicalize() {
+                let lock = forest_lock(path);
+                drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
+                let _ = self.physical_forest.set(lock);
             }
         }
     }
@@ -633,6 +645,8 @@ impl RegionFilesStream {
         // Re-read under the directory lock: another stream may have saved
         // since this instance last observed an absent sidecar. Do not ever
         // overwrite that format with this instance's candidate settings.
+        // The forest stays held while the meta is taken below: the one order
+        // of the two locks, which `ensure_meta_loaded` keeps as well.
         let init_lock = forest_init_lock(&self.directory)?;
         let _ = self.physical_forest.set(init_lock.clone());
         let _init_guard = init_lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1084,9 +1098,9 @@ mod tests {
     };
     use std::io;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{mpsc, Arc, Barrier};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -2184,6 +2198,71 @@ mod tests {
             matches!(result, Ok(Ok(()))),
             "a different region was blocked by an unrelated region lock: {result:?}"
         );
+    }
+
+    #[test]
+    fn loads_racing_the_first_save_into_a_missing_directory_all_finish() {
+        // The directory does not exist: the first save makes it and holds the
+        // forest lock until it has committed the meta, and a load that finds
+        // the directory takes that lock too. Both take the forest before the
+        // meta. A load that held the meta and then asked for the forest would
+        // wait for the save, which waits for the meta: for ever.
+        const LOADERS: usize = 7;
+        const REPEATS: usize = 100;
+        const LIMIT: Duration = Duration::from_secs(10);
+        let dir = TestDir::new();
+        for repeat in 0..REPEATS {
+            let directory = dir.path().join(format!("world-{repeat}"));
+            let stream = Arc::new(RegionFilesStream::new(directory));
+            let start = Arc::new(Barrier::new(LOADERS + 1));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (sender, receiver) = mpsc::channel();
+            for _ in 0..LOADERS {
+                let stream = stream.clone();
+                let start = start.clone();
+                let stop = stop.clone();
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    while !stop.load(Ordering::Relaxed) {
+                        load(&stream, Vector3i::zero(), 0).unwrap();
+                    }
+                    sender.send(()).unwrap();
+                });
+            }
+            let saver = {
+                let stream = stream.clone();
+                let start = start.clone();
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    let result = save(&stream, Vector3i::zero(), 0, &sample_block(5));
+                    sender.send(()).unwrap();
+                    result
+                })
+            };
+            // One deadline for the save and for the loads, which stop once it
+            // is done: a deadlocked thread answers nothing, however long it
+            // is given.
+            let deadline = Instant::now() + LIMIT;
+            let answer = |what: &str| {
+                receiver
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| {
+                        stop.store(true, Ordering::Relaxed);
+                        panic!("repeat {repeat}: {what} did not finish in {LIMIT:?}")
+                    })
+            };
+            answer("the first save");
+            stop.store(true, Ordering::Relaxed);
+            for _ in 0..LOADERS {
+                answer("a load");
+            }
+            assert_eq!(saver.join().unwrap(), Ok(()));
+            let (result, block) = load(&stream, Vector3i::zero(), 0).unwrap();
+            assert_eq!(result, LoadResult::Found);
+            assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 5);
+        }
     }
 
     #[test]
