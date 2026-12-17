@@ -134,6 +134,11 @@ pub struct MeshBlockEntry {
     pub is_loaded: bool,
     /// Revision most recently requested for this block.
     pub requested_revision: Option<u64>,
+    /// The revision the last edit asked for. While it is the one requested,
+    /// that revision comes of an edit: its mesh is what a player made and
+    /// goes ahead of what the stream brings. A request of anything else
+    /// leaves it behind, as a revision is never asked twice.
+    edit_revision: Option<u64>,
     /// Generation of the most recently issued physical task. This identity is
     /// intentionally independent from `requested_revision`: retries rebuild
     /// the same content revision under a fresh physical generation.
@@ -206,6 +211,26 @@ impl MeshBlockEntry {
             && self.applied_features.contains(required)
     }
 
+    /// Whether the revision requested comes of an edit.
+    pub const fn edit_is_requested(&self) -> bool {
+        match (self.edit_revision, self.requested_revision) {
+            (Some(edit_revision), Some(requested_revision)) => edit_revision == requested_revision,
+            _ => false,
+        }
+    }
+
+    /// Asks for `revision` in place of the one requested. The mesh is still
+    /// the one an edit made when that edit is what was requested and no mesh
+    /// of it was applied yet.
+    fn replace_requested_revision(&mut self, revision: u64) {
+        let edit_is_pending =
+            self.edit_is_requested() && self.requested_revision != self.applied_revision;
+        self.requested_revision = Some(revision);
+        if edit_is_pending {
+            self.edit_revision = Some(revision);
+        }
+    }
+
     fn ref_field_mut(&mut self, field: MeshRefField) -> &mut u32 {
         match field {
             MeshRefField::ResidentViewers => &mut self.resident_viewers,
@@ -272,6 +297,7 @@ impl MeshBlockEntry {
             collision_active: self.collision_active,
             is_loaded: self.is_loaded,
             requested_revision: self.requested_revision,
+            edit_revision: self.edit_revision,
             request_generation: self.request_generation,
             requested_features: self.requested_features,
             applied_features: self.applied_features,
@@ -4984,7 +5010,9 @@ impl VoxelTerrainCore {
                             .ok_or(VoxelTerrainRuntimeError::MeshRevisionOverflow)?;
                         let location = MeshBlockLocation::new(block_position, lod_index as u8);
                         let mut next_entry = entry.clone_for_draft();
+                        // The mesh of this revision shows the edit.
                         next_entry.requested_revision = Some(revision);
+                        next_entry.edit_revision = Some(revision);
                         next_entry.terminal_retry_count = 0;
                         let (generation, physical_request) = allocate_physical_request(
                             self.request_epoch,
@@ -6385,7 +6413,7 @@ impl VoxelTerrainCore {
                     .ok_or(VoxelTerrainRuntimeError::MeshRevisionOverflow)?;
                 let (generation, physical_request) =
                     allocate_physical_request(self.request_epoch, &mut next_request_generation)?;
-                entry.requested_revision = Some(revision);
+                entry.replace_requested_revision(revision);
                 entry.request_generation = generation;
                 entry.requested_features = required_features;
                 entry.terminal_retry_count = 0;
@@ -7943,6 +7971,7 @@ impl VoxelTerrainCore {
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
                     .with_mesh_block_size(self.mesh_block_size)
+                    .with_edited(entry.edit_is_requested())
                     .with_request_control(physical_request.tag, physical_request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -11841,7 +11870,7 @@ impl VoxelTerrainCore {
                 next_mesh_revision = revision
                     .checked_add(1)
                     .ok_or(VoxelTerrainRuntimeError::MeshRevisionOverflow)?;
-                entry.requested_revision = Some(revision);
+                entry.replace_requested_revision(revision);
                 entry.requested_features = required;
                 entry.terminal_retry_count = 0;
                 entry.physical_request = None;
@@ -11903,6 +11932,7 @@ impl VoxelTerrainCore {
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
                     .with_mesh_block_size(self.mesh_block_size)
+                    .with_edited(entry.edit_is_requested())
                     .with_request_control(request.tag, request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -16053,6 +16083,32 @@ impl VoxelTerrainCore {
         self.mesh_upload_budget = uploads;
     }
 
+    /// Moves the meshes edits asked for to the front of the durable inbox,
+    /// so that the prefix an update applies takes them first: they keep their
+    /// order and so does every other completion. A dropped result uploads
+    /// nothing and stays where it is.
+    fn promote_edit_results(&mut self) {
+        let inbox = &mut self.durable_completion_inbox;
+        let mut front = 0;
+        for index in 0..inbox.len() {
+            let comes_of_an_edit = matches!(
+                inbox.get(index),
+                Some(DurableCompletion::MeshFinished { output, .. })
+                    if !output.dropped() && output.upload().edited()
+            );
+            if !comes_of_an_edit {
+                continue;
+            }
+            if index != front {
+                // The index is within the inbox, so the completion comes out.
+                if let Some(completion) = inbox.remove(index) {
+                    inbox.insert(front, completion);
+                }
+            }
+            front += 1;
+        }
+    }
+
     fn legacy_variable_apply_durable_fifo(&mut self) -> Result<(), VoxelTerrainRuntimeError> {
         self.apply_variable_completion_prefix(0)
     }
@@ -16061,8 +16117,13 @@ impl VoxelTerrainCore {
         &mut self,
         budget: usize,
     ) -> Result<(), VoxelTerrainRuntimeError> {
-        // Limit the prefix before preparing coverage. This keeps uploads in
-        // FIFO order and never splits an atomic activation or retirement.
+        // The mesh an edit asked for is what a player made, and goes ahead of
+        // what the stream brings, which no one waits for: it takes the first
+        // slots of the budget below.
+        self.promote_edit_results();
+        // Limit the prefix before preparing coverage. This keeps the order of
+        // the inbox, an edit's result ahead of the stream, and never splits an
+        // atomic activation or retirement.
         let mut completion_count = self.durable_completion_inbox.len();
         if budget > 0 {
             let mut uploads = 0;
@@ -16656,7 +16717,8 @@ impl VoxelTerrainCore {
                     lod_hint: self.variable_lod.is_some(),
                     mesh_arrays_pool: Some(mesh_arrays_pool.clone()),
                 })
-                .with_mesh_block_size(self.mesh_block_size);
+                .with_mesh_block_size(self.mesh_block_size)
+                .with_edited(entry.edit_is_requested());
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
                 }

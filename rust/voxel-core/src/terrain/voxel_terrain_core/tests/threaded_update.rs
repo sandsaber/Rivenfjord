@@ -1,6 +1,6 @@
 use super::*;
 
-fn generated_core() -> VoxelTerrainCore {
+pub(super) fn generated_core() -> VoxelTerrainCore {
     let core = dormant_variable_core();
     core.data
         .set_generator(Some(Arc::new(Flat {
@@ -11,7 +11,7 @@ fn generated_core() -> VoxelTerrainCore {
     core
 }
 
-fn viewer() -> ViewerUpdate {
+pub(super) fn viewer() -> ViewerUpdate {
     ViewerUpdate {
         id: 1,
         world_position_voxels: Vector3i::zero(),
@@ -24,7 +24,7 @@ fn viewer() -> ViewerUpdate {
     }
 }
 
-fn tick(core: &mut VoxelTerrainCore) {
+pub(super) fn tick(core: &mut VoxelTerrainCore) {
     core.try_process(&[viewer()]).unwrap();
     core.wait_for_pending_tasks();
 }

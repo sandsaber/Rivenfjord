@@ -259,15 +259,18 @@ making progress. Turning the option off waits for the current plan to finish.
 Use `set_mesh_upload_budget(n)` to limit nonempty worker mesh completions
 per LOD terrain update. Zero is unlimited and remains the default. This
 spreads uploads and collision builds across frames while preserving FIFO
-order. A smaller value can delay new meshes and collisions. This setting
-does not cap the time of an individual mesh or change explicit save and
-shutdown barriers.
+order, with one exception: the terrain applies the mesh an edit asked for
+ahead of what the stream brought, so it takes the first slots of the budget
+and the others keep their order behind it. A smaller value can delay new
+meshes and collisions. This setting does not cap the time of an individual
+mesh or change explicit save and shutdown barriers.
 
 A limit in meshes does not know what a mesh costs. Six an update made one
 CPU wait out frames its workers had left empty.
 `mesh_upload_time_budget_usec` limits an update by time instead: it publishes
 the mesh events the workers finished while that many microseconds last, and
-the rest in the updates after, the oldest first. One event always comes,
+the rest in the updates after, the oldest first and a mesh an edit asked for
+ahead of them, as with the budget in meshes. One event always comes,
 whatever it costs, so the queue empties on any machine. Data blocks and
 topology changes are never held back. Zero is no limit. A flush of the saves
 (`flush_pending_saves`) does not publish the waiting meshes either: it adds
@@ -278,7 +281,10 @@ The [Rivenfjord demo](demo.md) sets no limit in meshes and a time budget of
 8000 µs. On one CPU shared by two cores at 60 frames a second, the arrival
 of a viewer then calms in 217 ms and a teleport in 166 ms, with no frame over
 18 ms; with six meshes an update they took 667–684 and 499–517 ms, and with no
-limit 166–169 and 133–135 ms in frames of up to 36 ms.
+limit 166–169 and 133–135 ms in frames of up to 36 ms. A stroke of the brush
+in flight shows in two frames with any budget, the least there is: the mesh
+of an edit is applied and published ahead of what the stream brought. Until
+it was, a stroke took three with 8000 µs and five to six with six meshes.
 
 ### Fade between levels
 

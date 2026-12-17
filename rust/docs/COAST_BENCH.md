@@ -417,6 +417,46 @@ tasks of both kinds inside its commit, and the time of each is in the key of
 its request, not in the first; until it was, the tasks to load showed
 0.25–0.27 ms for the same frames.
 
+The mesh of an edit goes ahead of the stream, on the working tree of 236177ea
+with the change in it, with Godot 4.8 on one CPU shared by two cores under
+`--max-fps 60`, the automatic count and `--edit`. A stroke of the brush used
+to wait behind the meshes the stream had finished: the core applied the
+completions in the order they came and the gate gave the events in the order
+they were reported, so under a budget a stroke took the first slot after all
+of them. The snapshot of a mesh now says whether an edit asked for it. The
+core moves those results to the front of its inbox before it takes the prefix
+the budget in meshes allows, and the gate gives such an event first in a
+batch of the time budget, unless an event of the same block waits before it;
+everything else keeps its order. Three runs a row for each library, with the
+machine reserved; the rows without a time budget were taken with
+`--budget-msec=0` and those with six meshes with `--budget=6`. The strokes
+in flight are the five of a run, the range over the runs where they differ.
+
+| Budget | Library | A stroke in flight, in frames | At rest | Time to calm in ms: arrival, teleport, flight | Worst frame in ms: arrival, teleport, flight |
+|---|---|---|---|---|---|
+| 6 meshes | 236177ea | 6, 5, 2, 2, 2 | 2 | 683.7–684.8, 516.0–516.7, 66.2–67.4 | 17.3–17.4, 17.2–17.3, 17.4–17.8 |
+| 6 meshes | the change | 2, 2, 2, 2, 2 | 2 | 666.9–667.0, 483.0–483.1, 66.6–66.7 | 16.8–17.3, 16.7, 16.8–17.2 |
+| 8000 µs | 236177ea | 2, 3, 2, 2, 2 | 2 | 216.9–217.6, 165.3–166.7, 0 | 17.2–17.7, 17.3–17.6, 17.5–17.6 |
+| 8000 µs | the change | 2, 2, 2, 2, 2 | 2 | 166.9, 132.9–133.1, 0 | 16.8–17.0, 16.8, 16.8–18.1 |
+| 6000 µs | 236177ea | 2, 3–4, 2, 1, 2 | 2 | 233.7–250.5, 199.5–199.8, 0 | 17.2–17.3, 17.2–17.6, 17.4–17.8 |
+| 6000 µs | the change | 2, 2, 2–3, 2, 2 | 2 | 183.5–183.6, 133.1–149.7, 0 | 16.8, 16.7–16.8, 16.8–16.9 |
+| none | 236177ea | 2, 2, 2, 2, 2 | 2 | 165.6–175.8, 132.0–132.7, 0 | 25.6–42.3, 30.1–31.0, 25.3–25.9 |
+| none | the change | 2, 2, 2, 2, 2 | 2 | 133.5–134.2, 99.6–103.2, 0 | 28.3–32.6, 16.7–20.3, 18.3–20.3 |
+
+With six meshes an update a stroke in flight took 99.0–99.7 ms in 6 frames
+and 83.0–83.8 in 5 before the change, and 33.1–33.6 ms in 2 after it, the
+least there is and what no budget gives; at rest it takes 2 in every row.
+The two series did not see the same machine: the row without a budget, which
+the change does not touch, calmed the arrival in 165.6–175.8 ms before and in
+133.5–134.2 after, and its flight had 13–14 frames over 18 ms before and 1–2
+after. So a budget is compared with the row without one of its own series:
+8000 µs took 1.23–1.31 times as long as no budget on the arrival and
+1.25–1.26 on the teleport before the change, and 1.24–1.25 and 1.29–1.34
+after. No frame of a budget went over 25 ms in either series, and none over
+18 ms but one flight of the 8000 µs row after the change. The two libraries
+ran in two series, not in turn in one; a run that compares their calm is to
+interleave them.
+
 ## Profile edit snapshots
 
 The [volume probe](../scripts/bench-volume-edits.gd) runs entirely on

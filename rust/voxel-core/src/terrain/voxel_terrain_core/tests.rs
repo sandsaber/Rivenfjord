@@ -4,6 +4,7 @@ mod mesh_grid;
 mod threaded_update;
 mod timings;
 mod tracked_save;
+mod variable_lod_edit_first;
 
 use super::*;
 use crate::engine::MeshingDependency;
