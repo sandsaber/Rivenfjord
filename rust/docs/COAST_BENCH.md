@@ -227,13 +227,15 @@ does, no budget in meshes, eight milliseconds and its automatic count.
 `hardware_threads` is what the machine gives the process, within its CPU
 affinity and cgroup quota, and `pool_threads` the count the pool has.
 `--profile=low`, `medium`, `high` or `auto` is the profile of the demo,
-`demo/quality.gd`: its levels of detail, its view distance and the levels
-with colliders. `auto` is the profile the machine picks for itself from its
-hardware threads, its memory and its adapter, and the default: within the
-scope below, which gives the process one thread, it is `low`. `profile` in a
-line is the one the probe ran with. The base K and the table below were taken
-before the profiles existed, with what is now `high`: pass `--profile=high`
-to compare with them on a machine whose `auto` is lower.
+`demo/quality.gd`. What a probe line shows of it is its levels of detail, its
+view distance and the levels with colliders: the flora a profile asks for is
+not in a probe that plants nothing, and the scale of its viewport in none
+that renders nothing. `auto` is the profile the machine picks for itself
+from its hardware threads, its memory and its adapter, and the default:
+within the scope below, which gives the process one thread, it is `low`.
+`profile` in a line is the one the probe ran with. The base K and the table
+below were taken before the profiles existed, with what is now `high`: pass
+`--profile=high` to compare with them on a machine whose `auto` is lower.
 
 Before any probe of the demo that is started with `godot` directly, build
 the library and copy it where the demo loads it from, as `demo/start.sh`
@@ -346,6 +348,21 @@ the arrival that `high` does in 36–68 per cent of the time, and `low` 152 of
 them in 31–36. Against `high`, `low` shortens the arrival by a third in the
 scope and by 44 per cent with no limit, and `medium` by 22 and by 33. No
 frame went over 25 ms in any run.
+
+On build fae5a5b1, with the flora and the viewport of the demo also by
+profile, three runs a row for each of `low` and `medium` in the scope with
+`--threads=1`, the budget of eight milliseconds and none in meshes, taken
+twice: the range over the six runs of each. The probe plants nothing and
+renders nothing, so the two are not in its lines, and the rows agree with
+those above.
+
+| Machine | Profile | Time to calm in ms: arrival, teleport, flight | Publication in ms: arrival, flight | Worst frame in ms: arrival, teleport, flight | Frames over 18 ms, over 25 ms |
+|---|---|---|---|---|---|
+| one CPU on two cores | low | 150, 116–133, 0 | 14.3–15.5, 375–381 | 16.7–17.5, 16.7–17.2, 17.0–17.7 | 0, 0 |
+| one CPU on two cores | medium | 167, 149–150, 0 | 16.4–17.6, 367–386 | 16.7–17.3, 16.8–18.2, 17.0–17.9 | 0–1, 0 |
+
+No frame went over 25 ms in any of the twelve runs; one teleport on `medium`
+went over 18 ms, at 18.2.
 
 With eight pool threads the flight after the strokes used to stall, whatever
 the row: the pool kept seven loads and a save running and none finished, some

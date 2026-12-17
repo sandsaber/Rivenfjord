@@ -1,11 +1,11 @@
 extends RefCounted
 ## What the demo asks of a machine, by what the machine has. A profile is one
-## row of `TERRAIN`: `high` is what the demo asked of every machine until now,
-## and `low` and `medium` ask for less, `low` less than `medium`.
-## `classify` picks the profile of a machine from the threads it gives the
-## process, its memory and its video adapter. The threads are those of
-## `VoxelEngine.get_hardware_threads()`, which has the CPU affinity mask and the
-## quota of the cgroup in account: `OS.get_processor_count()` counts every
+## row of `TERRAIN`, `FLORA` and `RENDER`: `high` is what the demo asked of
+## every machine until now, and `low` and `medium` ask for less, `low` less
+## than `medium`. `classify` picks the profile of a machine from the threads it
+## gives the process, its memory and its video adapter. The threads are those
+## of `VoxelEngine.get_hardware_threads()`, which has the CPU affinity mask and
+## the quota of the cgroup in account: `OS.get_processor_count()` counts every
 ## thread of the machine, also in a container with a quota of one. Where the
 ## profiles meet are starting numbers, to be set by measurements on machines.
 
@@ -27,6 +27,22 @@ const TERRAIN := {
 }
 const LOD_DISTANCE := 24
 const VERTICAL_RATIO := .4
+
+## The share of the flora a profile asks for, of the plants in a cell and of
+## the range around the viewer they stand in. The foliage shrinks away with
+## the range, so that a cell appears beyond it, already empty.
+const FLORA := {"low": 0.35, "medium": 0.6, "high": 1.0}
+
+## What a profile asks of the viewport: the scale it renders 3D at, below one
+## a smaller image stretched to the window, and whether it smooths the edges
+## in screen space afterwards, a pass over every pixel of the frame. The time
+## of a frame grows with its pixels, so `low` asks for the scale of 0.75 and
+## no pass.
+const RENDER := {
+	"low": {"scale_3d": 0.75, "screen_space_aa": Viewport.SCREEN_SPACE_AA_DISABLED},
+	"medium": {"scale_3d": 1.0, "screen_space_aa": Viewport.SCREEN_SPACE_AA_FXAA},
+	"high": {"scale_3d": 1.0, "screen_space_aa": Viewport.SCREEN_SPACE_AA_FXAA},
+}
 
 ## The threads a machine has to give the process to be a profile above `low`,
 ## and the memory it has to have, in MiB. A machine is the highest profile
@@ -116,9 +132,11 @@ static func resolve(choice: String) -> String:
 	return automatic() if choice == AUTO else choice
 
 
-## Gives the terrain and its viewer what `profile` asks. Called before the
-## terrain enters the tree: its count of levels cannot change after that.
-static func apply(profile: String, terrain: VoxelLodTerrain, viewer: VoxelViewer) -> void:
+## Gives the terrain, its viewer and the viewport what `profile` asks. The
+## flora has its share given to `setup`. Called before the terrain enters the
+## tree: its count of levels cannot change after that.
+static func apply(profile: String, terrain: VoxelLodTerrain, viewer: VoxelViewer,
+		viewport: Viewport) -> void:
 	if not TERRAIN.has(profile):
 		push_error("quality: %s is not one of %s" % [profile, ", ".join(PROFILES)])
 		return
@@ -129,3 +147,6 @@ static func apply(profile: String, terrain: VoxelLodTerrain, viewer: VoxelViewer
 	terrain.set_collision_lod_count(int(row.collision_lod_count))
 	viewer.view_distance = int(row.view_distance)
 	viewer.view_distance_vertical_ratio = VERTICAL_RATIO
+	var render: Dictionary = RENDER[profile]
+	viewport.scaling_3d_scale = float(render.scale_3d)
+	viewport.screen_space_aa = int(render.screen_space_aa)

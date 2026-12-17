@@ -17,6 +17,9 @@ const LANDMARKS := [
 var _field: Resource
 var _seed: int
 var _meshes: Array[ArrayMesh]
+# The rows and the range as the quality profile asks for them: a share of each.
+var _rows := ROWS.duplicate()
+var _range := RANGE.duplicate()
 var _noise := FastNoiseLite.new()
 var _rng := RandomNumberGenerator.new()
 var _cells: Dictionary[Vector3i, Node3D] = {}
@@ -53,13 +56,19 @@ class Batch extends MultiMeshInstance3D:
 		multimesh.visible_instance_count = poses.size()
 
 
-func setup(generator: Resource, seed_value: int) -> void:
+## `share` is what a quality profile asks of the flora, of the rows a cell
+## plants and of the range around the viewer they stand in: one is every plant
+## as far as `ROWS` and `RANGE` say. The foliage shrinks away with the range.
+func setup(generator: Resource, seed_value: int, share: float) -> void:
 	_field = generator
 	_seed = seed_value
 	_noise.seed = seed_value
 	_noise.frequency = 0.044
 	_noise.fractal_octaves = 2
-	_meshes = preload("res://flora/botany.gd").new().build()
+	_meshes = preload("res://flora/botany.gd").new().build(share)
+	for layer in 2:
+		_rows[layer] = maxi(1, roundi(ROWS[layer] * share))
+		_range[layer] = RANGE[layer] * share
 
 
 func _center(key: Vector3i) -> Vector2:
@@ -82,7 +91,7 @@ func _schedule(pos: Vector2) -> void:
 	_jobs.clear()
 	for key: Vector3i in _cells.keys():
 		var distance := _center(key).distance_to(pos)
-		if distance > RANGE[key.y] + 1.5 * SIZE[key.y]:
+		if distance > _range[key.y] + 1.5 * SIZE[key.y]:
 			_cells[key].queue_free()
 			_cells.erase(key)
 		elif key.y == 0:
@@ -91,7 +100,7 @@ func _schedule(pos: Vector2) -> void:
 	var rings := {}
 	for layer in 2:
 		var size: int = SIZE[layer]
-		var radius: float = RANGE[layer] + size * 0.71 + STEP
+		var radius: float = _range[layer] + size * 0.71 + STEP
 		var origin := Vector2i((pos / size).floor())
 		var span := ceili(radius / size)
 		for z in range(origin.y - span, origin.y + span + 1):
@@ -123,7 +132,7 @@ func advance(camera_position: Vector3) -> void:
 			_tile = _jobs.pop_front()
 			_rng.seed = hash(_tile) ^ _seed
 			_cursor = 0
-		var rows: int = ROWS[_tile.y]
+		var rows: int = _rows[_tile.y]
 		var spacing: float = float(SIZE[_tile.y]) / rows
 		var end := mini(_cursor + 8, rows * rows)
 		for index in range(_cursor, end):

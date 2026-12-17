@@ -10,7 +10,11 @@ var _colors := PackedColorArray()
 var _flex := PackedVector2Array()
 
 
-func build() -> Array[ArrayMesh]:
+## `share` is what a quality profile asks of the range of the flora, one all
+## of it. The foliage shrinks away before the range it is shown to, so that
+## a cell appears beyond that range, already empty: the meadow between 26 and
+## 38 m, the rest between 124 and 152 m, and the shrink follows the range.
+func build(share: float) -> Array[ArrayMesh]:
 	_rng.seed = 731
 	var meshes: Array[ArrayMesh] = []
 	for plant in [_spruce, _birch, _rocks, _grass, _flowers, _fern, _spruce.bind(true), _birch.bind(true)]:
@@ -25,8 +29,8 @@ func build() -> Array[ArrayMesh]:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		var material := ShaderMaterial.new()
 		material.shader = FOLIAGE
-		if meshes.size() in [3, 4, 5]:
-			material.set_shader_parameter("fade_range", Vector2(26.0, 38.0))
+		var fade := Vector2(26.0, 38.0) if meshes.size() in [3, 4, 5] else Vector2(124.0, 152.0)
+		material.set_shader_parameter("fade_range", fade * share)
 		mesh.surface_set_material(0, material)
 		meshes.append(mesh)
 		_points.clear()

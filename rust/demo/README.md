@@ -29,20 +29,27 @@ container counts. To set the count yourself, add `-- --threads=N` after the
 other arguments, from 1 to 128. `--threads=0` is the automatic count, and
 the default.
 
-The demo also takes from the machine how much terrain to stream: a quality
+The demo also takes from the machine how much it asks of it: a quality
 profile, `low`, `medium` or `high`, chosen in `quality.gd` from the threads
 the machine gives the game (the count the pool is taken from, with the CPU
 affinity and the container quota in account), its memory and its video
 adapter. `high` streams five levels of detail within 192 voxels of the
 viewer, with colliders on the two finest levels; `medium` five levels within
 128 voxels, with colliders on the finest; `low` four levels within 80 voxels.
+The profile also says how much flora to plant, as a share of the plants in a
+cell and of the range around the viewer: all of them on `high`, 60 percent
+on `medium` and 35 on `low`, the foliage shrinking away at the range. And
+`low` has the viewport render 3D at the scale of 0.75, a smaller image
+stretched to the window, and leave out the smoothing of edges in screen
+space; `medium` and `high` render at 1.0 and smooth.
 A machine that gives the game up to four threads is `low`, from five `medium`
 and from sixteen `high`; one with less than 4 GiB of memory is `low` and one
 with less than 8 GiB no more than `medium`, and a software rasterizer makes
 it `low`. These thresholds are starting numbers. To set the profile yourself,
 add `-- --profile=low`, `medium` or `high` after the other arguments;
 `--profile=auto` is the machine's own and the default. The startup log names
-the profile the game took and what the machine gave to decide it.
+the profile the game took and what the machine gave to decide it, and the
+statistics behind F3 name the profile on their last line.
 
 To try the same project with Godot's built-in Jolt backend, use the ZIP
 ending in `-jolt.zip`. Build it from `rust/` with
@@ -196,11 +203,16 @@ cabin after ten warm-up strokes. It prints microseconds per stroke and
 leaves your save untouched.
 
 The quality check prints the table of the classifier, by threads, by memory
-and by adapter; the settings each profile reads back as from a terrain and
-its viewer; what each profile streams at the pose the demo opens with, its
-meshes and colliders by level of detail; and the profile `auto` picks on
-your machine. In a scope that gives the game one CPU on two cores
-(`COAST_BENCH.md` has it) the `auto` line names `low`.
+and by adapter; the settings each profile reads back as from a terrain, its
+viewer and the viewport, the last the scale 3D is rendered at and whether
+edges are smoothed in screen space; what each profile streams at the pose
+the demo opens with, its meshes and colliders by level of detail; the load
+of each profile there, the vertices of the meshes of the terrain and the
+instances the flora plants, with the share of `high` each is; and the
+profile `auto` picks on your machine. It fails when the flora of `low`
+plants more than half of what `high` does at that pose, or the flora of
+`medium` more than three quarters. In a scope that gives the game one CPU
+on two cores (`COAST_BENCH.md` has it) the `auto` line names `low`.
 
 The stress route runs the actual renderer. It opens and repairs the house,
 sculpts the shore four times, saves, enters the cave, climbs above the bay
