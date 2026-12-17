@@ -12,14 +12,17 @@
 //!   `ThreadedTaskRunner`: paging throughput including task scheduling.
 //! - this bench — raw worker scaling with generator gap-fill in the loop.
 //! - `graph_bench` — the generator alone, on a graph that costs what one of
-//!   a terrain's does; the generator of this bench costs nothing.
+//!   a terrain's does. The generator of this bench is a sphere with no noise
+//!   in it, and is still a third of the block (`block_task/parts`).
 //!
-//! Two groups:
+//! Three groups:
 //! - `block_task/single` — single-threaded gather+mesh of one block.
 //! - `block_task/mt` — N worker threads meshing blocks round-robin from the
 //!   in-bounds block range (asserting every task does real work), to show
 //!   multi-threaded throughput scaling (the retired `rust/pilot` Wave-1 DoD:
 //!   "time ~1/N, >1 core utilized").
+//! - `block_task/parts` — one block of the `single` group taken apart: the
+//!   generator's share of it, and the whole gather it is part of.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,11 +30,15 @@ use std::sync::Arc;
 use voxel_core::engine::MeshingDependency;
 use voxel_core::generators::base::{GenResult, VoxelGenerator, VoxelQueryData};
 use voxel_core::math::{Box3i, Vector3i};
+use voxel_core::meshers::mesh_block_task::try_gather_voxels_cpu;
 use voxel_core::meshers::{
     MeshArraysPool, MeshBlockKey, MeshBlockLocation, MeshBlockTask, MeshBlockTaskParams,
     TransvoxelMesher, VoxelMesher,
 };
-use voxel_core::storage::{ChannelId, SharedVoxelData, VoxelData, VoxelDataBlock};
+use voxel_core::storage::{
+    ChannelDepth, ChannelId, SharedVoxelData, VoxelBuffer, VoxelData, VoxelDataBlock, VoxelFormat,
+};
+use voxel_core::tasks::Generating;
 use voxel_core::terrain::lod_clipbox::bounds_in_lod_blocks;
 
 /// Volume (in voxels) the bench data covers. Block range is derived from it
@@ -53,6 +60,16 @@ fn volume_bounds(block_size: i32) -> Box3i {
 struct SphereSdfGenerator {
     block_size: i32,
     radius: f32,
+}
+
+impl SphereSdfGenerator {
+    /// A sphere of 35% of the block, which keeps it inside the block.
+    fn new(block_size: i32) -> Self {
+        Self {
+            block_size,
+            radius: block_size as f32 * 0.35,
+        }
+    }
 }
 
 impl VoxelGenerator for SphereSdfGenerator {
@@ -82,23 +99,22 @@ impl VoxelGenerator for SphereSdfGenerator {
     }
 }
 
-/// Build a `SharedVoxelData` whose central block is resident (so the `single`
-/// group's gather mostly copies resident data) and a transvoxel meshing
-/// dependency.
-fn sphere_setup(block_size: i32) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
+/// Build the data of the bench. Only the central block is resident (so the
+/// `single` group's gather mostly copies resident data), forced so by
+/// inserting a populated block: its contents match the periodic generator's
+/// sphere for that block.
+fn sphere_voxel_data(block_size: i32) -> VoxelData {
     let mut data = VoxelData::new();
     data.set_bounds(volume_bounds(block_size));
     data.set_streaming_enabled(false);
     data.set_full_load_completed(true);
-    // Force the central block resident by inserting a populated block. Its
-    // contents match the periodic generator's sphere for that block.
-    let mut block_buf = voxel_core::storage::VoxelBuffer::with_size(Vector3i::splat(block_size));
+    let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(block_size));
     {
-        let mut format = voxel_core::storage::VoxelFormat::new();
-        format.depths[ChannelId::Sdf.index()] = voxel_core::storage::ChannelDepth::Bit16;
+        let mut format = VoxelFormat::new();
+        format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit16;
         format.configure_buffer(&mut block_buf);
         let centre = block_size as f32 * 0.5;
-        let radius = block_size as f32 * 0.35;
+        let radius = SphereSdfGenerator::new(block_size).radius;
         for z in 0..block_size {
             for x in 0..block_size {
                 for y in 0..block_size {
@@ -115,13 +131,15 @@ fn sphere_setup(block_size: i32) -> (Arc<SharedVoxelData>, Arc<MeshingDependency
     let mut block = VoxelDataBlock::with_voxels(block_buf, 0);
     block.set_edited(true);
     data.try_set_block(Vector3i::zero(), block);
+    data
+}
 
-    let shared = Arc::new(SharedVoxelData::new(data));
+/// Build a `SharedVoxelData` holding that data, and a transvoxel meshing
+/// dependency on the same sphere.
+fn sphere_setup(block_size: i32) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
+    let shared = Arc::new(SharedVoxelData::new(sphere_voxel_data(block_size)));
     let mesher: Arc<dyn VoxelMesher> = Arc::new(TransvoxelMesher::new());
-    let generator: Arc<dyn VoxelGenerator> = Arc::new(SphereSdfGenerator {
-        block_size,
-        radius: block_size as f32 * 0.35,
-    });
+    let generator: Arc<dyn VoxelGenerator> = Arc::new(SphereSdfGenerator::new(block_size));
     let meshing_dep = MeshingDependency::new(mesher, Some(generator));
     (shared, meshing_dep)
 }
@@ -249,5 +267,173 @@ fn bench_block_task_mt(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_block_task_single, bench_block_task_mt);
+/// Fill one region of the padding the way the task does: in a scratch buffer,
+/// reset and configured before every call, from which the task then copies
+/// the channels into the padded buffer.
+fn generate_region(
+    generator: &dyn VoxelGenerator,
+    format: &VoxelFormat,
+    region: Box3i,
+    origin_in_voxels: Vector3i,
+    scratch: &mut VoxelBuffer,
+) {
+    scratch.create(region.size);
+    format.configure_buffer(scratch);
+    let _generating = Generating::start();
+    generator.generate_block(VoxelQueryData {
+        buffer: scratch,
+        origin_in_voxels,
+        lod: 0,
+    });
+}
+
+/// The regions of a resident block's padded buffer that the gather leaves to
+/// the generator, each with the origin it is generated at: one per neighbour
+/// of the 3×3×3 data blocks around the block, clipped to the padded buffer and
+/// in the order the task visits them. The block is at the origin of LOD 0,
+/// where a voxel is a sample. The transvoxel mesher pads a block by one sample
+/// below and two above each axis, so the 26 neighbours of a 16³ block fill
+/// 19³ − 16³ voxels of its padded buffer.
+fn generated_regions(
+    block_size: i32,
+    min_padding: i32,
+    max_padding: i32,
+) -> Vec<(Box3i, Vector3i)> {
+    let padded = Vector3i::splat(block_size + min_padding + max_padding);
+    let padding = Vector3i::splat(min_padding);
+    Box3i::new(Vector3i::splat(-1), Vector3i::splat(3))
+        .iter_cells_zxy()
+        .filter(|offset| *offset != Vector3i::zero())
+        .filter_map(|offset| {
+            let region = Box3i::new(offset * block_size + padding, Vector3i::splat(block_size))
+                .clipped(Box3i::new(Vector3i::zero(), padded));
+            (!region.is_empty()).then(|| (region, region.position - padding))
+        })
+        .collect()
+}
+
+/// One block of the `single` group taken apart, on its data and generator.
+///
+/// [`MeshBlockTask::run_meshing`] gathers a padded buffer — the resident
+/// centre copied, every part of the padding that no block holds generated —,
+/// builds the mesh from it and hands the output out. So:
+///
+/// - `generate_16` is the generator alone, on the regions the gather leaves
+///   to it, each in the scratch buffer the task resets per region.
+/// - `gather_16` is the padded buffer assembled: the centre copied, those
+///   regions generated and copied in. `generate_16` is the generator's share
+///   of it.
+///
+/// A block is `gather_16` + the mesher's kernel (`transvoxel_bench` times
+/// that alone) + the output.
+///
+/// The gather is timed through [`try_gather_voxels_cpu`], which does what the
+/// task's gather does. It takes a `VoxelData`: the read locks the task takes
+/// on the shared handle around that work are not in the part.
+fn bench_block_task_parts(c: &mut Criterion) {
+    let block_size = 16;
+    let data = sphere_voxel_data(block_size);
+    let format = data.format();
+    let generator = SphereSdfGenerator::new(block_size);
+    let mesher = TransvoxelMesher::new();
+    let padding = |value: u32| i32::try_from(value).expect("mesher padding fits an i32");
+    let min_padding = padding(mesher.minimum_padding());
+    let max_padding = padding(mesher.maximum_padding());
+    let channels_mask = mesher.used_channels_mask();
+    let regions = generated_regions(block_size, min_padding, max_padding);
+
+    // Confirm the parts are the block's before timing them: the regions are
+    // all of the padding outside the centre, and generated one by one they
+    // give what the gather does.
+    let generated_voxels: i64 = regions
+        .iter()
+        .map(|(region, _)| {
+            i64::from(region.size.x) * i64::from(region.size.y) * i64::from(region.size.z)
+        })
+        .sum();
+    let padded = i64::from(block_size + min_padding + max_padding);
+    assert_eq!(
+        generated_voxels,
+        padded.pow(3) - i64::from(block_size).pow(3),
+        "the regions are not exactly the padding of the block"
+    );
+    let mut gathered = VoxelBuffer::with_size(Vector3i::zero());
+    try_gather_voxels_cpu(
+        &mut gathered,
+        min_padding,
+        max_padding,
+        channels_mask,
+        Some(&generator),
+        &data,
+        0,
+        Vector3i::zero(),
+    )
+    .expect("bench block is in bounds");
+    assert_eq!(
+        gathered.size(),
+        Vector3i::splat(block_size + min_padding + max_padding),
+        "the gather did not pad the block as the mesher asks"
+    );
+    let mut scratch = VoxelBuffer::with_size(Vector3i::zero());
+    for (region, origin_in_voxels) in &regions {
+        generate_region(
+            &generator,
+            &format,
+            *region,
+            *origin_in_voxels,
+            &mut scratch,
+        );
+        for p in region.iter_cells_zxy() {
+            let local = p - region.position;
+            assert_eq!(
+                scratch.get_voxel(local.x, local.y, local.z, ChannelId::Sdf.index()),
+                gathered.get_voxel(p.x, p.y, p.z, ChannelId::Sdf.index()),
+                "region {region:?} generated alone differs from the gathered one"
+            );
+        }
+    }
+
+    let mut group = c.benchmark_group("block_task/parts");
+    group.bench_function("generate_16", |b| {
+        b.iter(|| {
+            // One scratch for every region, as the task keeps one.
+            let mut scratch = VoxelBuffer::with_size(Vector3i::zero());
+            for (region, origin_in_voxels) in &regions {
+                generate_region(
+                    &generator,
+                    &format,
+                    *region,
+                    *origin_in_voxels,
+                    &mut scratch,
+                );
+            }
+            std::hint::black_box(&scratch);
+        });
+    });
+    group.bench_function("gather_16", |b| {
+        b.iter(|| {
+            let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
+            try_gather_voxels_cpu(
+                &mut voxels,
+                min_padding,
+                max_padding,
+                channels_mask,
+                Some(&generator),
+                &data,
+                0,
+                Vector3i::zero(),
+            )
+            .expect("bench block is in bounds");
+            std::hint::black_box(&voxels);
+        });
+    });
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_block_task_single,
+    bench_block_task_mt,
+    bench_block_task_parts
+);
 criterion_main!(benches);
