@@ -335,6 +335,13 @@ driver runs.
   `ExtensionLibrary` impl).
 - Clippy clean, `cargo fmt` clean — enforced.
 - Prefer returning `Result`/`Option` over `unwrap`/`expect` in production paths.
+  `scripts/unwrap_ratchet.py` counts the `.unwrap()` and `.expect()` calls of
+  `voxel-core` per top-level module, outside `#[cfg(test)]`, against
+  `scripts/unwrap_baseline.json`; the Python tests of `scripts/tests` run it.
+  A count above its entry fails, and one below fails until the entry is
+  lowered (`python3 scripts/unwrap_ratchet.py --update`). The parsers of what
+  a file or a user gives — `format/vox`, `streams/region/region_file.rs`,
+  `string/expression_parser.rs` — are held at zero.
 - New Godot-exposed methods: `#[func]` in `voxel-gdext`, delegating to logic in
   `voxel-core`.
 

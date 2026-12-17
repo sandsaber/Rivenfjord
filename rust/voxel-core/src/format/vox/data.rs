@@ -196,11 +196,10 @@ impl Data {
         self.root_node_id
     }
 
-    /// `Data::get_node`.
-    pub fn node(&self, id: i32) -> &Node {
-        self.scene_graph
-            .get(&id)
-            .expect("vox node id not in scene graph")
+    /// `Data::get_node`: the node of that id, or `None` when the file has
+    /// none.
+    pub fn node(&self, id: i32) -> Option<&Node> {
+        self.scene_graph.get(&id)
     }
 
     /// `Data::get_layer_count`.
@@ -223,11 +222,10 @@ impl Data {
         }
     }
 
-    /// `Data::get_material_by_id`.
-    pub fn material(&self, id: i32) -> &Material {
-        self.materials
-            .get(&id)
-            .expect("vox material id not present")
+    /// `Data::get_material_by_id`: the material of `id`, or `None` when the
+    /// file defines none.
+    pub fn material(&self, id: i32) -> Option<&Material> {
+        self.materials.get(&id)
     }
 
     /// `Data::get_palette`.

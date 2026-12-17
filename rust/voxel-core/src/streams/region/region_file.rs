@@ -97,22 +97,33 @@ pub struct RegionFile<F: VoxelFile = StdVoxelFile> {
     blocks_begin_offset: u64,
 }
 
+/// Block slots of the format `RegionFormat::default` makes, a 16³ region.
+const DEFAULT_BLOCK_COUNT: usize = 16 * 16 * 16;
+
 impl Default for RegionFile<StdVoxelFile> {
     fn default() -> Self {
-        Self::with_format(RegionFormat::default())
+        // The default format is valid, so its table is sized here: `default`
+        // cannot refuse a format.
+        Self::unopened(RegionFormat::default(), DEFAULT_BLOCK_COUNT)
     }
 }
 
 impl<F: VoxelFile> RegionFile<F> {
-    /// Build an unopened handle with the given default format (used when
-    /// creating new files).
-    pub fn with_format(format: RegionFormat) -> Self {
+    /// Build an unopened handle with the given format (used when creating
+    /// new files). An invalid format is refused.
+    pub fn with_format(format: RegionFormat) -> Result<Self, RegionError> {
         format
             .validate_result()
-            .expect("RegionFile::with_format requires a valid region format");
+            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
         let block_count = format
             .block_count_checked()
-            .expect("validated region format has checked block count");
+            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
+        Ok(Self::unopened(format, block_count))
+    }
+
+    /// An unopened handle of a format that was checked, with a table of
+    /// `block_count` slots for it.
+    fn unopened(format: RegionFormat, block_count: usize) -> Self {
         Self {
             file: None,
             header: Header {
@@ -237,7 +248,7 @@ impl<F: VoxelFile> RegionFile<F> {
     /// Read the header from offset 0. On success, populates `self.header` and
     /// `self.blocks_begin_offset`.
     fn load_header(&mut self) -> Result<(), RegionError> {
-        let file = self.file.as_mut().expect("file open");
+        let file = opened(&mut self.file, "load_header")?;
         file.seek(0).map_err(io)?;
         let file_len = file.len().map_err(io)?;
         if file_len < MAGIC_AND_VERSION_SIZE as u64 {
@@ -419,7 +430,7 @@ impl<F: VoxelFile> RegionFile<F> {
         }
         let offset = len - FOOTER_SIZE as u64;
         let mut bytes = [0; FOOTER_SIZE];
-        let file = self.file.as_mut().expect("file open");
+        let file = opened(&mut self.file, "read_journal")?;
         file.seek(offset).map_err(io)?;
         read_exact(file, &mut bytes).map_err(io)?;
         if !bytes.starts_with(JOURNAL_MAGIC) {
@@ -454,7 +465,7 @@ impl<F: VoxelFile> RegionFile<F> {
             }
             let start = self.sector_offset(prior_end);
             backup.resize((offset - start) as usize, 0);
-            let file = self.file.as_mut().expect("file open");
+            let file = opened(&mut self.file, "read_journal")?;
             file.seek(start).map_err(io)?;
             read_exact(file, &mut backup).map_err(io)?;
         } else {
@@ -491,7 +502,7 @@ impl<F: VoxelFile> RegionFile<F> {
         } else {
             self.slot_offset(slot)
         };
-        let file = self.file.as_mut().expect("file open");
+        let file = opened(&mut self.file, "rollback")?;
         if old.is_present() {
             let mut backup =
                 vec![0; (old.sector_count() * self.header.format.sector_size) as usize];
@@ -548,10 +559,10 @@ impl<F: VoxelFile> RegionFile<F> {
         if self.file.is_none() {
             return Err(RegionError::Io("load_block: file not open".into()));
         }
-        if !self.is_valid_block_position(position) {
-            return Err(RegionError::InvalidBlockPosition);
-        }
-        let lut_index = self.block_index(position).unwrap();
+        // `block_index` is `None` for a position outside the region.
+        let lut_index = self
+            .block_index(position)
+            .ok_or(RegionError::InvalidBlockPosition)?;
         let bi = self.header.blocks[lut_index];
         if !bi.is_present() {
             return Err(RegionError::BlockNotFound);
@@ -570,7 +581,7 @@ impl<F: VoxelFile> RegionFile<F> {
 
         // Now borrow the file — everything we needed from `self.header` is
         // already copied into locals.
-        let file = self.file.as_mut().unwrap();
+        let file = opened(&mut self.file, "load_block")?;
         file.seek(block_begin).map_err(io)?;
 
         let mut size_buf = [0u8; 4];
@@ -681,7 +692,7 @@ impl<F: VoxelFile> RegionFile<F> {
         let allocation = end - start;
         let slot_offset = self.slot_offset(slot);
         let block_offset = self.sector_offset(entry.sector_index());
-        let file = self.file.as_mut().expect("file open");
+        let file = opened(&mut self.file, "journal_block")?;
         let length = file.len().map_err(io)?;
         // A failed append or a legacy writer may have left unreferenced bytes.
         if length > start {
@@ -762,7 +773,7 @@ impl<F: VoxelFile> RegionFile<F> {
         let header = self.header_bytes(&blocks);
         let data = self.blocks_begin_offset;
         let sector = u64::from(self.header.format.sector_size);
-        let file = self.file.as_mut().expect("file open");
+        let file = opened(&mut self.file, "resize_block")?;
         file.replace_contents(|source, target| {
             target.write(&header)?;
             let length = source.len()?;
@@ -829,10 +840,7 @@ impl RegionFile<StdVoxelFile> {
         create_if_not_found: bool,
         format: RegionFormat,
     ) -> Result<Self, RegionError> {
-        format
-            .validate_result()
-            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
-        let mut rf = Self::with_format(format);
+        let mut rf = Self::with_format(format)?;
         match StdVoxelFile::open_rw(path) {
             Ok(file) => {
                 rf.file = Some(file);
@@ -886,6 +894,14 @@ fn journal_footer(
         });
     bytes[28..].copy_from_slice(&hash.to_le_bytes());
     bytes
+}
+
+/// The file of a handle that opened one, or the error of one that did not.
+/// Takes the file alone, so that the rest of the handle stays borrowable
+/// while the file is.
+fn opened<'a, F>(file: &'a mut Option<F>, operation: &str) -> Result<&'a mut F, RegionError> {
+    file.as_mut()
+        .ok_or_else(|| RegionError::Io(format!("{operation}: file not open")))
 }
 
 fn read_exact(file: &mut impl VoxelFile, bytes: &mut [u8]) -> std::io::Result<()> {
@@ -966,7 +982,7 @@ mod tests {
 
     /// Open a region backed by an in-memory file (freshly created).
     fn open_memory(format: RegionFormat) -> RegionFile<MemoryFile> {
-        let mut rf = RegionFile::<MemoryFile>::with_format(format);
+        let mut rf = RegionFile::<MemoryFile>::with_format(format).unwrap();
         rf.file = Some(MemoryFile::new());
         rf.blocks_begin_offset = rf.header.format.header_size_v3() as u64;
         rf.save_header().unwrap();
@@ -1113,7 +1129,7 @@ mod tests {
     }
 
     fn reopen(bytes: &[u8]) -> RegionFile<MemoryFile> {
-        let mut file = RegionFile::with_format(small_format());
+        let mut file = RegionFile::with_format(small_format()).unwrap();
         file.file = Some(MemoryFile::with_data(bytes.to_vec()));
         file.load_header().unwrap();
         file
@@ -1164,7 +1180,7 @@ mod tests {
             let block = sized_block(90, large);
             let mut completed = false;
             for step in 0..32 {
-                let mut live = RegionFile::with_format(small_format());
+                let mut live = RegionFile::with_format(small_format()).unwrap();
                 live.file = Some(FaultFile {
                     inner: MemoryFile::with_data(bytes.to_vec()),
                     remaining: std::rc::Rc::new(std::cell::Cell::new(step)),
@@ -1235,7 +1251,7 @@ mod tests {
         assert_eq!(&encoded[60..92], footer);
         let mut interrupted = false;
         for step in 0..5 {
-            let mut live = RegionFile::with_format(small_format());
+            let mut live = RegionFile::with_format(small_format()).unwrap();
             live.file = Some(FaultFile {
                 inner: MemoryFile::with_data(bytes.to_vec()),
                 remaining: std::rc::Rc::new(std::cell::Cell::new(step)),
@@ -1384,6 +1400,56 @@ mod tests {
     }
 
     #[test]
+    fn an_invalid_format_is_refused() {
+        let invalid = RegionFormat {
+            sector_size: 0,
+            ..small_format()
+        };
+        assert!(!invalid.validate());
+        assert!(matches!(
+            RegionFile::<MemoryFile>::with_format(invalid),
+            Err(RegionError::BadHeader(_))
+        ));
+    }
+
+    #[test]
+    fn the_default_handle_has_the_table_of_the_default_format() {
+        let format = RegionFormat::default();
+        assert!(format.validate());
+        let rf = RegionFile::default();
+        assert!(!rf.is_open());
+        assert_eq!(rf.format(), &format);
+        assert_eq!(
+            rf.header_block_count(),
+            format.block_count_checked().unwrap()
+        );
+        assert_eq!(rf.header_block_count(), DEFAULT_BLOCK_COUNT);
+    }
+
+    #[test]
+    fn a_handle_whose_file_is_gone_answers_an_error() {
+        // Not a state the public API reaches: `close` rolls back first. A
+        // step that finds no file says so instead of panicking.
+        let mut rf = open_memory(small_format());
+        rf.save_block(
+            Vector3i::zero(),
+            &sample_block(1),
+            compressed_data::Compression::None,
+        )
+        .unwrap();
+        rf.file = None;
+        rf.pending = Some(0);
+        assert_eq!(
+            rf.flush(),
+            Err(RegionError::Io("rollback: file not open".into()))
+        );
+        assert_eq!(
+            rf.load_header(),
+            Err(RegionError::Io("load_header: file not open".into()))
+        );
+    }
+
+    #[test]
     fn save_then_load_round_trips_block() {
         let mut rf = open_memory(small_format());
         let block = sample_block(42);
@@ -1503,7 +1569,7 @@ mod tests {
         // deferred to flush) for crash consistency.
         let format = small_format();
         let header_len = format.header_size_v3() as u64;
-        let mut rf = RegionFile::<HeaderWriteCountingFile>::with_format(format);
+        let mut rf = RegionFile::<HeaderWriteCountingFile>::with_format(format).unwrap();
         rf.file = Some(HeaderWriteCountingFile::new(header_len));
         rf.blocks_begin_offset = rf.header.format.header_size_v3() as u64;
         rf.save_header().unwrap();
@@ -1567,6 +1633,19 @@ mod tests {
             ),
             Err(RegionError::InvalidBlockPosition)
         );
+    }
+
+    #[test]
+    fn load_rejects_out_of_range_position() {
+        let mut rf = open_memory(small_format());
+        let mut loaded = VoxelBuffer::new(Allocator::Default);
+        loaded.create(Vector3i::new(2, 2, 2));
+        for position in [Vector3i::new(5, 0, 0), Vector3i::new(-1, 0, 0)] {
+            assert_eq!(
+                rf.load_block(position, &mut loaded),
+                Err(RegionError::InvalidBlockPosition)
+            );
+        }
     }
 
     #[test]
@@ -1712,14 +1791,14 @@ mod tests {
 
     #[test]
     fn load_header_rejects_bad_magic() {
-        let mut rf = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut rf = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         rf.file = Some(MemoryFile::with_data(b"XXXX\x03".to_vec()));
         assert!(matches!(rf.load_header(), Err(RegionError::BadHeader(_))));
     }
 
     #[test]
     fn load_header_rejects_unsupported_version() {
-        let mut rf = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut rf = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         // Valid magic but version 2 (legacy, needs migration).
         rf.file = Some(MemoryFile::with_data(b"VXR_\x02".to_vec()));
         assert_eq!(rf.load_header(), Err(RegionError::UnsupportedVersion(2)));
@@ -1736,7 +1815,7 @@ mod tests {
         bytes.extend_from_slice(&512u16.to_le_bytes());
         bytes.push(0x00);
 
-        let mut rf = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut rf = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         rf.file = Some(MemoryFile::with_data(bytes));
         let err = rf.load_header().unwrap_err();
 
@@ -1756,7 +1835,7 @@ mod tests {
         bytes.extend_from_slice(&512u16.to_le_bytes());
         bytes.push(0x00);
 
-        let mut rf = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut rf = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         rf.file = Some(MemoryFile::with_data(bytes));
         let err = rf.load_header().unwrap_err();
 
@@ -1774,7 +1853,7 @@ mod tests {
         bytes[lut_offset..lut_offset + 4]
             .copy_from_slice(&RegionBlockInfo::new(10, 1).data.to_le_bytes());
 
-        let mut reopened = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut reopened = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         reopened.file = Some(MemoryFile::with_data(bytes));
         let err = reopened.load_header().unwrap_err();
 
@@ -1796,7 +1875,7 @@ mod tests {
             0,
         );
 
-        let mut reopened = RegionFile::<MemoryFile>::with_format(small_format());
+        let mut reopened = RegionFile::<MemoryFile>::with_format(small_format()).unwrap();
         reopened.file = Some(MemoryFile::with_data(bytes));
         let err = reopened.load_header().unwrap_err();
 

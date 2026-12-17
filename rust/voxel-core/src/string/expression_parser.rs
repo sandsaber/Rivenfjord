@@ -483,18 +483,20 @@ fn pop_expression_operator(
     operations_stack: &mut Vec<OpEntry>,
     operand_stack: &mut Vec<Operand>,
 ) -> Result<(), ErrorId> {
-    let last_op = operations_stack.pop().expect("operations stack non-empty");
-    if operand_stack.len() < 2 {
-        return Err(ErrorId::MissingOperandArguments);
-    }
     // All current operators are binary: right popped first, then left, so the
-    // operand order on the stack (left below right) is preserved.
-    let right = operand_stack.pop().unwrap();
-    let left = operand_stack.pop().unwrap();
+    // operand order on the stack (left below right) is preserved. An operator
+    // without its two operands is what a text like `x +` or `+` leaves.
+    let (Some(operator), Some(right), Some(left)) = (
+        operations_stack.pop(),
+        operand_stack.pop(),
+        operand_stack.pop(),
+    ) else {
+        return Err(ErrorId::MissingOperandArguments);
+    };
     let depth = node_depth([left.depth, right.depth])?;
     operand_stack.push(Operand {
         node: Box::new(Node::Operator {
-            op: last_op.op,
+            op: operator.op,
             n0: left.node,
             n1: right.node,
         }),
@@ -558,19 +560,18 @@ fn parse_expression(
             current_is_operand = true;
         } else if matches!(t, Token::ParenthesisOpen) {
             let mut is_function_call = false;
-            if let Some(back) = operand_stack.last() {
-                if matches!(back.node.as_ref(), Node::Variable(_)) {
-                    let fn_name =
-                        if let Node::Variable(name) = operand_stack.pop().unwrap().node.as_ref() {
-                            name.clone()
-                        } else {
-                            unreachable!()
-                        };
-                    match parse_function(tokenizer, fn_name, functions, depth) {
-                        Ok(operand) => operand_stack.push(operand),
-                        Err(error) => return Err(error),
+            // A name right before a parenthesis is the function called: it
+            // leaves the stack as the callee. Anything else on top stays.
+            if let Some(callee) = operand_stack.pop() {
+                match *callee.node {
+                    Node::Variable(fn_name) => {
+                        match parse_function(tokenizer, fn_name, functions, depth) {
+                            Ok(operand) => operand_stack.push(operand),
+                            Err(error) => return Err(error),
+                        }
+                        is_function_call = true;
                     }
-                    is_function_call = true;
+                    _ => operand_stack.push(callee),
                 }
             }
             if !is_function_call {
