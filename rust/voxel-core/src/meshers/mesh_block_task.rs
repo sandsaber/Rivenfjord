@@ -134,6 +134,7 @@ impl BlockMeshOutput {
                 self.features,
                 output,
                 self.pool.clone(),
+                false,
             )),
             dropped: self.dropped,
             request_tag: None,
@@ -166,6 +167,10 @@ pub struct MeshUploadSnapshot {
     features: MeshBuildFeatures,
     visual_state: PayloadState,
     collision_state: PayloadState,
+    /// Whether an edit asked for this mesh: the terrain changed under the
+    /// block. The terrain applies such a result ahead of what its stream
+    /// brings, which no one is waiting for.
+    edited: bool,
     output: MesherOutput,
     pool: Arc<MeshArraysPool>,
 }
@@ -176,6 +181,7 @@ impl MeshUploadSnapshot {
         features: MeshBuildFeatures,
         output: MesherOutput,
         pool: Arc<MeshArraysPool>,
+        edited: bool,
     ) -> Self {
         let visual_state = classify_payload(features.visuals, !output.is_empty());
         let collision_nonempty = !output.collision_surface.positions.is_empty()
@@ -188,6 +194,7 @@ impl MeshUploadSnapshot {
             features,
             visual_state,
             collision_state,
+            edited,
             output,
             pool,
         }
@@ -201,6 +208,13 @@ impl MeshUploadSnapshot {
         self.features
     }
 
+    /// Whether an edit asked for this mesh: the terrain changed under the
+    /// block, and gives its result to the scene ahead of what its stream
+    /// brings, which no one is waiting for.
+    pub const fn edited(&self) -> bool {
+        self.edited
+    }
+
     pub const fn visual_state(&self) -> PayloadState {
         self.visual_state
     }
@@ -211,6 +225,11 @@ impl MeshUploadSnapshot {
 
     pub const fn output(&self) -> &MesherOutput {
         &self.output
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_edited_for_test(&mut self) {
+        self.edited = true;
     }
 
     pub(crate) const fn has_built_payload(&self) -> bool {
@@ -316,6 +335,7 @@ pub struct MeshBlockTask {
     mesh_arrays_pool: Option<Arc<MeshArraysPool>>,
     request_tag: Option<TaskRequestTag>,
     request_cancellation: Option<Arc<RequestCancellation>>,
+    edited: bool,
     has_run: bool,
     output: Option<MeshBlockTaskOutput>,
 }
@@ -332,9 +352,18 @@ impl MeshBlockTask {
             mesh_arrays_pool: params.mesh_arrays_pool,
             request_tag: None,
             request_cancellation: None,
+            edited: false,
             has_run: false,
             output: None,
         }
+    }
+
+    /// Marks the request as one an edit asked for, which its output's
+    /// [`MeshUploadSnapshot::edited`] then says.
+    #[must_use]
+    pub fn with_edited(mut self, edited: bool) -> Self {
+        self.edited = edited;
+        self
     }
 
     /// Set the edge length in samples at this LOD. Unsupported mesh/data
@@ -508,7 +537,13 @@ impl MeshBlockTask {
             .clone()
             .unwrap_or_else(|| Arc::new(MeshArraysPool::new()));
         MeshBlockTaskOutput {
-            upload: Arc::new(MeshUploadSnapshot::new(self.key, features, output, pool)),
+            upload: Arc::new(MeshUploadSnapshot::new(
+                self.key,
+                features,
+                output,
+                pool,
+                self.edited,
+            )),
             dropped,
             request_tag: self.request_tag,
         }

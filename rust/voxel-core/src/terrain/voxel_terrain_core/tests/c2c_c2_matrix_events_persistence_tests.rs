@@ -85,6 +85,7 @@ fn insert_mesh_snapshot(
                 && upload.collision_state() != PayloadState::NotBuilt,
             is_loaded: true,
             requested_revision: Some(key.revision),
+            edit_revision: None,
             request_generation: 0,
             requested_features: upload.features(),
             applied_features: upload.features(),
