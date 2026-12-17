@@ -26,8 +26,10 @@ request at a cap of 60, where the first measurement had 33.2 ms.
 The [third measurement](teardown-3/README.md) is the newest record: the
 collider of a cut is built in the frame that shows it, and the sixth goal
 is measured on the GPU. The script that judges `endurance` passes twenty
-loops, and resident memory rises 22 MiB in them without coming down: what
-grows is not known, and the record says so.
+loops, and resident memory rises 22 MiB in them without coming down. The
+record says that what grew was not known; it was attributed afterwards —
+the storage of the measurement and the arenas of glibc, nothing live — in
+the [guide](../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
 `54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
