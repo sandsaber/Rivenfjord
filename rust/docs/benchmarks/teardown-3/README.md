@@ -241,8 +241,11 @@ measured. The one-hour trial of the protocol was not run.
 ## What this does not cover
 
 - **Resident memory rises in a long trial and never comes down**, as the
-  section above says. What grows is not known. A server that runs for days
-  needs that found.
+  section above says. At the time of this record what grew was not known.
+  It was attributed afterwards, on 2026-12-17: 0.80 MiB a loop is the
+  storage of the measurement itself and 0.40–0.54 MiB the arenas of glibc
+  holding freed memory; nothing live grows. The trials are in the
+  [guide](../../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
 - **The first bake of a model is not seen within two frames.** The bake
   takes 25–30 ms on the CPU workers. A game prepares its models at load,
   and a prepared model is seen in one or two.
