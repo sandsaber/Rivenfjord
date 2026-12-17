@@ -30,7 +30,9 @@ noise of the original module and of Godot's resource, bit for bit.
 `voxel-core/tests/fastnoise_parity.rs` checks it against
 `voxel-core/tests/golden/fastnoise_lite_cpp.txt`, which
 `rust/cpp-baseline/dump_noise.cpp` prints from the real header: every value of
-15 872 in the same bits. With the published sums, 130 of them differ.
+15 872 in the same bits. With the published sums, 81 of them differ, all in
+3D (the same test on the crate as crates.io publishes it, in a project of its
+own outside this workspace, where the patch does not apply).
 
 ## Dropping the patch
 
