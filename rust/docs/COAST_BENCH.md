@@ -213,8 +213,10 @@ mesh blocks around it has another mesh. A stroke the terrain cannot take is
 `editable=0` and counted in `outside`; `left=1` is a stroke the flight
 outran, whose block left the finest level before any mesh changed. The probe
 costs a frame what `probe_us` says. `--budget=N` is the mesh upload budget
-and `--threads=N` the threads of the pool; without them it takes the demo's
-6 and 8.
+and `--threads=N` the threads of the pool, zero for the automatic count;
+without them it takes the demo's 6 and its automatic count. `hardware_threads`
+is what the machine gives the process, within its CPU affinity and cgroup
+quota, and `pool_threads` the count the pool has.
 
 Before any probe of the demo that is started with `godot` directly, build
 the library and copy it where the demo loads it from, as `demo/start.sh`
@@ -285,6 +287,22 @@ update of its frame and the frame after the one that applies it. The probe
 costs a frame at most 0.52 ms in every row but the one with eight threads on
 one CPU, where the main thread shares the two cores with the pool and one
 call of it measured 6.0 ms.
+
+The probe with the automatic count, the demo's own since it stopped setting
+eight: Godot 4.8, two runs a row and a budget of 6. `hardware_threads` gives 1
+on one CPU, where the operating system counts 32, and 32 with no limit, so the
+pool has one thread there and 16 here.
+
+| Machine | Budget, threads | Time to calm in ms: arrival, teleport, flight | Worst frame in ms: arrival, teleport, flight | Frames over 18 ms, over 25 ms |
+|---|---|---|---|---|
+| one CPU on two cores | 6, 1 automatic | 684–701, 516, 66–67 | 17.3–17.8 | 0, 0 |
+| no limit | 6, 16 automatic | 617–618, 466, 67 | 17.2–17.8 | 0, 0 |
+
+The calm is that of the rows above with one thread set on one CPU and with
+eight and no limit. Taken the same way on build aa870939, before the change
+and once each, eight threads on one CPU calmed in 650 and 483 ms, against 684
+and 516 with one, and cost a frame of 30.0 ms; with no limit eight gave 617
+and 466 ms. On that build the probe printed `hardware_threads=32` on one CPU.
 
 With eight pool threads the flight after the strokes can stall, whatever the
 row: the pool keeps seven loads and a save running and none finishes, some

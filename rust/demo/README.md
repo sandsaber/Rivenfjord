@@ -22,6 +22,12 @@ editor. From a source checkout, run `python3 scripts/package-fjord.py` from
 asks Cargo to rebuild the release library when needed and replaces stale
 copies in `bin/` atomically. The packaged demo runs without Cargo.
 
+Each terrain takes half the threads the machine gives the game, rounded, and
+at least one: a two-thread machine gets one worker, and the CPU quota of a
+container counts. To set the count yourself, add `-- --threads=N` after the
+other arguments, from 1 to 128. `--threads=0` is the automatic count, and
+the default.
+
 To try the same project with Godot's built-in Jolt backend, use the ZIP
 ending in `-jolt.zip`. Build it from `rust/` with
 `python3 scripts/package-fjord.py --jolt`. The packager selects Jolt

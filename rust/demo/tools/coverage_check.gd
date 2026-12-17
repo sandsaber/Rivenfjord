@@ -19,7 +19,7 @@ func _run() -> void:
 	var stream := VoxelStreamRegionFiles.new()
 	stream.directory = "user://test-%s/terrain" % OS.get_process_id()
 	stream.region_size_po2 = 4
-	VoxelEngine.set_thread_count(8)
+	VoxelEngine.set_thread_count(0)
 	terrain.voxel_bounds = AABB(Vector3(-8192,-256,-8192), Vector3(16384,512,16384))
 	terrain.set_generator(field)
 	terrain.set_stream(stream)

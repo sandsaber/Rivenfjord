@@ -280,31 +280,42 @@ impl VoxelEngineGD {
         voxel_core::tasks::wait_for_all_runners();
     }
 
-    /// Returns the number of threads a terrain works with. Half the threads
-    /// of the machine, rounded, where there are three or more: what upstream
+    /// Returns the number of threads a terrain works with. Zero when none was
+    /// set and a terrain takes the automatic count: half the threads of the
+    /// machine, rounded, where there are three or more, which is what upstream
     /// picks for its pool. `set_thread_count` changes it.
     #[func]
     fn get_thread_count(&self) -> i32 {
-        count_as_i32(voxel_core::engine::thread_count())
+        count_as_i32(voxel_core::engine::set_thread_count_value().unwrap_or(0))
     }
 
     /// Sets the number of threads each terrain works with. A terrain that is
     /// already there takes it on its next update, and no task is waited for:
     /// where fewer threads are wanted, the ones too many leave as the task
     /// they run ends. A terrain made from then on starts with it. `count` is
-    /// a number from 1 to 128.
+    /// a number from 1 to 128, or zero, which sets none and returns the
+    /// terrains to the automatic count.
     #[func]
     fn set_thread_count(&mut self, count: i32) {
         let Some(count) = usize::try_from(count).ok().filter(|&count| {
-            (1..=voxel_core::tasks::ThreadedTaskRunner::MAX_THREADS).contains(&count)
+            (0..=voxel_core::tasks::ThreadedTaskRunner::MAX_THREADS).contains(&count)
         }) else {
             godot_error!(
-                "Thread count must be a number from 1 to {}: got {count}",
+                "Thread count must be a number from 0 to {}: got {count}",
                 voxel_core::tasks::ThreadedTaskRunner::MAX_THREADS
             );
             return;
         };
         voxel_core::engine::set_thread_count(count);
+    }
+
+    /// The threads the machine gives this process: within the CPU affinity
+    /// mask and the quota of its cgroup, which `OS.get_processor_count()`
+    /// leaves out of account. The automatic count is half of them, rounded.
+    /// Not upstream's.
+    #[func]
+    fn get_hardware_threads(&self) -> i32 {
+        count_as_i32(voxel_core::engine::hardware_threads())
     }
 
     /// Tells if the voxel engine is able to create graphics resources from

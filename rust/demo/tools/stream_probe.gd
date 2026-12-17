@@ -3,14 +3,16 @@ extends SceneTree
 ## a fresh library: COAST_BENCH.md has the command and the numbers to expect.
 ## One PROBE line each for the arrival, a teleport and a flight: the time to
 ## calm, which is an empty pool and no new mesh for half a second, the worst
-## frame and the frames over 18 and 25 ms. With --edit, a line per stroke of
-## the demo's brush, five at rest and five in flight: the frames and the
-## milliseconds until one of the 27 mesh blocks around the stroke has another
-## mesh than when the stroke was made. A stroke the terrain cannot take is
-## counted apart, and so is one the flight outran: `left` when its block is no
-## longer shown at the finest level and no mesh has changed. A terrain that
-## does not calm down fails the probe with a `PROBE stalled` line, which
-## names what its pool kept running.
+## frame and the frames over 18 and 25 ms, the threads the machine gives the
+## process and the count the pool has. `--threads=N` sets the count, and
+## `--threads=0`, the one without it, leaves the automatic count. With --edit,
+## a line per stroke of the demo's brush, five at rest and five in flight: the
+## frames and the milliseconds until one of the 27 mesh blocks around the
+## stroke has another mesh than when the stroke was made. A stroke the terrain
+## cannot take is counted apart, and so is one the flight outran: `left` when
+## its block is no longer shown at the finest level and no mesh has changed. A
+## terrain that does not calm down fails the probe with a `PROBE stalled` line,
+## which names what its pool kept running.
 const HOME := Vector3(11, 24, 20)
 const FAR := Vector3(1024, 8, 1024)
 const STEP := Vector3(0, 0, -4)
@@ -46,7 +48,7 @@ var terrain: VoxelLodTerrain
 var viewer: VoxelViewer
 var tool: VoxelToolLodTerrain
 var budget := 6
-var threads := 8
+var threads := 0
 var edits := false
 var failed := false
 var stalled := false
@@ -74,7 +76,7 @@ func _arguments() -> bool:
 			edits = true
 		elif arg.begins_with("--budget=") and value.is_valid_int() and int(value) >= 0:
 			budget = int(value)
-		elif arg.begins_with("--threads=") and value.is_valid_int() and int(value) in range(1, 129):
+		elif arg.begins_with("--threads=") and value.is_valid_int() and int(value) in range(0, 129):
 			threads = int(value)
 		else:
 			push_error("stream_probe: %s is not --budget=N, --threads=N or --edit" % arg)
@@ -168,7 +170,7 @@ func _settle(flying := false, editing := false) -> Dictionary:
 				running.append(task)
 		running.sort()
 		print("PROBE stalled max_fps=%d budget=%d threads=%d pending=%d active=%d running=%s" % [
-			Engine.max_fps, budget, threads, pool.tasks, pool.active_threads, ",".join(running)])
+			Engine.max_fps, budget, int(pool.thread_count), pool.tasks, pool.active_threads, ",".join(running)])
 	return p
 
 
@@ -274,8 +276,10 @@ func _shown(stroke: Stroke) -> bool:
 func _report(phase: String, p: Dictionary) -> void:
 	# The time to calm counts from the arrival, the teleport or the last frame of the flight.
 	var calm := maxi(0, p.busy - maxi(p.start, p.moved)) * .001
+	# The pool's count is read from the pool: with --threads=0 it is the automatic one.
+	var pool: Dictionary = VoxelEngine.get_stats().thread_pools.general
 	print("PROBE %s max_fps=%d budget=%d threads=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d" % [
-		phase, Engine.max_fps, budget, threads, OS.get_processor_count(), VoxelEngine.get_thread_count(),
+		phase, Engine.max_fps, budget, threads, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe])
 
 

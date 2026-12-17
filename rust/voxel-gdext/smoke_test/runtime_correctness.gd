@@ -1868,14 +1868,21 @@ func _run_engine_checks() -> void:
 		"it builds no graphics resource from a thread"
 	)
 
-	var hardware: int = OS.get_processor_count()
+	var hardware: int = VoxelEngine.get_hardware_threads()
+	# Half the threads of the machine, rounded, at least one, and one left to the rest.
+	var automatic := maxi(1, mini(maxi(1, roundi(0.5 * hardware)), maxi(1, hardware - 1)))
+	_ok(
+		hardware >= 1,
+		"the machine gives this process %d threads, by its affinity and quota; the operating system counts %d" % [
+			hardware, OS.get_processor_count()]
+	)
 	var previous: int = VoxelEngine.get_thread_count()
 	_ok(
-		previous >= 1 and previous <= maxi(1, roundi(0.5 * hardware)),
-		"a terrain starts with %d threads on %d: half of them, as upstream picks" % [previous, hardware]
+		previous == 0,
+		"no count is set, so a terrain takes the automatic one: get_thread_count gives %d" % previous
 	)
 	VoxelEngine.set_thread_count(1)
-	VoxelEngine.set_thread_count(0)
+	VoxelEngine.set_thread_count(-1)
 	VoxelEngine.set_thread_count(129)
 	_ok(
 		VoxelEngine.get_thread_count() == 1,
@@ -1951,6 +1958,21 @@ func _run_engine_checks() -> void:
 			followed = true
 			break
 	_ok(followed, "a terrain already there takes a new count on its next update")
+	VoxelEngine.set_thread_count(0)
+	_ok(
+		VoxelEngine.get_thread_count() == 0,
+		"zero sets no count, and get_thread_count says so: %d" % VoxelEngine.get_thread_count()
+	)
+	followed = false
+	for i in 120:
+		await get_tree().process_frame
+		if int(VoxelEngine.get_stats().thread_pools.general.thread_count) == automatic:
+			followed = true
+			break
+	_ok(
+		followed,
+		"and a terrain already there takes the automatic count instead: %d on %d threads" % [automatic, hardware]
+	)
 	VoxelEngine.wait_for_all()
 	_ok(VoxelEngine.get_pending_count() == 0, "wait_for_all ends with no task waiting")
 	_ok(await _queue_free_and_wait(terrain), "terrain frees after the engine check")
