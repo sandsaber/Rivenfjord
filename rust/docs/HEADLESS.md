@@ -1,0 +1,271 @@
+# The core without Godot
+
+`voxel-core` is the engine as a plain Rust library: storage, generators,
+meshers, the paging terrain, edits, streams and replication. It depends on
+no engine, cross-compiles as pure Rust, and links into a server binary
+like any other crate. The GDExtension of the
+[integration guide](INTEGRATION.md) is one user of it; a dedicated server
+is another.
+
+[`voxel-core/examples/headless_server.rs`](../voxel-core/examples/headless_server.rs)
+is a whole one in a single file: a world is paged in around a viewer, dug
+with a brush, sent to two peers, saved, and read back by a second server.
+
+## The example
+
+```sh
+cd rust
+cargo run --release -p voxel-core --example headless_server -- /tmp/world
+```
+
+The argument is the world's directory. It is created when missing, and one
+that holds a world already is opened, so the example can run again on the
+same directory. It prints one `SERVER` line per phase and ends with
+`SERVER OK`; a check that fails ends it with `SERVER FAIL` and exit status
+`1`, a missing argument with `2`.
+
+| Line | What it says |
+|---|---|
+| `paging` | Threads the terrain's pool has, mesh blocks and data blocks it holds, and how long the first paging took. |
+| `edit` | Strokes of the brush, the blocks they edited and the meshes rebuilt for them, and how long the terrain took to calm down again. |
+| `replication` | Per peer: the frames it was sent and the bytes they took. |
+| `save` | Blocks the save while the server ran had to write, and how long that save and the closing one took. |
+| `reload` | Blocks the second server holds, how long its paging took, and the length of the whole run. |
+
+`calm_us` counts from the first frame after a change to the frame that
+found the terrain calm: its pool empty and a frame that changed nothing.
+`max_process_us` is the longest `try_process` of those frames, which is
+what a tick of the server spends on the terrain.
+
+One run in release on a machine of 32 threads:
+
+```
+SERVER paging threads=16 meshes=512 blocks=1000 calm_us=48208 max_process_us=7266
+SERVER edit strokes=8 edited=18 remeshed=18 calm_us=32137 max_process_us=113
+SERVER replication peer=1 frames=10 bytes=47832
+SERVER replication peer=2 frames=2 bytes=9043
+SERVER save blocks=18 save_us=7092 shutdown_us=5615
+SERVER reload blocks=1000 calm_us=48209 max_process_us=7879 total_us=192154
+SERVER OK
+```
+
+The time to calm is frames: the example paces itself at 16 ms, and finds
+the world calm on the fourth frame and the strokes on the third. The
+longest update is a frame that applies the paging of a thousand blocks;
+the longest after the strokes, which remesh eighteen of them, is a
+little over a hundred microseconds. The second peer wants the blocks
+from x = 3 on, so it is sent two of the eighteen.
+
+The example fails unless every one of these holds:
+
+- Each frame a peer receives decodes, and holds the voxels the server holds.
+- Each peer receives every edited block inside the area it wants, once.
+- The strokes edited blocks and rebuilt meshes.
+- After the save no block waits for one.
+- The second server holds the same blocks as the first, voxel for voxel.
+
+## What a server does
+
+```rust
+let mut terrain = VoxelTerrainCore::new(data, stream, meshing);
+loop {
+    let events = terrain.try_process(&viewers)?;
+    tell_the_peers(&mut terrain); // the game's own network code
+    std::thread::sleep(frame_left());
+}
+```
+
+`try_process` is one update: it takes the viewers, gives the pool the loads
+and meshes they need, applies what the pool finished, and returns the
+events of that frame, which are the terrain node's signals (a block loaded
+or unloaded, a mesh entered, updated or left). It never sleeps and never
+waits for the pool. Nothing in the core wakes a sleeping thread either: the
+loop decides the frame rate, and a still world costs one short update per
+frame.
+
+## Depending on the core
+
+```toml
+[dependencies]
+voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git" }
+
+[patch.crates-io]
+fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git" }
+```
+
+Keep the patch. The Rivenfjord workspace replaces the noise engine with
+the copy under `rust/vendor/fastnoise-lite`, which gives every value in
+the bits of the C++. Cargo reads `[patch.crates-io]` from the root
+manifest of the consumer's workspace only, so without those lines a server
+gets the copy crates.io publishes and its noise terrain is not the one the
+same generator makes in Godot.
+
+For a checkout:
+
+```toml
+[dependencies]
+voxel-core = { path = "../Rivenfjord/rust/voxel-core" }
+
+[patch.crates-io]
+fastnoise-lite = { path = "../Rivenfjord/rust/vendor/fastnoise-lite" }
+```
+
+The default build is pure Rust. The feature `zstd` adds reading and
+writing Zstandard-compressed worlds and needs a C compiler. The crate
+declares no minimum Rust version; the repository pins 1.96.1 in
+`rust/rust-toolchain.toml`, and that is the toolchain its checks run on.
+
+## The pieces, by the names Godot gives them
+
+| In Godot | In the core |
+|---|---|
+| `VoxelTerrain` | `terrain::VoxelTerrainCore`: `new(data, stream, meshing)`, then `try_process` each frame |
+| `VoxelViewer` | a `terrain::ViewerUpdate` in the list `try_process` takes; left out of it, the viewer is removed and its blocks unload |
+| `VoxelGeneratorWaves` | `generators::simple::Waves`, or anything else implementing `generators::base::VoxelGenerator` |
+| `VoxelStreamRegionFiles` | `streams::RegionFilesStream` |
+| `VoxelMesherTransvoxel` | `meshers::TransvoxelMesher`, given to the terrain in an `engine::MeshingDependency` |
+| `VoxelToolTerrain`, the tool of a terrain | `edition::voxel_tool::VoxelToolOps` over an `edition::voxel_tool_terrain::VoxelTerrainToolAccess` |
+| `VoxelTerrainReplicator` | `terrain::replication::ReplicationServer` and `ReplicationClient` |
+| the threads of `VoxelEngine` | `engine::thread_count` and `engine::set_thread_count` |
+
+The binding is the reference for how a node maps to the core:
+[`voxel-gdext/src/terrain.rs`](../voxel-gdext/src/terrain.rs) builds the
+same `VoxelData`, `MeshingDependency` and viewer updates.
+
+## Threads
+
+**One thread owns a terrain.** Every method of `VoxelTerrainCore` takes
+`&mut self`, so building it, `try_process`, the edits, the saves and the
+shutdown all come from the thread of the server's loop. The pool runs the
+generators and streams you gave the terrain, the meshing and the file
+input and output; apart from those it calls nothing of yours, and it
+applies nothing. Every result reaches the game through `try_process`, on
+the owning thread.
+
+**Generators and streams run on the pool.** `VoxelGenerator` and
+`VoxelStream` require `Send + Sync`. Whatever one of them shares with the
+game, it locks itself.
+
+**Each terrain has a pool of its own.** Its count is
+`engine::thread_count()`: the count that was set, or an automatic one,
+half the threads the process may use, rounded, and at least one, leaving
+one to the rest of the program on a machine of three or more threads. The
+threads the process may use are what the standard library finds with the
+CPU affinity mask and the cgroup quota, sampled once at the first use.
+A second terrain gets a second pool of the same count.
+
+**Setting the count.** `voxel_core::engine::set_thread_count(n)` sets it
+for every pool, before the first terrain is built or while one runs: a
+terrain takes a new count at its next `try_process`, without waiting for
+the task a leaving thread is running. Zero returns every pool to the
+automatic count. A server that shares its host with other servers can
+take a count of its own, one or two, when half of what the standard
+library finds is more than its share. `set_task_thread_count` on the
+terrain is the same resize with another reading of zero: there it pauses
+the pool.
+
+**The frame is the server's.** `try_process` bounds the work it starts,
+but applying the output of a pool that finished a thousand meshes takes
+what it takes; `max_process_us` of the example is that number for a
+frame. When a viewer stands still, paging calms down and the update is
+short.
+
+## Viewers
+
+A viewer is a position in voxels, a horizontal and a vertical distance,
+and a demand: `MeshDemand { visuals, collisions }`. A server with no
+renderer asks for `collisions` when its physics needs the shapes, and for
+neither when it answers its game with voxel reads: then no mesh is built
+at all. The example asks for collisions.
+
+Blocks are 16³ voxels. A viewer's mesh box reaches `ceil(distance / 16)`
+blocks in each direction, and the terrain holds one block of padding
+around it for meshing: a distance of 64 voxels keeps 8 × 8 × 8 mesh
+blocks and 10 × 10 × 10 data blocks resident. The distances are clamped
+by `max_view_distance_voxels`, 192 by default.
+
+**An edit needs loaded blocks.** A paging terrain streams: it makes up no
+block for a brush, and `VoxelToolOps` refuses an edit with `AreaNotEditable`
+where a block of the area is not resident. Page first and wait for calm, as
+the example does, or keep a viewer where the game edits. An edit asked
+before its blocks arrive can be queued with `try_defer_edit`, which
+applies it in shares over the following updates.
+
+## Saving
+
+`RegionFilesStream` writes the world the way `VoxelStreamRegionFiles`
+does: a `meta.vxrm` beside `lod0/r.X.Y.Z.vxr` files of 32³ blocks each,
+in 512-byte sectors, compressed with LZ4 by default. The binding builds
+the same stream ([`voxel-gdext/src/streams.rs`](../voxel-gdext/src/streams.rs)),
+so a server and the Godot game read one world with one reader.
+
+**Only edited blocks are saved.** What a generator makes is made again on
+load, by the same generator, which is why a client needs the generator of
+the server. `stream.set_save_generator_output(true)` saves generator
+blocks too.
+
+**When.** An edited block is written when its last viewer leaves, and
+every edited block is written by:
+
+- `flush_pending_saves()`: waits for the pool, saves what is edited and
+  resident, flushes the stream, and leaves the terrain running. It is a
+  checkpoint of a live server, and it is synchronous: the loop stands
+  still for it.
+- `shutdown_and_flush()`: the same, then paging stops and the pool's
+  threads end. Call it when the server stops. Nothing else saves for you:
+  a terrain has no destructor that writes, and a process that is killed
+  loses the edits of its resident blocks.
+
+Both return `Result<(), SaveFlushError>`. A failed save keeps its block in
+the terrain's journal, so the next flush tries it again;
+`pending_save_block_count()` says how many blocks still wait,
+`explicit_flush_block_count()` how many the last flush had to write, and
+`last_save_failures()` and `last_save_checkpoint_error()` say what went
+wrong.
+
+`set_compression` chooses what new saves use; blocks are read back
+whichever compression they were written with. The `zstd` feature adds
+Zstandard.
+
+## One writer per world
+
+One process writes a world directory. The region files are not locked
+between processes: [the region module](../voxel-core/src/streams/region/mod.rs)
+lists cross-process file locking as deferred. In one process the streams
+over a directory share each region file behind a mutex, and take a lock
+for the first save, so the files stay whole; a block edited in two
+terrains is still only as whole as whichever of them writes last, so a
+world has one terrain. Across processes nothing keeps two servers, or a
+server and an editor, from allocating the same sectors of one `.vxr`,
+and the blocks of one of them are lost. Reading the directory from
+another process while the server writes it is guarded by nothing either.
+
+So the shape of a deployment is one server process per world directory:
+
+- **Peers do not open the directory.** Clients receive the edited blocks
+  by replication and generate the rest themselves.
+- **More players than one process serves** is more worlds, each in its
+  own directory, or a directory per shard a server process owns alone.
+- **A backup** is a copy made between a `shutdown_and_flush` and the next
+  start, or of a copy the server made of its own files.
+
+## Replication
+
+The transport is the game's; the core gives both ends of it.
+`ReplicationServer` keeps one interest area per peer, in LOD 0 blocks, and
+`poll_outbound_for_peer` hands out at most 128 frames of the edited blocks
+in that area which the peer was not sent yet. Poll every peer in turn,
+every network tick. A frame is bytes for any transport, and
+`ReplicationClient::apply_frame` takes it into a terrain on the other end.
+The decisions and the frame layout are in the
+[multiplayer guide](../../doc/source/multiplayer.md).
+
+## Not in the example
+
+- **Variable LOD.** `VoxelTerrainCore::new_variable_lod` with
+  `terrain::LodClipboxSettings` is the `VoxelLodTerrain` of Godot. The
+  replicator is for fixed-resolution terrain only.
+- **Instances, modifiers and destruction** are in the crate and are not
+  shown by the example.
+- **No socket, no process management, no authorization.** A server brings
+  its own.
