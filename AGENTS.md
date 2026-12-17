@@ -350,7 +350,14 @@ directory to exercise streaming and shutdown during a write. The
 [benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements.
 Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd) and
 [viewer reentry](rust/demo/tools/coverage_check.gd) when changing publication
-or streaming. The Linux packager also tests short writes in a child process.
+or streaming. Build the library into `rust/demo/bin` before any probe of the
+demo that starts Godot directly, and make sure no source is newer than it.
+The [stream probe](rust/demo/tools/stream_probe.gd), under `--max-fps 60`,
+prints for an arrival, a teleport and a flight the time to calm, the worst
+frames and the threads, and with `--edit` the latency of a stroke at rest and
+in flight; the [benchmark protocol](rust/docs/COAST_BENCH.md) has its command
+and base numbers. The Linux packager also tests short writes in a child
+process.
 A worker barrier does not apply its results. Pump terrain updates until
 the owner has drained completed work. Keep accepted mesh revisions immutable
 when collision demand changes.

@@ -198,6 +198,109 @@ For a Linux allocator comparison, repeat with a fresh data directory and
 prefix only that process with `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072`.
 Keep the allocator fixed for performance comparisons.
 
+## Probe the paging without rendering
+
+The [stream probe](../demo/tools/stream_probe.gd) measures the streaming a
+player waits for. It prints a `PROBE` line for the arrival of a viewer, one
+for a teleport to another district and one for a flight of 4 voxels a frame
+for five seconds. Each gives the time to calm, which is an empty pool and no
+new mesh for half a second, counted from the arrival, the teleport or the
+last frame of the flight; the worst frame; the frames over 18 and 25 ms; and
+the threads of the machine and of the pool. With `--edit` it adds a line per
+stroke of the demo's brush, five at rest with an empty pool and five in
+flight, with the frames and milliseconds from the stroke until one of the 27
+mesh blocks around it has another mesh. A stroke the terrain cannot take is
+`editable=0` and counted in `outside`; `left=1` is a stroke the flight
+outran, whose block left the finest level before any mesh changed. The probe
+costs a frame what `probe_us` says. `--budget=N` is the mesh upload budget
+and `--threads=N` the threads of the pool; without them it takes the demo's
+6 and 8.
+
+Before any probe of the demo that is started with `godot` directly, build
+the library and copy it where the demo loads it from, as `demo/start.sh`
+does before it launches the game, then make sure no source is newer than
+the copy. From `rust/`:
+
+```sh
+cargo build --locked --release -p voxel-gdext
+install -m 755 target/release/libvoxel_gdext.so demo/bin/libvoxel_gdext.so
+find voxel-core/src voxel-gdext/src -newer demo/bin/libvoxel_gdext.so | wc -l
+```
+
+The last command prints 0.
+
+The probe runs under `--max-fps 60` and exits with an error under any other
+cap: a count of frames is a time only there. Start it from the root of the
+repository with a private data folder. The scope below gives the process one
+CPU on two cores, which is a weak machine.
+
+```sh
+d=$(mktemp -d)
+timeout 240 env XDG_DATA_HOME="$d" systemd-run --user --scope --quiet \
+    -p CPUQuota=100% -p MemoryMax=2G taskset -c 0-1 \
+    godot --headless --max-fps 60 --path rust/demo \
+    --script tools/stream_probe.gd -- --budget=0 --threads=1 --edit
+rm -rf "$d"
+```
+
+It passes when the exit status is 0 and the log has a `PROBE` line each for
+`arrival`, `teleport` and `flight` with `max_fps=60`, ten `PROBE edit` lines,
+and neither `SCRIPT ERROR` nor `ERROR`. A terrain that does not calm down in
+60 seconds fails the probe with a `PROBE stalled` line naming what its pool
+kept running, and the probe ends the process itself, since the shutdown of
+such a terrain waits for its pool: the status is 137 then. One thread cannot
+show the stall described below: run the probe with `--threads=8` and without
+the scope too before trusting a build. `--fps-cap` is an argument of
+`coast_bench.gd`: given to Godot it is ignored and `Engine.max_fps` stays 0.
+
+The base K, taken under `--max-fps 60` before this probe existed: without a
+budget the arrival took 167–184 ms and the teleport 167 ms, with a worst
+frame of 26.5–31.7 ms; with a budget of 6 they took 700–717 and 550 ms, with
+a worst frame of 16.8–17.1 ms. A stroke took two frames at rest and one to
+two in flight without a budget, and six to twelve in flight with a budget
+of 6.
+
+The probe on build aa870939 with Godot 4.8 on 32 hardware threads, three
+runs a row with the machine reserved and nine for the rows with eight
+threads, the range over the runs and one number where they agree. The runs
+that stalled, below, are in no number:
+
+| Machine | Budget, threads | Time to calm in ms: arrival, teleport, flight | Worst frame in ms: arrival, teleport, flight | Frames over 18 ms, over 25 ms | A stroke in frames: at rest, in flight |
+|---|---|---|---|---|---|
+| one CPU on two cores | 0, 1 | 169–181, 133, 0 | 34.8–46.8, 30.1–30.9, 25.5–25.7 | 16–17, 3 | 2, 2 |
+| one CPU on two cores | 6, 1 | 684, 515–517, 67 | 17.5–17.8 | 0, 0 | 2, 2–6 |
+| one CPU on two cores | 6, 8 | 656–675, 482–483, 66.3–66.9 | 20.0–66.4, 17.3–26.5, 17.4–17.9 | 1–3, 0–2 | 2, 2–6 |
+| no limit | 0, 8 | 79–95, 72–83, 0 | 28.5–41.9, 22.2–34.0, 19.5–27.5 | 4–16, 1–4 | 2, 2 |
+| no limit | 6, 8 | 617, 466, 66.1–66.5 | 17.2–17.9 | 0, 0 | 2, 2–7 |
+
+A budget of 6 holds every frame under 18 ms with one thread or with no
+limit, and makes the arrival and the teleport take four times as long on one
+CPU and six or seven with no limit. Without it hundreds of meshes are
+applied in one frame and up to four frames of the three phases go over
+25 ms. The flight leaves the pool nothing to finish: its calm is 0 ms without
+a budget and 66 ms with one. Eight pool threads on one CPU lose to the
+quota: a frame of the arrival ran to 66.4 ms. A stroke takes two frames at
+rest in every row, the least there is between a stroke made before the
+update of its frame and the frame after the one that applies it. The probe
+costs a frame at most 0.52 ms in every row but the one with eight threads on
+one CPU, where the main thread shares the two cores with the pool and one
+call of it measured 6.0 ms.
+
+With eight pool threads the flight after the strokes can stall, whatever the
+row: the pool keeps seven loads and a save running and none finishes, some
+4,830 tasks wait, the viewer's blocks of the two finest levels never load
+and every stroke is refused as not editable. Over nine runs a row it stalled
+in four with a budget of 6 and no limit, in one with a budget of 6 on one
+CPU and in none without a budget. A row with one thread cannot show it, and
+the locks the cause takes do not depend on the budget, so no row with more
+than one thread is safe. The stacks of the threads, taken under `gdb` in a
+stalled run, show the cause, the first save into a directory that did not
+exist when the loads began: `ensure_meta_loaded` holds the meta mutex of the
+region stream and asks for its forest lock, which `persist_meta_from_block`
+holds while it asks for the meta mutex. The demo has the same condition:
+`archive.gd` makes the folder of the save and the first save makes the
+folder of the terrain. This build does not fix it.
+
 ## Profile edit snapshots
 
 The [volume probe](../scripts/bench-volume-edits.gd) runs entirely on
