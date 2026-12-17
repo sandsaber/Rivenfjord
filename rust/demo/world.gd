@@ -92,8 +92,8 @@ func _ready() -> void:
 		if arg.begins_with("--threads=") and arg.trim_prefix("--threads=").is_valid_int():
 			threads = int(arg.trim_prefix("--threads="))
 	VoxelEngine.set_thread_count(threads)
-	# --profile=low, medium or high sets what the terrain asks of the machine,
-	# and --profile=auto, the default, leaves it to the machine.
+	# --profile=low, medium or high sets what the demo asks of the machine, and
+	# --profile=auto, the default, leaves it to the machine.
 	var choice := Quality.from_arguments(args)
 	if not Quality.is_choice(choice):
 		push_error("--profile= takes %s or %s, not %s" % [", ".join(Quality.PROFILES), Quality.AUTO, choice])
@@ -105,6 +105,7 @@ func _ready() -> void:
 	add_child(overlay)
 	overlay.add_child(hud)
 	hud.command.connect(_command)
+	hud.profile = profile
 	add_child(atmosphere)
 	atmosphere.setup()
 	atmosphere.add_cave_lights()
@@ -124,7 +125,7 @@ func _ready() -> void:
 	terrain.voxel_bounds = AABB(Vector3(-8192,-256,-8192), Vector3(16384,512,16384))
 	terrain.set_generator(field)
 	terrain.set_stream(archive.stream)
-	Quality.apply(profile, terrain, viewer)
+	Quality.apply(profile, terrain, viewer, get_viewport())
 	terrain.set_threaded_update_enabled(true)
 	terrain.set_material(atmosphere.terrain_material)
 	terrain.set_collision_update_delay(0)
@@ -153,7 +154,7 @@ func _ready() -> void:
 		_warm_tiles = preload("res://addons/rivenfjord/fracture_tiles.gd").warm_up(explorer.camera,
 			fortress.publication_materials())
 	add_child(flora)
-	flora.setup(field,SEED)
+	flora.setup(field,SEED,Quality.FLORA[profile])
 	for row in archive.cuts:
 		flora.invalidate(Vector3(row[0],row[1],row[2]),row[3])
 	add_child(brush)

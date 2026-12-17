@@ -35,6 +35,7 @@ var working := false
 var pos := Vector3.ZERO
 var yaw := 0.0
 var perf := ""
+var profile := ""
 var time_to_draw := 0.0
 var busy := false
 var save_failed := false
@@ -295,6 +296,7 @@ func _draw() -> void:
 			_text(Vector2(size.x-207,size.y-62),"Сохранение…",19,PAPER,bold)
 		if metrics:
 			var rows := perf.split("\n")
+			rows.append("Профиль    %s" % profile)
 			_panel(Rect2(36,133,355,34+rows.size()*29),INK)
 			for i in rows.size():
 				_text(Vector2(55,166+i*29),rows[i],17,MINT if i==0 else PAPER,bold)

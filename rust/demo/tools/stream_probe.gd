@@ -16,15 +16,15 @@ extends SceneTree
 ## zero is none for either. Without them the probe takes what the demo does,
 ## eight milliseconds and no budget in meshes. `--profile=low`, `medium`, `high`
 ## or `auto` is the profile of the demo, `quality.gd`: what it asks of the
-## terrain and its viewer. `auto` is the one the machine picks for itself, and
-## the default; each line names the profile the probe ran with. With --edit, a
-## line per stroke of the demo's brush, five at rest and five in flight: the
-## frames and the milliseconds until one of the 27 mesh blocks around the
-## stroke has another mesh than when the stroke was made. A stroke the terrain
-## cannot take is counted apart, and so is one the flight outran: `left` when
-## its block is no longer shown at the finest level and no mesh has changed. A
-## terrain that does not calm down fails the probe with a `PROBE stalled`
-## line, which names what its pool kept running.
+## terrain, its viewer and the viewport. `auto` is the one the machine picks
+## for itself, and the default; each line names the profile the probe ran with.
+## With --edit, a line per stroke of the demo's brush, five at rest and five in
+## flight: the frames and the milliseconds until one of the 27 mesh blocks
+## around the stroke has another mesh than when the stroke was made. A stroke
+## the terrain cannot take is counted apart, and so is one the flight outran:
+## `left` when its block is no longer shown at the finest level and no mesh has
+## changed. A terrain that does not calm down fails the probe with a
+## `PROBE stalled` line, which names what its pool kept running.
 const Quality := preload("res://quality.gd")
 const HOME := Vector3(11, 24, 20)
 const FAR := Vector3(1024, 8, 1024)
@@ -126,7 +126,7 @@ func _run() -> void:
 	terrain.voxel_bounds = AABB(Vector3(-8192, -256, -8192), Vector3(16384, 512, 16384))
 	terrain.set_generator(field)
 	terrain.set_stream(stream)
-	Quality.apply(profile, terrain, viewer)
+	Quality.apply(profile, terrain, viewer, root)
 	terrain.set_threaded_update_enabled(true)
 	terrain.set_collision_update_delay(0)
 	terrain.set_mesh_upload_budget(budget)
