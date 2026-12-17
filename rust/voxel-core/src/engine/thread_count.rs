@@ -34,7 +34,10 @@ pub fn thread_count_for_hardware(hardware_threads: usize) -> usize {
     by_ratio.clamp(MINIMUM, maximum)
 }
 
-fn hardware_threads() -> usize {
+/// Threads the machine gives this process: what the standard library finds
+/// with the CPU affinity mask and the quota of the cgroup of the process, and
+/// one when it finds none. [`automatic_thread_count`] is taken from them.
+pub fn hardware_threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
@@ -60,9 +63,19 @@ pub fn set_thread_count_value() -> Option<usize> {
 }
 
 /// Sets how many threads the pools have. A terrain gives its pool that many
-/// when it next updates, and one made from now on starts with it.
+/// when it next updates, and one made from now on starts with it. Zero sets
+/// none: the pools take [`automatic_thread_count`] again.
 pub fn set_thread_count(count: usize) {
-    SET_COUNT.store(count.max(1), Ordering::Relaxed);
+    SET_COUNT.store(stored_count(count), Ordering::Relaxed);
+}
+
+/// What [`set_thread_count`] keeps of a count: zero stays zero, which is no
+/// count, and any other is a count a pool can have.
+fn stored_count(count: usize) -> usize {
+    match count {
+        0 => 0,
+        set => set.max(MINIMUM),
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +96,15 @@ mod tests {
         // One that is no machine still gives one thread.
         assert_eq!(thread_count_for_hardware(0), 1);
         assert_eq!(thread_count_for_hardware(1 << 40), 1 << 39);
+    }
+
+    /// Zero is kept as no count, so a script can return the pools to the
+    /// automatic one; any other count is one a pool can have.
+    #[test]
+    fn zero_is_kept_as_no_count_and_another_is_at_least_one() {
+        assert_eq!(stored_count(0), 0);
+        assert_eq!(stored_count(1), 1);
+        assert_eq!(stored_count(7), 7);
     }
 
     #[test]

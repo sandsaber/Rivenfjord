@@ -847,6 +847,7 @@ Godot singleton for thread settings, runtime statistics and version information.
 
 **Methods**
 
+- `get_hardware_threads() -> int`
 - `get_pending_count() -> int`
 - `get_stats() -> Dictionary`
 - `get_thread_count() -> int`
@@ -868,7 +869,7 @@ Godot singleton for thread settings, runtime statistics and version information.
 
 **Rivenfjord additions**
 
-`get_pending_count() -> int`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
+`get_hardware_threads() -> int`, `get_pending_count() -> int`, `wait_for_all()`, `VOXEL_VERSION_MAJOR`, `VOXEL_VERSION_MINOR`, `VOXEL_VERSION_PATCH`
 
 
 ### VoxelTerrainReplicator

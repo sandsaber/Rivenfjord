@@ -83,7 +83,13 @@ func _ready() -> void:
 		if demo_mode.begins_with("--verify-"):
 			directory = "verification"
 	archive.open(directory, SEED)
-	VoxelEngine.set_thread_count(8)
+	# Zero is no count: a terrain takes half the threads the machine gives this
+	# process. --threads=N sets one, from 1 to 128.
+	var threads := 0
+	for arg in args:
+		if arg.begins_with("--threads=") and arg.trim_prefix("--threads=").is_valid_int():
+			threads = int(arg.trim_prefix("--threads="))
+	VoxelEngine.set_thread_count(threads)
 	field.seed = SEED
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
