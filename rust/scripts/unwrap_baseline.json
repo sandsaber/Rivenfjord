@@ -1,0 +1,30 @@
+{
+  "comment": "Calls of `.unwrap()` and `.expect()` in the code voxel-core ships, by scope: a path under voxel-core/src, a top-level module or a part of one. scripts/unwrap_ratchet.py, which scripts/tests runs, fails on a count above its entry and asks for a lower one on a count below it (--update lowers). format/vox, streams/region/region_file.rs and string/expression_parser.rs take what a file or a user gives and stay at zero.",
+  "scopes": {
+    "constants": 1,
+    "containers": 0,
+    "destruction": 0,
+    "edition": 0,
+    "engine": 0,
+    "format": 0,
+    "format/vox": 0,
+    "generators": 8,
+    "hash.rs": 0,
+    "instancing": 0,
+    "io": 0,
+    "lib.rs": 0,
+    "math": 0,
+    "memory.rs": 0,
+    "meshers": 2,
+    "modifiers": 0,
+    "storage": 43,
+    "streams": 12,
+    "streams/region/region_file.rs": 0,
+    "string": 2,
+    "string/expression_parser.rs": 0,
+    "tasks": 7,
+    "terrain": 91,
+    "testing.rs": 1,
+    "thread": 4
+  }
+}

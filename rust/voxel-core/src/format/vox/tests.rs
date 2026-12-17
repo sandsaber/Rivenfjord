@@ -569,11 +569,11 @@ fn parse_full_scene_graph() {
     assert_eq!(data.scene_graph.len(), 3);
 
     // Verify node kinds and fields.
-    match data.node(0) {
+    match data.node(0).unwrap() {
         Node::Group(g) => assert_eq!(g.child_node_ids, vec![1]),
         other => panic!("expected Group, got {other:?}"),
     }
-    match data.node(1) {
+    match data.node(1).unwrap() {
         Node::Transform(t) => {
             assert_eq!(t.child_node_id, 2);
             assert_eq!(t.layer_id, 0);
@@ -584,7 +584,7 @@ fn parse_full_scene_graph() {
         }
         other => panic!("expected Transform, got {other:?}"),
     }
-    match data.node(2) {
+    match data.node(2).unwrap() {
         Node::Shape(s) => assert_eq!(s.model_id, 0),
         other => panic!("expected Shape, got {other:?}"),
     }
@@ -593,10 +593,16 @@ fn parse_full_scene_graph() {
     assert_eq!(data.layer_count(), 1);
     assert_eq!(data.layer(0).name, "layer0");
     assert_eq!(data.material_id_for_palette_index(1), 1);
-    let mat = data.material(1);
+    let mat = data.material(1).unwrap();
     assert_eq!(mat.r#type, MaterialType::Metal);
     assert!((mat.weight - 0.5).abs() < 1e-6);
     assert!((mat.roughness - 0.25).abs() < 1e-6);
+
+    // An id the file has none of is `None`, not a panic: the ids come from
+    // the file.
+    assert!(data.node(99).is_none());
+    assert!(data.material(99).is_none());
+    assert!(Data::default().node(0).is_none());
 }
 
 #[test]
