@@ -123,17 +123,46 @@ transaction spanning terrain and game-specific files.
 
 ### Damaged files
 
-A file of VXR v4 is read as well. It differs from v3 by one `uint32` that
-follows the palette of its header, or the byte that says there is none: a
-CRC-32C over the bytes from the version to there, which state the format
-of every block. A header that does not match its sum is refused as corrupt
-data (`header checksum mismatch`) before any of its values is used, so a
-flipped bit in the block size, the region size, a channel depth or the
-sector size cannot pass for another valid format. The block table and the
-block payloads are not under the sum. This build writes v3 and keeps v4
-when it rewrites the header of such a file. The sum finds damage, as a
-failing drive or a broken copy leaves it. It is not a signature: bytes
-changed on purpose under a recalculated sum are not detected.
+A file of VXR v4 is read as well. It differs from v3 by what follows the
+palette of its header, or the byte that says there is none: one `uint32`,
+a CRC-32C over the bytes from the version to there, which state the
+format of every block, and a table of one `uint32` per block slot before
+the block table, each a CRC-32C over the payload bytes of the block in
+that slot up to the length it announces. A header that does not match its
+sum is refused as corrupt data (`header checksum mismatch`) before any of
+its values is used, so a flipped bit in the block size, the region size, a
+channel depth or the sector size cannot pass for another valid format. A
+block whose payload does not match its sum is refused the same way
+(`block (x, y, z) checksum mismatch`, the block within its region) before
+a byte of it is decoded, so damage that the decoder would otherwise take
+for other voxels is not loaded. The block table is under no sum, and a
+file cut inside the table of sums is not opened. This build writes v3 and
+keeps v4 when it writes into such a file: a block saved there is saved
+under its sum. The sums find damage, as a failing drive or a broken copy
+leaves it. They are not a signature: bytes changed on purpose under
+recalculated sums are not detected.
+
+The sum of a block is paid when the block is read, on a thread of the
+paging. A block of 16³ voxels of the demo's fjord in LZ4, 6771 bytes,
+takes 2.95 µs from a file of v4 in memory and 3.28 to 3.29 µs through a
+file, where v3 takes 1.09 to 1.10 µs and 1.39 to 1.40 µs (on an AMD Ryzen
+AI Max+ 395; `read_time_of_a_block_in_version_3_and_in_version_4` under
+`--release` prints them). That is about 1.9 µs more a block, next to the
+42.6 µs a block task of generation, assembly and meshing took in
+`block_task_bench` (commit 19ced249): about 4% of a block's way to a
+mesh. Reading v3 is as fast as before the table of sums: 1.11 to 1.13 µs
+and 1.40 to 1.43 µs on commit d7bf96ee. Only a world of v4 pays: this
+build writes no file of v4.
+
+The format keeps CRC-32C over the whole payload, which a faster hash does
+not equal: it finds every flipped bit, every run of up to 32 bits and
+every odd number of flipped bits. The sum can be made faster later without
+changing the format. A read of v4 within 5% of v3 is not within reach of
+any CRC-32C over the whole payload: 0.07 µs for 6771 bytes is about
+100 GB/s, where the table-driven sum of this build takes 3.7 GB/s and the
+`crc32` instruction of the processor 10.1 GB/s. The instruction needs
+`unsafe` in the core or a dependency, which is for the owner of the
+repository to decide.
 
 ### Converting a world
 
