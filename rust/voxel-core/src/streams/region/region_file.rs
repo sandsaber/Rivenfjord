@@ -6,6 +6,12 @@
 //! each stored block is a length-prefixed `block_serializer` payload (optionally
 //! LZ4/ZSTD-compressed) padded up to a sector boundary.
 //!
+//! New files are written in version 3. A file of version 4 is read as it is:
+//! its header carries a CRC-32C of its format and palette, answered before
+//! a value of them is taken, and a table of one CRC-32C per block slot, of
+//! the payload bytes of the block there, answered before a byte of them is
+//! parsed. A block saved into such a file is saved under its sum.
+//!
 //! Not thread-safe (the C++ version isn't either). The
 //! [`RegionFilesStream`](super::RegionFilesStream) wrapper synchronizes one
 //! handle per region. Legacy container migration remains deferred.
@@ -17,7 +23,7 @@ use crate::math::{Color8, Vector3i};
 use crate::storage::{ChannelDepth, VoxelBuffer};
 use crate::streams::region::checksum::{crc32c, Crc32c};
 use crate::streams::region::format::{
-    RegionBlockInfo, RegionFormat, FIXED_HEADER_DATA_SIZE, FORMAT_VERSION,
+    RegionBlockInfo, RegionFormat, BLOCK_CHECKSUM_SIZE, FIXED_HEADER_DATA_SIZE, FORMAT_VERSION,
     FORMAT_VERSION_CHECKSUMMED, HEADER_CHECKSUM_SIZE, MAGIC, MAGIC_AND_VERSION_SIZE,
     MAX_SECTOR_COUNT, PALETTE_SIZE_IN_BYTES,
 };
@@ -36,8 +42,13 @@ pub enum RegionError {
     /// deferred; v3 is written and v4 is read).
     UnsupportedVersion(u8),
     /// A checksum the file carries is not the sum of the bytes it was taken
-    /// over: that part of the file is damaged.
-    Checksum { part: ChecksumPart },
+    /// over: that part of the file is damaged. `position` is the block whose
+    /// payload failed its sum, within the region; the header is of no block,
+    /// and names the origin.
+    Checksum {
+        part: ChecksumPart,
+        position: Vector3i,
+    },
     /// The requested block position is outside `region_size`.
     InvalidBlockPosition,
     /// The block buffer's format doesn't match the region's.
@@ -57,8 +68,8 @@ impl std::fmt::Display for RegionError {
             RegionError::UnsupportedVersion(v) => {
                 write!(f, "region unsupported version {v}")
             }
-            RegionError::Checksum { part } => {
-                write!(f, "region {part} checksum mismatch")
+            RegionError::Checksum { part, position } => {
+                write!(f, "region {}", checksum_mismatch(*part, *position))
             }
             RegionError::InvalidBlockPosition => write!(f, "region invalid block position"),
             RegionError::BlockFormatMismatch => write!(f, "region block format mismatch"),
@@ -79,16 +90,20 @@ impl From<block_serializer::Error> for RegionError {
 /// The part of a region file a [`RegionError::Checksum`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChecksumPart {
-    /// The header before its block table: the version, the format and the
-    /// palette.
+    /// The header before its table of block sums: the version, the format
+    /// and the palette.
     Header,
+    /// The payload of one block, from after the length it announces to the
+    /// end of what it announces.
+    Block,
 }
 
-impl std::fmt::Display for ChecksumPart {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Header => write!(f, "header"),
-        }
+/// What a failed sum says: the part of the file, and the block of a block.
+pub(super) fn checksum_mismatch(part: ChecksumPart, position: Vector3i) -> String {
+    let Vector3i { x, y, z } = position;
+    match part {
+        ChecksumPart::Header => "header checksum mismatch".into(),
+        ChecksumPart::Block => format!("block ({x}, {y}, {z}) checksum mismatch"),
     }
 }
 
@@ -98,6 +113,11 @@ struct Header {
     format: RegionFormat,
     /// One entry per block slot, indexed by ZXY position.
     blocks: Vec<RegionBlockInfo>,
+    /// The table of block sums a file of version 4 keeps before the block
+    /// table: the CRC-32C of the payload bytes of the block in each slot. The
+    /// sum of an empty slot is not read. A file of version 3 keeps none, and
+    /// this is empty.
+    sums: Vec<u32>,
 }
 
 /// A region file handle. Owns the underlying file and the in-memory LUT.
@@ -155,6 +175,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 version: FORMAT_VERSION,
                 format,
                 blocks: vec![RegionBlockInfo::EMPTY; block_count],
+                sums: Vec::new(),
             },
             sector_end: 0,
             pending: None,
@@ -232,9 +253,14 @@ impl<F: VoxelFile> RegionFile<F> {
     // -------------------------------------------------------------------
 
     /// The header of this handle's version: the magic, the version, the
-    /// format, the palette, the checksum where the version keeps one, then
-    /// the block table.
-    fn header_bytes(&self, blocks: &[RegionBlockInfo]) -> Result<Vec<u8>, RegionError> {
+    /// format, the palette, the checksum where the version keeps one, the
+    /// table of block sums under it, then the block table. `sums` is what the
+    /// blocks of `blocks` are to be under: one per slot.
+    fn header_bytes(
+        &self,
+        blocks: &[RegionBlockInfo],
+        sums: &[u32],
+    ) -> Result<Vec<u8>, RegionError> {
         let header_size = self.header_size()?;
         let mut buf: Vec<u8> = Vec::with_capacity(header_size);
         buf.extend_from_slice(MAGIC);
@@ -260,6 +286,10 @@ impl<F: VoxelFile> RegionFile<F> {
             // From the version to the end of the palette: what the sum follows.
             let sum = crc32c(&buf[MAGIC.len()..]);
             buf.extend_from_slice(&sum.to_le_bytes());
+            debug_assert_eq!(sums.len(), blocks.len());
+            for &sum in sums {
+                buf.extend_from_slice(&sum.to_le_bytes());
+            }
         }
         // LUT: each RegionBlockInfo is a little-endian u32.
         for bi in blocks {
@@ -282,7 +312,7 @@ impl<F: VoxelFile> RegionFile<F> {
 
     #[cfg(test)]
     fn save_header(&mut self) -> Result<(), RegionError> {
-        let bytes = self.header_bytes(&self.header.blocks)?;
+        let bytes = self.header_bytes(&self.header.blocks, &self.header.sums)?;
         let file = self.file.as_mut().expect("file open");
         file.seek(0).map_err(io)?;
         file.write(&bytes).map_err(io)
@@ -400,6 +430,30 @@ impl<F: VoxelFile> RegionFile<F> {
             .format
             .header_size_of(version)
             .ok_or_else(|| RegionError::BadHeader("region header size overflow".into()))?;
+        // The table of block sums comes between the sum of the header and the
+        // block table, where the version keeps one.
+        let mut sums = Vec::new();
+        if version == FORMAT_VERSION_CHECKSUMMED {
+            let sums_bytes = block_count
+                .checked_mul(BLOCK_CHECKSUM_SIZE)
+                .ok_or_else(|| RegionError::BadHeader("region block sums size overflow".into()))?;
+            if file_len < (expected_header_size - lut_bytes) as u64 {
+                return Err(RegionError::BadHeader(
+                    "truncated block checksum table".into(),
+                ));
+            }
+            let mut table = vec![0u8; sums_bytes];
+            let sn = file.read(&mut table).map_err(io)?;
+            if sn != sums_bytes {
+                return Err(RegionError::BadHeader(
+                    "truncated block checksum table".into(),
+                ));
+            }
+            sums = table
+                .chunks_exact(4)
+                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+        }
         if file_len < expected_header_size as u64 {
             return Err(RegionError::BadHeader("truncated block LUT".into()));
         }
@@ -414,6 +468,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 data: u32::from_le_bytes([c[0], c[1], c[2], c[3]]),
             })
             .collect();
+        self.header.sums = sums;
         self.header.version = version;
         self.blocks_begin_offset = expected_header_size as u64;
         let pending = self.read_journal(file_len)?;
@@ -430,8 +485,16 @@ impl<F: VoxelFile> RegionFile<F> {
     }
 
     fn validate_lut(&self, file_len: u64) -> Result<(), RegionError> {
+        // The block table must be whole before one of its sectors is counted,
+        // and the table of block sums before it where the version keeps one.
+        if file_len < self.blocks_begin_offset {
+            return Err(RegionError::BadHeader(format!(
+                "file of {file_len} bytes is shorter than its header of {} bytes",
+                self.blocks_begin_offset
+            )));
+        }
         let sector_size = self.header.format.sector_size as u64;
-        let data_len = file_len.saturating_sub(self.blocks_begin_offset);
+        let data_len = file_len - self.blocks_begin_offset;
         let sector_capacity = data_len.div_ceil(sector_size);
         let mut occupied: Vec<(u32, u32, Vector3i)> = Vec::new();
 
@@ -472,6 +535,27 @@ impl<F: VoxelFile> RegionFile<F> {
 
     fn slot_offset(&self, slot: usize) -> u64 {
         self.blocks_begin_offset - (self.header.blocks.len() - slot) as u64 * 4
+    }
+
+    /// Where the table of block sums keeps the sum of `slot`, in a file of
+    /// version 4: the table ends where the block table begins.
+    fn block_sum_offset(&self, slot: usize) -> u64 {
+        self.slot_offset(0) - (self.header.blocks.len() - slot) as u64 * BLOCK_CHECKSUM_SIZE as u64
+    }
+
+    /// Whether the file keeps a table of block sums: whether it is of version 4.
+    fn has_block_sums(&self) -> bool {
+        self.header.version == FORMAT_VERSION_CHECKSUMMED
+    }
+
+    /// The sum to write for `slot` with `payload`: the sum of the payload's
+    /// bytes where the file keeps one, and nothing where it keeps none.
+    fn next_block_sum(&self, slot: usize, payload: &[u8]) -> Option<u32> {
+        self.header
+            .sums
+            .get(slot)
+            .is_some()
+            .then(|| crc32c(payload))
     }
 
     fn sector_offset(&self, sector: u32) -> u64 {
@@ -545,6 +629,25 @@ impl<F: VoxelFile> RegionFile<F> {
             return Ok(None);
         }
         self.header.blocks[slot] = old;
+        // The commit of an overwrite writes the new block, then its sum, then
+        // removes the journal, and the rollback that undoes the commit writes
+        // the old block back, then its sum. Whichever of the two stopped, and
+        // wherever it stopped, the table may hold the sum of the new block,
+        // part of its bytes, or the old one, and the block stored either of
+        // the two. While the journal stands the block is the backup, so the
+        // sum of the backup is the slot's, whatever the table says: the
+        // block is read under it, and the rollback puts it back into the
+        // table with the block. A block damaged before it was overwritten
+        // passes for what was saved, as it does in version 3: the sum the
+        // table had for it cannot be told from one that the commit or the
+        // rollback half wrote.
+        if self.has_block_sums() && old.is_present() {
+            if let (Some(sum), Some(backup_sum)) =
+                (self.header.sums.get_mut(slot), image_sum(&backup))
+            {
+                *sum = backup_sum;
+            }
+        }
         Ok(Some(slot))
     }
 
@@ -559,6 +662,18 @@ impl<F: VoxelFile> RegionFile<F> {
         } else {
             self.slot_offset(slot)
         };
+        // The sum of the slot goes back with its block where the file keeps
+        // one: the sum of the old block for an overwrite, none for an append.
+        let sum = if self.has_block_sums() {
+            let kept = if old.is_present() {
+                self.header.sums.get(slot).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            Some((self.block_sum_offset(slot), kept))
+        } else {
+            None
+        };
         let file = opened(&mut self.file, "rollback")?;
         if old.is_present() {
             let mut backup =
@@ -571,6 +686,7 @@ impl<F: VoxelFile> RegionFile<F> {
             file.seek(target).map_err(io)?;
             file.write(&[0; 4]).map_err(io)?;
         }
+        write_block_sum(file, sum).map_err(io)?;
         file.flush().map_err(io)?;
         file.set_len(end).map_err(io)?;
         self.pending = None;
@@ -624,6 +740,8 @@ impl<F: VoxelFile> RegionFile<F> {
         if !bi.is_present() {
             return Err(RegionError::BlockNotFound);
         }
+        // The sum the file keeps for the payload, where it keeps one.
+        let expected_sum = self.header.sums.get(lut_index).copied();
 
         // Configure the buffer's channel depths to match the region format.
         for (ci, &d) in self.header.format.channel_depths.iter().enumerate() {
@@ -673,6 +791,18 @@ impl<F: VoxelFile> RegionFile<F> {
             return Err(RegionError::Io(format!(
                 "short read of block payload: {pn}/{block_data_size}"
             )));
+        }
+
+        // A file of version 4 answers for its payload before a byte is parsed:
+        // damage that the decoder would take for data, or refuse as a format
+        // it cannot read, is refused as the damage it is.
+        if let Some(sum) = expected_sum {
+            if crc32c(&payload) != sum {
+                return Err(RegionError::Checksum {
+                    part: ChecksumPart::Block,
+                    position,
+                });
+            }
         }
 
         let status =
@@ -749,6 +879,9 @@ impl<F: VoxelFile> RegionFile<F> {
         let allocation = end - start;
         let slot_offset = self.slot_offset(slot);
         let block_offset = self.sector_offset(entry.sector_index());
+        let sum = self
+            .next_block_sum(slot, payload)
+            .map(|sum| (self.block_sum_offset(slot), sum));
         let file = opened(&mut self.file, "journal_block")?;
         let length = file.len().map_err(io)?;
         // A failed append or a legacy writer may have left unreferenced bytes.
@@ -777,11 +910,18 @@ impl<F: VoxelFile> RegionFile<F> {
             .map_err(io)?;
         file.flush().map_err(io)?;
         self.pending = Some(slot);
+        // The block goes under its sum where the file keeps one. An overwrite
+        // writes the block and then the sum: until both are written, the
+        // journal answers for the old block under the old sum. An append
+        // writes the sum and then the slot: a slot found present was written
+        // with its sum already.
         let commit = if old.is_present() {
             file.seek(block_offset)
                 .and_then(|()| write_payload(file, payload, allocation))
+                .and_then(|()| write_block_sum(file, sum))
         } else {
-            file.seek(slot_offset)
+            write_block_sum(file, sum)
+                .and_then(|()| file.seek(slot_offset))
                 .and_then(|()| file.write(&entry.data.to_le_bytes()))
         }
         .and_then(|()| file.flush())
@@ -794,6 +934,9 @@ impl<F: VoxelFile> RegionFile<F> {
         }
         self.pending = None;
         self.header.blocks[slot] = entry;
+        if let (Some(kept), Some((_, sum))) = (self.header.sums.get_mut(slot), sum) {
+            *kept = sum;
+        }
         if !old.is_present() {
             self.sector_end += count;
         }
@@ -827,7 +970,12 @@ impl<F: VoxelFile> RegionFile<F> {
                 .map_err(|e| RegionError::BadHeader(e.to_string()))?;
             next += count;
         }
-        let header = self.header_bytes(&blocks)?;
+        // The block keeps its slot in the copy, under the sum of its new bytes.
+        let mut sums = self.header.sums.clone();
+        if let Some(sum) = sums.get_mut(slot) {
+            *sum = crc32c(payload);
+        }
+        let header = self.header_bytes(&blocks, &sums)?;
         let data = self.blocks_begin_offset;
         let sector = u64::from(self.header.format.sector_size);
         let file = opened(&mut self.file, "resize_block")?;
@@ -860,6 +1008,7 @@ impl<F: VoxelFile> RegionFile<F> {
         })
         .map_err(io)?;
         self.header.blocks = blocks;
+        self.header.sums = sums;
         self.sector_end = next;
         Ok(())
     }
@@ -905,7 +1054,7 @@ impl RegionFile<StdVoxelFile> {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_if_not_found => {
                 rf.blocks_begin_offset = rf.header_size()? as u64;
-                let bytes = rf.header_bytes(&rf.header.blocks)?;
+                let bytes = rf.header_bytes(&rf.header.blocks, &rf.header.sums)?;
                 rf.file = Some(StdVoxelFile::publish(path, |file| file.write(&bytes)).map_err(io)?);
             }
             Err(error) => return Err(io(error)),
@@ -961,6 +1110,26 @@ fn read_exact(file: &mut impl VoxelFile, bytes: &mut [u8]) -> std::io::Result<()
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     Ok(())
+}
+
+/// Write a block's sum where the file keeps one. `None` is a file of version
+/// 3, which keeps none: nothing is written, and no seek is made.
+fn write_block_sum(file: &mut impl VoxelFile, sum: Option<(u64, u32)>) -> std::io::Result<()> {
+    if let Some((at, sum)) = sum {
+        file.seek(at)?;
+        file.write(&sum.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+/// The sum of the block a slot holds: the CRC-32C of the bytes from after
+/// the length it announces to the end of what it announces. `None` where
+/// `image` holds no such bytes: a sector of the format may be shorter than
+/// a length, and a length may name more than the slot holds.
+fn image_sum(image: &[u8]) -> Option<u32> {
+    let size = u32::from_le_bytes(*image.first_chunk::<4>()?) as usize;
+    let end = size.checked_add(4)?;
+    Some(crc32c(image.get(4..end)?))
 }
 
 fn write_payload(
@@ -1037,6 +1206,7 @@ fn prove_header(
     if u32::from_le_bytes(stored) != sum.finish() {
         return Err(RegionError::Checksum {
             part: ChecksumPart::Header,
+            position: Vector3i::zero(),
         });
     }
     Ok(palette)
@@ -1229,6 +1399,58 @@ mod tests {
     const PALETTE_BLOCK: usize = MAGIC_AND_VERSION_SIZE + FIXED_HEADER_DATA_SIZE;
     /// Where the sum of a version 4 file begins, right after its palette.
     const HEADER_SUM: usize = PALETTE_BLOCK + PALETTE_SIZE_IN_BYTES;
+    /// The slots of the small region.
+    const SLOTS: usize = 8;
+    /// Where the header before the table of block sums ends in the file
+    /// `bytes`: the format block, the palette its flag announces, and the sum
+    /// of the header. The table of block sums begins there, and the block
+    /// table after it.
+    fn before_block_sums(bytes: &[u8]) -> usize {
+        let palette = bytes[FORMAT_BLOCK + FIXED_HEADER_DATA_SIZE - 1] == 0xff;
+        FORMAT_BLOCK
+            + FIXED_HEADER_DATA_SIZE
+            + if palette { PALETTE_SIZE_IN_BYTES } else { 0 }
+            + HEADER_CHECKSUM_SIZE
+    }
+    /// What version 4 keeps in a file before its block table, and version 3
+    /// does not: the sum of the header and a sum per slot.
+    const V4_BEFORE_TABLE: usize = HEADER_CHECKSUM_SIZE + SLOTS * BLOCK_CHECKSUM_SIZE;
+
+    /// What a header of version 4 answers when its sum does not match.
+    fn header_damage() -> RegionError {
+        RegionError::Checksum {
+            part: ChecksumPart::Header,
+            position: Vector3i::zero(),
+        }
+    }
+
+    /// The table of block sums as the file `bytes` of the small region keeps it.
+    fn block_sums(bytes: &[u8]) -> Vec<u32> {
+        let at = before_block_sums(bytes);
+        bytes[at..at + SLOTS * BLOCK_CHECKSUM_SIZE]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    }
+
+    /// What the table of block sums of `region` holds: the sum of the
+    /// payload of each block where its sector lies, and zero for an empty slot.
+    fn sums_of_blocks(region: &RegionFile<MemoryFile>) -> Vec<u32> {
+        let bytes = region.file.as_ref().unwrap().data();
+        region
+            .header
+            .blocks
+            .iter()
+            .map(|bi| {
+                if bi.is_present() {
+                    let at = region.sector_offset(bi.sector_index()) as usize;
+                    image_sum(&bytes[at..]).unwrap()
+                } else {
+                    0
+                }
+            })
+            .collect()
+    }
 
     /// A handle on the given bytes whose header is not read yet.
     fn on(bytes: Vec<u8>) -> RegionFile<MemoryFile> {
@@ -1237,18 +1459,25 @@ mod tests {
         file
     }
 
-    /// The file `v3` holds, written as version 4 keeps the same header:
-    /// version 4, and after the palette the CRC-32C of the bytes from the
-    /// version to there. The table and the blocks follow as they were.
+    /// The file `v3` holds, written as version 4 keeps the same blocks:
+    /// version 4, after the palette the CRC-32C of the bytes from the
+    /// version to there, then one sum per slot, of the payload bytes of the
+    /// block in it and zero where it is empty. The table and the blocks
+    /// follow as they were.
     fn as_version_4(v3: &RegionFile<MemoryFile>) -> Vec<u8> {
         let bytes = v3.file.as_ref().unwrap().data();
         let table = v3.slot_offset(0) as usize;
         let mut proven = vec![FORMAT_VERSION_CHECKSUMMED];
         proven.extend_from_slice(&bytes[MAGIC_AND_VERSION_SIZE..table]);
-        let mut written = Vec::with_capacity(bytes.len() + HEADER_CHECKSUM_SIZE);
+        let mut written = Vec::with_capacity(
+            bytes.len() + HEADER_CHECKSUM_SIZE + v3.header.blocks.len() * BLOCK_CHECKSUM_SIZE,
+        );
         written.extend_from_slice(MAGIC);
         written.extend_from_slice(&proven);
         written.extend_from_slice(&crc32c(&proven).to_le_bytes());
+        for sum in sums_of_blocks(v3) {
+            written.extend_from_slice(&sum.to_le_bytes());
+        }
         written.extend_from_slice(&bytes[table..]);
         written
     }
@@ -1284,6 +1513,21 @@ mod tests {
             Err(RegionError::BlockNotFound) => None,
             Err(e) => panic!("slot {slot}: {e}"),
         }
+    }
+
+    /// Whether every block the file `bytes` holds is under its sum in its
+    /// table. A slot left empty by an append that stopped after its sum and
+    /// before the table may keep the bytes of that sum: they are of no block.
+    fn blocks_are_under_their_sums(bytes: &[u8]) -> bool {
+        let region = reopen(bytes);
+        let blocks = sums_of_blocks(&region);
+        let table = block_sums(bytes);
+        region
+            .header
+            .blocks
+            .iter()
+            .zip(blocks.iter().zip(&table))
+            .all(|(bi, (block, sum))| !bi.is_present() || block == sum)
     }
 
     fn sized_block(v: u8, large: bool) -> VoxelBuffer {
@@ -2024,7 +2268,7 @@ mod tests {
     }
 
     #[test]
-    fn load_header_reads_version_4_and_finds_its_blocks_after_the_sum() {
+    fn load_header_reads_version_4_and_finds_its_blocks_under_their_sums() {
         for with_palette in [false, true] {
             let format = small_format_with(with_palette);
             let bytes = version_4(format.clone(), &[42, 43]);
@@ -2035,8 +2279,15 @@ mod tests {
             assert_eq!(rf.format(), &format);
             assert_eq!(
                 rf.blocks_begin_offset as usize,
-                format.header_size_v3() + HEADER_CHECKSUM_SIZE
+                format.header_size_v3() + HEADER_CHECKSUM_SIZE + SLOTS * BLOCK_CHECKSUM_SIZE
             );
+            // A sum per slot, each of the payload of its block; zero where
+            // the slot is empty.
+            assert_eq!(rf.header.sums.len(), SLOTS);
+            assert_eq!(rf.header.sums, block_sums(&bytes));
+            assert_eq!(sums_of_blocks(&rf), rf.header.sums);
+            assert_eq!(rf.header.sums.iter().filter(|&&sum| sum != 0).count(), 2);
+            // The blocks are read under their sums, with and without a palette.
             for (i, v) in [42u8, 43].into_iter().enumerate() {
                 assert_eq!(
                     value(&mut rf, i as u32),
@@ -2044,9 +2295,13 @@ mod tests {
                     "palette {with_palette}"
                 );
             }
+            for slot in [2u32, 5] {
+                assert_eq!(value(&mut rf, slot), None, "palette {with_palette}");
+            }
             // Written again, the header is the one that was read.
             let header = rf.blocks_begin_offset as usize;
-            assert_eq!(rf.header_bytes(&rf.header.blocks).unwrap(), bytes[..header]);
+            let again = rf.header_bytes(&rf.header.blocks, &rf.header.sums).unwrap();
+            assert_eq!(again, bytes[..header]);
         }
     }
 
@@ -2062,9 +2317,7 @@ mod tests {
                     damaged[i] ^= 1 << bit;
                     assert_eq!(
                         on(damaged).load_header(),
-                        Err(RegionError::Checksum {
-                            part: ChecksumPart::Header
-                        }),
+                        Err(header_damage()),
                         "palette {with_palette}: byte {i}, bit {bit}"
                     );
                 }
@@ -2081,9 +2334,7 @@ mod tests {
                 damaged[i] ^= 1 << bit;
                 assert_eq!(
                     on(damaged).load_header(),
-                    Err(RegionError::Checksum {
-                        part: ChecksumPart::Header
-                    }),
+                    Err(header_damage()),
                     "byte {i}, bit {bit}"
                 );
             }
@@ -2099,9 +2350,7 @@ mod tests {
             damaged[HEADER_SUM + bit / 8] ^= 1 << (bit % 8);
             assert_eq!(
                 on(damaged).load_header(),
-                Err(RegionError::Checksum {
-                    part: ChecksumPart::Header
-                }),
+                Err(header_damage()),
                 "bit {bit} of the sum"
             );
         }
@@ -2118,19 +2367,14 @@ mod tests {
         assert_eq!(bytes[rest..], other[rest..]);
         let mut swapped = other[..HEADER_SUM].to_vec();
         swapped.extend_from_slice(&bytes[HEADER_SUM..]);
-        assert_eq!(
-            on(swapped).load_header(),
-            Err(RegionError::Checksum {
-                part: ChecksumPart::Header
-            })
-        );
+        assert_eq!(on(swapped).load_header(), Err(header_damage()));
     }
 
     #[test]
     fn version_4_names_what_is_cut_short() {
         let format = small_format_with(true);
         let bytes = version_4(format.clone(), &[]);
-        let whole = format.header_size_v3() + HEADER_CHECKSUM_SIZE;
+        let whole = format.header_size_v3() + V4_BEFORE_TABLE;
         assert_eq!(bytes.len(), whole);
         for (length, expected) in [
             (
@@ -2141,6 +2385,10 @@ mod tests {
             (
                 HEADER_SUM + HEADER_CHECKSUM_SIZE - 1,
                 "truncated header checksum",
+            ),
+            (
+                before_block_sums(&bytes) + SLOTS * BLOCK_CHECKSUM_SIZE - 1,
+                "truncated block checksum table",
             ),
             (whole - 1, "truncated block LUT"),
         ] {
@@ -2167,27 +2415,154 @@ mod tests {
 
     #[test]
     fn the_sum_of_version_4_ends_with_the_palette() {
-        // The table and the blocks are not under the sum: the table is
-        // written by every save, and a block is checked when it is decoded.
-        // A change in either is not answered as a checksum.
-        let format = small_format_with(true);
-        let bytes = version_4(format.clone(), &[42]);
-        let mut payload = bytes.clone();
-        let first = format.header_size_v3() + HEADER_CHECKSUM_SIZE;
-        payload[first] ^= 0xff;
-        let mut rf = on(payload);
-        rf.load_header().unwrap();
-        assert!(!matches!(
-            rf.load_block(Vector3i::zero(), &mut VoxelBuffer::new(Allocator::Default)),
-            Err(RegionError::Checksum { .. })
-        ));
-
-        let mut table = bytes;
-        table[HEADER_SUM + HEADER_CHECKSUM_SIZE] ^= 0x80;
+        // Neither table is under the sum of the header: a change in the
+        // block table is answered as a bad header, and a changed sum of a
+        // block as the damage of that block, not of the header.
+        let bytes = version_4(small_format_with(true), &[42]);
+        let first_slot = before_block_sums(&bytes) + SLOTS * BLOCK_CHECKSUM_SIZE;
+        let mut table = bytes.clone();
+        table[first_slot] ^= 0x80;
         assert!(matches!(
             on(table).load_header(),
             Err(RegionError::BadHeader(_))
         ));
+
+        let mut sum = bytes.clone();
+        let at = before_block_sums(&sum);
+        sum[at] ^= 0x01;
+        let mut rf = on(sum);
+        rf.load_header().unwrap();
+        assert_eq!(
+            rf.load_block(Vector3i::zero(), &mut VoxelBuffer::new(Allocator::Default)),
+            Err(RegionError::Checksum {
+                part: ChecksumPart::Block,
+                position: Vector3i::zero()
+            })
+        );
+    }
+
+    #[test]
+    fn version_4_refuses_a_damaged_payload_before_it_is_parsed() {
+        let mut v3 = open_memory(small_format());
+        for (i, v) in [42u8, 43, 44, 45].into_iter().enumerate() {
+            v3.save_block(
+                v3.block_position_from_index(i as u32),
+                &sample_block(v),
+                compressed_data::Compression::None,
+            )
+            .unwrap();
+        }
+        let plain = v3.file.as_ref().unwrap().data().to_vec();
+        let proven = as_version_4(&v3);
+        // What a sector of version 4 lies beyond its place in version 3.
+        let shift = V4_BEFORE_TABLE;
+        let slot = 3;
+        let position = v3.block_position_from_index(slot as u32);
+        let sector = v3.sector_offset(v3.header.blocks[slot].sector_index()) as usize;
+        let at = sector + 4;
+        let length = u32::from_le_bytes(plain[sector..at].try_into().unwrap()) as usize;
+        let refused = Err(RegionError::Checksum {
+            part: ChecksumPart::Block,
+            position,
+        });
+        let read = |rf: &mut RegionFile<MemoryFile>| {
+            rf.load_block(position, &mut VoxelBuffer::new(Allocator::Default))
+        };
+
+        // Every bit of the payload.
+        for i in at..at + length {
+            for bit in 0..8 {
+                let mut damaged = proven.clone();
+                damaged[i + shift] ^= 1 << bit;
+                let mut rf = on(damaged);
+                rf.load_header().unwrap();
+                assert_eq!(read(&mut rf), refused, "byte {}, bit {bit}", i - at);
+                // The other blocks are not affected.
+                assert_eq!(value(&mut rf, 0), Some(42));
+            }
+        }
+
+        // The sum is answered before the payload is parsed. In version 3 the
+        // decoder refuses a damaged trailing magic of the block, and takes a
+        // damaged voxel byte for another block; version 4 answers the sum.
+        let magic = at + length - 1;
+        // The tag of the payload, the version of the block, its size in three
+        // `u16`, and the format byte of its first channel come first.
+        let voxel = at + 1 + 1 + 6 + 1;
+        let mut plain_magic = plain.clone();
+        plain_magic[magic] ^= 0x01;
+        assert!(matches!(
+            reopen(&plain_magic).load_block(position, &mut VoxelBuffer::new(Allocator::Default)),
+            Err(RegionError::BlockSerializer(_))
+        ));
+        let mut plain_voxel = plain.clone();
+        plain_voxel[voxel] ^= 0x01;
+        let mut taken = reopen(&plain_voxel);
+        assert_ne!(value(&mut taken, slot as u32), Some(45));
+        for i in [magic, voxel] {
+            let mut damaged = proven.clone();
+            damaged[i + shift] ^= 0x01;
+            let mut rf = on(damaged);
+            rf.load_header().unwrap();
+            assert_eq!(read(&mut rf), refused, "byte {}", i - at);
+        }
+
+        // The length before the payload is under no sum, but names the bytes
+        // that are: another length does not pass.
+        let allocation = v3.header.blocks[slot].sector_count() as usize * 64;
+        assert!(length < allocation - 4, "room to grow by one");
+        for length in [length as u32 - 1, length as u32 + 1] {
+            let mut damaged = proven.clone();
+            damaged[sector + shift..at + shift].copy_from_slice(&length.to_le_bytes());
+            let mut rf = on(damaged);
+            rf.load_header().unwrap();
+            assert_eq!(read(&mut rf), refused, "length {length}");
+        }
+
+        // The padding of the sector is under no sum.
+        let mut padded = proven.clone();
+        padded[at + shift + length] ^= 0xff;
+        let mut rf = on(padded);
+        rf.load_header().unwrap();
+        assert_eq!(value(&mut rf, slot as u32), Some(45));
+    }
+
+    #[test]
+    fn a_file_shorter_than_its_tables_is_refused() {
+        let bytes = version_4(small_format(), &[42]);
+        let rf = reopen(&bytes);
+        assert_eq!(rf.validate_lut(bytes.len() as u64), Ok(()));
+        // Cut inside the table of block sums, and one byte before the end of
+        // the block table.
+        for length in [
+            before_block_sums(&bytes) + 1,
+            before_block_sums(&bytes) + SLOTS * BLOCK_CHECKSUM_SIZE - 1,
+            rf.blocks_begin_offset as usize - 1,
+        ] {
+            let err = rf.validate_lut(length as u64).unwrap_err();
+            assert!(
+                matches!(&err, RegionError::BadHeader(message) if message.contains("shorter than its header")),
+                "{length} bytes: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_4_file_cut_inside_its_table_of_sums_is_not_opened() {
+        let bytes = version_4(small_format_with(true), &[42]);
+        for cut in [0usize, 1, 4, SLOTS * BLOCK_CHECKSUM_SIZE - 1] {
+            let path = std::env::temp_dir()
+                .join(format!("riven-cut-sums-{}-{cut}.vxr", std::process::id()));
+            std::fs::write(&path, &bytes[..before_block_sums(&bytes) + cut]).unwrap();
+            let err = RegionFile::open(&path, false)
+                .err()
+                .expect("a file cut inside its table of sums is not opened");
+            std::fs::remove_file(&path).unwrap();
+            assert!(
+                matches!(&err, RegionError::BadHeader(message) if message.contains("truncated block checksum table")),
+                "{cut} bytes of the table: {err}"
+            );
+        }
     }
 
     #[test]
@@ -2204,14 +2579,142 @@ mod tests {
         )
         .unwrap();
         let rewritten = rf.file.as_ref().unwrap().data();
-        let table = rf.slot_offset(0) as usize;
-        assert_eq!(rewritten[..table], bytes[..table]);
+        // The format and the sum of the header are the ones that were read.
+        let header = before_block_sums(&bytes);
+        assert_eq!(rewritten[..header], bytes[..header]);
+        // The other blocks keep their sums, and the block written has its.
+        let sums = block_sums(rewritten);
+        assert_eq!(sums[0], block_sums(&bytes)[0]);
+        assert_eq!(sums[2], block_sums(&bytes)[2]);
+        assert_ne!(sums[1], block_sums(&bytes)[1]);
+        assert_eq!(sums, sums_of_blocks(&rf));
 
         let mut again = reopen(rewritten);
         assert_eq!(again.header.version, FORMAT_VERSION_CHECKSUMMED);
         assert_eq!(again.blocks_begin_offset, rf.blocks_begin_offset);
+        assert_eq!(again.header.sums, sums);
         for (i, v) in [42u8, 90, 44].into_iter().enumerate() {
             assert_eq!(value(&mut again, i as u32), Some(u64::from(v)));
+        }
+    }
+
+    #[test]
+    fn a_block_saved_into_a_version_4_file_is_kept_under_its_sum() {
+        let codec = compressed_data::Compression::None;
+        let bytes = version_4(small_format(), &[42, 43]);
+        let mut rf = on(bytes.clone());
+        rf.load_header().unwrap();
+
+        // An empty slot takes a block, with the sum of it.
+        let third = rf.block_position_from_index(2);
+        rf.save_block(third, &sample_block(44), codec).unwrap();
+        assert_eq!(rf.header.sums[2], sums_of_blocks(&rf)[2]);
+        // A block of another size rewrites the file, then one that shrinks.
+        let second = rf.block_position_from_index(1);
+        rf.save_block(second, &sized_block(90, true), codec)
+            .unwrap();
+        rf.save_block(second, &sample_block(91), codec).unwrap();
+        // A block of the same size is written in place.
+        rf.save_block(Vector3i::zero(), &sample_block(45), codec)
+            .unwrap();
+
+        let written = rf.file.as_ref().unwrap().data().to_vec();
+        // The header before the table of block sums is the one that was read.
+        let header = before_block_sums(&bytes);
+        assert_eq!(written[..header], bytes[..header]);
+        assert_eq!(block_sums(&written), sums_of_blocks(&rf));
+        // Empty slots keep no sum.
+        assert_eq!(block_sums(&written)[3..], [0; SLOTS - 3]);
+
+        // Reopened, every block is read under the sum it was saved with.
+        let mut again = reopen(&written);
+        assert_eq!(again.header.sums, block_sums(&written));
+        for (i, v) in [45u8, 91, 44].into_iter().enumerate() {
+            assert_eq!(value(&mut again, i as u32), Some(u64::from(v)));
+        }
+    }
+
+    #[test]
+    fn failed_commits_of_version_4_keep_every_block_under_its_sum() {
+        let codec = compressed_data::Compression::None;
+        // A middle block exercises both sides of the streaming copy.
+        for (original, large) in [
+            (None, false),
+            (Some(false), false),
+            (Some(false), true),
+            (Some(true), false),
+        ] {
+            let mut initial = open_memory(small_format());
+            for (i, size) in [Some(false), original, Some(false)].into_iter().enumerate() {
+                if let Some(size) = size {
+                    initial
+                        .save_block(
+                            initial.block_position_from_index(i as u32),
+                            &sized_block(42 + i as u8, size),
+                            codec,
+                        )
+                        .unwrap();
+                }
+            }
+            let bytes = as_version_4(&initial);
+            assert_eq!(block_sums(&bytes), sums_of_blocks(&initial));
+            let pos = initial.block_position_from_index(1);
+            let block = sized_block(90, large);
+            let mut completed = false;
+            for step in 0..40 {
+                let mut live = RegionFile::with_format(small_format()).unwrap();
+                live.file = Some(FaultFile {
+                    inner: MemoryFile::with_data(bytes.clone()),
+                    remaining: std::rc::Rc::new(std::cell::Cell::new(step)),
+                    short_write: 1,
+                });
+                live.load_header().unwrap();
+                let result = live.save_block(pos, &block, codec);
+                if live.pending.is_some() {
+                    assert!(live.flush().is_err());
+                }
+                let mut restarted = reopen(live.file.as_ref().unwrap().inner.data());
+                let expected = if result.is_ok() {
+                    Some(90)
+                } else {
+                    original.map(|_| 43)
+                };
+                for (i, v) in [Some(42), expected, Some(44)].into_iter().enumerate() {
+                    assert_eq!(value(&mut live, i as u32), v, "live after step {step}");
+                    assert_eq!(
+                        value(&mut restarted, i as u32),
+                        v,
+                        "restart after step {step}"
+                    );
+                }
+                // The rollback puts the old block back under its old sum:
+                // once done, every block the file holds is under its sum.
+                restarted.flush().unwrap();
+                let rolled = restarted.file.as_ref().unwrap().data();
+                assert!(
+                    blocks_are_under_their_sums(rolled),
+                    "step {step}: {:?} against {:?}",
+                    sums_of_blocks(&reopen(rolled)),
+                    block_sums(rolled)
+                );
+                live.file.as_ref().unwrap().remaining.set(usize::MAX);
+                if result.is_ok() {
+                    assert!(step >= 5);
+                    completed = true;
+                    break;
+                }
+                // Retry using both handles after the device accepts writes.
+                live.save_block(pos, &block, codec).unwrap();
+                restarted.save_block(pos, &block, codec).unwrap();
+                let mut again = reopen(live.file.as_ref().unwrap().inner.data());
+                for (i, v) in [42, 90, 44].into_iter().enumerate() {
+                    assert_eq!(value(&mut again, i as u32), Some(v));
+                    assert_eq!(value(&mut restarted, i as u32), Some(v));
+                }
+                let saved = live.file.as_ref().unwrap().inner.data();
+                assert_eq!(sums_of_blocks(&again), block_sums(saved), "step {step}");
+            }
+            assert!(completed);
         }
     }
 
@@ -2219,7 +2722,7 @@ mod tests {
     fn a_new_file_is_written_in_version_3() {
         let path = std::env::temp_dir().join(format!("riven-version-{}.vxr", std::process::id()));
         let mut rf = RegionFile::open_with_format(&path, true, small_format_with(true)).unwrap();
-        let header = rf.header_bytes(&rf.header.blocks).unwrap();
+        let header = rf.header_bytes(&rf.header.blocks, &rf.header.sums).unwrap();
         assert_eq!(&header[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
         assert_eq!(header.len(), rf.format().header_size_v3());
         rf.save_block(
@@ -2233,19 +2736,21 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert_eq!(&written[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
 
-        // The header of version 3 is the one of version 4 without its sum:
-        // every bit flipped in the format block or the palette of such a file
-        // is not answered as a checksum.
+        // The header of version 3 is the one of version 4 without its sum
+        // and its table of block sums: every bit flipped in the format block
+        // or the palette of such a file is not answered as a checksum.
         let bytes = version_4(small_format_with(true), &[42]);
         let mut v3 = bytes[..HEADER_SUM].to_vec();
         v3[MAGIC.len()] = FORMAT_VERSION;
-        v3.extend_from_slice(&bytes[HEADER_SUM + HEADER_CHECKSUM_SIZE..]);
+        let rest = before_block_sums(&bytes) + SLOTS * BLOCK_CHECKSUM_SIZE;
+        v3.extend_from_slice(&bytes[rest..]);
         let mut rf = on(v3.clone());
         rf.load_header().unwrap();
         assert_eq!(rf.header.version, FORMAT_VERSION);
+        assert!(rf.header.sums.is_empty());
         let header = rf.blocks_begin_offset as usize;
         assert_eq!(
-            rf.header_bytes(&rf.header.blocks).unwrap(),
+            rf.header_bytes(&rf.header.blocks, &rf.header.sums).unwrap(),
             v3[..header],
             "the same header is written back as it was read"
         );
@@ -2257,5 +2762,293 @@ mod tests {
                 "byte {i}"
             );
         }
+    }
+
+    /// Read the block at the origin of `region` into `out`.
+    fn read_origin<F: VoxelFile>(region: &mut RegionFile<F>, out: &mut VoxelBuffer) {
+        region
+            .load_block(std::hint::black_box(Vector3i::zero()), out)
+            .unwrap();
+        std::hint::black_box(out);
+    }
+
+    /// What one block of 16³ voxels costs to read from a file of version 3
+    /// and from one of version 4, which answers for the sum of the payload
+    /// before a byte of it is parsed. The block is the one `streams_bench`
+    /// saves and loads: the fjord of the demo at level 0, in LZ4. A build
+    /// under `--release` prints the time of a block in each version, in
+    /// memory and through a file; a debug build checks only that each reads
+    /// the block.
+    ///
+    /// Run: `cargo test --release -p voxel-core --lib read_time_of_a_block -- --nocapture`
+    #[test]
+    fn read_time_of_a_block_in_version_3_and_in_version_4() {
+        use crate::generators::base::{VoxelGenerator, VoxelQueryData};
+        use crate::generators::fjord::Fjord;
+        use crate::storage::ChannelId;
+        use std::time::{Duration, Instant};
+
+        /// The side of the block.
+        const SIZE: i32 = 16;
+        /// The seed the fjord of the demo starts with, and a block at the
+        /// coast under the western ridge, where the ground and the caves are.
+        const BLOCK: Vector3i = Vector3i::new(-8, 0, -2);
+        /// Rounds of reads a version is timed over, and the reads of a round.
+        /// The least a round took is the time of a block: what nothing else
+        /// on the machine disturbed.
+        const ROUNDS: u32 = 12;
+        const READS: u32 = 2000;
+
+        let format = RegionFormat {
+            region_size: Vector3i::splat(2),
+            channel_depths: crate::storage::VoxelFormat::new().depths,
+            ..RegionFormat::default()
+        };
+        let mut block = VoxelBuffer::with_size(Vector3i::splat(SIZE));
+        Fjord::new(731).generate_block(VoxelQueryData {
+            buffer: &mut block,
+            origin_in_voxels: BLOCK * SIZE,
+            lod: 0,
+        });
+        // A uniform block saves next to nothing, and is not what is read.
+        assert!(!block.is_uniform(ChannelId::Sdf.index()));
+        let same_sdf = |out: &VoxelBuffer| {
+            out.channel_bytes_in_full(ChannelId::Sdf.index())
+                == block.channel_bytes_in_full(ChannelId::Sdf.index())
+        };
+
+        // The same block in a file of version 3, which a new file is, and in
+        // one of version 4.
+        let mut v3 = open_memory(format.clone());
+        v3.save_block(Vector3i::zero(), &block, compressed_data::Compression::Lz4)
+            .unwrap();
+        let plain = v3.file.as_ref().unwrap().data().to_vec();
+        let proven = as_version_4(&v3);
+        let mut out = VoxelBuffer::with_size(Vector3i::splat(SIZE));
+        let (payload, _) = v3
+            .load_block_payload(Vector3i::zero(), &mut out, DecodeLimits::default())
+            .unwrap();
+
+        let mut memory = [on(plain.clone()), on(proven.clone())];
+        let path = |version: u8| {
+            std::env::temp_dir().join(format!(
+                "riven-read-time-{}-{version}.vxr",
+                std::process::id()
+            ))
+        };
+        let mut through = Vec::new();
+        for (version, bytes) in [(3u8, &plain), (4u8, &proven)] {
+            std::fs::write(path(version), bytes).unwrap();
+            through.push(RegionFile::open(&path(version), false).unwrap());
+        }
+        for region in &mut memory {
+            region.load_header().unwrap();
+            read_origin(region, &mut out);
+            assert!(same_sdf(&out));
+        }
+        for region in &mut through {
+            read_origin(region, &mut out);
+            assert!(same_sdf(&out));
+        }
+        let close = |through: &mut Vec<RegionFile>| {
+            for region in through {
+                region.close().unwrap();
+            }
+            std::fs::remove_file(path(3)).unwrap();
+            std::fs::remove_file(path(4)).unwrap();
+        };
+        if cfg!(debug_assertions) {
+            close(&mut through);
+            return;
+        }
+
+        let mut in_memory = [Duration::MAX; 2];
+        let mut in_file = [Duration::MAX; 2];
+        for _ in 0..ROUNDS {
+            // The versions take turns, round by round.
+            for (i, region) in memory.iter_mut().enumerate() {
+                let start = Instant::now();
+                for _ in 0..READS {
+                    read_origin(region, &mut out);
+                }
+                in_memory[i] = in_memory[i].min(start.elapsed() / READS);
+            }
+            for (i, region) in through.iter_mut().enumerate() {
+                let start = Instant::now();
+                for _ in 0..READS {
+                    read_origin(region, &mut out);
+                }
+                in_file[i] = in_file[i].min(start.elapsed() / READS);
+            }
+        }
+        close(&mut through);
+        let micros = |time: Duration| time.as_secs_f64() * 1e6;
+        let slower = |[v3, v4]: [Duration; 2]| (micros(v4) / micros(v3) - 1.0) * 100.0;
+        eprintln!(
+            "region read: a 16³ block of the fjord in LZ4, {} bytes of payload",
+            payload.len()
+        );
+        eprintln!(
+            "  in memory:      version 3 {:.3} µs a block, version 4 {:.3} µs ({:+.1}%)",
+            micros(in_memory[0]),
+            micros(in_memory[1]),
+            slower(in_memory)
+        );
+        eprintln!(
+            "  through a file: version 3 {:.3} µs a block, version 4 {:.3} µs ({:+.1}%)",
+            micros(in_file[0]),
+            micros(in_file[1]),
+            slower(in_file)
+        );
+    }
+
+    /// A handle on `bytes` whose file accepts `budget` changes and then
+    /// refuses each one, writing one byte of it first.
+    fn faulted(bytes: Vec<u8>, budget: usize) -> RegionFile<FaultFile> {
+        let mut file = RegionFile::with_format(small_format()).unwrap();
+        file.file = Some(FaultFile {
+            inner: MemoryFile::with_data(bytes),
+            remaining: std::rc::Rc::new(std::cell::Cell::new(budget)),
+            short_write: 1,
+        });
+        file
+    }
+
+    #[test]
+    fn a_rollback_of_version_4_that_stops_halfway_keeps_every_block_under_its_sum() {
+        let codec = compressed_data::Compression::None;
+        // A middle block, overwritten in its place, appended, made to grow
+        // and made to shrink.
+        for (original, large) in [
+            (None, false),
+            (Some(false), false),
+            (Some(false), true),
+            (Some(true), false),
+        ] {
+            let mut initial = open_memory(small_format());
+            for (i, size) in [Some(false), original, Some(false)].into_iter().enumerate() {
+                if let Some(size) = size {
+                    initial
+                        .save_block(
+                            initial.block_position_from_index(i as u32),
+                            &sized_block(42 + i as u8, size),
+                            codec,
+                        )
+                        .unwrap();
+                }
+            }
+            let bytes = as_version_4(&initial);
+            let pos = initial.block_position_from_index(1);
+            let block = sized_block(90, large);
+            let mut encoded = Vec::new();
+            block_serializer::serialize_and_compress(&block, &mut encoded, codec).unwrap();
+            let new_sum = crc32c(&encoded);
+            let whole = bytes.len();
+            let mut after_the_sum = false;
+
+            // The save stops after `stop` changes of the file. Where it
+            // stopped after writing the sum of the new block and before
+            // finishing, the table holds that sum, and the journal answers
+            // for the old block.
+            for stop in 0..40 {
+                let mut first = faulted(bytes.clone(), stop);
+                first.load_header().unwrap();
+                let saved = first.save_block(pos, &block, codec);
+                let written = first.file.as_ref().unwrap().inner.data().to_vec();
+                let expected = if saved.is_ok() {
+                    Some(90)
+                } else {
+                    original.map(|_| 43)
+                };
+                let values = [Some(42), expected, Some(44)];
+                after_the_sum |=
+                    saved.is_err() && written.len() != whole && block_sums(&written)[1] == new_sum;
+
+                // The rollback that undoes the commit writes the old block
+                // back, then its sum. It is tried again with `undo` changes
+                // to make, on a handle that opened the file since, and on
+                // the handle whose save failed.
+                for undo in 0..5 {
+                    for reopened in [true, false] {
+                        let where_ = format!(
+                            "{original:?}/{large}: stop {stop}, undo {undo}, reopened {reopened}"
+                        );
+                        let mut handle = if reopened {
+                            let mut handle = faulted(written.clone(), undo);
+                            handle.load_header().unwrap();
+                            handle
+                        } else {
+                            let mut handle = faulted(bytes.clone(), stop);
+                            handle.load_header().unwrap();
+                            let _ = handle.save_block(pos, &block, codec);
+                            handle.file.as_ref().unwrap().remaining.set(undo);
+                            handle
+                        };
+                        let _ = handle.flush();
+                        // Stopped inside or finished, the rollback leaves a
+                        // file that opens with every block under its sum.
+                        let undone = handle.file.as_ref().unwrap().inner.data().to_vec();
+                        let mut again = reopen(&undone);
+                        for (slot, v) in values.into_iter().enumerate() {
+                            assert_eq!(value(&mut handle, slot as u32), v, "{where_}: live");
+                            assert_eq!(value(&mut again, slot as u32), v, "{where_}: opened since");
+                        }
+                        again.flush().unwrap();
+                        let rolled = again.file.as_ref().unwrap().data();
+                        assert!(
+                            blocks_are_under_their_sums(rolled),
+                            "{where_}: {:?} against {:?}",
+                            sums_of_blocks(&reopen(rolled)),
+                            block_sums(rolled)
+                        );
+                        let mut last = reopen(rolled);
+                        for (slot, v) in values.into_iter().enumerate() {
+                            assert_eq!(value(&mut last, slot as u32), v, "{where_}: after");
+                        }
+                    }
+                }
+                if saved.is_ok() {
+                    break;
+                }
+            }
+            // The block overwritten in its place is the one whose commit
+            // writes the journal away last: a stop must have landed between
+            // the sum of the new block and that.
+            if original == Some(false) && !large {
+                assert!(
+                    after_the_sum,
+                    "no stop landed after the sum of the new block"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_journal_over_a_slot_too_short_for_a_length_is_read_without_a_panic() {
+        // The format takes a sector of any size from one byte. A slot of
+        // fewer than four bytes holds no length, and no payload to sum.
+        let mut format = small_format();
+        format.sector_size = 2;
+        let mut bytes = version_4(format, &[]);
+        let one = RegionBlockInfo::new(0, 1);
+        let lut = before_block_sums(&bytes) + SLOTS * BLOCK_CHECKSUM_SIZE;
+        bytes[lut..lut + 4].copy_from_slice(&one.data.to_le_bytes());
+        // The block of the slot, its backup in the journal, and the journal.
+        let backup = [0x61, 0x62];
+        bytes.extend_from_slice(&[0x78, 0x79]);
+        bytes.extend_from_slice(&backup);
+        bytes.extend_from_slice(&journal_footer(0, one, 1, &backup));
+        let mut block = VoxelBuffer::new(Allocator::Default);
+
+        let mut rf = on(bytes.clone());
+        rf.load_header().unwrap();
+        assert_eq!(rf.pending, Some(0));
+        // Two bytes hold no length: reading the block is an error, not a panic.
+        assert!(rf.load_block(Vector3i::zero(), &mut block).is_err());
+        // The rollback runs to its end, and the block is still no block.
+        rf.flush().unwrap();
+        assert!(rf.pending.is_none());
+        let mut again = reopen(rf.file.as_ref().unwrap().data());
+        assert!(again.load_block(Vector3i::zero(), &mut block).is_err());
     }
 }

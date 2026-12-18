@@ -8,7 +8,8 @@
 //!
 //! ## Current
 //! - [`format`] — `RegionFormat`, `RegionBlockInfo`, on-disk constants.
-//! - [`checksum`] — the CRC-32C the header of a version 4 file carries.
+//! - [`checksum`] — the CRC-32C of the header of a version 4 file and of
+//!   each block in it.
 //! - [`region_file`] — [`region_file::RegionFile`] with header save/load,
 //!   sector allocation, `load_block`/`save_block`.
 //! - [`region_files_stream`] — thread-safe, LOD-aware filesystem stream with

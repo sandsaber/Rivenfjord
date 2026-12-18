@@ -18,14 +18,21 @@ pub const FORMAT_VERSION: u8 = 3;
 
 /// On-disk version 4: the header of version 3 with a checksum after its
 /// palette, a little-endian CRC-32C ([`super::checksum`]) of the bytes from
-/// the version to the end of the palette. The block table follows it as in
-/// version 3. Such a file is read, and keeps its version when it is written;
-/// a new file is not made in it.
+/// the version to the end of the palette. A table of block sums follows it
+/// before the block table: one CRC-32C per block slot, of the payload bytes
+/// of the block in that slot up to the length they announce. Such a file is
+/// read, and keeps its version, its sum and its table when it is written
+/// again; a new file is not made in it.
 pub const FORMAT_VERSION_CHECKSUMMED: u8 = 4;
 
 /// Size of the checksum a file of version [`FORMAT_VERSION_CHECKSUMMED`]
 /// keeps after its palette.
 pub const HEADER_CHECKSUM_SIZE: usize = 4;
+
+/// Size of one entry of the table of block sums a file of version
+/// [`FORMAT_VERSION_CHECKSUMMED`] keeps between that checksum and its block
+/// table.
+pub const BLOCK_CHECKSUM_SIZE: usize = 4;
 
 /// ASCII magic at the start of every region file. Matches `FORMAT_REGION_MAGIC`.
 pub const MAGIC: &[u8; 4] = b"VXR_";
@@ -258,16 +265,27 @@ impl RegionFormat {
             .ok_or(RegionFormatError::HeaderSizeOverflow)
     }
 
+    /// The bytes a file of version [`FORMAT_VERSION_CHECKSUMMED`] keeps
+    /// between the sum of its header and its block table: one sum per block
+    /// slot.
+    pub fn block_sums_size_checked(&self) -> Result<usize, RegionFormatError> {
+        self.block_count_checked()?
+            .checked_mul(BLOCK_CHECKSUM_SIZE)
+            .ok_or(RegionFormatError::HeaderSizeOverflow)
+    }
+
     /// Byte offset where block data begins in a file of `version`: the end of
     /// its header. Version 4 keeps its checksum between the palette and the
-    /// block table. `None` also answers a version this build does not read,
-    /// and a size that does not fit a `usize`.
+    /// table of block sums, and that table before the block table. `None`
+    /// also answers a version this build does not read, and a size that does
+    /// not fit a `usize`.
     pub fn header_size_of(&self, version: u8) -> Option<usize> {
         let size = self.header_size_v3_checked().ok()?;
         if version == FORMAT_VERSION {
             Some(size)
         } else if version == FORMAT_VERSION_CHECKSUMMED {
-            size.checked_add(HEADER_CHECKSUM_SIZE)
+            size.checked_add(HEADER_CHECKSUM_SIZE)?
+                .checked_add(self.block_sums_size_checked().ok()?)
         } else {
             None
         }
@@ -477,12 +495,14 @@ mod tests {
     }
 
     #[test]
-    fn header_size_of_a_version_includes_its_checksum() {
+    fn header_size_of_a_version_includes_its_checksum_and_its_block_sums() {
         let f = RegionFormat::default();
+        let slots = f.block_count_checked().unwrap();
+        assert_eq!(f.block_sums_size_checked(), Ok(slots * BLOCK_CHECKSUM_SIZE));
         assert_eq!(f.header_size_of(FORMAT_VERSION), Some(f.header_size_v3()));
         assert_eq!(
             f.header_size_of(FORMAT_VERSION_CHECKSUMMED),
-            Some(f.header_size_v3() + HEADER_CHECKSUM_SIZE)
+            Some(f.header_size_v3() + HEADER_CHECKSUM_SIZE + slots * BLOCK_CHECKSUM_SIZE)
         );
         // Neither an older version nor one this build does not know.
         assert_eq!(f.header_size_of(2), None);
@@ -495,6 +515,13 @@ mod tests {
             region_size: Vector3i::new(-1, 16, 16),
             ..RegionFormat::default()
         };
+        assert_eq!(
+            invalid.block_sums_size_checked(),
+            Err(RegionFormatError::InvalidRegionAxis {
+                axis: "x",
+                value: -1
+            })
+        );
         assert_eq!(invalid.header_size_of(FORMAT_VERSION), None);
         assert_eq!(invalid.header_size_of(FORMAT_VERSION_CHECKSUMMED), None);
     }

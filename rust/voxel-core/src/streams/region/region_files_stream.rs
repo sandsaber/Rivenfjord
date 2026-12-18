@@ -1,4 +1,5 @@
 use super::forest_meta::{region_size_po2, RegionForestMeta, META_FILE_NAME};
+use super::region_file::checksum_mismatch;
 use super::{RegionError, RegionFile, RegionFormat};
 use crate::constants::voxel_constants::MAX_LOD;
 use crate::math::Vector3i;
@@ -1068,9 +1069,10 @@ fn map_region_error(error: RegionError, path: &Path) -> VoxelStreamError {
         RegionError::BadHeader(message) => {
             VoxelStreamError::CorruptData(format!("region {}: {message}", path.display()))
         }
-        RegionError::Checksum { part } => VoxelStreamError::CorruptData(format!(
-            "region {}: {part} checksum mismatch",
-            path.display()
+        RegionError::Checksum { part, position } => VoxelStreamError::CorruptData(format!(
+            "region {}: {}",
+            path.display(),
+            checksum_mismatch(part, position)
         )),
         RegionError::UnsupportedVersion(version) => VoxelStreamError::CorruptData(format!(
             "region {} has unsupported version {version}",
@@ -2283,10 +2285,13 @@ mod tests {
     }
 
     #[test]
-    fn a_region_file_of_version_4_is_read_and_its_damaged_header_reported() {
+    fn a_region_file_of_version_4_is_read_and_its_damage_reported() {
         use crate::streams::region::{
             crc32c,
-            format::{FIXED_HEADER_DATA_SIZE, MAGIC_AND_VERSION_SIZE},
+            format::{
+                BLOCK_CHECKSUM_SIZE, FIXED_HEADER_DATA_SIZE, HEADER_CHECKSUM_SIZE,
+                MAGIC_AND_VERSION_SIZE,
+            },
             RegionBlockInfo, FORMAT_VERSION_CHECKSUMMED,
         };
 
@@ -2299,7 +2304,8 @@ mod tests {
         drop(stream);
 
         // What the stream wrote, as version 4 keeps it: the same file with
-        // the sum of its header after the header up to the palette.
+        // the sum of its header after the header up to the palette, and a
+        // sum per slot before the table.
         let path = dir.path().join("lod0").join("r.0.0.0.vxr");
         let v3 = std::fs::read(&path).unwrap();
         assert_eq!(&v3[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
@@ -2308,16 +2314,38 @@ mod tests {
             0x00
         );
         let mut region = RegionFile::open(&path, false).unwrap();
-        let table = region.format().header_size_v3()
-            - region.header_block_count() * std::mem::size_of::<RegionBlockInfo>();
+        let slots = region.header_block_count();
+        let table =
+            region.format().header_size_v3() - slots * std::mem::size_of::<RegionBlockInfo>();
+        let mut sums = vec![0u32; slots];
+        for (index, sum) in sums.iter_mut().enumerate() {
+            let local = region.block_position_from_index(index as u32);
+            if region.has_block(local) {
+                let mut buffer = VoxelBuffer::with_size(Vector3i::splat(1));
+                let (payload, _) = region
+                    .load_block_payload(local, &mut buffer, crate::streams::DecodeLimits::default())
+                    .unwrap();
+                *sum = crc32c(&payload);
+            }
+        }
         region.close().unwrap();
         let mut proven = vec![FORMAT_VERSION_CHECKSUMMED];
         proven.extend_from_slice(&v3[MAGIC_AND_VERSION_SIZE..table]);
         let mut v4 = b"VXR_".to_vec();
         v4.extend_from_slice(&proven);
         v4.extend_from_slice(&crc32c(&proven).to_le_bytes());
+        for sum in &sums {
+            v4.extend_from_slice(&sum.to_le_bytes());
+        }
         v4.extend_from_slice(&v3[table..]);
         std::fs::write(&path, &v4).unwrap();
+        // Where the table of block sums begins, where the blocks begin after
+        // the table, and where the block of `position` lies: the first
+        // sector, after the length of its payload.
+        let sums = MAGIC_AND_VERSION_SIZE + FIXED_HEADER_DATA_SIZE + HEADER_CHECKSUM_SIZE;
+        let before_blocks =
+            sums + slots * (BLOCK_CHECKSUM_SIZE + std::mem::size_of::<RegionBlockInfo>());
+        let payload = before_blocks + 4;
 
         let stream = RegionFilesStream::new(dir.path().to_path_buf());
         let (result, loaded) = load(&stream, position, 0).unwrap();
@@ -2332,10 +2360,52 @@ mod tests {
         drop(stream);
         assert_eq!(std::fs::read(&path).unwrap(), v4);
 
+        // One flipped bit in the payload of the block. The decoder would
+        // refuse it as a method of compression it cannot read; the sum
+        // answers first, and names the block.
+        let mut damaged = v4.clone();
+        damaged[payload] ^= 0x80;
+        std::fs::write(&path, &damaged).unwrap();
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        let error = load(&stream, position, 0).unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::CorruptData(message) if message.contains(
+                "block (3, 0, 0) checksum mismatch"
+            )),
+            "{error}"
+        );
+        // A block saved over the damaged one is read again under its sum.
+        save(&stream, position, 0, &sample_block(78)).unwrap();
+        let (result, loaded) = load(&stream, position, 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(loaded.get_voxel(1, 2, 3, ChannelId::Type.index()), 78);
+        stream.flush().unwrap();
+        drop(stream);
+        let repaired = std::fs::read(&path).unwrap();
+        // The format and the sum of the header are as they were.
+        assert_eq!(
+            repaired[..MAGIC_AND_VERSION_SIZE + proven.len()],
+            v4[..MAGIC_AND_VERSION_SIZE + proven.len()]
+        );
+        let mut region = RegionFile::open(&path, false).unwrap();
+        assert_eq!(region.format().header_size_of(4), Some(before_blocks));
+        region.close().unwrap();
+
+        // The table of block sums cut short: the file is not opened.
+        let cut = sums + 1;
+        std::fs::write(&path, &v4[..cut]).unwrap();
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        let error = load(&stream, position, 0).unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("truncated block checksum table")),
+            "{error}"
+        );
+
         // One flipped bit in the sector size of the format block, a value
         // that would be taken for one the sum did not refuse it.
-        v4[MAGIC_AND_VERSION_SIZE + 12] ^= 0x01;
-        std::fs::write(&path, &v4).unwrap();
+        let mut damaged = v4.clone();
+        damaged[MAGIC_AND_VERSION_SIZE + 12] ^= 0x01;
+        std::fs::write(&path, &damaged).unwrap();
         let stream = RegionFilesStream::new(dir.path().to_path_buf());
         let error = load(&stream, position, 0).unwrap_err();
         assert!(
