@@ -35,6 +35,11 @@ fastnoise-lite = "1.1"
 # cheap while preserving deterministic iteration order.
 imbl = "=7.0.2"
 
+# One writer per world, across processes: the exclusive lock of a world's
+# `world.lock` file (`flock` on Unix, `LockFileEx` on Windows), through safe
+# calls. No C, so Android cross-compilation stays clean.
+fs4 = "1.1"
+
 # Optional ZSTD support. Off by default so the default build stays pure-Rust;
 # enable for parity with the C++ CompressedData::COMPRESSION_ZSTD path. The
 # `zstd` crate bundles a C library, which is why it lives behind a feature.

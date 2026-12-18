@@ -42,6 +42,9 @@ use crate::streams::{block_serializer, compressed_data, DecodeLimits};
 pub enum RegionError {
     /// The requested region file does not exist.
     NotFound(String),
+    /// Another process has the world for writing: its lock file is held
+    /// exclusively, so this process cannot save into it.
+    Locked(String),
     /// Filesystem/IO failure (open, read, write, seek).
     Io(String),
     /// File exists but is not a valid region file (bad magic, truncated).
@@ -71,6 +74,7 @@ impl std::fmt::Display for RegionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RegionError::NotFound(m) => write!(f, "region file not found: {m}"),
+            RegionError::Locked(m) => write!(f, "world locked: {m}"),
             RegionError::Io(m) => write!(f, "region io error: {m}"),
             RegionError::BadHeader(m) => write!(f, "region bad header: {m}"),
             RegionError::UnsupportedVersion(v) => {
@@ -160,7 +164,15 @@ enum Journal {
 /// in-memory LUT and sector map, so simultaneous saves will cause lost
 /// updates and sector overlap corruption. Use a single handle per file
 /// (wrap in `Arc<Mutex<RegionFile>>` for thread-shared access), or
-/// implement a `FileLocker`-based coordination layer.
+/// implement a `FileLocker`-based coordination layer. Across processes,
+/// the [`RegionFilesStream`](super::RegionFilesStream) wrapper keeps one
+/// writer per world with the exclusive lock of its `world.lock` file
+/// (`flock` on Unix, `LockFileEx` on Windows): the second process to save
+/// is answered [`RegionError::Locked`] instead of corrupting the file. A
+/// process that takes the world after another wrote it has the files it
+/// had open from before read again, for their tables ended where that
+/// other's writing began: [`RegionFile::flush`] and [`RegionFile::close`]
+/// roll a save back by them, and a save through them would cut the file.
 pub struct RegionFile<F: VoxelFile = StdVoxelFile> {
     file: Option<F>,
     header: Header,
@@ -1332,6 +1344,17 @@ impl<F: VoxelFile> RegionFile<F> {
     /// Flush pending writes to the OS.
     pub fn flush(&mut self) -> Result<(), RegionError> {
         self.rollback()?;
+        if let Some(f) = &mut self.file {
+            f.flush().map_err(io)?;
+        }
+        Ok(())
+    }
+
+    /// Make the writes of the file durable as far as the file goes, and
+    /// nothing else: what [`Self::flush`] does without the rollback of a
+    /// save that stands unfinished, which is a write, for a handle of a
+    /// process that does not write the world.
+    pub fn sync(&mut self) -> Result<(), RegionError> {
         if let Some(f) = &mut self.file {
             f.flush().map_err(io)?;
         }

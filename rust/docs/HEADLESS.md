@@ -22,7 +22,7 @@ The argument is the world's directory. It is created when missing, and one
 that holds a world already is opened, so the example can run again on the
 same directory. It prints one `SERVER` line per phase and ends with
 `SERVER OK`; a check that fails ends it with `SERVER FAIL` and exit status
-`1`, a missing argument with `2`.
+`1`, a missing or unknown argument with `2`.
 
 | Line | What it says |
 |---|---|
@@ -31,6 +31,22 @@ same directory. It prints one `SERVER` line per phase and ends with
 | `replication` | Per peer: the frames it was sent and the bytes they took. |
 | `save` | Blocks the save while the server ran had to write, and how long that save and the closing one took. |
 | `reload` | Blocks the second server holds, how long its paging took, and the length of the whole run. |
+
+Two arguments show the one writer a world allows ([below](#one-writer-per-world))
+in two terminals:
+
+```sh
+cargo run --release -p voxel-core --example headless_server -- /tmp/world --hold-seconds 20
+cargo run --release -p voxel-core --example headless_server -- /tmp/world --expect-locked
+```
+
+`--hold-seconds N` makes the server hold its world for N seconds before it
+serves it, and print `SERVER hold seconds=N`. `--expect-locked` makes it end
+well, with `SERVER LOCKED`, as soon as it finds the world in the hands of
+another process, and serve nothing; given a world nobody holds, it ends
+with `SERVER FAIL: the world is not locked`. A server started plainly on a
+held world ends the other way, with `SERVER FAIL` and the message of the
+locked world.
 
 `calm_us` counts from the first frame after a change to the frame that
 found the terrain calm: its pool empty and a frame that changed nothing.
@@ -110,7 +126,8 @@ voxel-core = { path = "../Rivenfjord/rust/voxel-core" }
 fastnoise-lite = { path = "../Rivenfjord/rust/vendor/fastnoise-lite" }
 ```
 
-The default build is pure Rust. The feature `zstd` adds reading and
+The default build is pure Rust, and so is the lock of a world, which goes
+through the `fs4` crate. The feature `zstd` adds reading and
 writing Zstandard-compressed worlds and needs a C compiler. The crate
 declares no minimum Rust version; the repository pins 1.96.1 in
 `rust/rust-toolchain.toml`, and that is the toolchain its checks run on.
@@ -246,16 +263,61 @@ Zstandard.
 
 ## One writer per world
 
-One process writes a world directory. The region files are not locked
-between processes: [the region module](../voxel-core/src/streams/region/mod.rs)
-lists cross-process file locking as deferred. In one process the streams
-over a directory share each region file behind a mutex, and take a lock
-for the first save, so the files stay whole; a block edited in two
-terrains is still only as whole as whichever of them writes last, so a
-world has one terrain. Across processes nothing keeps two servers, or a
-server and an editor, from allocating the same sectors of one `.vxr`,
-and the blocks of one of them are lost. Reading the directory from
-another process while the server writes it is guarded by nothing either.
+One process writes a world directory, and the stream sees to it. At its
+first save `RegionFilesStream` takes an exclusive lock on an empty
+`world.lock` file beside the region files (`flock` on Unix, `LockFileEx` on
+Windows) and holds it until it and the region files it opened for writing
+have closed. The lock goes with the process when the process ends, so a
+server that was killed does not keep its world. A second process that
+saves into the directory writes nothing and gets
+`VoxelStreamError::Io` with a message that begins `world locked:`. Before,
+the two allocated the same sectors of one `.vxr` file, and no block of that
+file could be read again.
+
+Take the world before the first save, so a server learns at its start
+whether another process has it, and not when its first edited block leaves
+its viewer:
+
+```rust
+let stream = Arc::new(RegionFilesStream::new(world.to_path_buf()));
+stream
+    .lock_for_writing()
+    .map_err(|error| format!("the world is not this server's to write: {error}"))?;
+```
+
+`lock_for_writing` answers `RegionError::Locked` for a world another
+process has, and `RegionError::Io` when the file system refuses the lock:
+a world is not written without it. A save takes the world the same way,
+so a stream that does not call it is refused as well, only later. The
+example calls it before it builds its terrain.
+
+- **A process is one writer.** The streams over a directory in one process,
+  and the threads of one, share the lock and are not refused each other:
+  each region file is opened once for all of them and is whole behind its
+  mutex. A block edited in two terrains is still only as whole as whichever
+  of them writes last, so a world has one terrain.
+- **Readers take nothing and write nothing.** A process that only loads
+  from the directory takes no lock, is locked out of nothing, and writes
+  nothing, not even when it flushes. It reads each region file by the
+  table it read when it opened it: a block another process adds afterwards
+  is not found until the file is opened again, a block that process
+  overwrites is read as the file holds it at that moment, and a read that
+  meets a write is guarded by nothing but the checks of the file.
+- **Taking the world reads its files again.** A process that read a world,
+  and then takes it for writing, does not save through the files as it had
+  them from reading: their tables are from before the other process wrote.
+  From taking the world on, the next save or load through a file reads it
+  again, so what the other process saved is all there to save after.
+- **A held lock is asked for again for 20 ms** before the stream is answered
+  `RegionError::Locked`. A child process started while the world is held
+  shares the lock until it runs its program; one that never does, as a
+  daemon that forks and stays, keeps it for as long as it lives, so take a
+  world after forking such a child.
+- **`flock` is not guaranteed on NFS** and other network file systems.
+  Keep a world on a local disk, and do not delete `world.lock` while a
+  world is open. A world laid out by the C++ module keeps the file in its
+  `regions/`, so that directory opened as a world of its own takes the
+  same lock.
 
 So the shape of a deployment is one server process per world directory:
 

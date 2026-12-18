@@ -2,8 +2,8 @@
 //! Keep originals recoverable until the last replacement has landed.
 
 use super::{
-    forest_lock, normalize_directory, parse_region_file_name, RegionFilesStream, RegionForestMeta,
-    MAX_LOD, META_FILE_NAME,
+    forest_lock, map_region_error, normalize_directory, parse_region_file_name, RegionFilesStream,
+    RegionForestMeta, WorldWriter, MAX_LOD, META_FILE_NAME,
 };
 use crate::math::Vector3i;
 use crate::storage::{Allocator, MetadataValue, VoxelBuffer};
@@ -65,7 +65,9 @@ impl RegionFilesStream {
     }
 
     /// Rebuild the world in a private subdirectory on the same filesystem.
-    /// All streams over the source must be closed before changing its layout.
+    /// All streams over the source must be closed before changing its layout,
+    /// in this process and in any other: a process that has the world for
+    /// writing is refused, as a save into it would be.
     ///
     /// A region file that takes a block from a file of version 4 is of
     /// version 4, sums and all: a conversion never takes the sums off a
@@ -141,6 +143,9 @@ impl RegionFilesStream {
         if original.is_empty() {
             return Err(VoxelStreamError::Io("no world files to convert".into()));
         }
+        // Held to the end: the world is rewritten from here on.
+        let _writer = WorldWriter::acquire(&super::regions_directory(&root))
+            .map_err(|error| map_region_error(error, &root))?;
         let staging = root.join(STAGING);
         // Never reuse or remove a pre-existing directory, including a backup
         // left by an interrupted conversion.

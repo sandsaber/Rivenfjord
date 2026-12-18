@@ -6,11 +6,24 @@
 //! cargo run --release -p voxel-core --example headless_server -- /tmp/world
 //! ```
 //!
+//! The server takes its world for writing before it pages a block of it, and
+//! holds it until it closes: one process writes a world. Two arguments show
+//! that in two terminals:
+//!
+//! ```sh
+//! cargo run --release -p voxel-core --example headless_server -- /tmp/world --hold-seconds 20
+//! cargo run --release -p voxel-core --example headless_server -- /tmp/world --expect-locked
+//! ```
+//!
+//! The first holds the world for 20 seconds before it serves; the second,
+//! started meanwhile, ends well as soon as it finds the world locked, and
+//! fails if it does not.
+//!
 //! [HEADLESS.md](../docs/HEADLESS.md) covers the dependency, the threads,
 //! the saving and the one writer a world allows.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,6 +37,7 @@ use voxel_core::generators::simple::Waves;
 use voxel_core::math::{Box3i, Vector3f, Vector3i};
 use voxel_core::meshers::{TransvoxelMesher, VoxelMesher};
 use voxel_core::storage::{Allocator, ChannelId, VoxelBuffer, VoxelData};
+use voxel_core::streams::region::RegionError;
 use voxel_core::streams::RegionFilesStream;
 use voxel_core::terrain::clipbox_coordinator::MeshDemand;
 use voxel_core::terrain::replication::{BlockSnapshot, ReplicationServer};
@@ -33,6 +47,17 @@ use voxel_core::terrain::{ViewerUpdate, VoxelTerrainCore};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// The voxels a server holds, by block.
 type Held = HashMap<Vector3i, VoxelBuffer>;
+
+/// What the server does with the lock of its world, set by its arguments.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Options {
+    /// Seconds to hold the world before the server serves it, for another
+    /// process to try the world meanwhile.
+    hold_seconds: Option<u64>,
+    /// End well, without serving, once the world is found in the hands of
+    /// another process; fail if this server can take it.
+    expect_locked: bool,
+}
 
 /// A frame of the server: the terrain updates once in it, and the thread
 /// sleeps for what the frame leaves.
@@ -77,7 +102,7 @@ struct Net(ReplicationServer, [Recipient; 2]);
 /// generator, region files and the transvoxel mesher, paging within as wide a
 /// volume as voxels reach. A client that generates the world itself needs the
 /// same generator.
-fn open(directory: &Path) -> VoxelTerrainCore {
+fn terrain(stream: Arc<RegionFilesStream>) -> VoxelTerrainCore {
     let mut data = VoxelData::new();
     data.set_bounds(Box3i::from_center_extents(
         Vector3i::splat(0),
@@ -86,8 +111,24 @@ fn open(directory: &Path) -> VoxelTerrainCore {
     let generator: Arc<dyn VoxelGenerator> = Arc::new(Waves::default());
     data.set_generator(Some(generator));
     let mesher: Arc<dyn VoxelMesher> = Arc::new(TransvoxelMesher::new());
-    let stream = Arc::new(RegionFilesStream::new(directory.to_path_buf()));
     VoxelTerrainCore::new(data, stream, MeshingDependency::new(mesher, None))
+}
+
+/// Take the world for writing before a block of it is paged. One process
+/// writes a world, so this is where a server that is not the one writing it
+/// learns that, at its start and not at its first save.
+fn take_world(stream: &RegionFilesStream) -> Result<()> {
+    stream
+        .lock_for_writing()
+        .map_err(|error| format!("the world is not this server's to write: {error}").into())
+}
+
+/// The world's stream, and a terrain over it.
+fn open(world: &Path) -> Result<(Arc<RegionFilesStream>, VoxelTerrainCore)> {
+    let stream = Arc::new(RegionFilesStream::new(world.to_path_buf()));
+    take_world(&stream)?;
+    let core = terrain(stream.clone());
+    Ok((stream, core))
 }
 
 impl Net {
@@ -220,9 +261,27 @@ fn dig(core: &mut VoxelTerrainCore) -> Result<()> {
     }
 }
 
-fn serve(world: &Path) -> Result<()> {
+fn serve(world: &Path, options: &Options) -> Result<()> {
     let started = Instant::now();
-    let mut core = open(world);
+    let stream = Arc::new(RegionFilesStream::new(world.to_path_buf()));
+    if options.expect_locked {
+        // No terrain is built: a server that expects the world to be
+        // another's has nothing to serve.
+        return match stream.lock_for_writing() {
+            Err(RegionError::Locked(message)) => {
+                println!("SERVER LOCKED {message}");
+                Ok(())
+            }
+            Ok(()) => Err("the world is not locked: this server took it".into()),
+            Err(error) => Err(format!("the lock of the world: {error}").into()),
+        };
+    }
+    take_world(&stream)?;
+    if let Some(seconds) = options.hold_seconds {
+        println!("SERVER hold seconds={seconds}");
+        std::thread::sleep(Duration::from_secs(seconds));
+    }
+    let mut core = terrain(stream.clone());
     let mut net = Net::new();
     // The world around the viewer is generated, loaded and meshed.
     let settled = settle(&mut core, &mut net)?;
@@ -262,12 +321,14 @@ fn serve(world: &Path) -> Result<()> {
     }
     let close = Instant::now();
     core.shutdown_and_flush()?;
-    drop((core, net));
+    // The stream goes with the terrain, and the world with the stream.
+    drop((core, net, stream));
     let (save, close) = (save.elapsed().as_micros(), close.elapsed().as_micros());
     println!("SERVER save blocks={saved} save_us={save} shutdown_us={close}");
 
-    // Another server over the same directory: the world comes back.
-    let mut core = open(world);
+    // Another server over the same directory, which the first has closed:
+    // the world comes back.
+    let (stream, mut core) = open(world)?;
     let settled = settle(&mut core, &mut Net::new())?;
     let reloaded = held_blocks(&core);
     if differs(&held, &reloaded) {
@@ -275,18 +336,38 @@ fn serve(world: &Path) -> Result<()> {
         return Err(format!("{reloaded} of {held} blocks came back, or a voxel differs").into());
     }
     core.shutdown_and_flush()?;
+    drop((core, stream));
     let blocks = reloaded.len();
     let total = started.elapsed().as_micros();
     println!("SERVER reload blocks={blocks} {settled} total_us={total}");
     Ok(())
 }
 
+/// The arguments: the world's directory, then `--hold-seconds N` and
+/// `--expect-locked` in either order. A missing or unknown argument is
+/// `None`.
+fn parse_arguments() -> Option<(PathBuf, Options)> {
+    let mut arguments = std::env::args().skip(1);
+    let world = PathBuf::from(arguments.next()?);
+    let mut options = Options::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--hold-seconds" => {
+                options.hold_seconds = Some(arguments.next()?.parse().ok()?);
+            }
+            "--expect-locked" => options.expect_locked = true,
+            _ => return None,
+        }
+    }
+    Some((world, options))
+}
+
 fn main() {
-    let Some(world) = std::env::args().nth(1) else {
-        eprintln!("usage: headless_server <world directory>");
+    let Some((world, options)) = parse_arguments() else {
+        eprintln!("usage: headless_server <world directory> [--hold-seconds N] [--expect-locked]");
         std::process::exit(2);
     };
-    if let Err(error) = serve(Path::new(&world)) {
+    if let Err(error) = serve(&world, &options) {
         eprintln!("SERVER FAIL: {error}");
         std::process::exit(1);
     }
