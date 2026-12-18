@@ -112,15 +112,56 @@ module write and read as well, unless `block_checksums` is on (see
 [Writing version 4](#writing-version-4)). Adding a block or overwriting one
 with the same number of sectors temporarily appends an undo record. If the
 write fails, the stream keeps serving the previously committed block.
-The next write, explicit flush or close retries the rollback. Leave the
-file intact and reopen it with this version before using older tools.
+The next write, explicit flush or close retries the rollback, by a stream
+through which its process writes the world; one that only reads writes
+nothing. Leave the file intact and reopen it with this version before
+using older tools.
 
 Growing or shrinking a block stages the revised region beside the original
 and then renames it. Reserve space for a second copy of the largest active
 region. A full drive can prevent even a small edit from being saved.
-Keep one writer process per world. These checks cover rejected and partial
-writes. They do not guarantee durability after power loss or a single atomic
-transaction spanning terrain and game-specific files.
+The stream keeps one writer process per world (see
+[One writer per world](#one-writer-per-world)). These checks cover rejected
+and partial writes. They do not guarantee durability after power loss or a
+single atomic transaction spanning terrain and game-specific files.
+
+### One writer per world
+
+A process that saves into a directory holds it until it closes the stream.
+At its first save the stream takes an exclusive lock on an empty
+`world.lock` file beside the region files (`flock` on Unix, `LockFileEx` on
+Windows). A second process that saves into the same directory writes
+nothing and gets
+`stream I/O error: world locked: another process writes <directory>: its lock <file> is held`,
+where before the two allocated the same sectors of one `.vxr` file and no
+block of that file could be read again. The lock goes when the stream and
+the region files it opened for writing have closed, and with the process
+when it ends, so a server that was killed does not keep its world. A file
+system that refuses the lock refuses the save the same way, with its own
+error: a world is not written without the lock.
+
+A process that takes the world has its region files read again. Those it
+had open were opened while another process could write the world, and a
+save through one of them cut the file back to where the table the process
+had read ended, and with it the blocks the other process had saved after.
+From taking the world on, the next save or load through such a file reads
+it again, so a process that read a world, lost it to another that wrote,
+and then saves keeps every block that other saved.
+
+A process that only loads takes no lock, is not locked out, and writes
+nothing, not even when it flushes. It reads each region file by the table
+it read when it opened the file: a block another process adds to the file
+afterwards is not found by it until the file is opened again, and a block
+that process overwrites is read as the file holds it at that moment. A
+read that meets a write is guarded by nothing but the checks of the file,
+its sums where it is of v4. In one process the terrains over a directory
+share the lock, and each region file is opened once for all of them. A
+world laid out by the C++ module, with its regions under `regions/`, has
+its lock file there, and that directory opened as a world of its own is
+the same lock. Do not delete `world.lock` while a world is open. The file
+stays after the world is closed; it is empty, and copying it copies
+nothing. `flock` is not guaranteed on NFS and other network file systems:
+keep a world on a local disk.
 
 ### Damaged files
 
@@ -253,7 +294,9 @@ decide.
 ### Converting a world
 
 Close all terrains and other streams using the directory, including in
-other processes. Back up the world before changing its layout. Call
+other processes: the converter takes the world for writing as a save does,
+and a process that has it makes the conversion fail with the message of a
+locked world. Back up the world before changing its layout. Call
 `stream.convert_files({"region_size_po2": 4, "sector_size": 1024})` to
 rewrite the region layout. With an unchanged block size, the converter
 copies compressed payloads verbatim, including custom metadata. Add
@@ -280,7 +323,8 @@ recovery. The stream refuses to open an unfinished conversion.
 | `save_generator_output` | bool | `false` | Also store generator results. |
 | `block_checksums` | bool | `false` | Write region files as VXR v4, under a sum of the header and one per block; a file of v3 becomes v4 at its first save. Earlier builds and the C++ module cannot read them, and the change does not undo. |
 
-Files use `lod<N>/r.<x>.<y>.<z>.vxr` with region coordinates. Missing
+Files use `lod<N>/r.<x>.<y>.<z>.vxr` with region coordinates, and the empty
+`world.lock` beside them. Missing
 files and absent blocks allow generation. A corrupt file raises an error.
 
 ## VoxelStreamSQLite

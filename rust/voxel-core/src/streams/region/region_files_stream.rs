@@ -17,11 +17,17 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
     Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
 };
+use std::time::{Duration, Instant};
 
 mod conversion;
 
 const REGION_SIZE: i32 = 32;
 const MAX_CACHED_REGIONS: usize = 64;
+
+/// The empty file beside the region files whose exclusive lock makes a
+/// process the writer of the world. It is made at the first save, or when
+/// [`RegionFilesStream::lock_for_writing`] is called, and stays.
+pub const LOCK_FILE_NAME: &str = "world.lock";
 
 type RegionRegistry = HashMap<PathBuf, Weak<SharedRegionFile>>;
 
@@ -29,6 +35,191 @@ type RegionRegistry = HashMap<PathBuf, Weak<SharedRegionFile>>;
 // short-held registry lock lets the entry's own mutex serialize lazy open and
 // file I/O without serializing unrelated region files.
 static REGION_REGISTRY: OnceLock<Mutex<RegionRegistry>> = OnceLock::new();
+
+// One writer per world, across processes. Every writer of this process names
+// an entry of this registry by the canonical path of the world's lock file,
+// and the entry's open file holds the lock. The last writer to leave closes
+// the file under the registry's mutex, so a writer arriving at once is not
+// refused by a lock on its way out.
+type WorldWriterRegistry = HashMap<PathBuf, WorldWriterEntry>;
+static WORLD_WRITERS: OnceLock<Mutex<WorldWriterRegistry>> = OnceLock::new();
+
+struct WorldWriterEntry {
+    /// The writers alive in this process that name the entry.
+    users: usize,
+    /// The lock file: the lock is held while it is open, and goes when it
+    /// closes.
+    _file: std::fs::File,
+}
+
+/// How long a lock another holder has is asked for again before a writer is
+/// answered [`RegionError::Locked`]. A child process this one starts while
+/// it holds a world shares the lock from its `fork` to its `exec`, which
+/// closes the descriptor in the child: a world released and taken again in
+/// that instant would be refused by a child that holds it for a moment.
+const LOCK_RETRY_TIME: Duration = Duration::from_millis(20);
+const LOCK_RETRY_PAUSE: Duration = Duration::from_millis(1);
+
+/// The writer of one world. A stream holds it from its first save, or from
+/// [`RegionFilesStream::lock_for_writing`], until it closes, and so does each
+/// region file the stream opened for writing, so a save still in flight on a
+/// paging thread keeps the world after its stream is gone. Another `Arc` of
+/// one is another holder of the same lock, in this process; the process that
+/// holds the lock is refused nothing.
+#[derive(Debug)]
+struct WorldWriter {
+    /// The canonical path of the lock file: the key of its registry entry.
+    key: PathBuf,
+}
+
+/// The canonical path of `path`, which two paths to one file share; the
+/// path itself where it cannot be resolved yet.
+fn canonical_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Another holder of a lock this process has, if it has it.
+fn registry_user(lock_path: &Path) -> Option<PathBuf> {
+    let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = canonical_path(lock_path);
+    registry.get_mut(&key).map(|entry| {
+        entry.users += 1;
+        key
+    })
+}
+
+impl WorldWriter {
+    /// Take the world whose region files are in `regions_directory` for
+    /// writing. The first writer of this process makes the lock file if the
+    /// world has none and locks it exclusively; a lock another holder has
+    /// is asked for again for [`LOCK_RETRY_TIME`] and is then
+    /// [`RegionError::Locked`], and a file system that refuses the lock is
+    /// [`RegionError::Io`]: the world is not written without it. With the
+    /// lock taken, the region files of the world this process had open are
+    /// marked to be read again ([`discard_open_regions_of`]): they were
+    /// opened while another process could write it.
+    fn acquire(regions_directory: &Path) -> Result<Self, RegionError> {
+        let lock_path = regions_directory.join(LOCK_FILE_NAME);
+        std::fs::create_dir_all(regions_directory).map_err(|error| {
+            RegionError::Io(format!("create {}: {error}", regions_directory.display()))
+        })?;
+        let deadline = Instant::now() + LOCK_RETRY_TIME;
+        let file = loop {
+            if let Some(key) = registry_user(&lock_path) {
+                return Ok(Self { key });
+            }
+            // Locked outside the registry's mutex, through a file of this
+            // thread's own: a lock that is held holds no other world's
+            // writer up.
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .map_err(|error| {
+                    RegionError::Io(format!("open {}: {error}", lock_path.display()))
+                })?;
+            match try_lock_exclusive(&file) {
+                Ok(()) => break file,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    // Closed here, without a lock.
+                    drop(file);
+                    if Instant::now() >= deadline {
+                        return Err(RegionError::Locked(format!(
+                            "another process writes {}: its lock {} is held",
+                            regions_directory.display(),
+                            lock_path.display()
+                        )));
+                    }
+                    std::thread::sleep(LOCK_RETRY_PAUSE);
+                }
+                Err(error) => {
+                    return Err(RegionError::Io(format!(
+                        "lock {}: {error}",
+                        lock_path.display()
+                    )));
+                }
+            }
+        };
+        // This process is the writer from here on, and was not before the
+        // lock was taken: no stream of it holds the world open for writing.
+        // What it has open, it opened to read, while another process could
+        // write the world. Closed before the entry is there for the other
+        // threads of this process to write through.
+        discard_open_regions_of(regions_directory);
+        let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        // A world reached under two paths, such as its `regions/` opened as
+        // a world of its own, is one lock file, and so one entry.
+        let key = canonical_path(&lock_path);
+        if let Some(entry) = registry.get_mut(&key) {
+            // The file locked above is closed here, with its lock.
+            entry.users += 1;
+            return Ok(Self { key });
+        }
+        registry.insert(
+            key.clone(),
+            WorldWriterEntry {
+                users: 1,
+                _file: file,
+            },
+        );
+        Ok(Self { key })
+    }
+}
+
+impl Drop for WorldWriter {
+    fn drop(&mut self) {
+        let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = registry.get_mut(&self.key) {
+            entry.users -= 1;
+            if entry.users == 0 {
+                // Closed under the registry's mutex: the lock is gone before
+                // a writer that arrives next looks for it.
+                drop(registry.remove(&self.key));
+            }
+        }
+    }
+}
+
+/// Mark every region file of the world whose region files are in
+/// `regions_directory` that this process has open to be closed, and read
+/// again, at its next open ([`SharedRegionFile::mark_discarded`]). Opened
+/// while another process could write the world, such a file holds the world
+/// as it was then: a save through it would cut the file back to where its
+/// tables end, and take what the other process saved after with them.
+fn discard_open_regions_of(regions_directory: &Path) {
+    let world = canonical_path(regions_directory);
+    let registry = REGION_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+    let registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
+    // Over the handles of every world, the dead ones of
+    // [`shared_region`] among them: freeing those is its pass, and taking a
+    // world is made no slower for it.
+    for (path, region) in registry.iter() {
+        if path.starts_with(&world) {
+            if let Some(region) = region.upgrade() {
+                region.mark_discarded();
+            }
+        }
+    }
+}
+
+/// The exclusive lock of a file, `flock` on Unix and `LockFileEx` on Windows,
+/// taken without waiting: [`io::ErrorKind::WouldBlock`] while another holds
+/// it. A target that has neither is left unlocked: nothing there takes the
+/// lock, and a world on it is written as it was, unguarded between processes.
+#[cfg(any(unix, windows))]
+fn try_lock_exclusive(file: &std::fs::File) -> io::Result<()> {
+    fs4::FileExt::try_lock(file).map_err(io::Error::from)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn try_lock_exclusive(_file: &std::fs::File) -> io::Result<()> {
+    Ok(())
+}
 
 // Serialize first-save format decisions across streams, including filesystem
 // aliases. Once committed, the forest format is immutable for live streams.
@@ -89,6 +280,17 @@ impl RegionKey {
 struct SharedRegionFile {
     path: PathBuf,
     file: Mutex<Option<RegionFile>>,
+    /// The writer of the world, held by a handle opened for writing from
+    /// then until the handle closes: with the region files the stream cached
+    /// gone, a save this handle is still making keeps the world locked.
+    writer: Mutex<Option<Arc<WorldWriter>>>,
+    /// Set when this process took the world for writing while the file was
+    /// open: the file was opened under another process's writing, and what
+    /// the handle holds of it may be from before that. The file is closed,
+    /// and read again, at the next open of the handle
+    /// ([`SharedRegionFile::open`]), be the handle in use at the moment or
+    /// not used since.
+    discard: AtomicBool,
 }
 
 impl SharedRegionFile {
@@ -96,21 +298,33 @@ impl SharedRegionFile {
         Self {
             path,
             file: Mutex::new(None),
+            writer: Mutex::new(None),
+            discard: AtomicBool::new(false),
         }
     }
 
+    /// Open the region file if it is not open, and read it again if it was
+    /// open from under another process's writing of the world
+    /// ([`SharedRegionFile::mark_discarded`]). An open the caller makes to
+    /// save, and so gives the writer of the world, keeps that writer until
+    /// the handle closes ([`Self::keep_writer`]). A save whose world is
+    /// another process's is refused by the stream before it comes here.
     fn open(
         &self,
         create_if_not_found: bool,
         format: RegionFormat,
         block_checksums: bool,
+        writer: Option<&Arc<WorldWriter>>,
     ) -> Result<bool, VoxelStreamError> {
         let mut file = self.lock();
+        if self.discard.swap(false, Ordering::AcqRel) {
+            *file = None;
+        }
         if file.is_some() {
             return Ok(true);
         }
 
-        match RegionFile::open_with_block_checksums(
+        let opened = match RegionFile::open_with_block_checksums(
             &self.path,
             create_if_not_found,
             format,
@@ -118,11 +332,54 @@ impl SharedRegionFile {
         ) {
             Ok(region) => {
                 *file = Some(region);
-                Ok(true)
+                true
             }
-            Err(RegionError::NotFound(_)) if !create_if_not_found => Ok(false),
-            Err(error) => Err(map_region_error(error, &self.path)),
+            Err(RegionError::NotFound(_)) if !create_if_not_found => false,
+            Err(error) => return Err(map_region_error(error, &self.path)),
+        };
+        if let Some(writer) = writer.filter(|_| opened) {
+            self.keep_writer(writer);
         }
+        Ok(opened)
+    }
+
+    /// Mark the file to be closed, and read again, at its next open: the
+    /// process has taken the world for writing, and the file was open from
+    /// before, when another process could write it. A use in flight goes on
+    /// to its end with the file as the handle read it; no handle in use
+    /// writes, for the process had the world for writing by no stream then.
+    /// Nothing waits on the handle's mutex here: one region's operation
+    /// holds that mutex, and keeps the writer of another region from its
+    /// first save for nothing.
+    fn mark_discarded(&self) {
+        self.discard.store(true, Ordering::Release);
+    }
+
+    /// Make the file's writes durable as far as the file goes, and roll back
+    /// a save of this handle that stands unfinished in it, but only for a
+    /// stream through whose world this process writes: the rollback is a
+    /// write, and a handle of a process that only reads writes nothing.
+    /// A file closed, or to be closed and read again, has nothing standing
+    /// of this handle's.
+    fn flush(&self, writing: bool) -> Result<(), RegionError> {
+        let mut file = self.lock();
+        if self.discard.swap(false, Ordering::AcqRel) {
+            *file = None;
+        }
+        match file.as_mut() {
+            Some(file) if writing => file.flush(),
+            Some(file) => file.sync(),
+            None => Ok(()),
+        }
+    }
+
+    /// Keep the writer of the world until the handle closes, for a file
+    /// that saves from now on.
+    fn keep_writer(&self, writer: &Arc<WorldWriter>) {
+        self.writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| writer.clone());
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<RegionFile>> {
@@ -170,6 +427,9 @@ pub struct RegionFilesStream {
     meta: Mutex<MetaState>,
     save_generator_output: AtomicBool,
     regions: Mutex<RegionCache>,
+    /// The writer of the world, from the first save, or from
+    /// [`Self::lock_for_writing`], until the stream closes.
+    writer: Mutex<Option<Arc<WorldWriter>>>,
     // Keep the forest registered for as long as a caller can use cached
     // file handles or layout metadata. Offline conversion needs sole access.
     _forest: Arc<Mutex<()>>,
@@ -229,7 +489,53 @@ impl RegionFilesStream {
             }),
             save_generator_output: AtomicBool::new(false),
             regions: Mutex::new(RegionCache::default()),
+            writer: Mutex::new(None),
         }
+    }
+
+    /// Take the world for writing: the exclusive lock of a `world.lock` file
+    /// beside the region files, `flock` on Unix and `LockFileEx` on Windows,
+    /// held until the stream and every region file it opened for writing
+    /// have closed. A stream takes it at its first save; this takes it
+    /// before, so a server learns at its start that another process has the
+    /// world, and not at its first save. A lock another holder keeps is
+    /// asked for again for 20 ms and is then [`RegionError::Locked`], and a
+    /// file system that refuses the lock is [`RegionError::Io`]: a world is
+    /// not written without the lock.
+    ///
+    /// The streams of one process share the lock: a world has one writer,
+    /// and the threads of a process are synchronized in memory. A process
+    /// that only reads takes nothing, is refused nothing, and writes
+    /// nothing: its flush writes nothing either, and it reads each region
+    /// file by the table it read when it opened the file. Taking the world
+    /// has the region files the process had open read again on their next
+    /// use, so a save after another process's is made with their tables as
+    /// they are now, and not cut back to where they ended before. The lock
+    /// is not guaranteed on NFS. A child this process starts while it holds
+    /// the world shares the lock until the child runs its program, which
+    /// closes the descriptor there; what the asking again is for. A child
+    /// that never runs one, as a daemon that forks and stays, keeps the lock
+    /// for as long as it lives: take a world after forking such a child.
+    pub fn lock_for_writing(&self) -> Result<(), RegionError> {
+        self.world_writer().map(|_| ())
+    }
+
+    /// The writer of the world this stream holds, taking it if it holds
+    /// none yet.
+    fn world_writer(&self) -> Result<Arc<WorldWriter>, RegionError> {
+        if let Some(writer) = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Ok(writer);
+        }
+        let taken = Arc::new(WorldWriter::acquire(&self.regions_directory)?);
+        // Two threads of a first save: the one that arrived first keeps
+        // its writer, and the other is released with its own.
+        let mut held = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(held.get_or_insert(taken).clone())
     }
 
     /// Make the terrain save into these files the blocks a generator fills.
@@ -532,22 +838,41 @@ impl RegionFilesStream {
         Some(region.clone())
     }
 
+    /// The region of `key`, opened if the stream has it not cached. An open
+    /// to save (`create_if_not_found`) is given the writer of the world, and
+    /// keeps it; one to load takes none, and a process that only reads is
+    /// refused nothing.
     fn get_or_open_region(
         &self,
         key: RegionKey,
         create_if_not_found: bool,
         format: RegionFormat,
+        writer: Option<&Arc<WorldWriter>>,
     ) -> Result<Option<Arc<SharedRegionFile>>, VoxelStreamError> {
         if let Some(region) = self.get_cached_region(key) {
+            // Opened to load before, and saved into from now on.
+            if let Some(writer) = writer {
+                region.keep_writer(writer);
+            }
+            // Closed when this process took the world, for it had the file
+            // open from under another's writing: opened again, and read
+            // again. A file gone meanwhile is a region that is not there.
+            if !region.open(create_if_not_found, format, self.block_checksums(), writer)? {
+                return Ok(None);
+            }
             return Ok(Some(region));
         }
 
         let current_path = self.region_path(key);
         let block_checksums = self.block_checksums();
         // The current layout is authoritative when both layouts exist.
-        if let Some(region) =
-            open_shared_region(current_path.clone(), false, format.clone(), block_checksums)?
-        {
+        if let Some(region) = open_shared_region(
+            current_path.clone(),
+            false,
+            format.clone(),
+            block_checksums,
+            writer,
+        )? {
             return Ok(Some(self.cache_region(key, region)));
         }
 
@@ -555,7 +880,7 @@ impl RegionFilesStream {
         // Creating the current path only after both probes prevents split data.
         if let Some(legacy_path) = self.legacy_region_path(key) {
             if let Some(region) =
-                open_shared_region(legacy_path, false, format.clone(), block_checksums)?
+                open_shared_region(legacy_path, false, format.clone(), block_checksums, writer)?
             {
                 return Ok(Some(self.cache_region(key, region)));
             }
@@ -574,7 +899,7 @@ impl RegionFilesStream {
                 lod_directory.display()
             ))
         })?;
-        let region = open_shared_region(current_path, true, format, block_checksums)?
+        let region = open_shared_region(current_path, true, format, block_checksums, writer)?
             .expect("create_if_not_found always returns a region or an error");
         Ok(Some(self.cache_region(key, region)))
     }
@@ -741,13 +1066,18 @@ impl RegionFilesStream {
         query: VoxelSaveQuery<'_>,
         encoded: Option<&[u8]>,
     ) -> StreamResult<()> {
+        // The world is taken before anything of this save reaches the
+        // directory: the meta of a first save is written into it too.
+        let writer = self
+            .world_writer()
+            .map_err(|error| map_region_error(error, &self.directory))?;
         let meta = self.persist_meta_from_block(query.voxel_buffer)?;
         let region_size = meta.region_size_blocks();
         let key =
             RegionKey::from_block_position(query.position_in_blocks, query.lod_index, region_size);
         let local_position = key.local_block_position(query.position_in_blocks, region_size);
         let region = self
-            .get_or_open_region(key, true, meta.to_region_format())?
+            .get_or_open_region(key, true, meta.to_region_format(), Some(&writer))?
             .expect("create_if_not_found always returns a region or an error");
         region
             .with_file(|file| {
@@ -805,7 +1135,7 @@ impl VoxelStream for RegionFilesStream {
         } else {
             RegionFormat::default()
         };
-        let Some(region) = self.get_or_open_region(key, false, format)? else {
+        let Some(region) = self.get_or_open_region(key, false, format, None)? else {
             return Ok(LoadResult::NotFound);
         };
         let result = region.with_file(|file| {
@@ -848,9 +1178,16 @@ impl VoxelStream for RegionFilesStream {
             .values()
             .map(|(region, _)| region.clone())
             .collect::<Vec<_>>();
+        // A stream through which this process writes rolls back what stands
+        // unfinished in its files; one that only reads writes nothing.
+        let writing = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
         flush_all(regions, |region| {
             region
-                .with_file(RegionFile::flush)
+                .flush(writing)
                 .map_err(|error| map_region_error(error, &region.path))
         })
     }
@@ -860,11 +1197,16 @@ impl VoxelStream for RegionFilesStream {
     }
 }
 
+/// The handle of the region file at `path`, opened if it is not open yet;
+/// `None` when there is no such file and `create_if_not_found` is false. An
+/// open to save gives the writer of the world, which the handle then keeps
+/// until it closes.
 fn open_shared_region(
     path: PathBuf,
     create_if_not_found: bool,
     format: RegionFormat,
     block_checksums: bool,
+    writer: Option<&Arc<WorldWriter>>,
 ) -> Result<Option<Arc<SharedRegionFile>>, VoxelStreamError> {
     // Never publish a lexical fallback: another alias may become resolvable
     // before this thread reaches `RegionFile::open`, yielding two handles.
@@ -881,7 +1223,7 @@ fn open_shared_region(
         return Ok(None);
     };
     let region = shared_region(path);
-    if region.open(create_if_not_found, format, block_checksums)? {
+    if region.open(create_if_not_found, format, block_checksums, writer)? {
         Ok(Some(region))
     } else {
         Ok(None)
@@ -1133,6 +1475,8 @@ fn map_region_error(error: RegionError, path: &Path) -> VoxelStreamError {
         RegionError::NotFound(message) | RegionError::Io(message) => {
             VoxelStreamError::Io(format!("region {}: {message}", path.display()))
         }
+        // Names the world and its lock file already, and no region.
+        RegionError::Locked(message) => VoxelStreamError::Io(format!("world locked: {message}")),
         RegionError::BadHeader(message) => {
             VoxelStreamError::CorruptData(format!("region {}: {message}", path.display()))
         }
@@ -1159,7 +1503,7 @@ fn map_region_error(error: RegionError, path: &Path) -> VoxelStreamError {
 mod tests {
     use super::{
         flush_all, format_for_block, open_shared_region, region_identity_path_with,
-        RegionFilesStream, RegionKey, REGION_REGISTRY, REGION_SIZE,
+        RegionFilesStream, RegionKey, LOCK_FILE_NAME, REGION_REGISTRY, REGION_SIZE, WORLD_WRITERS,
     };
     use crate::math::Vector3i;
     use crate::storage::{Allocator, ChannelId, VoxelBuffer};
@@ -1176,6 +1520,56 @@ mod tests {
     use std::time::{Duration, Instant};
 
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    /// The world a test of a second process is given, one variable for each
+    /// of them. Without its variable such a test returns at once: it has
+    /// something to do only in the process its parent starts.
+    const CHILD_WORLD_HELD: &str = "VOXEL_CORE_TEST_WORLD_HELD_BY_ANOTHER_PROCESS";
+    const CHILD_WORLD_RELEASED: &str = "VOXEL_CORE_TEST_WORLD_RELEASED";
+    const CHILD_WORLD_WRITTEN: &str = "VOXEL_CORE_TEST_WORLD_WRITTEN_BY_THE_CHILD";
+    const CHILD_WRITE_ROUND: &str = "VOXEL_CORE_TEST_CHILD_WRITE_ROUND";
+
+    /// The name the test binary lists the test `name` of this module under.
+    fn child_test(name: &str) -> String {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        format!("{module}::{name}")
+    }
+
+    /// Runs this test binary again, in a second process, with the test
+    /// `name` of this module alone in it and `world` for it in `variable`:
+    /// what it printed, and the code it ended with.
+    fn run_in_second_process(name: &str, variable: &str, world: &Path) -> (String, Option<i32>) {
+        run_in_second_process_with(name, &[(variable, world.as_os_str())])
+    }
+
+    /// [`run_in_second_process`] with every variable of `environment` set.
+    fn run_in_second_process_with(
+        name: &str,
+        environment: &[(&str, &std::ffi::OsStr)],
+    ) -> (String, Option<i32>) {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args([
+            child_test(name).as_str(),
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ]);
+        for (variable, value) in environment {
+            command.env(variable, value);
+        }
+        let output = command.output().unwrap();
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            output.status.code(),
+        )
+    }
+
+    /// What a test of a second process ends with when the world refused it:
+    /// it prints why, and ends with 7.
+    fn refused_in_child(error: impl std::fmt::Display) -> ! {
+        println!("REFUSED: {error}");
+        std::process::exit(7);
+    }
 
     struct TestDir(PathBuf);
 
@@ -1883,6 +2277,7 @@ mod tests {
             false,
             format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
             false,
+            None,
         )
         .unwrap();
 
@@ -1922,6 +2317,7 @@ mod tests {
             true,
             format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
             false,
+            None,
         ) {
             Err(error) => error,
             Ok(_) => panic!("creation must not publish a region without a resolved parent"),
@@ -2021,12 +2417,14 @@ mod tests {
         let format = format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap();
 
         save(&first, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+        let first_writer = first.world_writer().unwrap();
+        let second_writer = second.world_writer().unwrap();
         let first_region = first
-            .get_or_open_region(key, true, format.clone())
+            .get_or_open_region(key, true, format.clone(), Some(&first_writer))
             .unwrap()
             .unwrap();
         let second_region = second
-            .get_or_open_region(key, true, format)
+            .get_or_open_region(key, true, format, Some(&second_writer))
             .unwrap()
             .unwrap();
         assert!(
@@ -2257,6 +2655,7 @@ mod tests {
                 first_key,
                 true,
                 format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
+                None,
             )
             .unwrap()
             .unwrap();
@@ -2278,6 +2677,412 @@ mod tests {
             matches!(result, Ok(Ok(()))),
             "a different region was blocked by an unrelated region lock: {result:?}"
         );
+    }
+
+    /// The child of the `lock_` tests of a second process, in a world its
+    /// parent has for writing: it reads the world, for a reader is refused
+    /// nothing, then is refused a save. Prints `LOCKED` and ends with 3;
+    /// with another answer, prints it and ends with a code of its own.
+    #[test]
+    fn lock_child_cannot_save_into_a_world_another_process_writes() {
+        let Some(directory) = std::env::var_os(CHILD_WORLD_HELD) else {
+            return;
+        };
+        let stream = RegionFilesStream::new(PathBuf::from(directory));
+        // A world the parent gave a block holds it; one it gave none has
+        // no block to read.
+        match load(&stream, Vector3i::zero(), 0) {
+            Ok((LoadResult::NotFound, _)) => {}
+            Ok((LoadResult::Found, block))
+                if block.get_voxel(1, 2, 3, ChannelId::Type.index()) == 1 => {}
+            read => {
+                println!("UNREADABLE: {read:?}");
+                std::process::exit(5);
+            }
+        }
+        match save(&stream, Vector3i::new(1, 0, 0), 0, &sample_block(2)) {
+            Err(VoxelStreamError::Io(message)) if message.starts_with("world locked:") => {
+                println!("LOCKED");
+                std::process::exit(3);
+            }
+            Err(error) => {
+                println!("REFUSED OTHERWISE: {error}");
+                std::process::exit(4);
+            }
+            Ok(()) => {
+                println!("SAVED INTO A LOCKED WORLD");
+                std::process::exit(6);
+            }
+        }
+    }
+
+    /// The child of the `lock_` tests of a second process, in a world its
+    /// parent has closed: its save goes through. Prints `SAVED`.
+    #[test]
+    fn lock_child_saves_into_the_world_once_its_writer_closed() {
+        let Some(directory) = std::env::var_os(CHILD_WORLD_RELEASED) else {
+            return;
+        };
+        let stream = RegionFilesStream::new(PathBuf::from(directory));
+        match save(&stream, Vector3i::new(1, 0, 0), 0, &sample_block(2)) {
+            Ok(()) => {
+                stream.flush().unwrap();
+                println!("SAVED");
+            }
+            Err(error) => {
+                println!("REFUSED: {error}");
+                std::process::exit(7);
+            }
+        }
+    }
+
+    /// One writer per world, across processes. The first save makes the
+    /// lock file beside the region files and holds it; the same test binary
+    /// in a second process reads the world and is refused a save; and once
+    /// the writer closed the world, that process saves into it, and the
+    /// parent opens it for writing again.
+    #[test]
+    fn lock_keeps_a_second_process_out_of_the_world_until_its_writer_closes() {
+        let dir = TestDir::new();
+        let writer = RegionFilesStream::new(dir.path().to_path_buf());
+        save(&writer, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+        writer.flush().unwrap();
+        assert!(
+            dir.path().join(LOCK_FILE_NAME).is_file(),
+            "the first save makes the lock file beside the region files"
+        );
+
+        let (printed, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            dir.path(),
+        );
+        assert!(printed.contains("LOCKED"), "the child printed: {printed}");
+        assert_eq!(code, Some(3), "the child printed: {printed}");
+        assert_eq!(
+            load(&writer, Vector3i::new(1, 0, 0), 0).unwrap().0,
+            LoadResult::NotFound,
+            "the refused save left a block in the world"
+        );
+
+        // The writer closes the world: the second process saves into it.
+        drop(writer);
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            dir.path(),
+        );
+        assert!(printed.contains("SAVED"), "the child printed: {printed}");
+        assert_eq!(code, Some(0), "the child printed: {printed}");
+
+        let reopened = RegionFilesStream::new(dir.path().to_path_buf());
+        let (result, block) = load(&reopened, Vector3i::new(1, 0, 0), 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 2);
+        save(&reopened, Vector3i::new(2, 0, 0), 0, &sample_block(3)).unwrap();
+    }
+
+    /// The child of the `lock_` tests of a second process, in a world its
+    /// parent has only read: the world is free, so it takes it and saves
+    /// twenty blocks into the first region. Prints `SAVED`.
+    #[test]
+    fn lock_child_writes_blocks_into_the_world_the_parent_read() {
+        let (Some(directory), Some(round)) = (
+            std::env::var_os(CHILD_WORLD_WRITTEN),
+            std::env::var_os(CHILD_WRITE_ROUND),
+        ) else {
+            return;
+        };
+        let round = round
+            .to_str()
+            .and_then(|round| round.parse::<u64>().ok())
+            .unwrap_or_else(|| std::process::exit(8));
+        let stream = RegionFilesStream::new(PathBuf::from(directory));
+        if let Err(error) = stream.lock_for_writing() {
+            refused_in_child(error);
+        }
+        for x in 1..=20 {
+            let block = sample_block(100 * round + x as u64);
+            if let Err(error) = save(&stream, Vector3i::new(x, 0, 0), 0, &block) {
+                refused_in_child(error);
+            }
+        }
+        stream.flush().unwrap();
+        println!("SAVED");
+    }
+
+    /// A process that read the world holds its region files open as they
+    /// were then. Another process takes the world, saves into those files
+    /// and closes it, and the first saves a block of its own: taking the
+    /// world closes the files the process had read, and they are read again
+    /// on their next use, so the save lands after the other process's and
+    /// the region keeps every block. Through the stream that read, and
+    /// through another stream of the process, which shares its files.
+    #[test]
+    fn lock_reopens_the_region_files_the_process_read_before_another_process_wrote() {
+        /// The blocks the child saves into the first region in a round.
+        const CHILD_BLOCKS: i32 = 20;
+
+        let dir = TestDir::new();
+        let mut expected = std::collections::HashMap::from([(0, 7)]);
+        {
+            let first = RegionFilesStream::new(dir.path().to_path_buf());
+            save(&first, Vector3i::zero(), 0, &sample_block(7)).unwrap();
+            first.flush().unwrap();
+        }
+
+        for round in 1..=2u64 {
+            let reader = RegionFilesStream::new(dir.path().to_path_buf());
+            let (result, _) = load(&reader, Vector3i::zero(), 0).unwrap();
+            assert_eq!(result, LoadResult::Found);
+            let (printed, code) = run_in_second_process_with(
+                "lock_child_writes_blocks_into_the_world_the_parent_read",
+                &[
+                    (CHILD_WORLD_WRITTEN, dir.path().as_os_str()),
+                    (CHILD_WRITE_ROUND, std::ffi::OsStr::new(&round.to_string())),
+                ],
+            );
+            assert!(
+                printed.contains("SAVED"),
+                "round {round}, the child printed: {printed}"
+            );
+            assert_eq!(code, Some(0), "round {round}, the child printed: {printed}");
+            for x in 1..=CHILD_BLOCKS {
+                expected.insert(x, 100 * round + x as u64);
+            }
+            // The reading stream keeps the table it read when it opened the
+            // file: in round 1, a block the child added since is in none of
+            // its entries.
+            if round == 1 {
+                assert_eq!(
+                    load(&reader, Vector3i::new(1, 0, 0), 0).unwrap().0,
+                    LoadResult::NotFound,
+                    "a block another process added, read by a stream that had the file open"
+                );
+            }
+            // Its flush writes nothing, the world being none of its process's
+            // to write: the child's block is in the file as it saved it.
+            reader.flush().unwrap();
+            let mut file = RegionFile::open(&dir.path().join("lod0/r.0.0.0.vxr"), false).unwrap();
+            let mut saved_by_child = VoxelBuffer::new(Allocator::Default);
+            file.load_block(Vector3i::new(1, 0, 0), &mut saved_by_child)
+                .unwrap();
+            assert_eq!(
+                saved_by_child.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                100 * round + 1,
+                "round {round}: after the flush of a stream that only read"
+            );
+
+            // Round 1 saves through the stream that read; round 2 through
+            // another one, over the files the reading stream holds.
+            let other = (round != 1).then(|| RegionFilesStream::new(dir.path().to_path_buf()));
+            let own = 29 + round as i32;
+            let saved = save(
+                other.as_ref().unwrap_or(&reader),
+                Vector3i::new(own, 0, 0),
+                0,
+                &sample_block(own as u64),
+            );
+            saved.unwrap_or_else(|error| {
+                panic!("round {round}, the save after the child's: {error}")
+            });
+            expected.insert(own, own as u64);
+
+            // Taking the world made the stream that read read its file
+            // again: the child's blocks are in its table now.
+            let through = other.as_ref().unwrap_or(&reader);
+            let (result, block) = load(through, Vector3i::new(1, 0, 0), 0).unwrap();
+            assert_eq!(result, LoadResult::Found, "round {round}");
+            assert_eq!(
+                block.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                100 * round + 1
+            );
+            drop((other, reader));
+
+            // Every block of the region reads back as it was saved, through
+            // files opened now.
+            let reopened = RegionFilesStream::new(dir.path().to_path_buf());
+            for (x, value) in &expected {
+                let (result, block) = load(&reopened, Vector3i::new(*x, 0, 0), 0)
+                    .unwrap_or_else(|error| panic!("round {round}, block {x}: {error}"));
+                assert_eq!(result, LoadResult::Found, "round {round}, block {x}");
+                assert_eq!(
+                    block.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                    *value,
+                    "round {round}, block {x}"
+                );
+            }
+            drop(reopened);
+        }
+    }
+
+    /// The lock is the stream's and that of each region file it opened for
+    /// writing: a save still in flight keeps the world after its stream is
+    /// gone, and the world is free once that file closed.
+    #[test]
+    fn lock_is_kept_by_an_open_region_file_and_goes_when_it_closes() {
+        let dir = TestDir::new();
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        save(&stream, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+        stream.flush().unwrap();
+        let key = RegionKey::from_block_position(Vector3i::zero(), 0, REGION_SIZE);
+        let writer = stream.world_writer().unwrap();
+        let region = stream
+            .get_or_open_region(
+                key,
+                true,
+                format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
+                Some(&writer),
+            )
+            .unwrap()
+            .unwrap();
+        drop(stream);
+
+        let (printed, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            dir.path(),
+        );
+        assert_eq!(
+            code,
+            Some(3),
+            "its stream closed, with a region file still open for writing: {printed}"
+        );
+        drop((region, writer));
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            dir.path(),
+        );
+        assert_eq!(code, Some(0), "the last open region file closed: {printed}");
+    }
+
+    /// The lock can be taken before the first save, as a server does at its
+    /// start, and taking it again takes nothing more. It makes the directory
+    /// and the lock file, and no world file: a second process is refused all
+    /// the same, and saves once the lock is released.
+    #[test]
+    fn lock_can_be_taken_before_the_first_save() {
+        let dir = TestDir::new();
+        let world = dir.path().join("not-created-yet");
+        let stream = RegionFilesStream::new(world.clone());
+        stream.lock_for_writing().unwrap();
+        stream.lock_for_writing().unwrap();
+        assert!(world.join(LOCK_FILE_NAME).is_file());
+        assert!(
+            !world.join(META_FILE_NAME).is_file(),
+            "taking the lock wrote a world file"
+        );
+        let (printed, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            &world,
+        );
+        assert_eq!(code, Some(3), "the child printed: {printed}");
+        drop(stream);
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            &world,
+        );
+        assert_eq!(code, Some(0), "the child printed: {printed}");
+        let reopened = RegionFilesStream::new(world);
+        assert_eq!(
+            load(&reopened, Vector3i::new(1, 0, 0), 0).unwrap().0,
+            LoadResult::Found
+        );
+    }
+
+    /// A world the C++ module laid out, its regions under `regions/`, and
+    /// that directory opened as a world of its own are one lock file, so
+    /// one writer: the streams of this process are not refused each other,
+    /// and a second process is refused by either.
+    #[test]
+    fn lock_of_a_nested_world_is_the_lock_of_its_regions_directory() {
+        let dir = TestDir::new();
+        let regions = dir.path().join("regions");
+        std::fs::create_dir_all(regions.join("lod0")).unwrap();
+        let world = RegionFilesStream::new(dir.path().to_path_buf());
+        assert_eq!(world.regions_directory, regions.canonicalize().unwrap());
+        save(&world, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+        assert!(regions.join(LOCK_FILE_NAME).is_file());
+        let own = RegionFilesStream::new(regions.clone());
+        own.lock_for_writing().unwrap();
+        save(&own, Vector3i::new(1, 0, 0), 0, &sample_block(2)).unwrap();
+
+        let (_, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            &regions,
+        );
+        assert_eq!(code, Some(3));
+        drop((world, own));
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            &regions,
+        );
+        assert_eq!(code, Some(0), "the child printed: {printed}");
+    }
+
+    /// One process is one writer: its streams over a directory, reached
+    /// under either of two paths, and the threads of a first save take one
+    /// lock and are not refused each other, and the lock is gone once the
+    /// last of them closed.
+    #[test]
+    fn lock_is_one_for_the_streams_and_threads_of_a_process() {
+        const THREADS: usize = 16;
+
+        let dir = TestDir::new();
+        let directory = dir.path().join("world");
+        let alias = dir.path().join("elsewhere").join("..").join("world");
+        let streams: Vec<Arc<RegionFilesStream>> = [directory.clone(), alias]
+            .into_iter()
+            .map(|path| Arc::new(RegionFilesStream::new(path)))
+            .collect();
+        let start = Arc::new(Barrier::new(THREADS));
+        let threads: Vec<_> = (0..THREADS)
+            .map(|index| {
+                let stream = streams[index % 2].clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    let block = sample_block(index as u64 + 1);
+                    start.wait();
+                    save(
+                        &stream,
+                        Vector3i::new(index as i32, index as i32, 0),
+                        0,
+                        &block,
+                    )
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        for stream in &streams {
+            stream.flush().unwrap();
+        }
+        drop(streams);
+        let key = std::fs::canonicalize(directory.join(LOCK_FILE_NAME)).unwrap();
+        let registry = WORLD_WRITERS.get_or_init(Default::default);
+        assert!(
+            !registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(&key),
+            "the lock outlived the streams that held it"
+        );
+        let reopened = RegionFilesStream::new(directory);
+        for index in 0..THREADS {
+            let (result, block) =
+                load(&reopened, Vector3i::new(index as i32, index as i32, 0), 0).unwrap();
+            assert_eq!(result, LoadResult::Found);
+            assert_eq!(
+                block.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                index as u64 + 1
+            );
+        }
     }
 
     #[test]
@@ -2816,6 +3621,125 @@ mod tests {
             "  that save takes {:.2} ms; the save after it, into the file of version 4, {:.2} µs",
             micros(change) / 1e3,
             micros(after)
+        );
+    }
+
+    /// What opening a world for writing costs, in a directory of the
+    /// system's temporary ones: the lock of the world taken on a world that
+    /// has it, which opens `world.lock` and locks it, and released again,
+    /// which closes it; the same lock taken with the 64 region files of the
+    /// world open, as a process that read it has them, which adds the pass
+    /// over them; the first save into a world that has none, which makes
+    /// its meta and its first region file; the first save into each of 63
+    /// other regions, which opens a file; and a save into a region that is
+    /// open already. A build under `--release` prints the least of its
+    /// rounds; a debug build checks only that the blocks come back.
+    ///
+    /// Run: `cargo test --release -p voxel-core --lib time_of_locking -- --nocapture`
+    #[test]
+    fn time_of_locking_a_world_and_opening_its_regions() {
+        /// The regions a round saves into: as many as the stream keeps open.
+        const REGIONS: i32 = 64;
+        /// The rounds in a release build. The least of them is the time.
+        const ROUNDS: u32 = 200;
+        let others = u32::try_from(REGIONS - 1).unwrap();
+
+        let rounds = if cfg!(debug_assertions) { 1 } else { ROUNDS };
+        let mut taken = Duration::MAX;
+        let mut taken_open = Duration::MAX;
+        let mut released = Duration::MAX;
+        let mut world = Duration::MAX;
+        let mut opened = Duration::MAX;
+        let mut again = Duration::MAX;
+        for _ in 0..rounds {
+            // The lock of the world, taken and released by a stream that
+            // saves nothing.
+            let dir = TestDir::new();
+            let stream = RegionFilesStream::new(dir.path().to_path_buf());
+            let start = Instant::now();
+            stream.lock_for_writing().unwrap();
+            taken = taken.min(start.elapsed());
+            let start = Instant::now();
+            drop(stream);
+            released = released.min(start.elapsed());
+
+            // A world that has none yet: the directory, the meta and the
+            // first region file are made in the first save.
+            let dir = TestDir::new();
+            let start = Instant::now();
+            let stream = RegionFilesStream::new(dir.path().to_path_buf());
+            save(&stream, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+            stream.flush().unwrap();
+            drop(stream);
+            world = world.min(start.elapsed());
+
+            // The other regions, one save into each: its file is opened.
+            let stream = RegionFilesStream::new(dir.path().to_path_buf());
+            let start = Instant::now();
+            for index in 1..REGIONS {
+                let position = Vector3i::new(REGION_SIZE * index, 0, 0);
+                save(&stream, position, 0, &sample_block(index as u64 + 1)).unwrap();
+            }
+            opened = opened.min(start.elapsed() / others);
+
+            // The first region again, into a file that is open already.
+            let start = Instant::now();
+            for index in 1..REGIONS {
+                save(
+                    &stream,
+                    Vector3i::new(index, 1, 0),
+                    0,
+                    &sample_block(index as u64 + 1),
+                )
+                .unwrap();
+            }
+            again = again.min(start.elapsed() / others);
+            stream.flush().unwrap();
+            drop(stream);
+
+            let reopened = RegionFilesStream::new(dir.path().to_path_buf());
+            for index in 0..REGIONS {
+                let (result, block) =
+                    load(&reopened, Vector3i::new(REGION_SIZE * index, 0, 0), 0).unwrap();
+                assert_eq!(result, LoadResult::Found);
+                assert_eq!(
+                    block.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                    index as u64 + 1
+                );
+            }
+            for index in 1..REGIONS {
+                let (result, block) = load(&reopened, Vector3i::new(index, 1, 0), 0).unwrap();
+                assert_eq!(result, LoadResult::Found);
+                assert_eq!(
+                    block.get_voxel(1, 2, 3, ChannelId::Type.index()),
+                    index as u64 + 1
+                );
+            }
+            // The lock taken with the 64 region files of the world open, as
+            // a process that read it has them: the pass over them is in it.
+            let start = Instant::now();
+            reopened.lock_for_writing().unwrap();
+            taken_open = taken_open.min(start.elapsed());
+            drop(reopened);
+        }
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let micros = |time: Duration| time.as_secs_f64() * 1e6;
+        eprintln!(
+            "lock: taken on a world that has it, an open of world.lock and a lock: {:.2} µs; with its 64 region files open: {:.2} µs; released, a close: {:.2} µs",
+            micros(taken),
+            micros(taken_open),
+            micros(released)
+        );
+        eprintln!(
+            "world: the first save into a world that has none, which makes its meta and its first region file: {:.2} µs",
+            micros(world)
+        );
+        eprintln!(
+            "region: the first save into each of 63 regions, which opens its file: {:.2} µs; a save into a region that is open already: {:.2} µs",
+            micros(opened),
+            micros(again)
         );
     }
 

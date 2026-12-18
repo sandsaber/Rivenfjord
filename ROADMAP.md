@@ -139,7 +139,10 @@ a subset of Godot Variants under tag 32. It upgrades v2 and v3 **block
 payloads** in memory. The [region reader](rust/voxel-core/src/streams/region/region_file.rs)
 requires v3 **region containers**. Offline [layout conversion](doc/source/streams.md)
 can change region, sector and block sizes within that format. Terrain paging
-requires 16³ data blocks. Region files have no cross-process locking.
+requires 16³ data blocks. A world has one writer across processes: a save
+takes the exclusive lock of a `world.lock` file beside the region files and
+a second writing process is refused
+([streams](doc/source/streams.md#one-writer-per-world)).
 
 ### R8 — Build and verification
 
