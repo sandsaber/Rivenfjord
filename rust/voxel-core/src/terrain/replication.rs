@@ -6,7 +6,8 @@
 //!   one interest box per peer and, when polled for a peer, hands out a
 //!   snapshot of each edited block in that box whose revision the peer has
 //!   not had yet. A block the generator makes is never sent: the client makes
-//!   it the same way.
+//!   it the same way. The bytes of a block are made once per revision, for
+//!   every peer it goes to.
 //! - The **client** takes a snapshot through [`ReplicationClient`]. A block
 //!   its terrain holds is written in place. One it does not hold yet is kept
 //!   in a cache that answers the terrain's loads before its own stream, so
@@ -52,6 +53,11 @@ pub const DEFAULT_CLIENT_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// Changes the server keeps for the peers to catch up on. Beyond that, a
 /// peer that did not poll in time is shown every edited block instead.
 const MAX_RECORDED_CHANGES: usize = 1 << 16;
+
+/// Blocks whose bytes the server keeps for the peers that have yet to be
+/// shown them. A block is serialized once per revision, whatever the number
+/// of peers; past this many waiting at once, it is once per peer again.
+const MAX_KEPT_PAYLOADS: usize = MAX_RECORDED_CHANGES;
 
 /// A serialized block snapshot: one LOD0 block in the v4 serializer bytes
 /// (the same envelope region files store), with its server-side revision.
@@ -442,7 +448,8 @@ impl VoxelStream for RemoteBlockStream {
 }
 
 /// Server-side replication state: one interest box per peer, the edited
-/// blocks the terrain holds, and which of them each peer was sent.
+/// blocks the terrain holds, which of them each peer was sent, and the bytes
+/// of the blocks a peer was sent that another has yet to be.
 ///
 /// A poll does not walk the terrain. The edited blocks are looked for once
 /// after each change of the terrain, and what changed since is kept for the
@@ -453,6 +460,14 @@ pub struct ReplicationServer {
     /// The edited, resident blocks the last scan found, at the scan that saw
     /// them.
     edited: HashMap<Vector3i, EditedBlock>,
+    /// The bytes of the blocks of `edited`, by position and at the revision
+    /// they were made for. The first poll that sends a block at a revision
+    /// makes them; the polls for the other peers take them, until no peer has
+    /// yet to be shown the block at it.
+    payloads: HashMap<Vector3i, KeptPayload>,
+    /// The most blocks whose bytes are kept at once: [`MAX_KEPT_PAYLOADS`],
+    /// which a test lowers.
+    max_kept_payloads: usize,
     /// The blocks that came or changed at each scan, oldest first, until
     /// every peer has been shown them.
     changes: VecDeque<(u64, Vector3i)>,
@@ -465,6 +480,9 @@ pub struct ReplicationServer {
     scans: u32,
     #[cfg(test)]
     scan_count: usize,
+    /// How many blocks the polls serialized.
+    #[cfg(test)]
+    serialize_count: usize,
 }
 
 #[derive(Debug)]
@@ -473,9 +491,20 @@ struct EditedBlock {
     scan: u32,
 }
 
+/// The serializer bytes of a block at the revision they were made at. A block
+/// is sent at its latest revision only, so those of a revision that is over
+/// are kept for no one.
+#[derive(Debug)]
+struct KeptPayload {
+    revision: u64,
+    bytes: Vec<u8>,
+}
+
 /// What a peer was sent, and what it has yet to be shown.
 #[derive(Debug, Default)]
 struct PeerOutbound {
+    /// The peer's interest box, the one the finder holds for it.
+    area: Box3i,
     /// The revision each block in the peer's area was last sent at.
     sent: HashMap<(i32, i32, i32), u64>,
     /// The last change the peer was shown.
@@ -495,12 +524,16 @@ impl ReplicationServer {
             interests: VoxelAreaFinder::new(cell_size),
             peers: HashMap::new(),
             edited: HashMap::new(),
+            payloads: HashMap::new(),
+            max_kept_payloads: MAX_KEPT_PAYLOADS,
             changes: VecDeque::new(),
             next_change: 1,
             scanned: None,
             scans: 0,
             #[cfg(test)]
             scan_count: 0,
+            #[cfg(test)]
+            serialize_count: 0,
         }
     }
 
@@ -530,6 +563,7 @@ impl ReplicationServer {
         };
         if previous != Some(area) {
             let state = self.peers.entry(peer).or_default();
+            state.area = area;
             // What was sent is forgotten where the peer left, where nothing
             // more will be sent, and in the parts just entered, which are
             // sent again: the client may have dropped them since.
@@ -541,13 +575,22 @@ impl ReplicationServer {
             state.rescan = true;
             state.pending.clear();
         }
+        // What was kept for this peer alone in the parts it left is kept for
+        // no one now.
+        drop_unawaited_in(&exited, &mut self.payloads, &self.peers);
         Ok((entered, exited))
     }
 
-    /// Forget a peer. Its interest box goes with it.
+    /// Forget a peer. Its interest box goes with it, and so does what was
+    /// kept for that peer alone.
     pub fn remove_peer(&mut self, peer: AreaId) -> bool {
         self.peers.remove(&peer);
-        self.interests.remove(peer)
+        let removed = self.interests.remove(peer);
+        let Self {
+            payloads, peers, ..
+        } = self;
+        payloads.retain(|position, kept| a_peer_awaits(peers, *position, kept.revision));
+        removed
     }
 
     /// Produce snapshots for `terrain`: for each peer, every resident LOD0
@@ -577,18 +620,24 @@ impl ReplicationServer {
         peer: AreaId,
     ) -> Vec<BlockSnapshot> {
         self.refresh(terrain);
-        let Some(area) = self.interests.area(peer) else {
-            return Vec::new();
-        };
         // The number of the last change, which is none when there was none.
         let latest = self.next_change - 1;
         let Self {
             peers,
             edited,
             changes,
+            payloads,
+            max_kept_payloads,
+            #[cfg(test)]
+            serialize_count,
             ..
         } = self;
-        let state = peers.entry(peer).or_default();
+        // The peer's own bookkeeping is taken out for the poll: the other
+        // peers are asked who has yet to be shown a block while it runs.
+        let Some(mut state) = peers.remove(&peer) else {
+            return Vec::new();
+        };
+        let area = state.area;
         if state.rescan {
             state.pending.extend(
                 edited
@@ -624,8 +673,32 @@ impl ReplicationServer {
             {
                 continue;
             }
-            let Some(payload) = serialize_block(terrain, position) else {
-                continue;
+            // The bytes of a block are made once at a revision: the first
+            // peer to be shown it has them made, and they are kept for the
+            // peers that have yet to be.
+            let payload = match payloads.get(&position) {
+                Some(kept) if kept.revision == block.revision => kept.bytes.clone(),
+                _ => {
+                    let Some(bytes) = serialize_block(terrain, position) else {
+                        continue;
+                    };
+                    #[cfg(test)]
+                    {
+                        *serialize_count += 1;
+                    }
+                    if payloads.len() < *max_kept_payloads
+                        && a_peer_awaits(peers, position, block.revision)
+                    {
+                        payloads.insert(
+                            position,
+                            KeptPayload {
+                                revision: block.revision,
+                                bytes: bytes.clone(),
+                            },
+                        );
+                    }
+                    bytes
+                }
             };
             state.sent.insert(key, block.revision);
             out.push(BlockSnapshot {
@@ -635,7 +708,23 @@ impl ReplicationServer {
                 payload,
             });
         }
+        peers.insert(peer, state);
         drop_changes_everyone_saw(changes, peers);
+        // What was kept is kept no longer once no peer has yet to be shown it.
+        let Self {
+            payloads, peers, ..
+        } = self;
+        if !payloads.is_empty() {
+            for snapshot in &out {
+                let position = snapshot.position_in_blocks;
+                if payloads
+                    .get(&position)
+                    .is_some_and(|kept| !a_peer_awaits(peers, position, kept.revision))
+                {
+                    payloads.remove(&position);
+                }
+            }
+        }
         out
     }
 
@@ -658,6 +747,7 @@ impl ReplicationServer {
             edited,
             changes,
             next_change,
+            payloads,
             ..
         } = self;
         terrain
@@ -683,6 +773,12 @@ impl ReplicationServer {
         // A block that left, or that is no longer edited, has nothing to
         // send. A peer that queued it finds it gone when it gets to it.
         edited.retain(|_, block| block.scan == scan);
+        // Nor have its bytes at a revision that is over.
+        payloads.retain(|position, kept| {
+            edited
+                .get(position)
+                .is_some_and(|block| block.revision == kept.revision)
+        });
         if changes.len() > MAX_RECORDED_CHANGES {
             for peer in self.peers.values_mut() {
                 peer.rescan = true;
@@ -721,6 +817,50 @@ fn drop_changes_everyone_saw(
     };
     let seen = changes.partition_point(|(number, _)| *number <= oldest);
     changes.drain(..seen);
+}
+
+/// Whether a peer has yet to be shown the block at a revision: the block is
+/// in the peer's area, and the peer was not sent it at that revision. Such a
+/// peer is sent it at one of its polls.
+fn a_peer_awaits(peers: &HashMap<AreaId, PeerOutbound>, position: Vector3i, revision: u64) -> bool {
+    let key = (position.x, position.y, position.z);
+    peers.values().any(|state| {
+        state.area.contains_point(position)
+            && state.sent.get(&key).is_none_or(|sent| *sent < revision)
+    })
+}
+
+/// Drops the bytes kept, for the blocks of `left`, that no peer has yet to be
+/// shown. The parts are walked no further than one block more than there are
+/// kept: past that, every kept block is looked at instead, the shorter way
+/// to those among them that lie in `left`.
+fn drop_unawaited_in(
+    left: &[Box3i],
+    payloads: &mut HashMap<Vector3i, KeptPayload>,
+    peers: &HashMap<AreaId, PeerOutbound>,
+) {
+    let mut unawaited = Vec::new();
+    let mut looked = 0;
+    for position in left
+        .iter()
+        .flat_map(|part| part.iter_cells_zxy())
+        .take(payloads.len().saturating_add(1))
+    {
+        looked += 1;
+        if payloads
+            .get(&position)
+            .is_some_and(|kept| !a_peer_awaits(peers, position, kept.revision))
+        {
+            unawaited.push(position);
+        }
+    }
+    if looked > payloads.len() {
+        payloads.retain(|position, kept| a_peer_awaits(peers, *position, kept.revision));
+    } else {
+        for position in unawaited {
+            payloads.remove(&position);
+        }
+    }
 }
 
 /// Client-side application of snapshots, and the cache the terrain's stream
@@ -1638,6 +1778,185 @@ mod tests {
                 Some(snapshot.clone())
             );
         }
+    }
+
+    /// Edits one voxel of each block, which gives each a new revision.
+    fn edit_blocks(server: &mut VoxelTerrainCore, blocks: &[Vector3i]) {
+        for position in blocks {
+            assert!(server
+                .try_edit_voxel(9, *position, ChannelId::Sdf.index())
+                .unwrap()
+                .is_some());
+        }
+    }
+
+    /// 64 blocks apart from each other.
+    fn apart_blocks() -> Vec<Vector3i> {
+        (0..64)
+            .map(|i| Vector3i::new((i % 8) * 32 + 3, (i / 8) * 32 + 3, 3))
+            .collect()
+    }
+
+    #[test]
+    fn block_is_serialized_once_for_every_peer() {
+        // Regression: a poll serialized a block again for each peer it was
+        // sent to, so a server spent on that as many times as it has players.
+        let mut server = make_terrain(false);
+        let mut protocol = ReplicationServer::new(64);
+        let peers = [1, 2, 3, 4, 5, 6, 7, 8];
+        let area = Box3i::new(Vector3i::splat(-2), Vector3i::splat(600));
+        for peer in peers {
+            protocol.set_peer_area(peer, area).unwrap();
+        }
+        let blocks = apart_blocks();
+        for round in 1..=3 {
+            edit_blocks(&mut server, &blocks);
+            let frames: Vec<Vec<BlockSnapshot>> = peers
+                .iter()
+                .map(|peer| protocol.poll_outbound_for_peer(&server, *peer))
+                .collect();
+            for peer_frames in &frames {
+                assert_eq!(
+                    peer_frames.len(),
+                    blocks.len(),
+                    "every peer gets every block"
+                );
+            }
+            for peer_frames in &frames[1..] {
+                assert_eq!(
+                    peer_frames, &frames[0],
+                    "every peer gets the frames of the first"
+                );
+            }
+            for snapshot in &frames[0] {
+                assert_eq!(
+                    serialize_block(&server, snapshot.position_in_blocks).as_deref(),
+                    Some(snapshot.payload.as_slice()),
+                    "the bytes sent are those of the block"
+                );
+            }
+            // Once per revision for all the peers, and kept for no one after.
+            // A round edits the same blocks again: their new bytes are made,
+            // not taken from the round before.
+            assert_eq!(protocol.serialize_count, 64 * round);
+            assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        }
+    }
+
+    #[test]
+    fn bytes_kept_for_a_peer_go_once_it_has_them_or_is_gone() {
+        // The bytes made for a peer are kept while another has yet to be
+        // shown the block, and for no longer: not for a peer that was sent
+        // them, that left the block, or that is gone.
+        let server = make_terrain(true);
+        let mut protocol = ReplicationServer::new(8);
+        let block = Vector3i::zero();
+        let at = |position: Vector3i| Box3i::new(position, Vector3i::splat(1));
+        for peer in [1, 2, 3] {
+            protocol.set_peer_area(peer, at(block)).unwrap();
+        }
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 1).len(), 1);
+        assert_eq!(protocol.serialize_count, 1);
+        assert_eq!(
+            protocol.payloads.len(),
+            1,
+            "kept for the peers that have yet to be shown it"
+        );
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 2).len(), 1);
+        assert_eq!(protocol.serialize_count, 1, "taken, not made again");
+        assert_eq!(
+            protocol.payloads.len(),
+            1,
+            "still kept for the peer that is left"
+        );
+        // That peer leaves the block: one block left, found where it is.
+        protocol
+            .set_peer_area(3, at(block + Vector3i::new(40, 0, 0)))
+            .unwrap();
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+
+        // A peer that is gone is kept nothing for.
+        protocol.set_peer_area(4, at(block)).unwrap();
+        protocol.set_peer_area(5, at(block)).unwrap();
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 4).len(), 1);
+        assert_eq!(protocol.payloads.len(), 1);
+        assert!(protocol.remove_peer(5));
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+    }
+
+    #[test]
+    fn bytes_kept_for_a_peer_go_once_it_leaves_a_wider_area() {
+        // As above, for an area that leaves more blocks than there are kept:
+        // the kept are looked at, not every block left.
+        let server = make_terrain(true);
+        let mut protocol = ReplicationServer::new(8);
+        let near = Box3i::new(Vector3i::splat(-4), Vector3i::splat(8));
+        let far = Box3i::new(Vector3i::splat(40), Vector3i::splat(8));
+        protocol.set_peer_area(1, near).unwrap();
+        protocol.set_peer_area(2, near).unwrap();
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 1).len(), 1);
+        assert_eq!(protocol.payloads.len(), 1);
+        protocol.set_peer_area(2, far).unwrap();
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+    }
+
+    #[test]
+    fn bytes_are_kept_at_the_revision_they_were_made_at() {
+        // The block changes while a peer has yet to be shown it: the peer
+        // gets the new revision, in bytes made for it, not the ones kept before.
+        let mut server = make_terrain(true);
+        let mut protocol = ReplicationServer::new(8);
+        let area = Box3i::new(Vector3i::splat(-4), Vector3i::splat(8));
+        protocol.set_peer_area(1, area).unwrap();
+        protocol.set_peer_area(2, area).unwrap();
+        let first = protocol.poll_outbound_for_peer(&server, 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(protocol.payloads.len(), 1);
+        assert!(server
+            .try_edit_voxel(9, Vector3i::new(6, 6, 6), ChannelId::Sdf.index())
+            .unwrap()
+            .is_some());
+        protocol.refresh(&server);
+        assert!(
+            protocol.payloads.is_empty(),
+            "the bytes of a revision that is over are kept no longer"
+        );
+        let second = protocol.poll_outbound_for_peer(&server, 2);
+        assert_eq!(second.len(), 1);
+        assert!(second[0].block_revision > first[0].block_revision);
+        assert_eq!(
+            serialize_block(&server, Vector3i::zero()).as_deref(),
+            Some(second[0].payload.as_slice())
+        );
+        assert_eq!(protocol.serialize_count, 2);
+        // The first peer has yet to be shown the new revision, and takes the
+        // same bytes.
+        assert_eq!(protocol.payloads.len(), 1);
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 1), second);
+        assert_eq!(protocol.serialize_count, 2);
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+    }
+
+    #[test]
+    fn bytes_are_kept_for_so_many_blocks_only() {
+        // Past the limit a block is serialized again for each peer, as before
+        // anything was kept, and the frames are the same.
+        let mut server = make_terrain(false);
+        let mut protocol = ReplicationServer::new(64);
+        protocol.max_kept_payloads = 1;
+        let area = Box3i::new(Vector3i::splat(-2), Vector3i::splat(600));
+        protocol.set_peer_area(1, area).unwrap();
+        protocol.set_peer_area(2, area).unwrap();
+        let blocks = apart_blocks()[..3].to_vec();
+        edit_blocks(&mut server, &blocks);
+        let first = protocol.poll_outbound_for_peer(&server, 1);
+        assert_eq!(first.len(), 3);
+        assert_eq!(protocol.serialize_count, 3);
+        assert_eq!(protocol.payloads.len(), 1, "no more than the limit");
+        let second = protocol.poll_outbound_for_peer(&server, 2);
+        assert_eq!(second, first);
+        assert_eq!(protocol.serialize_count, 5, "two made again, one taken");
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
     }
 
     #[test]
