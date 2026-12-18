@@ -75,6 +75,14 @@ under the server terrain. This lets a dedicated server page the requested
 blocks without creating meshes. Removing the peer or taking the replicator
 out of the tree releases the viewer.
 
+A poll compresses a changed block once, not once per player. From the first
+peer a block is sent to, the server keeps its compressed bytes until every peer
+whose area holds the block has that revision, and each later peer takes them
+as they are. The bytes go once the last of these peers has them, when the
+block changes again, or when a peer that still needs them is removed or leaves
+the area. At most 65,536 blocks are kept at once; past that, a block is
+compressed again for each peer.
+
 ## `VoxelTerrainReplicator`
 
 | Member | Role | Behavior |
@@ -146,7 +154,9 @@ passes frames directly between servers and clients in one Godot process.
 It covers edits across block boundaries, revision deduplication, peer
 movement, delayed loading, invalid frames, role checks and cleanup.
 The [core tests](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/src/terrain/replication.rs)
-also exercise polling limits, cache eviction and snapshots racing with loads.
+also exercise polling limits, cache eviction, snapshots racing with loads,
+and that a block is compressed once for all its peers and kept only while one
+of them has yet to be sent it.
 
 Test delivery separately with your transport. Move a client across a block
 boundary, edit both blocks on the server, then leave and reenter the area.
