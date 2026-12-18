@@ -8,6 +8,7 @@
 //!
 //! ## Current
 //! - [`format`] — `RegionFormat`, `RegionBlockInfo`, on-disk constants.
+//! - [`checksum`] — the CRC-32C the header of a version 4 file carries.
 //! - [`region_file`] — [`region_file::RegionFile`] with header save/load,
 //!   sector allocation, `load_block`/`save_block`.
 //! - [`region_files_stream`] — thread-safe, LOD-aware filesystem stream with
@@ -18,12 +19,17 @@
 //!   in-place); only relevant for reading old saves.
 //! - **Cross-process file locking** (`file_utils.h`).
 
+pub mod checksum;
 pub mod forest_meta;
 pub mod format;
 pub mod region_file;
 pub mod region_files_stream;
 
+pub use checksum::crc32c;
 pub use forest_meta::{RegionForestMeta, META_FILE_NAME};
-pub use format::{RegionBlockInfo, RegionFormat, FILE_EXTENSION, FORMAT_VERSION, MAGIC};
-pub use region_file::{RegionError, RegionFile};
+pub use format::{
+    RegionBlockInfo, RegionFormat, FILE_EXTENSION, FORMAT_VERSION, FORMAT_VERSION_CHECKSUMMED,
+    MAGIC,
+};
+pub use region_file::{ChecksumPart, RegionError, RegionFile};
 pub use region_files_stream::RegionFilesStream;

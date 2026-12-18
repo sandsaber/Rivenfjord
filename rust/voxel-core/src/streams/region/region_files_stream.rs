@@ -1068,6 +1068,10 @@ fn map_region_error(error: RegionError, path: &Path) -> VoxelStreamError {
         RegionError::BadHeader(message) => {
             VoxelStreamError::CorruptData(format!("region {}: {message}", path.display()))
         }
+        RegionError::Checksum { part } => VoxelStreamError::CorruptData(format!(
+            "region {}: {part} checksum mismatch",
+            path.display()
+        )),
         RegionError::UnsupportedVersion(version) => VoxelStreamError::CorruptData(format!(
             "region {} has unsupported version {version}",
             path.display()
@@ -2276,6 +2280,73 @@ mod tests {
         let error = load(&stream, Vector3i::zero(), 0).unwrap_err();
 
         assert!(matches!(error, VoxelStreamError::CorruptData(_)));
+    }
+
+    #[test]
+    fn a_region_file_of_version_4_is_read_and_its_damaged_header_reported() {
+        use crate::streams::region::{
+            crc32c,
+            format::{FIXED_HEADER_DATA_SIZE, MAGIC_AND_VERSION_SIZE},
+            RegionBlockInfo, FORMAT_VERSION_CHECKSUMMED,
+        };
+
+        let dir = TestDir::new();
+        let block = sample_block(77);
+        let position = Vector3i::new(3, 0, 0);
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        save(&stream, position, 0, &block).unwrap();
+        stream.flush().unwrap();
+        drop(stream);
+
+        // What the stream wrote, as version 4 keeps it: the same file with
+        // the sum of its header after the header up to the palette.
+        let path = dir.path().join("lod0").join("r.0.0.0.vxr");
+        let v3 = std::fs::read(&path).unwrap();
+        assert_eq!(&v3[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
+        assert_eq!(
+            v3[MAGIC_AND_VERSION_SIZE + FIXED_HEADER_DATA_SIZE - 1],
+            0x00
+        );
+        let mut region = RegionFile::open(&path, false).unwrap();
+        let table = region.format().header_size_v3()
+            - region.header_block_count() * std::mem::size_of::<RegionBlockInfo>();
+        region.close().unwrap();
+        let mut proven = vec![FORMAT_VERSION_CHECKSUMMED];
+        proven.extend_from_slice(&v3[MAGIC_AND_VERSION_SIZE..table]);
+        let mut v4 = b"VXR_".to_vec();
+        v4.extend_from_slice(&proven);
+        v4.extend_from_slice(&crc32c(&proven).to_le_bytes());
+        v4.extend_from_slice(&v3[table..]);
+        std::fs::write(&path, &v4).unwrap();
+
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        let (result, loaded) = load(&stream, position, 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(loaded.get_voxel(1, 2, 3, ChannelId::Type.index()), 77);
+        // A block that was never saved is missing there as well.
+        assert_eq!(
+            load(&stream, Vector3i::new(5, 0, 0), 0).unwrap().0,
+            LoadResult::NotFound
+        );
+        stream.flush().unwrap();
+        drop(stream);
+        assert_eq!(std::fs::read(&path).unwrap(), v4);
+
+        // One flipped bit in the sector size of the format block, a value
+        // that would be taken for one the sum did not refuse it.
+        v4[MAGIC_AND_VERSION_SIZE + 12] ^= 0x01;
+        std::fs::write(&path, &v4).unwrap();
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        let error = load(&stream, position, 0).unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("header checksum mismatch")),
+            "{error}"
+        );
+        let error = save(&stream, position, 0, &block).unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("header checksum mismatch")),
+            "{error}"
+        );
     }
 
     #[test]
