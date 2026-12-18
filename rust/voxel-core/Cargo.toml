@@ -40,6 +40,13 @@ imbl = "=7.0.2"
 # calls. No C, so Android cross-compilation stays clean.
 fs4 = "1.1"
 
+# Portable four-lane floats (`wide::f32x4`: SSE2, NEON, wasm32, and a plain
+# array where there is neither) for the lane kernels of the noise
+# (`generators/noise_lanes.rs`), which give the bits of the crate's own
+# scalar API at four positions at once. Safe code on this side and on the
+# crate's public surface; no C, so Android/WASM cross-compilation stays clean.
+wide = "0.7.33"
+
 # Optional ZSTD support. Off by default so the default build stays pure-Rust;
 # enable for parity with the C++ CompressedData::COMPRESSION_ZSTD path. The
 # `zstd` crate bundles a C library, which is why it lives behind a feature.
@@ -108,4 +115,10 @@ harness = false
 # files in LZ4, and the block codec apart.
 [[bench]]
 name = "streams_bench"
+harness = false
+
+# The four-lane kernel of the 2D OpenSimplex2 noise against the scalar API of
+# the crate, on the coordinates of a block.
+[[bench]]
+name = "noise_lanes_bench"
 harness = false
