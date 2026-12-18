@@ -8,11 +8,11 @@
 //! This is the integration test the audit recommended as the validation
 //! milestone for Phase 4's algorithmic core.
 //!
-//! It also holds the compiled graph generator to the scalar path of its
-//! noise nodes: the same blocks on the lane kernels of the noise and off
-//! them, voxel for voxel.
+//! It also holds the compiled graph generator, the simple generators and the
+//! range analysis to the scalar path of their noise: the same blocks and the
+//! same ranges on the lane kernels of the noise and off them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use voxel_core::engine::MeshingDependency;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
 use voxel_core::generators::graph::{Graph, GraphGenerator, GraphPort, NodeKind};
@@ -318,6 +318,17 @@ impl Drop for LanesAsTheyWere {
     }
 }
 
+/// The switch of the noise lanes, for the tests that turn it: one at a time,
+/// or the block one test fills with it off is the block another begins by
+/// asserting it is on for.
+static LANES_SWITCH: Mutex<()> = Mutex::new(());
+
+fn lanes_switch() -> std::sync::MutexGuard<'static, ()> {
+    LANES_SWITCH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
     // The compiled path samples a `Noise2D` or `Noise3D` node four voxels at
@@ -328,6 +339,7 @@ fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
     // A patch of four blocks by four at each of four heights.
     const PATCH: i32 = 4;
     const HEIGHTS: [i32; 4] = [-24, -8, 8, 24];
+    let _switch = lanes_switch();
     assert!(
         set_noise_lanes(true),
         "the lanes are on unless a test turns them off"
@@ -390,4 +402,188 @@ fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
     );
     assert_eq!(voxels, 64 * 16 * 16 * 16);
     assert_eq!(different, 0, "the first voxel that differs: {first:?}");
+}
+
+#[test]
+fn simple_generators_give_the_same_bits_with_and_without_lanes() {
+    // `Noise` samples four rows of a column at a time, `HeightmapNoise` four
+    // columns of a row, and the cell value a range is read at takes the
+    // corners of its box four at a time, through the lane kernels of the
+    // noise. With the lanes off, every sample is one call of the crate's: the
+    // blocks and the ranges come out the same, in the same bits.
+    const SIZE: i32 = 16;
+    // A patch of four blocks by four at each of four heights.
+    const PATCH: i32 = 4;
+    const HEIGHTS: [i32; 4] = [-24, -8, 8, 24];
+    use fastnoise_lite::{CellularDistanceFunction, CellularReturnType, NoiseType};
+    use voxel_core::generators::simple::{Curve, HeightmapNoise, Noise};
+    use voxel_core::math::Interval;
+
+    let _switch = lanes_switch();
+    set_noise_lanes(true);
+    // The simple noise with the frequency of `benches/generator_bench.rs`,
+    // on the SDF and on a blocky channel; the heightmap of a 2D noise without
+    // a curve and with one.
+    let noise = NoiseConfig {
+        frequency: Some(0.01),
+        ..NoiseConfig::default()
+    };
+    let mut smooth = Noise::default();
+    smooth.set_noise_config(&noise);
+    let mut blocky = Noise::default();
+    blocky.set_channel(ChannelId::Type);
+    blocky.set_noise_config(&noise);
+    let ground = NoiseConfig {
+        seed: Some(-9),
+        frequency: Some(0.03),
+        ..NoiseConfig::default()
+    };
+    let plain = HeightmapNoise {
+        noise_config: ground.clone(),
+        ..Default::default()
+    };
+    let mut curved = HeightmapNoise {
+        noise_config: ground,
+        ..Default::default()
+    };
+    curved.set_curve(Some(Curve::from_points(vec![1.0, 0.25, 0.75, 0.0])));
+    let sdf = ChannelId::Sdf.index();
+    let generators: [(&str, &dyn VoxelGenerator, usize); 4] = [
+        ("Noise", &smooth, sdf),
+        (
+            "Noise on a blocky channel",
+            &blocky,
+            ChannelId::Type.index(),
+        ),
+        ("HeightmapNoise", &plain, sdf),
+        ("HeightmapNoise with a curve", &curved, sdf),
+    ];
+    let mut format = VoxelFormat::new();
+    // The SDF at its full width: a voxel compared is the whole `f32` of it.
+    format.depths[sdf] = ChannelDepth::Bit32;
+    let fill = |generator: &dyn VoxelGenerator, origin: Vector3i, channel: usize| {
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(SIZE));
+        format.configure_buffer(&mut buffer);
+        generator.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin,
+            lod: 0,
+        });
+        let mut voxels = Vec::new();
+        for y in 0..SIZE {
+            for z in 0..SIZE {
+                for x in 0..SIZE {
+                    voxels.push(buffer.get_voxel(x, y, z, channel));
+                }
+            }
+        }
+        voxels
+    };
+    let origins: Vec<Vector3i> = HEIGHTS
+        .iter()
+        .flat_map(|&height| {
+            (0..PATCH).flat_map(move |dz| {
+                (0..PATCH).map(move |dx| Vector3i::new(1000 + dx * SIZE, height, 1000 + dz * SIZE))
+            })
+        })
+        .collect();
+    assert_eq!(origins.len(), 64);
+
+    // The range of the cell value over each block's box and over a small box
+    // at the corner of it, which lies in one cell, of both distances whose
+    // cells are convex: the corners are what the range looks at.
+    let cells = [
+        CellularDistanceFunction::Euclidean,
+        CellularDistanceFunction::EuclideanSq,
+    ]
+    .map(|distance| NoiseConfig {
+        seed: Some(23),
+        frequency: Some(0.07),
+        noise_type: Some(NoiseType::Cellular),
+        fractal_type: Some(fastnoise_lite::FractalType::None),
+        cellular_distance_function: Some(distance),
+        cellular_return_type: Some(CellularReturnType::CellValue),
+        ..NoiseConfig::default()
+    });
+    let boxes: Vec<[Interval; 3]> = origins
+        .iter()
+        .flat_map(|origin| {
+            let corner = [origin.x, origin.y, origin.z].map(|from| from as f32 + 0.137);
+            [SIZE as f32, 1e-3].map(|side| {
+                std::array::from_fn(|axis| Interval::new(corner[axis], corner[axis] + side))
+            })
+        })
+        .collect();
+    let ranges = |config: &NoiseConfig| -> Vec<[u32; 4]> {
+        boxes
+            .iter()
+            .map(|[x, y, z]| {
+                let two = config.range_2d(*x, *y);
+                let three = config.range_3d(*x, *y, *z);
+                [
+                    two.min.to_bits(),
+                    two.max.to_bits(),
+                    three.min.to_bits(),
+                    three.max.to_bits(),
+                ]
+            })
+            .collect()
+    };
+
+    let lanes: Vec<Vec<u64>> = generators
+        .iter()
+        .flat_map(|&(_, generator, channel)| {
+            origins
+                .iter()
+                .map(move |&origin| fill(generator, origin, channel))
+        })
+        .collect();
+    let lane_ranges: Vec<Vec<[u32; 4]>> = cells.iter().map(ranges).collect();
+
+    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    let scalar: Vec<Vec<u64>> = generators
+        .iter()
+        .flat_map(|&(_, generator, channel)| {
+            origins
+                .iter()
+                .map(move |&origin| fill(generator, origin, channel))
+        })
+        .collect();
+    let scalar_ranges: Vec<Vec<[u32; 4]>> = cells.iter().map(ranges).collect();
+
+    let mut voxels = 0;
+    let mut different = 0;
+    let mut first = None;
+    for (index, (lanes, scalar)) in lanes.iter().zip(&scalar).enumerate() {
+        for (at, (lanes, scalar)) in lanes.iter().zip(scalar).enumerate() {
+            voxels += 1;
+            if lanes != scalar {
+                different += 1;
+                first = first.or(Some((index, at, *lanes, *scalar)));
+            }
+        }
+    }
+    println!(
+        "{voxels} voxels of {} blocks, {different} different",
+        origins.len() * generators.len()
+    );
+    assert_eq!(voxels, 4 * 64 * 16 * 16 * 16);
+    assert_eq!(different, 0, "the first voxel that differs: {first:?}");
+
+    // Both ends of it are met: boxes that lie in one cell and boxes that
+    // cross cells.
+    let mut one_value = 0;
+    for (lanes, scalar) in lane_ranges.iter().zip(&scalar_ranges) {
+        for (lanes, scalar) in lanes.iter().zip(scalar) {
+            assert_eq!(lanes, scalar);
+            one_value +=
+                usize::from(lanes[0] == lanes[1] && lanes[0] != f32::NEG_INFINITY.to_bits());
+        }
+    }
+    let boxes_checked = lane_ranges.iter().map(Vec::len).sum::<usize>();
+    println!("{boxes_checked} boxes, {one_value} in one cell");
+    assert!(
+        one_value > 0,
+        "no box lies in one cell: the corners are never held to one value"
+    );
 }
