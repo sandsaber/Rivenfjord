@@ -92,3 +92,15 @@ harness = false
 [[bench]]
 name = "generator_bench"
 harness = false
+
+# The builtin meshers on blocks of the fjord of the demo: blocky on a library
+# of its palette, cubes greedy and simple, transvoxel on levels 1 to 3.
+[[bench]]
+name = "meshers_bench"
+harness = false
+
+# A block and a region of 4³ blocks saved and loaded through the region
+# files in LZ4, and the block codec apart.
+[[bench]]
+name = "streams_bench"
+harness = false
