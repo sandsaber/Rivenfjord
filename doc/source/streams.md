@@ -107,7 +107,8 @@ uses Rust-generated fixtures. It does not certify every external C++ world.
 
 ### Recovering a failed block write
 
-The region format stays at VXR v3. Adding a block or overwriting one with
+New region files are written in VXR v3, which earlier builds and the C++
+module write and read as well. Adding a block or overwriting one with
 the same number of sectors temporarily appends an undo record. If the
 write fails, the stream keeps serving the previously committed block.
 The next write, explicit flush or close retries the rollback. Leave the
@@ -119,6 +120,20 @@ region. A full drive can prevent even a small edit from being saved.
 Keep one writer process per world. These checks cover rejected and partial
 writes. They do not guarantee durability after power loss or a single atomic
 transaction spanning terrain and game-specific files.
+
+### Damaged files
+
+A file of VXR v4 is read as well. It differs from v3 by one `uint32` that
+follows the palette of its header, or the byte that says there is none: a
+CRC-32C over the bytes from the version to there, which state the format
+of every block. A header that does not match its sum is refused as corrupt
+data (`header checksum mismatch`) before any of its values is used, so a
+flipped bit in the block size, the region size, a channel depth or the
+sector size cannot pass for another valid format. The block table and the
+block payloads are not under the sum. This build writes v3 and keeps v4
+when it rewrites the header of such a file. The sum finds damage, as a
+failing drive or a broken copy leaves it. It is not a signature: bytes
+changed on purpose under a recalculated sum are not detected.
 
 ### Converting a world
 

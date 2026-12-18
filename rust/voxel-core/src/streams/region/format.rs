@@ -11,8 +11,21 @@ use crate::storage::{ChannelDepth, VoxelBuffer};
 /// File extension for region files. Matches `RegionFormat::FILE_EXTENSION`.
 pub const FILE_EXTENSION: &str = "vxr";
 
-/// Latest on-disk version, written by [`super::region_file::RegionFile`].
+/// On-disk version of a new file, the one [`super::region_file::RegionFile`]
+/// writes. Earlier builds and the C++ module write it too, and read what this
+/// one does.
 pub const FORMAT_VERSION: u8 = 3;
+
+/// On-disk version 4: the header of version 3 with a checksum after its
+/// palette, a little-endian CRC-32C ([`super::checksum`]) of the bytes from
+/// the version to the end of the palette. The block table follows it as in
+/// version 3. Such a file is read, and keeps its version when it is written;
+/// a new file is not made in it.
+pub const FORMAT_VERSION_CHECKSUMMED: u8 = 4;
+
+/// Size of the checksum a file of version [`FORMAT_VERSION_CHECKSUMMED`]
+/// keeps after its palette.
+pub const HEADER_CHECKSUM_SIZE: usize = 4;
 
 /// ASCII magic at the start of every region file. Matches `FORMAT_REGION_MAGIC`.
 pub const MAGIC: &[u8; 4] = b"VXR_";
@@ -244,6 +257,21 @@ impl RegionFormat {
             })
             .ok_or(RegionFormatError::HeaderSizeOverflow)
     }
+
+    /// Byte offset where block data begins in a file of `version`: the end of
+    /// its header. Version 4 keeps its checksum between the palette and the
+    /// block table. `None` also answers a version this build does not read,
+    /// and a size that does not fit a `usize`.
+    pub fn header_size_of(&self, version: u8) -> Option<usize> {
+        let size = self.header_size_v3_checked().ok()?;
+        if version == FORMAT_VERSION {
+            Some(size)
+        } else if version == FORMAT_VERSION_CHECKSUMMED {
+            size.checked_add(HEADER_CHECKSUM_SIZE)
+        } else {
+            None
+        }
+    }
 }
 
 /// Location and size of one block within the data area. Ported from
@@ -446,5 +474,28 @@ mod tests {
         f.palette = Some([Color8::new(0, 0, 0, 0); 256]);
         let with = f.header_size_v3();
         assert_eq!(with - without, PALETTE_SIZE_IN_BYTES);
+    }
+
+    #[test]
+    fn header_size_of_a_version_includes_its_checksum() {
+        let f = RegionFormat::default();
+        assert_eq!(f.header_size_of(FORMAT_VERSION), Some(f.header_size_v3()));
+        assert_eq!(
+            f.header_size_of(FORMAT_VERSION_CHECKSUMMED),
+            Some(f.header_size_v3() + HEADER_CHECKSUM_SIZE)
+        );
+        // Neither an older version nor one this build does not know.
+        assert_eq!(f.header_size_of(2), None);
+        assert_eq!(f.header_size_of(5), None);
+    }
+
+    #[test]
+    fn header_size_of_an_invalid_format_is_none() {
+        let invalid = RegionFormat {
+            region_size: Vector3i::new(-1, 16, 16),
+            ..RegionFormat::default()
+        };
+        assert_eq!(invalid.header_size_of(FORMAT_VERSION), None);
+        assert_eq!(invalid.header_size_of(FORMAT_VERSION_CHECKSUMMED), None);
     }
 }

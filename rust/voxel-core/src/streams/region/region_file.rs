@@ -15,8 +15,11 @@ use std::path::Path;
 use crate::io::voxel_file::{StdVoxelFile, VoxelFile};
 use crate::math::{Color8, Vector3i};
 use crate::storage::{ChannelDepth, VoxelBuffer};
+use crate::streams::region::checksum::{crc32c, Crc32c};
 use crate::streams::region::format::{
-    RegionBlockInfo, RegionFormat, FORMAT_VERSION, MAGIC, MAGIC_AND_VERSION_SIZE, MAX_SECTOR_COUNT,
+    RegionBlockInfo, RegionFormat, FIXED_HEADER_DATA_SIZE, FORMAT_VERSION,
+    FORMAT_VERSION_CHECKSUMMED, HEADER_CHECKSUM_SIZE, MAGIC, MAGIC_AND_VERSION_SIZE,
+    MAX_SECTOR_COUNT, PALETTE_SIZE_IN_BYTES,
 };
 use crate::streams::{block_serializer, compressed_data, DecodeLimits};
 
@@ -29,9 +32,12 @@ pub enum RegionError {
     Io(String),
     /// File exists but is not a valid region file (bad magic, truncated).
     BadHeader(String),
-    /// On-disk version is not supported (only v3 is writable; v2 needs
-    /// migration which is deferred).
+    /// On-disk version is not supported (v2 needs migration, which is
+    /// deferred; v3 is written and v4 is read).
     UnsupportedVersion(u8),
+    /// A checksum the file carries is not the sum of the bytes it was taken
+    /// over: that part of the file is damaged.
+    Checksum { part: ChecksumPart },
     /// The requested block position is outside `region_size`.
     InvalidBlockPosition,
     /// The block buffer's format doesn't match the region's.
@@ -51,6 +57,9 @@ impl std::fmt::Display for RegionError {
             RegionError::UnsupportedVersion(v) => {
                 write!(f, "region unsupported version {v}")
             }
+            RegionError::Checksum { part } => {
+                write!(f, "region {part} checksum mismatch")
+            }
             RegionError::InvalidBlockPosition => write!(f, "region invalid block position"),
             RegionError::BlockFormatMismatch => write!(f, "region block format mismatch"),
             RegionError::BlockNotFound => write!(f, "region block not found"),
@@ -64,6 +73,22 @@ impl std::error::Error for RegionError {}
 impl From<block_serializer::Error> for RegionError {
     fn from(e: block_serializer::Error) -> Self {
         RegionError::BlockSerializer(e)
+    }
+}
+
+/// The part of a region file a [`RegionError::Checksum`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChecksumPart {
+    /// The header before its block table: the version, the format and the
+    /// palette.
+    Header,
+}
+
+impl std::fmt::Display for ChecksumPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Header => write!(f, "header"),
+        }
     }
 }
 
@@ -206,8 +231,11 @@ impl<F: VoxelFile> RegionFile<F> {
     // Header (de)serialization
     // -------------------------------------------------------------------
 
-    fn header_bytes(&self, blocks: &[RegionBlockInfo]) -> Vec<u8> {
-        let header_size = self.header.format.header_size_v3();
+    /// The header of this handle's version: the magic, the version, the
+    /// format, the palette, the checksum where the version keeps one, then
+    /// the block table.
+    fn header_bytes(&self, blocks: &[RegionBlockInfo]) -> Result<Vec<u8>, RegionError> {
+        let header_size = self.header_size()?;
         let mut buf: Vec<u8> = Vec::with_capacity(header_size);
         buf.extend_from_slice(MAGIC);
         buf.push(self.header.version);
@@ -228,18 +256,33 @@ impl<F: VoxelFile> RegionFile<F> {
             }
             None => buf.push(0x00),
         }
+        if self.header.version == FORMAT_VERSION_CHECKSUMMED {
+            // From the version to the end of the palette: what the sum follows.
+            let sum = crc32c(&buf[MAGIC.len()..]);
+            buf.extend_from_slice(&sum.to_le_bytes());
+        }
         // LUT: each RegionBlockInfo is a little-endian u32.
         for bi in blocks {
             buf.extend_from_slice(&bi.data.to_le_bytes());
         }
 
         debug_assert_eq!(buf.len(), header_size);
-        buf
+        Ok(buf)
+    }
+
+    /// Byte offset where block data begins in the file of this handle's
+    /// version: the end of its header. A handle's version is one this build
+    /// reads, so a missing size is a header too large for a `usize`.
+    fn header_size(&self) -> Result<usize, RegionError> {
+        self.header
+            .format
+            .header_size_of(self.header.version)
+            .ok_or_else(|| RegionError::BadHeader("region header size overflow".into()))
     }
 
     #[cfg(test)]
     fn save_header(&mut self) -> Result<(), RegionError> {
-        let bytes = self.header_bytes(&self.header.blocks);
+        let bytes = self.header_bytes(&self.header.blocks)?;
         let file = self.file.as_mut().expect("file open");
         file.seek(0).map_err(io)?;
         file.write(&bytes).map_err(io)
@@ -264,16 +307,24 @@ impl<F: VoxelFile> RegionFile<F> {
         let mut one = [0u8; 1];
         file.read(&mut one).map_err(io)?;
         let version = one[0];
-        if version != FORMAT_VERSION {
+        if version != FORMAT_VERSION && version != FORMAT_VERSION_CHECKSUMMED {
             return Err(RegionError::UnsupportedVersion(version));
         }
 
         // Read the format block byte by byte (small, fixed layout).
-        let mut fixed = [0u8; crate::streams::region::format::FIXED_HEADER_DATA_SIZE];
+        let mut fixed = [0u8; FIXED_HEADER_DATA_SIZE];
         let nread = file.read(&mut fixed).map_err(io)?;
         if nread != fixed.len() {
             return Err(RegionError::BadHeader("truncated format block".into()));
         }
+        // Version 4 reads its palette and the sum of its header, and answers
+        // for both, before a byte of them is interpreted: a damage that turns
+        // a value invalid is refused as the damage it is.
+        let proven_palette = if version == FORMAT_VERSION_CHECKSUMMED {
+            prove_header(file, version, &fixed)?
+        } else {
+            None
+        };
         let mut o = 0;
         self.header.format.block_size_po2 = fixed[o];
         o += 1;
@@ -300,8 +351,14 @@ impl<F: VoxelFile> RegionFile<F> {
         match palette_flag {
             0xff => {
                 let mut palette = [Color8::new(0, 0, 0, 0); 256];
-                let mut pbuf = [0u8; crate::streams::region::format::PALETTE_SIZE_IN_BYTES];
-                let pn = file.read(&mut pbuf).map_err(io)?;
+                let mut pbuf = [0u8; PALETTE_SIZE_IN_BYTES];
+                let pn = match proven_palette {
+                    Some(bytes) => {
+                        pbuf.copy_from_slice(&bytes);
+                        bytes.len()
+                    }
+                    None => file.read(&mut pbuf).map_err(io)?,
+                };
                 if pn != pbuf.len() {
                     return Err(RegionError::BadHeader("truncated palette".into()));
                 }
@@ -341,8 +398,8 @@ impl<F: VoxelFile> RegionFile<F> {
         let expected_header_size = self
             .header
             .format
-            .header_size_v3_checked()
-            .map_err(|e| RegionError::BadHeader(e.to_string()))?;
+            .header_size_of(version)
+            .ok_or_else(|| RegionError::BadHeader("region header size overflow".into()))?;
         if file_len < expected_header_size as u64 {
             return Err(RegionError::BadHeader("truncated block LUT".into()));
         }
@@ -770,7 +827,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 .map_err(|e| RegionError::BadHeader(e.to_string()))?;
             next += count;
         }
-        let header = self.header_bytes(&blocks);
+        let header = self.header_bytes(&blocks)?;
         let data = self.blocks_begin_offset;
         let sector = u64::from(self.header.format.sector_size);
         let file = opened(&mut self.file, "resize_block")?;
@@ -847,13 +904,8 @@ impl RegionFile<StdVoxelFile> {
                 rf.load_header()?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_if_not_found => {
-                rf.blocks_begin_offset = rf
-                    .header
-                    .format
-                    .header_size_v3_checked()
-                    .map_err(|e| RegionError::BadHeader(e.to_string()))?
-                    as u64;
-                let bytes = rf.header_bytes(&rf.header.blocks);
+                rf.blocks_begin_offset = rf.header_size()? as u64;
+                let bytes = rf.header_bytes(&rf.header.blocks)?;
                 rf.file = Some(StdVoxelFile::publish(path, |file| file.write(&bytes)).map_err(io)?);
             }
             Err(error) => return Err(io(error)),
@@ -952,6 +1004,42 @@ fn io(e: std::io::Error) -> RegionError {
     } else {
         RegionError::Io(e.to_string())
     }
+}
+
+/// Read what follows the format block in a file of version 4: the palette
+/// its flag announces, then the sum of the header, which must be the CRC-32C
+/// of the bytes from `version` to the end of that palette. Answers the
+/// palette where the file has one.
+fn prove_header(
+    file: &mut impl VoxelFile,
+    version: u8,
+    fixed: &[u8; FIXED_HEADER_DATA_SIZE],
+) -> Result<Option<[u8; PALETTE_SIZE_IN_BYTES]>, RegionError> {
+    let mut sum = Crc32c::new();
+    sum.update(&[version]);
+    sum.update(fixed);
+    // A flag that announces neither is summed as no palette: the sum of a
+    // damaged flag then does not match, and says so before it is read.
+    let palette = if fixed[FIXED_HEADER_DATA_SIZE - 1] == 0xff {
+        let mut bytes = [0u8; PALETTE_SIZE_IN_BYTES];
+        if file.read(&mut bytes).map_err(io)? != bytes.len() {
+            return Err(RegionError::BadHeader("truncated palette".into()));
+        }
+        sum.update(&bytes);
+        Some(bytes)
+    } else {
+        None
+    };
+    let mut stored = [0u8; HEADER_CHECKSUM_SIZE];
+    if file.read(&mut stored).map_err(io)? != stored.len() {
+        return Err(RegionError::BadHeader("truncated header checksum".into()));
+    }
+    if u32::from_le_bytes(stored) != sum.finish() {
+        return Err(RegionError::Checksum {
+            part: ChecksumPart::Header,
+        });
+    }
+    Ok(palette)
 }
 
 #[cfg(test)]
@@ -1133,6 +1221,59 @@ mod tests {
         file.file = Some(MemoryFile::with_data(bytes.to_vec()));
         file.load_header().unwrap();
         file
+    }
+
+    /// Where the format block begins in a file, after the magic and version.
+    const FORMAT_BLOCK: usize = MAGIC_AND_VERSION_SIZE;
+    /// Where the palette begins, after the format block that announces it.
+    const PALETTE_BLOCK: usize = MAGIC_AND_VERSION_SIZE + FIXED_HEADER_DATA_SIZE;
+    /// Where the sum of a version 4 file begins, right after its palette.
+    const HEADER_SUM: usize = PALETTE_BLOCK + PALETTE_SIZE_IN_BYTES;
+
+    /// A handle on the given bytes whose header is not read yet.
+    fn on(bytes: Vec<u8>) -> RegionFile<MemoryFile> {
+        let mut file = RegionFile::with_format(small_format()).unwrap();
+        file.file = Some(MemoryFile::with_data(bytes));
+        file
+    }
+
+    /// The file `v3` holds, written as version 4 keeps the same header:
+    /// version 4, and after the palette the CRC-32C of the bytes from the
+    /// version to there. The table and the blocks follow as they were.
+    fn as_version_4(v3: &RegionFile<MemoryFile>) -> Vec<u8> {
+        let bytes = v3.file.as_ref().unwrap().data();
+        let table = v3.slot_offset(0) as usize;
+        let mut proven = vec![FORMAT_VERSION_CHECKSUMMED];
+        proven.extend_from_slice(&bytes[MAGIC_AND_VERSION_SIZE..table]);
+        let mut written = Vec::with_capacity(bytes.len() + HEADER_CHECKSUM_SIZE);
+        written.extend_from_slice(MAGIC);
+        written.extend_from_slice(&proven);
+        written.extend_from_slice(&crc32c(&proven).to_le_bytes());
+        written.extend_from_slice(&bytes[table..]);
+        written
+    }
+
+    /// The format of the small region, with or without a palette.
+    fn small_format_with(palette: bool) -> RegionFormat {
+        RegionFormat {
+            palette: palette.then(|| [Color8::new(0x11, 0x22, 0x33, 0x44); 256]),
+            ..small_format()
+        }
+    }
+
+    /// The small region of `format` with the given values in its first
+    /// slots, and its file as version 4.
+    fn version_4(format: RegionFormat, values: &[u8]) -> Vec<u8> {
+        let mut v3 = open_memory(format);
+        for (i, &v) in values.iter().enumerate() {
+            v3.save_block(
+                v3.block_position_from_index(i as u32),
+                &sample_block(v),
+                compressed_data::Compression::None,
+            )
+            .unwrap();
+        }
+        as_version_4(&v3)
     }
 
     fn value<F: VoxelFile>(region: &mut RegionFile<F>, slot: u32) -> Option<u64> {
@@ -1880,5 +2021,241 @@ mod tests {
         let err = reopened.load_header().unwrap_err();
 
         assert!(matches!(err, RegionError::BadHeader(message) if message.contains("overlap")));
+    }
+
+    #[test]
+    fn load_header_reads_version_4_and_finds_its_blocks_after_the_sum() {
+        for with_palette in [false, true] {
+            let format = small_format_with(with_palette);
+            let bytes = version_4(format.clone(), &[42, 43]);
+            let mut rf = on(bytes.clone());
+            rf.load_header().unwrap();
+
+            assert_eq!(rf.header.version, FORMAT_VERSION_CHECKSUMMED);
+            assert_eq!(rf.format(), &format);
+            assert_eq!(
+                rf.blocks_begin_offset as usize,
+                format.header_size_v3() + HEADER_CHECKSUM_SIZE
+            );
+            for (i, v) in [42u8, 43].into_iter().enumerate() {
+                assert_eq!(
+                    value(&mut rf, i as u32),
+                    Some(u64::from(v)),
+                    "palette {with_palette}"
+                );
+            }
+            // Written again, the header is the one that was read.
+            let header = rf.blocks_begin_offset as usize;
+            assert_eq!(rf.header_bytes(&rf.header.blocks).unwrap(), bytes[..header]);
+        }
+    }
+
+    #[test]
+    fn version_4_refuses_every_flipped_bit_of_its_format_block() {
+        // With a palette and without one: a damaged flag is refused as a
+        // damaged sum both ways.
+        for with_palette in [false, true] {
+            let bytes = version_4(small_format_with(with_palette), &[42]);
+            for i in FORMAT_BLOCK..PALETTE_BLOCK {
+                for bit in 0..8 {
+                    let mut damaged = bytes.clone();
+                    damaged[i] ^= 1 << bit;
+                    assert_eq!(
+                        on(damaged).load_header(),
+                        Err(RegionError::Checksum {
+                            part: ChecksumPart::Header
+                        }),
+                        "palette {with_palette}: byte {i}, bit {bit}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn version_4_refuses_every_flipped_bit_of_its_palette() {
+        let bytes = version_4(small_format_with(true), &[]);
+        for i in PALETTE_BLOCK..HEADER_SUM {
+            for bit in 0..8 {
+                let mut damaged = bytes.clone();
+                damaged[i] ^= 1 << bit;
+                assert_eq!(
+                    on(damaged).load_header(),
+                    Err(RegionError::Checksum {
+                        part: ChecksumPart::Header
+                    }),
+                    "byte {i}, bit {bit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn version_4_refuses_a_changed_sum_and_a_sum_of_another_header() {
+        let bytes = version_4(small_format_with(true), &[42]);
+        // The sum itself, a bit at a time.
+        for bit in 0..32 {
+            let mut damaged = bytes.clone();
+            damaged[HEADER_SUM + bit / 8] ^= 1 << (bit % 8);
+            assert_eq!(
+                on(damaged).load_header(),
+                Err(RegionError::Checksum {
+                    part: ChecksumPart::Header
+                }),
+                "bit {bit} of the sum"
+            );
+        }
+        // The same blocks under another palette, with the sum of the first.
+        let other = version_4(
+            RegionFormat {
+                palette: Some([Color8::new(0x44, 0x33, 0x22, 0x11); 256]),
+                ..small_format()
+            },
+            &[42],
+        );
+        let rest = HEADER_SUM + HEADER_CHECKSUM_SIZE;
+        assert_ne!(bytes[..HEADER_SUM], other[..HEADER_SUM]);
+        assert_eq!(bytes[rest..], other[rest..]);
+        let mut swapped = other[..HEADER_SUM].to_vec();
+        swapped.extend_from_slice(&bytes[HEADER_SUM..]);
+        assert_eq!(
+            on(swapped).load_header(),
+            Err(RegionError::Checksum {
+                part: ChecksumPart::Header
+            })
+        );
+    }
+
+    #[test]
+    fn version_4_names_what_is_cut_short() {
+        let format = small_format_with(true);
+        let bytes = version_4(format.clone(), &[]);
+        let whole = format.header_size_v3() + HEADER_CHECKSUM_SIZE;
+        assert_eq!(bytes.len(), whole);
+        for (length, expected) in [
+            (
+                FORMAT_BLOCK + FIXED_HEADER_DATA_SIZE - 1,
+                "truncated format block",
+            ),
+            (HEADER_SUM - 1, "truncated palette"),
+            (
+                HEADER_SUM + HEADER_CHECKSUM_SIZE - 1,
+                "truncated header checksum",
+            ),
+            (whole - 1, "truncated block LUT"),
+        ] {
+            let err = on(bytes[..length].to_vec()).load_header().unwrap_err();
+            assert!(
+                matches!(&err, RegionError::BadHeader(message) if message.contains(expected)),
+                "{length} bytes: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_versions_3_and_4_are_read() {
+        let bytes = version_4(small_format(), &[]);
+        for version in [0u8, 1, 2, 5, 0x84, 0xff] {
+            let mut other = bytes.clone();
+            other[MAGIC.len()] = version;
+            assert_eq!(
+                on(other).load_header(),
+                Err(RegionError::UnsupportedVersion(version))
+            );
+        }
+    }
+
+    #[test]
+    fn the_sum_of_version_4_ends_with_the_palette() {
+        // The table and the blocks are not under the sum: the table is
+        // written by every save, and a block is checked when it is decoded.
+        // A change in either is not answered as a checksum.
+        let format = small_format_with(true);
+        let bytes = version_4(format.clone(), &[42]);
+        let mut payload = bytes.clone();
+        let first = format.header_size_v3() + HEADER_CHECKSUM_SIZE;
+        payload[first] ^= 0xff;
+        let mut rf = on(payload);
+        rf.load_header().unwrap();
+        assert!(!matches!(
+            rf.load_block(Vector3i::zero(), &mut VoxelBuffer::new(Allocator::Default)),
+            Err(RegionError::Checksum { .. })
+        ));
+
+        let mut table = bytes;
+        table[HEADER_SUM + HEADER_CHECKSUM_SIZE] ^= 0x80;
+        assert!(matches!(
+            on(table).load_header(),
+            Err(RegionError::BadHeader(_))
+        ));
+    }
+
+    #[test]
+    fn a_version_4_file_keeps_its_version_when_its_header_is_written_again() {
+        let bytes = version_4(small_format(), &[42, 43, 44]);
+        let mut rf = on(bytes.clone());
+        rf.load_header().unwrap();
+        // Another number of sectors writes the whole file, the header first.
+        let position = rf.block_position_from_index(1);
+        rf.save_block(
+            position,
+            &sized_block(90, true),
+            compressed_data::Compression::None,
+        )
+        .unwrap();
+        let rewritten = rf.file.as_ref().unwrap().data();
+        let table = rf.slot_offset(0) as usize;
+        assert_eq!(rewritten[..table], bytes[..table]);
+
+        let mut again = reopen(rewritten);
+        assert_eq!(again.header.version, FORMAT_VERSION_CHECKSUMMED);
+        assert_eq!(again.blocks_begin_offset, rf.blocks_begin_offset);
+        for (i, v) in [42u8, 90, 44].into_iter().enumerate() {
+            assert_eq!(value(&mut again, i as u32), Some(u64::from(v)));
+        }
+    }
+
+    #[test]
+    fn a_new_file_is_written_in_version_3() {
+        let path = std::env::temp_dir().join(format!("riven-version-{}.vxr", std::process::id()));
+        let mut rf = RegionFile::open_with_format(&path, true, small_format_with(true)).unwrap();
+        let header = rf.header_bytes(&rf.header.blocks).unwrap();
+        assert_eq!(&header[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
+        assert_eq!(header.len(), rf.format().header_size_v3());
+        rf.save_block(
+            Vector3i::zero(),
+            &sample_block(42),
+            compressed_data::Compression::None,
+        )
+        .unwrap();
+        rf.close().unwrap();
+        let written = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(&written[..MAGIC_AND_VERSION_SIZE], b"VXR_\x03");
+
+        // The header of version 3 is the one of version 4 without its sum:
+        // every bit flipped in the format block or the palette of such a file
+        // is not answered as a checksum.
+        let bytes = version_4(small_format_with(true), &[42]);
+        let mut v3 = bytes[..HEADER_SUM].to_vec();
+        v3[MAGIC.len()] = FORMAT_VERSION;
+        v3.extend_from_slice(&bytes[HEADER_SUM + HEADER_CHECKSUM_SIZE..]);
+        let mut rf = on(v3.clone());
+        rf.load_header().unwrap();
+        assert_eq!(rf.header.version, FORMAT_VERSION);
+        let header = rf.blocks_begin_offset as usize;
+        assert_eq!(
+            rf.header_bytes(&rf.header.blocks).unwrap(),
+            v3[..header],
+            "the same header is written back as it was read"
+        );
+        for i in FORMAT_BLOCK..HEADER_SUM {
+            let mut damaged = v3.clone();
+            damaged[i] ^= 0x80;
+            assert!(
+                !matches!(on(damaged).load_header(), Err(RegionError::Checksum { .. })),
+                "byte {i}"
+            );
+        }
     }
 }
