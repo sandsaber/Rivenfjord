@@ -230,7 +230,9 @@ affinity and cgroup quota, and `pool_threads` the count the pool has.
 `demo/quality.gd`. What a probe line shows of it is its levels of detail, its
 view distance and the levels with colliders: the flora a profile asks for is
 not in a probe that plants nothing, and the scale of its viewport in none
-that renders nothing. `auto` is the profile the machine picks for itself
+that renders nothing. That view distance is the setting, not the reach of the
+terrain: the paragraphs on the profiles below have what each one streams.
+`auto` is the profile the machine picks for itself
 from its hardware threads, its memory and its adapter, and the default:
 within the scope below, which gives the process one thread, it is `low`.
 `profile` in a line is the one the probe ran with. The base K and the table
@@ -330,7 +332,8 @@ milliseconds, `--threads=8` on 32 hardware threads and `--threads=1` in the
 scope, three runs a row with the machine reserved: the range over the runs
 and one number where they agree. `high` is the terrain of every row above.
 `medium` keeps its five levels and leaves colliders on LOD 0 only; `low` has
-four levels, colliders on LOD 0 only and the viewer within 80 voxels. Within
+four levels, colliders on LOD 0 only and the viewer's distance at 80 voxels,
+which is below one chunk of its last level and streams what 128 does. Within
 the scope `auto` picks `low`, and a run without `--profile` there gave the
 row of it, once. Publication is `publish_usec_sum` of the phase.
 
@@ -363,6 +366,79 @@ those above.
 
 No frame went over 25 ms in any of the twelve runs; one teleport on `medium`
 went over 18 ms, at 18.2.
+
+On the build after b81a2aec `medium` went from five levels to the four of
+`low`, and the viewer's distance of both is 128 voxels, one chunk of their
+last level: what they stream, where the `low` of the rows above had 80 and
+streamed the same. What a profile decides for the terrain is its count of
+levels. A level takes at least one chunk of distance, 16 voxels:
+`compute_lod_clipboxes` in `voxel-core/src/terrain/lod_clipbox.rs` rounds
+`lod_distance` and `secondary_lod_distance` down to chunks and takes one
+chunk where fewer are given, and the view distance of the viewer only widens
+the last level, from its one chunk up. Five levels stream the same at 64, 128
+and 192 voxels, so the `medium` of the rows above streamed the terrain of
+`high` and differed from it in colliders only. A level fills four to six
+chunks a side once its box is rounded to even sizes and merged with the
+padded parent of the finer level: at the opening pose the boxes of LOD 0 to 4
+are 4×4×4, 4×6×6, 4×6×6, 4×4×6 and 4×2×5 chunks, 64, 144, 144, 96 and 40
+positions, of which 14, 52, 47, 47 and 40 carry a mesh.
+
+The quality check, `demo/tools/quality_check.gd`, counts the meshes and the
+vertices of a terrain arriving fresh at each of three poses, the first,
+second and fifth of the explore route. Before is b81a2aec, after is this
+build; the share is of the vertices of `high` at the pose.
+
+| Pose | `high`: meshes, vertices | `low`, before and after | `medium`, before | `medium`, after |
+|---|---|---|---|---|
+| (11, 24, 20) | 200, 127 480 | 152, 98 664 (77.4 per cent) | 200, 127 480 (100) | 152, 98 664 (77.4) |
+| (7, 9, −23) | 213, 128 962 | 165, 99 775 (77.4) | 213, 128 962 (100) | 165, 99 775 (77.4) |
+| (−84, 36, −77) | 282, 194 396 | 210, 150 388 (77.4) | 282, 194 396 (100) | 210, 150 388 (77.4) |
+
+The probe on this build for `medium`, three runs a row in the scope with
+`--threads=1` and with no limit and `--threads=8`, taken twice, the budget of
+eight milliseconds and none in meshes, the machine reserved: the range over
+the six runs of each and one number where they agree. The probe plants
+nothing and renders nothing. The rows agree with those of `low` above:
+`medium` streams its terrain, where the five levels of its rows above calmed
+in 167–184 and 149–150 in the scope and in 100 and 100 with no limit.
+
+| Machine | Profile | Time to calm in ms: arrival, teleport, flight | Publication in ms: arrival, flight | Worst frame in ms: arrival, teleport, flight | Frames over 18 ms, over 25 ms |
+|---|---|---|---|---|---|
+| one CPU on two cores | medium | 117–167, 116–134, 0 | 11.2–17.6, 371–385 | 17.1–17.4, 17.1–17.4, 17.4–17.7 | 0, 0 |
+| no limit | medium | 84, 99–100, 0 | 13.9–15.3, 385–396 | 17.1–17.8, 17.1–17.4, 17.4–17.9 | 0, 0 |
+
+No frame went over 18 ms in any of the twelve runs.
+
+The last level of `high`, of 16-voxel cells, reaches 501 to 750 voxels each
+way over the nine poses of the route, past the fog, which closes at 342
+(`demo/art/atmosphere.gd`). The last level of `low` and `medium`, of 8-voxel
+cells, reaches 245 to 366, most of the way into it.
+
+Half for `low` and three quarters for `medium` are not to be had from the
+settings of a terrain. A level's distance is in whole chunks, one at least,
+and the 24 voxels of the demo is that one chunk. A level's box is four to six
+chunks a side: one chunk each way is three, the rounding to even sizes makes
+four, and the rule that keeps a chunk of a level between the levels below and
+above it adds the padded parent of the finer level's box, up to six. At the
+opening pose the five levels carry 6, 22, 28, 25 and 19 per cent of the
+vertices, about a quarter each but the finest, and dropping the fifth level
+takes 22.6, no more: the fourth then becomes the last and loses the rounding,
+and 47 meshes become 39. So over the nine poses, a fresh terrain at each,
+four levels are 69.6 to 77.4 per cent of the five of `high` in vertices, and
+77.4 at the three poses of the check. Three levels with the viewer at 128
+voxels are 36 to 56 per cent, 70 408 vertices and 55.2 per cent at the
+opening pose, and end the terrain 131 to 189 voxels from the viewer, where
+the fog, which runs from 48 to 342, is less than half way closed; at 64
+voxels they are 29 to 52 per cent, 64 809 and 50.8, and end it 115 to 174
+voxels from the viewer.
+
+So `low` and `medium` keep four levels. The quality check holds the terrain
+of both to four fifths of `high` and the flora to half and three quarters,
+and prints at each pose that the terrain of neither has reached the half and
+the three quarters asked of it. What remains is for the core and for the look
+of `low`: three levels for `low` only together with a fog by profile, since
+at 131 to 189 voxels the edge of the world is in sight. That is a decision on
+how `low` looks, and the user's to make.
 
 With eight pool threads the flight after the strokes used to stall, whatever
 the row: the pool kept seven loads and a save running and none finished, some
