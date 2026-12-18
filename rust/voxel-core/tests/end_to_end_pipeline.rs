@@ -7,10 +7,17 @@
 //!
 //! This is the integration test the audit recommended as the validation
 //! milestone for Phase 4's algorithmic core.
+//!
+//! It also holds the compiled graph generator to the scalar path of its
+//! noise nodes: the same blocks on the lane kernels of the noise and off
+//! them, voxel for voxel.
 
 use std::sync::Arc;
 use voxel_core::engine::MeshingDependency;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
+use voxel_core::generators::graph::{Graph, GraphGenerator, GraphPort, NodeKind};
+use voxel_core::generators::noise::set_noise_lanes;
+use voxel_core::generators::simple::NoiseConfig;
 use voxel_core::math::{Box3i, Vector3i};
 use voxel_core::meshers::{
     MeshBlockKey, MeshBlockLocation, MeshBlockTask, MeshBlockTaskOutput, MeshBlockTaskParams,
@@ -253,4 +260,134 @@ fn pipeline_vertex_positions_are_in_world_space() {
         any_in_block,
         "expected at least one world-space vertex in the mesh block"
     );
+}
+
+/// `sdf = y - 40 * noise2d(x, z) + 2 * noise3d(x, y, z)`: the ground of a
+/// terrain graph with a detail on it, the graph `benches/graph_bench.rs`
+/// times. A test does not reach into a bench, so the two are kept in step
+/// by hand.
+fn terrain_graph() -> Graph {
+    let port = |node| Some(GraphPort::new(node));
+    let noise = |frequency| NoiseConfig {
+        frequency: Some(frequency),
+        ..NoiseConfig::default()
+    };
+    let mut graph = Graph::new();
+    let x = graph.push(NodeKind::InputX);
+    let y = graph.push(NodeKind::InputY);
+    let z = graph.push(NodeKind::InputZ);
+    let ground = graph.push(NodeKind::Noise2D {
+        x: port(x),
+        y: port(z),
+        noise: noise(0.01),
+    });
+    let amplitude = graph.push(NodeKind::Constant(40.0));
+    let height = graph.push(NodeKind::Multiply {
+        a: port(ground),
+        b: port(amplitude),
+    });
+    let plane = graph.push(NodeKind::SdfPlane {
+        y: port(y),
+        height: port(height),
+    });
+    let detail_noise = graph.push(NodeKind::Noise3D {
+        x: port(x),
+        y: port(y),
+        z: port(z),
+        noise: noise(0.05),
+    });
+    let detail_amplitude = graph.push(NodeKind::Constant(2.0));
+    let detail_height = graph.push(NodeKind::Multiply {
+        a: port(detail_noise),
+        b: port(detail_amplitude),
+    });
+    let sdf = graph.push(NodeKind::Add {
+        a: port(plane),
+        b: port(detail_height),
+    });
+    graph.push(NodeKind::OutputSdf { a: port(sdf) });
+    graph
+}
+
+/// Puts the noise lanes back as they were when it goes out of scope.
+struct LanesAsTheyWere(bool);
+
+impl Drop for LanesAsTheyWere {
+    fn drop(&mut self) {
+        set_noise_lanes(self.0);
+    }
+}
+
+#[test]
+fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
+    // The compiled path samples a `Noise2D` or `Noise3D` node four voxels at
+    // a time, on the lane kernels of the noise. With the lanes off, every
+    // sample is one call of the crate's: the blocks come out the same, voxel
+    // for voxel.
+    const SIZE: i32 = 16;
+    // A patch of four blocks by four at each of four heights.
+    const PATCH: i32 = 4;
+    const HEIGHTS: [i32; 4] = [-24, -8, 8, 24];
+    assert!(
+        set_noise_lanes(true),
+        "the lanes are on unless a test turns them off"
+    );
+    let generator = GraphGenerator::new(terrain_graph());
+    // No section is filled without sampling: every voxel of every block goes
+    // through the noise nodes on both paths.
+    generator.settings().set_sdf_clip_threshold(f32::INFINITY);
+    let mut format = VoxelFormat::new();
+    // The SDF at its full width: a voxel compared is the whole `f32` of it.
+    format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
+    let channel = ChannelId::Sdf.index();
+    let fill = |origin: Vector3i| {
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(SIZE));
+        format.configure_buffer(&mut buffer);
+        generator.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin,
+            lod: 0,
+        });
+        let mut voxels = Vec::new();
+        for y in 0..SIZE {
+            for z in 0..SIZE {
+                for x in 0..SIZE {
+                    voxels.push(buffer.get_voxel(x, y, z, channel));
+                }
+            }
+        }
+        voxels
+    };
+    let origins: Vec<Vector3i> = HEIGHTS
+        .iter()
+        .flat_map(|&height| {
+            (0..PATCH).flat_map(move |dz| {
+                (0..PATCH).map(move |dx| Vector3i::new(1000 + dx * SIZE, height, 1000 + dz * SIZE))
+            })
+        })
+        .collect();
+    assert_eq!(origins.len(), 64);
+
+    let lanes: Vec<Vec<u64>> = origins.iter().map(|&origin| fill(origin)).collect();
+    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    let scalar: Vec<Vec<u64>> = origins.iter().map(|&origin| fill(origin)).collect();
+
+    let mut voxels = 0;
+    let mut different = 0;
+    let mut first = None;
+    for (index, (lanes, scalar)) in lanes.iter().zip(&scalar).enumerate() {
+        for (at, (lanes, scalar)) in lanes.iter().zip(scalar).enumerate() {
+            voxels += 1;
+            if lanes != scalar {
+                different += 1;
+                first = first.or(Some((index, at, *lanes, *scalar)));
+            }
+        }
+    }
+    println!(
+        "{voxels} voxels of {} blocks, {different} different",
+        origins.len()
+    );
+    assert_eq!(voxels, 64 * 16 * 16 * 16);
+    assert_eq!(different, 0, "the first voxel that differs: {first:?}");
 }
