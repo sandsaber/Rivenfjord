@@ -731,6 +731,64 @@ fn parse_rejects_dangling_child_reference() {
     }
 }
 
+/// An `nSHP` node of `id` over model 0.
+fn shape_node(id: u32) -> Vec<u8> {
+    let mut nshp = Vec::new();
+    nshp.extend_from_slice(&u32_le(id));
+    nshp.extend_from_slice(&dict_payload(&[]));
+    nshp.extend_from_slice(&u32_le(1)); // model_count
+    nshp.extend_from_slice(&u32_le(0)); // model_id
+    nshp.extend_from_slice(&dict_payload(&[])); // model_attributes
+    nshp
+}
+
+/// A file of an empty model and a shape of each of `ids`, none of them
+/// referenced by another node.
+fn file_of_unreferenced_shapes(ids: &[u32]) -> Vec<u8> {
+    let mut size = Vec::new();
+    for axis in [1, 1, 1] {
+        size.extend_from_slice(&u32_le(axis));
+    }
+    let mut chunks: Vec<(&[u8; 4], Vec<u8>)> = vec![(b"SIZE", size), (b"XYZI", u32_le(0).to_vec())];
+    for &id in ids {
+        chunks.push((b"nSHP", shape_node(id)));
+    }
+    vox_file(&chunks)
+}
+
+#[test]
+fn a_root_node_of_id_minus_one_is_the_root() {
+    // -1 says a file has no scene graph once the root is found; a node can
+    // have -1 for its id as any other number, and is a root like any other.
+    for _ in 0..1000 {
+        let data = parse(&file_of_unreferenced_shapes(&[u32::MAX]))
+            .expect("the one unreferenced node is the root, whatever its id");
+        assert!(matches!(data.node(-1), Some(Node::Shape(_))));
+    }
+    // Where there is no scene graph at all, the answer is still -1.
+    let data = parse(&file_of_unreferenced_shapes(&[])).expect("a file without nodes");
+    assert_eq!(data.root_node_id(), -1);
+    assert!(data.node(-1).is_none());
+}
+
+#[test]
+fn two_root_nodes_are_refused_whatever_their_ids() {
+    // The nodes are visited in the order of a hash map, which differs from
+    // one parse to the next: so the answer may not depend on it.
+    for ids in [[2u32, u32::MAX], [u32::MAX, 2], [2, 7]] {
+        let file = file_of_unreferenced_shapes(&ids);
+        let accepted = (0..4000).filter(|_| parse(&file).is_ok()).count();
+        assert_eq!(
+            accepted, 0,
+            "two roots of the ids {ids:?} were taken for one"
+        );
+    }
+    match parse(&file_of_unreferenced_shapes(&[2, 7])).unwrap_err() {
+        VoxError::BadSceneGraph(m) => assert!(m.contains("more than one root"), "message: {m}"),
+        other => panic!("expected BadSceneGraph, got {other:?}"),
+    }
+}
+
 // ===========================================================================
 // Data accessors
 // ===========================================================================
