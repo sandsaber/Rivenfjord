@@ -219,6 +219,12 @@ phase, `render_ops` and `render_uploads`, the render operations it applied
 and the meshes among them, and `publish_usec_op` and `publish_usec_upload`,
 all of it per operation and the uploads per upload. A terrain measures these
 only while a script reads its statistics, which the probe does every frame.
+A line ends with the two byte counts of the calm terrain:
+`resident_mesh_bytes` is the capacity the meshes its resident blocks reserve,
+and `retained_mesh_bytes` the capacity its pool of mesh buffers keeps for
+reuse. The pool keeps at most 128 buffers and 8 MiB of their capacity, and
+drops a buffer past either: a block that leaves hands its buffer to it, and
+one that takes a mesh takes a buffer from it.
 The probe costs a frame what `probe_us` says. `--budget=N` is the budget in
 meshes, `--budget-msec=N` the budget in milliseconds
 (`mesh_upload_time_budget_usec`) and `--threads=N` the threads of the pool,
@@ -284,6 +290,28 @@ frame of 26.5–31.7 ms; with a budget of 6 they took 700–717 and 550 ms, with
 a worst frame of 16.8–17.1 ms. A stroke took two frames at rest and one to
 two in flight without a budget, and six to twelve in flight with a budget
 of 6.
+
+The two byte counts, Godot 4.8 on 32 hardware threads, `high` with its
+automatic count of sixteen pool threads, `--edit` and no scope, six runs
+a row: `resident_mesh_bytes` is 9 985 280 after the arrival in each, from
+11 918 080 to 12 087 040 after the teleport and from 32 040 320 to
+32 756 736 after the flight. `retained_mesh_bytes` is 0 after every phase
+but one, 57 344 after the third flight: the buffers the leaving blocks
+returned, the blocks that came took back before the terrain calmed down. The
+pool does fill in between, 5 756 928 bytes on the third frame of a teleport
+that printed every thirtieth, with 40 blocks between the 527 it left and the
+534 it came to. A viewer that leaves takes its blocks with it, and then the
+pool keeps theirs within its 8 MiB: 3 187 200 bytes in 94 buffers in one run
+with the 192 blocks of a `VoxelTerrainCore` of three levels and a waves
+generator, which the terrain tests of the core compare with the sum of what
+their buffers reserve. A change of the mesh grid takes every mesh out of the
+count at once: a `VoxelTerrain` of sixteen blocks holding 786 432 bytes
+counts none after `set_mesh_block_size(32)` and keeps 786 432 in the pool,
+and a `VoxelLodTerrain` of 277 blocks holding 11 874 304 counts none and
+keeps 7 602 176. Within
+the scope below, where `auto` is `low`, the three phases reserve 7 785 728,
+10 201 856 and 28 626 944 bytes and keep none, and calm as the rows of the
+table do: 150.6, 132.5 and 0 ms.
 
 The probe on build aa870939 with Godot 4.8 on 32 hardware threads, three
 runs a row with the machine reserved and nine for the rows with eight

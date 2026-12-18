@@ -6,6 +6,7 @@
 //! - `Cache` (two-deck reuse cache)
 
 use crate::math::Vector3f;
+use crate::meshers::voxel_mesher::reserved_bytes;
 
 /// Per-vertex LOD data, matching C++ `LodAttrib`. `#[repr(C)]` so the whole
 /// mesh can be uploaded to the GPU as a struct-of-arrays buffer.
@@ -105,6 +106,21 @@ impl MeshArrays {
         self.lod_data.clear();
         self.indices.clear();
         self.texture_data.clear();
+    }
+
+    /// Bytes of capacity the five arrays reserve together. A cleared buffer
+    /// keeps every one of them until it is dropped, which is what a pool of
+    /// buffers holds on to.
+    pub fn capacity_bytes(&self) -> usize {
+        [
+            reserved_bytes(&self.vertices),
+            reserved_bytes(&self.normals),
+            reserved_bytes(&self.lod_data),
+            reserved_bytes(&self.indices),
+            reserved_bytes(&self.texture_data),
+        ]
+        .into_iter()
+        .fold(0, usize::saturating_add)
     }
 }
 

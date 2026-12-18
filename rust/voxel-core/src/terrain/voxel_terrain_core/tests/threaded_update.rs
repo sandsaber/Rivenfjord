@@ -245,3 +245,88 @@ fn an_upload_an_edit_superseded_takes_no_slot_of_the_upload_budget() {
     core.try_process(&[]).unwrap();
     core.shutdown_and_flush().unwrap();
 }
+
+/// A core whose generator has a surface where the viewer is: waves from four
+/// voxels below it to four above, where the default is far below.
+fn waved_core() -> VoxelTerrainCore {
+    let core = dormant_variable_core();
+    core.data
+        .set_generator(Some(Arc::new(crate::generators::simple::Waves {
+            heightmap: crate::generators::base::HeightmapParams {
+                height_start: -4.0,
+                height_range: 8.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        })))
+        .unwrap();
+    core
+}
+
+/// Whether every mesh block the core holds has its mesh.
+fn every_block_has_its_mesh(core: &VoxelTerrainCore) -> bool {
+    core.mesh_maps
+        .iter()
+        .flatten()
+        .all(|(_, entry)| entry.accepted_upload.is_some())
+}
+
+#[test]
+fn resident_and_retained_mesh_bytes_follow_the_blocks_and_their_pool() {
+    let mut core = waved_core();
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    assert_eq!(core.retained_mesh_bytes(), 0);
+    // The meshes of real blocks come through the pool: each is counted as it
+    // is taken, and what is counted is what the blocks hold.
+    let mut settled = false;
+    for _ in 0..16 {
+        tick(&mut core);
+        assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+        if core.stats.resident_mesh_bytes > 0
+            && core.pending_task_count() == 0
+            && every_block_has_its_mesh(&core)
+        {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "the viewer's blocks got their meshes");
+    // At rest every buffer is the mesh of a block the viewer holds.
+    assert_eq!(core.retained_mesh_bytes(), 0);
+    // The viewer leaves: no block holds a mesh, and the pool keeps theirs.
+    for _ in 0..8 {
+        core.try_process(&[]).unwrap();
+        core.wait_for_pending_tasks();
+        if core.stats.resident_mesh_bytes == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(core.mesh_maps.iter().all(|map| map.is_empty()));
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    let retained = core.retained_mesh_bytes();
+    assert!(retained > 0);
+    assert!(
+        retained <= u64::try_from(8 << 20).unwrap(),
+        "the pool keeps at most 8 MiB"
+    );
+    // What the statistics give is what the pool holds: its buffers, taken out
+    // one by one and added up, come to the same. An empty pool hands out a
+    // fresh buffer, which reserves nothing.
+    let pool = core.mesh_arrays_pool.clone();
+    let mut taken = 0usize;
+    let mut buffers = 0usize;
+    loop {
+        let arrays = pool.acquire();
+        let bytes = arrays.capacity_bytes();
+        if bytes == 0 {
+            break;
+        }
+        taken += bytes;
+        buffers += 1;
+    }
+    assert!(buffers > 1);
+    assert_eq!(retained, u64::try_from(taken).unwrap());
+    assert_eq!(core.retained_mesh_bytes(), 0);
+    core.shutdown_and_flush().unwrap();
+}

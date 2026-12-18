@@ -155,8 +155,16 @@ fn live_grid_change_keeps_dirty_data_and_rejects_late_meshes() {
             core.try_process(&[viewer]).unwrap();
             let count = core.data_block_count();
             let revision = core.next_mesh_revision;
+            let held = core.stats.resident_mesh_bytes;
+            assert!(held > 0, "lods {lods}: the meshes of the grid are held");
             core.try_set_mesh_block_size(size).unwrap();
             assert!(core.mesh_maps.iter().all(HashMap::is_empty));
+            // No block holds a mesh on either grid, so none is counted: the
+            // old grid leaves without a publication of its entries.
+            assert_eq!(
+                core.stats.resident_mesh_bytes, 0,
+                "lods {lods}, grid {size}"
+            );
             assert_eq!(core.data_block_count(), count);
             assert!(core
                 .data()

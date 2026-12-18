@@ -10,7 +10,10 @@ extends SceneTree
 ## `render_ops` the operations they applied, `render_uploads` those among them
 ## that gave a block its mesh, and `publish_usec_op` all of it per operation
 ## and `publish_usec_upload` the uploads per upload: the price of a block on
-## the main thread. `--threads=N` sets the count, and `--threads=0`, the one
+## the main thread. `resident_mesh_bytes` is the capacity the meshes the
+## terrain holds reserve once the phase has calmed, and `retained_mesh_bytes`
+## the capacity its pool of mesh buffers keeps for reuse, at most 8 MiB.
+## `--threads=N` sets the count, and `--threads=0`, the one
 ## without it, leaves the automatic count. `--budget=N` is the budget in
 ## meshes an update may publish and `--budget-msec=N` the one in milliseconds;
 ## zero is none for either. Without them the probe takes what the demo does,
@@ -310,10 +313,12 @@ func _report(phase: String, p: Dictionary) -> void:
 	# A phase without a publication has no price for one.
 	var per_op: float = float(p.publish_sum) / p.ops if p.ops > 0 else 0.0
 	var per_upload: float = float(p.upload_sum) / p.uploads if p.uploads > 0 else 0.0
-	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f" % [
+	# What the meshes of the calm terrain reserve, and what its pool keeps for reuse.
+	var statistics: Dictionary = terrain.get_statistics()
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d" % [
 		phase, Engine.max_fps, budget, budget_msec, threads, profile, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
-		per_op, per_upload])
+		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"])])
 
 
 func _print_stroke(stroke: Stroke) -> void:
