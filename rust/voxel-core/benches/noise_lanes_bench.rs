@@ -1,0 +1,162 @@
+//! The four-lane kernel of the 2D OpenSimplex2 noise against the scalar API
+//! of the crate it is the kernel of, in one binary, on the coordinates a
+//! block gives.
+//!
+//! Sibling benchmarks (deliberately split, keep in sync):
+//! - `generator_bench` — the noise of a block through the generators that
+//!   call the crate (`generators/parts`).
+//! - this bench — the kernel alone: `open_simplex_2d_4` four positions at a
+//!   time against `FastNoiseLite::get_noise_2d` one at a time, on the same
+//!   positions, with the frequency multiplied in as each of them takes it.
+//!
+//! One group, `noise_lanes`, a pair of benchmarks per set of positions, and
+//! the pair is to be read as a ratio — the crate's time over the lanes':
+//!
+//! - `2d_block` — the columns of 16 blocks of 16×16, at whole world
+//!   coordinates and the crate's default frequency of 0.01: what a terrain
+//!   asks a 2D noise most of the time. The lanes are to be at least 1.5 times
+//!   as fast as the crate on this set, and this is the pair to read.
+//! - `2d_fjord` — the same columns as the fjord of the demo gives them its
+//!   first noise: the coordinate over 83, one call at a frequency of 1.
+//! - `2d_random_signs` — the same count of positions with either sign and
+//!   every size from a 4096th to 2^19, with no order from one to the next.
+//!
+//! ```sh
+//! cargo bench -p voxel-core --bench noise_lanes_bench -- 2d --warm-up-time 1 --measurement-time 3
+//! ```
+
+use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType, RotationType3D};
+use voxel_core::generators::noise_lanes::open_simplex_2d_4;
+
+/// The side of the blocks: the size a terrain gives its data blocks.
+const SIZE: usize = 16;
+/// A group of 4×4 blocks of columns: 4096 positions an iteration.
+const BLOCKS: usize = 4;
+/// The seed of the fjord resource of the demo.
+const SEED: i32 = 731;
+
+/// A set of positions to time on: its name, the frequency the crate is given,
+/// and the positions.
+type Set = (&'static str, f32, Vec<(f32, f32)>);
+
+/// The crate with the settings the lanes are the kernel of.
+fn crate_noise(frequency: f32) -> FastNoiseLite {
+    let mut noise = FastNoiseLite::with_seed(SEED);
+    noise.set_noise_type(Some(NoiseType::OpenSimplex2));
+    noise.set_fractal_type(Some(FractalType::None));
+    noise.set_rotation_type_3d(Some(RotationType3D::None));
+    noise.set_frequency(Some(frequency));
+    noise
+}
+
+/// The columns of `BLOCKS × BLOCKS` blocks of 16×16 from `origin`, each
+/// through `scale`.
+fn columns(origin: [i32; 2], scale: f32) -> Vec<(f32, f32)> {
+    let side = (BLOCKS * SIZE) as i32;
+    (0..side)
+        .flat_map(|z| {
+            (0..side).map(move |x| {
+                (
+                    (origin[0] + x) as f32 / scale,
+                    (origin[1] + z) as f32 / scale,
+                )
+            })
+        })
+        .collect()
+}
+
+/// A small generator, seeded: xorshift64, so that a run samples the same
+/// positions as the last.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
+
+/// Positions with either sign and every size from a 4096th to 2^19.
+fn random_signs(count: usize) -> Vec<(f32, f32)> {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let coordinate = |rng: &mut Rng| {
+        let bits = rng.next();
+        let exponent = ((bits >> 57) % 32) as i32 - 12;
+        let sign = if bits & (1 << 62) == 0 { 1.0 } else { -1.0 };
+        ((bits >> 33) as i32 - (1 << 30)) as f32 / (1i64 << 30) as f32 * 2f32.powi(exponent) * sign
+    };
+    (0..count)
+        .map(|_| {
+            let x = coordinate(&mut rng);
+            (x, coordinate(&mut rng))
+        })
+        .collect()
+}
+
+/// The lanes on `positions`, four at a time, the frequency multiplied in:
+/// what the kernel costs a sample, apart from how a caller gathers four.
+fn lanes(seed: i32, frequency: f32, positions: &[(f32, f32)]) -> [f32; 4] {
+    let mut sum = [0.0; 4];
+    for positions in positions.chunks_exact(4) {
+        let xs = std::array::from_fn(|k| positions[k].0 * frequency);
+        let ys = std::array::from_fn(|k| positions[k].1 * frequency);
+        let values = open_simplex_2d_4(seed, xs, ys);
+        for (slot, value) in sum.iter_mut().zip(values) {
+            *slot += value;
+        }
+    }
+    sum
+}
+
+fn bench_2d(c: &mut Criterion) {
+    let count = BLOCKS * BLOCKS * SIZE * SIZE;
+    let sets: [Set; 3] = [
+        ("2d_block", 0.01, columns([1000, 1000], 1.0)),
+        ("2d_fjord", 1.0, columns([0, 0], 83.0)),
+        ("2d_random_signs", 1.0, random_signs(count)),
+    ];
+    let mut group = c.benchmark_group("noise_lanes");
+    group.throughput(Throughput::Elements(
+        u64::try_from(count).expect("a block's samples"),
+    ));
+    for (name, frequency, positions) in &sets {
+        let noise = crate_noise(*frequency);
+        // The setup has to be the same noise: a pair that sampled two
+        // different ones would time two things.
+        let crate_first: [f32; 4] =
+            std::array::from_fn(|k| noise.get_noise_2d(positions[k].0, positions[k].1));
+        let lanes_first = lanes(SEED, *frequency, &positions[..4]);
+        for (crate_value, lane_value) in crate_first.iter().zip(lanes_first) {
+            assert_eq!(
+                crate_value.to_bits(),
+                lane_value.to_bits(),
+                "{name}: the crate gives {crate_first:?}, the lanes {lanes_first:?}: not the same noise"
+            );
+        }
+        assert_ne!(
+            noise.get_noise_2d(positions[0].0, positions[0].1),
+            noise.get_noise_2d(positions[1].0, positions[1].1),
+            "{name}: two positions give the same value: nothing is sampled"
+        );
+        let positions = positions.as_slice();
+        group.bench_function(BenchmarkId::new("crate_api", *name), |b| {
+            b.iter(|| {
+                let mut sum = 0.0;
+                for &(x, y) in black_box(positions) {
+                    sum += black_box(noise.get_noise_2d(x, y));
+                }
+                black_box(sum)
+            });
+        });
+        group.bench_function(BenchmarkId::new("lanes_4", *name), |b| {
+            b.iter(|| black_box(lanes(SEED, *frequency, black_box(positions))));
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_2d);
+criterion_main!(benches);

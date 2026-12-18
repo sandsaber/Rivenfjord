@@ -24,6 +24,7 @@ pub mod fast_noise2;
 pub mod fjord;
 pub mod graph;
 pub mod noise;
+pub mod noise_lanes;
 pub mod noise_range;
 pub mod simple;
 pub mod spot_noise;
