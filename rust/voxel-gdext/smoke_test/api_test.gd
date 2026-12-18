@@ -161,6 +161,7 @@ func _ready() -> void:
 		"VoxelColorPalette": ["colors", "data"],
 		"VoxelFormat": ["_data"],
 		"VoxelStreamMemory": ["compression_mode", "save_generator_output"],
+		"VoxelStreamRegionFiles": ["block_checksums"],
 		"VoxelToolBuffer": ["value", "channel", "mode", "eraser_value", "sdf_scale"],
 	}
 	for voxel_class in expected:
@@ -451,6 +452,12 @@ func properties_reach_the_inspector_or_a_file() -> void:
 	_ok(_has_usage(format, "_data", PROPERTY_USAGE_STORAGE), "a format is saved through its data")
 	_ok(not _has_usage(format, "_data", PROPERTY_USAGE_EDITOR), "which the inspector leaves alone")
 	_ok(_hint(format, "type_depth") == [PROPERTY_HINT_ENUM, "8bit,16bit,32bit"], "while its channel depths are dropdowns")
+	# This port's own switch of the region files: shown, saved, off by default.
+	var region_files := ClassDB.class_get_property_list("VoxelStreamRegionFiles", true)
+	_ok(_has_usage(region_files, "block_checksums", PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE), "a region files stream shows and saves `block_checksums`")
+	_ok(ClassDB.class_has_method("VoxelStreamRegionFiles", "get_block_checksums") and ClassDB.class_has_method("VoxelStreamRegionFiles", "set_block_checksums"), "and answers to the accessors of `block_checksums`")
+	var unsummed: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	_ok(unsummed != null and unsummed.get("block_checksums") == false, "`block_checksums` is off on a fresh region files stream")
 	# The headings sit where upstream puts its groups, ahead of the properties.
 	var names := []
 	for p in terrain:

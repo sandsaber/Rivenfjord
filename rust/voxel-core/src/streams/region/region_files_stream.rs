@@ -103,13 +103,19 @@ impl SharedRegionFile {
         &self,
         create_if_not_found: bool,
         format: RegionFormat,
+        block_checksums: bool,
     ) -> Result<bool, VoxelStreamError> {
         let mut file = self.lock();
         if file.is_some() {
             return Ok(true);
         }
 
-        match RegionFile::open_with_format(&self.path, create_if_not_found, format) {
+        match RegionFile::open_with_block_checksums(
+            &self.path,
+            create_if_not_found,
+            format,
+            block_checksums,
+        ) {
             Ok(region) => {
                 *file = Some(region);
                 Ok(true)
@@ -157,6 +163,8 @@ pub struct RegionFilesStream {
     block_size_po2: u8,
     /// Compression written into saved blocks.
     compression: AtomicU8,
+    /// Whether region files are written under block checksums, in version 4.
+    block_checksums: AtomicBool,
     /// A forest lock is taken before this one, never under it: a first save
     /// holds its forest until it has committed the meta here.
     meta: Mutex<MetaState>,
@@ -213,6 +221,7 @@ impl RegionFilesStream {
             sector_size,
             block_size_po2,
             compression: AtomicU8::new(Compression::Lz4 as u8),
+            block_checksums: AtomicBool::new(false),
             meta: Mutex::new(MetaState {
                 loaded: false,
                 saved: false,
@@ -244,6 +253,30 @@ impl RegionFilesStream {
     /// The compression saved blocks are written with.
     pub fn compression(&self) -> Compression {
         Compression::from_u8(self.compression.load(Ordering::Relaxed)).unwrap_or(Compression::Lz4)
+    }
+
+    /// Write region files under block checksums. On, a region file the stream
+    /// makes is of version 4, and one of version 3 becomes one at the first
+    /// save into it, in a single step or not at all. A file of version 4
+    /// carries a sum of its header and one per block, each answered for
+    /// before a value is taken or a byte decoded, so damage is refused and
+    /// not loaded as other voxels. Earlier builds and the C++ module read no
+    /// file of version 4, and a file changed to it does not change back when
+    /// this is switched off. A terrain paging through the stream keeps its
+    /// stream. Off by default.
+    pub fn set_block_checksums(&self, enabled: bool) {
+        self.block_checksums.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Whether region files are written under block checksums.
+    pub fn block_checksums(&self) -> bool {
+        self.block_checksums.load(Ordering::Relaxed)
+    }
+
+    /// [`Self::set_block_checksums`], as a builder.
+    pub fn with_block_checksums(self, enabled: bool) -> Self {
+        self.set_block_checksums(enabled);
+        self
     }
 
     pub fn region_size(&self) -> i32 {
@@ -278,23 +311,40 @@ impl RegionFilesStream {
     /// `new_region_size` / `new_sector_size`. Returns the number of blocks
     /// copied. Source files are left untouched. Every stream over `source`
     /// must be closed.
+    ///
+    /// [`Self::convert_directory_ex`] with blocks of 16³ voxels.
+    /// `block_checksums` is the switch of [`Self::set_block_checksums`].
     pub fn convert_directory(
         source: PathBuf,
         destination: PathBuf,
         new_region_size: i32,
         new_sector_size: u32,
+        block_checksums: bool,
     ) -> Result<u32, VoxelStreamError> {
-        Self::convert_directory_ex(source, destination, new_region_size, new_sector_size, 4)
+        Self::convert_directory_ex(
+            source,
+            destination,
+            new_region_size,
+            new_sector_size,
+            4,
+            block_checksums,
+        )
     }
 
     /// Rewrite region files and `meta.vxrm` with an explicit `block_size_po2`.
     /// Every stream over `source` must be closed.
+    ///
+    /// A region file of the destination that takes a block from a file of
+    /// version 4 is of version 4, sums and all: a conversion never takes the
+    /// sums off a world. With `block_checksums` on, every region file of the
+    /// destination is of version 4, whatever the source held.
     pub fn convert_directory_ex(
         source: PathBuf,
         destination: PathBuf,
         new_region_size: i32,
         new_sector_size: u32,
         new_block_size_po2: u8,
+        block_checksums: bool,
     ) -> Result<u32, VoxelStreamError> {
         let source = normalize_directory(source);
         let destination = normalize_directory(destination);
@@ -334,6 +384,7 @@ impl RegionFilesStream {
             new_region_size,
             new_sector_size,
             new_block_size_po2,
+            block_checksums,
         )
     }
 
@@ -345,6 +396,7 @@ impl RegionFilesStream {
         new_region_size: i32,
         new_sector_size: u32,
         new_block_size_po2: u8,
+        block_checksums: bool,
     ) -> Result<u32, VoxelStreamError> {
         let dest = RegionFilesStream::with_block_size(
             destination,
@@ -365,6 +417,11 @@ impl RegionFilesStream {
                 })?;
                 let format = file.format();
                 let region_size = format.region_size.x;
+                // The blocks of a file of version 4 go under sums wherever
+                // they land: a region that takes any of them becomes, or
+                // stays, of version 4 at that save. With block checksums on,
+                // every region the copy makes is of version 4.
+                dest.set_block_checksums(block_checksums || file.has_block_sums());
                 if !seen.insert((lod_index, region_position))
                     || format.region_size != Vector3i::splat(region_size)
                     || format.palette.is_some()
@@ -486,15 +543,20 @@ impl RegionFilesStream {
         }
 
         let current_path = self.region_path(key);
+        let block_checksums = self.block_checksums();
         // The current layout is authoritative when both layouts exist.
-        if let Some(region) = open_shared_region(current_path.clone(), false, format.clone())? {
+        if let Some(region) =
+            open_shared_region(current_path.clone(), false, format.clone(), block_checksums)?
+        {
             return Ok(Some(self.cache_region(key, region)));
         }
 
         // Keep an existing legacy LOD0 file as this region's read/write target.
         // Creating the current path only after both probes prevents split data.
         if let Some(legacy_path) = self.legacy_region_path(key) {
-            if let Some(region) = open_shared_region(legacy_path, false, format.clone())? {
+            if let Some(region) =
+                open_shared_region(legacy_path, false, format.clone(), block_checksums)?
+            {
                 return Ok(Some(self.cache_region(key, region)));
             }
         }
@@ -512,7 +574,7 @@ impl RegionFilesStream {
                 lod_directory.display()
             ))
         })?;
-        let region = open_shared_region(current_path, true, format)?
+        let region = open_shared_region(current_path, true, format, block_checksums)?
             .expect("create_if_not_found always returns a region or an error");
         Ok(Some(self.cache_region(key, region)))
     }
@@ -692,6 +754,10 @@ impl RegionFilesStream {
                 if file.format() != &meta.to_region_format() {
                     return Err(RegionError::BlockFormatMismatch);
                 }
+                // The handle takes the switch as it is now: a region opened
+                // by another stream, or before the switch was set, writes
+                // under it.
+                file.set_block_checksums(self.block_checksums());
                 match encoded {
                     Some(payload) => file.save_block_payload(local_position, payload),
                     None => file.save_block(local_position, query.voxel_buffer, self.compression()),
@@ -798,6 +864,7 @@ fn open_shared_region(
     path: PathBuf,
     create_if_not_found: bool,
     format: RegionFormat,
+    block_checksums: bool,
 ) -> Result<Option<Arc<SharedRegionFile>>, VoxelStreamError> {
     // Never publish a lexical fallback: another alias may become resolvable
     // before this thread reaches `RegionFile::open`, yielding two handles.
@@ -814,7 +881,7 @@ fn open_shared_region(
         return Ok(None);
     };
     let region = shared_region(path);
-    if region.open(create_if_not_found, format)? {
+    if region.open(create_if_not_found, format, block_checksums)? {
         Ok(Some(region))
     } else {
         Ok(None)
@@ -1268,15 +1335,15 @@ mod tests {
         std::fs::create_dir(&nested).unwrap();
         std::fs::rename(path.join("lod0"), nested.join("lod0")).unwrap();
         let alias = RegionFilesStream::new(nested.clone());
-        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 4).is_err());
+        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 4, false).is_err());
         drop(alias);
         let reopened = RegionFilesStream::new(path.to_owned());
-        assert!(RegionFilesStream::convert_in_place(&nested, 8, 1024, 4).is_err());
+        assert!(RegionFilesStream::convert_in_place(&nested, 8, 1024, 4, false).is_err());
         assert_eq!(load(&reopened, pos, 0).unwrap().0, LoadResult::Found);
         save(&reopened, pos, 1, &sample_block(42)).unwrap();
         drop(reopened);
         assert_eq!(
-            RegionFilesStream::convert_in_place(path, 8, 1024, 4).unwrap(),
+            RegionFilesStream::convert_in_place(path, 8, 1024, 4, false).unwrap(),
             2
         );
         let converted = RegionFilesStream::new(path.to_owned());
@@ -1302,7 +1369,7 @@ mod tests {
             save(&stream, pos, 2, &block).unwrap();
         }
         drop(stream);
-        RegionFilesStream::convert_in_place(path, 8, 4096, 5).unwrap();
+        RegionFilesStream::convert_in_place(path, 8, 4096, 5, false).unwrap();
         let large = RegionFilesStream::new(path.to_owned());
         let (found, merged) = load(&large, Vector3i::new(-1, 0, -1), 2).unwrap();
         assert_eq!(found, LoadResult::Found);
@@ -1311,7 +1378,7 @@ mod tests {
         assert_eq!(merged.get_voxel(17, 18, 19, 0), 43);
         assert_eq!(merged.get_voxel(17, 2, 19, 0), 0);
         drop(large);
-        RegionFilesStream::convert_in_place(path, 8, 512, 4).unwrap();
+        RegionFilesStream::convert_in_place(path, 8, 512, 4, false).unwrap();
         let small = RegionFilesStream::new(path.to_owned());
         for (i, pos) in positions.into_iter().enumerate() {
             let (found, block) = load(&small, pos, 2).unwrap();
@@ -1361,9 +1428,9 @@ mod tests {
             )
             .unwrap();
         drop(stream);
-        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 3).is_err());
+        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 3, false).is_err());
         assert_eq!(
-            RegionFilesStream::convert_in_place(path, 8, 1024, 4).unwrap(),
+            RegionFilesStream::convert_in_place(path, 8, 1024, 4, false).unwrap(),
             1
         );
         let mut file = RegionFile::open(&path.join("lod0/r.2.0.0.vxr"), false).unwrap();
@@ -1392,7 +1459,7 @@ mod tests {
             .unwrap();
         drop(file);
         let original = std::fs::read(&second).unwrap();
-        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 4).is_err());
+        assert!(RegionFilesStream::convert_in_place(path, 8, 1024, 4, false).is_err());
         assert_eq!(std::fs::read(second).unwrap(), original);
         let reopened = RegionFilesStream::new(path.to_owned());
         assert_eq!(
@@ -1441,7 +1508,7 @@ mod tests {
         let stream = RegionFilesStream::new(path.to_owned());
         let pos = Vector3i::new(-17, 0, 0);
         save(&stream, pos, 0, &sample_block(77)).unwrap();
-        let convert = || RegionFilesStream::convert_in_place(path, 8, 1024, 4);
+        let convert = || RegionFilesStream::convert_in_place(path, 8, 1024, 4, false);
         assert!(convert().is_err(), "a live stream still uses these files");
         drop(stream);
         let stage = path.join(".voxel-conversion");
@@ -1489,6 +1556,7 @@ mod tests {
             dest.path().to_path_buf(),
             32,
             512,
+            false,
         )
         .unwrap();
         assert_eq!(copied, 1);
@@ -1518,6 +1586,7 @@ mod tests {
                 destination.to_path_buf(),
                 16,
                 512,
+                false,
             )
         };
         assert_eq!(
@@ -1608,6 +1677,7 @@ mod tests {
             dest.path().to_path_buf(),
             16,
             256,
+            false,
         )
         .unwrap();
         assert_eq!(copied, 1);
@@ -1669,6 +1739,7 @@ mod tests {
             dest.path().to_path_buf(),
             16,
             256,
+            false,
         )
         .unwrap();
         assert_eq!(copied, 1);
@@ -1811,6 +1882,7 @@ mod tests {
             unresolved_path.clone(),
             false,
             format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
+            false,
         )
         .unwrap();
 
@@ -1849,6 +1921,7 @@ mod tests {
             unresolved_path,
             true,
             format_for_block(&sample_block(1), REGION_SIZE, 512).unwrap(),
+            false,
         ) {
             Err(error) => error,
             Ok(_) => panic!("creation must not publish a region without a resolved parent"),
@@ -2041,7 +2114,8 @@ mod tests {
             &physical_directory.join("voxel-data"),
             8,
             1024,
-            4
+            4,
+            false
         )
         .is_err());
         first.lock_regions().entries.clear();
@@ -2429,6 +2503,320 @@ mod tests {
         let error = save(&stream, Vector3i::zero(), 0, &sample_block(1)).unwrap_err();
 
         assert!(matches!(error, VoxelStreamError::Io(_)));
+    }
+
+    /// The version byte of the region file at `path`.
+    fn file_version(path: &Path) -> u8 {
+        use crate::streams::region::MAGIC;
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(&bytes[..MAGIC.len()], MAGIC);
+        bytes[MAGIC.len()]
+    }
+
+    #[test]
+    fn region_files_become_version_4_only_under_block_checksums() {
+        use crate::streams::region::{FORMAT_VERSION, FORMAT_VERSION_CHECKSUMMED};
+
+        let dir = TestDir::new();
+        // A world of version 3, as a stream writes it without the switch:
+        // two regions.
+        let plain = RegionFilesStream::new(dir.path().to_path_buf());
+        assert!(!plain.block_checksums());
+        let near = Vector3i::zero();
+        let far = Vector3i::new(40, 0, 0);
+        save(&plain, near, 0, &sample_block(71)).unwrap();
+        save(&plain, far, 0, &sample_block(72)).unwrap();
+        plain.flush().unwrap();
+        drop(plain);
+        let lod0 = dir.path().join("lod0");
+        let near_path = lod0.join("r.0.0.0.vxr");
+        let far_path = lod0.join("r.1.0.0.vxr");
+        assert_eq!(file_version(&near_path), FORMAT_VERSION);
+        assert_eq!(file_version(&far_path), FORMAT_VERSION);
+        let near_before = std::fs::read(&near_path).unwrap();
+        let far_before = std::fs::read(&far_path).unwrap();
+
+        // On. To read the world changes none of it.
+        let stream = RegionFilesStream::new(dir.path().to_path_buf()).with_block_checksums(true);
+        assert!(stream.block_checksums());
+        let (result, block) = load(&stream, near, 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 71);
+        assert_eq!(std::fs::read(&near_path).unwrap(), near_before);
+        assert_eq!(std::fs::read(&far_path).unwrap(), far_before);
+        // The first save into a region changes that region, and no other.
+        save(&stream, near, 0, &sample_block(73)).unwrap();
+        assert_eq!(file_version(&near_path), FORMAT_VERSION_CHECKSUMMED);
+        assert_eq!(std::fs::read(&far_path).unwrap(), far_before);
+        // A region the stream makes now is of version 4 from its start.
+        let other = Vector3i::new(-40, 0, 0);
+        save(&stream, other, 0, &sample_block(74)).unwrap();
+        assert_eq!(
+            file_version(&lod0.join("r.-2.0.0.vxr")),
+            FORMAT_VERSION_CHECKSUMMED
+        );
+        // Off again: a file of version 4 stays one, and is written under its
+        // sums.
+        stream.set_block_checksums(false);
+        save(&stream, near, 0, &sample_block(75)).unwrap();
+        assert_eq!(file_version(&near_path), FORMAT_VERSION_CHECKSUMMED);
+        stream.flush().unwrap();
+        drop(stream);
+
+        // A flipped bit in the payload of a block is refused by its sum, as
+        // the stream without the switch reads the file.
+        let mut region = RegionFile::open(&near_path, false).unwrap();
+        let before_blocks = region.format().header_size_of(4).unwrap();
+        region.close().unwrap();
+        let mut damaged = std::fs::read(&near_path).unwrap();
+        damaged[before_blocks + 4] ^= 0x80;
+        std::fs::write(&near_path, &damaged).unwrap();
+        let stream = RegionFilesStream::new(dir.path().to_path_buf());
+        assert!(!stream.block_checksums());
+        let error = load(&stream, near, 0).unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::CorruptData(message) if message.contains(
+                "block (0, 0, 0) checksum mismatch"
+            )),
+            "{error}"
+        );
+        // The rest of the world is read.
+        let (result, block) = load(&stream, far, 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 72);
+        // A block saved over the damaged one is read again.
+        save(&stream, near, 0, &sample_block(76)).unwrap();
+        let (result, block) = load(&stream, near, 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 76);
+        assert_eq!(file_version(&near_path), FORMAT_VERSION_CHECKSUMMED);
+    }
+
+    #[test]
+    fn conversion_keeps_version_4_and_writes_it_under_block_checksums() {
+        use crate::streams::region::{FORMAT_VERSION, FORMAT_VERSION_CHECKSUMMED};
+
+        // A world of two regions at an edge of 32 blocks: one of version 3,
+        // and one of version 4.
+        let source = TestDir::new();
+        let plain = RegionFilesStream::new(source.path().to_path_buf());
+        save(&plain, Vector3i::zero(), 0, &sample_block(81)).unwrap();
+        plain.flush().unwrap();
+        drop(plain);
+        let summed = RegionFilesStream::new(source.path().to_path_buf()).with_block_checksums(true);
+        save(&summed, Vector3i::new(40, 0, 0), 0, &sample_block(82)).unwrap();
+        summed.flush().unwrap();
+        drop(summed);
+
+        // Copied into another directory, in regions of 4 blocks and sectors
+        // of 1024 bytes. With the switch off, each file is of the version of
+        // the file its block came from; with it on, both are of version 4.
+        for (block_checksums, near, far) in [
+            (false, FORMAT_VERSION, FORMAT_VERSION_CHECKSUMMED),
+            (true, FORMAT_VERSION_CHECKSUMMED, FORMAT_VERSION_CHECKSUMMED),
+        ] {
+            let destination = TestDir::new();
+            let copied = RegionFilesStream::convert_directory(
+                source.path().to_path_buf(),
+                destination.path().to_path_buf(),
+                4,
+                1024,
+                block_checksums,
+            )
+            .unwrap();
+            assert_eq!(copied, 2);
+            let lod0 = destination.path().join("lod0");
+            assert_eq!(
+                file_version(&lod0.join("r.0.0.0.vxr")),
+                near,
+                "switch {block_checksums}"
+            );
+            assert_eq!(
+                file_version(&lod0.join("r.10.0.0.vxr")),
+                far,
+                "switch {block_checksums}"
+            );
+            let reopened =
+                RegionFilesStream::with_settings(destination.path().to_path_buf(), 4, 1024);
+            for (position, v) in [(Vector3i::zero(), 81u64), (Vector3i::new(40, 0, 0), 82)] {
+                let (result, block) = load(&reopened, position, 0).unwrap();
+                assert_eq!(result, LoadResult::Found);
+                assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), v);
+            }
+            // A file of version 4 refuses a damaged block after the copy.
+            if far == FORMAT_VERSION_CHECKSUMMED {
+                let path = lod0.join("r.10.0.0.vxr");
+                let mut region = RegionFile::open(&path, false).unwrap();
+                let before_blocks = region.format().header_size_of(4).unwrap();
+                region.close().unwrap();
+                let mut damaged = std::fs::read(&path).unwrap();
+                damaged[before_blocks + 4] ^= 0x80;
+                std::fs::write(&path, &damaged).unwrap();
+                let error = load(&reopened, Vector3i::new(40, 0, 0), 0).unwrap_err();
+                assert!(
+                    matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("checksum mismatch")),
+                    "switch {block_checksums}: {error}"
+                );
+            }
+        }
+
+        // Two regions of 4 blocks, one of version 3 and one of version 4,
+        // made into one region of 8 with the switch off. The one file is of
+        // version 4, and the block that came from version 3 is under a sum.
+        let source = TestDir::new();
+        let plain = RegionFilesStream::with_settings(source.path().to_path_buf(), 4, 512);
+        save(&plain, Vector3i::zero(), 0, &sample_block(83)).unwrap();
+        plain.flush().unwrap();
+        drop(plain);
+        let summed = RegionFilesStream::with_settings(source.path().to_path_buf(), 4, 512)
+            .with_block_checksums(true);
+        save(&summed, Vector3i::new(4, 0, 0), 0, &sample_block(84)).unwrap();
+        summed.flush().unwrap();
+        drop(summed);
+        let lod0 = source.path().join("lod0");
+        assert_eq!(file_version(&lod0.join("r.0.0.0.vxr")), FORMAT_VERSION);
+        assert_eq!(
+            file_version(&lod0.join("r.1.0.0.vxr")),
+            FORMAT_VERSION_CHECKSUMMED
+        );
+        assert_eq!(
+            RegionFilesStream::convert_in_place(source.path(), 8, 512, 4, false).unwrap(),
+            2
+        );
+        let path = lod0.join("r.0.0.0.vxr");
+        assert_eq!(file_version(&path), FORMAT_VERSION_CHECKSUMMED);
+        assert!(!lod0.join("r.1.0.0.vxr").exists());
+        let reopened = RegionFilesStream::with_settings(source.path().to_path_buf(), 8, 512);
+        for (position, v) in [(Vector3i::zero(), 83u64), (Vector3i::new(4, 0, 0), 84)] {
+            let (result, block) = load(&reopened, position, 0).unwrap();
+            assert_eq!(result, LoadResult::Found);
+            assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), v);
+        }
+        // A flipped bit in the first block of the file, whichever of the two
+        // it is: that block is refused, and the other is read.
+        let mut region = RegionFile::open(&path, false).unwrap();
+        let before_blocks = region.format().header_size_of(4).unwrap();
+        region.close().unwrap();
+        let mut damaged = std::fs::read(&path).unwrap();
+        damaged[before_blocks + 4] ^= 0x80;
+        std::fs::write(&path, &damaged).unwrap();
+        let one = load(&reopened, Vector3i::zero(), 0);
+        let other = load(&reopened, Vector3i::new(4, 0, 0), 0);
+        assert_ne!(one.is_ok(), other.is_ok(), "exactly one is refused");
+        for error in [one.err(), other.err()].into_iter().flatten() {
+            assert!(
+                matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("checksum mismatch")),
+                "{error}"
+            );
+        }
+
+        // With the switch on, a world of version 3 becomes one of version 4
+        // in the same step.
+        let world = TestDir::new();
+        let plain = RegionFilesStream::new(world.path().to_path_buf());
+        save(&plain, Vector3i::zero(), 0, &sample_block(85)).unwrap();
+        plain.flush().unwrap();
+        drop(plain);
+        let path = world.path().join("lod0").join("r.0.0.0.vxr");
+        assert_eq!(file_version(&path), FORMAT_VERSION);
+        assert_eq!(
+            RegionFilesStream::convert_in_place(world.path(), 8, 512, 4, true).unwrap(),
+            1
+        );
+        assert_eq!(file_version(&path), FORMAT_VERSION_CHECKSUMMED);
+    }
+
+    /// What the first save under block checksums costs into a region of 4³
+    /// blocks of 16³ voxels the fjord fills, which changes the file from
+    /// version 3 to version 4, and what a save into it costs after. A build
+    /// under `--release` prints the least of its rounds; a debug build
+    /// checks only that the region keeps its blocks.
+    ///
+    /// Run: `cargo test --release -p voxel-core --lib change_of_a_region -- --nocapture`
+    #[test]
+    fn time_of_the_change_of_a_region_of_4_to_version_4() {
+        use crate::generators::base::{VoxelGenerator, VoxelQueryData};
+        use crate::generators::fjord::Fjord;
+        use crate::streams::region::FORMAT_VERSION_CHECKSUMMED;
+        use std::time::{Duration, Instant};
+
+        const REGION: i32 = 4;
+        /// The rounds the region is written and changed again, in a release
+        /// build. The least of them is the time of the change.
+        const ROUNDS: u32 = 9;
+
+        let fjord = Fjord::new(731);
+        // The 64 blocks start at the origin, where they all lie in the one
+        // region file r.0.0.0.vxr.
+        let first = Vector3i::zero();
+        let positions: Vec<Vector3i> = (0..64)
+            .map(|i| {
+                first + Vector3i::new(i % REGION, (i / REGION) % REGION, i / (REGION * REGION))
+            })
+            .collect();
+        let blocks: Vec<VoxelBuffer> = positions
+            .iter()
+            .map(|&position| {
+                let mut block = VoxelBuffer::with_size(Vector3i::splat(16));
+                fjord.generate_block(VoxelQueryData {
+                    buffer: &mut block,
+                    origin_in_voxels: position * 16,
+                    lod: 0,
+                });
+                block
+            })
+            .collect();
+        let rounds = if cfg!(debug_assertions) { 1 } else { ROUNDS };
+        let mut change = Duration::MAX;
+        let mut after = Duration::MAX;
+        let mut size = 0;
+        for _ in 0..rounds {
+            let dir = TestDir::new();
+            let plain = RegionFilesStream::with_settings(dir.path().to_path_buf(), REGION, 512);
+            for (position, block) in positions.iter().zip(&blocks) {
+                save(&plain, *position, 0, block).unwrap();
+            }
+            plain.flush().unwrap();
+            drop(plain);
+            let path = dir.path().join("lod0").join("r.0.0.0.vxr");
+            assert_eq!(file_version(&path), crate::streams::region::FORMAT_VERSION);
+            size = std::fs::metadata(&path).unwrap().len();
+
+            let stream = RegionFilesStream::with_settings(dir.path().to_path_buf(), REGION, 512)
+                .with_block_checksums(true);
+            let start = Instant::now();
+            save(&stream, positions[0], 0, &blocks[0]).unwrap();
+            change = change.min(start.elapsed());
+            let start = Instant::now();
+            save(&stream, positions[1], 0, &blocks[1]).unwrap();
+            after = after.min(start.elapsed());
+            stream.flush().unwrap();
+
+            // The file is of version 4, and each of its 64 blocks reads back
+            // as it was generated.
+            assert_eq!(file_version(&path), FORMAT_VERSION_CHECKSUMMED);
+            for (position, block) in positions.iter().zip(&blocks) {
+                let (result, loaded) = load(&stream, *position, 0).unwrap();
+                assert_eq!(result, LoadResult::Found);
+                assert_eq!(
+                    loaded.channel_bytes_in_full(ChannelId::Sdf.index()),
+                    block.channel_bytes_in_full(ChannelId::Sdf.index())
+                );
+            }
+            drop(stream);
+        }
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let micros = |time: Duration| time.as_secs_f64() * 1e6;
+        eprintln!(
+            "region change: a region of 4³ blocks of 16³ voxels of the fjord in LZ4, {size} bytes, becomes version 4 at its first save under block checksums"
+        );
+        eprintln!(
+            "  that save takes {:.2} ms; the save after it, into the file of version 4, {:.2} µs",
+            micros(change) / 1e3,
+            micros(after)
+        );
     }
 
     #[test]

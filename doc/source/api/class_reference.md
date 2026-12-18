@@ -2407,6 +2407,7 @@ A stream that keeps its blocks in region files on disk.
 
 - `convert_files(new_settings: Dictionary)`
 - `flush()`
+- `get_block_checksums() -> bool`
 - `get_block_size() -> Vector3`
 - `get_block_size_po2() -> int`
 - `get_compression_mode() -> int`
@@ -2418,6 +2419,7 @@ A stream that keeps its blocks in region files on disk.
 - `get_used_channels_mask() -> int`
 - `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`
 - `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`
+- `set_block_checksums(enabled: bool)`
 - `set_block_size_po2(po2: int)`
 - `set_compression_mode(mode: int)`
 - `set_directory(directory: String)`
@@ -2427,6 +2429,7 @@ A stream that keeps its blocks in region files on disk.
 
 **Properties**
 
+- `block_checksums: bool` = false
 - `block_size_po2: int` = 4
 - `compression_mode: int` = 1
 - `directory: String` = ""
@@ -2437,6 +2440,10 @@ A stream that keeps its blocks in region files on disk.
 **Constants**
 
 `RESULT_BLOCK_FOUND = 2`, `RESULT_BLOCK_NOT_FOUND = 1`, `RESULT_ERROR = 0`
+
+**Rivenfjord additions**
+
+`get_block_checksums() -> bool`, `set_block_checksums(enabled: bool)`, `block_checksums`
 
 
 ### VoxelStreamSQLite

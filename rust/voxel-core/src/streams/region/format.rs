@@ -12,8 +12,8 @@ use crate::storage::{ChannelDepth, VoxelBuffer};
 pub const FILE_EXTENSION: &str = "vxr";
 
 /// On-disk version of a new file, the one [`super::region_file::RegionFile`]
-/// writes. Earlier builds and the C++ module write it too, and read what this
-/// one does.
+/// writes unless it makes block checksums. Earlier builds and the C++ module
+/// write it too, and read what this one does.
 pub const FORMAT_VERSION: u8 = 3;
 
 /// On-disk version 4: the header of version 3 with a checksum after its
@@ -22,7 +22,9 @@ pub const FORMAT_VERSION: u8 = 3;
 /// before the block table: one CRC-32C per block slot, of the payload bytes
 /// of the block in that slot up to the length they announce. Such a file is
 /// read, and keeps its version, its sum and its table when it is written
-/// again; a new file is not made in it.
+/// again. A new file is made in it, and a file of version 3 becomes one at
+/// its first save, only where a handle makes block checksums; earlier builds
+/// and the C++ module read none of it.
 pub const FORMAT_VERSION_CHECKSUMMED: u8 = 4;
 
 /// Size of the checksum a file of version [`FORMAT_VERSION_CHECKSUMMED`]

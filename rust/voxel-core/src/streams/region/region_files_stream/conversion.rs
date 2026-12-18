@@ -66,11 +66,17 @@ impl RegionFilesStream {
 
     /// Rebuild the world in a private subdirectory on the same filesystem.
     /// All streams over the source must be closed before changing its layout.
+    ///
+    /// A region file that takes a block from a file of version 4 is of
+    /// version 4, sums and all: a conversion never takes the sums off a
+    /// world. With `block_checksums` on, every region file of the world is of
+    /// version 4 after it.
     pub fn convert_in_place(
         directory: &Path,
         region_size: i32,
         sector_size: u32,
         block_size_po2: u8,
+        block_checksums: bool,
     ) -> StreamResult<u32> {
         let root = normalize_directory(directory.to_owned());
         let lock = forest_lock(root.clone());
@@ -153,6 +159,7 @@ impl RegionFilesStream {
                 region_size,
                 sector_size,
                 block_size_po2,
+                block_checksums,
             )?;
             let mut replacements = world_files(&new)?;
             if use_nested {

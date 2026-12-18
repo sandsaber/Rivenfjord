@@ -607,6 +607,7 @@ struct RegionFilesSettings {
     sector_size: i32,
     compression_mode: i32,
     save_generator_output: bool,
+    block_checksums: bool,
     /// `Err` while a property holds a value a region file cannot store, or
     /// while `directory` is empty.
     validity: Result<(), RegionFilesSettingsError>,
@@ -645,6 +646,7 @@ impl RegionFilesHandle {
                     ),
                 );
                 stream.set_save_generator_output(settings.save_generator_output);
+                stream.set_block_checksums(settings.block_checksums);
                 stream
             });
             *cache = Some((settings.clone(), stream.clone()));
@@ -669,6 +671,15 @@ impl RegionFilesHandle {
             stream.set_compression(codec);
         }
     }
+
+    /// [`Self::set_save_generator_output`], for block checksums.
+    fn set_block_checksums(&self, enabled: bool) {
+        let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((settings, Some(stream))) = cache.as_mut() {
+            settings.block_checksums = enabled;
+            stream.set_block_checksums(enabled);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -687,15 +698,23 @@ mod tests {
             sector_size: 512,
             compression_mode: COMPRESSION_MODE_LZ4,
             save_generator_output: false,
+            block_checksums: false,
             validity: Ok(()),
         };
         let paged = handle.stream(&settings).unwrap();
+        assert!(!paged.block_checksums(), "the switch is off unless set");
         handle.set_compression(COMPRESSION_MODE_NONE, Compression::None);
         handle.set_save_generator_output(true);
+        handle.set_block_checksums(true);
         assert!(paged.get_save_generator_output());
         assert_eq!(paged.compression(), Compression::None);
+        assert!(
+            paged.block_checksums(),
+            "the switch reaches the stream a terrain pages through"
+        );
         settings.compression_mode = COMPRESSION_MODE_NONE;
         settings.save_generator_output = true;
+        settings.block_checksums = true;
         assert!(Arc::ptr_eq(&paged, &handle.stream(&settings).unwrap()));
     }
 
@@ -734,6 +753,11 @@ mod tests {
 /// depths into a `meta.vxrm` file, which later streams read back. The default
 /// region edge is 32 blocks (`region_size_po2 = 5`), the layout this port has
 /// always written; upstream defaults to 16.
+///
+/// `block_checksums` is this port's own, off by default: on, a region file
+/// the stream makes is of version 4, and one of version 3 becomes so at the
+/// first save into it, under a sum of the header and one per block. Earlier
+/// builds and the C++ module read no file of version 4.
 #[derive(GodotClass)]
 #[class(base = Resource, tool)]
 pub struct VoxelStreamRegionFiles {
@@ -759,6 +783,10 @@ pub struct VoxelStreamRegionFiles {
     #[export]
     #[var(hint = DIR)]
     directory: GString,
+    /// Whether region files are written under block checksums, in version 4.
+    #[export]
+    #[var(get = get_block_checksums, set = set_block_checksums)]
+    block_checksums: PhantomVar<bool>,
     /// The pinned GDScript-facing `region_size_po2` property.
     #[export_group(name = "Dimensions")]
     #[export]
@@ -768,6 +796,8 @@ pub struct VoxelStreamRegionFiles {
     compression_mode_value: i32,
     /// Inherited `save_generator_output` (backing field).
     save_generator_output_value: bool,
+    /// `block_checksums` (backing field).
+    block_checksums_value: bool,
     /// The pinned GDScript-facing `block_size_po2` property.
     #[export]
     #[var(get = get_block_size_po2, set = set_block_size_po2)]
@@ -793,8 +823,10 @@ impl IResource for VoxelStreamRegionFiles {
             sector_size: PhantomVar::default(),
             compression_mode_value: COMPRESSION_MODE_LZ4,
             save_generator_output_value: false,
+            block_checksums_value: false,
             compression_mode: PhantomVar::default(),
             save_generator_output: PhantomVar::default(),
+            block_checksums: PhantomVar::default(),
         }
     }
 }
@@ -833,6 +865,25 @@ impl VoxelStreamRegionFiles {
         self.save_generator_output_value = enabled;
         self.handle.set_save_generator_output(enabled);
     }
+
+    /// Whether region files are written under block checksums, in version 4.
+    /// This port's own property, off by default. On, a region file the
+    /// stream makes is of version 4, and one of version 3 becomes so at the
+    /// first save into it, in a single step or not at all: the file carries a
+    /// sum of its header and one per block, and damage to either is refused
+    /// instead of being loaded. Earlier builds and the C++ module read no
+    /// file of version 4, and one changed to it does not change back when
+    /// this is set to `false`: back the world up before turning it on.
+    #[func]
+    fn get_block_checksums(&self) -> bool {
+        self.block_checksums_value
+    }
+
+    #[func]
+    fn set_block_checksums(&mut self, enabled: bool) {
+        self.block_checksums_value = enabled;
+        self.handle.set_block_checksums(enabled);
+    }
     /// The properties as the core stream needs them.
     fn settings(&self) -> RegionFilesSettings {
         let directory = ProjectSettings::singleton().globalize_path(&self.directory);
@@ -850,6 +901,7 @@ impl VoxelStreamRegionFiles {
             sector_size: self.sector_size_value,
             compression_mode: self.compression_mode_value,
             save_generator_output: self.save_generator_output_value,
+            block_checksums: self.block_checksums_value,
             validity,
         }
     }
@@ -923,6 +975,10 @@ impl VoxelStreamRegionFiles {
 
     /// Rewrite on-disk `.vxr` files to a new region/sector size. Keys:
     /// `region_size_po2`, `sector_size`. Requires the terrain to be closed.
+    ///
+    /// A file of VXR v4 stays of v4, under its sums: a conversion never takes
+    /// them off a world. With `block_checksums` on, every region file of the
+    /// world is of v4 after it.
     #[func]
     fn convert_files(&mut self, new_settings: VarDictionary) {
         let region_po2 = new_settings
@@ -959,12 +1015,18 @@ impl VoxelStreamRegionFiles {
             1 << region_po2,
             sector_size as u32,
             block_po2 as u8,
+            self.block_checksums_value,
         ) {
             Ok(copied) => {
                 self.block_size_po2_value = block_po2;
                 self.region_size_po2_value = region_po2;
                 self.sector_size_value = sector_size;
-                godot_print!("VoxelStreamRegionFiles.convert_files: rewrote {copied} blocks");
+                let sums = if self.block_checksums_value {
+                    " under block checksums"
+                } else {
+                    ""
+                };
+                godot_print!("VoxelStreamRegionFiles.convert_files: rewrote {copied} blocks{sums}");
             }
             Err(error) => godot_error!("VoxelStreamRegionFiles.convert_files: {error}"),
         }

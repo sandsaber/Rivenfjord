@@ -108,8 +108,9 @@ uses Rust-generated fixtures. It does not certify every external C++ world.
 ### Recovering a failed block write
 
 New region files are written in VXR v3, which earlier builds and the C++
-module write and read as well. Adding a block or overwriting one with
-the same number of sectors temporarily appends an undo record. If the
+module write and read as well, unless `block_checksums` is on (see
+[Writing version 4](#writing-version-4)). Adding a block or overwriting one
+with the same number of sectors temporarily appends an undo record. If the
 write fails, the stream keeps serving the previously committed block.
 The next write, explicit flush or close retries the rollback. Leave the
 file intact and reopen it with this version before using older tools.
@@ -136,11 +137,32 @@ block whose payload does not match its sum is refused the same way
 (`block (x, y, z) checksum mismatch`, the block within its region) before
 a byte of it is decoded, so damage that the decoder would otherwise take
 for other voxels is not loaded. The block table is under no sum, and a
-file cut inside the table of sums is not opened. This build writes v3 and
-keeps v4 when it writes into such a file: a block saved there is saved
-under its sum. The sums find damage, as a failing drive or a broken copy
-leaves it. They are not a signature: bytes changed on purpose under
-recalculated sums are not detected.
+file cut inside the table of sums is not opened. A block saved into such a
+file is saved under its sum. The sums find damage, as a failing drive or a
+broken copy leaves it. They are not a signature: bytes changed on purpose
+under recalculated sums are not detected.
+
+### Writing version 4
+
+`block_checksums` is off by default. A new region file is then of v3, and
+a file of v3 stays one. With it on, the stream writes v4: a region file it
+creates is of v4 from its start, and a file of v3 becomes one at the first
+save into it. The changed file is built beside the original and renamed
+into place, so it changes whole or not at all: a save that fails on the way
+leaves the file as it was, of v3 and readable. The format, the palette and
+every sector are the same bytes; what the file gains is the sum of its
+header and a sum per block, each taken over the bytes the file holds. A
+block damaged while the file was of v3 therefore passes as saved. To read
+a world changes none of it, and only the regions saved into change.
+
+**Earlier builds of this port and the upstream C++ module cannot read a
+file of v4**, and turning `block_checksums` off does not change a file
+back. Back up a world before turning the switch on.
+
+The undo record of a file of v4 carries the sum its slot was under before
+the save began. While the record stands the block is read under that sum,
+and the rollback puts the block and its sum back together: a block that was
+damaged before it was overwritten stays refused.
 
 The sum of a block is paid when the block is read, on a thread of the
 paging. A block of 16³ voxels of the demo's fjord in LZ4, 6771 bytes,
@@ -151,18 +173,28 @@ AI Max+ 395; `read_time_of_a_block_in_version_3_and_in_version_4` under
 42.6 µs a block task of generation, assembly and meshing took in
 `block_task_bench` (commit 19ced249): about 4% of a block's way to a
 mesh. Reading v3 is as fast as before the table of sums: 1.11 to 1.13 µs
-and 1.40 to 1.43 µs on commit d7bf96ee. Only a world of v4 pays: this
-build writes no file of v4.
+and 1.40 to 1.43 µs on commit d7bf96ee. Only a world written under
+`block_checksums` pays.
+
+A save pays as well: the sum of the payload is taken before the block is
+written, and goes into the table before the save is complete. The same
+block saved over its slot through a file takes 12.66 to 12.78 µs in v3 and
+14.75 to 14.87 µs in v4 (`save_time_of_a_block_in_version_3_and_in_version_4`
+under `--release`): about 2.1 µs more a save, 17%, of which about 1.8 µs is
+the sum and the rest the write of it. A region of 4³ blocks, 64 blocks in
+146 708 bytes, becomes v4 at its first save, which takes 0.10 to 0.14 ms
+for that one save (`time_of_the_change_of_a_region_of_4_to_version_4`).
 
 The format keeps CRC-32C over the whole payload, which a faster hash does
 not equal: it finds every flipped bit, every run of up to 32 bits and
 every odd number of flipped bits. The sum can be made faster later without
-changing the format. A read of v4 within 5% of v3 is not within reach of
-any CRC-32C over the whole payload: 0.07 µs for 6771 bytes is about
-100 GB/s, where the table-driven sum of this build takes 3.7 GB/s and the
-`crc32` instruction of the processor 10.1 GB/s. The instruction needs
-`unsafe` in the core or a dependency, which is for the owner of the
-repository to decide.
+changing the format. Neither a read nor a save of v4 within 5% of v3 is
+within reach of any CRC-32C over the whole payload: 0.07 µs for 6771 bytes
+is about 100 GB/s for a read, and 0.64 µs about 10.6 GB/s for a save, where
+the table-driven sum of this build takes 3.7 GB/s and the `crc32`
+instruction of the processor 10.1 GB/s. The instruction needs `unsafe` in
+the core or a dependency, which is for the owner of the repository to
+decide.
 
 ### Converting a world
 
@@ -176,6 +208,10 @@ merge them back. Resizing preserves per-voxel metadata and fills missing
 parts of merged blocks with channel defaults. It refuses to redistribute
 block-level or undecodable metadata. Terrain paging expects 16³ blocks.
 
+A conversion keeps the sums a world has: a region that takes a block from
+a file of v4 is of v4, so no layout change takes them off. With
+`block_checksums` on, every region of the converted world is of v4.
+
 The converter stages files in `.voxel-conversion/` and rolls back failed moves.
 If interrupted, preserve that directory and the remaining world files for
 recovery. The stream refuses to open an unfinished conversion.
@@ -188,6 +224,7 @@ recovery. The stream refuses to open an unfinished conversion.
 | `block_size_po2` | int | `4` (16³ voxels) | Saved blocks must match this size. Terrain paging uses 16³ blocks. |
 | `compression_mode` | int | `COMPRESSION_LZ4` (1) | How blocks are written. Mode 2 requires the optional `zstd` feature. |
 | `save_generator_output` | bool | `false` | Also store generator results. |
+| `block_checksums` | bool | `false` | Write region files as VXR v4, under a sum of the header and one per block; a file of v3 becomes v4 at its first save. Earlier builds and the C++ module cannot read them, and the change does not undo. |
 
 Files use `lod<N>/r.<x>.<y>.<z>.vxr` with region coordinates. Missing
 files and absent blocks allow generation. A corrupt file raises an error.
