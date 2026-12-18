@@ -3,13 +3,38 @@
 //! a noise with its warp, ready to sample. They are upstream's
 //! `ZN_FastNoiseLiteGradient` and `ZN_FastNoiseLite` around the FastNoiseLite
 //! library, which Godot's `FastNoiseLite` uses as well.
+//!
+//! [`NoiseSampler::get_noise_2d_4`] and [`NoiseSampler::get_noise_3d_4`] sample
+//! four positions at a time, as the noise nodes of a compiled graph ask for
+//! them. A noise that is one OpenSimplex2 sample — no fractal, no warp, no
+//! transform of a `FastNoise2` resource, and in 3D no rotation — goes to the
+//! lane kernels of [`super::noise_lanes`], which give the bits of the crate;
+//! any other is four calls of the scalar path.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::generators::noise_lanes::{open_simplex_2d_4, open_simplex_3d_4};
 use crate::generators::simple::NoiseConfig;
 use crate::math::interval::{Interval, Interval2, Interval3};
-use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, RotationType3D};
+use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, NoiseType, RotationType3D};
 
 /// The library's own domain warp amplitude, which an unset one keeps.
 const DEFAULT_WARP_AMPLITUDE: f32 = 1.0;
+
+/// Whether a noise the lane kernels can give is sampled on them. The lanes
+/// are on, and nothing in the engine turns them off: only a test does, to
+/// fill the same blocks with every sample one call of the crate and find the
+/// same voxels.
+static LANES: AtomicBool = AtomicBool::new(true);
+
+/// Test-only switch: whether [`NoiseSampler::get_noise_2d_4`] and
+/// [`NoiseSampler::get_noise_3d_4`] take the lane kernels. Returns what it
+/// was. A noise the lanes give is the crate's bits, so nothing a terrain
+/// generates depends on it.
+#[doc(hidden)]
+pub fn set_noise_lanes(enabled: bool) -> bool {
+    LANES.swap(enabled, Ordering::Relaxed)
+}
 
 /// A domain warp: upstream's `ZN_FastNoiseLiteGradient`. The gradient of a
 /// FastNoiseLite sampler moves every position, by up to `amplitude`. A setting
@@ -198,6 +223,84 @@ impl NoiseSampler {
             None => self.noise.get_noise_3d(x, y, z),
         })
     }
+
+    /// Noise of the four 2D positions `(x[k], y[k])`, `k` in `0..4`, each in
+    /// the bits of [`Self::get_noise_2d`] on it.
+    #[inline]
+    pub fn get_noise_2d_4(&self, x: [f32; 4], y: [f32; 4]) -> [f32; 4] {
+        if let Some((seed, frequency)) = self.lane_kernel() {
+            let [ox, oy, _] = self.offset;
+            return open_simplex_2d_4(seed, place(x, ox, frequency), place(y, oy, frequency));
+        }
+        let mut value = [0.0; 4];
+        for k in 0..4 {
+            value[k] = self.get_noise_2d(x[k], y[k]);
+        }
+        value
+    }
+
+    /// Noise of the four 3D positions `(x[k], y[k], z[k])`, `k` in `0..4`,
+    /// each in the bits of [`Self::get_noise_3d`] on it.
+    #[inline]
+    pub fn get_noise_3d_4(&self, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f32; 4] {
+        // The kernel turns the 3D lattice as the crate does by default, so a
+        // rotation asked for is the scalar call's.
+        let kernel = if self.noise.rotation_type_3d == RotationType3D::None {
+            self.lane_kernel()
+        } else {
+            None
+        };
+        if let Some((seed, frequency)) = kernel {
+            let [ox, oy, oz] = self.offset;
+            return open_simplex_3d_4(
+                seed,
+                place(x, ox, frequency),
+                place(y, oy, frequency),
+                place(z, oz, frequency),
+            );
+        }
+        let mut value = [0.0; 4];
+        for k in 0..4 {
+            value[k] = self.get_noise_3d(x[k], y[k], z[k]);
+        }
+        value
+    }
+
+    /// The seed and the frequency the lane kernels take, when this noise is
+    /// one OpenSimplex2 sample they give the bits of and the lanes are on: no
+    /// fractal, no warp, and nothing of a `FastNoise2` resource, whose
+    /// terrace and remap would change what a sample gives.
+    ///
+    /// Read at each call, not kept from the building: `sampler_mut` may have
+    /// changed the noise since.
+    #[inline]
+    fn lane_kernel(&self) -> Option<(i32, f32)> {
+        let noise = &self.noise;
+        let plain = self.fast_noise2.is_none()
+            && self.warp.is_none()
+            && self.terrace.is_none()
+            && self.remap.is_none()
+            && noise.noise_type == NoiseType::OpenSimplex2
+            // Under the three fractals the crate samples more than once; under
+            // any other setting, once, as under none.
+            && !matches!(
+                noise.fractal_type,
+                FractalType::FBm | FractalType::Ridged | FractalType::PingPong
+            );
+        (plain && LANES.load(Ordering::Relaxed)).then_some((noise.seed, noise.frequency))
+    }
+}
+
+/// Where four coordinates of an axis are sampled: shifted as the scalar path
+/// shifts a position, and multiplied by the frequency as the crate's
+/// `transform_noise_coordinate_2d` and `_3d` do, one rounding each.
+#[inline]
+fn place(axis: [f32; 4], shift: f32, frequency: f32) -> [f32; 4] {
+    let mut placed = axis;
+    for coordinate in &mut placed {
+        *coordinate = (*coordinate + shift) * frequency;
+    }
+    placed
 }
 
 #[cfg(test)]
@@ -388,6 +491,142 @@ mod tests {
                 sampler.get_noise_3d(x, y, z),
                 reference.get_noise_3d(wx3, wy3, wz3)
             );
+        }
+    }
+
+    /// Puts the lanes back as they were when it goes out of scope.
+    struct LanesAsTheyWere(bool);
+
+    impl Drop for LanesAsTheyWere {
+        fn drop(&mut self) {
+            set_noise_lanes(self.0);
+        }
+    }
+
+    /// Four positions of either sign and of fractions, the `i`-th four.
+    fn four_positions(i: usize) -> ([f32; 4], [f32; 4], [f32; 4]) {
+        let at = |axis: usize, k: usize| {
+            ((i * 4 + k) as f32 * 0.618 - 31.5) * (0.5f32.powi(axis as i32) + 0.1)
+        };
+        let axes = |axis| std::array::from_fn(|k| at(axis, k));
+        (axes(0), axes(1), axes(2))
+    }
+
+    /// A noise for each thing that keeps it off the lane kernels — a
+    /// `FastNoise2` source, a remap, a fractal, another kind, a rotation, a
+    /// warp — and for each thing it takes them with: an offset, another seed
+    /// and frequency, and a fractal setting under which the crate samples
+    /// once, as under none.
+    fn noises() -> Vec<NoiseConfig> {
+        let source = NoiseConfig {
+            fast_noise2: Some(crate::generators::fast_noise2::Source::Simplex),
+            terrace: Some(Terrace {
+                multiplier: 4.0,
+                smoothness: 0.0,
+            }),
+            remap: Some(Remap {
+                in_min: -1.0,
+                in_max: 1.0,
+                out_min: 3.0,
+                out_max: 7.0,
+            }),
+            ..NoiseConfig::default()
+        };
+        let remapped = NoiseConfig {
+            remap: source.remap,
+            ..NoiseConfig::default()
+        };
+        let fbm = NoiseConfig {
+            fractal_type: Some(FractalType::FBm),
+            fractal_octaves: Some(3),
+            ..NoiseConfig::default()
+        };
+        let perlin = NoiseConfig {
+            noise_type: Some(NoiseType::Perlin),
+            ..NoiseConfig::default()
+        };
+        let turned = NoiseConfig {
+            rotation_type_3d: Some(RotationType3D::ImproveXZPlanes),
+            ..NoiseConfig::default()
+        };
+        let warped = config(true);
+        let shifted = NoiseConfig {
+            offset: [3.0, -5.0, 9.0],
+            ..NoiseConfig::default()
+        };
+        let other = NoiseConfig {
+            seed: Some(-5),
+            frequency: Some(3.7),
+            ..NoiseConfig::default()
+        };
+        let once = NoiseConfig {
+            fractal_type: Some(FractalType::DomainWarpProgressive),
+            ..NoiseConfig::default()
+        };
+        vec![
+            NoiseConfig::default(),
+            source,
+            remapped,
+            fbm,
+            perlin,
+            turned,
+            warped,
+            shifted,
+            other,
+            once,
+        ]
+    }
+
+    #[test]
+    fn four_at_a_time_are_the_four_scalar_samples() {
+        // Every noise gives what four calls of its scalar path give, on the
+        // lanes and off them.
+        for lanes in [true, false] {
+            let _restore = LanesAsTheyWere(set_noise_lanes(lanes));
+            for config in noises() {
+                let sampler = NoiseSampler::new(&config);
+                for i in 0..400 {
+                    let (x, y, z) = four_positions(i);
+                    let two = sampler.get_noise_2d_4(x, y);
+                    let three = sampler.get_noise_3d_4(x, y, z);
+                    for k in 0..4 {
+                        assert_eq!(
+                            two[k].to_bits(),
+                            sampler.get_noise_2d(x[k], y[k]).to_bits(),
+                            "2D, lanes {lanes}, position {k} of {i}, noise {config:?}"
+                        );
+                        assert_eq!(
+                            three[k].to_bits(),
+                            sampler.get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                            "3D, lanes {lanes}, position {k} of {i}, noise {config:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn four_at_a_time_follows_the_settings_changed_since_it_was_built() {
+        // `sampler_mut` changes the noise under a sampler that exists: what
+        // the four give follows, as the kind that decides the lanes is read
+        // at each call.
+        let _restore = LanesAsTheyWere(set_noise_lanes(true));
+        let mut sampler = NoiseSampler::new(&NoiseConfig::default());
+        for settings in noises() {
+            *sampler.sampler_mut() = settings.build();
+            for i in 0..100 {
+                let (x, y, z) = four_positions(i);
+                let three = sampler.get_noise_3d_4(x, y, z);
+                let two = sampler.get_noise_2d_4(x, y);
+                for k in 0..4 {
+                    assert_eq!(
+                        three[k].to_bits(),
+                        sampler.get_noise_3d(x[k], y[k], z[k]).to_bits()
+                    );
+                    assert_eq!(two[k].to_bits(), sampler.get_noise_2d(x[k], y[k]).to_bits());
+                }
+            }
         }
     }
 }

@@ -2971,6 +2971,24 @@ impl CompiledScratch {
                 std::mem::swap(&mut buffers[$at], row);
             }};
         }
+        // Writes output `at` into row 0 from `$four`, the `[f32; 4]` of the
+        // voxels `$i..$i + 4` of each whole group of four, and from `$one`
+        // past the last of them. The inputs are read while the row is written.
+        macro_rules! emit_lanes {
+            ($at:expr, |$i:ident| $four:expr, |$j:ident| $one:expr) => {{
+                let row = &mut rows[0];
+                row.clear();
+                row.reserve(n);
+                for group in 0..n / 4 {
+                    let $i = group * 4;
+                    row.extend_from_slice(&$four);
+                }
+                for $j in n / 4 * 4..n {
+                    row.push($one);
+                }
+                std::mem::swap(&mut buffers[$at], row);
+            }};
+        }
         match &node.kind {
             NodeKind::InputX => emit!(0, first, |i| inputs.x.get(i).copied().unwrap_or(0.0)),
             NodeKind::InputY => emit!(0, first, |_| inputs.y),
@@ -3123,15 +3141,34 @@ impl CompiledScratch {
                 let a = col(a);
                 emit!(0, first, |i| curve.sample(a[i]));
             }
+            // The noise four voxels at a time: the sampler takes a lane
+            // kernel where the noise is one it gives the bits of, and each
+            // sample of it is one call of the crate otherwise. The legacy
+            // interpreter (`Graph::generate`) samples one voxel at a time.
             NodeKind::Noise2D { x, y, noise } => {
                 let noise = noise.sampler();
                 let (x, y) = (col(x), col(y));
-                emit!(0, first, |i| noise.get_noise_2d(x[i], y[i]));
+                emit_lanes!(
+                    first,
+                    |i| noise.get_noise_2d_4(
+                        [x[i], x[i + 1], x[i + 2], x[i + 3]],
+                        [y[i], y[i + 1], y[i + 2], y[i + 3]]
+                    ),
+                    |i| noise.get_noise_2d(x[i], y[i])
+                );
             }
             NodeKind::Noise3D { x, y, z, noise } => {
                 let noise = noise.sampler();
                 let (x, y, z) = (col(x), col(y), col(z));
-                emit!(0, first, |i| noise.get_noise_3d(x[i], y[i], z[i]));
+                emit_lanes!(
+                    first,
+                    |i| noise.get_noise_3d_4(
+                        [x[i], x[i + 1], x[i + 2], x[i + 3]],
+                        [y[i], y[i + 1], y[i + 2], y[i + 3]],
+                        [z[i], z[i + 1], z[i + 2], z[i + 3]]
+                    ),
+                    |i| noise.get_noise_3d(x[i], y[i], z[i])
+                );
             }
             NodeKind::NoiseGradient2D { x, y, axis, warp } => {
                 let warp = warp.build();
@@ -4857,6 +4894,79 @@ mod tests {
             first.iter().any(|v| *v != 0.0),
             "noise must produce non-zero values somewhere"
         );
+    }
+
+    /// Puts the noise lanes back as they were when it goes out of scope.
+    struct LanesAsTheyWere(bool);
+
+    impl Drop for LanesAsTheyWere {
+        fn drop(&mut self) {
+            crate::generators::noise::set_noise_lanes(self.0);
+        }
+    }
+
+    #[test]
+    fn noise_nodes_sample_four_voxels_at_a_time_and_the_rest_one_by_one() {
+        use crate::generators::noise::set_noise_lanes;
+        use crate::generators::simple::NoiseConfig;
+
+        // A graph of a `Noise2D` node and a `Noise3D` one, each an output,
+        // on the lanes and off them: the same bits over slices that leave
+        // none, one, two and three voxels past the last group of four.
+        let noise = NoiseConfig {
+            seed: Some(-9),
+            frequency: Some(0.03),
+            ..NoiseConfig::default()
+        };
+        let mut graph = Graph::new();
+        let x = graph.push(NodeKind::InputX);
+        let y = graph.push(NodeKind::InputY);
+        let z = graph.push(NodeKind::InputZ);
+        let two = graph.push(NodeKind::Noise2D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(z)),
+            noise: noise.clone(),
+        });
+        let three = graph.push(NodeKind::Noise3D {
+            x: Some(GraphPort::new(x)),
+            y: Some(GraphPort::new(y)),
+            z: Some(GraphPort::new(z)),
+            noise,
+        });
+        graph.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(two)),
+        });
+        graph.push(NodeKind::OutputType {
+            a: Some(GraphPort::new(three)),
+        });
+        let compiled = CompiledGraph::compile(&graph).unwrap();
+        let run = |size: usize| -> Vec<Vec<u32>> {
+            let xs: Vec<f32> = (0..size).map(|i| 37.25 - 1.5 * i as f32).collect();
+            let zs: Vec<f32> = (0..size).map(|i| -4.5 + 0.75 * i as f32).collect();
+            let inputs = GraphInputs {
+                x: &xs,
+                y: 2.25,
+                z: &zs,
+            };
+            let mut scratch = CompiledScratch::new();
+            let mut outputs = Vec::new();
+            compiled.generate_slice(&inputs, size, &mut scratch, &mut outputs, false);
+            outputs
+                .iter()
+                .map(|(_, values)| values.iter().map(|value| value.to_bits()).collect())
+                .collect()
+        };
+        let _restore = LanesAsTheyWere(set_noise_lanes(true));
+        for size in 1..=11 {
+            let lanes = run(size);
+            set_noise_lanes(false);
+            let scalar = run(size);
+            set_noise_lanes(true);
+            assert_eq!(lanes.len(), 2);
+            assert_eq!(lanes[0].len(), size);
+            assert_eq!(lanes[1].len(), size);
+            assert_eq!(lanes, scalar, "{size} voxels a slice");
+        }
     }
 
     #[test]

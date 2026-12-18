@@ -18,7 +18,8 @@
 //!   how a terrain's pool scales.
 //! - `graph/parts` — the parts of a block's generation apart: the 3D noise by
 //!   the crate's API on the voxels of the block, which the share of a block is
-//!   read against; a row; the analysis.
+//!   read against, and the same voxels four at a time on the lane kernels of
+//!   the noise; a row; the analysis.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use fastnoise_lite::FractalType;
@@ -192,10 +193,13 @@ fn bench_parts(c: &mut Criterion) {
     // at a time as the graph writes it. It is the base a block is read
     // against: the detail node costs a block what `ground_16` differs from
     // `ground_16_no_noise3d`, and of that, this is the noise alone.
-    let noise = Detail::Single
+    let settings = Detail::Single
         .noise()
-        .expect("the single detail has a noise node")
-        .build();
+        .expect("the single detail has a noise node");
+    let noise = settings.build();
+    // The sampler the detail node takes, of the same settings: it samples
+    // four positions at a time.
+    let sampler = settings.sampler();
     let mut values = vec![0.0; side * side];
     group.throughput(Throughput::Elements(
         u64::try_from(side * side * side).expect("a block"),
@@ -206,6 +210,27 @@ fn bench_parts(c: &mut Criterion) {
                 let y = inputs.y + row as f32;
                 for (i, value) in values.iter_mut().enumerate() {
                     *value = noise.get_noise_3d(xs[i], y, zs[i]);
+                }
+            }
+            std::hint::black_box(&values);
+        });
+    });
+    // The same voxels four at a time, on the lane kernels of the noise, as
+    // the node samples them: `noise3d_16` over this is what the lanes make
+    // of a noise node's share of a block.
+    group.bench_function("noise3d_16_lanes", |b| {
+        b.iter(|| {
+            for row in 0..side {
+                let y = [inputs.y + row as f32; 4];
+                for (values, (x, z)) in values
+                    .chunks_exact_mut(4)
+                    .zip(xs.chunks_exact(4).zip(zs.chunks_exact(4)))
+                {
+                    values.copy_from_slice(&sampler.get_noise_3d_4(
+                        [x[0], x[1], x[2], x[3]],
+                        y,
+                        [z[0], z[1], z[2], z[3]],
+                    ));
                 }
             }
             std::hint::black_box(&values);
