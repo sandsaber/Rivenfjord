@@ -20,6 +20,7 @@
 //! measured: 0.004 to 0.01 at one such seam). No number bounds the slope over
 //! a seam, so this kind only gets the whole range.
 
+use crate::generators::noise::NoiseSampler;
 use crate::generators::simple::NoiseConfig;
 use crate::math::interval::{self as iv, Interval, Interval2, Interval3};
 use fastnoise_lite::{
@@ -156,27 +157,28 @@ impl From<Interval3> for PositionBox {
 
 impl PositionBox {
     /// The range of cellular noise without a fractal over the box.
-    fn cellular(&self, noise: &FastNoiseLite) -> Interval {
-        let jitter = noise.cellular_jitter_modifier;
+    fn cellular(&self, noise: &NoiseSampler) -> Interval {
+        let settings = noise.sampler();
+        let jitter = settings.cellular_jitter_modifier;
         // A jitter outside the unit range is in no table: what the library
         // does bounds it instead.
         if !(0.0..=1.0).contains(&jitter) {
             return Self::spread(
                 jitter,
-                noise.cellular_distance_function,
-                noise.cellular_return_type,
+                settings.cellular_distance_function,
+                settings.cellular_return_type,
                 self.z.is_some(),
             );
         }
-        if noise.cellular_return_type == CellularReturnType::CellValue {
+        if settings.cellular_return_type == CellularReturnType::CellValue {
             return self.cell_value(noise);
         }
         let table = match self.z {
             Some(_) => &CELLULAR_MAX_3D,
             None => &CELLULAR_MAX_2D,
         };
-        let index = distance_index(noise.cellular_distance_function)
-            + return_index(noise.cellular_return_type);
+        let index = distance_index(settings.cellular_distance_function)
+            + return_index(settings.cellular_return_type);
         Interval::new(-1.0, table[index])
     }
 
@@ -240,31 +242,46 @@ impl PositionBox {
     /// The value of the nearest cell over the box. Its region is a convex
     /// body when the distance is Euclidean, so a box whose corners all lie in
     /// it lies in it altogether: one value. Another distance guarantees
-    /// nothing. (Upstream looks at 5 corners in 3D; all 8 are looked at here.)
-    fn cell_value(&self, noise: &FastNoiseLite) -> Interval {
+    /// nothing. (Upstream looks at 5 corners in 3D; all 8 are looked at here,
+    /// four at a time through the sampler.)
+    fn cell_value(&self, noise: &NoiseSampler) -> Interval {
         let convex = matches!(
-            noise.cellular_distance_function,
+            noise.sampler().cellular_distance_function,
             CellularDistanceFunction::Euclidean | CellularDistanceFunction::EuclideanSq
         );
         if !convex {
             return FULL;
         }
-        let sample = |x: f32, y: f32, z: f32| match self.z {
-            Some(_) => noise.get_noise_3d(x, y, z),
-            None => noise.get_noise_2d(x, y),
-        };
         let ends = |interval: Interval| [interval.min, interval.max];
-        let z_ends = self.z.map_or([0.0; 2], ends);
-        let first = sample(self.x.min, self.y.min, z_ends[0]);
-        for x in ends(self.x) {
-            for y in ends(self.y) {
-                for z in z_ends {
-                    if sample(x, y, z).to_bits() != first.to_bits() {
-                        return FULL;
-                    }
+        let (x, y) = (ends(self.x), ends(self.y));
+        // Whether the corners of a group of four all give `first`.
+        let one_value = |group: [f32; 4], first: f32| {
+            group.iter().all(|value| value.to_bits() == first.to_bits())
+        };
+        // The corners along x last, so the corner of the least ends is the
+        // first of the first group: its value is the cell's. A group that
+        // gives another value ends the looking.
+        let first = match self.z {
+            Some(z) => {
+                let z = ends(z);
+                let (ys, zs) = ([y[0], y[0], y[1], y[1]], [z[0], z[1], z[0], z[1]]);
+                let near = noise.get_noise_3d_4([x[0]; 4], ys, zs);
+                if !one_value(near, near[0])
+                    || !one_value(noise.get_noise_3d_4([x[1]; 4], ys, zs), near[0])
+                {
+                    return FULL;
                 }
+                near[0]
             }
-        }
+            None => {
+                let corners =
+                    noise.get_noise_2d_4([x[0], x[0], x[1], x[1]], [y[0], y[1], y[0], y[1]]);
+                if !one_value(corners, corners[0]) {
+                    return FULL;
+                }
+                corners[0]
+            }
+        };
         Interval::single(first)
     }
 
@@ -368,9 +385,13 @@ impl NoiseConfig {
             .fractal_weighted_strength
             .unwrap_or(library.weighted_strength);
         let seed = self.seed.unwrap_or(library.seed);
-        // One octave at a time: the same noise with no fractal.
+        // One octave at a time: the same noise with no fractal, as a sampler
+        // that takes the positions of the box as they are. The offset and the
+        // warp are the box's already and the transforms are the range's below,
+        // so the sampler has none of them.
         let mut single = self.build();
         single.set_fractal_type(Some(FractalType::None));
+        let mut single = NoiseSampler::from_noise(single);
 
         // As the library composes a fractal, with intervals for the noise.
         let mut octave_box = PositionBox {
@@ -382,14 +403,15 @@ impl NoiseConfig {
         let mut sum = Interval::single(0.0);
         let mut range = FULL;
         for octave in 0..octaves {
-            single.seed = seed.wrapping_add(octave);
+            single.sampler_mut().seed = seed.wrapping_add(octave);
             let noise = if octave_box.has_no_end() {
                 FULL
             } else {
-                match single.noise_type {
+                let sampler = single.sampler();
+                match sampler.noise_type {
                     NoiseType::Cellular => octave_box.cellular(&single),
                     kind => steepest(kind, octave_box.z.is_some()).map_or(FULL, |slope| {
-                        octave_box.by_slope(&single, slope * single.frequency)
+                        octave_box.by_slope(sampler, slope * sampler.frequency)
                     }),
                 }
             };
@@ -645,6 +667,114 @@ mod tests {
             manhattan.range_2d(Interval::new(0.0, 0.01), Interval::single(0.0)),
             FULL
         );
+    }
+
+    /// The value of a cell over a box from its corners one at a time, the
+    /// crate called on each, which `cell_value` is held to.
+    fn cell_value_one_corner_at_a_time(
+        noise: &FastNoiseLite,
+        x: Interval,
+        y: Interval,
+        depth: Option<Interval>,
+    ) -> Interval {
+        let sample = |x: f32, y: f32, z: f32| match depth {
+            Some(_) => noise.get_noise_3d(x, y, z),
+            None => noise.get_noise_2d(x, y),
+        };
+        let ends = |interval: Interval| [interval.min, interval.max];
+        let z_ends = depth.map_or([0.0; 2], ends);
+        let first = sample(x.min, y.min, z_ends[0]);
+        for x in ends(x) {
+            for y in ends(y) {
+                for z in z_ends {
+                    if sample(x, y, z).to_bits() != first.to_bits() {
+                        return FULL;
+                    }
+                }
+            }
+        }
+        Interval::single(first)
+    }
+
+    #[test]
+    fn cell_corners_four_at_a_time_give_what_the_corners_one_at_a_time_give() {
+        // The cell value of both distances with convex cells, in 2D and in
+        // 3D, over boxes that lie in one cell and over boxes that cross
+        // cells, about the origin and far from it, with ends that are whole
+        // numbers, either zero and fractions: the range is what the corners
+        // give one at a time, in the same bits.
+        let bits = |range: Interval| (range.min.to_bits(), range.max.to_bits());
+        let ends = [-0.0, 0.0, 1.0, -2.5, 3.5, 1e6, -1e6];
+        let mut random = Random(0x0f1e_2d3c_4b5a_6978);
+        for distance in [
+            CellularDistanceFunction::Euclidean,
+            CellularDistanceFunction::EuclideanSq,
+        ] {
+            let config = NoiseConfig {
+                seed: Some(23),
+                frequency: Some(0.07),
+                noise_type: Some(NoiseType::Cellular),
+                fractal_type: Some(FractalType::None),
+                cellular_distance_function: Some(distance),
+                cellular_return_type: Some(CellularReturnType::CellValue),
+                cellular_jitter: Some(0.9),
+                ..NoiseConfig::default()
+            };
+            let noise = config.build();
+            let mut boxes: Vec<[Interval; 3]> = Vec::new();
+            // 64 boxes at random, of a side from within a cell to across
+            // many, and 64 more of the ends above: a point, an edge and a box.
+            for _ in 0..64 {
+                let side = 1e-4f32.powf(random.next()) * 200.0;
+                boxes.push(std::array::from_fn(|_| {
+                    let middle = random.unit() * 3000.0;
+                    Interval::new(middle - side * random.next(), middle + side)
+                }));
+            }
+            for _ in 0..64 {
+                let pick = |random: &mut Random| ends[(random.next() * 7.0) as usize];
+                let (x, y) = (pick(&mut random), pick(&mut random));
+                let (dx, dy) = (pick(&mut random), pick(&mut random));
+                boxes.push([
+                    Interval::from_unordered(x, dx),
+                    Interval::from_unordered(y, dy),
+                    Interval::from_unordered(pick(&mut random), pick(&mut random)),
+                ]);
+            }
+            // Either zero as an end: the crate takes the position as it is
+            // given, where the sampler shifts it by none.
+            for point in [-0.0, 0.0] {
+                boxes.push([Interval::single(point); 3]);
+                boxes.push([
+                    Interval::new(-0.0, 0.0),
+                    Interval::single(point),
+                    Interval::new(point, 1.0),
+                ]);
+            }
+            for three_d in [false, true] {
+                let (mut one_value, mut whole) = (0, 0);
+                for [x, y, z] in &boxes {
+                    let range = if three_d {
+                        config.range_3d(*x, *y, *z)
+                    } else {
+                        config.range_2d(*x, *y)
+                    };
+                    let expected =
+                        cell_value_one_corner_at_a_time(&noise, *x, *y, three_d.then_some(*z));
+                    assert_eq!(
+                        bits(range),
+                        bits(expected),
+                        "{distance:?}, 3D {three_d}, over ({x:?}, {y:?}, {z:?})"
+                    );
+                    if range == FULL {
+                        whole += 1;
+                    } else {
+                        one_value += 1;
+                    }
+                }
+                assert!(one_value > 0 && whole > 0, "{distance:?}, 3D {three_d}");
+            }
+        }
     }
 
     #[test]

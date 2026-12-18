@@ -11,7 +11,8 @@
 //! parameter mutation is single-threaded by Rust's `&mut` borrow rules.
 
 use crate::generators::base::{
-    generate_heightmap, GenResult, HeightmapParams, VoxelGenerator, VoxelQueryData,
+    generate_heightmap, generate_heightmap_4, GenResult, HeightmapParams, VoxelGenerator,
+    VoxelQueryData,
 };
 use crate::math::funcs;
 use crate::math::{Vector2f, Vector2i, Vector3i};
@@ -217,6 +218,16 @@ const SDF_FAR_OUTSIDE: f32 = 100.0;
 /// Matches `constants::voxel_constants.h::SDF_FAR_INSIDE`.
 const SDF_FAR_INSIDE: f32 = -100.0;
 
+/// `a` over `b`, a positive divisor, rounded up to the whole number.
+fn div_ceil(a: i64, b: i64) -> i64 {
+    let quotient = a / b;
+    if a % b > 0 {
+        quotient + 1
+    } else {
+        quotient
+    }
+}
+
 /// 3D noise SDF generator. Ported from `VoxelGeneratorNoise`.
 ///
 /// Builds a terrain slab of height [`Self::height_range`] starting at
@@ -228,7 +239,9 @@ const SDF_FAR_INSIDE: f32 = -100.0;
 ///
 /// This is **not** a 2D heightmap — it samples full 3D noise and therefore
 /// has its own `generate_block` loop (like [`Flat`]), bypassing
-/// [`generate_heightmap`].
+/// [`generate_heightmap`]. Inside the slab the noise goes through
+/// [`NoiseSampler::get_noise_3d_4`](crate::generators::noise::NoiseSampler::get_noise_3d_4),
+/// four rows of a column at a time, each in the bits of the crate.
 pub struct Noise {
     /// Channel to write. Defaults to SDF.
     pub channel: ChannelId,
@@ -337,30 +350,52 @@ impl VoxelGenerator for Noise {
         let stride = 1i32 << lod;
         let inv_height_range = 1.0 / self.height_range;
 
+        // The rows of the block that lie in the slab, the same in every
+        // column: the first that is not below the slab's floor, and the first
+        // that is at its ceiling. A row is in the slab when the `gy` it is
+        // sampled at is, as with a row looked at one by one.
+        let row_at = |bound: i32| {
+            div_ceil(i64::from(bound) - i64::from(origin.y), i64::from(stride))
+                .clamp(0, i64::from(bs.y)) as i32
+        };
+        let slab_bottom = row_at(lower_bound);
+        let slab_top = row_at(upper_bound);
+
         let mut gz = origin.z;
         for z in 0..bs.z {
             let mut gx = origin.x;
             for x in 0..bs.x {
-                let mut gy = origin.y;
-                for y in 0..bs.y {
-                    if gy < lower_bound {
-                        if use_sdf {
-                            input.buffer.set_voxel_f(SDF_FAR_INSIDE, x, y, z, channel);
-                        } else {
-                            input.buffer.set_voxel(1, x, y, z, channel);
-                        }
-                    } else if gy >= upper_bound {
-                        if use_sdf {
-                            input.buffer.set_voxel_f(SDF_FAR_OUTSIDE, x, y, z, channel);
-                        } else {
-                            input.buffer.set_voxel(0, x, y, z, channel);
-                        }
+                for y in 0..slab_bottom {
+                    if use_sdf {
+                        input.buffer.set_voxel_f(SDF_FAR_INSIDE, x, y, z, channel);
                     } else {
-                        // Inside the slab: sample 3D noise + bias ramp.
-                        let t = (gy as f32 - self.height_start) * inv_height_range;
+                        input.buffer.set_voxel(1, x, y, z, channel);
+                    }
+                }
+                // Inside the slab: sample 3D noise + bias ramp, four rows of
+                // the column at a time through the sampler, the rows past the
+                // last group of four one by one.
+                let (columns, depth) = ([gx as f32; 4], [gz as f32; 4]);
+                let mut y = slab_bottom;
+                let mut gy = origin.y + slab_bottom * stride;
+                while y < slab_top {
+                    let rows =
+                        [gy, gy + stride, gy + 2 * stride, gy + 3 * stride].map(|row| row as f32);
+                    let count = (slab_top - y).min(4) as usize;
+                    let noise = if count == 4 {
+                        self.sampler.get_noise_3d_4(columns, rows, depth)
+                    } else {
+                        let mut rest = [0.0; 4];
+                        for (k, value) in rest.iter_mut().enumerate().take(count) {
+                            *value = self.sampler.get_noise_3d(columns[k], rows[k], depth[k]);
+                        }
+                        rest
+                    };
+                    for (k, &noise) in noise.iter().enumerate().take(count) {
+                        let t = (rows[k] - self.height_start) * inv_height_range;
                         let bias = 2.0 * t - 1.0;
-                        let n = self.sampler.get_noise_3d(gx as f32, gy as f32, gz as f32);
-                        let d = (n + bias) * noise_period;
+                        let d = (noise + bias) * noise_period;
+                        let y = y + k as i32;
                         if use_sdf {
                             input.buffer.set_voxel_f(d, x, y, z, channel);
                         } else {
@@ -369,7 +404,15 @@ impl VoxelGenerator for Noise {
                                 .set_voxel(if d < 0.0 { 1 } else { 0 }, x, y, z, channel);
                         }
                     }
-                    gy += stride;
+                    y += count as i32;
+                    gy += count as i32 * stride;
+                }
+                for y in slab_top..bs.y {
+                    if use_sdf {
+                        input.buffer.set_voxel_f(SDF_FAR_OUTSIDE, x, y, z, channel);
+                    } else {
+                        input.buffer.set_voxel(0, x, y, z, channel);
+                    }
                 }
                 gx += stride;
             }
@@ -530,9 +573,13 @@ impl NoiseConfig {
 
 /// 2D-noise heightmap generator. Ported from `VoxelGeneratorNoise2D`.
 ///
-/// Samples 2D noise per `(x, z)` column, optionally remaps it through a
-/// [`Curve`], then builds terrain via the shared [`generate_heightmap`] helper
-/// (the same path [`Waves`] uses). Unlike [`Noise`] (which does full 3D SDF),
+/// Samples 2D noise for `(x, z)` columns, optionally remaps it through a
+/// [`Curve`], then builds terrain through the shared heightmap loop
+/// ([`generate_heightmap_4`], which [`Waves`] reaches through
+/// [`generate_heightmap`]). The noise is taken four columns of a row at a
+/// time through
+/// [`NoiseSampler::get_noise_2d_4`](crate::generators::noise::NoiseSampler::get_noise_2d_4),
+/// each in the bits of the crate. Unlike [`Noise`] (which does full 3D SDF),
 /// this one produces a heightmap surface.
 #[derive(Default)]
 pub struct HeightmapNoise {
@@ -565,29 +612,40 @@ impl VoxelGenerator for HeightmapNoise {
         let noise = self.noise_config.sampler();
         let curve = self.curve.clone();
         let hp = self.heightmap;
-
-        let result = match curve {
-            Some(c) => generate_heightmap(
-                input.buffer,
-                move |x, z| {
-                    let n = noise.get_noise_2d(x as f32, z as f32);
-                    c.sample(0.5 + 0.5 * n)
-                },
-                &hp,
-                input.origin_in_voxels,
-                input.lod,
-            ),
-            None => generate_heightmap(
-                input.buffer,
-                move |x, z| {
-                    let n = noise.get_noise_2d(x as f32, z as f32);
-                    0.5 + 0.5 * n
-                },
-                &hp,
-                input.origin_in_voxels,
-                input.lod,
-            ),
+        // The noise of four columns of a row at a time through the sampler,
+        // the columns past the last group of four one by one, then the curve
+        // of it where there is one.
+        let heights = |xs: &[i32; 4], z: i32, count: usize| -> [f32; 4] {
+            let mut heights = if count == 4 {
+                noise.get_noise_2d_4(xs.map(|x| x as f32), [z as f32; 4])
+            } else {
+                let mut heights = [0.0; 4];
+                for (k, height) in heights.iter_mut().enumerate().take(count) {
+                    *height = noise.get_noise_2d(xs[k] as f32, z as f32);
+                }
+                heights
+            };
+            match &curve {
+                Some(c) => {
+                    for height in heights.iter_mut().take(count) {
+                        *height = c.sample(0.5 + 0.5 * *height);
+                    }
+                }
+                None => {
+                    for height in heights.iter_mut().take(count) {
+                        *height = 0.5 + 0.5 * *height;
+                    }
+                }
+            }
+            heights
         };
+        let result = generate_heightmap_4(
+            input.buffer,
+            heights,
+            &hp,
+            input.origin_in_voxels,
+            input.lod,
+        );
 
         // The C++ compresses uniform channels after generation; do the same.
         input.buffer.compress_uniform_channels();
@@ -1259,6 +1317,183 @@ mod tests {
         let gen = HeightmapNoise::default();
         let g: &dyn VoxelGenerator = &gen;
         assert_eq!(g.used_channels_mask(), 1 << ChannelId::Sdf.index());
+    }
+
+    // ---- Noise and HeightmapNoise: four at a time ------------------------
+
+    /// Blocks across the floor of a slab and its ceiling, and of widths and
+    /// heights that leave none and one to three past the last group of four.
+    const BLOCKS: [Vector3i; 4] = [
+        Vector3i::new(5, 8, 3),
+        Vector3i::new(3, 11, 2),
+        Vector3i::new(1, 5, 1),
+        Vector3i::new(16, 16, 16),
+    ];
+    const ORIGINS: [Vector3i; 6] = [
+        Vector3i::new(-3, -3, -7),
+        Vector3i::new(7, 4, -2),
+        Vector3i::new(0, 0, 0),
+        Vector3i::new(1000, -8, 1000),
+        Vector3i::new(5, 9, 5),
+        Vector3i::new(-1000, -40, 1000),
+    ];
+
+    /// What the `Noise` generator gives a world position, as its
+    /// documentation has it: a sentinel outside the slab, and inside it
+    /// `(noise + bias) * noise_period`, the noise one call of the crate.
+    fn noise_value_at(gen: &Noise, gx: i32, gy: i32, gz: i32) -> f32 {
+        let lower_bound = gen.height_start.floor() as i32;
+        let upper_bound = (gen.height_start + gen.height_range).ceil() as i32;
+        if gy < lower_bound {
+            SDF_FAR_INSIDE
+        } else if gy >= upper_bound {
+            SDF_FAR_OUTSIDE
+        } else {
+            let t = (gy as f32 - gen.height_start) * (1.0 / gen.height_range);
+            let bias = 2.0 * t - 1.0;
+            (gen.sampler.get_noise_3d(gx as f32, gy as f32, gz as f32) + bias) * gen.noise_period()
+        }
+    }
+
+    #[test]
+    fn noise_block_four_rows_at_a_time_is_the_block_one_row_at_a_time() {
+        // Every LOD up to three, on the SDF and on a blocky channel: every
+        // voxel is what its row gives on its own, in the same bits, and the
+        // result says the same.
+        for (height_start, height_range) in [(0.0, 10.0), (2.5, 3.3), (0.1, 0.1), (-100.0, 200.0)] {
+            for blocky in [false, true] {
+                let mut gen = configured_noise();
+                gen.set_height_start(height_start);
+                gen.set_height_range(height_range);
+                if blocky {
+                    gen.set_channel(ChannelId::Type);
+                }
+                let channel = gen.channel.index();
+                for lod in 0..4 {
+                    let stride = 1i32 << lod;
+                    for size in BLOCKS {
+                        for origin in ORIGINS {
+                            let mut buffer = VoxelBuffer::with_size(size);
+                            if !blocky {
+                                buffer.set_channel_depth(
+                                    ChannelId::Sdf.index(),
+                                    crate::storage::ChannelDepth::Bit32,
+                                );
+                            }
+                            let result = gen.generate_block(VoxelQueryData {
+                                buffer: &mut buffer,
+                                origin_in_voxels: origin,
+                                lod,
+                            });
+                            let lower_bound = gen.height_start.floor() as i32;
+                            let upper_bound = (gen.height_start + gen.height_range).ceil() as i32;
+                            assert_eq!(
+                                result.max_lod_hint,
+                                origin.y >= upper_bound
+                                    || origin.y + (size.y << lod) <= lower_bound,
+                                "hint of {origin:?} at lod {lod}"
+                            );
+                            for z in 0..size.z {
+                                for y in 0..size.y {
+                                    for x in 0..size.x {
+                                        let world = (
+                                            origin.x + x * stride,
+                                            origin.y + y * stride,
+                                            origin.z + z * stride,
+                                        );
+                                        let value = noise_value_at(&gen, world.0, world.1, world.2);
+                                        let at = format!(
+                                            "{value} at {world:?}, {origin:?} {size:?} lod {lod}"
+                                        );
+                                        if blocky {
+                                            assert_eq!(
+                                                buffer.get_voxel(x, y, z, channel),
+                                                if value < 0.0 { 1u64 } else { 0 },
+                                                "{at}"
+                                            );
+                                        } else {
+                                            assert_eq!(
+                                                buffer.get_voxel_f(x, y, z, channel).to_bits(),
+                                                value.to_bits(),
+                                                "{at}"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn heightmap_noise_four_columns_at_a_time_is_the_heightmap_one_column_at_a_time() {
+        // With a curve and without one, every LOD up to two: every voxel is
+        // what the shared loop fills from the noise a column at a time, one
+        // call of the crate each.
+        let curves = [
+            None,
+            Some(Curve::from_points(vec![1.0, 0.25, 0.5, 0.0])),
+            Some(Curve::default()),
+        ];
+        for curve in curves {
+            let mut gen = HeightmapNoise::default();
+            gen.noise_config = NoiseConfig {
+                seed: Some(42),
+                frequency: Some(0.03),
+                ..NoiseConfig::default()
+            };
+            gen.set_curve(curve);
+            gen.heightmap.offset = Vector2i::new(3, -2);
+            let noise = gen.noise_config.sampler();
+            let curve = gen.curve.clone();
+            let height = |x: i32, z: i32| {
+                let n = noise.get_noise_2d(x as f32, z as f32);
+                match &curve {
+                    Some(c) => c.sample(0.5 + 0.5 * n),
+                    None => 0.5 + 0.5 * n,
+                }
+            };
+            for lod in 0..3 {
+                for size in BLOCKS {
+                    for origin in ORIGINS {
+                        let mut buffer = VoxelBuffer::with_size(size);
+                        buffer.set_channel_depth(
+                            ChannelId::Sdf.index(),
+                            crate::storage::ChannelDepth::Bit32,
+                        );
+                        let result = gen.generate_block(VoxelQueryData {
+                            buffer: &mut buffer,
+                            origin_in_voxels: origin,
+                            lod,
+                        });
+                        let mut expected = VoxelBuffer::with_size(size);
+                        expected.set_channel_depth(
+                            ChannelId::Sdf.index(),
+                            crate::storage::ChannelDepth::Bit32,
+                        );
+                        let expected_result =
+                            generate_heightmap(&mut expected, height, &gen.heightmap, origin, lod);
+                        expected.compress_uniform_channels();
+                        assert_eq!(result, expected_result, "{origin:?} {size:?} lod {lod}");
+                        let channel = ChannelId::Sdf.index();
+                        for z in 0..size.z {
+                            for y in 0..size.y {
+                                for x in 0..size.x {
+                                    assert_eq!(
+                                        buffer.get_voxel(x, y, z, channel),
+                                        expected.get_voxel(x, y, z, channel),
+                                        "voxel ({x}, {y}, {z}) of {origin:?} {size:?} lod {lod}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ---- Image: heightmap sampling ---------------------------------------

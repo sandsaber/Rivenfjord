@@ -5,11 +5,12 @@
 //! library, which Godot's `FastNoiseLite` uses as well.
 //!
 //! [`NoiseSampler::get_noise_2d_4`] and [`NoiseSampler::get_noise_3d_4`] sample
-//! four positions at a time, as the noise nodes of a compiled graph ask for
-//! them. A noise that is one OpenSimplex2 sample — no fractal, no warp, no
-//! transform of a `FastNoise2` resource, and in 3D no rotation — goes to the
-//! lane kernels of [`super::noise_lanes`], which give the bits of the crate;
-//! any other is four calls of the scalar path.
+//! four positions at a time, as the noise nodes of a compiled graph and the
+//! `Noise` and `HeightmapNoise` generators ask for them. A noise that is one
+//! OpenSimplex2 sample — no fractal, no warp, no transform of a `FastNoise2`
+//! resource, and in 3D no rotation — goes to the lane kernels of
+//! [`super::noise_lanes`], which give the bits of the crate; any other is
+//! four calls of the scalar path.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -127,6 +128,21 @@ impl NoiseSampler {
             offset: config.offset,
             terrace: config.terrace,
             remap: config.remap,
+        }
+    }
+
+    /// The sampler of a noise as it is: no warp, no offset, no transform, so
+    /// a position is sampled where it is given. The range analysis moves and
+    /// grows the box of a noise before it looks at it, and takes its
+    /// transforms of the range afterwards.
+    pub fn from_noise(noise: FastNoiseLite) -> Self {
+        Self {
+            fast_noise2: None,
+            noise,
+            warp: None,
+            offset: [0.0; 3],
+            terrace: None,
+            remap: None,
         }
     }
 
