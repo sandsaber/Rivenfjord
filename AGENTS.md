@@ -173,9 +173,10 @@ It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),
 `runtime_scene.tscn` (terrain + generator + viewer paging), `smoke_test.tscn`,
 `runtime_correctness.tscn` (remesh, unload, invalid-input safety and
-persistence, a format's depths and saved form, the methods of a buffer and
-its SDF as images, the tracker of a save and the engine's threads and
-stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
+persistence, a format's depths and saved form, the times of the statistics
+while a viewer streams and the time budget of a publication, the methods of
+a buffer and its SDF as images, the tracker of a save and the engine's
+threads and stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
 thread and A*), `graph_function.tscn` (a graph built as upstream's editor
 builds one, through `VoxelGeneratorGraph.get_main_function()`: the node types
 and their ids, nodes, wires and the rules of wires, parameters and the
@@ -355,16 +356,22 @@ Drain tiles and fragments before starting a new rebuild. Use the
 [district regression](rust/demo/tools/district_check.gd) in a fresh save
 directory to exercise streaming and shutdown during a write. The
 [benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements.
-Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd) and
-[viewer reentry](rust/demo/tools/coverage_check.gd) when changing publication
-or streaming. Build the library into `rust/demo/bin` before any probe of the
-demo that starts Godot directly, and make sure no source is newer than it.
-The [stream probe](rust/demo/tools/stream_probe.gd), under `--max-fps 60`,
-prints for an arrival, a teleport and a flight the time to calm, the worst
-frames and the threads, and with `--edit` the latency of a stroke at rest and
-in flight; the [benchmark protocol](rust/docs/COAST_BENCH.md) has its command
-and base numbers. The Linux packager also tests short writes in a child
-process.
+Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd),
+[viewer reentry](rust/demo/tools/coverage_check.gd) and the
+[quality check](rust/demo/tools/quality_check.gd) when changing publication,
+streaming or the quality profiles. Build the library into `rust/demo/bin`
+before any probe of the demo that starts Godot directly, and make sure no
+source is newer than it. The [stream probe](rust/demo/tools/stream_probe.gd),
+under `--max-fps 60`, prints for an arrival, a teleport and a flight the time
+to calm, the worst frame and the frames over 18 and 25 ms, the threads the
+machine gives the process and the count the pool has, what its updates spent
+publishing meshes and colliders (the worst update, the phase, the operations
+and the uploads, and the time per one) and, once the phase has calmed, the
+bytes the resident meshes and the pool of mesh buffers hold; `--threads`,
+`--budget`, `--budget-msec` and `--profile` set what it runs with, and with
+`--edit` it prints the latency of a stroke at rest and in flight; the
+[benchmark protocol](rust/docs/COAST_BENCH.md) has its command and base
+numbers. The Linux packager also tests short writes in a child process.
 A worker barrier does not apply its results. Pump terrain updates until
 the owner has drained completed work. Keep accepted mesh revisions immutable
 when collision demand changes.
