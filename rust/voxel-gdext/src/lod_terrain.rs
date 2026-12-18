@@ -1138,14 +1138,17 @@ impl VoxelLodTerrainGD {
     /// empty. The `time_*` keys are the phases of the last update, in
     /// microseconds, `render_ops` the render operations it applied,
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
-    /// their time. A terrain times its updates from the first read on, so
-    /// that read gives zeroes for the times. A key the terrain does not
-    /// measure is 0 and listed in `unmeasured`.
+    /// their time; `resident_mesh_bytes` is the capacity the meshes of the
+    /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
+    /// of mesh buffers keeps for reuse, at most 8 MiB. A terrain times its
+    /// updates from the first read on, so that read gives zeroes for the
+    /// times. A key the terrain does not measure is 0 and listed in
+    /// `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
         self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => crate::terrain::statistics_dictionary(core.stats(), &self.update_timings),
+            Some(core) => crate::terrain::statistics_dictionary(core, &self.update_timings),
             None => VarDictionary::new(),
         }
     }

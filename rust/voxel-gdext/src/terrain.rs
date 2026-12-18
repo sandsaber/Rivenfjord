@@ -484,14 +484,19 @@ pub(crate) enum PendingRenderOp {
 /// phases of the last update, in microseconds, `render_ops` how many render
 /// operations it applied, `render_uploads` how many of them uploaded a mesh
 /// and `time_render_uploads` the time of those, which is in
-/// `time_process_update_responses` too. A terrain times its updates while a
-/// script reads the statistics, see [`UpdateTimings`], and always keeps the
-/// two counts. A key it does not measure is 0 and listed in `unmeasured`.
+/// `time_process_update_responses` too. `resident_mesh_bytes` is the capacity
+/// in bytes the meshes the resident blocks hold reserve, and
+/// `retained_mesh_bytes` the capacity the pool of mesh buffers keeps for
+/// reuse, at most 8 MiB: what the meshes of a terrain cost in memory. A
+/// terrain times its updates while a script reads the statistics, see
+/// [`UpdateTimings`], and always keeps the two counts. A key it does not
+/// measure is 0 and listed in `unmeasured`.
 pub(crate) fn statistics_dictionary(
-    stats: &voxel_core::terrain::VoxelTerrainStats,
+    core: &voxel_core::terrain::VoxelTerrainCore,
     timings: &UpdateTimings,
 ) -> VarDictionary {
     const UNMEASURED: [&str; 1] = ["remaining_main_thread_blocks"];
+    let stats = core.stats();
     let saturating = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
     let microseconds = |spent: Duration| i64::try_from(spent.as_micros()).unwrap_or(i64::MAX);
     let count = |value: usize| i64::try_from(value).unwrap_or(i64::MAX);
@@ -507,6 +512,11 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("blocks_unloaded", saturating(stats.blocks_unloaded));
     dictionary.set("meshes_built", saturating(stats.meshes_built));
     dictionary.set("meshes_dropped", saturating(stats.meshes_dropped));
+    dictionary.set("resident_mesh_bytes", saturating(stats.resident_mesh_bytes));
+    dictionary.set(
+        "retained_mesh_bytes",
+        saturating(core.retained_mesh_bytes()),
+    );
     dictionary.set(
         "time_detect_required_blocks",
         microseconds(phases.detect_required_blocks),
@@ -3226,14 +3236,17 @@ impl VoxelTerrain {
     /// empty. The `time_*` keys are the phases of the last update, in
     /// microseconds, `render_ops` the render operations it applied,
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
-    /// their time. A terrain times its updates from the first read on, so
-    /// that read gives zeroes for the times. A key the terrain does not
-    /// measure is 0 and listed in `unmeasured`.
+    /// their time; `resident_mesh_bytes` is the capacity the meshes of the
+    /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
+    /// of mesh buffers keeps for reuse, at most 8 MiB. A terrain times its
+    /// updates from the first read on, so that read gives zeroes for the
+    /// times. A key the terrain does not measure is 0 and listed in
+    /// `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
         self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => statistics_dictionary(core.stats(), &self.update_timings),
+            Some(core) => statistics_dictionary(core, &self.update_timings),
             None => VarDictionary::new(),
         }
     }

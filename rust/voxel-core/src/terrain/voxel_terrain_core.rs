@@ -320,6 +320,29 @@ pub struct VoxelTerrainStats {
     pub blocks_unloaded: u64,
     pub meshes_built: u64,
     pub meshes_dropped: u64,
+    /// Capacity in bytes the meshes the resident mesh blocks hold reserve: a
+    /// level and not a count, which rises when a block takes a mesh and falls
+    /// when it takes another or leaves.
+    pub resident_mesh_bytes: u64,
+}
+
+/// Bytes of capacity the geometry of an accepted mesh reserves.
+fn upload_capacity_bytes(upload: &MeshUploadSnapshot) -> u64 {
+    u64::try_from(upload.output().capacity_bytes()).unwrap_or(u64::MAX)
+}
+
+/// [`Self::upload_capacity_bytes`] of the mesh a mesh-block entry holds, and
+/// none for no entry or for a block without a mesh yet.
+fn accepted_mesh_bytes(entry: Option<&MeshBlockEntry>) -> u64 {
+    entry
+        .and_then(|entry| entry.accepted_upload.as_deref())
+        .map_or(0, upload_capacity_bytes)
+}
+
+/// Moves a resident total from the bytes one entry held to the bytes another
+/// holds in its place, where either may be none.
+fn move_resident_mesh_bytes(total: &mut u64, from: u64, to: u64) {
+    *total = total.saturating_add(to).saturating_sub(from);
 }
 
 /// How long one update of a terrain took, and the phases it is made of, which
@@ -5433,10 +5456,18 @@ impl VoxelTerrainCore {
         self.set_task_thread_count(crate::engine::thread_count());
     }
 
-    /// Cumulative terrain statistics (blocks loaded/unloaded, meshes built/dropped).
+    /// Cumulative terrain statistics (blocks loaded/unloaded, meshes built/dropped),
+    /// and the capacity in bytes the meshes of the resident blocks reserve.
     /// Mirrors the C++ `_stats` snapshot exposed via `VoxelTerrain::get_statistics`.
     pub fn stats(&self) -> &VoxelTerrainStats {
         &self.stats
+    }
+
+    /// Capacity in bytes the pool of mesh buffers holds on to for reuse, at
+    /// most 8 MiB. Read from the pool itself, so it is current whatever the
+    /// workers finished since the last update.
+    pub fn retained_mesh_bytes(&self) -> u64 {
+        u64::try_from(self.mesh_arrays_pool.retained_bytes()).unwrap_or(u64::MAX)
     }
 
     /// Blocks the last explicit flush had to save: zero before any ran, and
@@ -9426,6 +9457,9 @@ impl VoxelTerrainCore {
                     .and_then(|entry| entry.requested_revision),
                 diff.expected_revision
             );
+            // The mesh an entry holds reserves its capacity as long as the
+            // entry is in the map; one that replaces it takes over.
+            let from = accepted_mesh_bytes(mesh_map.get(&position));
             match diff.action {
                 PreparedMapAction::Insert(entry) => {
                     let previous = mesh_map.insert(position, entry);
@@ -9454,6 +9488,8 @@ impl VoxelTerrainCore {
                     retirement.mesh_entries.push(old);
                 }
             }
+            let to = accepted_mesh_bytes(mesh_map.get(&position));
+            move_resident_mesh_bytes(&mut self.stats.resident_mesh_bytes, from, to);
         }
         for diff in data_residency_diffs.drain(..) {
             let lod = usize::from(diff.location.lod_index);
@@ -10053,6 +10089,9 @@ impl VoxelTerrainCore {
             retirement.paired_viewers =
                 std::mem::replace(&mut self.paired_viewers, next_paired_viewers);
         }
+        // The counters come first: publishing the mesh entries moves
+        // `resident_mesh_bytes` in them, as the entries take and drop meshes.
+        self.stats = next_stats;
         self.publish_prepared_runtime_diffs_no_fail(
             &mut mesh_diffs,
             &mut data_residency_diffs,
@@ -10066,7 +10105,6 @@ impl VoxelTerrainCore {
         self.next_request_generation = next_request_generation;
         self.next_mesh_revision = next_mesh_revision;
         self.next_render_topology_revision = next_render_topology_revision;
-        self.stats = next_stats;
         match &mut mode {
             PreparedTerrainMode::Fixed(fixed) => {
                 if let Some(retries) = fixed.data_retry_publication.take() {
@@ -13640,6 +13678,8 @@ impl VoxelTerrainCore {
             }
             meshes.clear();
         }
+        // No block is resident any more, so none of them holds a mesh.
+        self.stats.resident_mesh_bytes = 0;
         for pending in &mut self.blocks_pending_load {
             pending.clear();
         }
@@ -15460,10 +15500,12 @@ impl VoxelTerrainCore {
                     .try_reserve(1)
                     .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
             }
+            let from = accepted_mesh_bytes(Some(entry));
             let retired = mesh_map.remove(&bpos).map(|mut removed| {
                 removed.cancel_physical_request_if_superseded_by(None);
                 removed.accepted_upload.take()
             });
+            move_resident_mesh_bytes(&mut self.stats.resident_mesh_bytes, from, 0);
             self.blocks_pending_update[lod].retain(|p| *p != bpos);
             if had_applied_revision {
                 self.event_outbox
@@ -17602,11 +17644,12 @@ impl VoxelTerrainCore {
             .ok_or(VoxelTerrainRuntimeError::StatsOverflow)?;
         let has_built_payload = upload.has_built_payload();
         let has_visual_geometry = upload.visual_state() == PayloadState::NonEmpty;
-        let (had_built_payload, retired, retired_request) = {
+        let (had_built_payload, retired, retired_request, from) = {
             let entry = self.mesh_maps[lod]
                 .get_mut(&bpos)
                 .ok_or(VoxelTerrainRuntimeError::MeshOutputApplyFailed)?;
             entry.terminal_retry_count = 0;
+            let from = accepted_mesh_bytes(Some(entry));
             let had_built_payload = entry
                 .accepted_upload
                 .as_ref()
@@ -17618,12 +17661,17 @@ impl VoxelTerrainCore {
             entry.applied_features = upload.features();
             entry.has_geometry = has_visual_geometry;
             entry.is_loaded = true;
-            (had_built_payload, retired, retired_request)
+            (had_built_payload, retired, retired_request, from)
         };
         if let Some(request) = &retired_request {
             request.cancel();
         }
         self.stats.meshes_built = next_meshes_built;
+        move_resident_mesh_bytes(
+            &mut self.stats.resident_mesh_bytes,
+            from,
+            upload_capacity_bytes(&upload),
+        );
         let event = match (had_built_payload, has_built_payload) {
             (false, true) => VoxelTerrainEvent::MeshBlockEntered(upload),
             (true, true) => VoxelTerrainEvent::MeshBlockUpdated(upload),

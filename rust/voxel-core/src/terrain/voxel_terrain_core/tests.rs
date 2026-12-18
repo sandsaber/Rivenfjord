@@ -2730,6 +2730,86 @@ fn mesh_events_distinguish_enter_update_empty_and_exit() {
     ));
 }
 
+/// A mesh of `key` whose index array reserves `bytes`: four of them to an `i32`.
+fn mesh_output_reserving(key: MeshBlockKey, bytes: usize) -> BlockMeshOutput {
+    let mut indices = Vec::with_capacity(bytes / std::mem::size_of::<i32>());
+    indices.push(0);
+    let arrays = crate::meshers::transvoxel::structures::MeshArrays {
+        indices,
+        ..crate::meshers::transvoxel::structures::MeshArrays::default()
+    };
+    BlockMeshOutput::new(
+        key,
+        MeshBuildFeatures {
+            visuals: true,
+            collisions: false,
+            variable_lod: false,
+        },
+        MesherOutput {
+            surfaces: vec![Surface::new(SurfaceArrays::Transvoxel(arrays), 0)],
+            ..MesherOutput::default()
+        },
+        Arc::new(MeshArraysPool::new()),
+        false,
+    )
+}
+
+/// What the resident blocks hold, added up from their maps rather than counted.
+fn accepted_mesh_bytes(core: &VoxelTerrainCore) -> u64 {
+    (0..core.lod_count())
+        .flat_map(|lod| core.mesh_blocks_at_lod(lod).values())
+        .map(|entry| {
+            entry
+                .accepted_upload()
+                .map_or(0, |upload| upload.output().capacity_bytes() as u64)
+        })
+        .sum()
+}
+
+#[test]
+fn resident_mesh_bytes_follow_the_meshes_the_resident_blocks_hold() {
+    let mut core = build_core();
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    // Five blocks take a mesh of twice the size of the one before.
+    const BLOCKS: usize = 5;
+    let positions: Vec<Vector3i> = (0..BLOCKS as i32).map(|x| Vector3i::new(x, 0, 0)).collect();
+    let mut expected = 0u64;
+    for (index, &position) in positions.iter().enumerate() {
+        core.legacy_view_mesh_block(position, 0);
+        let key = core.request_mesh_update(position, 0).unwrap();
+        core.apply_mesh_update_for_test(mesh_output_reserving(key, 64 << index));
+        expected += u64::try_from(64usize << index).unwrap();
+        assert_eq!(
+            core.stats.resident_mesh_bytes, expected,
+            "after {index} meshes"
+        );
+    }
+    assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+    // A block that takes another mesh holds the new one, not both.
+    let key = core.request_mesh_update(positions[0], 0).unwrap();
+    core.apply_mesh_update_for_test(mesh_output_reserving(key, 1 << 14));
+    assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+    assert_eq!(
+        core.stats.resident_mesh_bytes,
+        expected - 64 + (1 << 14),
+        "the first mesh gave way to its replacement"
+    );
+    // A block that leaves takes its mesh out.
+    for &position in &positions[..BLOCKS - 1] {
+        core.legacy_unview_mesh_block(position, 0);
+        assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+    }
+    assert_eq!(
+        core.stats.resident_mesh_bytes,
+        u64::try_from(64usize << (BLOCKS - 1)).unwrap(),
+        "the mesh of the last block alone"
+    );
+    core.legacy_unview_mesh_block(positions[BLOCKS - 1], 0);
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    assert_eq!(accepted_mesh_bytes(&core), 0);
+    assert_eq!(core.stats.meshes_built, BLOCKS as u64 + 1);
+}
+
 fn process_until<F>(
     core: &mut VoxelTerrainCore,
     viewers: &[ViewerUpdate],

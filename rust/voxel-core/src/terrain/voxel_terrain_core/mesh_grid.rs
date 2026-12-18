@@ -44,6 +44,8 @@ impl VoxelTerrainCore {
             runtime.settings = settings;
         }
         debug_assert!(self.mesh_maps.iter().all(HashMap::is_empty));
+        // Every mesh left with its entry, on this side of the change too.
+        debug_assert_eq!(self.stats.resident_mesh_bytes, 0);
         self.mesh_block_size = size;
         // A paused terrain may have committed uploads in its outbox. Only
         // storage events and exits can cross the grid boundary.
@@ -77,7 +79,14 @@ impl VoxelTerrainCore {
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
         self.event_outbox
             .extend(exits.into_iter().map(VoxelTerrainEvent::MeshBlockExited));
+        // The entries leave the map without a publication, so the count is
+        // moved here: each takes the capacity of the mesh it holds with it.
         for (_, entry) in self.mesh_maps[0].drain() {
+            move_resident_mesh_bytes(
+                &mut self.stats.resident_mesh_bytes,
+                accepted_mesh_bytes(Some(&entry)),
+                0,
+            );
             entry.cancel_physical_request_if_superseded_by(None);
         }
         self.blocks_pending_update[0].clear();

@@ -123,6 +123,36 @@ impl SurfaceArrays {
     pub fn clear(&mut self) {
         *self = Self::Empty;
     }
+
+    /// Bytes of capacity the arrays of this surface reserve, which they hold
+    /// on to until they are dropped.
+    pub fn capacity_bytes(&self) -> usize {
+        match self {
+            Self::Transvoxel(a) => a.capacity_bytes(),
+            Self::Cubes(a) => {
+                reserved_bytes(&a.positions)
+                    + reserved_bytes(&a.normals)
+                    + reserved_bytes(&a.colors)
+                    + reserved_bytes(&a.uvs)
+                    + reserved_bytes(&a.indices)
+            }
+            Self::Blocky(a) => {
+                reserved_bytes(&a.positions)
+                    + reserved_bytes(&a.normals)
+                    + reserved_bytes(&a.uvs)
+                    + reserved_bytes(&a.colors)
+                    + reserved_bytes(&a.indices)
+                    + reserved_bytes(&a.tangents)
+            }
+            Self::Empty => 0,
+        }
+    }
+}
+
+/// Bytes of heap a `Vec` has reserved: its capacity times the size of an
+/// element, whatever its length.
+pub(crate) fn reserved_bytes<T>(values: &Vec<T>) -> usize {
+    values.capacity().saturating_mul(std::mem::size_of::<T>())
 }
 
 /// One material-grouped surface of a mesher's output. Mirrors
@@ -250,6 +280,22 @@ impl MesherOutput {
         self.surfaces.iter().map(|s| s.arrays.vertex_count()).sum()
     }
 
+    /// Bytes of capacity the geometry reserves: the arrays of every surface,
+    /// the collision geometry and the shadow occluder. An accepted mesh of
+    /// this output holds them until the block leaves or takes another mesh.
+    pub fn capacity_bytes(&self) -> usize {
+        self.surfaces
+            .iter()
+            .map(|surface| surface.arrays.capacity_bytes())
+            .chain([
+                reserved_bytes(&self.collision_surface.positions),
+                reserved_bytes(&self.collision_surface.indices),
+                reserved_bytes(&self.shadow_occluder.vertices),
+                reserved_bytes(&self.shadow_occluder.indices),
+            ])
+            .fold(0, usize::saturating_add)
+    }
+
     /// Reset to a fresh state, reusing allocations.
     pub fn clear(&mut self) {
         for surface in &mut self.surfaces {
@@ -295,11 +341,29 @@ impl MesherOutput {
 /// the terrain core returns the previous block's arrays when it re-meshes or
 /// unloads a block. Capacity stabilises after the first few dozen blocks.
 ///
-/// Thread-safe via a `Mutex<Vec<_>>`; contention is bounded because each task
-/// only holds the lock for the `pop`/`push` of a single buffer.
+/// The pool keeps at most 128 buffers and, what binds first with large
+/// meshes, at most 8 MiB of their capacity in all ([`Self::retained_bytes`]).
+/// A buffer that does not fit is dropped, and its memory with it, so a
+/// terrain that flew over large meshes holds on to none of them.
+///
+/// Thread-safe via a `Mutex`; contention is bounded because each task only
+/// holds the lock for the `pop`/`push` of a single buffer.
 #[derive(Debug, Default)]
 pub struct MeshArraysPool {
-    free: std::sync::Mutex<Vec<MeshArrays>>,
+    free: std::sync::Mutex<IdleMeshArrays>,
+}
+
+/// The most the pool keeps, in bytes of capacity of its idle buffers.
+const MAX_RETAINED_MESH_BYTES: usize = 8 << 20;
+
+/// The most idle buffers the pool keeps.
+const MAX_IDLE_MESH_ARRAYS: usize = 128;
+
+/// The idle buffers, and the capacity they reserve in all.
+#[derive(Debug, Default)]
+struct IdleMeshArrays {
+    buffers: Vec<MeshArrays>,
+    bytes: usize,
 }
 
 impl MeshArraysPool {
@@ -312,18 +376,22 @@ impl MeshArraysPool {
     /// capacity preserved) so the caller can `build_regular_mesh` straight into
     /// it without double-filling.
     pub fn acquire(&self) -> MeshArrays {
-        let mut arrays = self
-            .free
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop()
-            .unwrap_or_default();
+        let mut arrays = {
+            let mut idle = self.free.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(taken) = idle.buffers.pop() else {
+                return MeshArrays::default();
+            };
+            idle.bytes = idle.bytes.saturating_sub(taken.capacity_bytes());
+            taken
+        };
         arrays.clear();
         arrays
     }
 
     /// Return a `MeshArrays` to the free-list for reuse. The buffer is cleared
-    /// first so it does not hold stale geometry while idle.
+    /// first so it does not hold stale geometry while idle. It is kept only
+    /// while the pool has fewer than 128 buffers holding less than 8 MiB in
+    /// all; otherwise it is dropped.
     pub fn release(&self, mut arrays: MeshArrays) {
         // Uniform chunks can construct an empty payload without acquiring
         // from this pool. They must not grow it on every unload.
@@ -331,15 +399,30 @@ impl MeshArraysPool {
             return;
         }
         arrays.clear();
+        let bytes = arrays.capacity_bytes();
         let mut idle = self.free.lock().unwrap_or_else(|e| e.into_inner());
-        if idle.len() < 128 {
-            idle.push(arrays);
+        if idle.buffers.len() >= MAX_IDLE_MESH_ARRAYS
+            || bytes > MAX_RETAINED_MESH_BYTES.saturating_sub(idle.bytes)
+        {
+            return;
         }
+        idle.buffers.push(arrays);
+        idle.bytes += bytes;
     }
 
     /// Number of idle buffers currently held. Diagnostic only.
     pub fn idle_count(&self) -> usize {
-        self.free.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.free
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .buffers
+            .len()
+    }
+
+    /// Capacity in bytes the idle buffers reserve in all, which is at most
+    /// 8 MiB. Diagnostic only.
+    pub fn retained_bytes(&self) -> usize {
+        self.free.lock().unwrap_or_else(|e| e.into_inner()).bytes
     }
 }
 
@@ -415,6 +498,98 @@ mod tests {
         let reused = pool.acquire();
         assert!(reused.vertices.is_empty());
         assert!(reused.vertices.capacity() > 0);
+    }
+
+    /// A buffer whose index array reserves `bytes`: an `i32` is four of them.
+    fn arrays_reserving(bytes: usize) -> MeshArrays {
+        MeshArrays {
+            indices: Vec::with_capacity(bytes / std::mem::size_of::<i32>()),
+            ..MeshArrays::default()
+        }
+    }
+
+    #[test]
+    fn mesh_arrays_pool_respects_byte_cap() {
+        const CAP: usize = super::MAX_RETAINED_MESH_BYTES;
+        const MIB: usize = 1 << 20;
+        assert_eq!(CAP, 8 * MIB);
+        let pool = super::MeshArraysPool::new();
+        assert_eq!(pool.retained_bytes(), 0);
+        // The bytes bind before the count does: of 128 buffers of a MiB, the
+        // eighth is the last kept.
+        for _ in 0..super::MAX_IDLE_MESH_ARRAYS {
+            pool.release(arrays_reserving(MIB));
+        }
+        assert_eq!(pool.idle_count(), 8);
+        assert_eq!(pool.retained_bytes(), CAP);
+        // A buffer over the cap on its own is never kept, nor one past a full pool.
+        pool.release(arrays_reserving(CAP + 4));
+        pool.release(arrays_reserving(64));
+        assert_eq!(pool.idle_count(), 8);
+        assert_eq!(pool.retained_bytes(), CAP);
+        // Taking one frees its bytes for the next: two MiB do not fit in the
+        // one left, and a byte under it does.
+        let taken = pool.acquire();
+        assert_eq!(taken.capacity_bytes(), MIB);
+        assert!(taken.indices.is_empty());
+        assert_eq!(pool.retained_bytes(), CAP - MIB);
+        pool.release(arrays_reserving(2 * MIB));
+        assert_eq!(pool.idle_count(), 7);
+        pool.release(arrays_reserving(MIB - 4));
+        assert_eq!(pool.idle_count(), 8);
+        assert_eq!(pool.retained_bytes(), CAP - 4);
+        assert_eq!(
+            pool.acquire().capacity_bytes(),
+            MIB - 4,
+            "the last buffer returned is the first taken"
+        );
+        // What is counted is what the idle buffers reserve.
+        {
+            let idle = pool.free.lock().unwrap();
+            assert_eq!(
+                idle.bytes,
+                idle.buffers
+                    .iter()
+                    .map(MeshArrays::capacity_bytes)
+                    .sum::<usize>()
+            );
+        }
+        assert_eq!(pool.retained_bytes(), CAP - 4 - (MIB - 4));
+        // The count still binds with small buffers: of 256 of 64 bytes, 128 stay.
+        let small = super::MeshArraysPool::new();
+        for _ in 0..256 {
+            small.release(arrays_reserving(64));
+        }
+        assert_eq!(small.idle_count(), 128);
+        assert_eq!(small.retained_bytes(), 128 * 64);
+    }
+
+    #[test]
+    fn output_capacity_bytes_count_every_array() {
+        let mut output = MesherOutput::default();
+        assert_eq!(output.capacity_bytes(), 0);
+        let mut arrays = MeshArrays::default();
+        arrays.add_vertex(
+            Vector3f::zero(),
+            Vector3f::zero(),
+            0,
+            0,
+            0,
+            Vector3f::zero(),
+        );
+        arrays.indices.push(0);
+        let surface_bytes = arrays.capacity_bytes();
+        assert!(surface_bytes > 0);
+        output
+            .surfaces
+            .push(Surface::new(SurfaceArrays::Transvoxel(arrays), 0));
+        output.collision_surface.indices.push(0);
+        output.shadow_occluder.indices.push(0);
+        let collision_bytes = 4
+            * (output.collision_surface.indices.capacity()
+                + output.shadow_occluder.indices.capacity());
+        assert!(collision_bytes > 0);
+        assert_eq!(output.capacity_bytes(), surface_bytes + collision_bytes);
     }
 
     #[test]
