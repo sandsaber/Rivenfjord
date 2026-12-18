@@ -13,7 +13,12 @@
 //! a value of them is taken, and a table of one CRC-32C per block slot, of the
 //! payload bytes of the block there, answered before a byte of them is
 //! parsed. A block saved into such a file is saved under its sum, and its undo
-//! journal carries the sum the slot was under before.
+//! journal carries the sum the slot was under before. The block table is under
+//! no sum. Where a slot of such a file has no entry while the table of sums
+//! keeps one for it, its block lies under it where no entry points, whole
+//! before the first block an entry names (`find_lost_entries`), or the record
+//! of an overwrite names an entry its slot no longer has, the block is
+//! refused as lost, not answered as never saved.
 //!
 //! Not thread-safe (the C++ version isn't either). The
 //! [`RegionFilesStream`](super::RegionFilesStream) wrapper synchronizes one
@@ -118,9 +123,32 @@ struct Header {
     blocks: Vec<RegionBlockInfo>,
     /// The table of block sums a file of version 4 keeps before the block
     /// table: the CRC-32C of the payload bytes of the block in each slot. The
-    /// sum of an empty slot is not read. A file of version 3 keeps none, and
-    /// this is empty.
+    /// sum of an empty slot names no block; it is read for a lost entry only
+    /// ([`Header::lost`]). A file of version 3 keeps none, and this is empty.
     sums: Vec<u32>,
+    /// Slots whose entry in the block table is empty while the table of sums
+    /// keeps a sum for them and a block under it lies where no entry points:
+    /// the entry was damaged. The block is refused when it is read, not
+    /// answered as never saved, until a block is saved into the slot.
+    /// Empty in every file but one so damaged.
+    lost: Vec<usize>,
+}
+
+/// What the end of a file says about a save that did not run to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Journal {
+    /// No record of a save stands at the end of the file.
+    None,
+    /// The record of an append whose block is written and whose entry in the
+    /// block table is not yet. The slot is empty, and reads so.
+    Staged(usize),
+    /// The record of an overwrite is whole, and names the entry its slot
+    /// had when it was written. The block table holds another, or none: the
+    /// entry was damaged after the record was written.
+    Orphaned(usize),
+    /// The record of a save whose commit may have begun. The slot reads its
+    /// block before the save from the record, until the rollback undoes it.
+    Standing(usize),
 }
 
 /// A region file handle. Owns the underlying file and the in-memory LUT.
@@ -184,6 +212,7 @@ impl<F: VoxelFile> RegionFile<F> {
                 format,
                 blocks: vec![RegionBlockInfo::EMPTY; block_count],
                 sums: Vec::new(),
+                lost: Vec::new(),
             },
             sector_end: 0,
             pending: None,
@@ -531,9 +560,12 @@ impl<F: VoxelFile> RegionFile<F> {
         self.header.sums = sums;
         self.header.version = version;
         self.blocks_begin_offset = expected_header_size as u64;
-        let pending = self.read_journal(file_len)?;
+        let journal = self.read_journal(file_len)?;
         self.validate_lut(file_len)?;
-        self.pending = pending;
+        self.pending = match journal {
+            Journal::Standing(slot) => Some(slot),
+            _ => None,
+        };
         self.sector_end = self
             .header
             .blocks
@@ -541,7 +573,122 @@ impl<F: VoxelFile> RegionFile<F> {
             .map(|bi| bi.sector_index() + bi.sector_count())
             .max()
             .unwrap_or(0);
+        self.find_lost_entries(file_len, journal)?;
         Ok(())
+    }
+
+    /// Mark the slots whose entry in the block table was lost, in a file of
+    /// version 4.
+    ///
+    /// The block table is under no sum, and one entry is a flipped bit from
+    /// empty: that of a block in the first sector whose sector count is a
+    /// power of two (`0x000001`, `0x000002`, ...). Such a slot would read as
+    /// never saved, with its block still in the file under the sum the table
+    /// keeps for it. The two tables then disagree, and the block lies where
+    /// no entry points. The slot is marked, and its block refused when it
+    /// is read, where the block is whole before the first block an entry
+    /// names. Where no entry names a block, the lost one may be the only
+    /// block of the file; an append that stopped leaves a block in the first
+    /// sector too, with a record after it. The file must then end where the
+    /// sectors of the block in its first sector end, or a record must stand
+    /// behind it.
+    ///
+    /// The record of an overwrite says it by itself: it names the entry its
+    /// slot had when it was written, and where the table holds another, or
+    /// none, the entry was damaged since. That slot is marked whatever
+    /// follows.
+    ///
+    /// A slot whose append is staged has a sum and no block to read, and is
+    /// left alone. Where no entry names a block, bytes past the block in the
+    /// first sector that no whole record accounts for, as a record a crash
+    /// left half written, keep a lost entry from being found until the next
+    /// save cuts them away.
+    fn find_lost_entries(&mut self, file_len: u64, journal: Journal) -> Result<(), RegionError> {
+        self.header.lost.clear();
+        // A file of version 3 keeps no sums.
+        if self.header.sums.is_empty() {
+            return Ok(());
+        }
+        let mut lost = match journal {
+            Journal::Orphaned(slot) => vec![slot],
+            _ => Vec::new(),
+        };
+        let staged = match journal {
+            Journal::Staged(slot) => Some(slot),
+            _ => None,
+        };
+        // The slots with a sum and no block an entry names to read under it.
+        let kept: Vec<usize> = (0..self.header.sums.len())
+            .filter(|&slot| {
+                Some(slot) != staged
+                    && !self.header.blocks[slot].is_present()
+                    && self.header.sums[slot] != 0
+            })
+            .collect();
+        if kept.is_empty() {
+            self.header.lost = lost;
+            return Ok(());
+        }
+        // The first block an entry names, if any. The block in the first
+        // sector must be whole before it.
+        let first = self
+            .header
+            .blocks
+            .iter()
+            .copied()
+            .filter(|bi| bi.is_present())
+            .map(|bi| self.sector_offset(bi.sector_index()))
+            .min();
+        // Where an entry names a block, the lost one lies before it. Where
+        // none does, the lost block may be the only block of the file: then
+        // the file ends where the sectors of the block in its first sector
+        // end, or a record stands behind it and has marked what is its own.
+        let record = !matches!(journal, Journal::None);
+        let limit = match first {
+            Some(limit) => limit,
+            None => {
+                if record || !self.ends_in_the_first_block(file_len)? {
+                    self.header.lost = lost;
+                    return Ok(());
+                }
+                file_len
+            }
+        };
+        let mut scratch = vec![0; 64 * 1024];
+        let file = opened(&mut self.file, "find_lost_entries")?;
+        let Some(sum) =
+            block_sum_from(file, self.blocks_begin_offset, limit, &mut scratch).map_err(io)?
+        else {
+            self.header.lost = lost;
+            return Ok(());
+        };
+        let mut found: Vec<usize> = kept
+            .iter()
+            .copied()
+            .filter(|&slot| self.header.sums[slot] == sum && !lost.contains(&slot))
+            .collect();
+        lost.append(&mut found);
+        self.header.lost = lost;
+        Ok(())
+    }
+
+    /// Whether the file ends where the sectors of the block in its first
+    /// sector end, as the length the block announces counts them. Where no
+    /// entry names a block, that block may be the only one of the file, and
+    /// its entry lost. An append that stopped leaves its block there with a
+    /// record after it, which ends past them.
+    fn ends_in_the_first_block(&mut self, file_len: u64) -> Result<bool, RegionError> {
+        let mut size_buf = [0u8; 4];
+        let file = opened(&mut self.file, "ends_in_the_first_block")?;
+        file.seek(self.blocks_begin_offset).map_err(io)?;
+        if file.read(&mut size_buf).map_err(io)? != size_buf.len() {
+            return Ok(false);
+        }
+        let sector = u64::from(self.header.format.sector_size);
+        let end = 4 + u64::from(u32::from_le_bytes(size_buf));
+        // The header is whole, which `validate_lut` saw.
+        let held = file_len - self.blocks_begin_offset;
+        Ok(end <= held && held <= end.div_ceil(sector) * sector)
     }
 
     fn validate_lut(&self, file_len: u64) -> Result<(), RegionError> {
@@ -631,13 +778,16 @@ impl<F: VoxelFile> RegionFile<F> {
     /// The footer must follow one *additional* allocation, beyond all
     /// committed sectors. Ordinary v3 payloads and padding can end in any
     /// bytes, including the magic. Never interpret them as a rollback record.
-    fn read_journal(&mut self, len: u64) -> Result<Option<usize>, RegionError> {
+    ///
+    /// Sets `self.header.blocks[slot]` back to the entry before the save
+    /// where a record stands, and the sum of the slot with it.
+    fn read_journal(&mut self, len: u64) -> Result<Journal, RegionError> {
         // A file of version 4 ends its journal with the sum the slot was
         // under before its block was journaled.
         let summed = self.has_block_sums();
         let footer_size = journal_footer_size(summed);
         if len < self.blocks_begin_offset + footer_size as u64 {
-            return Ok(None);
+            return Ok(Journal::None);
         }
         let offset = len - footer_size as u64;
         let mut bytes = vec![0; footer_size];
@@ -645,7 +795,7 @@ impl<F: VoxelFile> RegionFile<F> {
         file.seek(offset).map_err(io)?;
         read_exact(file, &mut bytes).map_err(io)?;
         if !bytes.starts_with(journal_magic(summed)) {
-            return Ok(None);
+            return Ok(Journal::None);
         }
         let word = |i| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
         let slot = word(16) as usize;
@@ -655,10 +805,10 @@ impl<F: VoxelFile> RegionFile<F> {
         // written, where the file keeps sums.
         let former = summed.then(|| word(28));
         let Some(&actual) = self.header.blocks.get(slot) else {
-            return Ok(None);
+            return Ok(Journal::None);
         };
-        if !actual.is_present() || !(1..=MAX_SECTOR_COUNT).contains(&count) {
-            return Ok(None);
+        if !(1..=MAX_SECTOR_COUNT).contains(&count) {
+            return Ok(Journal::None);
         }
         let prior_end = self
             .header
@@ -670,12 +820,12 @@ impl<F: VoxelFile> RegionFile<F> {
             .max()
             .unwrap_or(0);
         if self.sector_offset(prior_end + count) != offset {
-            return Ok(None);
+            return Ok(Journal::None);
         }
         let mut backup = Vec::new();
         if old.is_present() {
-            if old != actual || old.sector_count() != count {
-                return Ok(None);
+            if old.sector_count() != count {
+                return Ok(Journal::None);
             }
             let start = self.sector_offset(prior_end);
             backup.resize((offset - start) as usize, 0);
@@ -684,7 +834,7 @@ impl<F: VoxelFile> RegionFile<F> {
             read_exact(file, &mut backup).map_err(io)?;
         } else {
             let Ok(entry) = RegionBlockInfo::try_new(prior_end, count) else {
-                return Ok(None);
+                return Ok(Journal::None);
             };
             // Both the publication and the rollback can be short writes.
             // Each byte must be either the old zero or its new value.
@@ -695,11 +845,24 @@ impl<F: VoxelFile> RegionFile<F> {
                 .zip(entry.data.to_le_bytes())
                 .any(|(byte, expected)| byte != 0 && byte != expected)
             {
-                return Ok(None);
+                return Ok(Journal::None);
             }
         }
         if bytes != journal_footer(slot, old, count, former, &backup) {
-            return Ok(None);
+            return Ok(Journal::None);
+        }
+        if old.is_present() && old != actual {
+            // The record of an overwrite names the entry its slot had when
+            // it was written, and the table holds another now, or none: the
+            // entry was damaged since the record was. The slot reads its
+            // block from nowhere: it is marked lost.
+            return Ok(Journal::Orphaned(slot));
+        }
+        if !actual.is_present() {
+            // The entry of the slot is not written yet: the block of the
+            // append is staged and stays out of sight. The sum of it may be
+            // in the table already, with no block to read under it.
+            return Ok(Journal::Staged(slot));
         }
         self.header.blocks[slot] = old;
         // The commit of an overwrite writes the new block, then its sum, then
@@ -717,7 +880,7 @@ impl<F: VoxelFile> RegionFile<F> {
         if let (Some(former), Some(sum)) = (former, self.header.sums.get_mut(slot)) {
             *sum = former;
         }
-        Ok(Some(slot))
+        Ok(Journal::Standing(slot))
     }
 
     /// Change the file, of version 3, into one of version 4: its format and
@@ -875,6 +1038,11 @@ impl<F: VoxelFile> RegionFile<F> {
             .ok_or(RegionError::InvalidBlockPosition)?;
         let bi = self.header.blocks[lut_index];
         if !bi.is_present() {
+            // A slot whose entry was lost is not empty: its block is in the
+            // file, and reading it is refused as the damage that made it so.
+            if self.header.lost.contains(&lut_index) {
+                return Err(lost_entry(position));
+            }
             return Err(RegionError::BlockNotFound);
         }
         // The sum the file keeps for the payload, where it keeps one.
@@ -1081,6 +1249,7 @@ impl<F: VoxelFile> RegionFile<F> {
         }
         self.pending = None;
         self.header.blocks[slot] = entry;
+        self.header.lost.retain(|&lost| lost != slot);
         if let (Some(kept), Some((_, sum))) = (self.header.sums.get_mut(slot), sum) {
             *kept = sum;
         }
@@ -1385,6 +1554,16 @@ fn io(e: std::io::Error) -> RegionError {
     } else {
         RegionError::Io(e.to_string())
     }
+}
+
+/// The error of a read of the block at `position` whose entry in the block
+/// table was lost ([`RegionFile::find_lost_entries`]).
+fn lost_entry(position: Vector3i) -> RegionError {
+    let Vector3i { x, y, z } = position;
+    RegionError::BadHeader(format!(
+        "block table entry of ({x}, {y}, {z}) is lost: \
+         its block lies under its sum at the first sector"
+    ))
 }
 
 /// Read what follows the format block in a file of version 4: the palette
@@ -3796,5 +3975,535 @@ mod tests {
         assert!(rf.pending.is_none());
         let mut again = reopen(rf.file.as_ref().unwrap().data());
         assert!(again.load_block(Vector3i::zero(), &mut block).is_err());
+    }
+
+    // -----------------------------------------------------------------------
+    // A lost entry, and every flipped bit
+    // -----------------------------------------------------------------------
+
+    /// The format of the region whose bits are flipped: 12 slots (2×2×3
+    /// blocks of 2³ voxels in sectors of 64 bytes) and a palette.
+    fn flip_format() -> RegionFormat {
+        RegionFormat {
+            region_size: Vector3i::new(2, 2, 3),
+            palette: Some(std::array::from_fn(|i| {
+                Color8::new(i as u8, (255 - i) as u8, (i * 7 % 256) as u8, 0x80)
+            })),
+            ..small_format()
+        }
+    }
+
+    /// A block of `value` in every voxel of its first channel, with
+    /// `metadata` letters of metadata from a sequence LZ4 leaves as long as
+    /// it was: a block of more metadata is a larger block, compressed or not.
+    fn block_of(value: u8, metadata: usize) -> VoxelBuffer {
+        let mut block = sample_block(value);
+        if metadata != 0 {
+            let mut state = u32::from(value).wrapping_mul(0x9e37_79b9) | 1;
+            let mut text = String::with_capacity(metadata);
+            for _ in 0..metadata {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                text.push(char::from(b'a' + (state >> 27) as u8 % 26));
+            }
+            block.set_block_metadata(crate::storage::MetadataValue::Text(text));
+        }
+        block
+    }
+
+    fn save_into(
+        region: &mut RegionFile<MemoryFile>,
+        slot: usize,
+        block: &VoxelBuffer,
+        codec: compressed_data::Compression,
+    ) {
+        let position = region.block_position_from_index(slot as u32);
+        region.save_block(position, block, codec).unwrap();
+    }
+
+    /// A file of version 4 with ten blocks of one to eleven sectors: in LZ4
+    /// and not, two overwritten where they lay and two by another number of
+    /// sectors, and two slots empty. Its first block is in one sector, so its
+    /// entry in the block table is `0x000001`: one flipped bit from empty.
+    fn flips_region() -> RegionFile<MemoryFile> {
+        use compressed_data::Compression::{Lz4, None};
+        let mut rf = open_new_memory(flip_format(), true);
+        save_into(&mut rf, 0, &block_of(10, 0), None);
+        save_into(&mut rf, 1, &block_of(11, 0), Lz4);
+        save_into(&mut rf, 2, &block_of(12, 300), None);
+        save_into(&mut rf, 3, &sized_block(13, true), Lz4);
+        save_into(&mut rf, 4, &block_of(14, 0), None);
+        save_into(&mut rf, 4, &block_of(24, 0), None);
+        save_into(&mut rf, 5, &block_of(15, 700), None);
+        save_into(&mut rf, 5, &block_of(25, 0), None);
+        save_into(&mut rf, 6, &block_of(16, 0), None);
+        save_into(&mut rf, 6, &block_of(26, 300), Lz4);
+        save_into(&mut rf, 7, &sized_block(17, true), None);
+        save_into(&mut rf, 9, &block_of(19, 100), Lz4);
+        save_into(&mut rf, 10, &block_of(20, 50), None);
+        rf
+    }
+
+    /// The file of `base` after a save of `block` into `slot` that stops
+    /// once the device took `budget` changes of it, as a failed write leaves
+    /// it.
+    fn stopped_save(
+        base: &RegionFile<MemoryFile>,
+        slot: usize,
+        block: &VoxelBuffer,
+        codec: compressed_data::Compression,
+        budget: usize,
+    ) -> Vec<u8> {
+        let bytes = base.file.as_ref().unwrap().data();
+        let position = base.block_position_from_index(slot as u32);
+        let mut live = faulted(bytes.to_vec(), budget);
+        live.load_header().unwrap();
+        assert!(live.save_block(position, block, codec).is_err());
+        live.file.as_ref().unwrap().inner.data().to_vec()
+    }
+
+    #[test]
+    fn a_block_whose_table_entry_is_lost_is_refused_until_it_is_saved_again() {
+        use compressed_data::Compression::{self, Lz4};
+        // A block in the first sector, of one sector and of two: each entry
+        // in the block table is one flipped bit from empty.
+        for (first, bit) in [(block_of(10, 0), 0), (block_of(10, 50), 1)] {
+            let mut base = open_new_memory(flip_format(), true);
+            save_into(&mut base, 0, &first, Compression::None);
+            save_into(&mut base, 1, &block_of(11, 0), Lz4);
+            assert_eq!(base.header.blocks[0], RegionBlockInfo::new(0, 1 << bit));
+            let committed = base.file.as_ref().unwrap().data().to_vec();
+            // The same damage under the record of a save in flight.
+            let in_flight = stopped_save(&base, 1, &block_of(34, 0), Compression::None, 4);
+            assert_eq!(reopen(&in_flight).pending, Some(1));
+            for bytes in [&committed, &in_flight] {
+                let mut damaged = bytes.clone();
+                damaged[base.slot_offset(0) as usize] ^= 1 << bit;
+                let mut rf = reopen(&damaged);
+                assert_eq!(rf.header.lost, [0]);
+                assert!(!rf.has_block(Vector3i::zero()));
+                let refused = Err(lost_entry(Vector3i::zero()));
+                assert_eq!(read(&mut rf, 0), refused);
+                assert_eq!(value(&mut rf, 1), Some(11));
+                // Reading wrote nothing.
+                assert_eq!(rf.file.as_ref().unwrap().data(), damaged);
+                // The same through a file on disk.
+                let path = temp_path("lost-entry");
+                std::fs::write(&path, &damaged).unwrap();
+                let mut on_disk = RegionFile::open(&path, false).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                assert_eq!(read(&mut on_disk, 0), refused);
+                // A block saved into the slot takes it back, and the other
+                // block is as it was.
+                save_into(&mut rf, 0, &block_of(40, 0), Compression::None);
+                assert!(rf.header.lost.is_empty());
+                let mut again = reopen(rf.file.as_ref().unwrap().data());
+                assert!(again.header.lost.is_empty());
+                assert_eq!(value(&mut again, 0), Some(40));
+                assert_eq!(value(&mut again, 1), Some(11));
+            }
+        }
+    }
+
+    #[test]
+    fn an_append_that_stopped_before_the_entry_of_its_slot_leaves_no_lost_entry() {
+        use compressed_data::Compression::{self, Lz4};
+        // A slot with a sum and no entry, and the block the sum is of in the
+        // first sector: what an append into an empty file leaves when it
+        // stops after the sum of its block. The block is staged, not lost:
+        // the slot reads as empty.
+        let empty = open_new_memory(flip_format(), true);
+        let staged = stopped_save(&empty, 3, &block_of(30, 0), Compression::None, 7);
+        let mut rf = reopen(&staged);
+        assert_eq!(rf.header.blocks[3], RegionBlockInfo::EMPTY);
+        assert_ne!(rf.header.sums[3], 0);
+        assert!(rf.header.lost.is_empty());
+        assert_eq!(read(&mut rf, 3), Ok(None));
+        // The next save cuts the staged block away. The slot keeps its sum,
+        // and reads as empty as before.
+        save_into(&mut rf, 1, &block_of(31, 0), Compression::None);
+        assert_eq!(
+            rf.file.as_ref().unwrap().len().unwrap(),
+            rf.sector_offset(1)
+        );
+        let mut again = reopen(rf.file.as_ref().unwrap().data());
+        assert!(again.header.lost.is_empty());
+        assert_eq!(read(&mut again, 3), Ok(None));
+        assert_eq!(value(&mut again, 1), Some(31));
+
+        // With its record damaged, the staged block is a block in the first
+        // sector under the sum of a slot with no entry, and bytes after it:
+        // not a lost entry, whose file ends where the sectors of its block
+        // do.
+        let mut damaged = staged.clone();
+        *damaged.last_mut().unwrap() ^= 0xff;
+        let mut rf = reopen(&damaged);
+        assert!(rf.header.lost.is_empty());
+        assert_eq!(read(&mut rf, 3), Ok(None));
+
+        // The same append into a file whose first sector is under an entry.
+        let base = flips_region();
+        let staged = stopped_save(&base, 8, &block_of(38, 200), Lz4, 7);
+        let mut rf = reopen(&staged);
+        assert_eq!(rf.header.blocks[8], RegionBlockInfo::EMPTY);
+        assert_ne!(rf.header.sums[8], 0);
+        assert!(rf.header.lost.is_empty());
+        assert_eq!(read(&mut rf, 8), Ok(None));
+    }
+
+    #[test]
+    fn a_lost_entry_is_found_where_its_block_is_the_only_one_of_the_file() {
+        use compressed_data::Compression;
+        // The only block of a file, in the first sector, of one sector and
+        // of two: once its entry is lost, no entry names a block.
+        for (metadata, bit) in [(0, 0), (50, 1)] {
+            let mut alone = open_new_memory(flip_format(), true);
+            let block = block_of(10, metadata);
+            save_into(&mut alone, 5, &block, Compression::None);
+            assert_eq!(alone.header.blocks[5], RegionBlockInfo::new(0, 1 << bit));
+            let position = alone.block_position_from_index(5);
+            let refused = Err(lost_entry(position));
+            let whole = alone.file.as_ref().unwrap().data().to_vec();
+            let data = alone.blocks_begin_offset as usize;
+            let length = u32::from_le_bytes(whole[data..data + 4].try_into().unwrap()) as usize;
+            // The file as a writer that omits the padding of the last
+            // sector leaves it.
+            let unpadded = whole[..data + 4 + length].to_vec();
+            // The record of an overwrite of the block itself stands, and
+            // names the entry the slot no longer has.
+            let in_flight = stopped_save(&alone, 5, &block_of(34, metadata), Compression::None, 4);
+            assert_eq!(reopen(&in_flight).pending, Some(5));
+            for bytes in [&whole, &unpadded, &in_flight] {
+                // Undamaged, each reads the block.
+                let mut undamaged = reopen(bytes);
+                assert!(undamaged.header.lost.is_empty());
+                assert_eq!(value(&mut undamaged, 5), Some(10));
+                let mut damaged = bytes.clone();
+                damaged[alone.slot_offset(5) as usize] ^= 1 << bit;
+                let mut rf = reopen(&damaged);
+                assert_eq!(rf.sector_end, 0);
+                assert_eq!(rf.header.lost, [5]);
+                assert!(!rf.has_block(position));
+                assert_eq!(read(&mut rf, 5), refused);
+                // A block saved into the slot takes it back.
+                save_into(&mut rf, 5, &block_of(40, metadata), Compression::None);
+                assert!(rf.header.lost.is_empty());
+                assert_eq!(value(&mut rf, 5), Some(40));
+                let mut again = reopen(rf.file.as_ref().unwrap().data());
+                assert!(again.header.lost.is_empty());
+                assert_eq!(value(&mut again, 5), Some(40));
+            }
+        }
+    }
+
+    /// A block as a read answers it: every voxel of every channel, and the
+    /// metadata of the block.
+    type Answer = (Vec<u64>, crate::storage::MetadataValue);
+
+    fn snapshot(block: &VoxelBuffer) -> Answer {
+        let mut voxels = Vec::new();
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..2 {
+                    for channel in 0..MAX_CHANNELS {
+                        voxels.push(block.get_voxel(x, y, z, channel));
+                    }
+                }
+            }
+        }
+        (voxels, block.block_metadata().clone())
+    }
+
+    /// What the read of one slot answers: the block, `None` where the slot
+    /// is empty, or the error of the read.
+    type Reading = Result<Option<Answer>, RegionError>;
+
+    /// What reading the file of version 4 in `bytes` answers: whether its
+    /// palette is `palette`, and each slot.
+    fn read_file(
+        bytes: &[u8],
+        palette: &Option<[Color8; 256]>,
+    ) -> Result<(bool, Vec<Reading>), RegionError> {
+        let mut rf = on(bytes.to_vec());
+        rf.load_header()?;
+        let same_palette = rf.format().palette == *palette;
+        let mut answers: Vec<Reading> = Vec::with_capacity(rf.header_block_count());
+        for slot in 0..rf.header_block_count() {
+            let mut block = VoxelBuffer::new(Allocator::Default);
+            let position = rf.block_position_from_index(slot as u32);
+            answers.push(match rf.load_block(position, &mut block) {
+                Ok(()) => Ok(Some(snapshot(&block))),
+                Err(RegionError::BlockNotFound) => Ok(None),
+                Err(error) => Err(error),
+            });
+        }
+        Ok((same_palette, answers))
+    }
+
+    /// Where the significant bytes of the file of version 4 in `bytes` lie:
+    /// from its version to the end of its two tables, the length and the
+    /// payload of every block, and the record of a save in flight where the
+    /// file ends with one. The zero padding of a sector is left out: damage
+    /// there changes nothing a read answers.
+    fn significant_ranges(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+        let rf = reopen(bytes);
+        let slots = rf.header_block_count();
+        let sector = rf.header.format.sector_size as usize;
+        let table = rf.blocks_begin_offset as usize;
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let mut ranges: Vec<std::ops::Range<usize>> = std::iter::once(MAGIC.len()..table).collect();
+        // A length and the bytes it announces, from the start of a slot.
+        let payload = |ranges: &mut Vec<_>, at: usize| {
+            let range = at..at + 4 + word(at);
+            if !ranges.contains(&range) {
+                ranges.push(range);
+            }
+        };
+        for slot in 0..slots {
+            let entry = word(table - (slots - slot) * 4);
+            if entry != 0 {
+                payload(&mut ranges, table + (entry >> 8) * sector);
+            }
+        }
+        let footer = bytes.len() - journal_footer_size(true);
+        if bytes[footer..].starts_with(SUMMED_JOURNAL_MAGIC) {
+            // The backup of an overwrite, or the block of an append: as many
+            // sectors as the record says, then the record.
+            payload(&mut ranges, footer - word(footer + 24) * sector);
+            ranges.push(footer..bytes.len());
+        }
+        ranges
+    }
+
+    /// Every bit of every significant byte of a file of version 4, flipped:
+    /// the file is refused, or it answers the same blocks and the same
+    /// palette. The file is taken whole, and as each of seven interrupted
+    /// saves leaves it: an overwrite stopped once its record stands, after
+    /// its new block is written, inside the sum of that block and inside its
+    /// record, and an append stopped once its record stands, after the sum
+    /// of its new block and inside the entry of its slot. Then a file with
+    /// one block, whole and under the record of its own overwrite, where no
+    /// entry names a block once the entry of that block is lost; and the
+    /// whole file with the padding of its last sector omitted, as an older
+    /// writer leaves it. A flip is noticed where a read answers an error;
+    /// one that no read answers is counted where a block or the palette
+    /// differs without one. Prints the counts, to be read without
+    /// `--nocapture`.
+    ///
+    /// Run: `cargo test -p voxel-core single_bit_flips`, and with `--release`.
+    #[test]
+    fn single_bit_flips_in_a_file_of_version_4_are_refused_or_change_nothing() {
+        use compressed_data::Compression::{self, Lz4};
+        let base = flips_region();
+        let palette = base.format().palette;
+        assert!(palette.is_some());
+        assert_eq!(
+            base.header
+                .blocks
+                .iter()
+                .filter(|bi| bi.is_present())
+                .count(),
+            10
+        );
+        let sizes: std::collections::BTreeSet<u32> = base
+            .header
+            .blocks
+            .iter()
+            .map(|bi| bi.sector_count())
+            .collect();
+        assert!(sizes.len() >= 5, "{sizes:?}");
+        assert_eq!(base.header.blocks[0], RegionBlockInfo::new(0, 1));
+
+        let over = block_of(34, 0);
+        let appended = block_of(38, 200);
+        let mut states: Vec<(&str, Option<usize>, Vec<u8>)> = vec![
+            (
+                "every save complete",
+                None,
+                base.file.as_ref().unwrap().data().to_vec(),
+            ),
+            (
+                "an overwrite stopped once its record stands",
+                Some(4),
+                stopped_save(&base, 4, &over, Compression::None, 4),
+            ),
+            (
+                "an overwrite stopped after its new block is written",
+                Some(4),
+                stopped_save(&base, 4, &over, Compression::None, 6),
+            ),
+            (
+                "an overwrite stopped inside the sum of its new block",
+                Some(4),
+                stopped_save(&base, 4, &over, Compression::None, 7),
+            ),
+            (
+                "an append stopped once its record stands",
+                None,
+                stopped_save(&base, 8, &appended, Lz4, 6),
+            ),
+            (
+                "an append stopped after the sum of its new block",
+                None,
+                stopped_save(&base, 8, &appended, Lz4, 7),
+            ),
+            (
+                "an append stopped inside the entry of its slot",
+                Some(8),
+                stopped_save(&base, 8, &appended, Lz4, 8),
+            ),
+        ];
+        // The same for a file with one block, where no entry names a block
+        // once the entry of that block is lost.
+        let mut alone = open_new_memory(flip_format(), true);
+        save_into(&mut alone, 5, &block_of(10, 0), Compression::None);
+        assert_eq!(alone.header.blocks[5], RegionBlockInfo::new(0, 1));
+        states.push((
+            "a file with one block",
+            None,
+            alone.file.as_ref().unwrap().data().to_vec(),
+        ));
+        states.push((
+            "its overwrite stopped once its record stands",
+            Some(5),
+            stopped_save(&alone, 5, &block_of(34, 0), Compression::None, 4),
+        ));
+        // An overwrite stopped inside its record: the backup of its old
+        // block is in the file, the footer of the record is not.
+        let torn = stopped_save(&base, 4, &over, Compression::None, 2);
+        assert!(!torn[torn.len() - journal_footer_size(true)..].starts_with(SUMMED_JOURNAL_MAGIC));
+        states.push(("an overwrite stopped inside its record", None, torn));
+        // The whole file with the padding of its last sector omitted, as an
+        // older writer leaves it.
+        let last = base
+            .header
+            .blocks
+            .iter()
+            .copied()
+            .filter(|bi| bi.is_present())
+            .max_by_key(|bi| bi.sector_index())
+            .unwrap();
+        let at = base.sector_offset(last.sector_index()) as usize;
+        let whole = &states[0].2;
+        let length = u32::from_le_bytes(whole[at..at + 4].try_into().unwrap()) as usize;
+        states.push((
+            "a file whose last sector omits its padding",
+            None,
+            whole[..at + 4 + length].to_vec(),
+        ));
+        // Each file is as its name says. The overwrite of slot 4 keeps its
+        // old block where it lay until the new one is written over it, and
+        // the sum in the table until the new one is; the append into slot 8
+        // writes the sum of its block before the entry of the slot.
+        let sums = before_block_sums(&states[0].2);
+        let word =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let encoded = |block: &VoxelBuffer, codec| {
+            let mut encoded = Vec::new();
+            block_serializer::serialize_and_compress(block, &mut encoded, codec).unwrap();
+            encoded
+        };
+        let new_over = encoded(&over, Compression::None);
+        let whole = 4 + new_over.len();
+        let place = base.sector_offset(base.header.blocks[4].sector_index()) as usize;
+        let old_sum = word(&states[0].2, sums + 4 * 4);
+        let new_over_sum = crc32c(&new_over);
+        for (state, sum) in [(1, old_sum), (2, old_sum), (3, new_over_sum)] {
+            let bytes = &states[state].2;
+            let held = &bytes[place..place + whole];
+            let new_block =
+                held[..4] == (new_over.len() as u32).to_le_bytes() && held[4..] == new_over;
+            // The old block stays where it lay while the record stands alone.
+            assert_eq!(new_block, state != 1, "{}", states[state].0);
+            let in_table = word(bytes, sums + 4 * 4);
+            // The old sum stays until the new one is written over it, in one
+            // piece or not.
+            if state == 3 {
+                assert_ne!(in_table, old_sum, "{}", states[state].0);
+                assert_ne!(in_table, new_over_sum, "{}", states[state].0);
+            } else {
+                assert_eq!(in_table, sum, "{}", states[state].0);
+            }
+        }
+        let new_append_sum = crc32c(&encoded(&appended, Lz4));
+        // The entry of the slot is written with the index of the block first.
+        let half = base.sector_end << 8;
+        for (state, entry, sum) in [(4, 0, 0), (5, 0, new_append_sum), (6, half, new_append_sum)] {
+            let bytes = &states[state].2;
+            let entry_at = base.slot_offset(8) as usize;
+            assert_eq!(word(bytes, entry_at), entry, "{}", states[state].0);
+            let in_table = word(bytes, sums + 8 * 4);
+            if state == 4 {
+                // The sum is half written.
+                assert_ne!(in_table, new_append_sum, "{}", states[state].0);
+                assert_ne!(in_table, 0, "{}", states[state].0);
+            } else {
+                assert_eq!(in_table, sum, "{}", states[state].0);
+            }
+        }
+
+        let mut flips = 0;
+        let mut refused = 0;
+        let mut same = 0;
+        let mut palette_changes = 0;
+        let mut undetected = Vec::new();
+        for (name, pending, bytes) in &states {
+            assert_eq!(reopen(bytes).pending, *pending, "{name}");
+            let (was_palette, was) = read_file(bytes, &palette).expect("a file reads whole");
+            assert!(was_palette);
+            for range in significant_ranges(bytes) {
+                for at in range {
+                    for bit in 0..8 {
+                        let mut damaged = bytes.clone();
+                        damaged[at] ^= 1 << bit;
+                        flips += 1;
+                        let Ok((is_palette, answers)) = read_file(&damaged, &palette) else {
+                            refused += 1;
+                            continue;
+                        };
+                        // A slot that reads whole and answers another block,
+                        // or another emptiness, than it did.
+                        let changed: Vec<usize> = answers
+                            .iter()
+                            .zip(&was)
+                            .enumerate()
+                            .filter(|(_, (got, was))| got.is_ok() && got != was)
+                            .map(|(slot, _)| slot)
+                            .collect();
+                        palette_changes += usize::from(!is_palette);
+                        if !changed.is_empty() || !is_palette {
+                            undetected.push(format!(
+                                "{name}: byte {at}, bit {bit}: \
+                                 slots {changed:?}, palette {is_palette}"
+                            ));
+                        } else if answers.iter().any(Result::is_err) {
+                            refused += 1;
+                        } else {
+                            same += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let report = format!(
+            "{flips} flips, {} undetected, {palette_changes} palette changes",
+            undetected.len()
+        );
+        // The harness captures what a passing test prints with `eprintln!`.
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("{report}: {refused} refused, {same} changed nothing\n"),
+        );
+        assert!(flips >= 10_000, "{report}");
+        assert!(
+            undetected.is_empty(),
+            "{report}\n{}",
+            undetected
+                .iter()
+                .take(20)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert_eq!(palette_changes, 0, "{report}");
     }
 }
