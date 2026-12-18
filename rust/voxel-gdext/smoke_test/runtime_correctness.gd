@@ -707,6 +707,138 @@ func _run_stream_block_checks() -> void:
 	)
 
 
+## The version byte of the region file at `path`, after the magic: 3, 4, or
+## 0 where there is no file.
+func _file_version(path: String) -> int:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return 0
+	file.seek(4)
+	return file.get_8()
+
+
+## `block_checksums` of a region files stream. Off, a region file is of VXR
+## v3, as earlier builds and the C++ module read it. On, a region file the
+## stream makes is of v4, one of v3 becomes v4 at the first save into it, and
+## a damaged block is refused instead of loaded.
+func _run_block_checksum_checks() -> void:
+	print("=== runtime correctness: block checksums ===")
+	var stamp := "%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var directory := "user://runtime_correctness_checksums_" + stamp
+	var fresh_directory := "user://runtime_correctness_checksums_new_" + stamp
+	var found := int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_BLOCK_FOUND"))
+	var error := int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_ERROR"))
+	var region_file := directory.path_join("lod0/r.0.0.0.vxr")
+	var saved: RefCounted = VoxelBuffer.new()
+	saved.create(16, 16, 16)
+	saved.set_voxel(778, 5, 6, 7, 0)
+	var first := Vector3i(2, 3, 4)
+	var second := Vector3i(2, 3, 5)
+
+	var stream: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	_ok(stream != null and not stream.get_block_checksums(), "a region files stream makes no block checksums by default")
+	if stream == null:
+		return
+	stream.set("directory", directory)
+	stream.save_voxel_block(saved, first, 0)
+	stream.flush()
+	_ok(_file_version(region_file) == 3, "a stream without block checksums writes a region file of VXR v3")
+
+	# On: the region file already there becomes v4 at its first save, and the
+	# block it held is read after.
+	stream.set_block_checksums(true)
+	_ok(stream.get_block_checksums() and stream.block_checksums, "the accessors and the property of `block_checksums` agree")
+	saved.set_voxel(779, 5, 6, 7, 0)
+	stream.save_voxel_block(saved, second, 0)
+	stream.flush()
+	_ok(_file_version(region_file) == 4, "the first save under block checksums makes the region file VXR v4")
+	var loaded: RefCounted = VoxelBuffer.new()
+	_ok(int(stream.load_voxel_block(loaded, first, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 778,
+		"a block saved while the file was of v3 is read from the file of v4")
+	_ok(int(stream.load_voxel_block(loaded, second, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 779,
+		"and the block saved after it")
+
+	# A stream with block checksums on from its start makes a new region file
+	# of v4.
+	var fresh: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	fresh.set("directory", fresh_directory)
+	fresh.set("block_checksums", true)
+	_ok(fresh.get("block_checksums") == true, "`block_checksums` takes its value through the property")
+	saved.set_voxel(780, 5, 6, 7, 0)
+	fresh.save_voxel_block(saved, Vector3i(-1, 0, 0), 0)
+	fresh.flush()
+	_ok(_file_version(fresh_directory.path_join("lod0/r.-1.0.0.vxr")) == 4,
+		"a region file a stream with block checksums makes is of VXR v4")
+	loaded = VoxelBuffer.new()
+	_ok(int(fresh.load_voxel_block(loaded, Vector3i(-1, 0, 0), 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 780,
+		"and its block is read back")
+	fresh = null
+	_ok(_remove_generated_directory(fresh_directory), "temporary checksum directory is safely removed")
+
+	# One flipped bit in the payload of the first block: after the magic, the
+	# version, the format block and the sum of the header, a sum and a table
+	# entry for each of the 32³ slots, then the length of the block.
+	var bytes := FileAccess.get_file_as_bytes(region_file)
+	var payload := 5 + 15 + 4 + 32768 * 8 + 4
+	_ok(bytes.size() > payload, "the region file of v4 holds the first block")
+	if bytes.size() > payload:
+		bytes[payload] = bytes[payload] ^ 0x80
+		var file := FileAccess.open(region_file, FileAccess.WRITE)
+		file.store_buffer(bytes)
+		file.close()
+		loaded = VoxelBuffer.new()
+		_ok(int(stream.load_voxel_block(loaded, first, 0)) == error, "a block whose payload lost a bit is refused by its sum")
+		_ok(int(stream.load_voxel_block(loaded, second, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 779,
+			"the other block of the file is read")
+		# A block saved over the damaged one is read again.
+		saved.set_voxel(781, 5, 6, 7, 0)
+		stream.save_voxel_block(saved, first, 0)
+		stream.flush()
+		loaded = VoxelBuffer.new()
+		_ok(int(stream.load_voxel_block(loaded, first, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 781,
+			"a block saved over the damaged one is read again")
+
+	# Off again: the file stays what it became, and is still written under its
+	# sums.
+	stream.set_block_checksums(false)
+	saved.set_voxel(782, 5, 6, 7, 0)
+	stream.save_voxel_block(saved, first, 0)
+	stream.flush()
+	_ok(_file_version(region_file) == 4, "a region file of v4 stays one when block checksums are switched off")
+	loaded = VoxelBuffer.new()
+	_ok(int(stream.load_voxel_block(loaded, first, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 782,
+		"and takes a block saved into it")
+
+	# A conversion takes the switch of the stream. Off, it leaves a file of v4
+	# what it is: it does not take the sums off the world.
+	stream.convert_files({"sector_size": 1024})
+	_ok(_file_version(region_file) == 4 and stream.get_sector_size() == 1024,
+		"convert_files without block checksums does not take a file of v4 back to v3")
+	loaded = VoxelBuffer.new()
+	_ok(int(stream.load_voxel_block(loaded, first, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 782,
+		"and the blocks are read after it")
+	stream = null
+	_ok(_remove_generated_directory(directory), "temporary checksum directory is safely removed")
+
+	# On, it writes a world of v3 as v4.
+	var plain_directory := "user://runtime_correctness_checksums_plain_" + stamp
+	var plain: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
+	plain.set("directory", plain_directory)
+	plain.save_voxel_block(saved, first, 0)
+	plain.flush()
+	var plain_file := plain_directory.path_join("lod0/r.0.0.0.vxr")
+	_ok(_file_version(plain_file) == 3, "the world to convert is of VXR v3")
+	plain.set_block_checksums(true)
+	plain.convert_files({"sector_size": 1024})
+	_ok(_file_version(plain_file) == 4 and plain.get_sector_size() == 1024,
+		"convert_files under block checksums writes the world as VXR v4")
+	loaded = VoxelBuffer.new()
+	_ok(int(plain.load_voxel_block(loaded, first, 0)) == found and loaded.get_voxel(5, 6, 7, 0) == 782,
+		"and its block is read back")
+	plain = null
+	_ok(_remove_generated_directory(plain_directory), "temporary checksum directory is safely removed")
+
+
 ## Terrain subclass recording the data blocks the core reports as entered.
 class EnterRecorder extends VoxelTerrain:
 	var entered: Array = []
@@ -2583,6 +2715,7 @@ func _run() -> void:
 	_run_volume_contract()
 	_run_stream_base_checks()
 	_run_stream_block_checks()
+	_run_block_checksum_checks()
 	_run_mesher_checks()
 	_run_format_checks()
 	_run_buffer_method_checks()

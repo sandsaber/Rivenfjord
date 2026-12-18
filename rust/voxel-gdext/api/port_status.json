@@ -979,15 +979,17 @@
    "status": "complete",
    "binding_state": "registered",
    "registered_name": "VoxelStreamRegionFiles",
-   "evidence": "Persists .vxr and meta.vxrm with channel depths locked on first save, in direct lodN or existing regions/lodN layouts. A bounded cache shares open files. The default is LZ4 and ZSTD is available through the zstd feature. Offline convert_files rewrites region and sector sizes with rollback on move failure. Layout-only changes preserve compressed payloads verbatim. Block resizing splits and merges channels and per-voxel metadata across LODs, rejecting ambiguous block metadata before changing the source. Terrain paging still uses 16³ blocks. The default region edge is 32 blocks for compatibility with existing Rust worlds.",
+   "evidence": "Persists .vxr and meta.vxrm with channel depths locked on first save, in direct lodN or existing regions/lodN layouts. A bounded cache shares open files. The default is LZ4 and ZSTD is available through the zstd feature. Offline convert_files rewrites region and sector sizes with rollback on move failure. Layout-only changes preserve compressed payloads verbatim. Block resizing splits and merges channels and per-voxel metadata across LODs, rejecting ambiguous block metadata before changing the source. Terrain paging still uses 16³ blocks. The default region edge is 32 blocks for compatibility with existing Rust worlds. `block_checksums`, this port's own property, is off by default: region files are of VXR v3, which earlier builds and the C++ module read. On, a region file the stream makes is of v4, and one of v3 becomes v4 at the first save into it, in one step or not at all, under a sum of its header and one per block; a damaged header or block is refused instead of loaded. The setter reaches the stream a terrain pages through, and a file of v4 stays v4 when the property is turned off again. `convert_files` takes the property: with it on every region of the converted world is of v4, and with it off a region that takes a block from a file of v4 stays of v4, so no conversion takes the sums off a world.",
    "source_paths": [
     "upstream:doc/classes/VoxelStreamRegionFiles.xml",
-    "rust/voxel-gdext/src/streams.rs"
+    "rust/voxel-gdext/src/streams.rs",
+    "rust/voxel-core/src/streams/region/region_file.rs"
    ],
    "behavioral_tests": [
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run",
     "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in",
-    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_block_checks"
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_block_checks",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_block_checksum_checks"
    ]
   },
   {

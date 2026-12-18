@@ -70,7 +70,7 @@ mod tests {
             assert_eq!(load(&s, 16), LoadResult::Found);
         }
         let copied =
-            RegionFilesStream::convert_directory(source.0.clone(), dest.0.clone(), 16, 1024)
+            RegionFilesStream::convert_directory(source.0.clone(), dest.0.clone(), 16, 1024, false)
                 .unwrap();
         let s = RegionFilesStream::with_settings(dest.0.clone(), 16, 1024);
         assert_eq!(copied, 2, "conversion must preserve both readable regions");

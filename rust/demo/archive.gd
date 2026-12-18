@@ -12,6 +12,10 @@ static var _publish_lock := Mutex.new()
 
 var _hashes: Array[String] = ["", ""]
 var directory: String
+## Region files stay VXR v3, which earlier builds and the C++ module read.
+## `stream.block_checksums = true` writes them as v4 instead, under a sum of
+## the header and one per block: damage is then refused instead of loaded, and
+## the world needs this build from then on. The owner of the world decides.
 var stream := VoxelStreamRegionFiles.new()
 var restored: Dictionary = {}
 var serial := 0

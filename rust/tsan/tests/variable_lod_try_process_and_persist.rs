@@ -12,11 +12,12 @@ use voxel_core::generators::simple::Flat;
 use voxel_core::math::{Box3i, Vector3i};
 use voxel_core::meshers::TransvoxelMesher;
 use voxel_core::storage::{ChannelId, VoxelBuffer, VoxelData};
-use voxel_core::streams::{LoadResult, MemoryStream};
+use voxel_core::streams::voxel_stream::{VoxelLoadQuery, VoxelStream};
+use voxel_core::streams::{LoadResult, MemoryStream, RegionFilesStream};
 use voxel_core::terrain::lod_clipbox::LodClipboxSettings;
 use voxel_core::terrain::{MeshDemand, ViewerUpdate, VoxelTerrainCore, VoxelTerrainEvent};
 
-fn make_variable_terrain(stream: Arc<MemoryStream>) -> VoxelTerrainCore {
+fn make_variable_terrain(stream: Arc<dyn VoxelStream>) -> VoxelTerrainCore {
     let mut data = VoxelData::new();
     data.set_bounds(Box3i::new(Vector3i::splat(-256), Vector3i::splat(512)));
     let generator: Arc<Flat> = Arc::new(Flat::default());
@@ -170,4 +171,81 @@ fn variable_lod_flush_checkpoint_under_worker_overlap() {
         LoadResult::Found
     );
     assert_eq!(loaded.get_voxel(1, 1, 1, channel), 61);
+}
+
+/// A terrain saves its edits into region files a stream writes under block
+/// checksums while another thread loads through the stream and turns the
+/// switch: each file becomes version 4 at its first save under the switch,
+/// and the block reads back from a stream opened since.
+#[test]
+fn region_files_under_block_checksums_take_saves_and_loads_from_many_threads() {
+    let directory =
+        std::env::temp_dir().join(format!("tsan-region-checksums-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let stream = Arc::new(
+        RegionFilesStream::with_settings(directory.clone(), 4, 512).with_block_checksums(true),
+    );
+    let mut core = make_variable_terrain(stream.clone());
+    let channel = ChannelId::Type.index();
+    let origin = [viewer(1, Vector3i::zero())];
+
+    {
+        pump_until_resident(&mut core, &origin);
+        let mut edited = false;
+        for _ in 0..32 {
+            if core
+                .try_edit_voxel(62, Vector3i::new(1, 1, 1), channel)
+                .unwrap()
+                .is_some()
+            {
+                edited = true;
+                break;
+            }
+            let _ = core.try_process(&origin).unwrap();
+            core.wait_for_pending_tasks();
+        }
+        assert!(edited, "resident LOD0 voxel must accept an edit");
+    }
+
+    thread::scope(|scope| {
+        let reader = stream.clone();
+        scope.spawn(move || {
+            for i in 0..256 {
+                // The switch is turned while the saves go on: a save takes it
+                // as it is when it is made.
+                reader.set_block_checksums(i % 3 != 0);
+                let mut buf = VoxelBuffer::with_size(Vector3i::splat(16));
+                let _ = reader.load_voxel_block(VoxelLoadQuery::new(&mut buf, Vector3i::zero(), 0));
+                thread::yield_now();
+            }
+        });
+
+        core.flush_pending_saves().unwrap();
+        for _ in 0..8 {
+            let _ = core.try_process(&origin).unwrap();
+        }
+        assert!(core.last_save_checkpoint_error().is_none());
+        assert!(core.last_save_failures().is_empty());
+        core.shutdown_and_flush().unwrap();
+    });
+    stream.flush().unwrap();
+
+    let path = directory.join("lod0").join("r.0.0.0.vxr");
+    let written = std::fs::read(&path).expect("the region file of the edit");
+    assert!(
+        matches!(written[4], 3 | 4),
+        "the file is of a version this build reads"
+    );
+    let reopened = RegionFilesStream::with_settings(directory.clone(), 4, 512);
+    let mut loaded = VoxelBuffer::with_size(Vector3i::splat(16));
+    assert_eq!(
+        reopened
+            .load_voxel_block(VoxelLoadQuery::new(&mut loaded, Vector3i::zero(), 0))
+            .unwrap(),
+        LoadResult::Found
+    );
+    assert_eq!(loaded.get_voxel(1, 1, 1, channel), 62);
+    drop(reopened);
+    drop(stream);
+    let _ = std::fs::remove_dir_all(&directory);
 }

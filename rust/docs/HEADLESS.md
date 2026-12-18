@@ -212,6 +212,15 @@ load, by the same generator, which is why a client needs the generator of
 the server. `stream.set_save_generator_output(true)` saves generator
 blocks too.
 
+**Sums.** `stream.set_block_checksums(true)` writes region files as VXR
+v4, under a CRC-32C of the header and one per block, so a damaged file is
+refused instead of loaded as other voxels. The switch is off by default,
+reaches a terrain already paging through the stream, and cannot be undone
+by switching it off: a file of v3 becomes v4 at its first save after it, a
+new file is v4 from its start, and earlier builds and the C++ module read
+no file of v4. Back up a world before turning it on
+([the region format](../../doc/source/streams.md#writing-version-4)).
+
 **When.** An edited block is written when its last viewer leaves, and
 every edited block is written by:
 
