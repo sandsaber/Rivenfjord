@@ -33,14 +33,23 @@ The demo also takes from the machine how much it asks of it: a quality
 profile, `low`, `medium` or `high`, chosen in `quality.gd` from the threads
 the machine gives the game (the count the pool is taken from, with the CPU
 affinity and the container quota in account), its memory and its video
-adapter. `high` streams five levels of detail within 192 voxels of the
-viewer, with colliders on the two finest levels; `medium` five levels within
-128 voxels, with colliders on the finest; `low` four levels within 80 voxels.
-The profile also says how much flora to plant, as a share of the plants in a
-cell and of the range around the viewer: all of them on `high`, 60 percent
-on `medium` and 35 on `low`, the foliage shrinking away at the range. And
-`low` has the viewport render 3D at the scale of 0.75, a smaller image
-stretched to the window, and leave out the smoothing of edges in screen
+adapter. What a profile decides for the terrain is its count of levels of
+detail: each level takes at least one chunk of distance, 16 voxels, whatever
+smaller `lod_distance` is given, and the view distance of the viewer only
+widens the last level, beyond one of its chunks, so the view distances of the
+profiles, 192 and 128, change nothing. `high` streams five levels, with
+colliders on the two finest; the last, of 16-voxel cells, reaches at least
+256 voxels each way, 500 and more at the poses of the explore route, past the
+fog, which closes at 342. `medium` and `low` stream four levels, with
+colliders on the finest; the last, of 8-voxel cells, reaches 128 to 256
+voxels each way, 245 and more on the route, most of the way into the fog,
+and the terrain shows 70 to 77 percent of the vertices of `high` there.
+Three levels would end the terrain 128 to 192 voxels from the viewer, in
+sight. The profile also says how much flora to plant, as a share of the
+plants in a cell and of the range around the viewer: all of them on `high`,
+60 percent on `medium` and 35 on `low`, the foliage shrinking away at the
+range. And `low` has the viewport render 3D at the scale of 0.75, a smaller
+image stretched to the window, and leave out the smoothing of edges in screen
 space; `medium` and `high` render at 1.0 and smooth.
 A machine that gives the game up to four threads is `low`, from five `medium`
 and from sixteen `high`; one with less than 4 GiB of memory is `low` and one
@@ -205,14 +214,23 @@ leaves your save untouched.
 The quality check prints the table of the classifier, by threads, by memory
 and by adapter; the settings each profile reads back as from a terrain, its
 viewer and the viewport, the last the scale 3D is rendered at and whether
-edges are smoothed in screen space; what each profile streams at the pose
-the demo opens with, its meshes and colliders by level of detail; the load
-of each profile there, the vertices of the meshes of the terrain and the
-instances the flora plants, with the share of `high` each is; and the
-profile `auto` picks on your machine. It fails when the flora of `low`
-plants more than half of what `high` does at that pose, or the flora of
-`medium` more than three quarters. In a scope that gives the game one CPU
-on two cores (`COAST_BENCH.md` has it) the `auto` line names `low`.
+edges are smoothed in screen space; what each profile streams at three poses,
+the one the demo opens with and two of the explore route, its meshes and
+colliders by level of detail; the load of each profile there, the vertices of
+the meshes of the terrain and the instances the flora plants, with the share
+of `high` each is; and the profile `auto` picks on your machine. A
+`QUALITY hold` line for each share at a pose says of each profile whether it
+is within the fraction the check fails on, a `QUALITY target` line says
+whether the terrain of each profile has reached the share it is to reach one
+day, and the last line counts the checks. The check fails when the flora of
+`low` plants more than half of what `high` does at any of the poses, or the
+flora of `medium` more than three quarters, or when the terrain of `low` or
+`medium` shows more than four fifths of the vertices of `high`. The target is
+half for `low` and three quarters for `medium`, and neither is there: four
+levels are 77 percent of five at these poses, and three, the only step below,
+end the terrain within sight (`COAST_BENCH.md` has the numbers). The `target`
+lines say so and fail nothing. In a scope that gives the game one CPU on two
+cores (`COAST_BENCH.md` has it) the `auto` line names `low`.
 
 The stress route runs the actual renderer. It opens and repairs the house,
 sculpts the shore four times, saves, enters the cave, climbs above the bay

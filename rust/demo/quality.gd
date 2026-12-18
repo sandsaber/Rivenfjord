@@ -2,9 +2,11 @@ extends RefCounted
 ## What the demo asks of a machine, by what the machine has. A profile is one
 ## row of `TERRAIN`, `FLORA` and `RENDER`: `high` is what the demo asked of
 ## every machine until now, and `low` and `medium` ask for less, `low` less
-## than `medium`. `classify` picks the profile of a machine from the threads it
-## gives the process, its memory and its video adapter. The threads are those
-## of `VoxelEngine.get_hardware_threads()`, which has the CPU affinity mask and
+## than `medium` in the flora and in the viewport and the same terrain, which
+## has one step down and no second without the edge of the world in sight.
+## `classify` picks the profile of a machine from the threads it gives the
+## process, its memory and its video adapter. The threads are those of
+## `VoxelEngine.get_hardware_threads()`, which has the CPU affinity mask and
 ## the quota of the cgroup in account: `OS.get_processor_count()` counts every
 ## thread of the machine, also in a container with a quota of one. Where the
 ## profiles meet are starting numbers, to be set by measurements on machines.
@@ -14,18 +16,34 @@ const PROFILES := ["low", "medium", "high"]
 const AUTO := "auto"
 const ARGUMENT := "--profile="
 
+## The least a level of detail takes: one chunk of distance. The core rounds a
+## distance down to chunks of 16 voxels and takes one where fewer are given,
+## so 24, 16 and 0 all stream the same.
+const ONE_CHUNK := 24
+
 ## What a profile asks of the terrain and of its viewer. Distances are in
-## voxels. At the distances below each level of detail takes one chunk, and the
-## view distance is a ceiling on the last one: what decides how much terrain
-## streams is the count of levels. A collider is the dear part of publishing a
-## block, and `collision_lod_count` is the number of levels, from LOD 0 up,
-## that have one.
+## voxels. `lod_distance` is the distance of the finest level and
+## `secondary_lod_distance` what each coarser one adds; at `ONE_CHUNK` every
+## level takes one chunk, the least it can, so the count of levels is what
+## decides how much terrain streams. The view distance of the viewer only ever
+## widens the last level, and only beyond one of its chunks: 192 is below the
+## 256 of the last level of `high` and 128 is the chunk of the last level of
+## `low` and `medium`, so neither widens anything. That last level of `high`
+## spans the chunk of the viewer and up to two more on a side, 256 voxels
+## each: the terrain reaches 256 to 512 voxels each way. The last level of
+## `low` and `medium` has chunks of 128 and the terrain reaches 128 to 256.
+## Three levels would end it 128 to 192 voxels from the viewer, where the fog
+## of the demo is open (it closes at 342), so no profile has them. A collider
+## is the dear part of publishing a block, and `collision_lod_count` is the
+## number of levels, from LOD 0 up, that have one.
 const TERRAIN := {
-	"low": {"lod_count": 4, "view_distance": 80, "collision_lod_count": 1},
-	"medium": {"lod_count": 5, "view_distance": 128, "collision_lod_count": 1},
-	"high": {"lod_count": 5, "view_distance": 192, "collision_lod_count": 2},
+	"low": {"lod_count": 4, "lod_distance": ONE_CHUNK, "secondary_lod_distance": ONE_CHUNK,
+		"view_distance": 128, "collision_lod_count": 1},
+	"medium": {"lod_count": 4, "lod_distance": ONE_CHUNK, "secondary_lod_distance": ONE_CHUNK,
+		"view_distance": 128, "collision_lod_count": 1},
+	"high": {"lod_count": 5, "lod_distance": ONE_CHUNK, "secondary_lod_distance": ONE_CHUNK,
+		"view_distance": 192, "collision_lod_count": 2},
 }
-const LOD_DISTANCE := 24
 const VERTICAL_RATIO := .4
 
 ## The share of the flora a profile asks for, of the plants in a cell and of
@@ -142,8 +160,8 @@ static func apply(profile: String, terrain: VoxelLodTerrain, viewer: VoxelViewer
 		return
 	var row: Dictionary = TERRAIN[profile]
 	terrain.set_lod_count(int(row.lod_count))
-	terrain.set_lod_distance(LOD_DISTANCE)
-	terrain.set_secondary_lod_distance(LOD_DISTANCE)
+	terrain.set_lod_distance(float(row.lod_distance))
+	terrain.set_secondary_lod_distance(float(row.secondary_lod_distance))
 	terrain.set_collision_lod_count(int(row.collision_lod_count))
 	viewer.view_distance = int(row.view_distance)
 	viewer.view_distance_vertical_ratio = VERTICAL_RATIO
