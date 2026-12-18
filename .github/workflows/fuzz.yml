@@ -53,11 +53,11 @@ jobs:
           rustup show
           cargo install cargo-fuzz --locked || true
 
-      - name: Run ${{ matrix.target }} fuzzer (60s bounded)
+      - name: Run ${{ matrix.target }} fuzzer (300s bounded)
         run: |
           # Cold builds can take longer than the entire fuzzing window.
           cargo +nightly fuzz build ${{ matrix.target }}
-          timeout 120 cargo +nightly fuzz run ${{ matrix.target }} fuzz/seed_corpus/${{ matrix.target }} -- -max_total_time=60 -max_len=${{ matrix.max_len || 4096 }}
+          timeout 360 cargo +nightly fuzz run ${{ matrix.target }} fuzz/seed_corpus/${{ matrix.target }} -- -max_total_time=300 -max_len=${{ matrix.max_len || 4096 }}
 
       - name: Upload crash artifacts
         if: failure()

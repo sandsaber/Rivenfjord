@@ -1,23 +1,21 @@
-//! libFuzzer target: region-file block payloads (audit §9.6 «Инфраструктура»).
+//! libFuzzer target: a region file on disk (audit §9.6 «Инфраструктура»).
 //!
-//! Region files store voxel blocks in an on-disk sector layout where each
-//! block payload is a `block_serializer` envelope. This target fuzzes those
-//! payloads directly — the same deserialization path `RegionFile::load_block`
-//! uses after it has located and read the sector bytes. Full region-header /
-//! LUT / sector-index fuzzing would require exposing `RegionFile::load_header`
-//! publicly (it is currently `pub(crate)`); tracked as a follow-up.
+//! The body of the input is a block payload. It goes through
+//! [`voxel_core::streams::block_serializer::decompress_and_deserialize`] as
+//! `RegionFile::load_block` does once it has read a sector, and it is stored
+//! as the payload of a block in a region file under the temp directory,
+//! which is read back, has a bit flipped, and is opened and read again: the
+//! header, the lookup table, the sector layout and the block sums are all
+//! the file's own. Nothing may panic on arbitrary input; a damaged file is
+//! expected to answer `Err(RegionError)`.
 //!
 //! Run: `cargo +nightly fuzz run region_file`
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use voxel_core::storage::VoxelBuffer;
+use voxel_core_fuzz::region::check_region_file;
 
 fuzz_target!(|data: &[u8]| {
-    // Each region sector contains a block_serializer payload; deserializing it
-    // from arbitrary bytes exercises the same LZ4 + block-format parser the
-    // region loader uses internally.
-    let mut buffer = VoxelBuffer::with_size(voxel_core::math::Vector3i::zero());
-    let _ = voxel_core::streams::block_serializer::decompress_and_deserialize(data, &mut buffer);
+    let _ = check_region_file(data);
 });

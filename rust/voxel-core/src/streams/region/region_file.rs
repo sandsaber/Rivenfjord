@@ -1151,7 +1151,14 @@ impl<F: VoxelFile> RegionFile<F> {
         self.save_block_payload(position, &payload)
     }
 
-    pub(super) fn save_block_payload(
+    /// Store a block payload as it is: the bytes
+    /// [`serialize_and_compress`](block_serializer::serialize_and_compress)
+    /// wrote, which [`Self::load_block`] reads back without looking at how
+    /// it was compressed. [`Self::save_block`] goes through here once it has
+    /// serialized the block, and so does a stream that moves a block between
+    /// layouts. The block is not checked against the format, so a payload
+    /// this build cannot read is stored as well, and refused when it is read.
+    pub fn save_block_payload(
         &mut self,
         position: Vector3i,
         payload: &[u8],

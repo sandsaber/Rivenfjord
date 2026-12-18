@@ -215,9 +215,14 @@ pub fn get_default_sdf_value(depth: ChannelDepth) -> f32 {
 }
 
 /// Default indices raw value at `depth`: material slots 0,1,2,3. Matches
-/// `get_default_indices_raw_value`.
-pub fn get_default_indices_raw_value(_depth: ChannelDepth) -> u64 {
-    MIXEL4_DEFAULT_INDICES
+/// `get_default_indices_raw_value`: four slots of 4 bits, which an 8-bit
+/// channel does not hold, so there the default is 0. Another depth takes
+/// none, and answers 0 as well.
+pub fn get_default_indices_raw_value(depth: ChannelDepth) -> u64 {
+    match depth {
+        ChannelDepth::Bit16 => MIXEL4_DEFAULT_INDICES,
+        _ => 0,
+    }
 }
 
 /// Convert a float to a raw (integer) voxel value at `depth`. Matches
@@ -2388,6 +2393,26 @@ mod tests {
             vb.channel_default(ChannelId::Weights.index()),
             MIXEL4_DEFAULT_WEIGHTS
         );
+    }
+
+    #[test]
+    fn indices_default_fits_the_depth_of_its_channel() {
+        // Four slots of 4 bits fit 16 bits alone. At 8 bits the default is 0,
+        // as upstream's is: the whole default there was cut to its low byte
+        // once the channel was materialized or saved.
+        let indices = ChannelId::Indices.index();
+        assert_eq!(
+            get_default_indices_raw_value(ChannelDepth::Bit16),
+            MIXEL4_DEFAULT_INDICES
+        );
+        for depth in [ChannelDepth::Bit8, ChannelDepth::Bit32, ChannelDepth::Bit64] {
+            assert_eq!(get_default_indices_raw_value(depth), 0);
+            let mut vb = VoxelBuffer::with_size(Vector3i::splat(2));
+            vb.set_channel_depth(indices, depth);
+            assert_eq!(vb.channel_default(indices), 0);
+            vb.decompress_channel(indices);
+            assert_eq!(vb.get_voxel(0, 0, 0, indices), 0);
+        }
     }
 
     #[test]
