@@ -136,11 +136,65 @@ channel depth or the sector size cannot pass for another valid format. A
 block whose payload does not match its sum is refused the same way
 (`block (x, y, z) checksum mismatch`, the block within its region) before
 a byte of it is decoded, so damage that the decoder would otherwise take
-for other voxels is not loaded. The block table is under no sum, and a
-file cut inside the table of sums is not opened. A block saved into such a
-file is saved under its sum. The sums find damage, as a failing drive or a
-broken copy leaves it. They are not a signature: bytes changed on purpose
-under recalculated sums are not detected.
+for other voxels is not loaded. The block table is under no sum, and its
+damage is answered by what the table says: an entry that gives a block no
+sector, one past the end of the file or over another block keeps the file
+from opening, and a block longer than the sectors of its entry is refused.
+One entry is a flipped bit from empty: that of a block in the first sector
+whose size is a power of two sectors, which would then read as never
+saved. Where a slot of v4 has no entry while the table of sums keeps a sum
+for it, and a block under that sum lies where no entry points, the block
+is refused as corrupt data (`block table entry of (x, y, z) is lost`)
+until a block is saved into the slot, where its block is whole before the
+first block an entry names (see below). The undo record of an overwrite
+names the entry its slot had: where the table holds another, or none, the
+entry was damaged after the record was written, and the slot is refused
+whatever follows. A file cut inside the table of sums is not opened. A
+block saved into such a file is saved under its sum. The sums find damage,
+as a failing drive or a broken copy leaves it. They are not a signature:
+bytes changed on purpose under recalculated sums are not detected.
+
+`single_bit_flips_in_a_file_of_version_4_are_refused_or_change_nothing` in
+`voxel-core` flips every bit of every significant byte of such a file
+(`cargo test -p voxel-core single_bit_flips`, with or without
+`--release`; it prints its counts without `--nocapture`): the version, the
+format, the palette and the sum of the header, both tables, the length and
+the payload of ten blocks of one to eleven sectors in LZ4 and not, three of
+them saved over and two slots empty, and the undo record. It takes the file
+as its saves complete and as each of six interrupted saves leaves it: an
+overwrite stopped once its record stands, after its new block is written
+and inside the sum of that block, and an append stopped once its record
+stands, after the sum of its new block and inside the entry of its slot,
+and an overwrite stopped inside its record, its backup in the file and its
+footer not. Then a file with one block, whole and under the record of its
+own overwrite: no entry names a block there once the entry of that block
+is lost. And the whole file with the padding of its last sector omitted,
+as an older writer leaves it. Every flip is refused with an error or
+changes nothing a read answers; none changes a block or the palette
+without an error. The zero padding of a sector is left out: damage there
+changes nothing a read answers, and neither does a flip in the entry or
+the sum of an empty slot.
+
+Two states of an interrupted save are not in that count, and a flipped bit
+in their undo record is answered by no error. An overwrite that has written
+its new block and its sum, but not yet cut its record away, reads as a
+finished save once the record is damaged: the new block is served where
+the intact file serves the old one until its rollback. An append that has
+written the entry of its slot, with its record still standing, shows its
+block once the record is damaged, where the intact file hides it. In both
+the block served is one the file keeps under its sum; no damaged byte is
+read. A damaged record cannot be told from one a crash left half written,
+which must be ignored for the committed blocks to stay readable, so
+answering it with an error is a change to how a save commits.
+
+A lost entry is found where its block is whole before the first block an
+entry names, whatever follows the last sector. Where no entry names a
+block at all, the file must end where the sectors of the block in its
+first sector end, or a record must stand behind it: an append that stopped
+leaves a block there with a record after it. So a file of one block keeps
+a lost entry from being found while bytes that no whole record accounts for
+follow its block, as a crash half way through a record leaves, until the
+next save into the region cuts them away.
 
 ### Writing version 4
 
