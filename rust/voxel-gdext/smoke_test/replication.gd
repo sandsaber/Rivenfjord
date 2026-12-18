@@ -5,8 +5,9 @@ extends Node
 ## each revision once, and garbage refused. A server without a player of its
 ## own loads the areas of its peers to send them, and meshes none of it; a
 ## client keeps what comes for blocks it does not hold yet, and writes it
-## when they load. A terrain without a viewer holds nothing. Every terrain
-## shuts down cleanly.
+## when they load. A frame names the server that made it, so a client takes
+## the frames of a server that started again, whose revisions began anew. A
+## terrain without a viewer holds nothing. Every terrain shuts down cleanly.
 ##
 ## The terrains are flat at y = 20.
 
@@ -87,6 +88,18 @@ func describe(frames: Array) -> String:
 	return ", ".join(out)
 
 
+## The first voxel of the 16³ block at `block` where two terrains differ,
+## or (-1, -1, -1) where they do not.
+func first_difference(a: VoxelToolTerrain, b: VoxelToolTerrain, block: Vector3i) -> Vector3i:
+	for y in range(16):
+		for z in range(16):
+			for x in range(16):
+				var probe := Vector3i(x, y, z) + block * 16
+				if not is_equal_approx(a.get_voxel_f(probe), b.get_voxel_f(probe)):
+					return probe
+	return Vector3i(-1, -1, -1)
+
+
 func _ready() -> void:
 	# --- a server and a client, each with its player at the same place
 	var server: Node3D = make_terrain(20.0, Vector3(8.0, 24.0, 8.0))
@@ -135,6 +148,10 @@ func _ready() -> void:
 
 	frames = server_replicator.poll_outbound(7)
 	_ok(frames.size() == 2, "the poll returns the edited blocks as frames (%d: %s)" % [frames.size(), describe(frames)])
+	# From version 2 a frame names the server that made it, after the revision.
+	var server_session: int = frames[0].decode_u64(24)
+	_ok(frames[0].decode_u16(1) == 2, "a frame is of version 2 (%d)" % frames[0].decode_u16(1))
+	_ok(frames[1].decode_u64(24) == server_session, "the frames of one server name one session (%d)" % server_session)
 	# A one-block cap with a non-aligned center loads Y blocks -1 and 0.
 	# The player keeps block 1 resident, but it is outside this peer's reach.
 	var old_cap: int = server.max_view_distance
@@ -205,6 +222,12 @@ func _ready() -> void:
 	server_replicator.set_peer_area(7, Vector3(8.0, 12.0, 8.0), 1)
 	var resent: Array = server_replicator.poll_outbound(7)
 	_ok(resent.size() == 2, "and they are sent again when it comes back (%d: %s)" % [resent.size(), describe(resent)])
+	# The revision of the block above the origin, which the server dug three
+	# times, as its frames give it: the one a client that takes them keeps.
+	var kept_revision: int = 0
+	for frame in resent:
+		if frame.decode_s32(3) == 0 and frame.decode_s32(7) == 1 and frame.decode_s32(11) == 0:
+			kept_revision = frame.decode_u64(16)
 	again = 0
 	for frame in resent:
 		if client_replicator.receive_frame(frame):
@@ -316,6 +339,70 @@ func _ready() -> void:
 	await settle()
 	early.set_peer_area(7, Vector3(8.0, 12.0, 8.0), 1)
 	_ok(outside.get_node_or_null("ReplicatorPeer7") != null, "and taken once the terrain is in the tree")
+
+	# --- the server starts again
+	# Its revisions begin anew. The client keeps those of the server before,
+	# which are higher, so by them alone it would refuse the frame. The frame
+	# names the server that made it, and that is another one.
+	var restarted: Node3D = make_terrain(20.0, Vector3(8.0, 24.0, 8.0))
+	var restarted_replicator: Node = make_replicator(0)
+	restarted.add_child(restarted_replicator)
+	add_child(restarted)
+	await settle()
+	var restarted_tool: VoxelToolTerrain = restarted.get_voxel_tool()
+	restarted_tool.channel = VoxelBuffer.CHANNEL_SDF
+	editable = await wait_editable(restarted_tool, AABB(Vector3(4, 20, 4), Vector3(8, 8, 8)))
+	_ok(editable, "the terrain of the server that started again loads around its viewer")
+	# Its first edit falls in the block the server before dug three times.
+	restarted_tool.mode = VoxelToolTerrain.MODE_REMOVE
+	restarted_tool.do_sphere(Vector3(8.0, 24.0, 8.0), 1.5)
+	await settle(10)
+	restarted_replicator.set_peer_area(7, Vector3(8.0, 24.0, 8.0), 1)
+	frames = restarted_replicator.poll_outbound(7)
+	var restart_revision: int = 0 if frames.is_empty() else frames[0].decode_u64(16)
+	_ok(
+		frames.size() == 1 and restart_revision < kept_revision,
+		"the first edit of the server that started again is one frame, at revision %d where the client keeps %d of that block (%d: %s)" % [restart_revision, kept_revision, frames.size(), describe(frames)])
+	if not frames.is_empty():
+		_ok(
+			frames[0].decode_u16(1) == 2 and frames[0].decode_u64(24) != server_session,
+			"and it names a session other than the one of the server before")
+		# Under the session of the server before, the frame is one the client
+		# has the like of already: an older revision of a block it keeps.
+		# Where the two servers differ in that block, the client is as the one
+		# before, and after the frame as the one after.
+		var differs: Vector3i = first_difference(server_tool, restarted_tool, Vector3i(0, 1, 0))
+		_ok(differs.x >= 0, "the servers differ in that block (%s)" % str(differs))
+		if differs.x >= 0:
+			_ok(
+				is_equal_approx(client_tool.get_voxel_f(differs), server_tool.get_voxel_f(differs)),
+				"and the client holds there what the server before wrote (%f, %f)" % [client_tool.get_voxel_f(differs), server_tool.get_voxel_f(differs)])
+		var disguised: PackedByteArray = frames[0].duplicate()
+		disguised.encode_u64(24, server_session)
+		_ok(
+			not client_replicator.receive_frame(disguised),
+			"by the revisions of the server before the client refuses it, which keeps a higher one of that block (%d)" % frames[0].decode_u64(16))
+		applied = 0
+		for frame in frames:
+			if client_replicator.receive_frame(frame):
+				applied += 1
+		_ok(applied == frames.size(), "and takes it as the frame of another server (%d of %d)" % [applied, frames.size()])
+		await settle(10)
+		if differs.x >= 0:
+			_ok(
+				is_equal_approx(client_tool.get_voxel_f(differs), restarted_tool.get_voxel_f(differs)),
+				"where the client is as the server that started again wrote (%f, %f, %f)" % [
+					client_tool.get_voxel_f(differs),
+					server_tool.get_voxel_f(differs),
+					restarted_tool.get_voxel_f(differs),
+				])
+		# The client keeps that server and that revision now: the same frame
+		# again changes nothing.
+		again = 0
+		for frame in frames:
+			if client_replicator.receive_frame(frame):
+				again += 1
+		_ok(again == 0, "the frame of the server that started again is not taken twice (%d)" % again)
 
 	print("=== replication result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)

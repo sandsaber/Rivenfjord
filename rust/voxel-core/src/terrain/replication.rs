@@ -13,6 +13,12 @@
 //!   in a cache that answers the terrain's loads before its own stream, so
 //!   the block is edited the first time the client sees it, and again when it
 //!   comes back after the client unloaded it.
+//! - Every frame names the **session** of the server that made it, which a
+//!   server has another of each time it starts. The revision of a block is
+//!   counted from 1 at each start, so a client that is shown a block by a
+//!   server started again forgets the revisions it kept, and takes the frame.
+//!   A frame of version 1 names no server, and is taken by its revision as it
+//!   always was.
 //!
 //! A message is a byte frame, for any transport: the MultiplayerAPI of a
 //! game, ENet, WebSocket or UDP. Nothing here opens a connection.
@@ -32,9 +38,18 @@ use crate::streams::{
 use crate::terrain::area_finder::{box_subtraction, AreaError, AreaId, VoxelAreaFinder};
 use crate::terrain::voxel_terrain_core::VoxelTerrainCore;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const PROTOCOL_VERSION: u16 = 1;
+/// The version of the frames a server makes. From it a frame carries the
+/// session of its server, and a client that receives another than the one it
+/// keeps snapshots of forgets their revisions, which began again.
+pub const PROTOCOL_VERSION: u16 = 2;
+
+/// The version of the frames a server made before they carried a session.
+/// A client still takes them, and learns no server from them.
+pub const PROTOCOL_VERSION_V1: u16 = 1;
 
 const MSG_KIND_SNAPSHOT: u8 = 1;
 
@@ -66,36 +81,50 @@ pub struct BlockSnapshot {
     pub position_in_blocks: Vector3i,
     pub lod_index: u8,
     pub block_revision: u64,
+    /// The session of the server that made the snapshot ([`ReplicationServer::session`]).
+    /// A frame carries it; one made of a snapshot without a session is of
+    /// version 1, and names no server.
+    pub session: Option<u64>,
     pub payload: Vec<u8>,
 }
 
 impl BlockSnapshot {
     /// Serialize as a length-prefixed frame: `u8 kind | u16 version |
-    /// i32 x | i32 y | i32 z | u8 lod | u64 revision | u32 payload_len |
-    /// payload`.
+    /// i32 x | i32 y | i32 z | u8 lod | u64 revision | u64 session |
+    /// u32 payload_len | payload`. A snapshot without a session is made into
+    /// a version 1 frame, which is the same without `session`.
     pub fn encode(&self, dst: &mut Vec<u8>) {
         use crate::io::serialization::MemoryWriter;
         let mut w = MemoryWriter::little(dst);
         w.store_8(MSG_KIND_SNAPSHOT);
-        w.store_16(PROTOCOL_VERSION);
+        w.store_16(if self.session.is_some() {
+            PROTOCOL_VERSION
+        } else {
+            PROTOCOL_VERSION_V1
+        });
         w.store_32(self.position_in_blocks.x as u32);
         w.store_32(self.position_in_blocks.y as u32);
         w.store_32(self.position_in_blocks.z as u32);
         w.store_8(self.lod_index);
         w.store_64(self.block_revision);
+        if let Some(session) = self.session {
+            w.store_64(session);
+        }
         w.store_32(self.payload.len() as u32);
         w.store_buffer(&self.payload);
     }
 
-    /// Decode one frame from `src`; returns `None` on any mismatch
-    /// (malformed frame, unknown version, truncated payload).
+    /// Decode one frame of either version from `src`; returns `None` on any
+    /// mismatch (malformed frame, unknown version, truncated payload). A
+    /// version 1 frame decodes with no session.
     pub fn decode(src: &[u8]) -> Option<BlockSnapshot> {
         use crate::io::serialization::{Endianness, MemoryReader};
         let mut r = MemoryReader::new(src, Endianness::LittleEndian);
         if r.try_get_8()? != MSG_KIND_SNAPSHOT {
             return None;
         }
-        if r.try_get_16()? != PROTOCOL_VERSION {
+        let version = r.try_get_16()?;
+        if version != PROTOCOL_VERSION && version != PROTOCOL_VERSION_V1 {
             return None;
         }
         let x = r.try_get_32()? as i32;
@@ -109,6 +138,11 @@ impl BlockSnapshot {
             return None;
         }
         let block_revision = r.try_get_64()?;
+        let session = if version == PROTOCOL_VERSION {
+            Some(r.try_get_64()?)
+        } else {
+            None
+        };
         let len = r.try_get_32()? as usize;
         let payload = r.try_take(len)?.to_vec();
         if r.remaining() != 0 {
@@ -118,6 +152,7 @@ impl BlockSnapshot {
             position_in_blocks: Vector3i::new(x, y, z),
             lod_index,
             block_revision,
+            session,
             payload,
         })
     }
@@ -455,6 +490,10 @@ impl VoxelStream for RemoteBlockStream {
 /// after each change of the terrain, and what changed since is kept for the
 /// peers to catch up on; between changes a poll only looks at that.
 pub struct ReplicationServer {
+    /// What tells this run of the server from another. Every frame carries
+    /// it, and a client that receives one of another server forgets the
+    /// revisions it kept: that server began counting again.
+    session: u64,
     interests: VoxelAreaFinder,
     peers: HashMap<AreaId, PeerOutbound>,
     /// The edited, resident blocks the last scan found, at the scan that saw
@@ -521,6 +560,7 @@ impl ReplicationServer {
     /// (choose near the typical snapshot query size, e.g. one block).
     pub fn new(cell_size: i32) -> Self {
         Self {
+            session: new_session(),
             interests: VoxelAreaFinder::new(cell_size),
             peers: HashMap::new(),
             edited: HashMap::new(),
@@ -535,6 +575,12 @@ impl ReplicationServer {
             #[cfg(test)]
             serialize_count: 0,
         }
+    }
+
+    /// The session every frame of this server carries: another one from
+    /// another run of the server, or of another server.
+    pub fn session(&self) -> u64 {
+        self.session
     }
 
     /// Set (or move) a peer's interest box, in LOD0 block coordinates.
@@ -623,6 +669,7 @@ impl ReplicationServer {
         // The number of the last change, which is none when there was none.
         let latest = self.next_change - 1;
         let Self {
+            session,
             peers,
             edited,
             changes,
@@ -705,6 +752,7 @@ impl ReplicationServer {
                 position_in_blocks: position,
                 lod_index: 0,
                 block_revision: block.revision,
+                session: Some(*session),
                 payload,
             });
         }
@@ -789,6 +837,27 @@ impl ReplicationServer {
     }
 }
 
+/// The session of a server that starts: the nanoseconds at which it starts,
+/// its process, and how many servers started before it in that process, as
+/// one number. Each is a step of its own, so of two starts that differ in
+/// one of them alone the sums differ, and the mixing that follows loses no
+/// difference. A server started again differs by the time; two of one
+/// process that start the same nanosecond differ by the count.
+fn new_session() -> u64 {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_nanos()).unwrap_or(0))
+        .unwrap_or(0);
+    let started = STARTED.fetch_add(1, Ordering::Relaxed);
+    let mut mixed = nanos
+        .wrapping_add(u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(started.wrapping_mul(0xD1B5_4A32_D192_ED03));
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
 /// The serializer bytes of an edited block of the terrain, compressed as
 /// region files compress them. `None` when the block is gone, was not
 /// edited after all, or cannot be compressed.
@@ -866,6 +935,8 @@ fn drop_unawaited_in(
 /// Client-side application of snapshots, and the cache the terrain's stream
 /// reads. The revision of a snapshot orders it against what the client keeps
 /// for the same block: an older one, or one it already has, changes nothing.
+/// The revisions are a server's own: a frame that names another server than
+/// the one the snapshots kept are from makes the client forget them first.
 pub struct ReplicationClient {
     cache: Arc<RemoteBlockCache>,
     /// The stream this client gave its terrain, when it gave it one.
@@ -874,6 +945,11 @@ pub struct ReplicationClient {
     /// have asked the stream before the snapshot came: they are written when
     /// the terrain holds them, by [`Self::catch_up`].
     unwritten: HashSet<Vector3i>,
+    /// The session of the server the snapshots kept are from, once a frame
+    /// named one. A frame of another session is the first of another server,
+    /// or of one started again: its revisions began again, and none of what
+    /// is kept describes its world.
+    session: Option<u64>,
 }
 
 impl Default for ReplicationClient {
@@ -896,6 +972,7 @@ impl ReplicationClient {
             cache: Arc::new(RemoteBlockCache::new(max_blocks, max_bytes)),
             stream: None,
             unwritten: HashSet::new(),
+            session: None,
         }
     }
 
@@ -919,10 +996,19 @@ impl ReplicationClient {
         if snapshot.lod_index != 0 {
             return false;
         }
-        if self
-            .cache
-            .revision(position)
-            .is_some_and(|kept| kept >= snapshot.block_revision)
+        // A frame that names a server the snapshots kept are not from. What
+        // is kept is forgotten before this one is taken, as by [`Self::reset`]:
+        // its revisions began again, and the ones kept say nothing of it.
+        // That waits until the frame is one to keep, below. A frame of
+        // version 1 names no server, and is taken as it always was.
+        let another_server = snapshot
+            .session
+            .is_some_and(|session| self.session != Some(session));
+        if !another_server
+            && self
+                .cache
+                .revision(position)
+                .is_some_and(|kept| kept >= snapshot.block_revision)
         {
             // The client has that revision or a newer one: in the block, or
             // kept for when it loads.
@@ -934,6 +1020,10 @@ impl ReplicationClient {
         let block_size = i32::try_from(terrain.data().block_size()).unwrap_or(0);
         if !snapshot.materialize(&mut voxels) || voxels.size() != Vector3i::splat(block_size) {
             return false;
+        }
+        if another_server {
+            self.reset();
+            self.session = snapshot.session;
         }
         self.give_stream(terrain);
         let kept = self
@@ -1009,13 +1099,22 @@ impl ReplicationClient {
         written
     }
 
-    /// Forget every snapshot and every revision. For a client that joins a
-    /// server again, or whose server restarted: the revisions of that server
-    /// begin again, and none of what the client kept describes its world.
-    /// The blocks the terrain's own stream saved stay that stream's.
+    /// Forget every snapshot and every revision, and the server they are
+    /// from. For a client that joins a server again, or whose server
+    /// restarted: the revisions of that server begin again, and none of what
+    /// the client kept describes its world. The blocks the terrain's own
+    /// stream saved stay that stream's. A client comes to this by itself
+    /// when a frame names another server than the one it keeps snapshots of.
     pub fn reset(&mut self) {
         self.cache.clear();
         self.unwritten.clear();
+        self.session = None;
+    }
+
+    /// The session of the server the snapshots kept are from, once a frame
+    /// named one.
+    pub fn session(&self) -> Option<u64> {
+        self.session
     }
 
     /// The revision of the snapshot kept for a block, if the client keeps
@@ -1223,6 +1322,7 @@ mod tests {
             position_in_blocks: Vector3i::new(-1, 2, 3),
             lod_index: 0,
             block_revision: 9,
+            session: Some(0x0123_4567_89AB_CDEF),
             payload: vec![1, 2, 3, 4, 5],
         };
         let mut frame = Vec::new();
@@ -1235,8 +1335,8 @@ mod tests {
         let mut longer = frame.clone();
         longer.push(0);
         assert_eq!(BlockSnapshot::decode(&longer), None);
-        // A frame is 31 bytes and its payload: fixed head, little endian.
-        assert_eq!(frame.len(), 28 + 5);
+        // A frame is 36 bytes and its payload: fixed head, little endian.
+        assert_eq!(frame.len(), 36 + 5);
         assert_eq!(frame[0], 1);
         assert_eq!(
             (u16::from(frame[2]) << 8) | u16::from(frame[1]),
@@ -1244,6 +1344,41 @@ mod tests {
         );
         let position_bytes: [u8; 4] = frame[3..7].try_into().unwrap();
         assert_eq!(i32::from_le_bytes(position_bytes), -1);
+        // The session follows the revision.
+        let session_bytes: [u8; 8] = frame[24..32].try_into().unwrap();
+        assert_eq!(u64::from_le_bytes(session_bytes), 0x0123_4567_89AB_CDEF);
+        let len_bytes: [u8; 4] = frame[32..36].try_into().unwrap();
+        assert_eq!(u32::from_le_bytes(len_bytes), 5);
+        // A frame of version 1 is the same without the session, and decodes
+        // as it did: as naming no server.
+        let without_session = BlockSnapshot {
+            session: None,
+            ..snapshot.clone()
+        };
+        let mut old_frame = Vec::new();
+        without_session.encode(&mut old_frame);
+        assert_eq!(old_frame.len(), 28 + 5);
+        assert_eq!(
+            (u16::from(old_frame[2]) << 8) | u16::from(old_frame[1]),
+            PROTOCOL_VERSION_V1
+        );
+        // The kind and what follows the version are the same; only the
+        // version differs, and the session is not there.
+        assert_eq!(&old_frame[..1], &frame[..1]);
+        assert_eq!(&old_frame[3..24], &frame[3..24]);
+        assert_eq!(&old_frame[24..], &frame[32..]);
+        assert_eq!(
+            BlockSnapshot::decode(&old_frame),
+            Some(without_session.clone())
+        );
+        assert_eq!(
+            BlockSnapshot::decode(&old_frame[..old_frame.len() - 1]),
+            None
+        );
+        // A version that never was is refused.
+        let mut never = old_frame.clone();
+        never[1] = 3;
+        assert_eq!(BlockSnapshot::decode(&never), None);
     }
 
     #[test]
@@ -1666,6 +1801,7 @@ mod tests {
             position_in_blocks: Vector3i::zero(),
             lod_index: 0,
             block_revision: 5,
+            session: Some(1),
             payload: vec![1, 2, 3],
         };
         assert!(!rx.apply_snapshot(&mut client, &garbage));
@@ -2227,6 +2363,231 @@ mod tests {
         assert_eq!(
             client.voxel_metadata(Vector3i::new(3, 3, 3)),
             Some(MetadataValue::Int(42))
+        );
+    }
+
+    /// The snapshot a poll of `protocol` for its peer 1 gives for `position`.
+    fn polled(
+        protocol: &mut ReplicationServer,
+        server: &VoxelTerrainCore,
+        position: Vector3i,
+    ) -> BlockSnapshot {
+        protocol
+            .poll_outbound_for_peer(server, 1)
+            .into_iter()
+            .find(|snapshot| snapshot.position_in_blocks == position)
+            .unwrap_or_else(|| panic!("no snapshot of block {position:?}"))
+    }
+
+    /// Brings the block of `server` at `position` to `revision` or past it,
+    /// an edit at a time, and returns the snapshot of its last one.
+    fn edited_to_revision(
+        protocol: &mut ReplicationServer,
+        server: &mut VoxelTerrainCore,
+        position: Vector3i,
+        revision: u64,
+    ) -> BlockSnapshot {
+        let mut snapshot = polled(protocol, server, position);
+        while snapshot.block_revision < revision {
+            server
+                .try_edit_voxel_metadata(
+                    Vector3i::new(2, 2, 2),
+                    Some(MetadataValue::Int(
+                        i64::try_from(snapshot.block_revision).unwrap_or(0),
+                    )),
+                )
+                .unwrap();
+            snapshot = polled(protocol, server, position);
+        }
+        snapshot
+    }
+
+    #[test]
+    fn new_session_is_applied_after_server_restart() {
+        // A server started again counts its revisions from 1 again. A client
+        // that kept block X at revision 7 from the server before was shown X
+        // at revision 1 from the one after, and refused it: it had that
+        // revision or a newer one. A frame now names the server that made
+        // it, and one of another server than the snapshots kept are from
+        // makes the client forget them: their revisions, and the blocks it
+        // did not hold yet.
+        let x = Vector3i::zero();
+        let here = Box3i::new(Vector3i::splat(-4), Vector3i::splat(8));
+        // The server before the restart: block X at revision 7, and block
+        // (2,2,2) edited, which the client will not hold.
+        let mut before = make_terrain(true);
+        let mut polls_before = ReplicationServer::new(8);
+        polls_before.set_peer_area(1, here).unwrap();
+        let of_before = edited_to_revision(&mut polls_before, &mut before, x, 7);
+        assert_eq!(of_before.block_revision, 7);
+        assert_eq!(of_before.session, Some(polls_before.session()));
+        assert!(before
+            .try_edit_voxel(5, Vector3i::new(33, 34, 35), ChannelId::Sdf.index())
+            .unwrap()
+            .is_some());
+        let other = polled(&mut polls_before, &before, Vector3i::new(2, 2, 2));
+
+        // A client that pages its blocks in: it holds X around its viewer,
+        // and keeps the other for when it loads.
+        let mut client = streaming_client();
+        page_until(&mut client, &[viewer_at(1)], holds_block_zero);
+        let mut rx = ReplicationClient::new();
+        assert!(rx.apply_snapshot(&mut client, &of_before));
+        assert!(rx.apply_snapshot(&mut client, &other));
+        assert_eq!(rx.session(), Some(polls_before.session()));
+        assert_eq!(
+            client.voxel_metadata(Vector3i::new(2, 2, 2)),
+            Some(MetadataValue::Int(6)),
+            "block X is as the server before the restart left it"
+        );
+        assert!(
+            rx.has_unwritten_snapshots(),
+            "the other block is kept, not held"
+        );
+        assert_eq!(rx.cached_block_count(), 2);
+
+        // The server after the restart: a world as it began, and its first
+        // edit, of block X, at revision 1.
+        let mut after = make_terrain(false);
+        after
+            .try_edit_voxel_metadata(
+                Vector3i::new(2, 2, 2),
+                Some(MetadataValue::Text("restarted".into())),
+            )
+            .unwrap();
+        let mut polls_after = ReplicationServer::new(8);
+        polls_after.set_peer_area(1, here).unwrap();
+        let of_after = polled(&mut polls_after, &after, x);
+        assert_ne!(polls_after.session(), polls_before.session());
+        assert_eq!(of_after.session, Some(polls_after.session()));
+        assert_eq!(of_after.block_revision, 1);
+
+        // Taken, where the revision alone refused it. What was kept of the
+        // server before went with it.
+        assert!(rx.apply_snapshot(&mut client, &of_after));
+        assert_eq!(rx.session(), Some(polls_after.session()));
+        assert_eq!(rx.kept_revision(x), Some(1));
+        assert_eq!(rx.cached_block_count(), 1, "the other block is forgotten");
+        assert!(!rx.has_unwritten_snapshots());
+        assert_eq!(
+            client.voxel_metadata(Vector3i::new(2, 2, 2)),
+            Some(MetadataValue::Text("restarted".into())),
+            "block X is as the server after the restart made it"
+        );
+        // The revision 7 of the server before is no longer one the client
+        // has: by the revisions of the server after, it has 1.
+        assert!(rx.apply_snapshot(
+            &mut client,
+            &BlockSnapshot {
+                block_revision: 2,
+                ..of_after.clone()
+            }
+        ));
+        // A frame of the server before, still in flight, names that server
+        // again: it is taken the same way, and the client follows it back.
+        assert!(rx.apply_snapshot(&mut client, &of_before));
+        assert_eq!(rx.session(), Some(polls_before.session()));
+        assert_eq!(
+            client.voxel_metadata(Vector3i::new(2, 2, 2)),
+            Some(MetadataValue::Int(6))
+        );
+        assert!(client.shutdown_and_flush().is_ok());
+    }
+
+    #[test]
+    fn a_version_1_frame_is_taken_as_it_was() {
+        // A server of the version before frames named their server sends
+        // version 1 frames. A client takes them by their revision alone, as
+        // it always did, and learns no server from them.
+        let mut server = make_terrain(true);
+        let mut polls = ReplicationServer::new(8);
+        polls
+            .set_peer_area(1, Box3i::new(Vector3i::splat(-4), Vector3i::splat(8)))
+            .unwrap();
+        let x = Vector3i::zero();
+        let of_before = edited_to_revision(&mut polls, &mut server, x, 7);
+        let old = BlockSnapshot {
+            session: None,
+            ..of_before.clone()
+        };
+        let mut frame = Vec::new();
+        old.encode(&mut frame);
+        assert_eq!(&frame[1..3], &PROTOCOL_VERSION_V1.to_le_bytes());
+
+        let mut client = make_terrain(false);
+        let mut rx = ReplicationClient::new();
+        assert!(rx.apply_frame(&mut client, &frame));
+        assert_eq!(rx.session(), None, "a version 1 frame names no server");
+        assert_eq!(rx.kept_revision(x), Some(7));
+        // Again, or older: refused by the revision, as before.
+        assert!(!rx.apply_frame(&mut client, &frame));
+        assert!(!rx.apply_snapshot(
+            &mut client,
+            &BlockSnapshot {
+                block_revision: 6,
+                ..old.clone()
+            }
+        ));
+        assert_eq!(
+            client.voxel_metadata(Vector3i::new(2, 2, 2)),
+            Some(MetadataValue::Int(6)),
+            "and the frame is in the block"
+        );
+
+        // A client that knows its server from a version 2 frame takes a
+        // version 1 frame by the revision as it did, and keeps its server.
+        let mut other_server = make_terrain(true);
+        let mut other_polls = ReplicationServer::new(8);
+        other_polls
+            .set_peer_area(1, Box3i::new(Vector3i::splat(-4), Vector3i::splat(8)))
+            .unwrap();
+        let of_other = edited_to_revision(&mut other_polls, &mut other_server, x, 7);
+        let mut other_client = make_terrain(false);
+        let mut other_rx = ReplicationClient::new();
+        assert!(other_rx.apply_snapshot(&mut other_client, &of_other));
+        let known = other_rx.session();
+        assert!(!other_rx.apply_snapshot(
+            &mut other_client,
+            &BlockSnapshot {
+                session: None,
+                block_revision: 7,
+                ..of_other.clone()
+            }
+        ));
+        let newer = BlockSnapshot {
+            session: None,
+            block_revision: 8,
+            ..of_other.clone()
+        };
+        assert!(other_rx.apply_snapshot(&mut other_client, &newer));
+        assert_eq!(other_rx.session(), known);
+        assert_eq!(other_rx.kept_revision(x), Some(8));
+    }
+
+    #[test]
+    fn a_frame_that_names_another_server_and_is_kept_nowhere_forgets_nothing() {
+        // The forgetfulness waits until the frame is one to keep: a frame of
+        // another server that does not decode is kept nowhere, and takes
+        // nothing of what the client has with it.
+        let mut server = make_terrain(true);
+        let mut polls = ReplicationServer::new(8);
+        polls
+            .set_peer_area(1, Box3i::new(Vector3i::splat(-4), Vector3i::splat(8)))
+            .unwrap();
+        let snapshot = edited_to_revision(&mut polls, &mut server, Vector3i::zero(), 3);
+        let mut client = make_terrain(false);
+        let mut rx = ReplicationClient::new();
+        assert!(rx.apply_snapshot(&mut client, &snapshot));
+        let of_another = BlockSnapshot {
+            session: snapshot.session.map(|session| session ^ 1),
+            payload: vec![1, 2, 3],
+            ..snapshot.clone()
+        };
+        assert!(!rx.apply_snapshot(&mut client, &of_another));
+        assert_eq!(rx.session(), snapshot.session);
+        assert_eq!(
+            rx.kept_revision(Vector3i::zero()),
+            Some(snapshot.block_revision)
         );
     }
 

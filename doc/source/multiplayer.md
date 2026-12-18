@@ -91,23 +91,26 @@ compressed again for each peer.
 | `set_peer_area(peer_id, center, radius_blocks)` | Server | Create or move a peer's viewer. The terrain must be in the scene tree. |
 | `remove_peer(peer_id)` | Server | Forget the peer's revisions and release its viewer. |
 | `poll_outbound(peer_id)` | Server | Return up to 128 `PackedByteArray` frames per call. Poll each peer every network tick to drain backlogs. |
-| `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one cached for later. |
-| `reset_client()` | Client | Forget cached snapshots and server revisions. |
+| `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one cached for later. Takes a frame of version 1 or 2. |
+| `reset_client()` | Client | Forget cached snapshots, their revisions and the server they came from. |
 
 Calling a method for the wrong role reports an error.
 
 ## What a client does with a frame
 
-A version 1 frame has a 28-byte little-endian header. Fields in order are
-kind (`u8`), version (`u16`), block XYZ (`3 × i32`), LOD (`u8`), revision
-(`u64`) and payload length (`u32`). The payload uses the v4 block serializer
-and LZ4 compression.
+A frame has a little-endian header and a payload. Fields in order are kind
+(`u8`), version (`u16`), block XYZ (`3 × i32`), LOD (`u8`), revision
+(`u64`), session (`u64`, from version 2) and payload length (`u32`). The
+header is 36 bytes in version 2, which servers make now, and 28 in version 1,
+which a server of the version before made. The payload uses the v4 block
+serializer and LZ4 compression in both.
 
 | Client state | Result |
 |---|---|
 | Block loaded | Apply the snapshot like a local edit and remesh. A configured stream can save the result. |
 | Block absent | Cache the snapshot and serve it when the terrain requests the block. |
 | Load already running | Keep the snapshot and apply it once the block is available. |
+| Frame of another server than the snapshots kept are from | Forget every snapshot and revision kept, then take the frame whatever its revision. |
 | Duplicate, older revision or malformed frame | Return `false` without changing the block. |
 
 The cache holds up to 16,384 blocks and 64 MiB of compressed data. It
@@ -116,8 +119,28 @@ again when its block changes or the peer returns to the area.
 
 Voxel and metadata changes advance the block revision. Viewer counts and
 save completion can cause gaps in the sequence. Revisions restart with the
-server process. On reconnection, call `reset_client()` and use a fresh
-client terrain and stream to avoid reusing blocks from the previous world.
+server process. The session tells one run of a server from another: a server
+takes one when it starts, from the time, its process id and a count of the
+servers started before it in that process, and names it in every frame. A
+client keeps the session of the server its snapshots are from. The first
+frame that names another makes it forget every revision and snapshot it kept,
+and blocks it was yet to write, and take that frame: a restarted server
+counts from 1 again, and the revisions the client kept would have made it
+refuse every block it has an older revision of. A frame that names another
+server but does not decode is refused like any other, and forgets nothing.
+
+This replaces the blocks the restarted server sends. A block the client
+holds that the server before edited and the one after did not stays as it
+was until the client unloads it. For a world that is another one than the
+one before, give the client a fresh terrain and stream as well. Frames of
+two servers must not reach one client at once: a client follows the server
+the last frame it took named, whichever is the older one.
+
+A server of the version before 2 sends version 1 frames. A client takes
+them by their revision as it always did, and learns no server from them:
+after such a server restarts, call `reset_client()`. A client of the version
+before 2 refuses a version 2 frame as malformed, so update the clients
+before, or together with, the server.
 
 ## Writing your own
 
@@ -152,11 +175,16 @@ with `network_peer_id` set. Turn off `requires_visuals` and
 The [replication scene](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/smoke_test/replication.gd)
 passes frames directly between servers and clients in one Godot process.
 It covers edits across block boundaries, revision deduplication, peer
-movement, delayed loading, invalid frames, role checks and cleanup.
+movement, delayed loading, invalid frames, role checks and cleanup, and a
+server that starts again: its first edit, at a revision below the one the
+client keeps, is refused while the frame is made to name the server before,
+and taken as it is.
 The [core tests](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/src/terrain/replication.rs)
 also exercise polling limits, cache eviction, snapshots racing with loads,
-and that a block is compressed once for all its peers and kept only while one
-of them has yet to be sent it.
+that a block is compressed once for all its peers and kept only while one
+of them has yet to be sent it, a frame of a restarted server taken over the
+revision of the one before, and a version 1 frame decoded and taken as it
+was.
 
 Test delivery separately with your transport. Move a client across a block
 boundary, edit both blocks on the server, then leave and reenter the area.

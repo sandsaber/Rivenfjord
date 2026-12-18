@@ -5548,6 +5548,10 @@ impl VoxelViewer {
 /// the terrains of the other players of a game. It owns no connection: the
 /// frames are bytes, and a script moves them with whatever the game uses.
 /// The server is the only one that writes; a client never sends a voxel.
+/// Every frame names the session of its server, which a server has another
+/// of each time it starts: a client that is shown a frame of another server
+/// than the one it keeps snapshots of forgets their revisions, which that
+/// server began counting again.
 /// See `doc/source/multiplayer.md`.
 ///
 /// Server role, under the terrain every player edits:
@@ -5726,7 +5730,11 @@ impl VoxelTerrainReplicatorGD {
     /// Client. One frame the server sent. `true` when the snapshot was taken:
     /// written into the block, or kept for when the terrain loads it. A frame
     /// the client has the like of already, an older one, or one that is not a
-    /// snapshot, changes nothing and gives `false`.
+    /// snapshot, changes nothing and gives `false`. A frame of a server of
+    /// version 1 is taken too, by its revision alone. One that names another
+    /// server than the one the snapshots kept are from is taken whatever its
+    /// revision: what was kept of that server is forgotten first, as by
+    /// [`Self::reset_client`].
     #[func]
     fn receive_frame(&mut self, frame: PackedByteArray) -> bool {
         if !self.is_client("receive_frame") {
@@ -5744,9 +5752,13 @@ impl VoxelTerrainReplicatorGD {
         self.client.apply_frame(core, frame.as_slice())
     }
 
-    /// Client. Forget every snapshot. For a client that joins again, or whose
-    /// server started again: the revisions of that server begin anew, and
-    /// nothing kept from before describes its world.
+    /// Client. Forget every snapshot and the server they are from. For a
+    /// client that joins again, or whose server started again: the revisions
+    /// of that server begin anew, and nothing kept from before describes its
+    /// world. From version 2 a frame names the server that made it, and the
+    /// client does this by itself when that server changes; a server of
+    /// version 1 names none, and after its restart this is the way. The
+    /// blocks the terrain holds stay as they are.
     #[func]
     fn reset_client(&mut self) {
         if !self.is_client("reset_client") {
