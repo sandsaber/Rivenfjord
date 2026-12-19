@@ -174,7 +174,9 @@ If a write fails, the game keeps the previous generation and reports the
 failure. Free space and retry before leaving the game.
 Autosave runs two seconds after the last edit. F5 and a normal window close
 also save. Wait for writes to finish before copying the folder. Keep a single
-process per save. Region writes and player metadata are separate operations,
+process per save: the engine keeps it with a `world.lock` file in the save
+folder, and a second process is refused with `world locked` instead of
+writing. Region writes and player metadata are separate operations,
 so the metadata fallback cannot roll back a region file.
 
 ## Reproduce the checks

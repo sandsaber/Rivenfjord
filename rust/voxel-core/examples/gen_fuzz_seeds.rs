@@ -13,7 +13,8 @@
 //! mutates from. They shrink the time the fuzzer spends rediscovering the
 //! basic format structure.
 //!
-//! Sixteen go to each of `vox_parser`, `block_serializer` and `region_file`.
+//! Seventeen go to `vox_parser`, one of them a root of id -1, and sixteen
+//! to each of `block_serializer` and `region_file`.
 //! Of `fastnoise2_tree` the six trees checked in before stay, and ten more
 //! are written here. An input of the two block targets starts with eight
 //! control bytes that say what block it describes and where its payload
