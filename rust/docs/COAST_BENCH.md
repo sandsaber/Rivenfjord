@@ -775,7 +775,81 @@ The committed library, built from 324ccf62, gives under the same arguments
 with eight, and 2 frames with the demo's budget: one run each, and the
 change moves none of it beyond a few frames either way.
 The latency of a stroke where one mesh costs the budget on a weak machine is
-to be measured under the scope.
+measured under the scope in the next paragraph.
+
+The release gate on `75eb5f78`, the build the hardening ends with, on the
+library that names it: every line of these runs begins
+`PROBE build=75eb5f78`. Godot 4.8 on one CPU shared by two cores under
+`--max-fps 60`, the automatic count, which is one thread there, and the
+profile `auto` picks there, `low`. Three runs a row for each row of the
+tables, another session sharing the machine, the range over the runs and one
+number where they agree.
+
+| Budget | Time to calm in ms: arrival, teleport, flight, step back | Worst frame in ms | Frames over 18 ms, over 25 ms | The worst update's publication in µs: arrival, teleport, flight, step back |
+|---|---|---|---|---|
+| 8000 µs | 100.2, 83.0–83.1, 0, 66.3–66.5 | 16.8–17.4 | 0, 0 | 7897–7938, 8045–8396, 8358–8382, 3846–4199 |
+| none | 100.2–100.3, 83.0–83.1, 0, 66.4–66.5 | 16.7–17.1 | 0, 0 | 9112–9418, 9409–9868, 10387–10607, 3968–4489 |
+
+| Budget, `--edit` | Time to calm in ms: arrival, teleport, flight, step back | Worst frame in ms | A stroke in flight | At rest |
+|---|---|---|---|---|
+| 8000 µs | 100.2, 82.5–83.2, 0, 66.4–66.5 | 16.7–17.2 | 2 frames, 33.0–33.3 ms | 2 frames, 32.8–33.3 ms |
+| none | 100.2, 82.9–83.1, 0, 66.4–66.5 | 16.7–17.2 | 2 frames, 33.0–33.2 ms | 2 frames, 33.0–33.2 ms |
+
+On this build the budget of eight milliseconds costs no time on K in `low`:
+the arrival and the teleport calm as they do without one, no frame goes over
+18 ms either way, and every stroke of the fifteen in flight and the fifteen
+at rest shows in 2 frames under either budget, none refused and none
+outrun, the stream waiting no update. The worst update is under the budget
+at the arrival and up to 0.43 ms over it at the teleport; no frame of the
+profiles below went over 25 ms either.
+
+The costliest operation of a publication on K. The probe prints averages
+and takes no budget under a millisecond, so this was read by a throwaway
+copy of it, outside the repository: the same phases with the budget at one
+microsecond, where the gate gives an update one mesh event, and a line with
+what each update published. No update uploaded more than one mesh. Three
+runs without strokes and one with, the range over the three and the one with
+strokes in parentheses.
+
+| Phase | The costliest upload alone in µs | The publication of its update in µs | An update of other operations, at most in µs |
+|---|---|---|---|
+| arrival | 970–1422 (807) | 990–1437 (857) | 0 |
+| teleport | 1411–1859 (1665) | 1424–1873 (1682) | 303–331 (310) |
+| flight, 60 frames | 1441–1479 (1567) | 1455–1494 (1587) | 112–149 (125) |
+| step back | 838–1491 (1337) | 849–1505 (1355) | 322–338 (324) |
+
+So a mesh with its collider costs up to 1.86 ms on one CPU, and the worst
+update under the demo's budget, at most 0.43 ms over it at the teleport and
+1.16 in a flight with strokes, is inside one operation. The same copy under
+the demo's budget, three runs without strokes and three with, calmed as the
+table above and showed every stroke in 2 frames. The count budget of six
+meshes, `--budget=6 --budget-msec=0`, calms in 500.2–500.3 and 383.0–383.2
+ms, 83.0–83.5 in the flight and 83.0–83.2 after the step, with a worst
+frame of 17.5 ms and none over 18: the demo's budget is 5 and 4.6 times
+quicker at the arrival and the teleport.
+
+| Profile, the demo's budget | Time to calm in ms: arrival, teleport, flight, step back | Worst frame in ms | Frames over 18 ms, over 25 ms |
+|---|---|---|---|
+| `low` | 100.2, 83.0–83.1, 0, 66.3–66.5 | 16.8–17.4 | 0, 0 |
+| `medium` | 100.2–100.3, 83.1–83.2, 0, 66.3–66.5 | 16.7–17.5 | 0, 0 |
+| `high` | 133.6, 99.8–99.9, 0, 65.8–66.5 | 16.7–17.2 | 0, 0 |
+
+`medium` streams the terrain of `low`, as above, and calms as it does;
+`high` takes 133.6 and 99.8–99.9 ms and publishes the 200 meshes of its
+arrival in 29.4–30.8 ms, where `low` publishes its 152 in 10.7–11.1.
+
+With `--retain-geometry=0`, three runs a row, the same budget and profile:
+
+| Build | `resident_mesh_bytes` after the arrival, the teleport, the flight, the step back | `retained_mesh_bytes` after the four | Time to calm in ms: arrival, teleport, flight, step back |
+|---|---|---|---|
+| `75eb5f78`, off | 0, 0, 0, 0 | 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608, 8 335 360–8 380 416 | 100.2–100.3, 83.0–83.1, 0, 66.4 |
+
+The step back of these runs calms in 66.4 ms with 61 meshes and 14.0–14.6 ms
+of publication, where the table above has 82–83 ms for it: on this build the
+step costs nothing in time to calm with the arrays released, and the arrival,
+the teleport and the flight are as they are with the switch on. No frame went
+over 18 ms. [RELEASE_GATE.md](RELEASE_GATE.md) reads these numbers against
+the criteria of the plan.
 
 ## Profile edit snapshots
 

@@ -121,6 +121,10 @@ gate. `--with-audit` prints `[skip]` with the reason where cargo-audit is not
 installed or the network is down. The three that need Godot or nightly stop
 before the first command when theirs is missing.
 
+The readiness criteria of the hardening plan, each with its command, its
+number on the build it ends with and its verdict, are in
+[`rust/docs/RELEASE_GATE.md`](rust/docs/RELEASE_GATE.md).
+
 > For loading the built extension into a Godot project (desktop + Android + iOS,
 > debug vs release, the `.gdextension` setup), see
 > [`rust/docs/INTEGRATION.md`](rust/docs/INTEGRATION.md).

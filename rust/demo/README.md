@@ -257,6 +257,12 @@ end the terrain within sight (`COAST_BENCH.md` has the numbers). The `target`
 lines say so and fail nothing. In a scope that gives the game one CPU on two
 cores (`COAST_BENCH.md` has it) the `auto` line names `low`.
 
+The quality check is the gate of the profiles: a change to `quality.gd` or
+to what a profile asks of the terrain, its viewer or the viewport stands
+while the check ends in `QUALITY PASS`. Run it in that scope to see the
+profile a weak machine gets. The numbers of the check and of the stream probe
+on the final build are in `rust/docs/RELEASE_GATE.md`.
+
 The stress route runs the actual renderer. It opens and repairs the house,
 sculpts the shore four times, saves, enters the cave, climbs above the bay
 and streams new terrain at up to 32 m/s. After 45 seconds it continues on
