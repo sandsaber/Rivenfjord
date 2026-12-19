@@ -16,6 +16,7 @@
 //! sample is inlined into the loop that asks for it; the octaves of a fractal
 //! are folded by a call.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::generators::noise_lanes::{self, open_simplex_2d_4, open_simplex_3d_4};
@@ -122,6 +123,12 @@ impl WarpConfig {
 /// upstream's `ZN_FastNoiseLite::get_noise_2d` and `get_noise_3d`: the offset
 /// shifts the position, a warp moves it, and the noise samples it there. Godot's
 /// `FastNoiseLite` samples in the same order (measured in 4.7.2).
+///
+/// The noise is changed through [`Self::sampler_mut`] alone, and the lane
+/// kernels are taken only while the crate's private settings of it are what
+/// its fields give, as its setters leave them: [`Self::new`] builds the noise
+/// through the setters, [`Self::from_noise`] works the settings out again,
+/// and a borrow of the noise puts them in step when it ends.
 pub struct NoiseSampler {
     fast_noise2: Option<crate::generators::fast_noise2::Source>,
     noise: FastNoiseLite,
@@ -129,6 +136,13 @@ pub struct NoiseSampler {
     offset: [f32; 3],
     terrace: Option<crate::generators::fast_noise2::Terrace>,
     remap: Option<crate::generators::fast_noise2::Remap>,
+    /// Whether the crate's private settings of `noise` are worked out from its
+    /// fields, so that they are as its setters leave them and what the lanes
+    /// work out again from the fields is what the crate samples by. Not while
+    /// the noise is borrowed through [`NoiseSampler::sampler_mut`], which may
+    /// have a field written into it directly, nor after a borrow that was
+    /// forgotten.
+    in_step: bool,
 }
 
 impl NoiseSampler {
@@ -140,6 +154,7 @@ impl NoiseSampler {
             offset: config.offset,
             terrace: config.terrace,
             remap: config.remap,
+            in_step: true,
         }
     }
 
@@ -147,7 +162,13 @@ impl NoiseSampler {
     /// a position is sampled where it is given. The range analysis moves and
     /// grows the box of a noise before it looks at it, and takes its
     /// transforms of the range afterwards.
-    pub fn from_noise(noise: FastNoiseLite) -> Self {
+    ///
+    /// The noise may have been built anywhere, a field written into it
+    /// directly: the crate's private settings are worked out again from its
+    /// fields first, so that the lanes give the crate's bits. Of a noise the
+    /// crate's setters built, that changes nothing.
+    pub fn from_noise(mut noise: FastNoiseLite) -> Self {
+        put_in_step(&mut noise);
         Self {
             fast_noise2: None,
             noise,
@@ -155,6 +176,7 @@ impl NoiseSampler {
             offset: [0.0; 3],
             terrace: None,
             remap: None,
+            in_step: true,
         }
     }
 
@@ -175,9 +197,26 @@ impl NoiseSampler {
         &self.noise
     }
 
-    /// The sampler as it takes a position it is given, to change its settings.
-    pub fn sampler_mut(&mut self) -> &mut FastNoiseLite {
-        &mut self.noise
+    /// The noise as it takes a position it is given, borrowed to change its
+    /// settings.
+    ///
+    /// A setting the crate keeps a private derivative of goes through its
+    /// setter — `set_noise_type`, `set_rotation_type_3d`, `set_fractal_octaves`
+    /// and `set_fractal_gain` —, which keeps the crate in step at once.
+    /// Written into its field directly, the crate goes on sampling by what it
+    /// worked out before until the borrow ends, and then the borrow works the
+    /// crate's settings out again from the fields, as the setter would have
+    /// made them. So the lanes, which work the derivatives out again from the
+    /// fields, give the crate's bits either way. `seed` and `frequency` have
+    /// no derivative: they are written into their fields as they are.
+    ///
+    /// The borrow has to end as a borrow does. One that is forgotten puts
+    /// nothing back in step, and the lanes are left out of the sampler from
+    /// there on — its four are four calls of the scalar path, the crate's bits
+    /// —, until the noise is borrowed again.
+    pub fn sampler_mut(&mut self) -> SamplerMut<'_> {
+        self.in_step = false;
+        SamplerMut(self)
     }
 
     /// Noise of the 2D position `(x, y)`, shifted by the offset's x and y.
@@ -284,7 +323,13 @@ impl NoiseSampler {
     #[inline(always)]
     pub fn get_noise_3d_4(&self, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f32; 4] {
         // The kernel turns the 3D lattice as the crate does by default, so a
-        // sample behind another rotation is the lane fractal's.
+        // sample behind another rotation is the lane fractal's. The rotation
+        // is a public field of the noise, and the crate goes by a transform of
+        // it that it keeps private and its setter keeps in step; the lanes
+        // work the turn out again from the field. So this gate may go by the
+        // field only while the crate is in step with it: `lane_kernel` and the
+        // lane fractals ask that first, and a noise it does not hold is the
+        // scalar path's.
         let kernel = if self.noise.rotation_type_3d == RotationType3D::None {
             self.lane_kernel()
         } else {
@@ -317,11 +362,14 @@ impl NoiseSampler {
     /// change what a sample gives.
     ///
     /// Read at each call, not kept from the building: `sampler_mut` may have
-    /// changed the noise since.
+    /// changed the noise since. Asked first, [`Self::lanes_in_step`]: the
+    /// kernel and the lane fractals go by the fields of the noise, and the
+    /// crate by what it worked out from them in private.
     #[inline]
     fn lane_kernel(&self) -> Option<(i32, f32)> {
         let noise = &self.noise;
         let plain = self.lanes_plain()
+            && self.lanes_in_step()
             && noise.noise_type == NoiseType::OpenSimplex2
             && !matches!(
                 noise.fractal_type,
@@ -337,7 +385,7 @@ impl NoiseSampler {
     /// sample has its kernel in the wrapper.
     #[inline(never)]
     fn lane_fractal_2d(&self, x: [f32; 4], y: [f32; 4]) -> Option<[f32; 4]> {
-        if !self.lanes_plain() || !LANES.load(Ordering::Relaxed) {
+        if !self.lanes_plain() || !self.lanes_in_step() || !LANES.load(Ordering::Relaxed) {
             return None;
         }
         let [ox, oy, _] = self.offset;
@@ -349,7 +397,7 @@ impl NoiseSampler {
     /// own.
     #[inline(never)]
     fn lane_fractal_3d(&self, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> Option<[f32; 4]> {
-        if !self.lanes_plain() || !LANES.load(Ordering::Relaxed) {
+        if !self.lanes_plain() || !self.lanes_in_step() || !LANES.load(Ordering::Relaxed) {
             return None;
         }
         let [ox, oy, oz] = self.offset;
@@ -367,6 +415,58 @@ impl NoiseSampler {
             && self.terrace.is_none()
             && self.remap.is_none()
     }
+
+    /// Whether the crate's private settings of the noise are in step with its
+    /// fields, so that the turn of the 3D coordinates and the bounding of a
+    /// fractal, which the lanes work out again from the fields, are what the
+    /// crate samples by. Asked before the lanes are taken: not so while the
+    /// noise is borrowed through [`Self::sampler_mut`], nor after a borrow
+    /// that was forgotten, and then the four are the scalar path's.
+    #[inline]
+    fn lanes_in_step(&self) -> bool {
+        self.in_step
+    }
+}
+
+/// The noise of a [`NoiseSampler`], borrowed to change its settings: what
+/// [`NoiseSampler::sampler_mut`] gives, and the noise itself while it lasts.
+/// When it ends, the two settings the crate works out in private — the turn
+/// of the 3D coordinates, out of the rotation and the kind, and the bounding
+/// of a fractal, out of the octaves and the gain — are worked out again from
+/// the fields, as the crate's own setters work them out. See
+/// [`NoiseSampler::sampler_mut`] for what a field written directly does.
+pub struct SamplerMut<'a>(&'a mut NoiseSampler);
+
+impl Deref for SamplerMut<'_> {
+    type Target = FastNoiseLite;
+
+    fn deref(&self) -> &FastNoiseLite {
+        &self.0.noise
+    }
+}
+
+impl DerefMut for SamplerMut<'_> {
+    fn deref_mut(&mut self) -> &mut FastNoiseLite {
+        &mut self.0.noise
+    }
+}
+
+impl Drop for SamplerMut<'_> {
+    fn drop(&mut self) {
+        put_in_step(&mut self.0.noise);
+        self.0.in_step = true;
+    }
+}
+
+/// Works the crate's private settings of the noise out again from its fields:
+/// `set_rotation_type_3d` works the turn of the 3D coordinates, and the one
+/// of a warp, out of the rotation and the kind, and `set_fractal_octaves` the
+/// bounding of a fractal out of the octaves and the gain. What the crate holds
+/// whenever its setters or its defaults set them — the same bits again —, and
+/// the fields' own where a field was written into directly.
+fn put_in_step(noise: &mut FastNoiseLite) {
+    noise.set_rotation_type_3d(Some(noise.rotation_type_3d));
+    noise.set_fractal_octaves(Some(noise.octaves));
 }
 
 /// Where four coordinates of an axis are sampled: shifted as the scalar path
@@ -736,6 +836,194 @@ mod tests {
                     assert_eq!(two[k].to_bits(), sampler.get_noise_2d(x[k], y[k]).to_bits());
                 }
             }
+        }
+    }
+
+    /// The four of a sampler against four calls of its scalar path, at
+    /// positions that tell the turns of the 3D lattice apart.
+    fn four_are_the_scalar(sampler: &NoiseSampler, what: &str) {
+        for i in 0..100 {
+            let (x, y, z) = four_positions(i);
+            let three = sampler.get_noise_3d_4(x, y, z);
+            let two = sampler.get_noise_2d_4(x, y);
+            for k in 0..4 {
+                assert_eq!(
+                    three[k].to_bits(),
+                    sampler.get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                    "3D, {what}, position {k} of {i}"
+                );
+                assert_eq!(
+                    two[k].to_bits(),
+                    sampler.get_noise_2d(x[k], y[k]).to_bits(),
+                    "2D, {what}, position {k} of {i}"
+                );
+            }
+        }
+    }
+
+    /// A field the crate keeps a private derivative of, written into the noise
+    /// of a sampler directly, takes as its setter makes it: the crate samples
+    /// by it, and the lanes with it. The rotation, the kind, the octaves and
+    /// the gain, one at a time and together.
+    #[test]
+    fn a_field_written_directly_takes_as_its_setter_makes_it() {
+        let _restore = LanesAsTheyWere(set_noise_lanes(true));
+        let direct = |settings: NoiseConfig, write: fn(&mut FastNoiseLite), name: &str| {
+            let mut written = NoiseSampler::new(&NoiseConfig::default());
+            write(&mut written.sampler_mut());
+            // The borrow ended: the lanes are taken again.
+            assert!(written.lanes_in_step(), "{name}: in step after the borrow");
+            let set = NoiseSampler::new(&settings);
+            // The crate turns the lattice and folds the octaves as the field
+            // says, as it does where the setter put it there.
+            for i in 0..100 {
+                let (x, y, z) = four_positions(i);
+                for k in 0..4 {
+                    assert_eq!(
+                        written.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                        set.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                        "3D of the crate, {name}, position {k} of {i}"
+                    );
+                    assert_eq!(
+                        written.sampler().get_noise_2d(x[k], y[k]).to_bits(),
+                        set.sampler().get_noise_2d(x[k], y[k]).to_bits(),
+                        "2D of the crate, {name}, position {k} of {i}"
+                    );
+                }
+            }
+            four_are_the_scalar(&written, name);
+            four_are_the_scalar(&set, &format!("{name}, by the setter"));
+        };
+        direct(
+            NoiseConfig {
+                rotation_type_3d: Some(RotationType3D::ImproveXZPlanes),
+                ..NoiseConfig::default()
+            },
+            |noise| noise.rotation_type_3d = RotationType3D::ImproveXZPlanes,
+            "the rotation written into its field",
+        );
+        direct(
+            NoiseConfig {
+                noise_type: Some(NoiseType::OpenSimplex2),
+                fractal_type: Some(FractalType::FBm),
+                fractal_octaves: Some(5),
+                fractal_gain: Some(0.6),
+                ..NoiseConfig::default()
+            },
+            |noise| {
+                noise.fractal_type = FractalType::FBm;
+                noise.octaves = 5;
+                noise.gain = 0.6;
+            },
+            "the octaves and the gain written into their fields",
+        );
+        let mut perlin = NoiseSampler::new(&NoiseConfig {
+            noise_type: Some(NoiseType::Perlin),
+            ..NoiseConfig::default()
+        });
+        perlin.sampler_mut().noise_type = NoiseType::OpenSimplex2;
+        four_are_the_scalar(
+            &perlin,
+            "the kind written into its field after another kind",
+        );
+        let mut back = NoiseSampler::new(&NoiseConfig {
+            rotation_type_3d: Some(RotationType3D::ImproveXYPlanes),
+            ..NoiseConfig::default()
+        });
+        back.sampler_mut().rotation_type_3d = RotationType3D::None;
+        four_are_the_scalar(&back, "the rotation written back to none");
+    }
+
+    /// A borrow of the noise that is forgotten puts nothing back in step: the
+    /// lanes are left out from there on, and the four stay the scalar path's,
+    /// until the noise is borrowed again.
+    #[test]
+    fn a_forgotten_borrow_keeps_the_four_on_the_scalar_path() {
+        let _restore = LanesAsTheyWere(set_noise_lanes(true));
+        let mut sampler = NoiseSampler::new(&NoiseConfig::default());
+        {
+            let mut borrow = sampler.sampler_mut();
+            borrow.rotation_type_3d = RotationType3D::ImproveXZPlanes;
+            std::mem::forget(borrow);
+        }
+        assert!(
+            !sampler.lanes_in_step(),
+            "nothing put the crate back in step"
+        );
+        // The crate still turns the lattice as it did by default, while the
+        // field says another turn: the lanes would give other bits.
+        four_are_the_scalar(&sampler, "a borrow that was forgotten");
+        // The next borrow, though it changes nothing, puts the crate in step.
+        sampler.sampler_mut();
+        assert!(sampler.lanes_in_step(), "in step after the next borrow");
+        let set = NoiseSampler::new(&NoiseConfig {
+            rotation_type_3d: Some(RotationType3D::ImproveXZPlanes),
+            ..NoiseConfig::default()
+        });
+        for i in 0..100 {
+            let (x, y, z) = four_positions(i);
+            for k in 0..4 {
+                assert_eq!(
+                    sampler.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                    set.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits()
+                );
+            }
+        }
+        four_are_the_scalar(&sampler, "after the borrow that was forgotten");
+    }
+
+    /// A noise taken as it is had its fields written by whoever built it: the
+    /// crate's private settings are worked out again from them, and what its
+    /// setters built is sampled as it was.
+    #[test]
+    fn a_noise_taken_as_it_is_is_put_in_step_and_one_the_setters_built_is_as_it_was() {
+        let _restore = LanesAsTheyWere(set_noise_lanes(true));
+        let mut written = NoiseConfig::default().build();
+        written.rotation_type_3d = RotationType3D::ImproveXZPlanes;
+        written.octaves = 7;
+        written.fractal_type = FractalType::Ridged;
+        let set = NoiseConfig {
+            rotation_type_3d: Some(RotationType3D::ImproveXZPlanes),
+            fractal_type: Some(FractalType::Ridged),
+            fractal_octaves: Some(7),
+            ..NoiseConfig::default()
+        };
+        let written = NoiseSampler::from_noise(written);
+        assert!(written.lanes_in_step(), "in step from the start");
+        let set = set.sampler();
+        for i in 0..100 {
+            let (x, y, z) = four_positions(i);
+            for k in 0..4 {
+                assert_eq!(
+                    written.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                    set.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits()
+                );
+            }
+        }
+        four_are_the_scalar(
+            &written,
+            "a noise taken as it is, its fields written directly",
+        );
+        // A noise the setters built is sampled as it was.
+        for config in noises() {
+            let taken = NoiseSampler::from_noise(config.build());
+            let built = config.build();
+            for i in 0..100 {
+                let (x, y, z) = four_positions(i);
+                for k in 0..4 {
+                    assert_eq!(
+                        taken.sampler().get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                        built.get_noise_3d(x[k], y[k], z[k]).to_bits(),
+                        "3D, noise {config:?}, position {k} of {i}"
+                    );
+                    assert_eq!(
+                        taken.sampler().get_noise_2d(x[k], y[k]).to_bits(),
+                        built.get_noise_2d(x[k], y[k]).to_bits(),
+                        "2D, noise {config:?}, position {k} of {i}"
+                    );
+                }
+            }
+            four_are_the_scalar(&taken, "a noise the setters built, taken as it is");
         }
     }
 }

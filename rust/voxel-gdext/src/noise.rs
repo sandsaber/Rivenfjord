@@ -2050,9 +2050,12 @@ impl SpotNoiseGD {
             return -1;
         }
         let mut gen = voxel_core::generators::simple::Noise::default();
-        let noise = gen.noise_mut();
-        noise.set_seed(Some(self.seed_value));
-        noise.set_frequency(Some(1.0 / self.radius_value.max(0.0001)));
+        // The borrow of the noise ends before the generator is sampled again.
+        {
+            let mut noise = gen.noise_mut();
+            noise.set_seed(Some(self.seed_value));
+            noise.set_frequency(Some(1.0 / self.radius_value.max(0.0001)));
+        }
         let mut count = 0u64;
         let scale = self.radius_value;
         for y in 0..grid_size {
@@ -2346,9 +2349,12 @@ impl NoisePattern2DGD {
             return 0.0;
         }
         let mut gen = voxel_core::generators::simple::Noise::default();
-        let noise = gen.noise_mut();
-        noise.set_seed(Some(self.seed));
-        noise.set_frequency(Some(1.0 / self.scale_value.max(0.0001)));
+        // The borrow of the noise ends before the generator is sampled.
+        {
+            let mut noise = gen.noise_mut();
+            noise.set_seed(Some(self.seed));
+            noise.set_frequency(Some(1.0 / self.scale_value.max(0.0001)));
+        }
         gen.sample_noise_3d(x, 0.0, z)
     }
 
