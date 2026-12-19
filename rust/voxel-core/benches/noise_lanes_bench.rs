@@ -27,6 +27,13 @@
 //!   too.
 //! - `3d_block_at_origin` — a block across the origin, at a frequency of 1.
 //! - `3d_random_signs` — as `2d_random_signs`, in 3D.
+//! - `2d_fbm_block` — the columns of `2d_block` under an FBm of the library's
+//!   own three octaves, through the crate's `get_noise_2d` of the lanes.
+//! - `3d_fbm_block` — the voxels of `3d_block` under that FBm, and
+//!   `3d_fbm_5_block` under five weighted octaves;
+//!   `3d_ridged_block` and `3d_pingpong_block` under the other two fractals.
+//! - `3d_block_improve_xy`, `3d_block_improve_xz` — the voxels of `3d_block`
+//!   under the two other rotations of the 3D coordinates, no fractal.
 //!
 //! ```sh
 //! cargo bench -p voxel-core --bench noise_lanes_bench -- 2d --warm-up-time 1 --measurement-time 3
@@ -35,7 +42,9 @@
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType, RotationType3D};
-use voxel_core::generators::noise_lanes::{open_simplex_2d_4, open_simplex_3d_4};
+use voxel_core::generators::noise_lanes::{
+    get_noise_2d_4, get_noise_3d_4, open_simplex_2d_4, open_simplex_3d_4,
+};
 
 /// The side of the blocks: the size a terrain gives its data blocks.
 const SIZE: usize = 16;
@@ -259,5 +268,154 @@ fn bench_3d(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_2d, bench_3d);
+/// A noise of the OpenSimplex2 kind with a fractal or a rotation: at the
+/// frequency and the seed the other sets have, and set through the crate's
+/// setters.
+fn fractal_noise(set: fn(&mut FastNoiseLite)) -> FastNoiseLite {
+    let mut noise = crate_noise(0.01);
+    set(&mut noise);
+    noise
+}
+
+/// The library's own FBm: three octaves, nothing weighted.
+fn fbm(noise: &mut FastNoiseLite) {
+    noise.set_fractal_type(Some(FractalType::FBm));
+}
+
+/// The C++ golden's second set of fractal settings, on an FBm: five octaves
+/// weighted by each octave's value.
+fn fbm_weighted(noise: &mut FastNoiseLite) {
+    noise.set_fractal_type(Some(FractalType::FBm));
+    noise.set_fractal_octaves(Some(5));
+    noise.set_fractal_lacunarity(Some(1.7));
+    noise.set_fractal_gain(Some(0.6));
+    noise.set_fractal_weighted_strength(Some(0.4));
+}
+
+/// The lanes on the columns in 2D through the crate's `get_noise_2d` of the
+/// lanes, the frequency the noise's own.
+fn lanes_of_2d(noise: &FastNoiseLite, positions: &[(f32, f32)]) -> [f32; 4] {
+    let mut sum = [0.0; 4];
+    for positions in positions.chunks_exact(4) {
+        let [x, y] = [
+            std::array::from_fn(|k| positions[k].0),
+            std::array::from_fn(|k| positions[k].1),
+        ];
+        let values = get_noise_2d_4(noise, x, y).expect("a noise of the OpenSimplex2 kind");
+        for (slot, value) in sum.iter_mut().zip(values) {
+            *slot += value;
+        }
+    }
+    sum
+}
+
+/// The lanes on the voxels in 3D through the crate's `get_noise_3d` of the
+/// lanes, the frequency the noise's own.
+fn lanes_of_3d(noise: &FastNoiseLite, positions: &[[f32; 3]]) -> [f32; 4] {
+    let mut sum = [0.0; 4];
+    for positions in positions.chunks_exact(4) {
+        let [x, y, z] = std::array::from_fn(|axis| std::array::from_fn(|k| positions[k][axis]));
+        let values = get_noise_3d_4(noise, x, y, z).expect("a noise of the OpenSimplex2 kind");
+        for (slot, value) in sum.iter_mut().zip(values) {
+            *slot += value;
+        }
+    }
+    sum
+}
+
+/// The setup has to be the same noise: a pair that sampled two different ones
+/// would time two things.
+fn assert_same_noise(name: &str, crate_first: [f32; 4], lanes_first: [f32; 4]) {
+    assert_eq!(
+        crate_first.map(f32::to_bits),
+        lanes_first.map(f32::to_bits),
+        "{name}: the crate gives {crate_first:?}, the lanes {lanes_first:?}: not the same noise"
+    );
+    assert_ne!(
+        crate_first[0].to_bits(),
+        crate_first[1].to_bits(),
+        "{name}: two positions give the same value: nothing is sampled"
+    );
+}
+
+fn bench_fractals_and_rotations(c: &mut Criterion) {
+    let mut group = c.benchmark_group("noise_lanes");
+    group.throughput(Throughput::Elements(
+        u64::try_from(BLOCKS * BLOCKS * SIZE * SIZE).expect("a block's samples"),
+    ));
+
+    // The columns of `2d_block`, under the FBm of the library.
+    let noise = fractal_noise(fbm);
+    let positions = columns([1000, 1000], 1.0);
+    let crate_first: [f32; 4] =
+        std::array::from_fn(|k| noise.get_noise_2d(positions[k].0, positions[k].1));
+    assert_same_noise(
+        "2d_fbm_block",
+        crate_first,
+        lanes_of_2d(&noise, &positions[..4]),
+    );
+    let positions = positions.as_slice();
+    group.bench_function(BenchmarkId::new("crate_api", "2d_fbm_block"), |b| {
+        b.iter(|| {
+            let mut sum = 0.0;
+            for &(x, y) in black_box(positions) {
+                sum += black_box(noise.get_noise_2d(x, y));
+            }
+            black_box(sum)
+        });
+    });
+    group.bench_function(BenchmarkId::new("lanes_4", "2d_fbm_block"), |b| {
+        b.iter(|| black_box(lanes_of_2d(&noise, black_box(positions))));
+    });
+
+    // The voxels of `3d_block`, under each fractal and under the two other
+    // rotations of the coordinates.
+    let positions = block([1000, 1000, 1000]);
+    for (name, noise) in [
+        ("3d_fbm_block", fractal_noise(fbm)),
+        ("3d_fbm_5_block", fractal_noise(fbm_weighted)),
+        (
+            "3d_ridged_block",
+            fractal_noise(|noise| noise.set_fractal_type(Some(FractalType::Ridged))),
+        ),
+        (
+            "3d_pingpong_block",
+            fractal_noise(|noise| noise.set_fractal_type(Some(FractalType::PingPong))),
+        ),
+        (
+            "3d_block_improve_xy",
+            fractal_noise(|noise| {
+                noise.set_rotation_type_3d(Some(RotationType3D::ImproveXYPlanes))
+            }),
+        ),
+        (
+            "3d_block_improve_xz",
+            fractal_noise(|noise| {
+                noise.set_rotation_type_3d(Some(RotationType3D::ImproveXZPlanes))
+            }),
+        ),
+    ] {
+        let crate_first: [f32; 4] = std::array::from_fn(|k| {
+            let [x, y, z] = positions[k];
+            noise.get_noise_3d(x, y, z)
+        });
+        assert_same_noise(name, crate_first, lanes_of_3d(&noise, &positions[..4]));
+        let positions = positions.as_slice();
+        group.bench_function(BenchmarkId::new("crate_api", name), |b| {
+            b.iter(|| {
+                let mut sum = 0.0;
+                for &[x, y, z] in black_box(positions) {
+                    sum += black_box(noise.get_noise_3d(x, y, z));
+                }
+                black_box(sum)
+            });
+        });
+        group.bench_function(BenchmarkId::new("lanes_4", name), |b| {
+            b.iter(|| black_box(lanes_of_3d(&noise, black_box(positions))));
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_2d, bench_3d, bench_fractals_and_rotations);
 criterion_main!(benches);

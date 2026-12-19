@@ -8,6 +8,10 @@
 //! are the 2D and the 3D OpenSimplex2 kernels — the noise of the fjord of the
 //! demo and of a graph's `Noise2D` and `Noise3D` nodes with no fractal — each
 //! written once for four lanes, on `wide::f32x4` and `wide::i32x4`.
+//! [`get_noise_2d_4`] and [`get_noise_3d_4`] are the crate's `get_noise_2d`
+//! and `get_noise_3d` of a noise of the OpenSimplex2 kind on four lanes: the
+//! frequency, the turn of any of the three rotations, and the octaves of the
+//! fractals FBm, Ridged and PingPong, each folded as the crate folds it.
 //!
 //! They are the kernels of the crate and nothing else. What a call of the
 //! crate does around a kernel is the caller's:
@@ -20,6 +24,42 @@
 //!   crate's `transform_noise_coordinate_2d` and `_3d` hand them to the
 //!   kernel. The multiplication is one rounding of `f32`, so `x * frequency`
 //!   here is the same bits as inside the crate.
+//!
+//! [`get_noise_2d_4`] and [`get_noise_3d_4`] do what the crate does around a
+//! kernel, in the crate's order, and answer `None` for a noise of another
+//! kind. The coordinates are multiplied by the frequency, then skewed in 2D
+//! and turned in 3D, once; each octave samples what the one before did times
+//! the lacunarity, under a seed one up — wrapped where a release build of the
+//! crate wraps it. The octaves are folded from zero into one sum, each
+//! multiplied by an amplitude that the crate's `lerp` moves by the octave's
+//! own value and that the gain scales at the end of the octave. Ridged takes
+//! the size of a value with its sign bit cleared, and weights the next octave
+//! by `1 - noise`. PingPong folds a value through the crate's `ping_pong`,
+//! whose `trunc` the lanes take through the cast to `i32`, exact below `2^31`,
+//! and as the value itself from there up and where it is not a number. In 2D
+//! the FBm holds `noise + 1` at 2, and in 3D the crate does not.
+//!
+//! Two things the crate keeps private are worked out again from what it shows.
+//! The bounding of a fractal is the crate's `calculate_fractal_bounding` over
+//! `octaves` and `gain`: what the crate holds whenever those two were set
+//! through their setters or left at their defaults, as every noise here is
+//! built. Written into the fields directly, the crate keeps the bounding it
+//! worked out before, and the lanes cannot see that. The turn of the 3D
+//! coordinates is read off the rotation the way `update_transform_type_3d`
+//! derives it for the OpenSimplex2 kinds, which the setter keeps in step.
+//!
+//! A warp is not in the lanes: it moves a position before the noise samples
+//! it, and stays a call of the crate.
+//!
+//! [`open_simplex_3d_4`] goes into the loop that calls it, always: a graph's
+//! row and the `Noise` generator sample through a wrapper that has to carry
+//! it there, and left to a hint under the wrapper it stayed a call, and the
+//! block was slower. [`open_simplex_2d_4`] is left to the hint: the fjord of
+//! the demo calls it nine times a group, and with nine copies of it forced
+//! into that loop the block was slower than with one call of the kernel a
+//! noise. [`get_noise_2d_4`] and [`get_noise_3d_4`] stay calls, with the
+//! fold of the octaves in them: a loop pays the call once per group of four,
+//! not once a sample and not once an octave.
 //!
 //! Every operation is the crate's operation, in the crate's order, on four
 //! lanes at once: the same constants rounded the same way, `(a * a) * (a * a)`
@@ -51,6 +91,8 @@
 //! wrap, as the release build does, since that is the build a terrain runs.
 //! `tests/noise_lanes_parity.rs` holds the lanes to the crate on all of it.
 
+use super::noise_range::fractal_bounding;
+use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType, RotationType3D};
 use std::ops::Neg;
 use wide::{f32x4, i32x4, CmpGe, CmpGt, CmpLt};
 
@@ -149,6 +191,14 @@ const R3: f32 = 2.0 / 3.0;
 #[allow(clippy::excessive_precision)]
 const SCALE_3D: f32 = 32.69428253173828125;
 
+/// The two constants of the crate's other turns of the 3D lattice
+/// (`transform_noise_coordinate_3d`, `ImproveXYPlanes` and `ImproveXZPlanes`),
+/// each rounded once as the crate's literal is.
+#[allow(clippy::excessive_precision)]
+const TURN_ASIDE: f32 = -0.211324865405187;
+#[allow(clippy::excessive_precision)]
+const TURN_FLAT: f32 = 0.577350269189626;
+
 /// 2D OpenSimplex2 noise of `seed` at four positions, in the bits of
 /// `FastNoiseLite::get_noise_2d` on a noise of that kind with no fractal.
 ///
@@ -157,13 +207,48 @@ const SCALE_3D: f32 = 32.69428253173828125;
 /// for `k` in `0..4`, in `[-1, 1]` where the crate's is.
 #[inline]
 pub fn open_simplex_2d_4(seed: i32, x: [f32; 4], y: [f32; 4]) -> [f32; 4] {
-    // The skew of `transform_noise_coordinate_2d`.
-    let x = f32x4::from(x);
-    let y = f32x4::from(y);
-    let skew = (x + y) * F2;
-    let x = x + skew;
-    let y = y + skew;
+    let [x, y] = skew_2d(f32x4::from(x), f32x4::from(y));
+    simplex_2d(seed, x, y).to_array()
+}
 
+/// The crate's `get_noise_2d` of `noise` at four positions, in its bits, for
+/// a noise of the OpenSimplex2 kind: the frequency, the skew, and one sample
+/// or the octaves of an FBm, a Ridged or a PingPong fractal. `None` for a
+/// noise of another kind, which is the crate's own to sample.
+///
+/// `x` and `y` hold the four coordinates of each axis as the crate's
+/// `get_noise_2d` takes them: the frequency is the noise's (see the module).
+#[inline(never)]
+pub fn get_noise_2d_4(noise: &FastNoiseLite, x: [f32; 4], y: [f32; 4]) -> Option<[f32; 4]> {
+    if noise.noise_type != NoiseType::OpenSimplex2 {
+        return None;
+    }
+    // The frequency and the skew of `transform_noise_coordinate_2d`.
+    let frequency = f32x4::splat(noise.frequency);
+    let at = skew_2d(f32x4::from(x) * frequency, f32x4::from(y) * frequency);
+    Some(match Fractal::of(noise.fractal_type) {
+        // Under none the crate samples once, and under the two a domain warp
+        // reads: as under none.
+        None => simplex_2d(noise.seed, at[0], at[1]).to_array(),
+        Some(fractal) => fold_octaves(noise, fractal, at, |seed, at| {
+            simplex_2d(seed, at[0], at[1])
+        }),
+    })
+}
+
+/// The skew of the crate's `transform_noise_coordinate_2d`: `(x + y) * f2`
+/// added to both, on four lanes of coordinates already multiplied by the
+/// frequency.
+#[inline(always)]
+fn skew_2d(x: f32x4, y: f32x4) -> [f32x4; 2] {
+    let skew = (x + y) * F2;
+    [x + skew, y + skew]
+}
+
+/// The crate's `single_simplex_2d` on four lanes: `x` and `y` skewed as its
+/// transform leaves them, on four lanes.
+#[inline(always)]
+fn simplex_2d(seed: i32, x: f32x4, y: f32x4) -> f32x4 {
     let i = floor_as_the_crate(x);
     let j = floor_as_the_crate(y);
     let xi = x - f32x4::from_i32x4(i);
@@ -200,7 +285,7 @@ pub fn open_simplex_2d_4(seed: i32, x: [f32; 4], y: [f32; 4]) -> [f32; 4] {
     let (gx, gy) = gradients(seed, i1, j1);
     let n1 = falloff(b, gx * x1 + gy * y1);
 
-    ((n0 + n1 + n2) * SCALE).to_array()
+    (n0 + n1 + n2) * SCALE
 }
 
 /// The crate's `fast_floor` on four lanes: `f as i32`, and one off where
@@ -259,17 +344,109 @@ fn gradients(seed: i32, x_primed: i32x4, y_primed: i32x4) -> (f32x4, f32x4) {
 /// `x`, `y` and `z` hold the four coordinates of each axis, already multiplied
 /// by the frequency (see the module). The result is the noise at
 /// `(x[k], y[k], z[k])`, for `k` in `0..4`.
-#[inline]
+#[inline(always)]
 pub fn open_simplex_3d_4(seed: i32, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f32; 4] {
-    // The rotation of `transform_noise_coordinate_3d`: `r = (x + y + z) * r3`,
-    // and `r` less each of the three.
-    let x = f32x4::from(x);
-    let y = f32x4::from(y);
-    let z = f32x4::from(z);
-    let r = (x + y + z) * f32x4::splat(R3);
-    let x = r - x;
-    let y = r - y;
-    let z = r - z;
+    // The rotation the crate gives this kind unless another one is asked for.
+    let at = transform_3d(
+        RotationType3D::None,
+        f32x4::from(x),
+        f32x4::from(y),
+        f32x4::from(z),
+    );
+    single_open_simplex_2(seed, at).to_array()
+}
+
+/// The crate's `get_noise_3d` of `noise` at four positions, in its bits, for
+/// a noise of the OpenSimplex2 kind: the frequency, the turn of any of the
+/// three rotations, and one sample or the octaves of an FBm, a Ridged or a
+/// PingPong fractal. `None` for a noise of another kind, which is the crate's
+/// own to sample.
+///
+/// `x`, `y` and `z` hold the four coordinates of each axis as the crate's
+/// `get_noise_3d` takes them: the frequency is the noise's (see the module).
+#[inline(never)]
+pub fn get_noise_3d_4(
+    noise: &FastNoiseLite,
+    x: [f32; 4],
+    y: [f32; 4],
+    z: [f32; 4],
+) -> Option<[f32; 4]> {
+    if noise.noise_type != NoiseType::OpenSimplex2 {
+        return None;
+    }
+    // The frequency and the turn of `transform_noise_coordinate_3d`.
+    let frequency = f32x4::splat(noise.frequency);
+    let at = transform_3d(
+        noise.rotation_type_3d,
+        f32x4::from(x) * frequency,
+        f32x4::from(y) * frequency,
+        f32x4::from(z) * frequency,
+    );
+    Some(match Fractal::of(noise.fractal_type) {
+        // Under none the crate samples once, and under the two a domain warp
+        // reads: as under none.
+        None => single_open_simplex_2(noise.seed, at).to_array(),
+        Some(fractal) => fold_octaves(noise, fractal, [at.x, at.y, at.z], |seed, at| {
+            single_open_simplex_2(
+                seed,
+                Axes {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+            )
+        }),
+    })
+}
+
+/// The turn of the crate's `transform_noise_coordinate_3d` on four lanes, on
+/// coordinates already multiplied by the frequency: the one the rotation asks
+/// for, and for none the turn the crate gives the OpenSimplex2 kinds by
+/// default.
+#[inline(always)]
+fn transform_3d(rotation: RotationType3D, x: f32x4, y: f32x4, z: f32x4) -> Axes {
+    match rotation {
+        RotationType3D::ImproveXYPlanes => {
+            // `x += s2 - z` is `x + (s2 - z)`, and `y = y + s2 - z` is
+            // `(y + s2) - z`: the crate's two ways of writing one sum, which
+            // round apart.
+            let xy = x + y;
+            let s2 = xy * TURN_ASIDE;
+            let z = z * TURN_FLAT;
+            Axes {
+                x: x + (s2 - z),
+                y: (y + s2) - z,
+                z: z + xy * TURN_FLAT,
+            }
+        }
+        RotationType3D::ImproveXZPlanes => {
+            let xz = x + z;
+            let s2 = xz * TURN_ASIDE;
+            let y = y * TURN_FLAT;
+            Axes {
+                x: x + (s2 - y),
+                y: y + xz * TURN_FLAT,
+                z: z + (s2 - y),
+            }
+        }
+        // `r = (x + y + z) * r3`, and `r` less each of the three: a rotation,
+        // not a skew.
+        RotationType3D::None => {
+            let r = (x + y + z) * f32x4::splat(R3);
+            Axes {
+                x: r - x,
+                y: r - y,
+                z: r - z,
+            }
+        }
+    }
+}
+
+/// The crate's `single_open_simplex_2` on four lanes: the kernel alone, over
+/// the coordinates as the turn of the transform leaves them.
+#[inline(always)]
+fn single_open_simplex_2(seed: i32, at: Axes) -> f32x4 {
+    let (x, y, z) = (at.x, at.y, at.z);
 
     // The cell the position is in, and where in the cell it is.
     let i = round_as_the_crate(x);
@@ -317,7 +494,111 @@ pub fn open_simplex_3d_4(seed: i32, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f
     let (n0, n1, lattice, floats) = turn(lattice, floats);
     let (n2, n3, _, _) = turn(lattice, floats);
 
-    ((f32x4::ZERO + n0 + n1 + n2 + n3) * f32x4::splat(SCALE_3D)).to_array()
+    (f32x4::ZERO + n0 + n1 + n2 + n3) * f32x4::splat(SCALE_3D)
+}
+
+/// The fractals the lanes fold the octaves of a noise into: the crate's
+/// `gen_fractal_fbm_*`, `gen_fractal_ridged_*` and `gen_fractal_ping_pong_*`.
+/// Under none the crate samples once, as under the two fractals a domain warp
+/// reads, and there is nothing to fold.
+#[derive(Clone, Copy)]
+enum Fractal {
+    Fbm,
+    Ridged,
+    PingPong,
+}
+
+impl Fractal {
+    /// The fractal the crate folds under `kind`, if it is one of the three.
+    fn of(kind: FractalType) -> Option<Self> {
+        match kind {
+            FractalType::FBm => Some(Self::Fbm),
+            FractalType::Ridged => Some(Self::Ridged),
+            FractalType::PingPong => Some(Self::PingPong),
+            _ => None,
+        }
+    }
+}
+
+/// The crate's three fractals on four lanes, each the crate's own loop: one
+/// call of `sample` an octave, the first at `at` and each next at the
+/// coordinates of the one before times the lacunarity, the seed one up each
+/// time, and the octaves folded from zero into one sum. In 2D — two axes —
+/// the crate holds `noise + 1` at 2 where it weights the next octave, and in
+/// 3D it does not.
+#[inline]
+fn fold_octaves<const AXES: usize>(
+    noise: &FastNoiseLite,
+    fractal: Fractal,
+    mut at: [f32x4; AXES],
+    mut sample: impl FnMut(i32, &[f32x4; AXES]) -> f32x4,
+) -> [f32; 4] {
+    let (one, half, two) = (f32x4::ONE, f32x4::splat(0.5), f32x4::splat(2.0));
+    let (lacunarity, gain) = (f32x4::splat(noise.lacunarity), f32x4::splat(noise.gain));
+    let weighted = f32x4::splat(noise.weighted_strength);
+    let strength = f32x4::splat(noise.ping_pong_strength);
+    let mut seed = noise.seed;
+    // The crate sums from zero, and so do the lanes: `0. + n` is not `n`
+    // where `n` is a negative zero, which an octave can give.
+    let mut sum = f32x4::ZERO;
+    // What the crate holds in its private `fractal_bounding` (see the module).
+    let mut amp = f32x4::splat(fractal_bounding(noise.gain, noise.octaves));
+    for _ in 0..noise.octaves {
+        let value = sample(seed, &at);
+        // `seed += 1`: wrapped, as a release build of the crate has it.
+        seed = seed.wrapping_add(1);
+        // What the octave adds to the sum, and what it moves the amplitude by:
+        // the crate's `lerp(1., b, weighted_strength)` is `1. + weighted * (b - 1.)`.
+        let weight = match fractal {
+            Fractal::Fbm if AXES == 2 => {
+                sum += value * amp;
+                (value + one).min(two) * half
+            }
+            Fractal::Fbm => {
+                sum += value * amp;
+                (value + one) * half
+            }
+            // `noise = abs(noise)`: the size of the value, its sign bit cleared.
+            Fractal::Ridged => {
+                let value = value.abs();
+                sum += (value * -2.0 + one) * amp;
+                one - value
+            }
+            Fractal::PingPong => {
+                let value = ping_pong((value + one) * strength);
+                sum += (value - half) * two * amp;
+                value
+            }
+        };
+        amp *= one + weighted * (weight - one);
+        for coordinate in &mut at {
+            *coordinate *= lacunarity;
+        }
+        amp *= gain;
+    }
+    sum.to_array()
+}
+
+/// The crate's `ping_pong` on four lanes: `t` less twice the whole part of
+/// its half, then itself below 1 and `2. - t` from 1 up. A value that is not
+/// a number is below nothing, so the crate takes `2. - t` there, and so do the
+/// lanes.
+#[inline]
+fn ping_pong(t: f32x4) -> f32x4 {
+    let t = t - trunc(t * 0.5) * 2.0;
+    t.cmp_lt(f32x4::ONE).blend(t, 2.0 - t)
+}
+
+/// `f32::trunc` on four lanes. Under `2^31` the whole part is had through
+/// the cast to `i32`, which truncates, and back, which is exact there; from
+/// `2^31` up a float is whole already, and a value that is not a number stays
+/// one: both are taken as they are. The sign is the value's own, so that
+/// `-0.5` gives `-0.`.
+#[inline]
+fn trunc(value: f32x4) -> f32x4 {
+    let whole = f32x4::from_i32x4(value.fast_trunc_int());
+    let under = value.abs().cmp_lt(2147483648.0);
+    under.blend(whole, value) | (value & f32x4::splat(-0.0))
 }
 
 /// The same position of the same axis on four lanes.
