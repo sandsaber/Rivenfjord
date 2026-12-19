@@ -202,11 +202,16 @@ Keep the allocator fixed for performance comparisons.
 
 The [stream probe](../demo/tools/stream_probe.gd) measures the streaming a
 player waits for. It prints a `PROBE` line for the arrival of a viewer, one
-for a teleport to another district and one for a flight of 4 voxels a frame
-for five seconds. Each gives the time to calm, which is an empty pool and no
-new mesh for half a second, counted from the arrival, the teleport or the
-last frame of the flight; the worst frame; the frames over 18 and 25 ms; and
-the threads of the machine and of the pool. With `--edit` it adds a line per
+for a teleport to another district, one for a flight of 4 voxels a frame
+for five seconds and one for a step of 64 voxels back the way the flight
+went. Each gives the time to calm, which is an empty pool and no new mesh
+for half a second, counted from the arrival, the teleport, the last frame of
+the flight or the step; the worst frame; the frames over 18 and 25 ms; and
+the threads of the machine and of the pool. The step back brings into demand
+again the blocks the flight passed: those that left are meshed again by any
+terrain, and those that stayed resident are too by one that keeps no
+geometry of their meshes, see `retain_mesh_geometry` below. With `--edit` it
+adds a line per
 stroke of the demo's brush, five at rest with an empty pool and five in
 flight, with the frames and milliseconds from the stroke until one of the 27
 mesh blocks around it has another mesh. A stroke the terrain cannot take is
@@ -273,8 +278,9 @@ rm -rf "$d"
 ```
 
 It passes when the exit status is 0 and the log has a `PROBE` line each for
-`arrival`, `teleport` and `flight` with `max_fps=60`, ten `PROBE edit` lines,
-and neither `SCRIPT ERROR` nor `ERROR`. A terrain that does not calm down in
+`arrival`, `teleport`, `flight` and `back` with `max_fps=60`, ten `PROBE
+edit` lines, and neither `SCRIPT ERROR` nor `ERROR`. A terrain that does not
+calm down in
 60 seconds fails the probe with a `PROBE stalled` line naming what its pool
 kept running, and the probe ends the process itself, since the shutdown of
 such a terrain waits for its pool: the status is 137 then. One thread cannot
@@ -312,6 +318,56 @@ keeps 7 602 176. Within
 the scope below, where `auto` is `low`, the three phases reserve 7 785 728,
 10 201 856 and 28 626 944 bytes and keep none, and calm as the rows of the
 table do: 150.6, 132.5 and 0 ms.
+
+`retain_mesh_geometry` of both terrains, on by default, says whether a
+resident block keeps the arrays of the mesh Godot took; `--retain-geometry=0`
+turns it off, and each line of the probe names what it ran with. Godot 4.8
+on one CPU within the scope below, `low` with one pool thread,
+`--budget=0 --threads=1 --edit`, three runs a row of the build before the
+switch (2b62ee89), six of this build with the switch on and six with it off,
+one day: the range over the runs and one number where they agree. The build
+before has no line for the step back: the probe had no step then. The rows
+of this build with the switch on are those of the build before: the switch
+costs nothing where it is on.
+
+| Build | Time to calm in ms: arrival, teleport, flight, step back | Worst frame in ms: arrival, teleport, flight, step back | Frames over 18 ms, over 25 ms | `publish_usec_max` in µs: arrival, teleport, flight, step back | A stroke in frames: at rest, in flight |
+|---|---|---|---|---|---|
+| before the switch | 100–117, 115–116, 0, — | 17.1–17.7 | 0, 0 | 7815–7945, 7982–8052, 9015–9369, — | 2, 2 |
+| this build, on | 100–118, 83–117, 0, 66 | 17.0–17.7 | 0, 0 | 7849–7972, 7985–8522, 8784–9364, 5560–5893 | 2, 2 |
+| this build, off | 100–118, 116–117, 0, 82–83 | 17.0–17.8 | 0, 0 | 7279–8215, 8054–8471, 8948–9198, 9030–9055 | 2, 2 |
+
+| Build | `resident_mesh_bytes` after the arrival, the teleport, the flight, the step back | `retained_mesh_bytes` after the arrival, the teleport, the flight, the step back |
+|---|---|---|
+| before the switch | 7 785 728, 10 201 856, 28 626 944, — | 0, 0, 0, — |
+| this build, on | 7 785 728, 10 201 856, 28 626 944, 28 626 944 | 0, 0, 0, 0 |
+| this build, off | 0, 0, 0, 0 | 6 453 760–6 640 384, 6 917 632–7 323 904, 8 382 464–8 387 584, 8 351 744–8 372 224 |
+
+Off, no resident block holds the arrays of its mesh. What the terrain holds
+is not all of that saved: as Godot takes each mesh its buffers go to the pool
+of mesh buffers, which keeps them within its 8 MiB, where with the switch on
+a block hands its buffers in when it leaves or takes another mesh and the
+pool ends the phase empty. Both counts together are 15–17 per cent less
+after the arrival, 28–32 after the teleport and 71 after the flight.
+
+The price of that is paid wherever a block is asked for its meshes again
+after it stayed resident without them: a viewer that walks back over ground
+it left, or one that turns `requires_visuals` off and on. The step back of
+the probe, 64 voxels after the flight, publishes 61 meshes with the switch
+off and 8 with it on, takes 82–83 ms to calm against 66, spends 20.2–20.5 ms
+publishing against 6.2–6.5, and has a worst update of 9030–9055 µs against
+5560–5893. No frame went over 18 ms either way. The arrival, the teleport,
+the flight and a stroke are as they were, since the viewer of the probe
+asks for nothing again in them. In the core, a viewer of a terrain of three
+levels that goes 16 voxels to the right three times, 16 back three times,
+then 48 forward, 48 back and 48 forward has 432 meshes built with the
+geometry retained and 586 without, 36 per cent more: the first step back
+costs nothing, as the blocks it brings back had left, and each later one
+builds 38 or 39 meshes more. A viewer that asks for colliders alone and then
+for meshes again makes a terrain of fixed LOD build the 12 meshes of its 12
+shown blocks again, and a `VoxelLodTerrain` of two levels the 110 of its 110
+(runtime correctness). A world the player walks back through pays that on
+every such step. The switch is for a terrain whose viewers do not come back
+to what they leave, or where the memory is worth the meshes.
 
 The probe on build aa870939 with Godot 4.8 on 32 hardware threads, three
 runs a row with the machine reserved and nine for the rows with eight

@@ -222,6 +222,35 @@ last read, so a script that reads every update measures them all and a game
 that never reads pays nothing. Read the statistics each frame into a maximum
 to judge a phase; one update may have had nothing to do in it.
 
+### Memory of the resident meshes
+
+`resident_mesh_bytes` is the capacity the meshes of the resident blocks
+reserve inside the terrain, next to the meshes and colliders Godot holds,
+and `retained_mesh_bytes` what the pool of mesh buffers keeps for reuse, at
+most 8 MiB. `retain_mesh_geometry` on `VoxelTerrain` and `VoxelLodTerrain`
+says whether a block keeps the arrays of its mesh once Godot took it. It is
+on by default: a block that needs its mesh again shows what it holds.
+
+Off, the arrays go with the mesh and the block keeps the rest. From then on
+the block is meshed again by a mesh task, as an edit meshes it, whenever it
+is asked for a feature it stopped needing: a viewer that walks back over
+ground it left, one that turns `requires_visuals` or `requires_collisions`
+off and on. The task shows the same mesh, so nothing looks different; what
+changes is the work. On one CPU shared by two cores, a step of 64 voxels
+back after a flight publishes 61 meshes with the switch off and 8 with it
+on, and calms in 82–83 ms against 66. A viewer that walks back and forth
+builds a third more meshes. Keep the property off only where viewers rarely
+return to what they leave, or where the memory saved is worth that work.
+
+On one CPU shared by two cores, the
+[stream probe](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/COAST_BENCH.md#probe-the-paging-without-rendering)
+with the `low` profile holds 7.8, 10.2 and 28.6 MB after the arrival, the
+teleport and the flight with the arrays retained. With them released the
+pool of mesh buffers keeps 6.5–6.6, 6.9–7.3 and 8.4 MB instead: 15–17, 28–32
+and 71 per cent less; the arrival, the teleport and the flight calm in the
+same time, and no frame goes over 18 ms. The Rivenfjord demo keeps the
+default.
+
 ## Variable LOD updates
 
 ### Choose the streaming system

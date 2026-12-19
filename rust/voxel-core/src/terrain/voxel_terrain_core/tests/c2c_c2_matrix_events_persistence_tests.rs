@@ -95,6 +95,7 @@ fn insert_mesh_snapshot(
             terminal_retry_count: 0,
             physical_request: None,
             accepted_upload: Some(upload),
+            released: MeshBuildFeatures::default(),
         },
     );
 }

@@ -98,6 +98,8 @@ func check_class(type: StringName, original: Object) -> void:
 	if type in [&"VoxelNode", &"VoxelTerrain", &"VoxelLodTerrain"]:
 		for field in ["generator", "mesher", "stream", "format"]:
 			_ok(expected.has(field), "%s.%s accepts a concrete resource for the round-trip" % [type, field])
+	if type in [&"VoxelTerrain", &"VoxelLodTerrain"]:
+		_ok(expected.get("retain_mesh_geometry", true) == false, "%s.retain_mesh_geometry turns off for the round-trip" % type)
 	# Save it, load it back, and compare.
 	var path := "%s%s.%s" % [DIRECTORY, type, "tscn" if node else "tres"]
 	var loaded: Object = null

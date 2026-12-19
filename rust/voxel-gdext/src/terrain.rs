@@ -1441,6 +1441,8 @@ pub struct VoxelTerrain {
     debug_draw_volume_bounds_value: bool,
     debug_draw_voxel_metadata_value: bool,
     use_gpu_generation_value: bool,
+    /// Whether the resident mesh blocks keep the geometry of their meshes.
+    retain_mesh_geometry_value: bool,
     /// Upstream `VoxelNode` gives the terrain its look; the terrain nodes
     /// cannot inherit it here, so each holds its own.
     render_layers_mask_value: i32,
@@ -1516,6 +1518,16 @@ pub struct VoxelTerrain {
     #[export]
     #[var(get = get_generator_use_gpu, set = set_generator_use_gpu)]
     use_gpu_generation: PhantomVar<bool>,
+    /// The port's own `retain_mesh_geometry`: whether the terrain keeps the
+    /// geometry of the meshes its resident blocks took, next to the meshes
+    /// and colliders Godot holds. On, the default, a block that is hidden
+    /// and shown again needs no new mesh. Off, the arrays go with the mesh
+    /// to Godot and the block keeps the rest, which saves what
+    /// `resident_mesh_bytes` counts in `get_statistics`; a feature the block
+    /// stopped needing and needs again is then meshed again by a mesh task.
+    #[export]
+    #[var(get = get_retain_mesh_geometry, set = set_retain_mesh_geometry)]
+    retain_mesh_geometry: PhantomVar<bool>,
     /// The pinned GDScript-facing `debug_draw_enabled_value` property.
     #[export_group(name = "Debug", prefix = "debug_")]
     #[export]
@@ -1576,6 +1588,7 @@ impl INode3D for VoxelTerrain {
             debug_draw_volume_bounds_value: false,
             debug_draw_voxel_metadata_value: false,
             use_gpu_generation_value: false,
+            retain_mesh_geometry_value: true,
             render_layers_mask_value: 1,
             gi_mode_value: 0,
             cast_shadow_value: 1,
@@ -1597,6 +1610,7 @@ impl INode3D for VoxelTerrain {
             debug_draw_voxel_metadata: PhantomVar::default(),
             bounds: PhantomVar::default(),
             use_gpu_generation: PhantomVar::default(),
+            retain_mesh_geometry: PhantomVar::default(),
             generator: PhantomVar::default(),
             mesher: PhantomVar::default(),
             format: PhantomVar::default(),
@@ -1657,6 +1671,7 @@ impl INode3D for VoxelTerrain {
         };
         core.automatic_loading_enabled = self.automatic_loading_enabled_value;
         core.set_max_view_distance_voxels(self.max_view_distance_value);
+        core.set_retain_mesh_geometry(self.retain_mesh_geometry_value);
         self.core = Some(core);
     }
 
@@ -3684,6 +3699,23 @@ impl VoxelTerrain {
             );
         }
         self.use_gpu_generation_value = false;
+    }
+
+    /// Whether the terrain keeps the geometry of the meshes of its resident
+    /// blocks. On by default. Off, a block keeps its mesh without its arrays
+    /// once Godot took them, and is meshed again when it needs a feature
+    /// again that it stopped needing.
+    #[func]
+    fn get_retain_mesh_geometry(&self) -> bool {
+        self.retain_mesh_geometry_value
+    }
+
+    #[func]
+    fn set_retain_mesh_geometry(&mut self, retain: bool) {
+        self.retain_mesh_geometry_value = retain;
+        if let Some(core) = self.core.as_mut() {
+            core.set_retain_mesh_geometry(retain);
+        }
     }
 
     /// March a ray through the terrain: from `(origin_x, origin_y, origin_z)`

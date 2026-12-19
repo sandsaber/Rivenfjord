@@ -458,6 +458,21 @@ func properties_reach_the_inspector_or_a_file() -> void:
 	_ok(ClassDB.class_has_method("VoxelStreamRegionFiles", "get_block_checksums") and ClassDB.class_has_method("VoxelStreamRegionFiles", "set_block_checksums"), "and answers to the accessors of `block_checksums`")
 	var unsummed: Resource = ClassDB.instantiate("VoxelStreamRegionFiles")
 	_ok(unsummed != null and unsummed.get("block_checksums") == false, "`block_checksums` is off on a fresh region files stream")
+	# This port's own switch of the terrains: shown, saved, on by default.
+	for type in ["VoxelTerrain", "VoxelLodTerrain"]:
+		var own := ClassDB.class_get_property_list(type, true)
+		_ok(_has_usage(own, "retain_mesh_geometry", PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE), "a %s shows and saves `retain_mesh_geometry`" % type)
+		_ok(ClassDB.class_has_method(type, "get_retain_mesh_geometry") and ClassDB.class_has_method(type, "set_retain_mesh_geometry"), "and answers to the accessors of `retain_mesh_geometry`")
+	var retaining: Node = ClassDB.instantiate("VoxelTerrain")
+	var fresh: Variant = retaining.get("retain_mesh_geometry")
+	retaining.set("retain_mesh_geometry", false)
+	var off: Variant = [retaining.get("retain_mesh_geometry"), retaining.call("get_retain_mesh_geometry")]
+	retaining.call("set_retain_mesh_geometry", true)
+	_ok(
+		fresh == true and off == [false, false] and retaining.get("retain_mesh_geometry") == true,
+		"`retain_mesh_geometry` is on on a fresh terrain, off by its property and on again by its accessor: %s, %s, %s" % [fresh, str(off), str(retaining.get("retain_mesh_geometry"))]
+	)
+	retaining.free()
 	# The headings sit where upstream puts its groups, ahead of the properties.
 	var names := []
 	for p in terrain:

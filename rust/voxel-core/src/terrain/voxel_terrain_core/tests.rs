@@ -2810,6 +2810,323 @@ fn resident_mesh_bytes_follow_the_meshes_the_resident_blocks_hold() {
     assert_eq!(core.stats.meshes_built, BLOCKS as u64 + 1);
 }
 
+/// A mesh of `key` with one triangle whose index array reserves `bytes`.
+fn nonempty_mesh_output_reserving(key: MeshBlockKey, bytes: usize) -> BlockMeshOutput {
+    let mut indices = Vec::with_capacity(bytes / std::mem::size_of::<i32>());
+    indices.extend_from_slice(&[0, 0, 0]);
+    let arrays = crate::meshers::transvoxel::structures::MeshArrays {
+        indices,
+        ..crate::meshers::transvoxel::structures::MeshArrays::default()
+    };
+    BlockMeshOutput::new(
+        key,
+        MeshBuildFeatures {
+            visuals: true,
+            collisions: false,
+            variable_lod: false,
+        },
+        MesherOutput {
+            surfaces: vec![Surface::new(SurfaceArrays::Transvoxel(arrays), 0)],
+            ..MesherOutput::default()
+        },
+        Arc::new(MeshArraysPool::new()),
+        false,
+    )
+}
+
+/// The index array and the surface count of a mesh, which is its geometry
+/// for comparing two meshes of a block: the surfaces, the indices of each
+/// and the vertices and triangles of each.
+type MeshGeometry = (usize, Vec<Vec<i32>>, Vec<(usize, usize)>);
+
+fn mesh_geometry(upload: &MeshUploadSnapshot) -> MeshGeometry {
+    let output = upload.output();
+    (
+        output.surfaces.len(),
+        output
+            .surfaces
+            .iter()
+            .map(|surface| match &surface.arrays {
+                SurfaceArrays::Transvoxel(arrays) => arrays.indices.clone(),
+                SurfaceArrays::Cubes(arrays) => arrays.indices.clone(),
+                SurfaceArrays::Blocky(arrays) => arrays.indices.clone(),
+                SurfaceArrays::Empty => Vec::new(),
+            })
+            .collect(),
+        output
+            .surfaces
+            .iter()
+            .map(|surface| {
+                (
+                    surface.arrays.vertex_count(),
+                    surface.arrays.triangle_count(),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The last event of the outbox that gives a mesh block its mesh.
+fn last_mesh_event(core: &VoxelTerrainCore) -> &VoxelTerrainEvent {
+    core.event_outbox
+        .iter()
+        .rev()
+        .find(|event| event.mesh_descriptor().is_some())
+        .unwrap_or_else(|| panic!("no mesh event in {:?}", core.event_outbox))
+}
+
+#[test]
+fn resident_mesh_bytes_leave_with_the_geometry_the_terrain_does_not_retain() {
+    assert!(build_core().retains_mesh_geometry(), "the default retains");
+    let mut core = build_core();
+    core.set_retain_mesh_geometry(false);
+    assert!(!core.retains_mesh_geometry());
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    const BLOCKS: usize = 5;
+    let positions: Vec<Vector3i> = (0..BLOCKS as i32).map(|x| Vector3i::new(x, 0, 0)).collect();
+    let mut held = 0u64;
+    for (index, &position) in positions.iter().enumerate() {
+        core.legacy_view_mesh_block(position, 0);
+        let key = core.request_mesh_update(position, 0).unwrap();
+        core.apply_mesh_update_for_test(nonempty_mesh_output_reserving(key, 64 << index));
+        held += u64::try_from(64usize << index).unwrap();
+        // The event carries the whole mesh to whoever publishes it, while the
+        // block keeps everything about its mesh but the arrays.
+        let VoxelTerrainEvent::MeshBlockEntered(event_upload) = last_mesh_event(&core) else {
+            panic!("the mesh of a new block enters: {:?}", core.event_outbox);
+        };
+        assert!(event_upload.retains_geometry());
+        assert!(event_upload.output().capacity_bytes() >= 64usize << index);
+        assert_eq!(mesh_geometry(event_upload).0, 1);
+        let kept = core.mesh_blocks_at_lod(0)[&position]
+            .accepted_upload()
+            .expect("the block keeps its mesh");
+        assert!(!Arc::ptr_eq(kept, event_upload));
+        assert!(!kept.retains_geometry());
+        assert!(kept.geometry().is_none());
+        assert_eq!(kept.key(), event_upload.key());
+        assert_eq!(kept.features(), event_upload.features());
+        assert_eq!(kept.visual_state(), event_upload.visual_state());
+        assert_eq!(kept.collision_state(), event_upload.collision_state());
+        assert_eq!(kept.output().capacity_bytes(), 0);
+        assert_eq!(mesh_geometry(kept), (0, Vec::new(), Vec::new()));
+        assert_eq!(core.stats.resident_mesh_bytes, 0);
+        assert_eq!(accepted_mesh_bytes(&core), 0);
+        assert!(core.mesh_blocks_at_lod(0)[&position].has_geometry);
+        // Taken by whoever publishes it: the arrays are gone for good.
+        let taken_index = core
+            .event_outbox
+            .iter()
+            .position(|event| event.mesh_descriptor().is_some())
+            .unwrap();
+        let taken = core.event_outbox.remove(taken_index).unwrap();
+        assert!(matches!(
+            taken,
+            VoxelTerrainEvent::MeshBlockEntered(ref upload) if upload.retains_geometry()
+        ));
+        drop(taken);
+    }
+    assert!(held > 0, "the meshes had arrays to give out");
+    assert_eq!(core.mesh_blocks_at_lod(0).len(), BLOCKS);
+    // A block that takes another mesh keeps that one without its arrays too.
+    let key = core.request_mesh_update(positions[0], 0).unwrap();
+    core.apply_mesh_update_for_test(nonempty_mesh_output_reserving(key, 1 << 14));
+    assert!(matches!(
+        last_mesh_event(&core),
+        VoxelTerrainEvent::MeshBlockUpdated(upload) if upload.retains_geometry()
+    ));
+    assert!(!core.mesh_blocks_at_lod(0)[&positions[0]]
+        .accepted_upload()
+        .unwrap()
+        .retains_geometry());
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    // Back on: the meshes the blocks hold stay as they are, and the next mesh
+    // a block takes is retained.
+    core.set_retain_mesh_geometry(true);
+    assert!(core.retains_mesh_geometry());
+    assert!(!core.mesh_blocks_at_lod(0)[&positions[0]]
+        .accepted_upload()
+        .unwrap()
+        .retains_geometry());
+    let key = core.request_mesh_update(positions[0], 0).unwrap();
+    core.apply_mesh_update_for_test(nonempty_mesh_output_reserving(key, 1 << 15));
+    let retained = core.mesh_blocks_at_lod(0)[&positions[0]]
+        .accepted_upload()
+        .unwrap()
+        .clone();
+    assert!(retained.retains_geometry());
+    assert_eq!(
+        core.stats.resident_mesh_bytes,
+        u64::try_from(1usize << 15).unwrap()
+    );
+    assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+    // A block whose mesh went out whole leaves like any other.
+    for &position in &positions[..BLOCKS] {
+        core.legacy_unview_mesh_block(position, 0);
+    }
+    assert_eq!(
+        core.event_outbox
+            .iter()
+            .filter(|event| matches!(event, VoxelTerrainEvent::MeshBlockExited(_)))
+            .count(),
+        BLOCKS
+    );
+    assert!(core.mesh_blocks_at_lod(0).is_empty());
+    assert_eq!(core.stats.resident_mesh_bytes, 0);
+    assert_eq!(core.stats.meshes_built, BLOCKS as u64 + 2);
+}
+
+/// Updates the core with `viewers` until its pool is empty, an update reports
+/// no event and every mesh block holds the mesh it asks for, and gives every
+/// event the updates reported on the way. At most 200 updates.
+fn settle_collecting(
+    core: &mut VoxelTerrainCore,
+    viewers: &[ViewerUpdate],
+) -> Vec<VoxelTerrainEvent> {
+    let settled = |core: &VoxelTerrainCore| {
+        core.pending_task_count() == 0
+            && core.mesh_maps.iter().flatten().all(|(_, entry)| {
+                entry.accepted_upload.is_some()
+                    && entry.requested_revision == entry.applied_revision
+            })
+    };
+    let mut reported = Vec::new();
+    for _ in 0..200 {
+        let events = core.try_process(viewers).unwrap();
+        reported.extend(events.iter().cloned());
+        if events.is_empty() && settled(core) {
+            return reported;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!(
+        "the terrain did not settle; pending {}, stats {:?}",
+        core.pending_task_count(),
+        core.stats
+    );
+}
+
+/// The meshes the events give the mesh blocks, by block: its geometry, and
+/// whether the event's mesh still had it.
+fn meshes_given(
+    events: &[VoxelTerrainEvent],
+) -> Vec<(MeshBlockLocation, MeshLifecycleEventKind, MeshGeometry)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VoxelTerrainEvent::MeshBlockEntered(upload)
+            | VoxelTerrainEvent::MeshBlockUpdated(upload)
+            | VoxelTerrainEvent::MeshBlockBecameEmpty(upload) => {
+                assert!(upload.retains_geometry(), "an event carries its mesh whole");
+                Some((
+                    upload.key().location,
+                    event.mesh_descriptor().unwrap().kind,
+                    mesh_geometry(upload),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether every mesh block shows what `visual` and `collision` say.
+fn every_mesh_block_is(core: &VoxelTerrainCore, visual: bool, collision: bool) -> bool {
+    core.mesh_maps
+        .iter()
+        .flatten()
+        .all(|(_, entry)| entry.visual_active == visual && entry.collision_active == collision)
+}
+
+#[test]
+fn fixed_lod_block_shown_again_is_meshed_again_only_without_its_retained_geometry() {
+    let shown = MeshDemand {
+        visuals: true,
+        collisions: true,
+    };
+    // The viewer still stands there and wants the colliders: the blocks stay,
+    // and are hidden.
+    let hidden = MeshDemand {
+        visuals: false,
+        collisions: true,
+    };
+    for retain in [true, false] {
+        let viewer = |demand| fixed_zero_distance_viewer(42, Vector3i::zero(), demand);
+        let mut core = build_core();
+        core.set_retain_mesh_geometry(retain);
+        // Published: every mesh block of the viewer gets its mesh by a task.
+        let reported = settle_collecting(&mut core, &[viewer(shown)]);
+        let given = meshes_given(&reported);
+        let blocks = core.mesh_blocks_at_lod(0).len();
+        assert!(blocks > 0, "the viewer has mesh blocks");
+        assert_eq!(given.len(), blocks, "each came in once: {reported:?}");
+        assert!(
+            given
+                .iter()
+                .all(|(_, kind, _)| *kind == MeshLifecycleEventKind::Entered),
+            "{given:?}"
+        );
+        assert!(every_mesh_block_is(&core, true, true));
+        let built = core.stats.meshes_built;
+        let revision = core.next_mesh_revision;
+        assert_eq!(
+            core.stats.resident_mesh_bytes > 0,
+            retain,
+            "only a terrain that retains holds the geometry of its meshes"
+        );
+        assert_eq!(core.stats.resident_mesh_bytes, accepted_mesh_bytes(&core));
+        assert!(core.mesh_blocks_at_lod(0).values().all(|entry| entry
+            .accepted_upload()
+            .unwrap()
+            .retains_geometry()
+            == retain));
+
+        // Hidden, and shown again: a terrain that retains has the mesh and
+        // meshes nothing again.
+        let reported = settle_collecting(&mut core, &[viewer(hidden)]);
+        assert!(reported
+            .iter()
+            .all(|event| matches!(event, VoxelTerrainEvent::RenderTopologyChanged(_))));
+        assert!(every_mesh_block_is(&core, false, true));
+        assert_eq!(core.mesh_blocks_at_lod(0).len(), blocks);
+        let reported = settle_collecting(&mut core, &[viewer(shown)]);
+        if retain {
+            assert!(reported
+                .iter()
+                .all(|event| matches!(event, VoxelTerrainEvent::RenderTopologyChanged(_))));
+            assert_eq!(core.stats.meshes_built, built);
+            assert_eq!(core.next_mesh_revision, revision);
+        } else {
+            // Without retention the blocks were meshed again, each by a mesh
+            // task, and each gave the same mesh it gave before.
+            let again = meshes_given(&reported);
+            assert_eq!(again.len(), blocks, "{reported:?}");
+            assert!(again
+                .iter()
+                .all(|(_, kind, _)| *kind == MeshLifecycleEventKind::Updated));
+            for (location, _, geometry) in &again {
+                let first = given
+                    .iter()
+                    .find(|(first, _, _)| first == location)
+                    .unwrap()
+                    .2
+                    .clone();
+                assert_eq!(*geometry, first, "the mesh of block {location:?} changed");
+            }
+            assert_eq!(core.stats.meshes_built, built + blocks as u64);
+            assert_eq!(core.next_mesh_revision, revision + blocks as u64);
+            assert_eq!(core.stats.resident_mesh_bytes, 0);
+            assert_eq!(accepted_mesh_bytes(&core), 0);
+        }
+        assert!(every_mesh_block_is(&core, true, true));
+        assert_eq!(core.pending_task_count(), 0);
+        // A settled block that is not needed again is left alone: no task
+        // comes of the next update.
+        let reported = settle_collecting(&mut core, &[viewer(shown)]);
+        assert!(reported.is_empty(), "{reported:?}");
+        assert_eq!(core.mesh_blocks_at_lod(0).len(), blocks);
+    }
+}
+
 fn process_until<F>(
     core: &mut VoxelTerrainCore,
     viewers: &[ViewerUpdate],

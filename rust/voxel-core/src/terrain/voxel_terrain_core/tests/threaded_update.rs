@@ -330,3 +330,202 @@ fn resident_and_retained_mesh_bytes_follow_the_blocks_and_their_pool() {
     assert_eq!(core.retained_mesh_bytes(), 0);
     core.shutdown_and_flush().unwrap();
 }
+
+#[test]
+fn variable_lod_block_shown_again_is_meshed_again_only_without_its_retained_geometry() {
+    let shown = MeshDemand {
+        visuals: true,
+        collisions: true,
+    };
+    // The viewer still stands there and wants the colliders.
+    let hidden = MeshDemand {
+        visuals: false,
+        collisions: true,
+    };
+    for retain in [true, false] {
+        let look = |demand| ViewerUpdate { demand, ..viewer() };
+        let mut core = waved_core();
+        core.set_retain_mesh_geometry(retain);
+        // Published: every mesh block the viewer needs gets its mesh by a task.
+        let reported = settle_collecting(&mut core, &[look(shown)]);
+        let given = meshes_given(&reported);
+        let origin = MeshBlockLocation::new(Vector3i::zero(), 0);
+        let first = given
+            .iter()
+            .find(|(location, _, _)| *location == origin)
+            .unwrap_or_else(|| panic!("the origin got a mesh: {reported:?}"));
+        assert_eq!(first.1, MeshLifecycleEventKind::Entered);
+        let blocks = core.mesh_maps.iter().map(HashMap::len).sum::<usize>();
+        let built = core.stats.meshes_built;
+        let applied = core.mesh_maps[0][&Vector3i::zero()].applied_revision;
+        assert_eq!(
+            core.stats.resident_mesh_bytes > 0,
+            retain,
+            "only a terrain that retains holds the geometry of its meshes"
+        );
+        assert!(core
+            .mesh_maps
+            .iter()
+            .flatten()
+            .all(|(_, entry)| { entry.accepted_upload().unwrap().retains_geometry() == retain }));
+
+        // Hidden, and shown again.
+        let reported = settle_collecting(&mut core, &[look(hidden)]);
+        assert!(reported
+            .iter()
+            .all(|event| matches!(event, VoxelTerrainEvent::RenderTopologyChanged(_))));
+        let entry = &core.mesh_maps[0][&Vector3i::zero()];
+        assert!(
+            !entry.visual_active && entry.collision_active,
+            "{reported:?}"
+        );
+        assert_eq!(entry.applied_revision, applied);
+        assert_eq!(core.stats.meshes_built, built);
+        assert_eq!(
+            core.mesh_maps.iter().map(HashMap::len).sum::<usize>(),
+            blocks
+        );
+        // Every block keeps its mesh and shows none: what is hidden is the
+        // geometry, and no collider is wanted at a finer level than the one
+        // the viewer collides with.
+        assert!(core
+            .mesh_maps
+            .iter()
+            .flatten()
+            .all(|(_, entry)| !entry.visual_active));
+        assert!(core
+            .mesh_maps
+            .iter()
+            .flatten()
+            .all(|(_, entry)| !entry.needs_visual()));
+        // A block whose mesh has no geometry of a feature gave none out, and
+        // has none to give again.
+        let shown_blocks = core
+            .mesh_maps
+            .iter()
+            .flatten()
+            .filter(|(_, entry)| entry.has_geometry)
+            .count();
+        assert!(shown_blocks > 0 && shown_blocks <= blocks);
+        let reported = settle_collecting(&mut core, &[look(shown)]);
+        let entry = &core.mesh_maps[0][&Vector3i::zero()];
+        assert!(
+            entry.visual_active && entry.collision_active,
+            "{reported:?}"
+        );
+        if retain {
+            assert!(reported
+                .iter()
+                .all(|event| matches!(event, VoxelTerrainEvent::RenderTopologyChanged(_))));
+            assert_eq!(entry.applied_revision, applied);
+            assert_eq!(core.stats.meshes_built, built);
+        } else {
+            // Without retention every block was meshed again by a mesh task,
+            // and each gave the same mesh it gave before.
+            let again = meshes_given(&reported);
+            assert_eq!(
+                again.len(),
+                shown_blocks,
+                "{} meshes again of {shown_blocks} with geometry, of {blocks}",
+                again.len()
+            );
+            for (location, kind, geometry) in &again {
+                let first = given
+                    .iter()
+                    .find(|(first, _, _)| first == location)
+                    .unwrap_or_else(|| {
+                        panic!("a mesh came again for a block that had none: {location:?}")
+                    });
+                assert_eq!(*kind, MeshLifecycleEventKind::Updated);
+                assert_eq!(*geometry, first.2, "the mesh of block {location:?} changed");
+            }
+            assert_ne!(entry.applied_revision, applied);
+            assert!(core.mesh_maps.iter().flatten().all(|(_, entry)| {
+                entry.applied_revision == entry.requested_revision
+                    && !entry.accepted_upload().unwrap().retains_geometry()
+            }));
+            assert_eq!(core.stats.meshes_built, built + shown_blocks as u64);
+            assert_eq!(core.stats.resident_mesh_bytes, 0);
+            assert_eq!(accepted_mesh_bytes(&core), 0);
+        }
+        assert_eq!(
+            core.mesh_maps.iter().map(HashMap::len).sum::<usize>(),
+            blocks
+        );
+        assert_eq!(core.pending_task_count(), 0);
+        // Settled and needed, the block is left alone.
+        let reported = settle_collecting(&mut core, &[look(shown)]);
+        assert!(reported.is_empty(), "{reported:?}");
+        core.try_process(&[]).unwrap();
+        core.shutdown_and_flush().unwrap();
+    }
+}
+
+/// The meshes a viewer's walk builds at each of its steps, with the geometry
+/// of the resident meshes retained and with it released: the walk sets out
+/// from the origin, goes 16 voxels to the right three times and 16 back
+/// three times, then 48 forward, 48 back and 48 forward. The core is one of
+/// three levels and a surface around the viewer, and it settles after every
+/// step.
+fn meshes_of_a_walk_back(retain: bool) -> (u64, Vec<u64>) {
+    let steps = [16, 16, 16, -16, -16, -16, 48, -48, 48];
+    let mut core = waved_core();
+    core.set_retain_mesh_geometry(retain);
+    let walker = |x: i32| ViewerUpdate {
+        world_position_voxels: Vector3i::new(x, 0, 0),
+        ..viewer()
+    };
+    settle_collecting(&mut core, &[walker(0)]);
+    let arrival = core.stats.meshes_built;
+    let mut built = Vec::new();
+    let mut position = 0;
+    for step in steps {
+        position += step;
+        settle_collecting(&mut core, &[walker(position)]);
+        let now = core.stats.meshes_built;
+        built.push(now - arrival - built.iter().sum::<u64>());
+    }
+    core.try_process(&[]).unwrap();
+    core.shutdown_and_flush().unwrap();
+    (arrival, built)
+}
+
+#[test]
+fn a_viewer_walking_back_meshes_the_blocks_again_only_without_retained_geometry() {
+    let (arrival, retained) = meshes_of_a_walk_back(true);
+    let (arrival_again, released) = meshes_of_a_walk_back(false);
+    // The same 192 blocks got their mesh at the arrival, whichever it is.
+    assert_eq!(arrival, 192);
+    assert_eq!(arrival_again, arrival);
+    // Away from where the viewer has been, the two build the same meshes:
+    // what came into reach is meshed, and what left is meshed again when
+    // the viewer comes back to it, with the geometry retained or without.
+    assert_eq!(retained[..2], released[..2]);
+    // The way back is where the release costs: a block that stayed resident
+    // though the viewer stopped asking for its meshes is meshed again the
+    // day it is asked again, as many times as it is asked again. The three
+    // steps back and the two jumps home build 154 meshes more, 36 per cent
+    // of the walk, and each is the mesh the block gave before. The first
+    // step back costs nothing: the blocks it brings back had left.
+    let extra: Vec<i64> = released
+        .iter()
+        .zip(&retained)
+        .map(|(released, retained)| {
+            i64::try_from(*released).unwrap() - i64::try_from(*retained).unwrap()
+        })
+        .collect();
+    assert_eq!(retained, [80, 0, 32, 0, 0, 32, 32, 32, 32]);
+    assert_eq!(released, [80, 0, 32, 39, 0, 32, 70, 71, 70]);
+    assert_eq!(extra, [0, 0, 0, 39, 0, 0, 38, 39, 38]);
+    assert_eq!(extra.iter().sum::<i64>(), 154);
+    assert_eq!(
+        retained.iter().sum::<u64>() + arrival,
+        432,
+        "the walk with the geometry retained"
+    );
+    assert_eq!(
+        released.iter().sum::<u64>() + arrival,
+        586,
+        "the walk with the geometry released"
+    );
+}

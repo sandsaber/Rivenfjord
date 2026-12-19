@@ -362,13 +362,15 @@ Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd),
 streaming or the quality profiles. Build the library into `rust/demo/bin`
 before any probe of the demo that starts Godot directly, and make sure no
 source is newer than it. The [stream probe](rust/demo/tools/stream_probe.gd),
-under `--max-fps 60`, prints for an arrival, a teleport and a flight the time
+under `--max-fps 60`, prints for an arrival, a teleport, a flight and a step
+back the way the flight went the time
 to calm, the worst frame and the frames over 18 and 25 ms, the threads the
 machine gives the process and the count the pool has, what its updates spent
 publishing meshes and colliders (the worst update, the phase, the operations
 and the uploads, and the time per one) and, once the phase has calmed, the
 bytes the resident meshes and the pool of mesh buffers hold; `--threads`,
-`--budget`, `--budget-msec` and `--profile` set what it runs with, and with
+`--budget`, `--budget-msec`, `--profile` and `--retain-geometry` set what it
+runs with, and with
 `--edit` it prints the latency of a stroke at rest and in flight; the
 [benchmark protocol](rust/docs/COAST_BENCH.md) has its command and base
 numbers. The Linux packager also tests short writes in a child process.
