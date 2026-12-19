@@ -280,9 +280,12 @@ impl Noise {
         self.height_start = start;
     }
     /// Borrow the underlying noise sampler for configuration (seed, frequency,
-    /// noise type, fractal settings). Returns `&mut` so the caller can call
-    /// `set_*` methods.
-    pub fn noise_mut(&mut self) -> &mut fastnoise_lite::FastNoiseLite {
+    /// noise type, fractal settings). The borrow is the noise itself, so the
+    /// caller can call `set_*` methods, and when it ends the crate's private
+    /// settings are put in step with the noise's fields, as
+    /// [`NoiseSampler::sampler_mut`](crate::generators::noise::NoiseSampler::sampler_mut)
+    /// says.
+    pub fn noise_mut(&mut self) -> crate::generators::noise::SamplerMut<'_> {
         self.sampler.sampler_mut()
     }
 
