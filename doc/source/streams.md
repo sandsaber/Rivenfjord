@@ -138,7 +138,9 @@ block of that file could be read again. The lock goes when the stream and
 the region files it opened for writing have closed, and with the process
 when it ends, so a server that was killed does not keep its world. A file
 system that refuses the lock refuses the save the same way, with its own
-error: a world is not written without the lock.
+error: a world is not written without the lock. A target that has neither
+`flock` nor `LockFileEx`, such as WebAssembly, takes no lock at all: there
+two contexts of one origin write a world unguarded.
 
 A process that takes the world has its region files read again. Those it
 had open were opened while another process could write the world, and a
@@ -311,7 +313,10 @@ a file of v4 is of v4, so no layout change takes them off. With
 
 The converter stages files in `.voxel-conversion/` and rolls back failed moves.
 If interrupted, preserve that directory and the remaining world files for
-recovery. The stream refuses to open an unfinished conversion.
+recovery. The stream refuses to open an unfinished conversion. A process
+that only reads takes no lock, so do not read a world while it is
+converted: until the last file is moved back such a process finds no
+region file, and then a `meta.vxrm` that does not fit the new files.
 
 | Property | Type | Default | Notes |
 |---|---|---|---|
@@ -389,7 +394,10 @@ A missed load leaves the output buffer unchanged.
 ## Import a MagicaVoxel model
 
 `VoxelVoxLoader.load_from_file` reads the first model into a `VoxelBuffer`
-and replaces its size and contents. It ignores model transforms. Both
+and replaces its size and contents. It ignores model transforms. Of the
+scene graph it takes the one node no other names as the root, as upstream
+does, with one difference: a file whose only root node has id −1 loads
+here, where upstream refuses it, telling "no root" from the id. Both
 `res://` and `user://` paths work. With a palette, the default color
 channel holds indices for [VoxelMesherCubes](meshers.md#voxelmeshercubes).
 

@@ -289,7 +289,11 @@ stream
 process has, and `RegionError::Io` when the file system refuses the lock:
 a world is not written without it. A save takes the world the same way,
 so a stream that does not call it is refused as well, only later. The
-example calls it before it builds its terrain.
+example calls it before it builds its terrain. Taking a world takes 6.7 to
+7.0 µs with no file of it open and 7.3 to 7.4 µs with its 64 region files
+open, on tmpfs, and releasing it 0.3 µs. On a target with neither `flock`
+nor `LockFileEx` nothing takes the lock, and a world there is written
+unguarded between processes.
 
 - **A process is one writer.** The streams over a directory in one process,
   and the threads of one, share the lock and are not refused each other:

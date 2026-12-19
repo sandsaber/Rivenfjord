@@ -286,6 +286,16 @@ starts at 5 octaves and lacunarity 6. Run `cargo test -p voxel-core --test
 fastnoise_parity` from `rust/` to compare the vendored FastNoiseLite
 implementation with the reference samples.
 
+A compiled graph samples the noise of `Noise2D` and `Noise3D` four voxels
+at a time, and so do the noise and heightmap generators and the generator
+of the demo. The OpenSimplex2 noise of a `FastNoiseLite` or
+`ZN_FastNoiseLite` — plain, with its fractals and with the rotations of its
+coordinates — runs on lanes four wide that give the bits of the vendored
+crate. Other noise kinds, a domain warp and `FastNoise2` stay scalar. The
+lanes change no voxel: `cargo test -p voxel-core --test noise_lanes_parity`
+from `rust/` holds them to the crate and to the reference samples, and
+with them a block of a compiled graph takes about half the time.
+
 <a id="the-ports-first-model"></a>
 
 ### Compact graph API and visual editor

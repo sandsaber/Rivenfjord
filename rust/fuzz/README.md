@@ -53,8 +53,9 @@ shorter than eight bytes reaches the decoder alone.
 ## Maintain the starter inputs
 
 From `rust/`, run `cargo run -p voxel-core --example gen_fuzz_seeds`
-to rebuild the model, block and FastNoise2 trees: sixteen for each of
-`vox_parser`, `block_serializer` and `region_file`. Review changes under
+to rebuild the model, block and FastNoise2 trees: seventeen for
+`vox_parser`, one of them a root node of id -1, and sixteen for each of
+`block_serializer` and `region_file`. Review changes under
 `fuzz/seed_corpus/` before committing.
 
 Run `cargo test --manifest-path fuzz/Cargo.toml --test seeds` from `rust/`
