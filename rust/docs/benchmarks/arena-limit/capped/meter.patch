@@ -1,0 +1,28 @@
+--- a/tools/coast_bench_metrics.gd
++++ b/tools/coast_bench_metrics.gd
+@@ -23,6 +23,8 @@
+ var _gpu_file := ""
+ var _software := false
+ var _slow := 0
++var _over_18ms := 0
++var _over_25ms := 0
+ var _phase := ""
+ var _phases := []
+ var _phase_start := 0
+@@ -91,6 +93,8 @@
+ 		_phase = phase
+ 	frames.append(elapsed)
+ 	_slow += int(elapsed > 1000.0 / 60.0)
++	_over_18ms += int(elapsed > 18.0)
++	_over_25ms += int(elapsed > 25.0)
+ 	var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(_viewport)
+ 	var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(_viewport)
+ 	if gpu_ms > 0:
+@@ -293,6 +297,7 @@
+ 		"average_fps": frames.size() / maxf(elapsed, .000001),
+ 		"one_percent_low": _low(ordered, .01), "point_one_percent_low": _low(ordered, .001),
+ 		"lowest_rolling_1s_fps": _rolling(), "over_16_67ms": _slow,
++		"over_18ms": _over_18ms, "over_25ms": _over_25ms,
+ 		"frame_ms_p50_p95_p99_p999_max": quantiles(frames),
+ 		"gpu_ms_p50_p95_p99_p999_max": quantiles(gpu), "gpu_samples": gpu.size(),
+ 		"render_cpu_ms_p50_p95_p99_p999_max": quantiles(cpu), "render_cpu_samples": cpu.size(),

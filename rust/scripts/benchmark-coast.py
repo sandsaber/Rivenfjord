@@ -58,6 +58,9 @@ def options():
     parser.add_argument("--frame-cap", type=int, default=0,
                         help="Cap the game at this many frames per second, as a display of that rate does; "
                              "0 leaves it uncapped. The frame rate is then the cap: read the latencies.")
+    parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
+                        help="Environment variable of every trial's process, NAME=VALUE; repeatable. "
+                             "Each report names them under run.env. The runner keeps XDG_DATA_HOME and GODOT.")
     args = parser.parse_args()
     if args.output is None and not args.check_host:
         parser.error("--output is required for a measurement")
@@ -81,6 +84,10 @@ def options():
         parser.error("The legacy route takes no --frame-cap: measure it in a batch of its own")
     if not re.fullmatch("[a-zA-Z0-9_-]+", args.label):
         parser.error("Use letters, digits, underscores and hyphens for the label")
+    try:
+        args.env = environment(args.env)
+    except ValueError as exc:
+        parser.error(str(exc))
     args.watch_since = int(time.time()) if args.watch_amdgpu else None
     # Let the plotter refuse a batch cancelled before all planned trials finished.
     args.batch_id = uuid.uuid4().hex
@@ -112,6 +119,21 @@ def materialize(args, work):
             digest.update(path.relative_to(demo).as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return demo, {"demo_sha256": digest.hexdigest(), "library_sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
+
+
+def environment(items):
+    """The variables `--env` names, in the order given. They reach the process of every trial."""
+    variables = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(f"--env takes NAME=VALUE, not {item!r}")
+        if name in ("XDG_DATA_HOME", "GODOT"):
+            raise ValueError(f"--env cannot set {name}: the runner sets it for every trial")
+        if name in variables:
+            raise ValueError(f"--env names {name} twice")
+        variables[name] = value
+    return variables
 
 
 def duration(args, scenario):
@@ -187,7 +209,7 @@ def run_case(args, demo, metadata, scenario, size, repeat):
     cmd = command(args, scenario, size, demo)
     started = dt.datetime.now(dt.timezone.utc)
     with tempfile.TemporaryDirectory(prefix="coast-user-") as home:
-        env = dict(os.environ, XDG_DATA_HOME=home, GODOT=args.godot)
+        env = dict(os.environ, XDG_DATA_HOME=home, GODOT=args.godot, **args.env)
         timeout = duration(args, scenario) + args.warmup + 120
         trace = None
         if args.watch_amdgpu:
@@ -195,7 +217,8 @@ def run_case(args, demo, metadata, scenario, size, repeat):
                            resolution=size, repeat=repeat, requested_seconds=duration(args, scenario),
                            warmup_seconds=1 if scenario == "legacy" else args.warmup,
                            godot_process_check=not args.allow_shared_godot,
-                           extra_process_checks=len(args.exclude_process), requested_card=args.gpu_card)
+                           extra_process_checks=len(args.exclude_process), requested_card=args.gpu_card,
+                           env=args.env)
             trace = TrialTrace(args.output / slug, args.gpu_card, attempt, args.watch_since)
         try:
             with trace or nullcontext():
@@ -204,7 +227,8 @@ def run_case(args, demo, metadata, scenario, size, repeat):
                                         on_launch=trace.launch if trace else None)
                 run = dict(metadata, label=args.label, repeat=repeat, scenario=scenario,
                            watch_amdgpu=args.watch_amdgpu, godot_process_check=not args.allow_shared_godot,
-                           extra_process_checks=len(args.exclude_process), started_utc=started.isoformat(),
+                           extra_process_checks=len(args.exclude_process), env=args.env,
+                           started_utc=started.isoformat(),
                            platform=platform.platform(), args=cmd[cmd.index("--resolution"):],
                            planned_trials=args.planned_trials, batch_id=args.batch_id)
                 data, payload = read_report(args, log, scenario, size, code, started, slug, run)

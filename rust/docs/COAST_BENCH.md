@@ -65,6 +65,15 @@ overrides the packaged library and skips the build. The report records hashes
 of the native library and demo source. Never mix debug and release builds in
 one comparison.
 
+`--env NAME=VALUE` gives the process of every trial an environment
+variable, as `MALLOC_ARENA_MAX=2` in the
+[arena limit](#the-arena-limit-by-the-protocol-of-the-goals); repeat it for
+more. Each report names the variables under `run.env`, and so does the first
+record of its trace, so a trial that ran with one cannot be mistaken for a
+trial that did not. The runner keeps `XDG_DATA_HOME` and `GODOT` to itself.
+The plotter does not read the variables: one that changes what a trial
+measures belongs to a batch of its own and an output folder of its own.
+
 For a short functional check use `--repeats 1 --seconds 6 --endurance-seconds 35`
 and a single resolution. Reserve longer runs for thermal, memory and
 long-session testing. The runner defaults to 30 seconds for ordinary workloads
@@ -946,7 +955,221 @@ no object of the goal. The retention is for the host to remove: a server
 that runs for days on glibc can set `MALLOC_ARENA_MAX=2`, which in these
 trials took 153 to 165 MiB off RSS and, in single trials, cost p99 4.75
 against 5.03 ms and 871 against 861 FPS. The extension leaves the arena
-count to its host.
+count to its host. What the limit costs with two trials to a side, by the
+protocol of the goals, is the next section.
+
+### The arena limit by the protocol of the goals
+
+A record of 45 trials on `a3a0e292`, on 19 December 2026, stands after
+the single trials above: the limit against no limit, in one day, with
+two trials to a side of each workload in the lanes without a cap and
+at a cap, which were completed; the lane of endurance was not. Every trial
+ran in a new process on a private headless gamescope, 1920 × 1080 in
+Smooth mode, with two seconds of warm-up and a private data folder,
+through the runner, with `--env MALLOC_ARENA_MAX=2` on one side. The
+sides alternated for each workload in turn. The
+[record](benchmarks/arena-limit/README.md) holds every trial, the
+verdicts and what each ran against on the host.
+
+**The host was not reserved, and the rule of a quiet host was not
+met.** The desktop was in use, and its own programs took 0.9 to 1.3
+cores in 37 of the 45 trials, 1.4 to 1.6 in six and 2.5 to 2.6 in the
+first two. The one-minute load average before the launches was 1.07 to
+2.56, above 1.5 in 16 trials, and none of the 16 was repeated: a
+repetition would have run under the same desktop, which kept its load
+all through the record. The rule is therefore unmet in this record,
+and closing it takes the sixteen again on a host whose load average
+stays at 1.5 or less. No pair of the record ran on a quiet host. The
+other half of the rule holds: no recorded trial ran while a Godot of
+another session existed, and the runner stopped two trials at one, 2
+and 12 seconds into them, neither with a report. The differences
+between the sides therefore rest on the alternation, which gives both
+sides much the same background, and not on a reserved machine; the
+record's `trials.csv` has the background of every trial. Whether that
+background changes the cost is not established. Of the ten pairs
+without a cap one ran under 2.5 cores of other programs, the first
+pair of `edit`, and shows +2.3% of p99, inside the -0.5% to +11.2% of
+the nine that ran under 1.0 to 1.6 cores: one pair under a heavy
+background cannot say whether the limit costs more there. The levels
+are this day's on that desktop and are not
+compared with the third measurement's: `voxelize` ran at 362 to 377 FPS
+without the limit where that record had 459 to 463, for 367 to 369
+models in the 16 seconds against 377.
+
+#### Nothing accumulates
+
+| Trial | Loops | Verdict | RSS MiB, third loop | last loop | Rise a loop | FPS | p99 ms |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Without the limit, 180 s | 6 | pass | 939.3 | 942.5 | 1.03 | 865.9 | 4.62 |
+| Without the limit, 600 s | 20 | pass | 942.2 | 963.5 | 1.17 | 861.6 | 4.71 |
+| With the limit, 180 s | 6 | pass | 772.5 | 772.6 | 0.01 | 858.9 | 4.95 |
+| With the limit, 600 s | — | stopped at 131 s | — | — | — | — | — |
+
+"Rise a loop" is the least-squares rise of RSS over loops 3..N as
+[endurance-growth.py](../scripts/endurance-growth.py) gives it; without
+the meter's storage it is 0.24, 0.37 and -0.79 MiB. The three verdicts
+are beside the reports in the record.
+
+Without the limit RSS rose 21.3 MiB from the third loop to the twentieth
+of the 600 s trial, 1.25 a loop, where the third measurement rose 22.0
+over the same seventeen loops, 916.0 to 938.0. With the limit it stood at
+772.5 and 772.6 MiB at the third and the sixth loop, 166.8 MiB under the
+trial without it. That pair of 180 s trials is one to a side: the limit
+cost 0.8% of the FPS, 865.9 to 858.9, and 0.34 ms of p99, 4.62 to 4.95.
+
+**A GPU reset ended the lane.** At 16:01:44 EET, 131 seconds into the
+first trial of 600 seconds with the limit, `gfx_0.0.0` timed out under
+the game's process, the first line of the driver in the journal of that
+trial; the reset of the ring failed and a MODE2 reset of the device
+succeeded at 16:01:50. The compositor of the desktop lost its pageflip
+for 4.4 seconds and its OpenGL context with it. The GPU was at 60 °C and
+no Godot of another session existed. The
+[incident report](benchmarks/README.md#interrupted-arena-limit-trial)
+has the timeline. The runner stopped the trial and the batch, and the
+record stops there, as its plan said it would: the trial of 600 seconds
+with the limit of the first pair and the second pair of each side were
+not run, five trials, and whether they run is the owner's decision. A
+flat RSS over twenty loops with the limit is therefore not in this
+record; over the four loops of a 180 s trial it is, here and in the
+attribution above.
+
+#### Without a cap
+
+Two trials to a side for 16 seconds; `save` has four without the limit
+and two with it, its two batches. A cell gives its trials in the order
+they ran. Cost is the mean with the limit against the mean without it,
+and a positive value is worse in every column. Two trials to a side
+differ by at most 2.6% of p99 in the first three workloads and by 3.6%
+in `voxelize`; the record has the spread.
+
+| Workload | p50 ms, without | with | Cost | p95 ms, without | with | Cost | p99 ms, without | with | Cost | FPS, without | with | Cost |
+|---|---|---|---:|---|---|---:|---|---|---:|---|---|---:|
+| `edit` | 1.15 / 1.21 | 1.17 / 1.20 | +0.3% | 2.34 / 2.33 | 2.35 / 2.32 | +0.3% | 7.24 / 7.15 | 7.41 / 7.44 | +3.2% | 712.2 / 692.8 | 698.7 / 692.3 | +1.0% |
+| `collapse` | 1.34 / 1.35 | 1.35 / 1.36 | +0.7% | 4.24 / 4.16 | 4.27 / 4.17 | +0.4% | 5.93 / 5.89 | 6.07 / 5.92 | +1.5% | 548.2 / 553.4 | 543.1 / 543.9 | +1.3% |
+| `debris` | 1.35 / 1.35 | 1.35 / 1.35 | +0.4% | 3.93 / 3.83 | 3.99 / 4.11 | +4.3% | 5.30 / 5.33 | 5.59 / 5.54 | +4.8% | 570.7 / 574.4 | 563.3 / 558.7 | +2.0% |
+| `save` | 1.23 / 1.25 / 1.25 / 1.26 | 1.26 / 1.24 | +0.5% | 2.46 / 2.52 / 2.57 / 2.61 | 2.54 / 2.59 | +1.0% | 7.57 / 7.77 / 7.70 / 7.85 | 7.96 / 7.81 | +2.1% | 712.7 / 693.2 / 694.2 / 680.2 | 686.4 / 687.5 | +1.2% |
+| `voxelize` | 1.51 / 1.45 | 1.57 / 1.72 | +11.1% | 8.55 / 8.49 | 8.62 / 8.83 | +2.4% | 10.05 / 9.98 | 10.72 / 11.10 | +8.9% | 361.9 / 376.5 | 354.6 / 332.6 | +6.9% |
+
+| Workload | p99.9 ms, without | with | Cost | Longest frame ms, without | with | Cost | Worst second FPS, without | with | Cost |
+|---|---|---|---:|---|---|---:|---|---|---:|
+| `edit` | 8.95 / 8.17 | 8.83 / 9.03 | +4.3% | 10.96 / 10.21 | 11.02 / 10.18 | +0.2% | 648 / 616 | 626 / 671 | -2.6% |
+| `collapse` | 12.40 / 11.77 | 12.88 / 12.55 | +5.2% | 19.54 / 20.33 | 14.58 / 15.74 | -24.0% | 424 / 465 | 444 / 453 | -0.9% |
+| `debris` | 11.03 / 10.90 | 10.24 / 10.03 | -7.6% | 14.80 / 13.80 | 15.44 / 14.84 | +5.9% | 497 / 494 | 478 / 492 | +2.1% |
+| `save` | 9.12 / 9.58 / 9.87 / 9.65 | 9.65 / 9.78 | +1.7% | 10.62 / 15.27 / 11.55 / 10.67 | 12.34 / 13.36 | +6.9% | 665 / 598 / 610 / 577 | 637 / 630 | -3.4% |
+| `voxelize` | 14.40 / 13.69 | 14.93 / 14.82 | +5.9% | 14.85 / 15.10 | 16.12 / 15.54 | +5.7% | 309 / 339 | 286 / 285 | +11.9% |
+
+The limit leaves the median where it was, except the p50 of `voxelize`,
+and costs 1.0 to 2.0% of the FPS in four workloads. It costs the tail:
+p99 is higher with it in both trials of `edit`, `debris` and `voxelize`,
+and `voxelize` lost 6.9% of its FPS and 8.9% of its p99. Where the loss
+is made is the section on the jobs below.
+
+#### At a cap of 60
+
+Two trials to a side, on a copy of the demo whose meter counts the frames
+over 18 and 25 ms as well; the library is the same, and the record holds
+the patch of the copy (`capped/meter.patch`, five lines of
+`tools/coast_bench_metrics.gd`) and the demo hash it gives, which is the
+one in these reports. Settle is `collapse_to_idle`: ten cuts to idle in
+`collapse`, the staggered cuts and the fragments to idle in `debris`.
+
+| Workload | Settle p50 ms, without | with | Cost | Settle p95 ms, without | with | Cost | Frames over 18 ms, without | with | Frames over 25 ms, without | with | p99 ms, without | with | Cost | Longest frame ms, without | with |
+|---|---|---:|---:|---|---:|---:|---|---:|---|---:|---|---:|---:|---|---:|
+| `edit` | — | — | — | — | — | — | 1 / 0 | 1 / 1 | 0 / 0 | 0 / 0 | 17.07 / 16.99 | 16.92 / 16.92 | -0.6% | 18.49 / 17.17 | 18.01 / 18.30 |
+| `collapse` | 768.27 / 768.44 | 784.92 / 785.98 | +2.2% | 835.66 / 801.41 | 801.34 / 801.72 | -2.1% | 10 / 6 | 13 / 17 | 0 / 0 | 0 / 0 | 18.11 / 17.89 | 18.12 / 18.26 | +1.1% | 24.74 / 22.91 | 22.92 / 23.93 |
+| `debris` | 1368.21 / 1368.06 | 1351.29 / 1351.40 | -1.2% | 1368.28 / 1385.93 | 1352.72 / 1384.95 | -0.6% | 9 / 13 | 12 / 15 | 0 / 0 | 0 / 0 | 18.00 / 18.08 | 18.25 / 18.12 | +0.8% | 23.37 / 19.81 | 21.71 / 22.61 |
+| `save` | — | — | — | — | — | — | 1 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 16.93 / 16.93 | 16.99 / 16.93 | +0.1% | 19.35 / 17.36 | 17.95 / 17.20 |
+| `voxelize` | — | — | — | — | — | — | 110 / 134 | 135 / 140 | 0 / 0 | 0 / 0 | 19.14 / 19.32 | 19.29 / 19.26 | +0.2% | 20.19 / 19.76 | 20.03 / 20.35 |
+
+Settle is within 2.2% in both workloads that have one, and a cut is seen
+as soon as before: its latency at the 95th percentile is within 0.7% of
+the base in `edit`, `save` and `voxelize`. No trial had a frame over
+25 ms, so none lost a refresh of a 60 Hz display. The frames over 18 ms
+are more with the limit in `collapse` in both trials, 8 against 15 a
+trial on average, in `voxelize` in both, 122 against 138, and in `debris`
+in one of two, 11 against 14.
+
+#### The jobs on the workers
+
+A server sells none of the frame. What it does with the core is the work
+its viewers and its players ask: blocks loaded and meshed, cuts meshed,
+models baked, the world saved. The reports time that work on the worker
+threads. Without a cap where the row does not say otherwise; `save` has
+four trials without the limit and two with it.
+
+| Workload | Measure | Without the limit | With the limit | Cost of the limit |
+|---|---|---|---|---:|
+| `voxelize` | Models cut in 16 s | 367 / 369 | 357 / 352 | -3.7% |
+| `voxelize` | Mesh job of a cut, p50 ms | 3.17 / 3.28 | 3.76 / 3.73 | +16.0% |
+| `voxelize` | Bake of a model, p95 ms | 32.82 / 32.87 | 33.90 / 33.55 | +2.7% |
+| `voxelize` | Models cut in 16 s, at a cap of 60 | 352 / 338 | 330 / 333 | -3.9% |
+| `voxelize` | Mesh job of a cut, p50 ms, at a cap of 60 | 2.57 / 2.71 | 3.08 / 2.97 | +14.5% |
+| `collapse` | Mean job, ms | 1.061 / 1.027 | 1.167 / 1.171 | +12.0% |
+| `collapse` | Mean job, ms, at a cap of 60 | 0.969 / 0.940 | 1.049 / 1.006 | +7.7% |
+| `debris` | Mean job, ms | 1.151 / 1.174 | 1.209 / 1.264 | +6.4% |
+| `debris` | Mean job, ms, at a cap of 60 | 1.035 / 1.050 | 1.077 / 1.090 | +3.9% |
+| `save` | A save, p50 ms | 2.59 / 2.73 / 2.72 / 2.77 | 2.86 / 2.82 | +5.3% |
+| `save` | A reload, p50 ms | 13.25 / 13.90 / 14.10 / 14.36 | 13.93 / 14.66 | +2.8% |
+| `save` | Save and reload cycles in 16 s | 119 / 117 / 116 / 116 | 117 / 116 | -0.4% |
+| `edit` | Mesh job of a cut, p50 ms | 5.03 / 5.23 | 4.97 / 5.33 | +0.3% |
+| `edit` | Cuts in 16 s | 158 / 158 | 158 / 158 | +0.0% |
+
+"Mesh job of a cut" is `mesh_execution`, "bake of a model"
+`prepare_execution`, and "mean job" the `mean_execution_us` of the
+destruction queue over the trial. The work that a clock paces is the
+same with the limit: `edit` cut 158 times and meshed a cut as fast,
+and `endurance`, in its one pair of 180 s trials, cut 357 times in its
+six circuits both ways, loaded 74,234 blocks, built 37,182 meshes and
+ran a job 5.16 ms on average. The work that goes as fast as the actors
+are free did less: `voxelize` cut 3.7% fewer models. What the limit
+slows is the work of the workloads that keep the most threads busy, 4.7
+cores of the process at the median in `voxelize` and 2.3 in the collapses
+against 1.1 in `edit` and `save`: the mesh job of a cut in `voxelize` by
+16%, the jobs of a collapse by 12% and those of debris by 6%.
+
+#### Verdict
+
+The criterion set for the measurement: the limit is fit if, without a
+cap, the p99 of every workload is within 3% of the base, and, at a cap,
+no workload loses more than 10% of its settle or of its frames, read as
+the frames over 18 and 25 ms.
+
+It is not fit. Without a cap p99 is above the base by 3.2% in `edit`,
+4.8% in `debris` and 8.9% in `voxelize`; `collapse`, +1.5%, and `save`,
++2.1%, are within it. At a cap the settle is kept, and the frames over
+18 ms are more by 87.5% in `collapse`, 22.7% in `debris` and 12.7% in
+`voxelize`. What the limit buys is a flat RSS 166.8 MiB lower. Every
+difference here was measured under the load of that desktop, much the
+same for both sides of a pair; the rule of the quiet host was not met,
+and the record says what each trial ran against. The endurance lane is
+three trials of the eight planned: one pair without the limit, of 180
+and 600 seconds, and one trial of 180 seconds with it, so a flat RSS
+over twenty loops with the limit is not in this record.
+
+#### Recommendation
+
+The choice is the owner's; the numbers say:
+
+- **The demo: no limit.** Its frame is what it shows, and the limit costs
+  1.0 to 2.0% of the FPS of four workloads and 6.9% of the fifth, 1.5 to
+  8.9% of p99, and more frames over 18 ms at a cap.
+- **The extension: no `mallopt`.** `M_ARENA_MAX` is a setting of the whole
+  process, Godot's threads included, and what a game would pay for it is
+  above. The extension leaves the arena count to its host, as it did.
+- **A server on glibc: the limit in its own environment if its memory
+  is worth the jobs of the table above.** A server sells no frame, and
+  what it pays is on the workers: the mesh job of a cut in `voxelize`
+  16% longer and 3.7% fewer models in the time, the jobs of a collapse
+  12% longer, those of debris 6%, a save 5%; the paging and the cuts
+  that a clock paces are unchanged. What it buys is 166.8 MiB and a
+  flat RSS, shown over the four loops of one pair of 180 s trials here
+  and over loops 3 to 6 of the trial with the limit in the attribution
+  above. A run of days with the limit was not measured: its trial of
+  600 seconds is the one the GPU reset stopped.
+- **Not measured:** arena counts between 2 and the default, 4 or 8 among
+  them, which may keep most of the saving with less contention; the
+  limit for longer than 180 s, the 600 s trials included; and any of it
+  on a reserved host.
 
 ## Read and compare
 

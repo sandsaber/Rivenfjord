@@ -329,6 +329,56 @@ class BenchmarkGuard(unittest.TestCase):
             bench.options()
         self.assertIn("legacy route takes no --frame-cap", errors.getvalue())
 
+    def test_env_reaches_the_trial_process_and_its_report(self):
+        wrapper = self.root / "runner.sh"
+        wrapper.write_text("exit 0")
+        report = self.root / "coast-edit.json"
+        report.write_text(json.dumps(self.valid_report("edit")))
+        seen = []
+
+        def launch(cmd, env, *rest, **options):
+            seen.append(env)
+            return 0, f"COAST PASS edit \nCOAST REPORT {report}\n"
+
+        for extra in ([], ["--env", "MALLOC_ARENA_MAX=2", "--env", "TOKEN=a=b", "--env", "EMPTY="]):
+            output = self.root / f"out{len(seen)}"
+            output.mkdir()
+            args = [str(script), "--runner", str(wrapper), "--scenarios", "edit", "--repeats", "1",
+                    "--resolutions", "1920x1080", "--output", str(output), *extra]
+            with (patch.object(guard, "stop_signal", None),
+                  patch.object(bench.os, "environ", {"PATH": os.environ["PATH"], "MALLOC_ARENA_MAX": "8"}),
+                  patch.object(sys, "argv", args),
+                  patch.object(bench, "materialize", return_value=(self.root, {})),
+                  patch.object(bench, "run_process", side_effect=launch),
+                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                self.assertEqual(bench.main(), 0)
+            trial = json.loads((output / "candidate-edit-smooth-1920x1080-1.json").read_text())
+            env = seen[-1]
+            # The shell's value gives way to the asked one; the folder of the trial stays its own.
+            self.assertEqual(env["MALLOC_ARENA_MAX"], "2" if extra else "8")
+            self.assertNotEqual(env["XDG_DATA_HOME"], os.environ.get("XDG_DATA_HOME"))
+            self.assertEqual(env["GODOT"], "godot")
+            if extra:
+                self.assertEqual(trial["run"]["env"], {"MALLOC_ARENA_MAX": "2", "TOKEN": "a=b", "EMPTY": ""})
+                self.assertEqual([env[name] for name in ("TOKEN", "EMPTY")], ["a=b", ""])
+            else:
+                self.assertEqual(trial["run"]["env"], {})
+
+    def test_env_takes_a_named_variable_once_and_leaves_the_runner_its_own(self):
+        for item, message in (("MALLOC_ARENA_MAX", "NAME=VALUE"), ("=2", "NAME=VALUE"), ("2NAME=x", "NAME=VALUE"),
+                              ("A-B=x", "NAME=VALUE"), ("A B=x", "NAME=VALUE"),
+                              ("XDG_DATA_HOME=/tmp/shared", "cannot set XDG_DATA_HOME"),
+                              ("GODOT=/bin/false", "cannot set GODOT")):
+            with (patch.object(sys, "argv", [str(script), "--output", str(self.root), "--env", item]),
+                  redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit)):
+                bench.options()
+            self.assertIn(message, errors.getvalue())
+        # A name given twice would hide which value a report ran with.
+        with (patch.object(sys, "argv", [str(script), "--output", str(self.root), "--env", "A=1", "--env", "A=2"]),
+              redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit)):
+            bench.options()
+        self.assertIn("names A twice", errors.getvalue())
+
     def test_extraction_keeps_every_member_inside_the_destination(self):
         outside = self.root / "outside"
         outside.mkdir()

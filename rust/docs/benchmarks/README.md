@@ -23,13 +23,28 @@ screen before its colliders are built, and the demo draws the shaders of a
 publication while it loads. A cut on the wall is seen 16.6 ms after its
 request at a cap of 60, where the first measurement had 33.2 ms.
 
-The [third measurement](teardown-3/README.md) is the newest record: the
+The [third measurement](teardown-3/README.md) is the newest measurement
+against the goals: the
 collider of a cut is built in the frame that shows it, and the sixth goal
 is measured on the GPU. The script that judges `endurance` passes twenty
 loops, and resident memory rises 22 MiB in them without coming down. The
 record says that what grew was not known; it was attributed afterwards —
 the storage of the measurement and the arenas of glibc, nothing live — in
 the [guide](../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
+
+The [arena limit record](arena-limit/README.md) answers one question on
+`a3a0e292`: what `MALLOC_ARENA_MAX=2` costs, in the frame and in the jobs
+on the workers, by the protocol of the goals, two trials to a side. RSS
+stands 166.8 MiB lower and flat with the limit over the 180 s trial;
+without a cap p99 is 1.5 to 8.9% longer, a capped trial has more frames
+over 18 ms, and the mesh job of a cut in `voxelize` takes 16% longer. A
+GPU reset stopped its first trial of 600 seconds with the limit, so the
+lane of endurance is one pair of 180 s and 600 s without the limit and
+one trial of 180 s with it. The host was not reserved, and the rule of
+its load average was not met: sixteen trials began above 1.5 and were
+not repeated. The
+[guide](../COAST_BENCH.md#the-arena-limit-by-the-protocol-of-the-goals)
+has the verdict and the recommendation.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
 `54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
@@ -249,6 +264,62 @@ At 23:29:41 EET, a fifth host reset interrupted the
 [Godot 4.8 reserved window](godot-4.8/README.md#reserved-window) during
 collapse. Exploration and editing had already completed. The runner
 stopped immediately. No other Godot process had been detected.
+
+On 19 December 2026 at 16:01:44 EET, a sixth reset interrupted the
+[arena limit record](arena-limit/README.md#the-gpu-reset), 131 seconds
+into an endurance trial of 600 seconds on kernel 7.3.9. The subsection
+below has it in the form of the one above.
+
+### Interrupted arena limit trial
+
+The trial was the `endurance` workload of the
+[arena limit record](arena-limit/README.md) on `a3a0e292`: Smooth mode,
+1920 × 1080, on a private headless gamescope, `MALLOC_ARENA_MAX=2` in
+the launch environment, the first of the two trials of 600 seconds with
+the limit that the record planned. The launcher requested 600 seconds
+with a two-second warm-up, VSync off and no frame cap. Demo SHA-256
+`f6d5c8f1f821eec61a3b5e36d11ba8b89d9a9b6f678b01af791e6808c87b04f6` and
+native library SHA-256
+`983255eff1d16989d37d17b134b9b1c82f18d2c44908cf5fb539ed92104616a1`, as
+in every trial of the record.
+
+| Time on 19 December 2026 (EET) | Observation |
+|---|---|
+| 15:59:35 | The runner started the display wrapper and the trial, 30 seconds after the verdict of the 180 s trial with the limit had passed. |
+| 16:01:44 | AMDGPU reported a timeout on `gfx_0.0.0` (signaled 13324023, emitted 13324025) and named the game's process. No line of the driver precedes it in the journal of the trial. |
+| 16:01:44 | The driver dumped the state of its blocks, wrote a device coredump file and began the reset of the ring. |
+| 16:01:46 | `MES failed to respond to msg=RESET`: the reset of the ring failed, and the driver began a full GPU reset. |
+| 16:01:46 | The runner's monitor read the fault in the journal and stopped its child, 131.4 seconds after the launch. The batch exited with status 1. |
+| 16:01:47 to 16:01:50 | `kwin_wayland`, the compositor of the desktop, reported a pageflip timeout four times. |
+| 16:01:48 to 16:01:50 | `MES failed to respond to msg=REMOVE_QUEUE` twice, then `failed to halt cp gfx`. |
+| 16:01:50 | MODE2 reset. `GPU reset(2) succeeded!`, then `device wedged, but no recovery needed`. |
+| 16:01:50 | The pageflip of the desktop arrived, 4,397 ms after its commit; the compositor logged its GPU as wedged and could not make its OpenGL context current. |
+| 16:01:50 to 16:01:54 | Three timeouts of `sdma0` followed, each ending in `Ring sdma0 reset succeeded`. |
+| 16:01:54 | The last line of the compositor about it. It has logged no pageflip timeout since. |
+
+**What is recorded.** The trace of the trial with the kernel event, its
+console line and its 132 readings of the GPU, in
+`endurance/measurements.zip` of the record under `stopped/`: 67% busy on
+average and at most 62 °C at the edge; in its last two readings 97 and
+99% busy at 60 and 59 °C; 2,259 MiB of video memory in its last. **What
+is not.** No frame rate, no circuit and no sample of the meter: the
+trial was stopped 131 seconds in and wrote no report. The device coredump
+of the driver lives in sysfs for minutes and was not copied in time. The
+output of the display wrapper went with its temporary folder.
+
+The evidence does not identify a cause. The timeout is on `gfx_0.0.0`,
+as the fourth reset's was, and names the game's process, where the first
+three named `kwin_wayland`. The first sign in the readings of the trial
+is in its last four seconds, where the busy percentage of the device rose
+from 65 to 99%: the count covers the whole card, and nothing says what
+filled it. The GPU was at 60 °C and 67% busy on average, where the three
+endurance trials before it had at most 63 °C and 66 to 67%; no other
+Godot process existed. It is the first reset of this boot, which began
+on 16 December with kernel 7.3.9; the second and third goal measurements
+ran on that kernel without one. The record stops at that trial, as its
+plan provided. The three trials of 600 seconds and the two of 180 seconds
+that remain in its lane wait for the owner's decision on more GPU load
+on this host.
 
 ## Headless endurance and memory
 
