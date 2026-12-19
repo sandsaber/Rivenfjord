@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
+    Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
 };
 use std::time::{Duration, Instant};
 
@@ -41,15 +41,27 @@ static REGION_REGISTRY: OnceLock<Mutex<RegionRegistry>> = OnceLock::new();
 // and the entry's open file holds the lock. The last writer to leave closes
 // the file under the registry's mutex, so a writer arriving at once is not
 // refused by a lock on its way out.
-type WorldWriterRegistry = HashMap<PathBuf, WorldWriterEntry>;
-static WORLD_WRITERS: OnceLock<Mutex<WorldWriterRegistry>> = OnceLock::new();
+#[derive(Default)]
+struct WorldWriterRegistry {
+    /// By the canonical path of the world's lock file.
+    entries: Mutex<HashMap<PathBuf, WorldWriterEntry>>,
+    /// Wakes the threads waiting for the end of a taking of a world
+    /// ([`WorldWriterEntry::Taking`]).
+    settled: Condvar,
+}
 
-struct WorldWriterEntry {
-    /// The writers alive in this process that name the entry.
-    users: usize,
-    /// The lock file: the lock is held while it is open, and goes when it
-    /// closes.
-    _file: std::fs::File,
+static WORLD_WRITERS: OnceLock<WorldWriterRegistry> = OnceLock::new();
+
+enum WorldWriterEntry {
+    /// A thread of this process takes the world and has not finished: it has
+    /// the lock, or asks for it, and its entry is not the world's yet. The
+    /// other threads of the process wait for the end of that
+    /// ([`WorldWriter::acquire`]), and are not refused by the lock it holds
+    /// meanwhile, which is their own process's.
+    Taking,
+    /// This process has the world: the writers alive that name the entry,
+    /// and the lock file, open with its lock.
+    Held { users: usize, _file: std::fs::File },
 }
 
 /// How long a lock another holder has is asked for again before a writer is
@@ -78,15 +90,162 @@ fn canonical_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Another holder of a lock this process has, if it has it.
-fn registry_user(lock_path: &Path) -> Option<PathBuf> {
-    let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
-    let key = canonical_path(lock_path);
-    registry.get_mut(&key).map(|entry| {
-        entry.users += 1;
-        key
-    })
+/// Open the lock file of a world, making it if the world has none, and
+/// leaving what it holds.
+fn open_lock_file(lock_path: &Path) -> Result<std::fs::File, RegionError> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|error| RegionError::Io(format!("open {}: {error}", lock_path.display())))
+}
+
+/// Lock `file` exclusively, without waiting, and ask for it again until
+/// `deadline` while another holder has it: [`RegionError::Locked`] then,
+/// asked at least once, and [`RegionError::Io`] for a file system that
+/// refuses the lock.
+fn lock_exclusive(
+    file: &std::fs::File,
+    regions_directory: &Path,
+    lock_path: &Path,
+    deadline: Instant,
+) -> Result<(), RegionError> {
+    loop {
+        match try_lock_exclusive(file) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(RegionError::Locked(format!(
+                        "another process writes {}: its lock {} is held",
+                        regions_directory.display(),
+                        lock_path.display()
+                    )));
+                }
+                std::thread::sleep(LOCK_RETRY_PAUSE);
+            }
+            Err(error) => {
+                return Err(RegionError::Io(format!(
+                    "lock {}: {error}",
+                    lock_path.display()
+                )));
+            }
+        }
+    }
+}
+
+/// The takings of worlds a test holds: the thread taking such a world is
+/// held between its lock and its entry in the registry
+/// ([`pause_after_lock`]), by the directory of its region files as the
+/// taking was asked for. Empty while no test holds a taking.
+#[cfg(test)]
+static TAKE_PAUSE: OnceLock<(Mutex<HashMap<PathBuf, TakePause>>, Condvar)> = OnceLock::new();
+
+#[cfg(test)]
+struct TakePause {
+    /// The taking holds the lock, and is held.
+    paused: bool,
+    /// The taking goes on to its entry in the registry.
+    resume: bool,
+    /// The taking ends here, as a thread that is gone has: it panics.
+    abort: bool,
+}
+
+/// Hold the taking of the world a test named between its lock and its entry
+/// in the registry, until the test lets it go or ends it.
+#[cfg(test)]
+fn pause_after_lock(regions_directory: &Path) {
+    let Some((state, signal)) = TAKE_PAUSE.get() else {
+        return;
+    };
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        match state.get_mut(regions_directory) {
+            Some(pause) if pause.resume => return,
+            Some(pause) => {
+                let abort = pause.abort;
+                if !abort {
+                    pause.paused = true;
+                    signal.notify_all();
+                }
+                if abort {
+                    // Ended once: a taking of the world that comes after it
+                    // goes on.
+                    state.remove(regions_directory);
+                    drop(state);
+                    panic!("the test ends the taking here");
+                }
+            }
+            None => return,
+        }
+        state = signal.wait(state).unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+/// The taking of a world by one thread of this process that is not finished.
+/// Its entry stands in the registry ([`WorldWriter::acquire`]) from before
+/// the thread asks for the lock to its end ([`Taking::publish`]), and the
+/// other threads of the process wait for that meanwhile. Dropped unfinished,
+/// as by a thread that is gone on the way, it withdraws the entry and wakes
+/// those waiting: none of them waits for a thread that is gone.
+struct Taking {
+    key: PathBuf,
+    /// The taking ended as it was meant to: nothing is left to withdraw.
+    finished: bool,
+}
+
+impl Taking {
+    fn new(key: PathBuf) -> Self {
+        Self {
+            key,
+            finished: false,
+        }
+    }
+
+    /// End the taking with the lock taken through `file`: the entry is the
+    /// world's from now on, held by the one writer this makes, and the
+    /// threads waiting for the taking are woken to find it.
+    fn publish(mut self, registry: &WorldWriterRegistry, file: std::fs::File) -> WorldWriter {
+        let mut entries = registry
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // The entry is this taking's until it is finished: no other thread
+        // changes it.
+        if let Some(entry) = entries.get_mut(&self.key) {
+            *entry = WorldWriterEntry::Held {
+                users: 1,
+                _file: file,
+            };
+        }
+        drop(entries);
+        registry.settled.notify_all();
+        self.finished = true;
+        WorldWriter {
+            key: std::mem::take(&mut self.key),
+        }
+    }
+}
+
+impl Drop for Taking {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let registry = WORLD_WRITERS.get_or_init(WorldWriterRegistry::default);
+        let mut entries = registry
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Only the taking that is not finished is withdrawn: published, the
+        // entry is the world's.
+        if matches!(entries.get(&self.key), Some(WorldWriterEntry::Taking)) {
+            entries.remove(&self.key);
+        }
+        drop(entries);
+        registry.settled.notify_all();
+    }
 }
 
 impl WorldWriter {
@@ -99,87 +258,104 @@ impl WorldWriter {
     /// lock taken, the region files of the world this process had open are
     /// marked to be read again ([`discard_open_regions_of`]): they were
     /// opened while another process could write it.
+    ///
+    /// A thread of this process that takes the world is in the registry from
+    /// before it asks for the lock, and until its entry is the world's.
+    /// Another thread of the process that comes meanwhile waits for the end
+    /// of that taking, and is not answered that another process writes the
+    /// world by the lock of its own. The wait ends with the taking: with the
+    /// lock, the thread is another holder of it; without, it asks for the
+    /// lock itself, in what is left of its own [`LOCK_RETRY_TIME`]. The lock
+    /// file is made first, and the path it resolves to is the key of the
+    /// entry: a world reached under two paths is one lock file and one
+    /// entry, and a lock file that cannot be resolved once it is made is
+    /// [`RegionError::Io`], for under another path it would be a second
+    /// entry, by which the process refuses itself.
     fn acquire(regions_directory: &Path) -> Result<Self, RegionError> {
         let lock_path = regions_directory.join(LOCK_FILE_NAME);
         std::fs::create_dir_all(regions_directory).map_err(|error| {
             RegionError::Io(format!("create {}: {error}", regions_directory.display()))
         })?;
+        // Made before anything is asked of the registry, so that the path
+        // the file resolves to is the key of its entry: every thread of this
+        // process names the one file by the one path, by whichever path it
+        // came. Under two paths a world would be two entries, and a thread
+        // would be refused by its own process as by another one.
+        drop(open_lock_file(&lock_path)?);
+        let key = std::fs::canonicalize(&lock_path).map_err(|error| {
+            RegionError::Io(format!("resolve {}: {error}", lock_path.display()))
+        })?;
+        // The asking begins here, and is not begun again by a thread that
+        // waits for another taking: twenty threads behind one that ends
+        // without the lock are answered in the time of one asking.
         let deadline = Instant::now() + LOCK_RETRY_TIME;
-        let file = loop {
-            if let Some(key) = registry_user(&lock_path) {
-                return Ok(Self { key });
-            }
-            // Locked outside the registry's mutex, through a file of this
-            // thread's own: a lock that is held holds no other world's
-            // writer up.
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&lock_path)
-                .map_err(|error| {
-                    RegionError::Io(format!("open {}: {error}", lock_path.display()))
-                })?;
-            match try_lock_exclusive(&file) {
-                Ok(()) => break file,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    // Closed here, without a lock.
-                    drop(file);
-                    if Instant::now() >= deadline {
-                        return Err(RegionError::Locked(format!(
-                            "another process writes {}: its lock {} is held",
-                            regions_directory.display(),
-                            lock_path.display()
-                        )));
-                    }
-                    std::thread::sleep(LOCK_RETRY_PAUSE);
+        let registry = WORLD_WRITERS.get_or_init(WorldWriterRegistry::default);
+        let intent = loop {
+            let mut entries = registry
+                .entries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match entries.get_mut(&key) {
+                // Another holder of the lock this process has.
+                Some(WorldWriterEntry::Held { users, .. }) => {
+                    *users += 1;
+                    return Ok(Self { key });
                 }
-                Err(error) => {
-                    return Err(RegionError::Io(format!(
-                        "lock {}: {error}",
-                        lock_path.display()
-                    )));
+                // A thread of this process takes the world: its end is
+                // waited for.
+                Some(WorldWriterEntry::Taking) => {}
+                None => {
+                    // The intent. The file opened above is not the taking's:
+                    // the lock is asked for through one opened after it.
+                    let intent = Taking::new(key.clone());
+                    entries.insert(key.clone(), WorldWriterEntry::Taking);
+                    drop(entries);
+                    break intent;
                 }
             }
+            entries = registry
+                .settled
+                .wait(entries)
+                .unwrap_or_else(PoisonError::into_inner);
         };
+        // Asked outside the registry's mutex, through a file of this thread's
+        // own: a lock that is held holds no other world's writer up. Opened
+        // after the intent, so that a thread unwinding on the way closes it
+        // before the intent withdraws the entry: the threads waiting find no
+        // lock left by a thread that is gone.
+        let file = open_lock_file(&lock_path)?;
+        if let Err(error) = lock_exclusive(&file, regions_directory, &lock_path, deadline) {
+            // Closed first, and the intent withdrawn next: the threads
+            // waiting for this taking ask for the lock themselves.
+            drop(file);
+            drop(intent);
+            return Err(error);
+        }
         // This process is the writer from here on, and was not before the
         // lock was taken: no stream of it holds the world open for writing.
         // What it has open, it opened to read, while another process could
         // write the world. Closed before the entry is there for the other
         // threads of this process to write through.
+        #[cfg(test)]
+        pause_after_lock(regions_directory);
         discard_open_regions_of(regions_directory);
-        let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
-        // A world reached under two paths, such as its `regions/` opened as
-        // a world of its own, is one lock file, and so one entry.
-        let key = canonical_path(&lock_path);
-        if let Some(entry) = registry.get_mut(&key) {
-            // The file locked above is closed here, with its lock.
-            entry.users += 1;
-            return Ok(Self { key });
-        }
-        registry.insert(
-            key.clone(),
-            WorldWriterEntry {
-                users: 1,
-                _file: file,
-            },
-        );
-        Ok(Self { key })
+        Ok(intent.publish(registry, file))
     }
 }
 
 impl Drop for WorldWriter {
     fn drop(&mut self) {
-        let registry = WORLD_WRITERS.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut registry = registry.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = registry.get_mut(&self.key) {
-            entry.users -= 1;
-            if entry.users == 0 {
+        let registry = WORLD_WRITERS.get_or_init(WorldWriterRegistry::default);
+        let mut entries = registry
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(WorldWriterEntry::Held { users, .. }) = entries.get_mut(&self.key) {
+            *users -= 1;
+            if *users == 0 {
                 // Closed under the registry's mutex: the lock is gone before
                 // a writer that arrives next looks for it.
-                drop(registry.remove(&self.key));
+                drop(entries.remove(&self.key));
             }
         }
     }
@@ -504,7 +680,11 @@ impl RegionFilesStream {
     /// not written without the lock.
     ///
     /// The streams of one process share the lock: a world has one writer,
-    /// and the threads of a process are synchronized in memory. A process
+    /// and the threads of a process are synchronized in memory. A thread
+    /// that takes the world while another thread of its process does is
+    /// answered nothing of the lock that one holds meanwhile: it waits for
+    /// the end of that taking, and is another holder of the lock.
+    /// A process
     /// that only reads takes nothing, is refused nothing, and writes
     /// nothing: its flush writes nothing either, and it reads each region
     /// file by the table it read when it opened the file. Taking the world
@@ -1503,20 +1683,21 @@ fn map_region_error(error: RegionError, path: &Path) -> VoxelStreamError {
 mod tests {
     use super::{
         flush_all, format_for_block, open_shared_region, region_identity_path_with,
-        RegionFilesStream, RegionKey, LOCK_FILE_NAME, REGION_REGISTRY, REGION_SIZE, WORLD_WRITERS,
+        try_lock_exclusive, RegionFilesStream, RegionKey, TakePause, WorldWriter, WorldWriterEntry,
+        LOCK_FILE_NAME, LOCK_RETRY_TIME, REGION_REGISTRY, REGION_SIZE, TAKE_PAUSE, WORLD_WRITERS,
     };
     use crate::math::Vector3i;
     use crate::storage::{Allocator, ChannelId, VoxelBuffer};
     use crate::streams::compressed_data::Compression;
     use crate::streams::region::forest_meta::{RegionForestMeta, META_FILE_NAME};
-    use crate::streams::region::RegionFile;
+    use crate::streams::region::{RegionError, RegionFile};
     use crate::streams::{
         LoadResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream, VoxelStreamError,
     };
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{mpsc, Arc, Barrier};
+    use std::sync::{mpsc, Arc, Barrier, PoisonError};
     use std::time::{Duration, Instant};
 
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
@@ -1619,6 +1800,128 @@ mod tests {
         let result =
             stream.load_voxel_block(VoxelLoadQuery::new(&mut block, position, lod_index))?;
         Ok((result, block))
+    }
+
+    /// The writers alive in this process that name the entry of the lock
+    /// file `key` in the registry, if the process has the world.
+    fn writers_of(key: &Path) -> Option<usize> {
+        let registry = WORLD_WRITERS.get_or_init(Default::default);
+        let entries = registry
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match entries.get(key) {
+            Some(WorldWriterEntry::Held { users, .. }) => Some(*users),
+            _ => None,
+        }
+    }
+
+    /// Whether the registry has no entry for the lock file `key`: no writer
+    /// of this process names it, and no taking of it stands.
+    fn world_is_free(key: &Path) -> bool {
+        let registry = WORLD_WRITERS.get_or_init(Default::default);
+        let entries = registry
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        !entries.contains_key(key)
+    }
+
+    /// How long a test waits for a thread it started, or for a taking of a
+    /// world to be held: a thread that waits for ever answers nothing,
+    /// however long it is given.
+    const THREAD_LIMIT: Duration = Duration::from_secs(10);
+
+    /// A test's hold on the taking of one world: the thread taking it is
+    /// held with the lock and without its entry in the registry, from
+    /// [`Self::wait_until_held`] to [`Self::release`] or [`Self::abort`],
+    /// and is let go when the hold is dropped.
+    struct HeldTaking {
+        world: PathBuf,
+    }
+
+    impl HeldTaking {
+        /// Hold the next taking of the world whose region files are asked
+        /// for in `world`, by the path the taking is asked by.
+        fn new(world: &Path) -> Self {
+            let (state, _) = TAKE_PAUSE.get_or_init(Default::default);
+            state.lock().unwrap_or_else(PoisonError::into_inner).insert(
+                world.to_path_buf(),
+                TakePause {
+                    paused: false,
+                    resume: false,
+                    abort: false,
+                },
+            );
+            Self {
+                world: world.to_path_buf(),
+            }
+        }
+
+        /// Wait until the taking holds the lock of the world.
+        fn wait_until_held(&self) {
+            let (state, signal) = TAKE_PAUSE.get().unwrap();
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            let deadline = Instant::now() + THREAD_LIMIT;
+            while !state.get(&self.world).is_some_and(|pause| pause.paused) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    panic!(
+                        "no taking of {} was held in {THREAD_LIMIT:?}",
+                        self.world.display()
+                    );
+                }
+                (state, _) = signal
+                    .wait_timeout(state, left)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+
+        /// Let the taking go on to its entry in the registry.
+        fn release(&self) {
+            let (state, signal) = TAKE_PAUSE.get().unwrap();
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(pause) = state.get_mut(&self.world) {
+                pause.resume = true;
+            }
+            signal.notify_all();
+        }
+
+        /// End the taking where it is held, as a thread that is gone does:
+        /// the thread taking the world panics.
+        fn abort(&self) {
+            let (state, signal) = TAKE_PAUSE.get().unwrap();
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(pause) = state.get_mut(&self.world) {
+                pause.abort = true;
+            }
+            signal.notify_all();
+        }
+    }
+
+    impl Drop for HeldTaking {
+        fn drop(&mut self) {
+            self.release();
+            let (state, _) = TAKE_PAUSE.get().unwrap();
+            state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.world);
+        }
+    }
+
+    /// Start a thread that answers `work` on a channel, and wait five times
+    /// as long as a lock is asked for again: the channel, and what the thread
+    /// answered meanwhile, `None` while it is still at work.
+    fn answer_in_the_meantime<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> (mpsc::Receiver<T>, Option<T>) {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        let answered = receiver.recv_timeout(5 * LOCK_RETRY_TIME).ok();
+        (receiver, answered)
     }
 
     #[test]
@@ -3064,13 +3367,8 @@ mod tests {
             stream.flush().unwrap();
         }
         drop(streams);
-        let key = std::fs::canonicalize(directory.join(LOCK_FILE_NAME)).unwrap();
-        let registry = WORLD_WRITERS.get_or_init(Default::default);
         assert!(
-            !registry
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains_key(&key),
+            world_is_free(&std::fs::canonicalize(directory.join(LOCK_FILE_NAME)).unwrap()),
             "the lock outlived the streams that held it"
         );
         let reopened = RegionFilesStream::new(directory);
@@ -3083,6 +3381,212 @@ mod tests {
                 index as u64 + 1
             );
         }
+    }
+
+    /// A thread of this process has the lock of a world and is put out by the
+    /// scheduler before its entry is in the registry: the lock it holds is
+    /// this process's own, and not another process's. A second thread saving
+    /// into the world is answered nothing for longer than a lock is asked for
+    /// again, and its save goes through once the first thread is done.
+    #[test]
+    fn lock_taken_by_a_thread_of_the_process_is_waited_for_and_not_refused() {
+        let dir = TestDir::new();
+        let first = RegionFilesStream::new(dir.path().to_path_buf());
+        let hold = HeldTaking::new(&first.regions_directory);
+        let taker = std::thread::spawn(move || first.lock_for_writing());
+        hold.wait_until_held();
+
+        let second = RegionFilesStream::new(dir.path().to_path_buf());
+        let (receiver, answered) = answer_in_the_meantime(move || {
+            save(&second, Vector3i::new(1, 0, 0), 0, &sample_block(2))
+        });
+        assert!(
+            answered.is_none(),
+            "the second thread was answered while the first held the lock and no entry: {answered:?}"
+        );
+        hold.release();
+        receiver
+            .recv_timeout(THREAD_LIMIT)
+            .expect("the second thread was answered nothing once the taking ended")
+            .unwrap_or_else(|error| panic!("the save after the taking: {error}"));
+        taker.join().unwrap().unwrap();
+        drop(hold);
+
+        let reopened = RegionFilesStream::new(dir.path().to_path_buf());
+        let (result, block) = load(&reopened, Vector3i::new(1, 0, 0), 0).unwrap();
+        assert_eq!(result, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 2);
+    }
+
+    /// A world reached under two paths is one lock file, and one entry, while
+    /// it is being taken too: the thread that comes by the other path finds
+    /// the taking, is answered nothing for longer than a lock is asked for
+    /// again, waits for the end of the taking, and is another holder of the
+    /// one lock.
+    #[cfg(unix)]
+    #[test]
+    fn lock_taken_under_one_path_is_waited_for_under_its_alias() {
+        let dir = TestDir::new();
+        let world = dir.path().join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&world, &alias).unwrap();
+        let hold = HeldTaking::new(&alias);
+        let taker = {
+            let alias = alias.clone();
+            std::thread::spawn(move || WorldWriter::acquire(&alias))
+        };
+        hold.wait_until_held();
+
+        let key = world.canonicalize().unwrap().join(LOCK_FILE_NAME);
+        let (receiver, answered) = answer_in_the_meantime(move || WorldWriter::acquire(&world));
+        assert!(
+            answered.is_none(),
+            "the thread by the other path was answered while the first held the lock and no entry: {answered:?}"
+        );
+        hold.release();
+        let taken = receiver
+            .recv_timeout(THREAD_LIMIT)
+            .expect("the thread by the other path was answered nothing once the taking ended")
+            .expect("the world was refused to the thread that waited for the taking");
+        let taken_first = taker.join().unwrap().unwrap();
+        assert_eq!(
+            taken.key, key,
+            "the thread by the other path named another entry"
+        );
+        assert_eq!(taken_first.key, key, "the first thread named another entry");
+        assert_eq!(writers_of(&key), Some(2), "two paths made two entries");
+        drop((taken, taken_first, hold));
+        assert!(
+            world_is_free(&key),
+            "the lock outlived the writers that held it"
+        );
+    }
+
+    /// A thread that is gone while it takes a world, with the lock and
+    /// without its entry in the registry, takes its intent with it: the
+    /// thread waiting for the end of that taking is not left waiting, and
+    /// takes the world itself.
+    #[test]
+    fn lock_taken_by_a_thread_that_is_gone_is_taken_by_the_one_waiting_for_it() {
+        let dir = TestDir::new();
+        let hold = HeldTaking::new(dir.path());
+        let taker = {
+            let world = dir.path().to_path_buf();
+            std::thread::spawn(move || WorldWriter::acquire(&world))
+        };
+        hold.wait_until_held();
+
+        let (sender, receiver) = mpsc::channel();
+        let waiting = {
+            let world = dir.path().to_path_buf();
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(WorldWriter::acquire(&world));
+            })
+        };
+        // The thread is at its waiting.
+        std::thread::sleep(10 * LOCK_RETRY_TIME);
+        hold.abort();
+        let gone = taker.join().unwrap_err();
+        assert_eq!(
+            gone.downcast_ref::<&str>(),
+            Some(&"the test ends the taking here"),
+            "the taker ended otherwise than the test ended it"
+        );
+
+        let taken = receiver
+            .recv_timeout(THREAD_LIMIT)
+            .expect("the thread waiting for a taking that is gone was answered nothing")
+            .expect("the world was refused to the thread that waited for a taking that is gone");
+        let key = dir.path().canonicalize().unwrap().join(LOCK_FILE_NAME);
+        assert_eq!(writers_of(&key), Some(1));
+        // The lock is the waiting thread's: a second process is refused, and
+        // saves once the thread closed the world.
+        let (printed, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            dir.path(),
+        );
+        assert_eq!(code, Some(3), "the child printed: {printed}");
+        drop((taken, hold, waiting));
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            dir.path(),
+        );
+        assert_eq!(code, Some(0), "the child printed: {printed}");
+    }
+
+    /// A world another holder has is refused to the threads that wait for a
+    /// taking of it too, each in the time of one asking: the taking they
+    /// waited for ends without the lock, and they ask for it themselves.
+    /// Nothing of the takings stays behind. The holder here is a lock this
+    /// test took through a file of its own, which the registry does not
+    /// know: to the taking it is what another process is.
+    #[test]
+    fn lock_held_by_another_is_refused_to_the_threads_waiting_for_a_taking_too() {
+        const THREADS: usize = 4;
+
+        let dir = TestDir::new();
+        let streams: Vec<Arc<RegionFilesStream>> = (0..THREADS)
+            .map(|_| Arc::new(RegionFilesStream::new(dir.path().to_path_buf())))
+            .collect();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.path().join(LOCK_FILE_NAME))
+            .unwrap();
+        try_lock_exclusive(&held).unwrap();
+        let key = dir.path().canonicalize().unwrap().join(LOCK_FILE_NAME);
+
+        let (sender, receiver) = mpsc::channel();
+        let start = Arc::new(Barrier::new(THREADS));
+        let threads: Vec<_> = streams
+            .iter()
+            .map(|stream| {
+                let stream = stream.clone();
+                let start = start.clone();
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    let _ = sender.send(stream.lock_for_writing());
+                })
+            })
+            .collect();
+        let refused_at = Instant::now();
+        for _ in 0..THREADS {
+            let answer = receiver
+                .recv_timeout(THREAD_LIMIT)
+                .expect("a thread waiting for a taking of the world was answered nothing");
+            assert!(
+                matches!(answer, Err(RegionError::Locked(_))),
+                "a thread was answered otherwise: {answer:?}"
+            );
+        }
+        let refused_in = refused_at.elapsed();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(
+            world_is_free(&key),
+            "the intent of a taking that ended without the lock stayed in the registry"
+        );
+
+        // The holder lets the world: the threads take it, and are its writers together.
+        drop(held);
+        for stream in &streams {
+            stream.lock_for_writing().unwrap();
+        }
+        assert_eq!(writers_of(&key), Some(THREADS));
+        drop(streams);
+        assert!(
+            world_is_free(&key),
+            "the lock outlived the streams that held it"
+        );
+        eprintln!("lock: {THREADS} threads waiting for a taking of a world another holder has were refused in {refused_in:?}");
     }
 
     #[test]
