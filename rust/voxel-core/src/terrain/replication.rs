@@ -7,7 +7,12 @@
 //!   snapshot of each edited block in that box whose revision the peer has
 //!   not had yet. A block the generator makes is never sent: the client makes
 //!   it the same way. The bytes of a block are made once per revision, for
-//!   every peer it goes to.
+//!   every peer it goes to: they are kept for the peers that have yet to be
+//!   shown the block while they are at most 65,536 blocks taking at most
+//!   64 MiB, as a client's cache does, and are made again for each peer past
+//!   either. The server waits to show a peer the blocks of its area until the
+//!   peer is removed ([`ReplicationServer::remove_peer`]), which its
+//!   transport must do when it leaves.
 //! - The **client** takes a snapshot through [`ReplicationClient`]. A block
 //!   its terrain holds is written in place. One it does not hold yet is kept
 //!   in a cache that answers the terrain's loads before its own stream, so
@@ -75,6 +80,14 @@ const MAX_RECORDED_CHANGES: usize = 1 << 16;
 /// shown them. A block is serialized once per revision, whatever the number
 /// of peers; past this many waiting at once, it is once per peer again.
 const MAX_KEPT_PAYLOADS: usize = MAX_RECORDED_CHANGES;
+
+/// What those bytes may take together. A compressed block is tens of KiB, so
+/// by count alone they would grow past a gigabyte, and a peer that is never
+/// removed waits for its blocks for good: as a client's cache takes no more
+/// than [`DEFAULT_CLIENT_CACHE_BYTES`], neither do they. Past the bound
+/// nothing more is kept, and a block is serialized again for each peer, as
+/// past [`MAX_KEPT_PAYLOADS`].
+const MAX_KEPT_PAYLOAD_BYTES: usize = DEFAULT_CLIENT_CACHE_BYTES;
 
 /// A serialized block snapshot: one LOD0 block in the v4 serializer bytes
 /// (the same envelope region files store), with its server-side revision.
@@ -596,7 +609,9 @@ impl VoxelStream for RemoteBlockStream {
 
 /// Server-side replication state: one interest box per peer, the edited
 /// blocks the terrain holds, which of them each peer was sent, and the bytes
-/// of the blocks a peer was sent that another has yet to be.
+/// of the blocks a peer was sent that another has yet to be. Those bytes are
+/// bounded in blocks and in what they take, for a peer that is never removed
+/// waits for its blocks for good.
 ///
 /// A poll does not walk the terrain. The edited blocks are looked for once
 /// after each change of the terrain, and what changed since is kept for the
@@ -615,10 +630,13 @@ pub struct ReplicationServer {
     /// they were made for. The first poll that sends a block at a revision
     /// makes them; the polls for the other peers take them, until no peer has
     /// yet to be shown the block at it.
-    payloads: HashMap<Vector3i, KeptPayload>,
+    payloads: KeptPayloads,
     /// The most blocks whose bytes are kept at once: [`MAX_KEPT_PAYLOADS`],
     /// which a test lowers.
     max_kept_payloads: usize,
+    /// The most those bytes may take together: [`MAX_KEPT_PAYLOAD_BYTES`],
+    /// which a test lowers.
+    max_kept_payload_bytes: usize,
     /// The blocks that came or changed at each scan, oldest first, until
     /// every peer has been shown them.
     changes: VecDeque<(u64, Vector3i)>,
@@ -651,6 +669,71 @@ struct KeptPayload {
     bytes: Vec<u8>,
 }
 
+/// The bytes kept for the peers, and what they take together. They go in and
+/// out through the methods of this type alone, so that the two agree.
+#[derive(Debug, Default)]
+struct KeptPayloads {
+    blocks: HashMap<Vector3i, KeptPayload>,
+    /// The sum of the lengths of the bytes kept.
+    bytes: usize,
+}
+
+impl KeptPayloads {
+    /// The bytes kept for a block, when there are any.
+    fn get(&self, position: &Vector3i) -> Option<&KeptPayload> {
+        self.blocks.get(position)
+    }
+
+    /// How many blocks have their bytes kept.
+    fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// Whether no block has its bytes kept.
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    /// What the bytes kept take together.
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Keep the bytes of a block, in place of those kept for it at another
+    /// revision.
+    fn insert(&mut self, position: Vector3i, kept: KeptPayload) {
+        let bytes = kept.bytes.len();
+        if let Some(old) = self.blocks.insert(position, kept) {
+            self.bytes -= old.bytes.len();
+        }
+        self.bytes += bytes;
+    }
+
+    /// Keep nothing for a block any longer. Whether there was anything.
+    fn remove(&mut self, position: &Vector3i) -> bool {
+        match self.blocks.remove(position) {
+            Some(old) => {
+                self.bytes -= old.bytes.len();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Keep nothing for a block that `keep` says no peer has yet to be shown.
+    fn retain(&mut self, mut keep: impl FnMut(Vector3i, &KeptPayload) -> bool) {
+        let Self { blocks, bytes } = self;
+        blocks.retain(|position, kept| {
+            if keep(*position, kept) {
+                true
+            } else {
+                *bytes -= kept.bytes.len();
+                false
+            }
+        });
+    }
+}
+
 /// What a peer was sent, and what it has yet to be shown.
 #[derive(Debug, Default)]
 struct PeerOutbound {
@@ -676,8 +759,9 @@ impl ReplicationServer {
             interests: VoxelAreaFinder::new(cell_size),
             peers: HashMap::new(),
             edited: HashMap::new(),
-            payloads: HashMap::new(),
+            payloads: KeptPayloads::default(),
             max_kept_payloads: MAX_KEPT_PAYLOADS,
+            max_kept_payload_bytes: MAX_KEPT_PAYLOAD_BYTES,
             changes: VecDeque::new(),
             next_change: 1,
             scanned: None,
@@ -693,6 +777,24 @@ impl ReplicationServer {
     /// another run of the server, or of another server.
     pub fn session(&self) -> u64 {
         self.session
+    }
+
+    /// How many blocks have their bytes kept for the peers that have yet to
+    /// be shown them.
+    pub fn kept_payload_count(&self) -> usize {
+        self.payloads.len()
+    }
+
+    /// What the bytes kept for the peers take together, in compressed form.
+    pub fn kept_payload_bytes(&self) -> usize {
+        self.payloads.bytes()
+    }
+
+    /// The most the bytes kept for the peers may take together: 64 MiB, as
+    /// much as a client's cache ([`DEFAULT_CLIENT_CACHE_BYTES`]). Past it a
+    /// block is serialized again for each peer.
+    pub fn max_kept_payload_bytes(&self) -> usize {
+        self.max_kept_payload_bytes
     }
 
     /// Set (or move) a peer's interest box, in LOD0 block coordinates.
@@ -741,13 +843,19 @@ impl ReplicationServer {
 
     /// Forget a peer. Its interest box goes with it, and so does what was
     /// kept for that peer alone.
+    ///
+    /// A transport calls it for every peer that leaves. Nothing else tells
+    /// the server that a peer is gone: until then the server goes on waiting
+    /// to show it the blocks of its area, and keeps their bytes for it. Once
+    /// they take [`Self::max_kept_payload_bytes`] nothing more is kept for
+    /// any peer, and each block is serialized again for each.
     pub fn remove_peer(&mut self, peer: AreaId) -> bool {
         self.peers.remove(&peer);
         let removed = self.interests.remove(peer);
         let Self {
             payloads, peers, ..
         } = self;
-        payloads.retain(|position, kept| a_peer_awaits(peers, *position, kept.revision));
+        payloads.retain(|position, kept| a_peer_awaits(peers, position, kept.revision));
         removed
     }
 
@@ -787,6 +895,7 @@ impl ReplicationServer {
             changes,
             payloads,
             max_kept_payloads,
+            max_kept_payload_bytes,
             #[cfg(test)]
             serialize_count,
             ..
@@ -834,7 +943,8 @@ impl ReplicationServer {
             }
             // The bytes of a block are made once at a revision: the first
             // peer to be shown it has them made, and they are kept for the
-            // peers that have yet to be.
+            // peers that have yet to be. They are not kept past the bound in
+            // blocks or in bytes: then they are made again for each peer.
             let payload = match payloads.get(&position) {
                 Some(kept) if kept.revision == block.revision => kept.bytes.clone(),
                 _ => {
@@ -846,6 +956,7 @@ impl ReplicationServer {
                         *serialize_count += 1;
                     }
                     if payloads.len() < *max_kept_payloads
+                        && payloads.bytes() + bytes.len() <= *max_kept_payload_bytes
                         && a_peer_awaits(peers, position, block.revision)
                     {
                         payloads.insert(
@@ -936,7 +1047,7 @@ impl ReplicationServer {
         // Nor have its bytes at a revision that is over.
         payloads.retain(|position, kept| {
             edited
-                .get(position)
+                .get(&position)
                 .is_some_and(|block| block.revision == kept.revision)
         });
         if changes.len() > MAX_RECORDED_CHANGES {
@@ -1017,7 +1128,7 @@ fn a_peer_awaits(peers: &HashMap<AreaId, PeerOutbound>, position: Vector3i, revi
 /// to those among them that lie in `left`.
 fn drop_unawaited_in(
     left: &[Box3i],
-    payloads: &mut HashMap<Vector3i, KeptPayload>,
+    payloads: &mut KeptPayloads,
     peers: &HashMap<AreaId, PeerOutbound>,
 ) {
     let mut unawaited = Vec::new();
@@ -1036,7 +1147,7 @@ fn drop_unawaited_in(
         }
     }
     if looked > payloads.len() {
-        payloads.retain(|position, kept| a_peer_awaits(peers, *position, kept.revision));
+        payloads.retain(|position, kept| a_peer_awaits(peers, position, kept.revision));
     } else {
         for position in unawaited {
             payloads.remove(&position);
@@ -2281,6 +2392,37 @@ mod tests {
             .collect()
     }
 
+    /// Edits each block, given in block coordinates, into the same noise in
+    /// its SDF channel: what LZ4 barely makes smaller, where a block with one
+    /// voxel set is a few hundred bytes.
+    fn edit_blocks_with_noise(server: &mut VoxelTerrainCore, blocks: &[Vector3i]) {
+        let block_size = server.data().block_size() as i32;
+        for position in blocks {
+            let mut state = 0x2545_F491_4F6C_DD1Du64;
+            let mut noise = |voxels: &mut VoxelBuffer, _origin: Vector3i| -> bool {
+                let size = voxels.size();
+                for x in 0..size.x {
+                    for y in 0..size.y {
+                        for z in 0..size.z {
+                            state ^= state << 13;
+                            state ^= state >> 7;
+                            state ^= state << 17;
+                            voxels.set_voxel(state & 0xFFFF, x, y, z, ChannelId::Sdf.index());
+                        }
+                    }
+                }
+                true
+            };
+            assert!(server
+                .try_edit_voxels(
+                    &Box3i::new(*position * block_size, Vector3i::splat(block_size)),
+                    &mut noise,
+                )
+                .unwrap()
+                .is_some());
+        }
+    }
+
     #[test]
     fn block_is_serialized_once_for_every_peer() {
         // Regression: a poll serialized a block again for each peer it was
@@ -2346,6 +2488,9 @@ mod tests {
             1,
             "kept for the peers that have yet to be shown it"
         );
+        let size = serialize_block(&server, block).unwrap().len();
+        assert_eq!(protocol.kept_payload_count(), 1);
+        assert_eq!(protocol.kept_payload_bytes(), size, "what the block takes");
         assert_eq!(protocol.poll_outbound_for_peer(&server, 2).len(), 1);
         assert_eq!(protocol.serialize_count, 1, "taken, not made again");
         assert_eq!(
@@ -2358,14 +2503,17 @@ mod tests {
             .set_peer_area(3, at(block + Vector3i::new(40, 0, 0)))
             .unwrap();
         assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        assert_eq!(protocol.kept_payload_bytes(), 0);
 
         // A peer that is gone is kept nothing for.
         protocol.set_peer_area(4, at(block)).unwrap();
         protocol.set_peer_area(5, at(block)).unwrap();
         assert_eq!(protocol.poll_outbound_for_peer(&server, 4).len(), 1);
         assert_eq!(protocol.payloads.len(), 1);
+        assert_eq!(protocol.kept_payload_bytes(), size);
         assert!(protocol.remove_peer(5));
         assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        assert_eq!(protocol.kept_payload_bytes(), 0);
     }
 
     #[test]
@@ -2382,6 +2530,7 @@ mod tests {
         assert_eq!(protocol.payloads.len(), 1);
         protocol.set_peer_area(2, far).unwrap();
         assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        assert_eq!(protocol.kept_payload_bytes(), 0);
     }
 
     #[test]
@@ -2405,6 +2554,7 @@ mod tests {
             protocol.payloads.is_empty(),
             "the bytes of a revision that is over are kept no longer"
         );
+        assert_eq!(protocol.kept_payload_bytes(), 0);
         let second = protocol.poll_outbound_for_peer(&server, 2);
         assert_eq!(second.len(), 1);
         assert!(second[0].block_revision > first[0].block_revision);
@@ -2441,6 +2591,120 @@ mod tests {
         assert_eq!(second, first);
         assert_eq!(protocol.serialize_count, 5, "two made again, one taken");
         assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        assert_eq!(protocol.kept_payload_bytes(), 0);
+    }
+
+    #[test]
+    fn bytes_are_kept_for_so_many_bytes_only() {
+        // A compressed block is tens of KiB, and 65,536 of them are more than
+        // a gigabyte: a peer that is never removed had the server keep them
+        // all. What the bytes take is bounded as well, by what a client's
+        // cache takes at the most. Past the bound in bytes, as past the one
+        // in blocks, a block is serialized again for each peer, and the
+        // frames are the same.
+        let mut server = make_terrain(false);
+        let mut protocol = ReplicationServer::new(64);
+        assert_eq!(protocol.max_kept_payload_bytes(), 64 * 1024 * 1024);
+        let area = Box3i::new(Vector3i::splat(-2), Vector3i::splat(600));
+        // A peer its transport lost without saying so: it is never polled
+        // and never removed, and has yet to be shown every block.
+        protocol.set_peer_area(3, area).unwrap();
+        protocol.set_peer_area(1, area).unwrap();
+        protocol.set_peer_area(2, area).unwrap();
+        let blocks: Vec<Vector3i> = (0..4).map(|i| Vector3i::new(2 * i, 0, 0)).collect();
+        edit_blocks_with_noise(&mut server, &blocks);
+        let sizes: Vec<usize> = blocks
+            .iter()
+            .map(|position| serialize_block(&server, *position).unwrap().len())
+            .collect();
+        assert!(sizes[0] > 4096, "noise does not compress: {}", sizes[0]);
+        assert!(
+            sizes.windows(2).all(|pair| pair[0] == pair[1]),
+            "the same noise in each: {sizes:?}"
+        );
+        // Room for the first two of the four, and for no third.
+        let room = sizes[0] + sizes[1];
+        protocol.max_kept_payload_bytes = room;
+        assert_eq!(protocol.kept_payload_bytes(), 0);
+        let first = protocol.poll_outbound_for_peer(&server, 1);
+        assert_eq!(first.len(), 4);
+        assert_eq!(protocol.serialize_count, 4);
+        assert_eq!(protocol.payloads.len(), 2, "no more than the room holds");
+        assert_eq!(protocol.kept_payload_bytes(), room);
+        assert_eq!(protocol.kept_payload_count(), 2);
+        assert!(
+            first[..2].iter().all(|snapshot| protocol
+                .payloads
+                .get(&snapshot.position_in_blocks)
+                .is_some()),
+            "the two the poll came to first are the two kept"
+        );
+        assert!(
+            first[2..].iter().all(|snapshot| protocol
+                .payloads
+                .get(&snapshot.position_in_blocks)
+                .is_none()),
+            "and the rest is not"
+        );
+        let second = protocol.poll_outbound_for_peer(&server, 2);
+        assert_eq!(second, first);
+        assert_eq!(
+            protocol.serialize_count, 6,
+            "two made again for want of room, two taken"
+        );
+        // The peer that is gone for its transport is not gone for the
+        // server: the two are kept for it, and no more is.
+        assert_eq!(protocol.payloads.len(), 2);
+        assert_eq!(protocol.kept_payload_bytes(), room);
+        assert!(protocol.remove_peer(3));
+        assert!(protocol.payloads.is_empty(), "kept for no peer any longer");
+        assert_eq!(protocol.kept_payload_bytes(), 0);
+
+        // Room for less than one block: none is kept, and each peer has every
+        // block serialized for it.
+        protocol.max_kept_payload_bytes = sizes[0] - 1;
+        protocol.set_peer_area(4, area).unwrap();
+        protocol.set_peer_area(5, area).unwrap();
+        let fourth = protocol.poll_outbound_for_peer(&server, 4);
+        assert_eq!(fourth, first);
+        assert!(protocol.payloads.is_empty());
+        assert_eq!(protocol.kept_payload_bytes(), 0);
+        assert_eq!(protocol.poll_outbound_for_peer(&server, 5), first);
+        assert_eq!(protocol.serialize_count, 6 + 2 * blocks.len());
+    }
+
+    #[test]
+    fn kept_payloads_count_what_they_hold() {
+        // The sum the server tells is the sum of the lengths of what it keeps,
+        // through a block kept in place of another and through each way one
+        // goes.
+        let at = |x: i32| Vector3i::new(x, 0, 0);
+        let kept = |bytes: &[u8]| KeptPayload {
+            revision: 1,
+            bytes: bytes.to_vec(),
+        };
+        let mut payloads = KeptPayloads::default();
+        assert!(payloads.is_empty());
+        assert_eq!(payloads.bytes(), 0);
+        payloads.insert(at(0), kept(&[1, 2, 3]));
+        payloads.insert(at(1), kept(&[4, 5]));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads.bytes(), 5);
+        // In place of the one kept for the block.
+        payloads.insert(at(0), kept(&[6]));
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads.bytes(), 3);
+        assert!(payloads.remove(&at(1)));
+        assert!(!payloads.remove(&at(1)), "kept nothing any longer");
+        assert_eq!(payloads.bytes(), 1);
+        payloads.insert(at(2), kept(&[7, 8, 9, 10]));
+        payloads.retain(|position, _| position.x == 2);
+        assert!(payloads.get(&at(0)).is_none());
+        assert_eq!(payloads.len(), 1);
+        assert_eq!(payloads.bytes(), 4);
+        payloads.retain(|_, kept| kept.revision == 2);
+        assert!(payloads.is_empty());
+        assert_eq!(payloads.bytes(), 0);
     }
 
     #[test]

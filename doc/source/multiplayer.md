@@ -80,8 +80,21 @@ peer a block is sent to, the server keeps its compressed bytes until every peer
 whose area holds the block has that revision, and each later peer takes them
 as they are. The bytes go once the last of these peers has them, when the
 block changes again, or when a peer that still needs them is removed or leaves
-the area. At most 65,536 blocks are kept at once; past that, a block is
-compressed again for each peer.
+the area. At most 65,536 blocks are kept at once, and they take at most
+64 MiB together, as much as a client's cache: a compressed block is tens of
+KiB, so by count alone they would grow past a gigabyte. Past either bound a
+block is compressed again for each peer.
+
+**Call `remove_peer(peer_id)` for every peer that disconnects**, as the script
+above does from `peer_disconnected`. Nothing else tells the server that a peer
+is gone. Until it is removed, its viewer keeps the blocks of its area loaded
+on the server, and the server goes on waiting to show that peer each edited
+block of its area: it keeps their bytes for it, and once those reach the
+64 MiB, it keeps nothing more for any peer, so every poll compresses each
+block again for each of the other players. Removing the peer releases what
+was kept for it alone. In Rust, `ReplicationServer::kept_payload_bytes`,
+`kept_payload_count` and `max_kept_payload_bytes` tell what is kept and
+what it may take.
 
 ## `VoxelTerrainReplicator`
 
@@ -89,7 +102,7 @@ compressed again for each peer.
 |---|---|---|
 | `role`, `get_role()`, `set_role(role)` | Both | `ROLE_SERVER` (0, default) or `ROLE_CLIENT` (1). Saved with the scene. |
 | `set_peer_area(peer_id, center, radius_blocks)` | Server | Create or move a peer's viewer. The terrain must be in the scene tree. |
-| `remove_peer(peer_id)` | Server | Forget the peer's revisions and release its viewer. |
+| `remove_peer(peer_id)` | Server | Forget the peer's revisions and release its viewer. Call it for every peer that disconnects. |
 | `poll_outbound(peer_id)` | Server | Return up to 128 `PackedByteArray` frames per call. Poll each peer every network tick to drain backlogs. |
 | `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one kept for later. Takes a frame of version 1 or 2. |
 | `reset_client()` | Client | Forget the snapshots kept, cached or yet to be written, their revisions and the server they came from. |
@@ -209,7 +222,8 @@ the cache is written when its block loads, that the snapshots yet to be
 written take so many bytes only and that the one then dropped is taken when
 the server sends it again, snapshots racing with loads, that a block is
 compressed once for all its peers and kept only while one of them has yet to
-be sent it, a frame of a restarted server taken over the revision of the one
+be sent it, for no more blocks than 65,536 and no more bytes than 64 MiB, a
+frame of a restarted server taken over the revision of the one
 before, and a version 1 frame decoded and taken as it was.
 
 Test delivery separately with your transport. Move a client across a block
