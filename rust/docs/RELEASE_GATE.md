@@ -44,16 +44,18 @@ ones from the root of the repository.
 | 9 | Server: the core without Godot from end to end | `SERVER OK`; 0 crates named godot in the tree of the core | the line `SERVER OK`; 0 | met | nothing for the plan |
 | 10 | Server: integrity of a region | 238 920 single-bit flips in a file of version 4 and 5 584 in one of version 3: 0 unnoticed, 0 palette changes, in debug and in release | every flip refused or the same blocks and the same palette; 0 unnoticed | met in the states the test takes; **not reached** for the undo record of an interrupted save in two of its states | whether a save commits at another point, so that a damaged record is an error: the owner's decision |
 | 11 | Server: replication | 41 tests, among them `block_is_serialized_once_for_every_peer` and `new_session_is_applied_after_server_restart` | a block serialized once for every peer, the frames in the same bits; the session of the server in the frame, frames of version 1 taken as before | met | nothing for the plan |
-| 12 | Production: the whole check in one command | `scripts/verify.sh --dry-run` prints its 11 commands, the job's ten and the Python tests; the Python tests pass (150) | the commands of the job in its order; rc = 0 on a clean clone | the numbers of a whole run are written by the final verification of this part | that run |
-| 13 | Production: the API against upstream in CI | `compare_upstream.py --fail-on-differ` is a step of `--with-api` and of the workflow; the Python tests hold both of its exits | with the flag rc = 0 on «0 declarations differ» and rc = 1 on any differing declaration, on a dump of the build with the two script classes | the numbers of a dump against the pinned upstream are written by the final verification of this part | that run |
+| 12 | Production: the whole check in one command | `scripts/verify.sh --with-godot --with-api` on `9d0b167d`: rc = 0 and `verify: OK, 17 steps run, 2 skipped`, twice that evening, once from the workflow and once with its log kept; its 11 commands in the order of the job; the smoke driver's 20 checks with 0 failures; the Python tests 150; over its four `cargo test` commands 77 results of test binaries: 6433 passed, 0 failed, 12 ignored, a test counted for each command that runs it | the commands of the job in its order; rc = 0 | met | nothing for the plan; the two skipped are the ThreadSanitizer tests and the audit, which `--with-tsan` and `--with-audit` add |
+| 13 | Production: the API against upstream in CI | `compare_upstream.py --fail-on-differ` is a step of `--with-api` and of the workflow; the Python tests hold both of its exits. On `9d0b167d`, on the dump of the build with the two script classes (83 classes) against upstream `44ef4bf1e`, rc = 0 on `0 declarations differ`: of 390 upstream properties present, 0 with another usage, order, group or hint and 17 resource hints left generic; of 305, 0 with another default; missing 19 methods, 36 properties, 0 accessors, 1 signal and 22 constants | with the flag rc = 0 on «0 declarations differ» and rc = 1 on any differing declaration, on a dump of the build with the two script classes | met | nothing for the plan; the missing members are the incompleteness of the port, which `port_status.json` tracks |
 | 14 | Production: no panic on an input | the expression parser 23 tests in debug and in release; `.vox` 35 and 35; five fuzz targets 60 s each, 1 252 220, 39 669, 6 960, 21 274 338 and 1 913 932 runs, no crash; the ratchet of `unwrap` and `expect` holds | deep and malformed inputs give `Err` in both profiles; a model without models gives `Err`; the ratchet grows in no module | met | nothing for the plan; the window of 300 s of the workflow was not run, under [Not verified](#not-verified) |
 | 15 | Optimization: the memory of resident meshes | the geometry retained: 7 785 728, 10 201 856, 28 626 944 and 28 626 944 bytes resident after the arrival, the teleport, the flight and the step back, 0 retained; released: 0 resident and 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608 and 8 335 360–8 380 416 retained; the same time to calm, the same frames | both counts printed and held; released, the resident bytes ≤ 50 per cent of the base and the calm and the frames on K within 10 per cent of it | met | nothing for the plan; the switch stays on by default, by the decision of X10 |
 
-Ten of the fifteen are met and nothing remains for the plan. The block of
-meshing is not met: 42.68 µs against the 38.0 µs the criterion keeps, 4.7
+Twelve of the fifteen are met: ten with nothing remaining for the plan, and
+the two of production by the final verification of the third part, which ran
+the whole of `scripts/verify.sh` with the smoke driver and the dumps against
+upstream on `9d0b167d` and got rc = 0 and `0 declarations differ`. The block
+of meshing is not met: 42.68 µs against the 38.0 µs the criterion keeps, 4.7
 over, though within 0.5 per cent of its base. Three wait for the owner's
-decision — the block, the `low` profile and the undo record of a save — and
-two are the final verification of this part.
+decision — the block, the `low` profile and the undo record of a save.
 
 ## Optimization: the graph, the noise and the block (1–4)
 
@@ -408,9 +410,35 @@ of version 2, the third that a frame of version 1 is taken as before.
 
 ## One command and the API (12, 13)
 
-These two are measured by the final verification of this part, which runs
-the whole of `scripts/verify.sh` and the dumps against the pinned upstream;
-neither was run for this document. What was run here is the list and the
+The final verification of the third part measured these two, after its last
+commit. `scripts/verify.sh --with-godot --with-api` ran three times that
+evening and each time ended with rc = 0: from the workflow, after the fixes
+on `a3a0e292` and after the measurements on `9d0b167d`, and once more on
+`9d0b167d` with its log kept. The kept log ends `verify: OK, 17 steps run, 2
+skipped`: the eleven commands in the order of the job, the smoke driver with
+its 20 checks and 0 failures, the Python tests (150), and the two dumps with
+the comparison. Over its four `cargo test` commands it holds 77 results of
+test binaries: 6433 passed, 0 failed, 12 ignored; a test is counted for each
+command that runs it. `cargo fmt --check` and the three clippy runs under
+`-D warnings` were clean. The two skipped are the ThreadSanitizer tests and
+the audit, which `--with-tsan` and `--with-audit` add; the TSan tests ran
+beside it in the final verification and passed. The tree was clean at that
+commit; it was not a fresh clone.
+
+The comparison ran with `--fail-on-differ` on the dump of the build with the
+two script classes, 83 classes, against upstream `44ef4bf1e` (73 classes, 335
+methods, 315 properties, 626 property accessors, 10 signals, 270 constants)
+and exited with 0:
+
+```
+inspector layout of 390 upstream properties present: 0 with another usage (saved, shown), 0 classes in another order, 0 with other groups, 0 with another hint, 17 resource hints left generic
+
+defaults of 305 upstream properties present: 0 with another default
+
+missing: 19 methods, 36 properties, 0 accessors of present properties, 1 signals, 22 constants; 0 declarations differ, 18 take any Resource where upstream names a base class (the registered ones are siblings) or an engine one
+```
+
+For this document itself, before that run, what was run is the list and the
 tests of the scripts:
 
 ```sh
