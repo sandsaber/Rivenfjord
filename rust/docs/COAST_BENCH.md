@@ -169,6 +169,44 @@ of their own and refuses to average them with uncapped ones. Without a cap
 the same publication takes a few frames of about a millisecond each and
 hides. The legacy route takes no cap: the harness refuses the combination.
 
+## Android
+
+`scripts/benchmark-android.py` runs the workloads on an arm64 device. It
+needs adb, Godot's export templates of the editor's version, a keystore (a
+debug keystore serves a measurement) and the device awake and unlocked;
+`--check-host` says what is missing and what the device is. The workloads
+are exported with the release template and signed with the keystore given:
+
+```sh
+python3 scripts/benchmark-android.py --check-host --keystore ~/.local/share/godot/keystores/debug.keystore
+python3 scripts/benchmark-android.py --keystore ~/.local/share/godot/keystores/debug.keystore \
+    --output target/measure/android --scenarios explore,edit,collapse --repeats 2 --seconds 30
+```
+
+A device takes no command line. The runner copies the demo, puts the arm64
+library of `scripts/android-build.sh` (or of `--library`) beside it, bakes
+the arguments of a workload into the APK of the demo's `Android` preset and
+exports once per trial. It installs the APK, clears the app's data, so every
+trial starts from an empty save, and starts it. The device keeps the log of
+the engine while the trial runs; the report comes back through it in pieces
+(`--log-report` of the bench). Each result holds the readings of the device
+before and after the trial, the battery and the temperatures among them,
+and one reading of the app's memory from within it. `--profile` takes
+`low`, `medium` or `high`; `auto` is what the demo picks for the device,
+which reports no memory to the game. `--cooldown` is the wait between two
+trials, 45 seconds by default. The runner refuses a device that is asleep,
+locked, or has another app in front of it, and keeps its screen on while
+the batch runs.
+
+The display of a device keeps its VSync on whatever the run asks. The frame
+times are multiples of the interval of the display and there is no uncapped
+series: `gpu_ms` is the measure of the render load and `frame_ms` of what the
+display makes of it. `--frame-cap` holds the game under that rate, for
+latency. The report says what the viewport settled on (`vsync_settled`)
+beside what the run asked (`vsync_requested`) and what it had at the end
+(`vsync_mode`), and a run fails when the mode changes under way. The desktop
+runner refuses a report whose viewport ran with VSync on, as before.
+
 ## Check district persistence without rendering
 
 From `rust/`, isolate the test data and use the Linux release launcher.

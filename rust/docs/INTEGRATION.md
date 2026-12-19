@@ -292,7 +292,25 @@ android.x86_64 = "res://addons/voxel/android/x86_64/libvoxel_gdext.so"
 
 The cross-build checks the native artifact. Test the exported game on
 each target ABI separately. The desktop smoke driver does not run an
-Android device or emulator.
+Android device or emulator. The demo has an `Android` preset: the
+[demo's README](../demo/README.md#run-on-android) has the export, and
+[benchmark-android.py](../scripts/benchmark-android.py) runs the demo's
+workloads on a device.
+
+The helper also builds a test or a benchmark of the core as a binary for a
+device, with the same linker:
+
+```sh
+ANDROID_API=24 ./scripts/android-build.sh --test noise_lanes_parity --strip
+adb push target/aarch64-linux-android/release/noise_lanes_parity-aarch64 \
+    voxel-core/tests/golden/fastnoise_lite_cpp.txt /data/local/tmp/
+adb shell 'RV_GOLDEN_FILE=/data/local/tmp/fastnoise_lite_cpp.txt /data/local/tmp/noise_lanes_parity-aarch64'
+```
+
+The golden data of a test is not on a device; `noise_lanes_parity` takes
+it from `RV_GOLDEN_FILE`. `--bench NAME` gives a criterion binary, which
+runs with `--bench`. The [Android report](benchmarks/android-1/README.md)
+has what these gave on a phone.
 
 For the default pure Rust core alone,
 `cargo build --locked -p voxel-core --target aarch64-linux-android` needs

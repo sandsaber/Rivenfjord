@@ -23,6 +23,8 @@
 #   ./android-build.sh --strip              # drop the symbol table of the .so
 #                                           # (14.0 MB to 11.4 MB on arm64)
 #   ANDROID_API=24 ./android-build.sh
+#   ./android-build.sh --test noise_lanes_parity     # a test of voxel-core as a
+#   ./android-build.sh --bench noise_lanes_bench     # binary for a device
 
 set -euo pipefail
 
@@ -34,6 +36,8 @@ CRATE=gdext          # gdext (voxel-gdext .so) | core (voxel-core .a or .so)
 # (matching the original Phase 0 behaviour), unless --so flips it to cdylib.
 OUT_TYPE=staticlib   # staticlib (.a) | cdylib (.so); overridden for gdext below
 STRIP=0
+BINARY=              # test | bench: an integration test or a benchmark of voxel-core, as a binary
+NAME=
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -41,6 +45,8 @@ while [[ $# -gt 0 ]]; do
         --a)         OUT_TYPE=staticlib; CRATE=core; shift;;
         --core)      CRATE=core; shift;;
         --gdext)     CRATE=gdext; shift;;
+        --test)      BINARY=test; NAME="$2"; shift 2;;
+        --bench)     BINARY=bench; NAME="$2"; shift 2;;
         --target)    TARGET="$2"; shift 2;;
         --debug)     PROFILE=dev; shift;;
         --release)   PROFILE=release; shift;;
@@ -127,6 +133,46 @@ case "$PROFILE" in
     release) CARGO_PROFILE_FLAG=--release;;
     dev)     CARGO_PROFILE_FLAG=;;
 esac
+
+OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
+
+# --- a test or a benchmark of voxel-core, as a binary for a device ---------------
+# Built and not run: a device has no Cargo. The golden data of a test is not on a
+# device either; `noise_lanes_parity` takes it from RV_GOLDEN_FILE there.
+if [[ -n "$BINARY" ]]; then
+    echo "→ $TARGET $PROFILE voxel-core $BINARY $NAME (a binary for a device)"
+    PROFILE_FLAG=()
+    if [[ "$BINARY" == "test" ]]; then
+        PROFILE_FLAG=($CARGO_PROFILE_FLAG)   # `cargo bench` has the profile of its own
+    fi
+    BUILD_LOG="$(mktemp)"
+    if ! cargo "$BINARY" "${PROFILE_FLAG[@]}" --target "$TARGET" -p voxel-core "--$BINARY" "$NAME" --no-run 2>&1 | tee "$BUILD_LOG"; then
+        rm -f "$BUILD_LOG"
+        exit 1
+    fi
+    # Cargo ends with a line per executable: its source, and the binary in brackets.
+    BIN="$(sed -n "s|^ *Executable .*[(]\(.*/deps/${NAME}-[^()/]*\))[)]*\$|\1|p" "$BUILD_LOG" | head -1)"
+    rm -f "$BUILD_LOG"
+    if [[ -z "$BIN" || ! -x "$BIN" ]]; then
+        echo "no executable of $BINARY $NAME among the ones Cargo built" >&2
+        exit 1
+    fi
+    OUT="$OUTPUT_DIR/$NAME-$ARCH"
+    cp "$BIN" "$OUT"
+    if [[ "$STRIP" == "1" ]]; then
+        "$NDK_BIN/llvm-strip" "$OUT"
+        echo "stripped:   $OUT"
+    fi
+    echo "produced:   $OUT"
+    ls -la "$OUT"
+    file "$OUT"
+    RUN="/data/local/tmp/$NAME-$ARCH"
+    if [[ "$BINARY" == "bench" ]]; then
+        RUN="$RUN --bench"   # a criterion binary measures only under --bench
+    fi
+    echo "on the device: adb push '$OUT' /data/local/tmp/ && adb shell '$RUN'"
+    exit 0
+fi
 
 if [[ "$CRATE" == "core" ]]; then
     case "$OUT_TYPE" in

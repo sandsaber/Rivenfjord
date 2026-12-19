@@ -518,13 +518,17 @@ type Golden = (Vec<[f32; 3]>, Vec<(String, Vec<f32>)>);
 
 /// The points of the C++ golden and, for the blocks `is_the_lanes_block`
 /// picks, their header and their values: a value in 2D then one in 3D per
-/// point.
+/// point. The golden is the file of the repository; on a device, where that
+/// path is not, `RV_GOLDEN_FILE` names it.
 fn golden_blocks(is_the_lanes_block: impl Fn(&[&str]) -> bool) -> Golden {
-    let path = concat!(
+    let in_repository = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/golden/fastnoise_lite_cpp.txt"
     );
-    let file = std::fs::File::open(path).expect("the golden is in the repository");
+    let named = std::env::var("RV_GOLDEN_FILE").ok();
+    let path = named.as_deref().unwrap_or(in_repository);
+    let file = std::fs::File::open(path)
+        .expect("the golden is in the repository, or where RV_GOLDEN_FILE names it");
     let mut lines = BufReader::new(file)
         .lines()
         .map(|line| line.expect("the golden is UTF-8"));

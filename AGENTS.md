@@ -359,7 +359,10 @@ arrays on the main thread. Only Rust data can enter the worker queue.
 Drain tiles and fragments before starting a new rebuild. Use the
 [district regression](rust/demo/tools/district_check.gd) in a fresh save
 directory to exercise streaming and shutdown during a write. The
-[benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements.
+[benchmark protocol](rust/docs/COAST_BENCH.md) covers uncapped measurements;
+its [Android runner](rust/docs/COAST_BENCH.md#android) runs the workloads on
+a device, where the display keeps its VSync on and the report comes back
+through the log in pieces.
 Run [checkpoint recovery](rust/demo/tools/checkpoint_check.gd),
 [viewer reentry](rust/demo/tools/coverage_check.gd) and the
 [quality check](rust/demo/tools/quality_check.gd) when changing publication,

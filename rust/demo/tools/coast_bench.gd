@@ -34,6 +34,9 @@ var _seconds := 30.0
 var _warmup := 2.0
 var _cap := 0
 var _cap_text := ""
+## The VSync mode the viewport settled on after the request of the run.
+var _vsync := DisplayServer.VSYNC_DISABLED
+var _log_report := false
 var _boot_ms := 0.0
 var _ready_us := 0
 var _done := false
@@ -84,6 +87,8 @@ func begin(scene, elapsed: float) -> void:
 			card = arg.trim_prefix("--gpu-card=")
 		elif arg.begins_with("--mode="):
 			_mode = ["smooth", "blocky"].find(arg.trim_prefix("--mode="))
+		elif arg == "--log-report":
+			_log_report = true
 	# A cap written any other way than as a whole number is not no cap.
 	var cap_valid: bool = _cap_text.is_empty() \
 			or (_cap_text.is_valid_int() and int(_cap_text) >= 0 and int(_cap_text) <= 1000)
@@ -97,6 +102,7 @@ func begin(scene, elapsed: float) -> void:
 		_abort("Expected an isolated empty test save")
 		return
 	Engine.max_fps = _cap
+	# A platform may refuse: what the viewport settles on is read when it has drawn.
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	_meter.configure(get_viewport(), card)
 	_meter.calibrate(world)
@@ -174,6 +180,9 @@ func advance(_delta: float) -> void:
 	if now < _ready_us:
 		return
 	if not _meter.begin_us:
+		# The viewport has drawn by now, so the VSync it settled on is the one
+		# the measurement runs with.
+		_vsync = DisplayServer.window_get_vsync_mode()
 		_meter.begin(world, now)
 	else:
 		_meter.frame(world, now, _phase)
@@ -521,7 +530,9 @@ func _validate(result: Dictionary) -> void:
 				_fail("Expected multiple complete save and load cycles")
 	if world.save_failed or world.fortress.stats().failed:
 		_fail("The live demo reported an error")
-	if result.vsync_mode != DisplayServer.VSYNC_DISABLED or result.max_fps != _cap:
+	# The VSync that was asked for may be refused: what the viewport settled on is
+	# what the run has to keep to the end.
+	if result.vsync_mode != _vsync or result.max_fps != _cap:
 		_fail("Another frame cap or VSync than requested")
 	if DisplayServer.get_name() == "headless" or result.frames < 2 or result.drawn < result.frames - 1 \
 			or result.gpu_samples < result.frames * .9:
@@ -545,13 +556,20 @@ func _finish() -> void:
 		result.timings_ms[key] = {"n": _timings[key].size(), "p50_p95_p99_p999_max": Metrics.quantiles(_timings[key])}
 	result.success = _error.is_empty()
 	result.failure = _error
+	# What the run asked of the VSync, and what the viewport settled on after that
+	# (`vsync_mode` of the meter is what it had at the end): a device may keep the
+	# VSync of its display on, as Android does. A report of a display that can
+	# switch it off is read against the request; the runners do that.
+	result.vsync_requested = DisplayServer.VSYNC_DISABLED
+	result.vsync_settled = _vsync
 	var prefix := "coast-software" if result.software_renderer else "coast"
 	var path := "user://%s-%s.json" % [prefix, _scenario]
+	var report := JSON.stringify(result)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if not file:
 		_abort("Cannot open " + path)
 		return
-	file.store_string(JSON.stringify(result))
+	file.store_string(report)
 	file.flush()
 	var written := file.get_error() == OK
 	file.close()
@@ -559,6 +577,19 @@ func _finish() -> void:
 		_abort("Cannot write " + path)
 		return
 	print("COAST REPORT ", ProjectSettings.globalize_path(path))
+	if _log_report:
+		_report_in_pieces(report)
 	print("COAST SOFTWARE " if result.software_renderer else "COAST ", "PASS" if result.success else "FAIL", " ", _scenario, " ", _error,
 		" frames=", result.frames, " fps=", snappedf(result.average_fps, .01), " work=", _log)
 	world.stop(0 if result.success else 1)
+
+
+## The report again through the log, for a device whose `user://` the host cannot
+## read, in pieces of a length a print carries on Android: a line the engine
+## prints there ends at its 1023rd character.
+func _report_in_pieces(report: String) -> void:
+	var piece := 900
+	var count := ceili(report.length() / float(piece))
+	for index in count:
+		print("COAST JSON %d/%d " % [index + 1, count], report.substr(index * piece, piece))
+	print("COAST JSON END ", report.length())

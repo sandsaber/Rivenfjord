@@ -72,6 +72,29 @@ With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from
 `rust/demo/`. The launcher builds the release GDExtension with the pinned
 Rust toolchain and installs the `.dylib` in `bin/`.
 
+## Run on Android
+
+The demo has an `Android` preset and takes an arm64 device. It needs the
+Android NDK, Godot's export templates of the editor's version, and an SDK
+with the packages the export names. From `rust/`:
+
+```sh
+ANDROID_API=24 ./scripts/android-build.sh --strip
+mkdir -p demo/bin/android/arm64-v8a
+cp target/aarch64-linux-android/release/libvoxel_gdext.so demo/bin/android/arm64-v8a/
+godot --headless --path demo --import
+godot --headless --path demo --export-debug "Android" rivenfjord-demo.apk
+adb install rivenfjord-demo.apk
+```
+
+A release export takes a keystore in the preset. The screen is landscape.
+Android reports no memory to the game, so the threads of the device and its
+adapter decide its profile: a phone of eight threads takes `medium`. The
+demo has no touch controls: a phone shows the world and the routes of its
+menu, and a keyboard and mouse played through it. A device takes no command
+line; to measure it, use the
+[Android runner](../docs/COAST_BENCH.md#android).
+
 ## Explore and edit
 
 | Input | Action |

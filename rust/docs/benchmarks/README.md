@@ -46,6 +46,11 @@ not repeated. The
 [guide](../COAST_BENCH.md#the-arena-limit-by-the-protocol-of-the-goals)
 has the verdict and the recommendation.
 
+The [Android report](android-1/README.md) is the first on a phone, a
+Samsung Galaxy A16 5G: the noise kernels on each of its two kinds of core,
+the parity of the lanes on the device, and three workloads at two
+profiles of the demo.
+
 The Godot 4.7.2 tables below remain tied to the earlier archive at
 `54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
 endurance test of `98d6c9b2`. A further reset interrupted a 4.8 trial.
