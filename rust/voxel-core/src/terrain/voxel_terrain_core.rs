@@ -162,11 +162,50 @@ pub struct MeshBlockEntry {
     /// Most recent complete accepted upload. Replacing this snapshot replaces
     /// readiness for every feature, including `NotBuilt` tombstones.
     accepted_upload: Option<Arc<MeshUploadSnapshot>>,
+    /// The features whose geometry the block gave out with its mesh and
+    /// stopped needing since, while the terrain does not retain the geometry
+    /// of its meshes. A block that needs one of them again is meshed again.
+    released: MeshBuildFeatures,
 }
 
 impl MeshBlockEntry {
     pub fn accepted_upload(&self) -> Option<&Arc<MeshUploadSnapshot>> {
         self.accepted_upload.as_ref()
+    }
+
+    /// Follows the demand for the features of a block whose mesh the terrain
+    /// does not retain. Such a block keeps its mesh without its arrays, so
+    /// the day a feature of it is needed again the block is meshed again:
+    /// that is a feature the block stopped needing, which is kept here. A
+    /// mesh that still has its geometry, and one that does not carry the
+    /// feature, need nothing of the kind.
+    fn follow_released_geometry(&mut self) {
+        let Some(upload) = self.accepted_upload.as_deref() else {
+            self.released = MeshBuildFeatures::default();
+            return;
+        };
+        if upload.retains_geometry() {
+            self.released = MeshBuildFeatures::default();
+            return;
+        }
+        let visuals = upload.features().visuals && upload.visual_state() == PayloadState::NonEmpty;
+        let collisions =
+            upload.features().collisions && upload.collision_state() == PayloadState::NonEmpty;
+        self.released.visuals &= visuals;
+        self.released.collisions &= collisions;
+        if visuals && !self.needs_visual() {
+            self.released.visuals = true;
+        }
+        if collisions && !self.needs_collision() {
+            self.released.collisions = true;
+        }
+    }
+
+    /// Whether `required` asks for a feature the block stopped needing after
+    /// it gave out its geometry, so the block is to be meshed again for it.
+    const fn publishes_again(&self, required: MeshBuildFeatures) -> bool {
+        (self.released.visuals && required.visuals)
+            || (self.released.collisions && required.collisions)
     }
 
     pub const fn mesh_viewers(&self) -> u32 {
@@ -307,6 +346,7 @@ impl MeshBlockEntry {
             terminal_retry_count: self.terminal_retry_count,
             physical_request: self.physical_request.clone(),
             accepted_upload: self.accepted_upload.clone(),
+            released: self.released,
         }
     }
 }
@@ -332,10 +372,12 @@ fn upload_capacity_bytes(upload: &MeshUploadSnapshot) -> u64 {
 }
 
 /// [`Self::upload_capacity_bytes`] of the mesh a mesh-block entry holds, and
-/// none for no entry or for a block without a mesh yet.
+/// none for no entry, for a block without a mesh yet, and for one whose mesh
+/// the terrain does not retain the geometry of.
 fn accepted_mesh_bytes(entry: Option<&MeshBlockEntry>) -> u64 {
     entry
         .and_then(|entry| entry.accepted_upload.as_deref())
+        .filter(|upload| upload.retains_geometry())
         .map_or(0, upload_capacity_bytes)
 }
 
@@ -2019,6 +2061,7 @@ fn mesh_entry_physical_state_matches(left: &MeshBlockEntry, right: &MeshBlockEnt
         && left.has_geometry == right.has_geometry
         && left.is_in_update_list == right.is_in_update_list
         && left.terminal_retry_count == right.terminal_retry_count
+        && left.released == right.released
         && physical_request_matches
         && accepted_upload_matches
 }
@@ -3338,6 +3381,9 @@ pub struct VoxelTerrainCore {
     /// Whether an update times its phases, and the phases of the last one.
     timings_enabled: bool,
     tick_timings: TickTimings,
+    /// Whether the resident mesh blocks keep the geometry of the meshes they
+    /// took, see [`Self::set_retain_mesh_geometry`].
+    retain_mesh_geometry: bool,
     /// How many phases of the last update were timed, by [`Phase`].
     #[cfg(test)]
     timed_phases: [u32; 6],
@@ -3636,6 +3682,7 @@ impl VoxelTerrainCore {
             automatic_loading_enabled: true,
             stats: VoxelTerrainStats::default(),
             timings_enabled: false,
+            retain_mesh_geometry: true,
             tick_timings: TickTimings::default(),
             #[cfg(test)]
             timed_phases: [0; 6],
@@ -5470,6 +5517,53 @@ impl VoxelTerrainCore {
         u64::try_from(self.mesh_arrays_pool.retained_bytes()).unwrap_or(u64::MAX)
     }
 
+    /// Whether a resident mesh block keeps the geometry of the mesh it took
+    /// once the terrain gave that mesh out with its event. On, the meshes
+    /// the resident blocks hold are what `resident_mesh_bytes` counts. Off,
+    /// a block keeps everything about its mesh but its arrays, and the day
+    /// it needs a feature again that it stopped needing, it is meshed again
+    /// by a mesh task, the way an edit meshes it: the arrays are not kept
+    /// for that.
+    pub const fn retains_mesh_geometry(&self) -> bool {
+        self.retain_mesh_geometry
+    }
+
+    /// See [`Self::retains_mesh_geometry`]. The meshes the resident blocks
+    /// hold stay as they are: each gives way as its block takes another mesh
+    /// or leaves.
+    pub fn set_retain_mesh_geometry(&mut self, retain: bool) {
+        self.retain_mesh_geometry = retain;
+    }
+
+    /// The mesh a resident block keeps for `upload`: the upload itself, or,
+    /// while the terrain does not retain the geometry of its meshes, that
+    /// mesh without its arrays. The upload goes on to its event whole.
+    fn mesh_kept_for_block(&self, upload: &Arc<MeshUploadSnapshot>) -> Arc<MeshUploadSnapshot> {
+        if self.retain_mesh_geometry {
+            Arc::clone(upload)
+        } else {
+            Arc::new(upload.without_geometry())
+        }
+    }
+
+    /// The features of a block whose mesh went out without being retained,
+    /// which the block stopped needing. Nothing to do while the terrain
+    /// retains the geometry of its meshes.
+    fn follow_released_geometry(&self, entry: &mut MeshBlockEntry) {
+        if !self.retain_mesh_geometry {
+            entry.follow_released_geometry();
+        }
+    }
+
+    /// Whether the block has to be meshed again to give a feature of
+    /// `required` out once more, which it stopped needing after its mesh went
+    /// out, and no mesh of its own is on the way to do that.
+    fn publishes_again(&self, entry: &MeshBlockEntry, required: MeshBuildFeatures) -> bool {
+        !self.retain_mesh_geometry
+            && entry.requested_revision == entry.applied_revision
+            && entry.publishes_again(required)
+    }
+
     /// Blocks the last explicit flush had to save: zero before any ran, and
     /// when one stopped before it gathered the edits of resident blocks.
     pub fn explicit_flush_block_count(&self) -> usize {
@@ -6430,6 +6524,7 @@ impl VoxelTerrainCore {
                 continue;
             }
 
+            self.follow_released_geometry(&mut entry);
             let required_features = MeshBuildFeatures {
                 visuals: entry.needs_visual(),
                 collisions: entry.needs_collision(),
@@ -6437,7 +6532,10 @@ impl VoxelTerrainCore {
             };
             let accepted_contains = entry.accepted_upload.is_some()
                 && entry.applied_features.contains(required_features);
-            if !accepted_contains && !entry.requested_features.contains(required_features) {
+            let publishes_again = self.publishes_again(&entry, required_features);
+            if publishes_again
+                || (!accepted_contains && !entry.requested_features.contains(required_features))
+            {
                 let revision = next_mesh_revision;
                 next_mesh_revision = revision
                     .checked_add(1)
@@ -6449,6 +6547,9 @@ impl VoxelTerrainCore {
                 entry.requested_features = required_features;
                 entry.terminal_retry_count = 0;
                 entry.physical_request = Some(physical_request);
+                if publishes_again {
+                    entry.released = MeshBuildFeatures::default();
+                }
                 if !entry.is_in_update_list {
                     entry.is_in_update_list = true;
                     pending_mesh.insert(position);
@@ -7278,13 +7379,14 @@ impl VoxelTerrainCore {
                                     .as_ref()
                                     .is_some_and(|accepted| accepted.has_built_payload());
                                 let has_built_payload = upload.has_built_payload();
-                                entry.accepted_upload = Some(upload.clone());
+                                entry.accepted_upload = Some(self.mesh_kept_for_block(upload));
                                 entry.applied_revision = Some(key.revision);
                                 entry.requested_features = upload.features();
                                 entry.applied_features = upload.features();
                                 entry.has_geometry =
                                     upload.visual_state() == PayloadState::NonEmpty;
                                 entry.is_loaded = true;
+                                self.follow_released_geometry(entry);
                                 next_stats.meshes_built = next_stats
                                     .meshes_built
                                     .checked_add(1)
@@ -7597,12 +7699,13 @@ impl VoxelTerrainCore {
                 .as_ref()
                 .is_some_and(|accepted| accepted.has_built_payload());
             let has_built_payload = upload.has_built_payload();
-            entry.accepted_upload = Some(upload.clone());
+            entry.accepted_upload = Some(self.mesh_kept_for_block(upload));
             entry.applied_revision = Some(key.revision);
             entry.requested_features = upload.features();
             entry.applied_features = upload.features();
             entry.has_geometry = upload.visual_state() == PayloadState::NonEmpty;
             entry.is_loaded = true;
+            self.follow_released_geometry(entry);
             next_stats.meshes_built = next_stats
                 .meshes_built
                 .checked_add(1)
@@ -11636,12 +11739,15 @@ impl VoxelTerrainCore {
         mesh_work
             .try_reserve_exact(mesh_shadows.len())
             .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
-        for shadow in mesh_shadows.values() {
-            let Some(entry) = shadow.next.as_ref() else {
+        for shadow in mesh_shadows.values_mut() {
+            let Some(entry) = shadow.next.as_mut() else {
                 continue;
             };
-            if entry.resident_refcount() == 0 || (!entry.needs_visual() && !entry.needs_collision())
-            {
+            if entry.resident_refcount() == 0 {
+                continue;
+            }
+            self.follow_released_geometry(entry);
+            if !entry.needs_visual() && !entry.needs_collision() {
                 continue;
             }
             let required = MeshBuildFeatures {
@@ -11649,7 +11755,7 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            if !entry.has_current_upload(required) {
+            if !entry.has_current_upload(required) || self.publishes_again(entry, required) {
                 mesh_work.push(shadow.location);
             }
         }
@@ -11892,10 +11998,14 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            if entry.has_current_upload(required) {
+            let publishes_again = self.publishes_again(entry, required);
+            if entry.has_current_upload(required) && !publishes_again {
                 entry.is_in_update_list = false;
                 entry.physical_request = None;
                 continue;
+            }
+            if publishes_again {
+                entry.released = MeshBuildFeatures::default();
             }
             // Readiness for an accepted revision is immutable. A block can
             // finish a visual-only rebuild in the retention band and then
@@ -17644,6 +17754,8 @@ impl VoxelTerrainCore {
             .ok_or(VoxelTerrainRuntimeError::StatsOverflow)?;
         let has_built_payload = upload.has_built_payload();
         let has_visual_geometry = upload.visual_state() == PayloadState::NonEmpty;
+        let kept = self.mesh_kept_for_block(&upload);
+        let retain = self.retain_mesh_geometry;
         let (had_built_payload, retired, retired_request, from) = {
             let entry = self.mesh_maps[lod]
                 .get_mut(&bpos)
@@ -17654,24 +17766,26 @@ impl VoxelTerrainCore {
                 .accepted_upload
                 .as_ref()
                 .is_some_and(|accepted| accepted.has_built_payload());
-            let retired = entry.accepted_upload.replace(upload.clone());
+            let retired = entry.accepted_upload.replace(kept);
             let retired_request = entry.physical_request.take();
             entry.applied_revision = Some(key.revision);
             entry.requested_features = upload.features();
             entry.applied_features = upload.features();
             entry.has_geometry = has_visual_geometry;
             entry.is_loaded = true;
+            if !retain {
+                entry.follow_released_geometry();
+            }
             (had_built_payload, retired, retired_request, from)
         };
         if let Some(request) = &retired_request {
             request.cancel();
         }
         self.stats.meshes_built = next_meshes_built;
-        move_resident_mesh_bytes(
-            &mut self.stats.resident_mesh_bytes,
-            from,
-            upload_capacity_bytes(&upload),
-        );
+        // The mesh a block keeps is the upload, or the same mesh without its
+        // arrays while the terrain does not retain them.
+        let to = accepted_mesh_bytes(self.mesh_maps[lod].get(&bpos));
+        move_resident_mesh_bytes(&mut self.stats.resident_mesh_bytes, from, to);
         let event = match (had_built_payload, has_built_payload) {
             (false, true) => VoxelTerrainEvent::MeshBlockEntered(upload),
             (true, true) => VoxelTerrainEvent::MeshBlockUpdated(upload),

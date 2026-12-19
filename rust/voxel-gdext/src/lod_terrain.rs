@@ -210,6 +210,8 @@ pub struct VoxelLodTerrainGD {
     /// How long an update may spend publishing mesh events, in microseconds.
     /// Zero is no limit.
     mesh_upload_time_budget_usec_value: i64,
+    /// Whether the resident mesh blocks keep the geometry of their meshes.
+    retain_mesh_geometry_value: bool,
     use_gpu_generation_value: bool,
     streaming_system_value: i32,
     process_callback_value: i32,
@@ -390,6 +392,16 @@ pub struct VoxelLodTerrainGD {
         set = set_mesh_upload_time_budget_usec
     )]
     mesh_upload_time_budget_usec: PhantomVar<i64>,
+    /// The port's own `retain_mesh_geometry`: whether the terrain keeps the
+    /// geometry of the meshes its resident blocks took, next to the meshes
+    /// and colliders Godot holds. On, the default, a block that is hidden
+    /// and shown again needs no new mesh. Off, the arrays go with the mesh
+    /// to Godot and the block keeps the rest, which saves what
+    /// `resident_mesh_bytes` counts in `get_statistics`; a feature the block
+    /// stopped needing and needs again is then meshed again by a mesh task.
+    #[export]
+    #[var(get = get_retain_mesh_geometry, set = set_retain_mesh_geometry)]
+    retain_mesh_geometry: PhantomVar<bool>,
     /// The pinned GDScript-facing `debug_draw_enabled` property.
     #[export_group(name = "Debug Drawing", prefix = "debug_")]
     #[export]
@@ -529,6 +541,7 @@ impl INode3D for VoxelLodTerrainGD {
             mesh_upload_budget: 0,
             publication_gate: voxel_core::terrain::PublicationGate::new(),
             mesh_upload_time_budget_usec_value: 0,
+            retain_mesh_geometry_value: true,
             use_gpu_generation_value: false,
             streaming_system_value: 1,
             process_callback_value: 0,
@@ -582,6 +595,7 @@ impl INode3D for VoxelLodTerrainGD {
 
             streaming_system: PhantomVar::default(),
             mesh_upload_time_budget_usec: PhantomVar::default(),
+            retain_mesh_geometry: PhantomVar::default(),
             normalmap_enabled: PhantomVar::default(),
             normalmap_begin_lod_index: PhantomVar::default(),
             normalmap_max_deviation_degrees: PhantomVar::default(),
@@ -794,6 +808,7 @@ impl INode3D for VoxelLodTerrainGD {
 impl VoxelLodTerrainGD {
     fn install_core(&mut self, mut core: voxel_core::terrain::VoxelTerrainCore) {
         core.set_mesh_upload_budget(self.mesh_upload_budget as usize);
+        core.set_retain_mesh_geometry(self.retain_mesh_geometry_value);
         // A full-load worker owns its original settings. Reconcile changes
         // made in the inspector while the unpublished world was loading.
         if let Err(error) = core.try_set_mesh_block_size(self.mesh_block_size_value) {
@@ -2136,6 +2151,23 @@ impl VoxelLodTerrainGD {
     #[func]
     fn set_mesh_upload_time_budget_usec(&mut self, microseconds: i64) {
         self.mesh_upload_time_budget_usec_value = microseconds.max(0);
+    }
+
+    /// Whether the terrain keeps the geometry of the meshes of its resident
+    /// blocks. On by default. Off, a block keeps its mesh without its arrays
+    /// once Godot took them, and is meshed again when it needs a feature
+    /// again that it stopped needing.
+    #[func]
+    fn get_retain_mesh_geometry(&self) -> bool {
+        self.retain_mesh_geometry_value
+    }
+
+    #[func]
+    fn set_retain_mesh_geometry(&mut self, retain: bool) {
+        self.retain_mesh_geometry_value = retain;
+        if let Some(core) = self.core.as_mut() {
+            core.set_retain_mesh_geometry(retain);
+        }
     }
 
     /// The budget of time as the gate takes it: `None` when there is none.

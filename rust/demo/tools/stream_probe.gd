@@ -1,8 +1,9 @@
 extends SceneTree
 ## Paging of the demo's terrain in a headless process under --max-fps 60, with
 ## a fresh library: COAST_BENCH.md has the command and the numbers to expect.
-## One PROBE line each for the arrival, a teleport and a flight: the time to
-## calm, which is an empty pool and no new mesh for half a second, the worst
+## One PROBE line each for the arrival, a teleport, a flight and a step back
+## the way the flight went: the time to calm, which is an empty pool and no
+## new mesh for half a second, the worst
 ## frame and the frames over 18 and 25 ms, the threads the machine gives the
 ## process and the count the pool has; and what its updates spent publishing,
 ## which is reducing their events, building the meshes and the colliders due:
@@ -13,6 +14,10 @@ extends SceneTree
 ## the main thread. `resident_mesh_bytes` is the capacity the meshes the
 ## terrain holds reserve once the phase has calmed, and `retained_mesh_bytes`
 ## the capacity its pool of mesh buffers keeps for reuse, at most 8 MiB.
+## `--retain-geometry=0` turns `retain_mesh_geometry` of the terrain off:
+## the blocks then keep their meshes without their arrays once Godot took
+## them, and `resident_mesh_bytes` counts none. `--retain-geometry=1`, and
+## the run without it, keep the default. Each line names what it ran with.
 ## `--threads=N` sets the count, and `--threads=0`, the one
 ## without it, leaves the automatic count. `--budget=N` is the budget in
 ## meshes an update may publish and `--budget-msec=N` the one in milliseconds;
@@ -32,6 +37,8 @@ const Quality := preload("res://quality.gd")
 const HOME := Vector3(11, 24, 20)
 const FAR := Vector3(1024, 8, 1024)
 const STEP := Vector3(0, 0, -4)
+## The step back: four chunks of the finest level, less than the flight went.
+const BACK := Vector3(0, 0, 64)
 const FLIGHT_FRAMES := 300
 const QUIET_USEC := 500_000
 const SETTLE_USEC := 60_000_000
@@ -69,6 +76,7 @@ var threads := 0
 var choice := "auto"
 var profile := ""
 var edits := false
+var retaining := true
 var failed := false
 var stalled := false
 var built := 0
@@ -101,8 +109,10 @@ func _arguments() -> bool:
 			threads = int(value)
 		elif arg.begins_with(Quality.ARGUMENT) and Quality.is_choice(arg.trim_prefix(Quality.ARGUMENT)):
 			choice = arg.trim_prefix(Quality.ARGUMENT)
+		elif arg.begins_with("--retain-geometry=") and value in ["0", "1"]:
+			retaining = value == "1"
 		else:
-			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P or --edit" % arg)
+			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1 or --edit" % arg)
 			return false
 	if Engine.max_fps != 60:
 		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
@@ -134,6 +144,7 @@ func _run() -> void:
 	terrain.set_collision_update_delay(0)
 	terrain.set_mesh_upload_budget(budget)
 	terrain.set_mesh_upload_time_budget_usec(budget_msec * 1000)
+	terrain.set_retain_mesh_geometry(retaining)
 	viewer.position = HOME
 	terrain.add_child(viewer)
 	root.add_child(terrain)
@@ -141,6 +152,11 @@ func _run() -> void:
 	viewer.position = FAR
 	_report("teleport", await _settle())
 	_report("flight", await _settle(true))
+	# Back the way it came: the blocks the flight passed stay a while around
+	# the viewer, and a terrain that kept no geometry of their meshes builds
+	# them again as they are asked for again.
+	viewer.position += BACK
+	_report("back", await _settle())
 	if edits:
 		tool = terrain.get_voxel_tool()
 		tool.channel = VoxelBuffer.CHANNEL_SDF
@@ -192,8 +208,8 @@ func _settle(flying := false, editing := false) -> Dictionary:
 			if not task.is_empty():
 				running.append(task)
 		running.sort()
-		print("PROBE stalled max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s pending=%d active=%d running=%s" % [
-			Engine.max_fps, budget, budget_msec, threads, profile, pool.tasks, pool.active_threads, ",".join(running)])
+		print("PROBE stalled max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d pending=%d active=%d running=%s" % [
+			Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), pool.tasks, pool.active_threads, ",".join(running)])
 	return p
 
 
@@ -315,14 +331,14 @@ func _report(phase: String, p: Dictionary) -> void:
 	var per_upload: float = float(p.upload_sum) / p.uploads if p.uploads > 0 else 0.0
 	# What the meshes of the calm terrain reserve, and what its pool keeps for reuse.
 	var statistics: Dictionary = terrain.get_statistics()
-	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d" % [
-		phase, Engine.max_fps, budget, budget_msec, threads, profile, VoxelEngine.get_hardware_threads(), int(pool.thread_count),
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d" % [
+		phase, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
 		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"])])
 
 
 func _print_stroke(stroke: Stroke) -> void:
-	print("PROBE edit %s n=%d max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
-		stroke.phase, stroke.index + 1, Engine.max_fps, budget, budget_msec, threads, profile,
+	print("PROBE edit %s n=%d max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
+		stroke.phase, stroke.index + 1, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining),
 		"none" if stroke.mode.is_empty() else stroke.mode, int(stroke.editable), stroke.outside,
 		int(stroke.left), stroke.frames, stroke.msec])

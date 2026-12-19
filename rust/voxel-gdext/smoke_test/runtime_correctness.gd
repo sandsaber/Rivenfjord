@@ -1385,6 +1385,136 @@ func _run_publication_budget_checks() -> void:
 	await get_tree().process_frame
 
 
+## `retain_mesh_geometry` of the terrains. On, the default, a resident block
+## keeps the geometry of the mesh Godot took, which `resident_mesh_bytes`
+## counts, and a block hidden and shown again takes no new mesh. Off, the
+## arrays go with the mesh to Godot and nothing is counted: as many blocks
+## show a mesh, and a block hidden and shown again is meshed again by a
+## task, which shows the same mesh.
+func _run_mesh_geometry_retention_checks() -> void:
+	print("=== runtime correctness: the geometry a terrain keeps for its meshes ===")
+	for kind in ["VoxelTerrain", "VoxelLodTerrain"]:
+		var shown_and_saved := false
+		for p in ClassDB.class_get_property_list(kind, true):
+			if p.name == "retain_mesh_geometry":
+				shown_and_saved = (int(p.usage) & (PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE)) == (
+					PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_STORAGE
+				)
+		_ok(shown_and_saved, "a %s shows and saves `retain_mesh_geometry`" % kind)
+		var nodes_shown := {}
+		for retain in [true, false]:
+			var state := "on" if retain else "off"
+			var settled: Array = await _terrain_with_settled_meshes(kind, retain)
+			if settled.is_empty():
+				return
+			var terrain: Node3D = settled[0]
+			var viewer: Node3D = settled[1]
+			_ok(
+				terrain.get_retain_mesh_geometry() == retain and terrain.get("retain_mesh_geometry") == retain,
+				"a %s takes `retain_mesh_geometry` %s by its setter before it is ready" % [kind, state]
+			)
+			var statistics: Dictionary = terrain.get_statistics()
+			var bytes := int(statistics["resident_mesh_bytes"])
+			_ok(
+				(bytes > 0) == retain,
+				"with `retain_mesh_geometry` %s a %s holds %d bytes of the geometry of its meshes" % [state, kind, bytes]
+			)
+			var nodes := _mesh_lod_nodes(terrain)
+			var visible := _visible_mesh_lod_nodes(terrain)
+			nodes_shown[retain] = nodes
+			# Hidden: the viewer still asks for colliders and no longer for meshes.
+			var built := int(statistics["meshes_built"])
+			viewer.set("requires_visuals", false)
+			if not await _updates_until_quiet(terrain):
+				_ok(false, "the workers of a %s did not finish hiding its meshes" % kind)
+				terrain.queue_free()
+				await get_tree().process_frame
+				return
+			statistics = terrain.get_statistics()
+			_ok(
+				int(statistics["meshes_built"]) == built and _visible_mesh_lod_nodes(terrain) == 0,
+				"hidden, a %s with `retain_mesh_geometry` %s keeps its %d nodes and meshes none again: %d built before, %d after" % [kind, state, nodes, built, int(statistics["meshes_built"])]
+			)
+			# Shown again.
+			viewer.set("requires_visuals", true)
+			if not await _updates_until_quiet(terrain):
+				_ok(false, "the workers of a %s did not finish showing its meshes again" % kind)
+				terrain.queue_free()
+				await get_tree().process_frame
+				return
+			statistics = terrain.get_statistics()
+			var again := int(statistics["meshes_built"])
+			_ok(
+				((again > built) != retain) and _mesh_lod_nodes(terrain) == nodes and _visible_mesh_lod_nodes(terrain) == visible,
+				"shown again, a %s with `retain_mesh_geometry` %s shows its %d nodes with %d new meshes" % [kind, state, nodes, again - built]
+			)
+			terrain.queue_free()
+			await get_tree().process_frame
+		_ok(
+			nodes_shown[true] > 0 and nodes_shown[true] == nodes_shown[false],
+			"a %s shows as many meshes with the geometry retained and not: %d and %d" % [kind, nodes_shown[true], nodes_shown[false]]
+		)
+
+
+## A terrain of `kind` with `retain_mesh_geometry` as given, its viewer's
+## blocks meshed and shown and nothing left for its workers: the terrain and
+## its viewer. Empty when the workers did not finish in time.
+func _terrain_with_settled_meshes(kind: String, retain: bool) -> Array:
+	var terrain := ClassDB.instantiate(kind) as Node3D
+	if kind == "VoxelLodTerrain":
+		terrain.set_lod_count(2)
+		terrain.set_lod_distance(24.0)
+		terrain.set_secondary_lod_distance(24.0)
+	terrain.set_generator(VoxelGeneratorWaves.new())
+	terrain.set_retain_mesh_geometry(retain)
+	var viewer := VoxelViewer.new()
+	if kind == "VoxelTerrain":
+		# The waves rise above the viewer, so a fixed terrain reaches as high as wide.
+		viewer.view_distance = 32
+	else:
+		viewer.view_distance = 96
+		viewer.view_distance_vertical_ratio = 0.125
+	terrain.add_child(viewer)
+	add_child(terrain)
+	terrain.set_process(false)
+	await get_tree().process_frame
+	if not await _updates_until_quiet(terrain):
+		_ok(false, "the workers of a %s did not finish its meshes" % kind)
+		terrain.queue_free()
+		await get_tree().process_frame
+		return []
+	return [terrain, viewer]
+
+
+## Updates of a terrain the frames do not process, each after its workers
+## finished, until two in a row build no mesh and change no node: it settled.
+## False when the workers did not finish in time.
+func _updates_until_quiet(terrain: Node3D) -> bool:
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	var quiet := 0
+	var built := -1
+	var nodes := -1
+	while Time.get_ticks_msec() < deadline and quiet < 2:
+		await _update_once(terrain)
+		if not await _workers_finished():
+			return false
+		var built_now := int(terrain.get_statistics()["meshes_built"])
+		var nodes_now := _mesh_lod_nodes(terrain)
+		quiet = quiet + 1 if built_now == built and nodes_now == nodes else 0
+		built = built_now
+		nodes = nodes_now
+	return quiet >= 2
+
+
+## The nodes of a terrain that show a mesh and are visible.
+func _visible_mesh_lod_nodes(terrain: Node3D) -> int:
+	var count := 0
+	for child in terrain.get_children():
+		if String(child.name).begins_with("mesh_lod") and child.visible:
+			count += 1
+	return count
+
+
 ## The nodes of a terrain that show the mesh of a block.
 func _mesh_lod_nodes(terrain: Node3D) -> int:
 	var count := 0
@@ -2727,6 +2857,7 @@ func _run() -> void:
 	await _run_terrain_api_checks()
 	await _run_statistics_checks()
 	await _run_publication_budget_checks()
+	await _run_mesh_geometry_retention_checks()
 	await _run_node_checks()
 	await _run_viewer_notification_checks()
 	print("=== runtime correctness result: %d failure(s) ===" % failures)

@@ -171,6 +171,10 @@ pub struct MeshUploadSnapshot {
     /// block. The terrain applies such a result ahead of what its stream
     /// brings, which no one is waiting for.
     edited: bool,
+    /// Whether `output` still holds the arrays the mesher built. A terrain
+    /// that does not retain the geometry of its meshes keeps a mesh without
+    /// them, see [`Self::without_geometry`].
+    geometry_released: bool,
     output: MesherOutput,
     pool: Arc<MeshArraysPool>,
 }
@@ -195,8 +199,42 @@ impl MeshUploadSnapshot {
             visual_state,
             collision_state,
             edited,
+            geometry_released: false,
             output,
             pool,
+        }
+    }
+
+    /// This mesh without its geometry: its key, features, what its payloads
+    /// hold and where it comes from, and no arrays. It is what a terrain
+    /// keeps for a resident block when it does not retain the geometry of its
+    /// meshes: the arrays go with the event to whoever publishes them, and
+    /// whoever needs them again has the block meshed again.
+    #[must_use]
+    pub(crate) fn without_geometry(&self) -> Self {
+        Self {
+            key: self.key,
+            features: self.features,
+            visual_state: self.visual_state,
+            collision_state: self.collision_state,
+            edited: self.edited,
+            geometry_released: true,
+            output: MesherOutput::default(),
+            pool: Arc::clone(&self.pool),
+        }
+    }
+
+    /// Whether the arrays the mesher built are still in this mesh.
+    pub const fn retains_geometry(&self) -> bool {
+        !self.geometry_released
+    }
+
+    /// The arrays the mesher built, or `None` in a mesh that lost them.
+    pub const fn geometry(&self) -> Option<&MesherOutput> {
+        if self.geometry_released {
+            None
+        } else {
+            Some(&self.output)
         }
     }
 
@@ -223,6 +261,8 @@ impl MeshUploadSnapshot {
         self.collision_state
     }
 
+    /// The arrays the mesher built. A mesh that lost its geometry, which
+    /// [`Self::retains_geometry`] says, holds empty ones.
     pub const fn output(&self) -> &MesherOutput {
         &self.output
     }
