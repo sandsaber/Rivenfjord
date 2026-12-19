@@ -243,6 +243,7 @@ dependencies = [
  "fs4",
  "imbl",
  "lz4_flex",
+ "wide",
 ]
 
 [[package]]
