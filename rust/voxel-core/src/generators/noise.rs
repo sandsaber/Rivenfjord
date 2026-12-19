@@ -6,11 +6,12 @@
 //!
 //! [`NoiseSampler::get_noise_2d_4`] and [`NoiseSampler::get_noise_3d_4`] sample
 //! four positions at a time, as the noise nodes of a compiled graph and the
-//! `Noise` and `HeightmapNoise` generators ask for them. A noise that is one
-//! OpenSimplex2 sample — no fractal, no warp, no transform of a `FastNoise2`
-//! resource, and in 3D no rotation — goes to the lane kernels of
-//! [`super::noise_lanes`], which give the bits of the crate; any other is
-//! four calls of the scalar path.
+//! `Noise` and `HeightmapNoise` generators ask for them, and the fjord of
+//! the demo samples its nine noises through the 2D lane kernel the same way,
+//! four columns at a time. A noise that is one OpenSimplex2 sample — no
+//! fractal, no warp, no transform of a `FastNoise2` resource, and in 3D no
+//! rotation — goes to the lane kernels of [`super::noise_lanes`], which give
+//! the bits of the crate; any other is four calls of the scalar path.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,19 +23,27 @@ use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, NoiseType, Rota
 /// The library's own domain warp amplitude, which an unset one keeps.
 const DEFAULT_WARP_AMPLITUDE: f32 = 1.0;
 
-/// Whether a noise the lane kernels can give is sampled on them. The lanes
-/// are on, and nothing in the engine turns them off: only a test does, to
-/// fill the same blocks with every sample one call of the crate and find the
-/// same voxels.
+/// Whether the lane kernels are taken. The lanes are on, and nothing in the
+/// engine turns them off: only a test does, to fill the same blocks with
+/// every sample one call of the crate and find the same voxels.
 static LANES: AtomicBool = AtomicBool::new(true);
 
-/// Test-only switch: whether [`NoiseSampler::get_noise_2d_4`] and
-/// [`NoiseSampler::get_noise_3d_4`] take the lane kernels. Returns what it
-/// was. A noise the lanes give is the crate's bits, so nothing a terrain
-/// generates depends on it.
+/// Test-only switch: whether the lane kernels are taken — by
+/// [`NoiseSampler::get_noise_2d_4`] and [`NoiseSampler::get_noise_3d_4`], and
+/// by the fjord of the demo, which samples through the 2D one directly.
+/// Returns what it was. A noise the lanes give is the crate's bits, so
+/// nothing a terrain generates depends on it.
 #[doc(hidden)]
 pub fn set_noise_lanes(enabled: bool) -> bool {
     LANES.swap(enabled, Ordering::Relaxed)
+}
+
+/// Whether the lane kernels are taken: what the fjord of the demo reads for
+/// the noises it samples through the 2D kernel directly, as
+/// [`NoiseSampler::lane_kernel`] does for a sampler.
+#[inline]
+pub(crate) fn noise_lanes_enabled() -> bool {
+    LANES.load(Ordering::Relaxed)
 }
 
 /// A domain warp: upstream's `ZN_FastNoiseLiteGradient`. The gradient of a

@@ -1,12 +1,23 @@
 //! Seeded mountain coast for the fjord demo. World units are metres, sea level is zero.
+//!
+//! A block is filled four columns of a row at a time (`column_4`): the nine
+//! noises a column takes go through the 2D lane kernel of
+//! [`super::noise_lanes`], once for the four where the column on its own
+//! makes nine calls of the crate, and the arithmetic between them runs on
+//! four lanes. The height and the column of one position are
+//! [`Fjord::height`] and `Fjord::column`, a scalar at a time, as the
+//! queries of a demo and the tests take them; both give the same bits.
 
 use super::base::{GenResult, VoxelGenerator, VoxelQueryData, VoxelSingleValue};
+use super::noise::noise_lanes_enabled;
+use super::noise_lanes::open_simplex_2d_4;
 use crate::math::Vector3i;
 use crate::storage::voxel_buffer::{
     real_to_raw_voxel, MIXEL4_DEFAULT_INDICES, MIXEL4_DEFAULT_WEIGHTS,
 };
 use crate::storage::ChannelId;
 use fastnoise_lite::FastNoiseLite;
+use wide::{f32x4, CmpGt, CmpLt};
 
 const BED: f32 = -35.0;
 const PEAK: f32 = 108.0;
@@ -26,6 +37,29 @@ fn length(x: f32, z: f32) -> f32 {
     (x * x + z * z).sqrt()
 }
 
+/// [`mix`], [`smooth`] and [`length`] on four lanes: the same operation on
+/// each, so a lane gives what the scalar gives on it.
+fn mix_4(a: f32x4, b: f32x4, t: f32x4) -> f32x4 {
+    a + (b - a) * t
+}
+
+fn smooth_4(a: f32, b: f32, x: f32x4) -> f32x4 {
+    let t = clamp_4((x - a) / (b - a), 0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn length_4(x: f32x4, z: f32x4) -> f32x4 {
+    (x * x + z * z).sqrt()
+}
+
+/// `f32::clamp` on four lanes: below the minimum the minimum, above the
+/// maximum the maximum, and what is neither as it is.
+fn clamp_4(x: f32x4, min: f32, max: f32) -> f32x4 {
+    let below = x.cmp_lt(f32x4::splat(min));
+    let above = x.cmp_gt(f32x4::splat(max));
+    below.blend(f32x4::splat(min), above.blend(f32x4::splat(max), x))
+}
+
 /// A column intersects an arched passage between floor and ceiling.
 /// Positive wall clearance is measured at the widest part of the arch.
 #[derive(Default)]
@@ -34,6 +68,14 @@ struct Column {
     floor: f32,
     ceiling: f32,
     wall: f32,
+}
+
+/// A [`Column`] of four columns at once: each of its four numbers four wide.
+struct LaneColumn {
+    height: f32x4,
+    floor: f32x4,
+    ceiling: f32x4,
+    wall: f32x4,
 }
 
 impl Column {
@@ -155,6 +197,158 @@ impl Fjord {
     pub fn sdf(&self, x: f32, y: f32, z: f32) -> f32 {
         self.column(x, z).sdf(y)
     }
+
+    /// [`sample`](Self::sample) of the four columns `(x[k], z[k])` at one
+    /// scale, each in the bits of the crate on it. The noise is one 2D
+    /// OpenSimplex2 sample, whose frequency here is 1.0 — a multiplication
+    /// the crate makes and that leaves every value it is given — so the four
+    /// go through the lane kernel; with the lanes off, each is one call of
+    /// the crate.
+    #[inline]
+    fn sample_4(&self, x: f32x4, z: f32x4, scale: f32) -> f32x4 {
+        let (x, z) = (x / scale, z / scale);
+        if noise_lanes_enabled() {
+            return f32x4::from(open_simplex_2d_4(
+                self.noise.seed,
+                x.to_array(),
+                z.to_array(),
+            ));
+        }
+        let mut value = [0.0; 4];
+        for (k, value) in value.iter_mut().enumerate() {
+            *value = self
+                .noise
+                .get_noise_2d(x.as_array_ref()[k], z.as_array_ref()[k]);
+        }
+        f32x4::from(value)
+    }
+
+    /// [`height`](Self::height) of the four columns `(x[k], z[k])`, `k` in
+    /// `0..4`, each in the bits of the height on its own: the same operations
+    /// on four lanes, and a branch a blend on the condition of it.
+    fn height_4(&self, x: f32x4, z: f32x4) -> f32x4 {
+        let hills = self.sample_4(x, z, 83.0);
+        let rock = self.sample_4(x + 154.0, z, 32.0);
+        let grit = self.sample_4(x, z + 64.0, 12.0);
+        let u = x + 7.0 * hills + 2.0 * rock;
+        let v = z + 8.0 * self.sample_4(x - 64.0, z, 106.0) + 1.5 * grit;
+        let coast = self.sample_4(u, v, 330.0);
+        let fold = self.sample_4(u - 235.0, v, 157.0).abs();
+        let upland = smooth_4(0.07, 0.95, coast);
+        let mut h = 7.0 + coast * 34.0 + 10.0 * hills + upland * (61.0 - 48.0 * fold);
+        let mut relief = f32x4::ONE;
+
+        // Taper the inlet into the surrounding coast. Its two sides are offset
+        // so the view from the house looks between them into the next valley.
+        let basin = length_4(x * 1.25, z + 102.0);
+        let outer = smooth_4(137.0, 220.0, basin);
+        let peak = |cx: f32, cz: f32, top: f32, sx: f32, sz: f32| {
+            top - length_4((u - cx) * sx, (v - cz) * sz)
+        };
+        let ridge = peak(-91.0, -213.0, 106.0, 0.93, 1.39)
+            .fast_max(peak(-30.0, -232.0, 84.0, 1.12, 1.05))
+            .fast_max(peak(41.0, -189.0, 73.0, 0.88, 1.02))
+            - 17.0 * fold;
+        let west = peak(-68.0, -28.0, 42.0, 0.89, 0.71)
+            .fast_max(peak(-114.0, -98.0, 56.0, 1.17, 0.83))
+            .fast_min((-u - 37.0) * 1.72 + 42.0 * smooth_4(-53.0, -23.0, z));
+        let east = peak(66.0, -69.0, 45.0, 1.18, 0.83).fast_max(peak(87.0, 8.0, 32.0, 0.74, 0.75));
+        let isles =
+            peak(1.0, -83.0, 8.5, 0.48, 0.77).fast_max(peak(-68.0, -127.0, 7.5, 0.49, 0.62));
+        let point = 14.0 - 0.45 * length_4(u * 0.84, v - 4.0);
+        let bay = ridge
+            .fast_max(west)
+            .fast_max(east)
+            .fast_max(isles)
+            .fast_max(point)
+            .fast_max(f32x4::splat(-22.0));
+        let in_basin = basin.cmp_lt(f32x4::splat(220.0));
+        h = in_basin.blend(mix_4(bay, h, outer), h);
+        relief = in_basin.blend(
+            mix_4(
+                f32x4::splat(0.36),
+                f32x4::ONE,
+                smooth_4(10.0, 45.0, h).fast_max(outer),
+            ),
+            relief,
+        );
+
+        // Tilt the strata with the large folds. The ledges fade into beaches.
+        let strata = (h + 3.0 * hills + rock) / 9.0;
+        let phase = strata - strata.floor();
+        h += 6.0 * (smooth_4(0.25, 0.75, phase) - phase) * smooth_4(3.0, 19.0, h);
+        h += relief * (4.5 * rock + 1.2 * grit);
+
+        // House pad, grassy lip and a footpath down to the western rock face.
+        let ax = x.abs();
+        let az = z.abs();
+        let lip = length_4(
+            (ax - 7.0).fast_max(f32x4::ZERO),
+            (az - 6.0).fast_max(f32x4::ZERO),
+        );
+        let lawn = 12.0 - 0.13 * lip;
+        let pad = mix_4(lawn, h, smooth_4(7.0, 23.0, lip));
+        let trail = (z + 6.0 + clamp_4((-x - 8.0) * 0.79, 0.0, 19.0)).abs();
+        let path = smooth_4(8.0, 14.0, -x)
+            * (f32x4::ONE - smooth_4(3.0, 11.0, trail))
+            * (f32x4::ONE - smooth_4(38.0, 46.0, -x));
+        let at_home = ax.cmp_lt(f32x4::splat(48.0)) & az.cmp_lt(f32x4::splat(40.0));
+        let pad = mix_4(pad, 12.0 - 7.0 * smooth_4(8.0, 32.0, -x), path);
+        h = at_home.blend(pad, h);
+        clamp_4(h, BED, PEAK)
+    }
+
+    /// [`column`](Self::column) of the four columns `(x[k], z[k])`, `k` in
+    /// `0..4`, each in the bits of the column on its own: nine calls of the
+    /// lane kernel for the four, where the four on their own make thirty-six
+    /// of the crate, and the arithmetic between them on four lanes. A noise
+    /// a call takes the value of (`coast` and `fold` of `u` and `v`) is taken
+    /// once the four have that value, as the column takes it.
+    fn column_4(&self, x: [f32; 4], z: [f32; 4]) -> [Column; 4] {
+        let (x, z) = (f32x4::from(x), f32x4::from(z));
+        let height = self.height_4(x, z);
+        // Two intersecting contour families, with a gently undulating floor.
+        let a = self.sample_4(x + 310.0, z, 125.0).abs();
+        let b = self.sample_4(x, z - 120.0, 98.0).abs();
+        let undulation = self.sample_4(x, z, 52.0);
+        let radial = length_4(x, z);
+        let wall = (4.0 - (a * 29.0).fast_min(b * 23.0)).fast_min(radial - 86.0);
+        let floor = 5.0 + 2.7 * undulation;
+        let roof = 5.0 + 0.9 * wall;
+
+        // A wide, dry gallery from the path into the mountain. It opens
+        // into a chamber and joins the contour tunnels beyond the bend.
+        let axis = -25.0 - 15.0 * smooth_4(47.0, 94.0, -x);
+        let chamber = 1.0 - smooth_4(3.0, 23.0, (x + 75.0).abs());
+        let gallery = (6.0 + 5.0 * chamber + undulation - (z - axis).abs())
+            .fast_min(-x - 31.0)
+            .fast_min(x + 122.0);
+        let blend = smooth_4(-6.0, 0.0, gallery);
+        let gallery_wall = wall.fast_max(gallery);
+        let gallery_floor = mix_4(
+            floor,
+            5.0 + 0.65 * undulation * smooth_4(42.0, 60.0, -x),
+            blend,
+        );
+        let gallery_roof = mix_4(roof, 6.0 + gallery_wall * 0.65 + undulation, blend);
+        let in_gallery = x.cmp_lt(f32x4::splat(-7.0))
+            & x.cmp_gt(f32x4::splat(-146.0))
+            & z.abs().cmp_lt(f32x4::splat(76.0));
+        let lane = LaneColumn {
+            height,
+            wall: in_gallery.blend(gallery_wall, wall),
+            floor: in_gallery.blend(gallery_floor, floor),
+            ceiling: in_gallery.blend(gallery_floor + gallery_roof, floor + roof),
+        };
+        let [height, floor, ceiling, wall] =
+            [lane.height, lane.floor, lane.ceiling, lane.wall].map(f32x4::to_array);
+        std::array::from_fn(|k| Column {
+            height: height[k],
+            floor: floor[k],
+            ceiling: ceiling[k],
+            wall: wall[k],
+        })
+    }
 }
 
 impl VoxelGenerator for Fjord {
@@ -182,21 +376,35 @@ impl VoxelGenerator for Fjord {
                 .clear_channel_f(SDF, if bottom > PEAK { BAND } else { -BAND });
             return GenResult::max_lod();
         }
-        // VoxelBuffer traverses ZXY rows with contiguous Y values. Evaluate
-        // the noise once per column and dispatch storage depth once per block.
+        // VoxelBuffer traverses ZXY rows with contiguous Y values. Take the
+        // columns of a row four at a time and dispatch storage depth once per
+        // block.
         let depth = input.buffer.channel_depth(SDF);
-        let mut col = Column::default();
-        input
-            .buffer
-            .read_write_area(Vector3i::zero(), size, SDF, |p, _| {
-                if p.y == 0 {
-                    col = self.column(
-                        origin.x as f32 + step * p.x as f32,
-                        origin.z as f32 + step * p.z as f32,
-                    );
-                }
-                real_to_raw_voxel(col.sdf(bottom + step * p.y as f32), depth)
-            });
+        // The four columns of the row from the one the current group began
+        // at on, taken when the row reaches that column.
+        let mut group: [Column; 4] = Default::default();
+        for z in 0..size.z {
+            let world_z = origin.z as f32 + step * z as f32;
+            input.buffer.read_write_area(
+                Vector3i::new(0, 0, z),
+                Vector3i::new(size.x, size.y, z + 1),
+                SDF,
+                |p, _| {
+                    // The first voxel of a group is where its four columns are
+                    // taken, each where the column on its own is taken; the
+                    // columns past the last group of four are the lanes of a
+                    // group the block ends within.
+                    if p.y == 0 && p.x % 4 == 0 {
+                        let xs = [0, 1, 2, 3].map(|k| origin.x as f32 + step * (p.x + k) as f32);
+                        group = self.column_4(xs, [world_z; 4]);
+                    }
+                    real_to_raw_voxel(
+                        group[(p.x % 4) as usize].sdf(bottom + step * p.y as f32),
+                        depth,
+                    )
+                },
+            );
+        }
         input.buffer.compress_uniform_channels();
         GenResult::default()
     }
@@ -205,7 +413,148 @@ impl VoxelGenerator for Fjord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generators::noise::set_noise_lanes;
     use crate::storage::{ChannelDepth, Compression, VoxelBuffer};
+
+    /// Puts the lanes back as they were when it goes out of scope.
+    struct LanesAsTheyWere(bool);
+
+    impl Drop for LanesAsTheyWere {
+        fn drop(&mut self) {
+            set_noise_lanes(self.0);
+        }
+    }
+
+    /// The four numbers of a column, to compare them in their bits.
+    fn column_bits(column: &Column) -> [u32; 4] {
+        [
+            column.height.to_bits(),
+            column.floor.to_bits(),
+            column.ceiling.to_bits(),
+            column.wall.to_bits(),
+        ]
+    }
+
+    /// Positions a column of the fjord is taken at: every whole one around the
+    /// starting cove, where the inlet, the house pad and the gallery each
+    /// begin and end between two of them, and a sparse grid over fractions
+    /// out to the world's regions.
+    fn positions() -> Vec<(f32, f32)> {
+        let mut positions = Vec::new();
+        for z in -80..80 {
+            for x in -120..120 {
+                positions.push((x as f32, z as f32));
+            }
+        }
+        for i in 0..64 {
+            for j in 0..64 {
+                positions.push((
+                    i as f32 * 131.0 - 4096.0 + 0.25,
+                    j as f32 * 197.0 - 4096.0 - 0.5,
+                ));
+            }
+        }
+        positions
+    }
+
+    #[test]
+    fn four_columns_are_the_four_taken_one_at_a_time() {
+        // A block takes four columns of a row at a time, the noises on the
+        // lane kernels and the arithmetic on four lanes. On the lanes and off
+        // them, each of the four is the column taken on its own, in every bit
+        // of its four numbers.
+        let map = Fjord::new(731);
+        let positions = positions();
+        assert_eq!(positions.len() % 4, 0);
+        let mut columns = 0;
+        let mut different = 0;
+        let mut first = None;
+        let mut in_gallery = 0;
+        for lanes in [true, false] {
+            let _restore = LanesAsTheyWere(set_noise_lanes(lanes));
+            for at in (0..positions.len()).step_by(4) {
+                let x = std::array::from_fn(|k| positions[at + k].0);
+                let z = std::array::from_fn(|k| positions[at + k].1);
+                let four = map.column_4(x, z);
+                for k in 0..4 {
+                    let column = map.column(x[k], z[k]);
+                    if lanes {
+                        in_gallery +=
+                            usize::from(x[k] < -7.0 && x[k] > -146.0 && z[k].abs() < 76.0);
+                    }
+                    columns += 1;
+                    if column_bits(&four[k]) != column_bits(&column) {
+                        different += 1;
+                        first = first.or(Some((
+                            lanes,
+                            x[k],
+                            z[k],
+                            column_bits(&four[k]),
+                            column_bits(&column),
+                        )));
+                    }
+                }
+            }
+        }
+        println!("{columns} columns, {different} different, {in_gallery} in the gallery");
+        assert_eq!(columns, 2 * positions.len());
+        assert!(in_gallery > 0, "no column lies in the gallery");
+        assert_eq!(different, 0, "the first column that differs: {first:?}");
+    }
+
+    #[test]
+    fn blocks_are_the_single_samples_on_every_width_and_lod() {
+        // A block of a width that leaves none and one to three columns past
+        // the last group of four, on every LOD up to four, from the bottom
+        // layer a block of which samples to the top one: four columns at a
+        // time fill what the single samples fill, voxel for voxel and in the
+        // same bits, on the lanes and off them. The origins put a column 86
+        // from the origin, where what the wall takes off is a zero (`(86,
+        // 0)`), in a group and at the end of one.
+        let map = Fjord::new(731);
+        for lanes in [true, false] {
+            let _restore = LanesAsTheyWere(set_noise_lanes(lanes));
+            for lod in 0..=4 {
+                for width in 1..=9 {
+                    let size = Vector3i::new(width, 6, 3);
+                    for origin in [
+                        Vector3i::new(-37, -64, -11),
+                        Vector3i::new(-37, -2, -11),
+                        Vector3i::new(-11, 2, -60),
+                        Vector3i::new(-37, 48, -11),
+                        Vector3i::new(-37, 126, -11),
+                        Vector3i::new(84, 3, -2),
+                        Vector3i::new(83, 3, -2),
+                        Vector3i::new(1000, -8, 1000),
+                        Vector3i::new(-112, 4, -40),
+                    ] {
+                        let mut block = VoxelBuffer::with_size(size);
+                        block.set_channel_depth(SDF, ChannelDepth::Bit32);
+                        map.generate_block(VoxelQueryData {
+                            buffer: &mut block,
+                            origin_in_voxels: origin,
+                            lod,
+                        });
+                        for z in 0..size.z {
+                            for x in 0..size.x {
+                                for y in 0..size.y {
+                                    let p = origin + Vector3i::new(x << lod, y << lod, z << lod);
+                                    assert_eq!(
+                                        block.get_voxel(x, y, z, SDF),
+                                        real_to_raw_voxel(
+                                            map.generate_single(p, SDF).as_real(),
+                                            ChannelDepth::Bit32
+                                        ),
+                                        "voxel {p:?}, lanes {lanes}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn trail_leads_through_a_dry_gallery_to_a_skylight() {

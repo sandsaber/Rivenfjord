@@ -8,9 +8,10 @@
 //! This is the integration test the audit recommended as the validation
 //! milestone for Phase 4's algorithmic core.
 //!
-//! It also holds the compiled graph generator, the simple generators and the
-//! range analysis to the scalar path of their noise: the same blocks and the
-//! same ranges on the lane kernels of the noise and off them.
+//! It also holds the compiled graph generator, the simple generators, the
+//! range analysis and the fjord of the demo to the scalar path of their
+//! noise: the same blocks and the same ranges on the lane kernels of the
+//! noise and off them.
 
 use std::sync::{Arc, Mutex};
 use voxel_core::engine::MeshingDependency;
@@ -586,4 +587,127 @@ fn simple_generators_give_the_same_bits_with_and_without_lanes() {
         one_value > 0,
         "no box lies in one cell: the corners are never held to one value"
     );
+}
+
+/// The fjord of the demo takes four columns of a row at a time: its nine
+/// noises through the 2D lane kernel of the noise, and its arithmetic on
+/// four lanes. The height and the SDF of one position are scalar there and
+/// are not what a block goes through; the unit tests of `fjord.rs` hold the
+/// columns four at a time to them. With the lanes off, every noise of a
+/// block is one call of the crate's: the blocks come out the same, voxel for
+/// voxel.
+#[test]
+fn fjord_gives_the_same_bits_with_and_without_lanes() {
+    use voxel_core::generators::fjord::Fjord;
+    const SIZE: i32 = 16;
+    // A patch of four blocks by four.
+    const PATCH: i32 = 4;
+    // The shores, the tunnels and the slopes: the heights a block of sixteen
+    // has the surface of the cove in.
+    const HEIGHTS: [i32; 3] = [-16, 0, 16];
+    let _switch = lanes_switch();
+    assert!(
+        set_noise_lanes(true),
+        "the lanes are on unless a test turns them off"
+    );
+    let generator = Fjord::new(731);
+    let mut format = VoxelFormat::new();
+    // The SDF at its full width: a voxel compared is the whole `f32` of it.
+    format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
+    let channel = ChannelId::Sdf.index();
+    let fill = |origin: Vector3i| {
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(SIZE));
+        format.configure_buffer(&mut buffer);
+        let result = generator.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin,
+            lod: 0,
+        });
+        let mut voxels = Vec::new();
+        for y in 0..SIZE {
+            for z in 0..SIZE {
+                for x in 0..SIZE {
+                    voxels.push(buffer.get_voxel(x, y, z, channel));
+                }
+            }
+        }
+        (
+            voxels,
+            result.max_lod_hint,
+            buffer.channel_compression(channel),
+        )
+    };
+    let patch = |from: Vector3i| -> Vec<Vector3i> {
+        (0..PATCH)
+            .flat_map(move |dz| {
+                (0..PATCH).map(move |dx| from + Vector3i::new(dx * SIZE, 0, dz * SIZE))
+            })
+            .collect()
+    };
+    // Around the starting cove — the house pad, the inlet and the mouth of
+    // the gallery — at three heights, and in the gallery and the contour
+    // tunnels behind the house.
+    let origins: Vec<Vector3i> = HEIGHTS
+        .iter()
+        .flat_map(|&height| patch(Vector3i::new(-32, height, -32)))
+        .chain(patch(Vector3i::new(-144, 8, -80)))
+        .collect();
+    assert_eq!(origins.len(), 64);
+    // A block wholly below the floor of the land less the band and one
+    // wholly above the peak plus the band: each is filled without a sample.
+    let outside = [Vector3i::new(-32, -96, -32), Vector3i::new(-32, 144, -32)];
+    let all: Vec<Vector3i> = origins.iter().copied().chain(outside).collect();
+
+    let lanes: Vec<_> = all.iter().map(|&origin| fill(origin)).collect();
+    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    let scalar: Vec<_> = all.iter().map(|&origin| fill(origin)).collect();
+
+    let mut voxels = 0;
+    let mut different = 0;
+    let mut first = None;
+    let mut sampled = 0;
+    let mut varied = 0;
+    let mut unsampled = 0;
+    for (index, (lanes, scalar)) in lanes.iter().zip(&scalar).enumerate() {
+        assert_eq!(
+            lanes.1, scalar.1,
+            "block {:?} is sampled on one path only",
+            all[index]
+        );
+        assert_eq!(
+            lanes.2, scalar.2,
+            "block {:?} compresses on one path only",
+            all[index]
+        );
+        if lanes.1 {
+            // The band's value its whole height through, the sign of its own.
+            let band: f32 = if all[index].y < 0 { -24.0 } else { 24.0 };
+            assert!(
+                lanes.0.iter().all(|&voxel| voxel == band.to_bits() as u64),
+                "block {:?} is filled without a sample and with another value",
+                all[index]
+            );
+            unsampled += 1;
+        } else {
+            sampled += 1;
+            varied += usize::from(lanes.2 != voxel_core::storage::Compression::Uniform);
+        }
+        for (at, (lanes, scalar)) in lanes.0.iter().zip(&scalar.0).enumerate() {
+            voxels += 1;
+            if lanes != scalar {
+                different += 1;
+                first = first.or(Some((index, at, *lanes, *scalar)));
+            }
+        }
+    }
+    println!(
+        "{voxels} voxels of {} blocks, {different} different; {sampled} sampled and {varied} of them not uniform, {unsampled} filled without a sample",
+        all.len()
+    );
+    assert_eq!(voxels, 66 * 16 * 16 * 16);
+    assert_eq!(different, 0, "the first voxel that differs: {first:?}");
+    // The sixty-four went through the noise and none of them is one value
+    // all through — a block of air or of rock as a whole would compare
+    // nothing — and the two past the range are the blocks filled without one.
+    assert_eq!((sampled, varied, unsampled), (64, 64, 2));
 }
