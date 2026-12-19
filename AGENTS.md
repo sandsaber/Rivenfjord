@@ -219,7 +219,9 @@ keeping the frames of blocks it does not hold), `persistence.tscn` (every stored
 Resource and Node class survives a save and a load) and `reentrancy.tscn` (the handlers of
 the four lifecycle signals of a terrain, and a script's `_on_data_block_entered`
 and `_on_area_edited`, read the terrain and set a property of it while the terrain
-is updating). A permanent check is a
+is updating, and a handler of `mesh_block_entered` that takes the terrain out
+of its tree, for good or to put it back at once, after which no mesh event
+that waited reaches the node). A permanent check is a
 `.tscn` with its `.gd` in the smoke project, listed in `run_smoke_test.sh`; a
 throwaway probe lives outside the repository.
 Requires `godot` (4.7+) on `PATH`.

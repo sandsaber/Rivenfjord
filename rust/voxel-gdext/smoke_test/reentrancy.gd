@@ -6,6 +6,10 @@ extends Node3D
 ## `_on_data_block_entered` and `_on_area_edited`, and reads the terrain and
 ## takes its tool there. A read that finds the terrain borrowed comes back
 ## wrong, and the driver fails the check on the panic it logs.
+## A handler of `mesh_block_entered` also takes the terrain out of its tree,
+## once and for all, and once putting it back at once: the mesh events that
+## waited were made for the scene that is gone, and none of them may reach
+## the node after that.
 ## Exits with code 0 on success, 1 on any failure.
 
 const SETTLE_FRAMES := 150
@@ -113,9 +117,77 @@ func check(terrain: Node3D) -> void:
 	await settle(5)
 
 
+## How many `MeshInstance3D` the terrain holds, of the scene and of the debug
+## draw alike.
+func mesh_nodes(terrain: Node3D) -> int:
+	var nodes := 0
+	for child in terrain.get_children():
+		if child is MeshInstance3D:
+			nodes += 1
+	return nodes
+
+
+## A handler of `mesh_block_entered` takes the terrain out of its tree, at
+## the first mesh block that enters, in the middle of what the terrain tells
+## of that tick. Left out, the terrain shows none of the mesh events that
+## waited. Put back by the same handler at once, with a core that is a new
+## one and is not processed, it is told none of them either.
+func check_leaving(terrain: Node3D, put_back: bool) -> void:
+	var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+	var generator := ClassDB.instantiate("VoxelGeneratorFlat") as Resource
+	generator.set("height", 10)
+	# The terrain of fixed LOD has one level, and refuses another.
+	if terrain.get_class() == "VoxelLodTerrain":
+		terrain.set_lod_count(2)
+	terrain.set_generator(generator)
+	viewer.set_view_distance(96)
+	terrain.add_child(viewer)
+	var name := terrain.get_class()
+	if terrain is Reading:
+		name = "VoxelTerrain with a script"
+	# 0 until the terrain leaves, 1 from then, and one more for every mesh
+	# event the terrain still tells of after it left.
+	var leaves := [0]
+	terrain.connect("mesh_block_entered", func(_block: Vector3i) -> void:
+		if leaves[0] > 0:
+			leaves[0] += 1
+			return
+		leaves[0] = 1
+		var parent := terrain.get_parent()
+		parent.remove_child(terrain)
+		if put_back:
+			# What comes back is told nothing by a tick of its own.
+			terrain.process_mode = Node.PROCESS_MODE_DISABLED
+			parent.add_child(terrain))
+	add_child(terrain)
+	await settle(5)
+	_ok(leaves[0] >= 1, "%s: a handler of mesh_block_entered took the terrain out of its tree" % name)
+	var blocks := int(terrain.get_mesh_block_count())
+	var nodes := mesh_nodes(terrain)
+	if put_back:
+		_ok(
+			terrain.is_inside_tree() and leaves[0] == 1 and blocks == 0 and nodes == 0,
+			"%s: put back at once, it is shown none of the %d mesh events that waited (%d blocks, %d nodes)"
+				% [name, leaves[0] - 1, blocks, nodes]
+		)
+		terrain.process_mode = Node.PROCESS_MODE_INHERIT
+	else:
+		_ok(
+			not terrain.is_inside_tree() and leaves[0] == 1 and blocks == 0 and nodes == 0,
+			"%s: out of its tree, it is shown none of the %d mesh events that waited (%d blocks, %d nodes)"
+				% [name, leaves[0] - 1, blocks, nodes]
+		)
+	terrain.queue_free()
+	await settle(5)
+
+
 func _ready() -> void:
 	print("=== voxel-gdext re-entrancy test ===")
 	await check(ClassDB.instantiate("VoxelLodTerrain"))
 	await check(Reading.new())
+	await check_leaving(ClassDB.instantiate("VoxelLodTerrain"), false)
+	await check_leaving(Reading.new(), false)
+	await check_leaving(ClassDB.instantiate("VoxelLodTerrain"), true)
+	await check_leaving(Reading.new(), true)
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
