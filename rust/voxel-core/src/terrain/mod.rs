@@ -26,7 +26,7 @@ pub use a_star_grid_3d::{
 };
 pub use clipbox_coordinator::MeshDemand;
 pub use lod_octree::{LodOctree, OctreeNodeData, OctreeUpdateActions};
-pub use publication_gate::PublicationGate;
+pub use publication_gate::{PublicationGate, StreamStarvation};
 pub use variable_lod_coverage::{
     AcceptedFeatureSnapshot, CoverageFeature, CoverageHoldId, CoverageHoldIntentManifest,
     CoverageHoldOwnerDelta, CoverageInput, CoverageInputKind, CoverageInvariantError,

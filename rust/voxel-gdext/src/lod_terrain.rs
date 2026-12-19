@@ -1200,15 +1200,23 @@ impl VoxelLodTerrainGD {
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
     /// their time; `resident_mesh_bytes` is the capacity the meshes of the
     /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
-    /// of mesh buffers keeps for reuse, at most 8 MiB. A terrain times its
-    /// updates from the first read on, so that read gives zeroes for the
-    /// times. A key the terrain does not measure is 0 and listed in
-    /// `unmeasured`.
+    /// of mesh buffers keeps for reuse, at most 8 MiB.
+    /// `stream_starved_updates` counts the updates that published no event
+    /// of the stream while one waited behind the meshes edits asked for, and
+    /// `longest_stream_starved_run` the most that came in a row: where edits
+    /// fill the budget of time, the world around is not brought in while they
+    /// keep coming. A terrain times its updates from the first read on, so
+    /// that read gives zeroes for the times. A key the terrain does not
+    /// measure is 0 and listed in `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
         self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => crate::terrain::statistics_dictionary(core, &self.update_timings),
+            Some(core) => crate::terrain::statistics_dictionary(
+                core,
+                &self.update_timings,
+                self.publication_gate.stream_starvation(),
+            ),
             None => VarDictionary::new(),
         }
     }

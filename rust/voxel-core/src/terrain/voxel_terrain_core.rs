@@ -2030,6 +2030,30 @@ fn canonical_mesh_location_key(location: MeshBlockLocation) -> (u8, i32, i32, i3
     )
 }
 
+/// Where a mesh an edit asked for comes among those an update reports: the
+/// finest block first, then the order of the place, and of one block the
+/// older revision first.
+type EditResultOrder = (u8, i32, i32, i32, u64);
+
+fn edit_result_order(key: MeshBlockKey) -> EditResultOrder {
+    let (lod_index, x, y, z) = canonical_mesh_location_key(key.location);
+    (lod_index, x, y, z, key.revision)
+}
+
+/// The order of the completion at `index` of the inbox, where it is of a mesh
+/// an edit asked for. `promote_edit_results` asks it only there.
+fn edit_result_order_at(
+    inbox: &VecDeque<DurableCompletion>,
+    index: usize,
+) -> Option<EditResultOrder> {
+    match inbox.get(index) {
+        Some(DurableCompletion::MeshFinished { output, .. }) => {
+            Some(edit_result_order(output.upload().key()))
+        }
+        _ => None,
+    }
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 fn mesh_entry_physical_state_matches(left: &MeshBlockEntry, right: &MeshBlockEntry) -> bool {
     let physical_request_matches = match (&left.physical_request, &right.physical_request) {
@@ -16236,28 +16260,43 @@ impl VoxelTerrainCore {
     }
 
     /// Moves the meshes edits asked for to the front of the durable inbox,
-    /// so that the prefix an update applies takes them first: they keep their
-    /// order and so does every other completion. A dropped result uploads
-    /// nothing and stays where it is.
+    /// so that the prefix an update applies takes them first: the finest
+    /// block first, then the rest in the order of their place, an older
+    /// revision of a block before a newer one, and every other completion in
+    /// its order behind them. A dropped result uploads nothing and stays
+    /// where it is.
     fn promote_edit_results(&mut self) {
+        // One edit of a stroke reaches several mesh blocks, one per level of
+        // detail. Which of them the workers finished first must not decide
+        // which of them the scene sees first: the gate gives the meshes of
+        // edits in the order the terrain reported them, so the order of this
+        // inbox is the order of the scene. The finest block comes first: it
+        // is the one the player looks at, and the mesh of a coarser one may
+        // wait in the gate behind an event of its own block.
         let inbox = &mut self.durable_completion_inbox;
-        let mut front = 0;
-        for index in 0..inbox.len() {
-            let comes_of_an_edit = matches!(
-                inbox.get(index),
+        // The results of edits placed so far are `[0, placed)`, in order.
+        let mut placed = 0;
+        let mut index = 0;
+        while index < inbox.len() {
+            let key = match inbox.get(index) {
                 Some(DurableCompletion::MeshFinished { output, .. })
-                    if !output.dropped() && output.upload().edited()
-            );
-            if !comes_of_an_edit {
-                continue;
-            }
-            if index != front {
-                // The index is within the inbox, so the completion comes out.
-                if let Some(completion) = inbox.remove(index) {
-                    inbox.insert(front, completion);
+                    if !output.dropped() && output.upload().edited() =>
+                {
+                    edit_result_order(output.upload().key())
                 }
+                _ => {
+                    index += 1;
+                    continue;
+                }
+            };
+            let at = (0..placed)
+                .find(|&at| edit_result_order_at(inbox, at).is_some_and(|other| other > key))
+                .unwrap_or(placed);
+            if let Some(completion) = inbox.remove(index) {
+                inbox.insert(at, completion);
             }
-            front += 1;
+            placed += 1;
+            index += 1;
         }
     }
 

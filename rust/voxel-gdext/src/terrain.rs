@@ -487,13 +487,19 @@ pub(crate) enum PendingRenderOp {
 /// `time_process_update_responses` too. `resident_mesh_bytes` is the capacity
 /// in bytes the meshes the resident blocks hold reserve, and
 /// `retained_mesh_bytes` the capacity the pool of mesh buffers keeps for
-/// reuse, at most 8 MiB: what the meshes of a terrain cost in memory. A
-/// terrain times its updates while a script reads the statistics, see
-/// [`UpdateTimings`], and always keeps the two counts. A key it does not
-/// measure is 0 and listed in `unmeasured`.
+/// reuse, at most 8 MiB: what the meshes of a terrain cost in memory.
+/// `stream_starved_updates` counts the updates that published no event of
+/// the stream while one waited behind the meshes edits asked for, and
+/// `longest_stream_starved_run` the most that came in a row; a LOD terrain
+/// holds its events to its budget of time, and one of fixed LOD publishes
+/// all an update reports, so it passes `starvation` as none. A terrain times
+/// its updates while a script reads the statistics, see [`UpdateTimings`],
+/// and always keeps the two counts. A key it does not measure is 0 and
+/// listed in `unmeasured`.
 pub(crate) fn statistics_dictionary(
     core: &voxel_core::terrain::VoxelTerrainCore,
     timings: &UpdateTimings,
+    starvation: voxel_core::terrain::StreamStarvation,
 ) -> VarDictionary {
     const UNMEASURED: [&str; 1] = ["remaining_main_thread_blocks"];
     let stats = core.stats();
@@ -540,6 +546,8 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("render_ops", count(timings.render_ops));
     dictionary.set("render_uploads", count(timings.render_uploads));
     dictionary.set("time_render_uploads", microseconds(timings.uploads));
+    dictionary.set("stream_starved_updates", count(starvation.updates));
+    dictionary.set("longest_stream_starved_run", count(starvation.longest_run));
     let mut unmeasured = PackedStringArray::new();
     for key in UNMEASURED {
         unmeasured.push(key);
@@ -3289,15 +3297,21 @@ impl VoxelTerrain {
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
     /// their time; `resident_mesh_bytes` is the capacity the meshes of the
     /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
-    /// of mesh buffers keeps for reuse, at most 8 MiB. A terrain times its
-    /// updates from the first read on, so that read gives zeroes for the
-    /// times. A key the terrain does not measure is 0 and listed in
-    /// `unmeasured`.
+    /// of mesh buffers keeps for reuse, at most 8 MiB.
+    /// `stream_starved_updates` and `longest_stream_starved_run` are 0: this
+    /// terrain publishes all an update reports, so the stream never waits.
+    /// A terrain times its updates from the first read on, so that read
+    /// gives zeroes for the times. A key the terrain does not measure is 0
+    /// and listed in `unmeasured`.
     #[func]
     fn get_statistics(&self) -> VarDictionary {
         self.update_timings.read();
         match self.core.as_ref() {
-            Some(core) => statistics_dictionary(core, &self.update_timings),
+            Some(core) => statistics_dictionary(
+                core,
+                &self.update_timings,
+                voxel_core::terrain::StreamStarvation::default(),
+            ),
             None => VarDictionary::new(),
         }
     }
