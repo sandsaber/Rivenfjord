@@ -4050,13 +4050,14 @@ mod tests {
         region.save_block(position, block, codec).unwrap();
     }
 
-    /// A file of version 4 with ten blocks of one to eleven sectors: in LZ4
-    /// and not, two overwritten where they lay and two by another number of
-    /// sectors, and two slots empty. Its first block is in one sector, so its
-    /// entry in the block table is `0x000001`: one flipped bit from empty.
-    fn flips_region() -> RegionFile<MemoryFile> {
+    /// A file of version 4, where `summed` is set, or one of version 3, with
+    /// ten blocks of one to eleven sectors: in LZ4 and not, two overwritten
+    /// where they lay and two by another number of sectors, and two slots
+    /// empty. Its first block is in one sector, so its entry in the block
+    /// table is `0x000001`: one flipped bit from empty.
+    fn flips_region(summed: bool) -> RegionFile<MemoryFile> {
         use compressed_data::Compression::{Lz4, None};
-        let mut rf = open_new_memory(flip_format(), true);
+        let mut rf = open_new_memory(flip_format(), summed);
         save_into(&mut rf, 0, &block_of(10, 0), None);
         save_into(&mut rf, 1, &block_of(11, 0), Lz4);
         save_into(&mut rf, 2, &block_of(12, 300), None);
@@ -4171,7 +4172,7 @@ mod tests {
         assert_eq!(read(&mut rf, 3), Ok(None));
 
         // The same append into a file whose first sector is under an entry.
-        let base = flips_region();
+        let base = flips_region(true);
         let staged = stopped_save(&base, 8, &block_of(38, 200), Lz4, 7);
         let mut rf = reopen(&staged);
         assert_eq!(rf.header.blocks[8], RegionBlockInfo::EMPTY);
@@ -4247,8 +4248,8 @@ mod tests {
     /// is empty, or the error of the read.
     type Reading = Result<Option<Answer>, RegionError>;
 
-    /// What reading the file of version 4 in `bytes` answers: whether its
-    /// palette is `palette`, and each slot.
+    /// What reading the file in `bytes`, of either version, answers: whether
+    /// its palette is `palette`, and each slot.
     fn read_file(
         bytes: &[u8],
         palette: &Option<[Color8; 256]>,
@@ -4269,18 +4270,31 @@ mod tests {
         Ok((same_palette, answers))
     }
 
-    /// Where the significant bytes of the file of version 4 in `bytes` lie:
-    /// from its version to the end of its two tables, the length and the
-    /// payload of every block, and the record of a save in flight where the
-    /// file ends with one. The zero padding of a sector is left out: damage
-    /// there changes nothing a read answers.
-    fn significant_ranges(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    /// Where the significant bytes of the file in `bytes` lie, of version 4
+    /// where `summed` is set and of version 3 where it is not: the bytes a
+    /// flipped bit of which the version answers for.
+    ///
+    /// A file of version 4: from its version to the end of its two tables,
+    /// the length and the payload of every block, and the record of a save
+    /// in flight where the file ends with one. The zero padding of a sector
+    /// is left out: damage there changes nothing a read answers.
+    ///
+    /// A file of version 3 keeps no sum, and answers for its record alone:
+    /// the backup of an overwrite or the block of an append, and the footer
+    /// of the record, where the file ends with one. The rest of such a file
+    /// is under no sum, its format and palette, its block table and every
+    /// payload: damage there changes a block or the palette without an
+    /// error, which is what version 4 adds its sums for, and no flip there
+    /// is made here. The hash of the record takes the words of the footer
+    /// and the backup of an overwrite. The block of an append is under no
+    /// hash: it is out of every read's way while the record stands, and a
+    /// flip in it changes nothing a read answers.
+    fn significant_ranges(bytes: &[u8], summed: bool) -> Vec<std::ops::Range<usize>> {
         let rf = reopen(bytes);
         let slots = rf.header_block_count();
         let sector = rf.header.format.sector_size as usize;
         let table = rf.blocks_begin_offset as usize;
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-        let mut ranges: Vec<std::ops::Range<usize>> = std::iter::once(MAGIC.len()..table).collect();
         // A length and the bytes it announces, from the start of a slot.
         let payload = |ranges: &mut Vec<_>, at: usize| {
             let range = at..at + 4 + word(at);
@@ -4288,14 +4302,18 @@ mod tests {
                 ranges.push(range);
             }
         };
-        for slot in 0..slots {
-            let entry = word(table - (slots - slot) * 4);
-            if entry != 0 {
-                payload(&mut ranges, table + (entry >> 8) * sector);
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        if summed {
+            ranges.push(MAGIC.len()..table);
+            for slot in 0..slots {
+                let entry = word(table - (slots - slot) * 4);
+                if entry != 0 {
+                    payload(&mut ranges, table + (entry >> 8) * sector);
+                }
             }
         }
-        let footer = bytes.len() - journal_footer_size(true);
-        if bytes[footer..].starts_with(SUMMED_JOURNAL_MAGIC) {
+        let footer = bytes.len() - journal_footer_size(summed);
+        if bytes[footer..].starts_with(journal_magic(summed)) {
             // The backup of an overwrite, or the block of an append: as many
             // sectors as the record says, then the record.
             payload(&mut ranges, footer - word(footer + 24) * sector);
@@ -4304,26 +4322,28 @@ mod tests {
         ranges
     }
 
-    /// Every bit of every significant byte of a file of version 4, flipped:
-    /// the file is refused, or it answers the same blocks and the same
-    /// palette. The file is taken whole, and as each of seven interrupted
-    /// saves leaves it: an overwrite stopped once its record stands, after
-    /// its new block is written, inside the sum of that block and inside its
-    /// record, and an append stopped once its record stands, after the sum
-    /// of its new block and inside the entry of its slot. Then a file with
-    /// one block, whole and under the record of its own overwrite, where no
-    /// entry names a block once the entry of that block is lost; and the
-    /// whole file with the padding of its last sector omitted, as an older
-    /// writer leaves it. A flip is noticed where a read answers an error;
-    /// one that no read answers is counted where a block or the palette
-    /// differs without one. Prints the counts, to be read without
-    /// `--nocapture`.
+    /// A file as its bits are flipped: its state, the slot whose save its
+    /// record stands for where one does, and its bytes.
+    type FlipState = (&'static str, Option<usize>, Vec<u8>);
+
+    /// The file of version 4 whose bits are flipped, and the states it is
+    /// taken in, each as its name says. It is taken whole, and as each of
+    /// seven interrupted saves leaves it: an overwrite stopped once its
+    /// record stands, after its new block is written, inside the sum of that
+    /// block and inside its record, and an append stopped once its record
+    /// stands, after the sum of its new block and inside the entry of its
+    /// slot. Then a file with one block, whole and under the record of its
+    /// own overwrite, where no entry names a block once the entry of that
+    /// block is lost; and the whole file with the padding of its last sector
+    /// omitted, as an older writer leaves it.
     ///
-    /// Run: `cargo test -p voxel-core single_bit_flips`, and with `--release`.
-    #[test]
-    fn single_bit_flips_in_a_file_of_version_4_are_refused_or_change_nothing() {
+    /// Each file is as its name says. The overwrite of slot 4 keeps its old
+    /// block where it lay until the new one is written over it, and the sum
+    /// in the table until the new one is; the append into slot 8 writes the
+    /// sum of its block before the entry of the slot.
+    fn flip_states_of_version_4() -> (RegionFile<MemoryFile>, Vec<FlipState>) {
         use compressed_data::Compression::{self, Lz4};
-        let base = flips_region();
+        let base = flips_region(true);
         let palette = base.format().palette;
         assert!(palette.is_some());
         assert_eq!(
@@ -4345,7 +4365,7 @@ mod tests {
 
         let over = block_of(34, 0);
         let appended = block_of(38, 200);
-        let mut states: Vec<(&str, Option<usize>, Vec<u8>)> = vec![
+        let mut states: Vec<FlipState> = vec![
             (
                 "every save complete",
                 None,
@@ -4470,24 +4490,140 @@ mod tests {
                 assert_eq!(in_table, sum, "{}", states[state].0);
             }
         }
+        (base, states)
+    }
 
-        let mut flips = 0;
-        let mut refused = 0;
-        let mut same = 0;
-        let mut palette_changes = 0;
-        let mut undetected = Vec::new();
-        for (name, pending, bytes) in &states {
+    /// The file of version 3 whose bits are flipped, and the states it is
+    /// taken in, each as its name says. Such a file answers for its record
+    /// alone, so it is taken only where one stands, under the saves that
+    /// leave one in a file without sums: an overwrite stopped once its
+    /// record stands, an append stopped once its record stands and inside
+    /// the entry of its slot, and a file with one block under the record of
+    /// its own overwrite. An overwrite that has written its new block over
+    /// the old one is not among them: once its record is damaged the save
+    /// reads as finished, and the file keeps no sum under which to refuse
+    /// the new block.
+    ///
+    /// Each file is as its name says. The old block of an overwrite keeps
+    /// its place while its record stands, and the record holds a copy of it;
+    /// the entry of the slot of an append is empty while the record stands
+    /// alone, and half written where the save stopped inside it.
+    fn flip_states_of_version_3() -> (RegionFile<MemoryFile>, Vec<FlipState>) {
+        use compressed_data::Compression::{self, Lz4};
+        let base = flips_region(false);
+        assert_eq!(base.header.version, FORMAT_VERSION);
+        let over = block_of(34, 0);
+        let appended = block_of(38, 200);
+        let mut alone = open_new_memory(flip_format(), false);
+        save_into(&mut alone, 5, &block_of(10, 0), Compression::None);
+        assert_eq!(alone.header.blocks[5], RegionBlockInfo::new(0, 1));
+        let states: Vec<FlipState> = vec![
+            (
+                "an overwrite stopped once its record stands",
+                Some(4),
+                stopped_save(&base, 4, &over, Compression::None, 4),
+            ),
+            (
+                "an append stopped once its record stands",
+                None,
+                stopped_save(&base, 8, &appended, Lz4, 6),
+            ),
+            (
+                "an append stopped inside the entry of its slot",
+                Some(8),
+                stopped_save(&base, 8, &appended, Lz4, 8),
+            ),
+            (
+                "a file with one block, under the record of its overwrite",
+                Some(5),
+                stopped_save(&alone, 5, &block_of(34, 0), Compression::None, 4),
+            ),
+        ];
+        let word =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let sector = base.header.format.sector_size as usize;
+        for (state, rf, slot, value) in [(0usize, &base, 4usize, 24u64), (3, &alone, 5, 10)] {
+            let bytes = &states[state].2;
+            // The record ends the file, and names the slot and its entry.
+            let footer = bytes.len() - journal_footer_size(false);
+            assert!(bytes[footer..].starts_with(JOURNAL_MAGIC));
+            assert_eq!(word(bytes, footer + 16) as usize, slot);
+            let held = rf.header.blocks[slot];
+            assert_eq!(word(bytes, footer + 20), held.data);
+            assert_eq!(word(bytes, footer + 24), held.sector_count());
+            // The old block keeps its place, and the record holds a copy.
+            let place = rf.sector_offset(held.sector_index()) as usize;
+            let whole = held.sector_count() as usize * sector;
+            let old = &rf.file.as_ref().unwrap().data()[place..place + whole];
+            assert_eq!(&bytes[place..place + whole], old, "{}", states[state].0);
+            assert_eq!(&bytes[footer - whole..footer], old, "{}", states[state].0);
+            // The slot reads the old block, from the record.
+            assert_eq!(
+                read(&mut reopen(bytes), slot as u32),
+                Ok(Some(value)),
+                "{}",
+                states[state].0
+            );
+        }
+        // The entry of the slot of the append is not written while the record
+        // stands alone, and half written where the save stopped inside it.
+        // The block of the append is in the record, out of sight either way.
+        for (state, entry) in [(1usize, 0u32), (2, base.sector_end << 8)] {
+            let bytes = &states[state].2;
+            assert_eq!(
+                word(bytes, base.slot_offset(8) as usize),
+                entry,
+                "{}",
+                states[state].0
+            );
+            assert_eq!(read(&mut reopen(bytes), 8), Ok(None), "{}", states[state].0);
+            let footer = bytes.len() - journal_footer_size(false);
+            assert!(bytes[footer..].starts_with(JOURNAL_MAGIC));
+            assert_eq!(word(bytes, footer + 16) as usize, 8);
+            assert_eq!(word(bytes, footer + 20), 0);
+        }
+        (base, states)
+    }
+
+    /// What comes of flipping every bit of every significant byte of the
+    /// files in `states`.
+    #[derive(Default)]
+    struct Flips {
+        /// The bits flipped.
+        count: usize,
+        /// The flips a read answered with an error.
+        refused: usize,
+        /// The flips no read answered any other way.
+        same: usize,
+        /// The flips after which the file has another palette.
+        palette_changes: usize,
+        /// The flips that changed a block, or the palette, without an error.
+        undetected: Vec<String>,
+    }
+
+    /// Flip every bit of every significant byte (`significant_ranges`) of
+    /// the files in `states`, of version 4 where `summed` is set and of
+    /// version 3 where it is not, and read the file after each. A flip is
+    /// noticed where a read answers an error; one that no read answers is
+    /// counted where a block or the palette differs without one.
+    fn flip_every_bit(
+        summed: bool,
+        states: &[FlipState],
+        palette: &Option<[Color8; 256]>,
+    ) -> Flips {
+        let mut flips = Flips::default();
+        for (name, pending, bytes) in states {
             assert_eq!(reopen(bytes).pending, *pending, "{name}");
-            let (was_palette, was) = read_file(bytes, &palette).expect("a file reads whole");
+            let (was_palette, was) = read_file(bytes, palette).expect("a file reads whole");
             assert!(was_palette);
-            for range in significant_ranges(bytes) {
+            for range in significant_ranges(bytes, summed) {
                 for at in range {
                     for bit in 0..8 {
                         let mut damaged = bytes.clone();
                         damaged[at] ^= 1 << bit;
-                        flips += 1;
-                        let Ok((is_palette, answers)) = read_file(&damaged, &palette) else {
-                            refused += 1;
+                        flips.count += 1;
+                        let Ok((is_palette, answers)) = read_file(&damaged, palette) else {
+                            flips.refused += 1;
                             continue;
                         };
                         // A slot that reads whole and answers another block,
@@ -4499,41 +4635,81 @@ mod tests {
                             .filter(|(_, (got, was))| got.is_ok() && got != was)
                             .map(|(slot, _)| slot)
                             .collect();
-                        palette_changes += usize::from(!is_palette);
+                        flips.palette_changes += usize::from(!is_palette);
                         if !changed.is_empty() || !is_palette {
-                            undetected.push(format!(
+                            flips.undetected.push(format!(
                                 "{name}: byte {at}, bit {bit}: \
                                  slots {changed:?}, palette {is_palette}"
                             ));
                         } else if answers.iter().any(Result::is_err) {
-                            refused += 1;
+                            flips.refused += 1;
                         } else {
-                            same += 1;
+                            flips.same += 1;
                         }
                     }
                 }
             }
         }
-        let report = format!(
-            "{flips} flips, {} undetected, {palette_changes} palette changes",
-            undetected.len()
-        );
-        // The harness captures what a passing test prints with `eprintln!`.
-        let _ = std::io::Write::write_fmt(
-            &mut std::io::stderr(),
-            format_args!("{report}: {refused} refused, {same} changed nothing\n"),
-        );
-        assert!(flips >= 10_000, "{report}");
-        assert!(
-            undetected.is_empty(),
-            "{report}\n{}",
-            undetected
-                .iter()
-                .take(20)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        assert_eq!(palette_changes, 0, "{report}");
+        flips
+    }
+
+    /// Every bit of every significant byte of a file of version 4, and of
+    /// the bytes a file of version 3 answers for, flipped: the file is
+    /// refused, or it answers the same blocks and the same palette. The
+    /// files and the states they are taken in are those of
+    /// `flip_states_of_version_4` and `flip_states_of_version_3`, and what
+    /// is significant in each is `significant_ranges`.
+    ///
+    /// The file of version 3 has no sum of a header and none of a block, and
+    /// its record's hash is what stands between a flipped bit in the backup
+    /// of an overwrite and that bit read as a block. Prints the counts of
+    /// each version, to be read without `--nocapture`.
+    ///
+    /// Run: `cargo test -p voxel-core single_bit_flips`, and with `--release`.
+    #[test]
+    fn single_bit_flips_in_a_file_of_version_3_or_4_are_refused_or_change_nothing() {
+        for summed in [true, false] {
+            let (base, states) = if summed {
+                flip_states_of_version_4()
+            } else {
+                flip_states_of_version_3()
+            };
+            let palette = base.format().palette;
+            assert!(palette.is_some());
+            let flips = flip_every_bit(summed, &states, &palette);
+            let report = format!(
+                "version {}: {} flips, {} undetected, {} palette changes",
+                base.header.version,
+                flips.count,
+                flips.undetected.len(),
+                flips.palette_changes
+            );
+            // The harness captures what a passing test prints with `eprintln!`.
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "{report}: {} refused, {} changed nothing\n",
+                    flips.refused, flips.same
+                ),
+            );
+            // A file of version 3 is taken where its record stands only, so
+            // fewer of its bits are flipped than of a file of version 4.
+            assert!(
+                flips.count >= if summed { 10_000 } else { 5_000 },
+                "{report}"
+            );
+            assert!(
+                flips.undetected.is_empty(),
+                "{report}\n{}",
+                flips
+                    .undetected
+                    .iter()
+                    .take(20)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            assert_eq!(flips.palette_changes, 0, "{report}");
+        }
     }
 }

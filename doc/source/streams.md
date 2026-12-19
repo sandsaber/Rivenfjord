@@ -197,7 +197,7 @@ block saved into such a file is saved under its sum. The sums find damage,
 as a failing drive or a broken copy leaves it. They are not a signature:
 bytes changed on purpose under recalculated sums are not detected.
 
-`single_bit_flips_in_a_file_of_version_4_are_refused_or_change_nothing` in
+`single_bit_flips_in_a_file_of_version_3_or_4_are_refused_or_change_nothing` in
 `voxel-core` flips every bit of every significant byte of such a file
 (`cargo test -p voxel-core single_bit_flips`, with or without
 `--release`; it prints its counts without `--nocapture`): the version, the
@@ -218,6 +218,15 @@ without an error. The zero padding of a sector is left out: damage there
 changes nothing a read answers, and neither does a flip in the entry or
 the sum of an empty slot.
 
+A file of v3 has the bits of its record flipped too, in the states where a
+record of a save stands: v3 protects its undo record alone, by the hash of
+its footer over the words of the record and the backup it holds, and every
+flip in the record is refused or changes nothing a read answers. The rest
+of a file of v3 — its format and palette, its block table and every
+payload — is under no sum: the sums of the header and of the blocks exist
+only in v4, and a flipped bit in a block of v3 can give another block
+without an error.
+
 Two states of an interrupted save are not in that count, and a flipped bit
 in their undo record is answered by no error. An overwrite that has written
 its new block and its sum, but not yet cut its record away, reads as a
@@ -228,7 +237,9 @@ block once the record is damaged, where the intact file hides it. In both
 the block served is one the file keeps under its sum; no damaged byte is
 read. A damaged record cannot be told from one a crash left half written,
 which must be ignored for the committed blocks to stay readable, so
-answering it with an error is a change to how a save commits.
+answering it with an error is a change to how a save commits. In a file of
+v3 an overwrite that has written its new block over the old one is left out
+for the same reason, and v3 has no sum under which to refuse the new block.
 
 A lost entry is found where its block is whole before the first block an
 entry names, whatever follows the last sector. Where no entry names a
