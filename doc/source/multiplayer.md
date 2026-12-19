@@ -91,8 +91,8 @@ compressed again for each peer.
 | `set_peer_area(peer_id, center, radius_blocks)` | Server | Create or move a peer's viewer. The terrain must be in the scene tree. |
 | `remove_peer(peer_id)` | Server | Forget the peer's revisions and release its viewer. |
 | `poll_outbound(peer_id)` | Server | Return up to 128 `PackedByteArray` frames per call. Poll each peer every network tick to drain backlogs. |
-| `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one cached for later. Takes a frame of version 1 or 2. |
-| `reset_client()` | Client | Forget cached snapshots, their revisions and the server they came from. |
+| `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one kept for later. Takes a frame of version 1 or 2. |
+| `reset_client()` | Client | Forget the snapshots kept, cached or yet to be written, their revisions and the server they came from. |
 
 Calling a method for the wrong role reports an error.
 
@@ -108,14 +108,38 @@ serializer and LZ4 compression in both.
 | Client state | Result |
 |---|---|
 | Block loaded | Apply the snapshot like a local edit and remesh. A configured stream can save the result. |
-| Block absent | Cache the snapshot and serve it when the terrain requests the block. |
+| Block absent | Keep the snapshot, with its bytes, until the block is there. Serve it if the terrain requests the block before then. |
 | Load already running | Keep the snapshot and apply it once the block is available. |
 | Frame of another server than the snapshots kept are from | Forget every snapshot and revision kept, then take the frame whatever its revision. |
 | Duplicate, older revision or malformed frame | Return `false` without changing the block. |
 
-The cache holds up to 16,384 blocks and 64 MiB of compressed data. It
-evicts least recently used entries first. An evicted snapshot can arrive
-again when its block changes or the peer returns to the area.
+A kept snapshot is in two places. The **cache** answers the loads of the
+terrain before its stream does. It holds up to 16,384 blocks and 64 MiB of
+compressed data and evicts least recently used entries first. The snapshots
+the client is **yet to write** are kept apart from the cache, with their
+bytes, and go only once they are written or the client is reset. Evicting
+one from the cache loses nothing: the block then loads as the generator made
+it, and the client writes the snapshot into it. The server counts a revision
+as sent once a peer had it, so a snapshot that went with an eviction used to
+leave its block as the generator made it for good.
+
+The snapshots yet to be written take at most 64 MiB together, as much as the
+cache. Most are written as soon as their block loads, but the area the server
+sends can hold blocks the client's viewer never asks for, and in a world with
+edits everywhere they add up. **Past the limit the snapshot that came first
+is dropped**, and nothing asks the server for it again: its block loads as
+the generator made it until the server sends it again, at its next revision
+or when the peer leaves and reenters the area. Keep each peer's area close to
+what its client's viewer loads, so that few snapshots wait. In Rust,
+`ReplicationClient::with_cache_capacity` sets this limit together with the
+cache's.
+
+A block that was written and unloaded comes back with the edit from the
+snapshot while the cache keeps it, and from the client's stream where that
+saved it. Where neither has it, the block is the generator's again until the
+server sends the snapshot again, when the block changes or the peer returns
+to the area. `receive_frame` had said `true` for a snapshot that later goes
+for room, and nothing reports the drop.
 
 Voxel and metadata changes advance the block revision. Viewer counts and
 save completion can cause gaps in the sequence. Revisions restart with the
@@ -180,11 +204,13 @@ server that starts again: its first edit, at a revision below the one the
 client keeps, is refused while the frame is made to name the server before,
 and taken as it is.
 The [core tests](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/src/terrain/replication.rs)
-also exercise polling limits, cache eviction, snapshots racing with loads,
-that a block is compressed once for all its peers and kept only while one
-of them has yet to be sent it, a frame of a restarted server taken over the
-revision of the one before, and a version 1 frame decoded and taken as it
-was.
+also exercise polling limits, cache eviction, that a snapshot evicted from
+the cache is written when its block loads, that the snapshots yet to be
+written take so many bytes only and that the one then dropped is taken when
+the server sends it again, snapshots racing with loads, that a block is
+compressed once for all its peers and kept only while one of them has yet to
+be sent it, a frame of a restarted server taken over the revision of the one
+before, and a version 1 frame decoded and taken as it was.
 
 Test delivery separately with your transport. Move a client across a block
 boundary, edit both blocks on the server, then leave and reenter the area.

@@ -12,7 +12,9 @@
 //!   its terrain holds is written in place. One it does not hold yet is kept
 //!   in a cache that answers the terrain's loads before its own stream, so
 //!   the block is edited the first time the client sees it, and again when it
-//!   comes back after the client unloaded it.
+//!   comes back after the client unloaded it. It is kept by the client itself
+//!   as well, with its bytes, until the block is there to write it into: the
+//!   cache evicts, and the server will not send that revision again.
 //! - Every frame names the **session** of the server that made it, which a
 //!   server has another of each time it starts. The revision of a block is
 //!   counted from 1 at each start, so a client that is shown a block by a
@@ -37,7 +39,7 @@ use crate::streams::{
 };
 use crate::terrain::area_finder::{box_subtraction, AreaError, AreaId, VoxelAreaFinder};
 use crate::terrain::voxel_terrain_core::VoxelTerrainCore;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -168,8 +170,12 @@ impl BlockSnapshot {
 /// that arrived before the terrain loaded them, and those it unloaded. The
 /// load tasks of the terrain read it and its replicator writes it, so both
 /// go through the one lock. The least recently used block goes first when
-/// the cache is full; a block evicted that way is the generator's again on
-/// the client until the server sends it next.
+/// the cache is full. What goes that way is the way a load takes: a block
+/// the terrain does not hold yet comes as the generator made it and is
+/// written from what the client keeps apart from the cache
+/// ([`UnwrittenSnapshots`]), and one that was written and unloaded is the
+/// generator's again until the server sends it next, where the stream of the
+/// client did not save it.
 #[derive(Debug)]
 pub struct RemoteBlockCache {
     state: Mutex<CacheState>,
@@ -288,6 +294,112 @@ fn evict_least_recently_used(state: &mut CacheState, max_blocks: usize, max_byte
         if let Some(block) = state.blocks.remove(&position) {
             state.bytes -= block.payload.len();
         }
+    }
+}
+
+/// A snapshot the client is yet to write into its block.
+#[derive(Debug)]
+struct UnwrittenSnapshot {
+    revision: u64,
+    payload: Vec<u8>,
+    /// When it came, among the snapshots yet to be written.
+    received: u64,
+}
+
+/// The snapshots a client is yet to write into blocks its terrain did not
+/// hold when they came, with their bytes. They are the client's own and not
+/// the cache's: the cache evicts, and the server counts a revision as sent
+/// once a peer had it, so a snapshot that went with what the cache evicted
+/// was lost to the client for good.
+///
+/// A block is unwritten until the terrain holds it, which for most is a
+/// moment. But the area the server sends is not all that the client's viewer
+/// loads, and a block of the difference waits until the player goes there.
+/// In a world with edits everywhere they add up, so what they take together
+/// is bounded: past the bound the snapshot that came first goes, the one
+/// that waited longest for a block that did not come.
+#[derive(Debug)]
+struct UnwrittenSnapshots {
+    blocks: HashMap<Vector3i, UnwrittenSnapshot>,
+    /// The blocks of `blocks` by when their snapshot came, the first first.
+    order: BTreeMap<u64, Vector3i>,
+    /// What the payloads take together.
+    bytes: usize,
+    /// What they may take together at the most.
+    max_bytes: usize,
+    /// When the next snapshot comes.
+    received: u64,
+}
+
+impl UnwrittenSnapshots {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            blocks: HashMap::new(),
+            order: BTreeMap::new(),
+            bytes: 0,
+            max_bytes,
+            received: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    /// The revision of the snapshot kept for a block, when there is one.
+    fn revision(&self, position: Vector3i) -> Option<u64> {
+        self.blocks.get(&position).map(|block| block.revision)
+    }
+
+    /// Keep the snapshot of a block, in place of the one kept for it and,
+    /// where that is what makes room, of those that came before it. Not
+    /// kept, and `false`, when its payload alone is more than the set may
+    /// take: such a one would empty the set for a block.
+    fn insert(&mut self, position: Vector3i, revision: u64, payload: &[u8]) -> bool {
+        if payload.len() > self.max_bytes {
+            return false;
+        }
+        // The one kept for the block may have come earlier: what replaces
+        // it comes now.
+        self.remove(position);
+        while self.bytes > self.max_bytes - payload.len() {
+            self.drop_first();
+        }
+        let received = self.received;
+        self.received += 1;
+        self.bytes += payload.len();
+        self.order.insert(received, position);
+        self.blocks.insert(
+            position,
+            UnwrittenSnapshot {
+                revision,
+                payload: payload.to_vec(),
+                received,
+            },
+        );
+        true
+    }
+
+    /// Forget the snapshot kept for a block, if there is one.
+    fn remove(&mut self, position: Vector3i) {
+        if let Some(block) = self.blocks.remove(&position) {
+            self.order.remove(&block.received);
+            self.bytes -= block.payload.len();
+        }
+    }
+
+    /// Forget the snapshot that came first.
+    fn drop_first(&mut self) {
+        if let Some(position) = self.order.values().next().copied() {
+            self.remove(position);
+        }
+    }
+
+    /// Forget every snapshot.
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.order.clear();
+        self.bytes = 0;
     }
 }
 
@@ -941,10 +1053,11 @@ pub struct ReplicationClient {
     cache: Arc<RemoteBlockCache>,
     /// The stream this client gave its terrain, when it gave it one.
     stream: Option<Arc<RemoteBlockStream>>,
-    /// Blocks whose snapshot the terrain does not hold yet. Their load may
-    /// have asked the stream before the snapshot came: they are written when
-    /// the terrain holds them, by [`Self::catch_up`].
-    unwritten: HashSet<Vector3i>,
+    /// Blocks whose snapshot the terrain does not hold yet, with the bytes
+    /// to write. Their load may have asked the stream before the snapshot
+    /// came: they are written when the terrain holds them, by
+    /// [`Self::catch_up`].
+    unwritten: UnwrittenSnapshots,
     /// The session of the server the snapshots kept are from, once a frame
     /// named one. A frame of another session is the first of another server,
     /// or of one started again: its revisions began again, and none of what
@@ -966,12 +1079,13 @@ impl ReplicationClient {
     }
 
     /// A client that keeps at most `max_blocks` blocks whose payloads take at
-    /// most `max_bytes` together.
+    /// most `max_bytes` together. The snapshots it is yet to write take at
+    /// most `max_bytes` together as well, apart from the cache.
     pub fn with_cache_capacity(max_blocks: usize, max_bytes: usize) -> Self {
         Self {
             cache: Arc::new(RemoteBlockCache::new(max_blocks, max_bytes)),
             stream: None,
-            unwritten: HashSet::new(),
+            unwritten: UnwrittenSnapshots::new(max_bytes),
             session: None,
         }
     }
@@ -1006,8 +1120,7 @@ impl ReplicationClient {
             .is_some_and(|session| self.session != Some(session));
         if !another_server
             && self
-                .cache
-                .revision(position)
+                .kept_revision(position)
                 .is_some_and(|kept| kept >= snapshot.block_revision)
         {
             // The client has that revision or a newer one: in the block, or
@@ -1032,19 +1145,17 @@ impl ReplicationClient {
         // A block the terrain holds takes its content now. One it does not
         // hold takes it from the stream when it loads: put in the storage
         // ahead of the terrain, it would be one the terrain finds tracked
-        // and absent when it comes to load or unload it.
-        self.write(terrain, position, voxels);
-        kept || !self.unwritten.is_empty()
-    }
-
-    /// Writes a snapshot into the block the terrain holds, and remembers the
-    /// block for [`Self::catch_up`] while the terrain does not hold it.
-    fn write(&mut self, terrain: &mut VoxelTerrainCore, position: Vector3i, voxels: VoxelBuffer) {
+        // and absent when it comes to load or unload it. What is kept for
+        // that block is kept here too, until it is written: the cache may
+        // evict it, and the server will not send that revision again.
         if terrain.try_install_remote_block(position, 0, voxels) {
-            self.unwritten.remove(&position);
-        } else {
-            self.unwritten.insert(position);
+            self.unwritten.remove(position);
+            return true;
         }
+        let kept_unwritten =
+            self.unwritten
+                .insert(position, snapshot.block_revision, &snapshot.payload);
+        kept || kept_unwritten
     }
 
     /// Whether a snapshot is kept for a block the terrain did not hold yet.
@@ -1063,39 +1174,40 @@ impl ReplicationClient {
         if self.unwritten.is_empty() {
             return 0;
         }
-        let Self {
-            cache, unwritten, ..
-        } = self;
         let mut written = 0;
-        unwritten.retain(|position| {
+        let mut done: Vec<Vector3i> = Vec::new();
+        for (position, snapshot) in &self.unwritten.blocks {
             let data = terrain.data();
             // Not loaded yet.
             if !data.block_has_voxels(*position, 0) {
-                return true;
+                continue;
             }
-            // Evicted from the cache meanwhile: nothing left to write.
-            let Some((_, payload)) = cache.payload(*position) else {
-                return false;
-            };
             // A load took it from the stream: the block is as the snapshot has it.
             if data
                 .compressed_block(*position, 0)
-                .is_some_and(|current| current == payload)
+                .is_some_and(|current| current == snapshot.payload)
             {
-                return false;
+                done.push(*position);
+                continue;
             }
             let mut voxels = VoxelBuffer::new(Allocator::Default);
-            if block_serializer::decompress_and_deserialize(&payload, &mut voxels).is_err() {
-                return false;
+            // It decoded when it came: one that does not now is dropped.
+            if block_serializer::decompress_and_deserialize(&snapshot.payload, &mut voxels).is_err()
+            {
+                done.push(*position);
+                continue;
             }
-            match terrain.try_install_remote_block(*position, 0, voxels) {
-                true => {
-                    written += 1;
-                    false
-                }
-                false => true,
+            // A block the terrain holds but cannot take an edit into now is
+            // left for the next tick.
+            if !terrain.try_install_remote_block(*position, 0, voxels) {
+                continue;
             }
-        });
+            written += 1;
+            done.push(*position);
+        }
+        for position in done {
+            self.unwritten.remove(position);
+        }
         written
     }
 
@@ -1118,9 +1230,15 @@ impl ReplicationClient {
     }
 
     /// The revision of the snapshot kept for a block, if the client keeps
-    /// one.
+    /// one: in the cache, or among those it is yet to write.
     pub fn kept_revision(&self, position: Vector3i) -> Option<u64> {
-        self.cache.revision(position)
+        [
+            self.cache.revision(position),
+            self.unwritten.revision(position),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
     }
 
     /// How many blocks the client keeps for its terrain.
@@ -1735,7 +1853,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_evicted_from_the_client_cache_is_edited_again_when_it_is_resent() {
+    fn a_snapshot_dropped_for_room_is_edited_again_when_it_is_resent() {
         let mut server = make_terrain(true);
         // A second edited block, far enough for another block. The terrain
         // of the fixture makes a block up for an edit.
@@ -1750,16 +1868,24 @@ mod tests {
         let frames = protocol.poll_outbound_for_peer(&server, 7);
         assert_eq!(frames.len(), 2, "{frames:?}");
 
-        // A cache of one block: the second snapshot pushes the first out.
+        // A cache of one block, and room for one snapshot among those the
+        // client is yet to write: the second pushes the first out of both.
+        // The first came before, so it is the one that goes.
         let mut client = streaming_client();
         let mut rx = ReplicationClient::with_cache_capacity(1, 1 << 20);
+        rx.unwritten.max_bytes = frames[0].payload.len().max(frames[1].payload.len());
         assert!(rx.apply_snapshot(&mut client, &frames[0]));
         assert!(rx.apply_snapshot(&mut client, &frames[1]));
         assert_eq!(rx.cached_block_count(), 1);
         assert_eq!(rx.kept_revision(frames[0].position_in_blocks), None);
+        assert_eq!(
+            rx.kept_revision(frames[1].position_in_blocks),
+            Some(frames[1].block_revision)
+        );
 
         // So that block loads as the generator made it, until the server
-        // sends it again: the peer left it and came back.
+        // sends it again: the peer left it and came back. The other loads
+        // from the cache, as its snapshot has it.
         let viewer2 = ViewerUpdate {
             id: 2,
             world_position_voxels: Vector3i::splat(40),
@@ -1779,17 +1905,239 @@ mod tests {
         assert!(client
             .data()
             .block_is_edited(frames[1].position_in_blocks, 0));
+        assert_eq!(rx.catch_up(&mut client), 0);
+        assert!(!rx.has_unwritten_snapshots());
         protocol.set_peer_area(7, away).unwrap();
         protocol.set_peer_area(7, area).unwrap();
         let again = protocol.poll_outbound_for_peer(&server, 7);
         let resent = again
             .iter()
             .find(|snapshot| snapshot.position_in_blocks == frames[0].position_in_blocks)
-            .expect("the block left out of the cache is sent again");
-        assert!(rx.apply_snapshot(&mut client, resent));
+            .expect("the block the client dropped is sent again");
+        assert!(
+            rx.apply_snapshot(&mut client, resent),
+            "the client keeps that revision no longer"
+        );
         assert!(client
             .data()
             .block_is_edited(frames[0].position_in_blocks, 0));
+        assert!(client.shutdown_and_flush().is_ok());
+    }
+
+    #[test]
+    fn a_snapshot_evicted_from_the_cache_is_written_when_its_block_loads() {
+        // Regression: the bytes of a snapshot that waited for its block
+        // lived in the cache alone. Evicted from there before the block
+        // loaded, the catch-up had nothing to write and dropped the block,
+        // and the server, which had sent that revision, sent it no more:
+        // the block stayed as the generator made it.
+        use crate::streams::compressed_data::Compression;
+        let mut server = make_terrain(true);
+        // A second edited block, which the client will not hold yet.
+        assert!(server
+            .try_edit_voxel(5, Vector3i::new(33, 34, 35), ChannelId::Sdf.index())
+            .unwrap()
+            .is_some());
+        let mut protocol = ReplicationServer::new(8);
+        protocol
+            .set_peer_area(1, Box3i::new(Vector3i::splat(-4), Vector3i::splat(8)))
+            .unwrap();
+        let frames = protocol.poll_outbound_for_peer(&server, 1);
+        let far = Vector3i::new(2, 2, 2);
+        let of_far = frames
+            .iter()
+            .find(|snapshot| snapshot.position_in_blocks == far)
+            .expect("the far block is sent")
+            .clone();
+
+        let mut client = streaming_client();
+        page_until(&mut client, &[viewer_at(1)], holds_block_zero);
+        // A cache of one block.
+        let mut rx = ReplicationClient::with_cache_capacity(1, 1 << 20);
+        assert!(rx.apply_snapshot(&mut client, &of_far));
+        assert!(
+            rx.has_unwritten_snapshots(),
+            "kept for when its block loads"
+        );
+
+        // One more block the terrain does not hold pushes it out of the
+        // cache: a block as large as the first, where no viewer comes.
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(16));
+        buffer.set_voxel(1, 0, 0, 0, ChannelId::Sdf.index());
+        let mut payload = Vec::new();
+        block_serializer::serialize_and_compress(&buffer, &mut payload, Compression::Lz4).unwrap();
+        let other = BlockSnapshot {
+            position_in_blocks: Vector3i::new(9, 9, 9),
+            lod_index: 0,
+            block_revision: 1,
+            session: of_far.session,
+            payload,
+        };
+        assert!(rx.apply_snapshot(&mut client, &other));
+        assert_eq!(rx.cached_block_count(), 1);
+        assert_eq!(rx.cache.revision(far), None, "the cache pushed it out");
+        assert_eq!(
+            rx.unwritten.revision(far),
+            Some(of_far.block_revision),
+            "the client keeps it to write all the same"
+        );
+
+        // The terrain loads the block: the cache has nothing of it, so the
+        // stream gives the generator's block.
+        let nearby = ViewerUpdate {
+            id: 2,
+            world_position_voxels: Vector3i::splat(40),
+            ..viewer_at(1)
+        };
+        page_until(&mut client, &[viewer_at(1), nearby], |terrain| {
+            terrain.data().block_snapshot(far, 0).is_some()
+        });
+        assert_eq!(
+            rx.catch_up(&mut client),
+            1,
+            "written from what the client kept itself"
+        );
+        assert_eq!(
+            rx.unwritten.revision(far),
+            None,
+            "written, so no longer kept to be written"
+        );
+        assert_eq!(
+            rx.unwritten.blocks.len(),
+            1,
+            "the other block is waited for still"
+        );
+        assert!(client.data().block_is_edited(far, 0));
+        assert_eq!(
+            client.data().compressed_block(far, 0).as_deref(),
+            Some(of_far.payload.as_slice()),
+            "the block is the server's, byte for byte"
+        );
+        // And the server offers nothing more at that revision.
+        assert!(protocol.poll_outbound_for_peer(&server, 1).is_empty());
+        assert!(client.shutdown_and_flush().is_ok());
+    }
+
+    #[test]
+    fn the_snapshots_yet_to_be_written_take_so_many_bytes_only() {
+        // They hold their bytes now, so what they take is bounded: past the
+        // bound the snapshot that came first goes, and one that alone is
+        // over the bound is kept nowhere.
+        use crate::streams::compressed_data::Compression;
+        // A snapshot of a block with one voxel set to `value`.
+        let snapshot = |position: Vector3i, revision: u64, value: u64| {
+            let mut buffer = VoxelBuffer::with_size(Vector3i::splat(16));
+            buffer.set_voxel(value, 0, 0, 0, ChannelId::Sdf.index());
+            let mut payload = Vec::new();
+            block_serializer::serialize_and_compress(&buffer, &mut payload, Compression::Lz4)
+                .unwrap();
+            BlockSnapshot {
+                position_in_blocks: position,
+                lod_index: 0,
+                block_revision: revision,
+                session: Some(7),
+                payload,
+            }
+        };
+        let at = |z: i32| Vector3i::new(2, 2, z);
+        let first = snapshot(at(2), 1, 1);
+        let second = snapshot(at(3), 1, 2);
+        let third = snapshot(at(4), 1, 3);
+        // Room for any two of them, and a cache of one block.
+        let sizes = [
+            first.payload.len(),
+            second.payload.len(),
+            third.payload.len(),
+        ];
+        let room = 2 * sizes.iter().max().unwrap() + sizes.iter().min().unwrap() / 2;
+        let mut client = streaming_client();
+        let mut rx = ReplicationClient::with_cache_capacity(1, room);
+        assert!(rx.apply_snapshot(&mut client, &first));
+        assert!(rx.apply_snapshot(&mut client, &second));
+        // A newer revision of the first takes the place of the one before it,
+        // as one that comes now.
+        let first_again = snapshot(at(2), 2, 4);
+        assert!(rx.apply_snapshot(&mut client, &first_again));
+        // The third takes the room of the one that came before the others.
+        assert!(rx.apply_snapshot(&mut client, &third));
+        assert_eq!(rx.unwritten.blocks.len(), 2);
+        assert_eq!(
+            rx.unwritten.bytes,
+            first_again.payload.len() + third.payload.len()
+        );
+        assert_eq!(
+            rx.kept_revision(second.position_in_blocks),
+            None,
+            "it came first"
+        );
+        assert_eq!(
+            rx.kept_revision(first.position_in_blocks),
+            Some(first_again.block_revision)
+        );
+        assert_eq!(
+            rx.kept_revision(third.position_in_blocks),
+            Some(third.block_revision)
+        );
+
+        // One that alone is more than the room.
+        let mut noise = VoxelBuffer::with_size(Vector3i::splat(16));
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for x in 0..16 {
+            for y in 0..16 {
+                for z in 0..16 {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    noise.set_voxel(state & 0xFFFF, x, y, z, ChannelId::Sdf.index());
+                }
+            }
+        }
+        let mut payload = Vec::new();
+        block_serializer::serialize_and_compress(&noise, &mut payload, Compression::Lz4).unwrap();
+        assert!(
+            payload.len() > room,
+            "{} bytes for a room of {room}",
+            payload.len()
+        );
+        let fourth = BlockSnapshot {
+            position_in_blocks: at(5),
+            lod_index: 0,
+            block_revision: 1,
+            session: Some(7),
+            payload,
+        };
+        assert!(!rx.apply_snapshot(&mut client, &fourth));
+        assert_eq!(rx.kept_revision(fourth.position_in_blocks), None);
+
+        // The blocks load. The third comes from the cache, as its snapshot
+        // has it; the first, whose snapshot the cache pushed out, as the
+        // generator made it, and is written; the second has nothing left to
+        // be written from.
+        let viewer = ViewerUpdate {
+            id: 1,
+            world_position_voxels: Vector3i::new(40, 40, 56),
+            horizontal_view_distance_voxels: 32,
+            vertical_view_distance_voxels: 32,
+            demand: crate::terrain::clipbox_coordinator::MeshDemand {
+                visuals: true,
+                collisions: true,
+            },
+        };
+        let held = |terrain: &VoxelTerrainCore| {
+            (2..=4).all(|z| terrain.data().block_snapshot(at(z), 0).is_some())
+        };
+        page_until(&mut client, &[viewer], held);
+        assert_eq!(rx.catch_up(&mut client), 1);
+        assert!(!rx.has_unwritten_snapshots());
+        assert_eq!(rx.unwritten.bytes, 0);
+        assert!(client.data().block_is_edited(at(2), 0));
+        assert_eq!(
+            client.data().compressed_block(at(2), 0).as_deref(),
+            Some(first_again.payload.as_slice()),
+            "the newest revision of the first is what was written"
+        );
+        assert!(!client.data().block_is_edited(at(3), 0), "it went for room");
+        assert!(client.data().block_is_edited(at(4), 0));
         assert!(client.shutdown_and_flush().is_ok());
     }
 
