@@ -8,14 +8,17 @@
 //! four positions at a time, as the noise nodes of a compiled graph and the
 //! `Noise` and `HeightmapNoise` generators ask for them, and the fjord of
 //! the demo samples its nine noises through the 2D lane kernel the same way,
-//! four columns at a time. A noise that is one OpenSimplex2 sample — no
-//! fractal, no warp, no transform of a `FastNoise2` resource, and in 3D no
-//! rotation — goes to the lane kernels of [`super::noise_lanes`], which give
-//! the bits of the crate; any other is four calls of the scalar path.
+//! four columns at a time. A noise of the OpenSimplex2 kind with no warp and
+//! no transform of a `FastNoise2` resource — one sample, or the octaves of an
+//! FBm, a Ridged or a PingPong fractal, under any of the rotations in 3D —
+//! goes to the lane kernels of [`super::noise_lanes`], which give the bits of
+//! the crate; any other is four calls of the scalar path. The kernel of one
+//! sample is inlined into the loop that asks for it; the octaves of a fractal
+//! are folded by a call.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::generators::noise_lanes::{open_simplex_2d_4, open_simplex_3d_4};
+use crate::generators::noise_lanes::{self, open_simplex_2d_4, open_simplex_3d_4};
 use crate::generators::simple::NoiseConfig;
 use crate::math::interval::{Interval, Interval2, Interval3};
 use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, NoiseType, RotationType3D};
@@ -251,11 +254,21 @@ impl NoiseSampler {
 
     /// Noise of the four 2D positions `(x[k], y[k])`, `k` in `0..4`, each in
     /// the bits of [`Self::get_noise_2d`] on it.
-    #[inline]
+    ///
+    /// Always inlined, into the loop that calls it: the kernel of one sample
+    /// reaches the loop through this wrapper, and as a call it costs a block
+    /// a fifth more. Not left to a hint, which the size of the wrapper
+    /// decides.
+    #[inline(always)]
     pub fn get_noise_2d_4(&self, x: [f32; 4], y: [f32; 4]) -> [f32; 4] {
         if let Some((seed, frequency)) = self.lane_kernel() {
             let [ox, oy, _] = self.offset;
             return open_simplex_2d_4(seed, place(x, ox, frequency), place(y, oy, frequency));
+        }
+        // The octaves of a fractal, folded by a call: the kernel runs once an
+        // octave in there, and most samples are one.
+        if let Some(values) = self.lane_fractal_2d(x, y) {
+            return values;
         }
         let mut value = [0.0; 4];
         for k in 0..4 {
@@ -266,10 +279,12 @@ impl NoiseSampler {
 
     /// Noise of the four 3D positions `(x[k], y[k], z[k])`, `k` in `0..4`,
     /// each in the bits of [`Self::get_noise_3d`] on it.
-    #[inline]
+    ///
+    /// Always inlined, as [`Self::get_noise_2d_4`] is.
+    #[inline(always)]
     pub fn get_noise_3d_4(&self, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f32; 4] {
         // The kernel turns the 3D lattice as the crate does by default, so a
-        // rotation asked for is the scalar call's.
+        // sample behind another rotation is the lane fractal's.
         let kernel = if self.noise.rotation_type_3d == RotationType3D::None {
             self.lane_kernel()
         } else {
@@ -284,6 +299,9 @@ impl NoiseSampler {
                 place(z, oz, frequency),
             );
         }
+        if let Some(values) = self.lane_fractal_3d(x, y, z) {
+            return values;
+        }
         let mut value = [0.0; 4];
         for k in 0..4 {
             value[k] = self.get_noise_3d(x[k], y[k], z[k]);
@@ -291,28 +309,63 @@ impl NoiseSampler {
         value
     }
 
-    /// The seed and the frequency the lane kernels take, when this noise is
-    /// one OpenSimplex2 sample they give the bits of and the lanes are on: no
-    /// fractal, no warp, and nothing of a `FastNoise2` resource, whose
-    /// terrace and remap would change what a sample gives.
+    /// The seed and the frequency the kernel of one sample takes, when this
+    /// noise is one OpenSimplex2 sample the lanes give the bits of and the
+    /// lanes are on: no fractal — under the three the crate samples an octave
+    /// at a time, and under any other setting once, as under none —, no warp,
+    /// and nothing of a `FastNoise2` resource, whose terrace and remap would
+    /// change what a sample gives.
     ///
     /// Read at each call, not kept from the building: `sampler_mut` may have
     /// changed the noise since.
     #[inline]
     fn lane_kernel(&self) -> Option<(i32, f32)> {
         let noise = &self.noise;
-        let plain = self.fast_noise2.is_none()
-            && self.warp.is_none()
-            && self.terrace.is_none()
-            && self.remap.is_none()
+        let plain = self.lanes_plain()
             && noise.noise_type == NoiseType::OpenSimplex2
-            // Under the three fractals the crate samples more than once; under
-            // any other setting, once, as under none.
             && !matches!(
                 noise.fractal_type,
                 FractalType::FBm | FractalType::Ridged | FractalType::PingPong
             );
         (plain && LANES.load(Ordering::Relaxed)).then_some((noise.seed, noise.frequency))
+    }
+
+    /// The octaves of an FBm, a Ridged or a PingPong fractal in 2D, when the
+    /// lanes are on and nothing of the sampler changes a sample outside the
+    /// crate's own noise; `None` when they are not, and for a noise the lanes
+    /// do not give, which is the crate's own. Out of line, with the fold: one
+    /// sample has its kernel in the wrapper.
+    #[inline(never)]
+    fn lane_fractal_2d(&self, x: [f32; 4], y: [f32; 4]) -> Option<[f32; 4]> {
+        if !self.lanes_plain() || !LANES.load(Ordering::Relaxed) {
+            return None;
+        }
+        let [ox, oy, _] = self.offset;
+        noise_lanes::get_noise_2d_4(&self.noise, shift(x, ox), shift(y, oy))
+    }
+
+    /// As [`Self::lane_fractal_2d`], in 3D: the octaves of a fractal, or one
+    /// sample behind another rotation of the coordinates than the kernel's
+    /// own.
+    #[inline(never)]
+    fn lane_fractal_3d(&self, x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> Option<[f32; 4]> {
+        if !self.lanes_plain() || !LANES.load(Ordering::Relaxed) {
+            return None;
+        }
+        let [ox, oy, oz] = self.offset;
+        noise_lanes::get_noise_3d_4(&self.noise, shift(x, ox), shift(y, oy), shift(z, oz))
+    }
+
+    /// Whether nothing of the sampler changes a sample outside the crate's
+    /// own noise: no warp, which moves the position, and nothing of a
+    /// `FastNoise2` resource, whose terrace and remap would change what a
+    /// sample gives.
+    #[inline]
+    fn lanes_plain(&self) -> bool {
+        self.fast_noise2.is_none()
+            && self.warp.is_none()
+            && self.terrace.is_none()
+            && self.remap.is_none()
     }
 }
 
@@ -326,6 +379,17 @@ fn place(axis: [f32; 4], shift: f32, frequency: f32) -> [f32; 4] {
         *coordinate = (*coordinate + shift) * frequency;
     }
     placed
+}
+
+/// Where four coordinates of an axis are sampled: shifted as the scalar path
+/// shifts a position.
+#[inline]
+fn shift(axis: [f32; 4], shift: f32) -> [f32; 4] {
+    let mut shifted = axis;
+    for coordinate in &mut shifted {
+        *coordinate += shift;
+    }
+    shifted
 }
 
 #[cfg(test)]
@@ -538,10 +602,10 @@ mod tests {
     }
 
     /// A noise for each thing that keeps it off the lane kernels — a
-    /// `FastNoise2` source, a remap, a fractal, another kind, a rotation, a
-    /// warp — and for each thing it takes them with: an offset, another seed
-    /// and frequency, and a fractal setting under which the crate samples
-    /// once, as under none.
+    /// `FastNoise2` source, a remap, another kind, a warp — and for each thing
+    /// it takes them with: an offset, another seed and frequency, a fractal
+    /// setting under which the crate samples once, as under none, and each of
+    /// the three fractals and the two other rotations, which the lanes give.
     fn noises() -> Vec<NoiseConfig> {
         let source = NoiseConfig {
             fast_noise2: Some(crate::generators::fast_noise2::Source::Simplex),
@@ -566,12 +630,29 @@ mod tests {
             fractal_octaves: Some(3),
             ..NoiseConfig::default()
         };
+        let ridged = NoiseConfig {
+            fractal_type: Some(FractalType::Ridged),
+            fractal_octaves: Some(5),
+            fractal_gain: Some(0.6),
+            fractal_weighted_strength: Some(0.4),
+            ..NoiseConfig::default()
+        };
+        let ping_pong = NoiseConfig {
+            fractal_type: Some(FractalType::PingPong),
+            fractal_ping_pong_strength: Some(2.5),
+            ..NoiseConfig::default()
+        };
         let perlin = NoiseConfig {
             noise_type: Some(NoiseType::Perlin),
             ..NoiseConfig::default()
         };
         let turned = NoiseConfig {
             rotation_type_3d: Some(RotationType3D::ImproveXZPlanes),
+            ..NoiseConfig::default()
+        };
+        let turned_xy = NoiseConfig {
+            rotation_type_3d: Some(RotationType3D::ImproveXYPlanes),
+            fractal_type: Some(FractalType::FBm),
             ..NoiseConfig::default()
         };
         let warped = config(true);
@@ -593,8 +674,11 @@ mod tests {
             source,
             remapped,
             fbm,
+            ridged,
+            ping_pong,
             perlin,
             turned,
+            turned_xy,
             warped,
             shifted,
             other,

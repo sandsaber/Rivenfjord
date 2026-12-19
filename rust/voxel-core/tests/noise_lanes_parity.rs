@@ -43,11 +43,39 @@
 //! one. In 3D it counts too which of the six orders of the three distances
 //! `(ax0, ay0, az0)` each of the kernel's two turns sees, and asks for every
 //! one at both.
+//!
+//! [`get_noise_2d_4`] and [`get_noise_3d_4`] claim the bits of `get_noise_2d`
+//! and `get_noise_3d` of a noise of the OpenSimplex2 kind whatever its
+//! fractal — none, FBm, Ridged or PingPong — and, in 3D, its rotation. The
+//! crate is asked first, and then the C++:
+//!
+//! - against the crate on every fractal under the golden's two sets of
+//!   fractal settings and under the three rotations, and on each setting of
+//!   the three fractals taken on its own past the range a terrain keeps it
+//!   in: no octave, one, eight; a lacunarity that shrinks, that is nought,
+//!   negative or not a number; a gain that is nought, negative, beyond one,
+//!   not a number or endless; a weighted strength beyond its range; a
+//!   ping-pong strength of either sign and past `2^31`, endless or not a
+//!   number; a frequency that is nought or negative. The positions are ones
+//!   the crate's debug build answers at every octave, with a coordinate that
+//!   is not a number among them, and in 2D ones as far as a float goes on the
+//!   positive side;
+//! - against `tests/golden/fastnoise_lite_cpp.txt` on the golden's blocks of
+//!   the OpenSimplex2 kind: eight of a fractal and three of a rotation, in 2D
+//!   and in 3D.
+//!
+//! `seed += 1` is checked in the crate, and it steps at the end of every
+//! octave, the last one too. So a debug build of it refuses a noise of an
+//! octave or more with a seed at `i32::MAX`, where a release build wraps — and
+//! so do the lanes. Either build holds the crate's refusals to exactly those
+//! noises; a release run of the test holds the lanes to the crate there.
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType, RotationType3D};
 use std::io::{BufRead, BufReader};
 use std::panic::catch_unwind;
-use voxel_core::generators::noise_lanes::{open_simplex_2d_4, open_simplex_3d_4};
+use voxel_core::generators::noise_lanes::{
+    get_noise_2d_4, get_noise_3d_4, open_simplex_2d_4, open_simplex_3d_4,
+};
 
 /// The seeds the positions are taken for: the crate's own default, the seed
 /// of the fjord resource of the demo, and a negative one.
@@ -221,6 +249,15 @@ impl Rng {
             2 => f32::from_bits(((bits >> 32) as u32) & 0x4d7f_ffff),
             _ => -f32::from_bits(((bits >> 32) as u32) & 0x4d7f_ffff),
         }
+    }
+
+    /// A coordinate under `2^13`, at a power-of-two size from a 4096th up,
+    /// either sign: small enough that the octaves of a fractal, each the
+    /// lacunarity times the last, stay where the crate's debug build answers.
+    fn coordinate_near(&mut self) -> f32 {
+        let bits = self.next();
+        let exponent = ((bits >> 57) % 26) as i32 - 12;
+        ((bits >> 33) as i64 - (1 << 30)) as f32 / (1i64 << 30) as f32 * 2f32.powi(exponent)
     }
 }
 
@@ -1264,8 +1301,10 @@ fn as_far_as_a_coordinate_goes_in_3d_the_bits_hold() {
 /// The 3D OpenSimplex2 values of the C++ golden: its points and what the C++
 /// gives there in 3D, for the blocks whose settings are the lanes': the kind
 /// OpenSimplex2 with no fractal, under both sets of fractal settings. The
-/// block of the rotations is not among them: there the C++ turns the
-/// coordinates another way, or not at all.
+/// blocks of a fractal and of a rotation are [`get_noise_3d_4`'s], and
+/// `the_cpp_golden_of_the_fractals_and_the_rotations_comes_out_in_the_same_bits`
+/// holds them: there the turn is the transform's, which `open_simplex_3d_4`
+/// does not take.
 fn golden_3d() -> Vec<([f32; 3], f32)> {
     let (points, blocks) = golden_blocks(|words| {
         words[0] == "NOISE" && words[1] == "OpenSimplex2" && words[2] == "None"
@@ -1310,6 +1349,694 @@ fn the_cpp_golden_of_the_3d_noise_comes_out_in_the_same_bits() {
         "{} of {} values differ from the C++:\n{}",
         different.len(),
         values.len(),
+        different.join("\n")
+    );
+}
+
+// ============================================================================
+// The fractals and the rotations
+// ============================================================================
+
+/// The fractals of the C++ golden's blocks, by the names the blocks carry.
+const FRACTALS: [(FractalType, &str); 4] = [
+    (FractalType::None, "None"),
+    (FractalType::FBm, "FBm"),
+    (FractalType::Ridged, "Ridged"),
+    (FractalType::PingPong, "PingPong"),
+];
+
+/// The rotations of the C++ golden's blocks, by the names the blocks carry.
+const ROTATIONS: [(RotationType3D, &str); 3] = [
+    (RotationType3D::None, "None"),
+    (RotationType3D::ImproveXYPlanes, "ImproveXYPlanes"),
+    (RotationType3D::ImproveXZPlanes, "ImproveXZPlanes"),
+];
+
+/// The two sets of fractal settings of the C++ golden (`FRACTALS` of
+/// `rust/cpp-baseline/dump_noise.cpp`): octaves, lacunarity, gain, weighted
+/// strength and ping-pong strength. The first is the library's own.
+const FRACTAL_SETTINGS: [(i32, f32, f32, f32, f32); 2] =
+    [(3, 2.0, 0.5, 0.0, 2.0), (5, 1.7, 0.6, 0.4, 2.5)];
+
+/// A noise of the OpenSimplex2 kind as the test sets it: the golden's first
+/// set of fractal settings, its frequency and its seed, and no rotation.
+#[derive(Clone, Copy)]
+struct Settings {
+    fractal: FractalType,
+    octaves: i32,
+    lacunarity: f32,
+    gain: f32,
+    weighted: f32,
+    ping_pong: f32,
+    rotation: RotationType3D,
+    seed: i32,
+    frequency: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            fractal: FractalType::None,
+            octaves: 3,
+            lacunarity: 2.0,
+            gain: 0.5,
+            weighted: 0.0,
+            ping_pong: 2.0,
+            rotation: RotationType3D::None,
+            // The golden's noise: frequency 0.06 and seed 42.
+            seed: 42,
+            frequency: 0.06,
+        }
+    }
+}
+
+impl Settings {
+    /// The crate's noise, set the way a builder of the engine sets one:
+    /// through the setters, which keep the bounding and the turn the crate
+    /// keeps private in step with the octaves, the gain and the rotation.
+    fn noise(self) -> FastNoiseLite {
+        let mut noise = FastNoiseLite::with_seed(self.seed);
+        noise.set_noise_type(Some(NoiseType::OpenSimplex2));
+        noise.set_frequency(Some(self.frequency));
+        noise.set_fractal_type(Some(self.fractal));
+        noise.set_fractal_octaves(Some(self.octaves));
+        noise.set_fractal_lacunarity(Some(self.lacunarity));
+        noise.set_fractal_gain(Some(self.gain));
+        noise.set_fractal_weighted_strength(Some(self.weighted));
+        noise.set_fractal_ping_pong_strength(Some(self.ping_pong));
+        noise.set_rotation_type_3d(Some(self.rotation));
+        noise
+    }
+}
+
+/// The noises the fractals and the rotations are held on, each with its name
+/// for a message: every fractal under the golden's two sets of fractal
+/// settings and under the three rotations; and, from the golden's second set,
+/// each setting of the three fractals taken on its own past the range a
+/// terrain keeps it in.
+fn settings() -> Vec<(String, Settings)> {
+    let mut out = Vec::new();
+    for (set, (octaves, lacunarity, gain, weighted, ping_pong)) in
+        FRACTAL_SETTINGS.into_iter().enumerate()
+    {
+        for (fractal, fractal_name) in FRACTALS {
+            for (rotation, rotation_name) in ROTATIONS {
+                out.push((
+                    format!("{fractal_name}, the settings {set}, {rotation_name}"),
+                    Settings {
+                        fractal,
+                        octaves,
+                        lacunarity,
+                        gain,
+                        weighted,
+                        ping_pong,
+                        rotation,
+                        ..Settings::default()
+                    },
+                ));
+            }
+        }
+    }
+    let second = Settings {
+        octaves: 5,
+        lacunarity: 1.7,
+        gain: 0.6,
+        weighted: 0.4,
+        ping_pong: 2.5,
+        ..Settings::default()
+    };
+    let alone: [(&str, Settings); 33] = [
+        (
+            "no octave",
+            Settings {
+                octaves: 0,
+                ..second
+            },
+        ),
+        (
+            "one octave",
+            Settings {
+                octaves: 1,
+                ..second
+            },
+        ),
+        (
+            "two octaves",
+            Settings {
+                octaves: 2,
+                ..second
+            },
+        ),
+        (
+            "eight octaves",
+            Settings {
+                octaves: 8,
+                ..second
+            },
+        ),
+        (
+            "no octave, asked for below one",
+            Settings {
+                octaves: -1,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity of 1",
+            Settings {
+                lacunarity: 1.0,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity of 0.5",
+            Settings {
+                lacunarity: 0.5,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity of 0",
+            Settings {
+                lacunarity: 0.0,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity of 3",
+            Settings {
+                lacunarity: 3.0,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity of -2",
+            Settings {
+                lacunarity: -2.0,
+                ..second
+            },
+        ),
+        (
+            "a lacunarity that is not a number",
+            Settings {
+                lacunarity: f32::NAN,
+                ..second
+            },
+        ),
+        (
+            "a gain of 0",
+            Settings {
+                gain: 0.0,
+                ..second
+            },
+        ),
+        (
+            "a gain of 1",
+            Settings {
+                gain: 1.0,
+                ..second
+            },
+        ),
+        (
+            "a gain of -0.5",
+            Settings {
+                gain: -0.5,
+                ..second
+            },
+        ),
+        (
+            "a gain of 1.5",
+            Settings {
+                gain: 1.5,
+                ..second
+            },
+        ),
+        (
+            "a gain that is not a number",
+            Settings {
+                gain: f32::NAN,
+                ..second
+            },
+        ),
+        (
+            "an endless gain",
+            Settings {
+                gain: f32::INFINITY,
+                ..second
+            },
+        ),
+        (
+            "no weighted strength",
+            Settings {
+                weighted: 0.0,
+                ..second
+            },
+        ),
+        (
+            "a weighted strength of 1",
+            Settings {
+                weighted: 1.0,
+                ..second
+            },
+        ),
+        (
+            "a weighted strength of -0.5",
+            Settings {
+                weighted: -0.5,
+                ..second
+            },
+        ),
+        (
+            "a weighted strength that is not a number",
+            Settings {
+                weighted: f32::NAN,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength of 0.5",
+            Settings {
+                ping_pong: 0.5,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength of 4",
+            Settings {
+                ping_pong: 4.0,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength of 0",
+            Settings {
+                ping_pong: 0.0,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength of -0",
+            Settings {
+                ping_pong: -0.0,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength of -2",
+            Settings {
+                ping_pong: -2.0,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength past 2^31",
+            Settings {
+                ping_pong: 1e10,
+                ..second
+            },
+        ),
+        (
+            "an endless ping-pong strength",
+            Settings {
+                ping_pong: f32::INFINITY,
+                ..second
+            },
+        ),
+        (
+            "a ping-pong strength that is not a number",
+            Settings {
+                ping_pong: f32::NAN,
+                ..second
+            },
+        ),
+        ("a seed of -1", Settings { seed: -1, ..second }),
+        (
+            "a frequency of 0",
+            Settings {
+                frequency: 0.0,
+                ..second
+            },
+        ),
+        (
+            "a frequency of -3.7",
+            Settings {
+                frequency: -3.7,
+                ..second
+            },
+        ),
+        (
+            "a frequency of a 10,000th",
+            Settings {
+                frequency: 1e-4,
+                ..second
+            },
+        ),
+    ];
+    for (fractal, fractal_name) in &FRACTALS[1..] {
+        for (what, settings) in &alone {
+            out.push((
+                format!("{fractal_name} on {what}"),
+                Settings {
+                    fractal: *fractal,
+                    ..*settings
+                },
+            ));
+        }
+    }
+    out
+}
+
+/// What the test counted of the fractal and the rotation sets.
+#[derive(Default)]
+struct TallyFold {
+    /// Values held by the bits.
+    compared: usize,
+    /// Values asked for that are not a number, which the lanes give as one too.
+    not_numbers: usize,
+    different: Vec<String>,
+}
+
+/// Holds a value of the lanes to the one asked for: by the bits; and where
+/// that one is not a number, as a value that is not a number either — which
+/// sign a `NaN` carries is not fixed by the standard.
+fn hold(place: &str, expected: f32, got: f32, tally: &mut TallyFold) {
+    if expected.is_nan() {
+        tally.not_numbers += 1;
+        if !got.is_nan() {
+            tally.different.push(format!(
+                "{place}: a value that is not a number was asked for, the lanes give {}",
+                shown(got)
+            ));
+        }
+        return;
+    }
+    tally.compared += 1;
+    if expected.to_bits() != got.to_bits() {
+        tally.different.push(format!(
+            "{place}: asked for {}, the lanes {}",
+            shown(expected),
+            shown(got)
+        ));
+    }
+}
+
+/// Asks the crate and the lanes for every position in both planes — in 2D
+/// `(x, z)`, as a 2D noise of a terrain samples it — and holds the lanes to
+/// the crate. The positions are ones the crate answers at.
+fn compare_fold(name: &str, noise: &FastNoiseLite, positions: &[[f32; 3]], tally: &mut TallyFold) {
+    for positions in positions.chunks_exact(4) {
+        let [x, y, z] = std::array::from_fn(|axis| std::array::from_fn(|k| positions[k][axis]));
+        let three = get_noise_3d_4(noise, x, y, z).expect("a noise of the OpenSimplex2 kind");
+        let two = get_noise_2d_4(noise, x, z).expect("a noise of the OpenSimplex2 kind");
+        for k in 0..4 {
+            let [x, y, z] = positions[k];
+            hold(
+                &format!("{name}, 2D ({x:e}, {z:e})"),
+                noise.get_noise_2d(x, z),
+                two[k],
+                tally,
+            );
+            hold(
+                &format!("{name}, 3D ({x:e}, {y:e}, {z:e})"),
+                noise.get_noise_3d(x, y, z),
+                three[k],
+                tally,
+            );
+        }
+    }
+}
+
+/// Every fractal under every rotation gives the bits of the crate: on the
+/// golden's settings, and on each setting taken past the range a terrain
+/// keeps it in, where an octave is worth nothing, the coordinates stop
+/// growing or stop being numbers, the amplitude is endless or not a number,
+/// and PingPong folds a value past `2^31`.
+#[test]
+fn the_fractals_and_the_rotations_give_the_bits_of_the_crate() {
+    // 2^13 random triples, a lattice of step 1 across the origin, and
+    // positions with a coordinate that is not a number.
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut positions: Vec<[f32; 3]> = (0..1 << 13)
+        .map(|_| {
+            [
+                rng.coordinate_near(),
+                rng.coordinate_near(),
+                rng.coordinate_near(),
+            ]
+        })
+        .collect();
+    positions.extend((-8..8).flat_map(|a| {
+        (-8..8).flat_map(move |b| (-8..8).map(move |c| [a as f32, b as f32, c as f32]))
+    }));
+    for b in [0.0f32, 1.5, -70.0, 0.25, -0.0] {
+        positions.push([f32::NAN, b, b]);
+        positions.push([b, f32::NAN, b]);
+        positions.push([b, b, f32::NAN]);
+        positions.push([f32::NAN, f32::NAN, f32::NAN]);
+    }
+    // In 2D, as far as a float goes on the positive side. Past `2^31` the
+    // crate's floor saturates without a refusal, where below `-2^31` its
+    // checked subtraction refuses in a debug build; so the far pairs are not
+    // asked of a noise whose octaves turn negative: a negative frequency, or a
+    // negative lacunarity — nor of one whose lacunarity is not a number, where
+    // the lanes have the lattice to hold them.
+    let far_2d = [
+        (f32::INFINITY, 1.0),
+        (1.5, f32::INFINITY),
+        (f32::INFINITY, f32::INFINITY),
+        (f32::MAX, 0.25),
+        (0.25, f32::MAX),
+        (3e38, 3e38),
+        (1e30, 2.5),
+        (2147483648.0, 0.5),
+    ];
+    let mut total = TallyFold::default();
+    let noises = settings();
+    for (name, settings) in &noises {
+        let noise = settings.noise();
+        compare_fold(name, &noise, &positions, &mut total);
+        if settings.lacunarity >= 0.0 && settings.frequency >= 0.0 {
+            for positions in far_2d.chunks_exact(4) {
+                let [x, z] = [
+                    std::array::from_fn(|k| positions[k].0),
+                    std::array::from_fn(|k| positions[k].1),
+                ];
+                let two = get_noise_2d_4(&noise, x, z).expect("a noise of the OpenSimplex2 kind");
+                for ((x, z), got) in positions.iter().zip(two) {
+                    hold(
+                        &format!("{name}, 2D far ({x:e}, {z:e})"),
+                        noise.get_noise_2d(*x, *z),
+                        got,
+                        &mut total,
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(noises.len(), 24 + 3 * 33, "the sets the test asks for");
+    assert!(
+        total.different.is_empty(),
+        "{} of {} values differ:\n{}",
+        total.different.len(),
+        total.compared,
+        total
+            .different
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    println!(
+        "noise lanes, fractals and rotations: {} noises, {} compared, {} not numbers",
+        noises.len(),
+        total.compared,
+        total.not_numbers
+    );
+}
+
+/// A seed at the top of its range runs past it over the octaves: `seed += 1`
+/// is checked in the crate, and it steps at the end of every octave, the last
+/// one too — so its debug build refuses any noise of an octave with such a
+/// seed, and its release build wraps. The lanes wrap. Either build holds the
+/// crate's refusals to exactly the noises of an octave or more — none with no
+/// octave, every position with one, two or five — and a release run holds the
+/// lanes to the crate on all of it.
+#[test]
+fn a_seed_that_runs_past_its_end_wraps_as_a_release_build_does() {
+    let mut rng = Rng(0xA076_1D64_78BD_B9D1);
+    let positions: Vec<[f32; 3]> = (0..2048)
+        .map(|_| {
+            [
+                rng.coordinate_near(),
+                rng.coordinate_near(),
+                rng.coordinate_near(),
+            ]
+        })
+        .collect();
+    let mut total = TallyFold::default();
+    let mut refused = 0usize;
+    silence_the_crate();
+    for (fractal, fractal_name) in &FRACTALS[1..] {
+        for (rotation, rotation_name) in &ROTATIONS {
+            for octaves in [0, 1, 2, 5] {
+                let name = format!(
+                    "{fractal_name} of {octaves} octaves, {rotation_name}, the seed i32::MAX"
+                );
+                let noise = Settings {
+                    fractal: *fractal,
+                    octaves,
+                    rotation: *rotation,
+                    seed: i32::MAX,
+                    ..Settings::default()
+                }
+                .noise();
+                for positions in positions.chunks_exact(4) {
+                    let [x, y, z] =
+                        std::array::from_fn(|axis| std::array::from_fn(|k| positions[k][axis]));
+                    let three =
+                        get_noise_3d_4(&noise, x, y, z).expect("a noise of the OpenSimplex2 kind");
+                    let two =
+                        get_noise_2d_4(&noise, x, z).expect("a noise of the OpenSimplex2 kind");
+                    for k in 0..4 {
+                        let [x, y, z] = positions[k];
+                        let place = format!("{name}, ({x:e}, {y:e}, {z:e})");
+                        // The crate takes `&self` and its settings are plain data.
+                        let answers = (
+                            catch_unwind(|| noise.get_noise_2d(x, z)),
+                            catch_unwind(|| noise.get_noise_3d(x, y, z)),
+                        );
+                        match answers {
+                            (Ok(expected), Ok(expected_3d)) => {
+                                hold(&format!("{place}, 2D"), expected, two[k], &mut total);
+                                hold(&format!("{place}, 3D"), expected_3d, three[k], &mut total);
+                            }
+                            // The crate steps the seed at the end of an octave, the last one too.
+                            (Err(_), Err(_)) if octaves > 0 => refused += 1,
+                            _ => panic!(
+                                "{place}: the crate refused one plane of a position and answered \
+                                 the other, or refused an octave that does not pass the end of the seed"
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let expected_refusals = if cfg!(debug_assertions) {
+        3 * 3 * 3 * positions.len()
+    } else {
+        0
+    };
+    assert_eq!(
+        refused, expected_refusals,
+        "the crate refuses exactly the positions whose octaves pass the end of the seed"
+    );
+    assert!(
+        total.different.is_empty(),
+        "{} of {} values differ:\n{}",
+        total.different.len(),
+        total.compared,
+        total
+            .different
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    println!(
+        "noise lanes, the seed past its end: {} compared, {} refused by the crate",
+        total.compared, refused
+    );
+}
+
+/// The settings of a block of the golden's, from its header: a `NOISE` block
+/// of the OpenSimplex2 kind under its fractal and its set of fractal settings,
+/// and a `ROTATION` block under its rotation; each at the golden's frequency
+/// and seed.
+fn golden_settings(words: &[&str]) -> Settings {
+    match words[0] {
+        "NOISE" => {
+            let fractal = FRACTALS
+                .iter()
+                .find(|(_, name)| *name == words[2])
+                .expect("a fractal of the golden")
+                .0;
+            let set: usize = words[3].parse().expect("a set of fractal settings");
+            let (octaves, lacunarity, gain, weighted, ping_pong) = FRACTAL_SETTINGS[set];
+            Settings {
+                fractal,
+                octaves,
+                lacunarity,
+                gain,
+                weighted,
+                ping_pong,
+                ..Settings::default()
+            }
+        }
+        "ROTATION" => {
+            let rotation = ROTATIONS
+                .iter()
+                .find(|(_, name)| *name == words[2])
+                .expect("a rotation of the golden")
+                .0;
+            Settings {
+                rotation,
+                ..Settings::default()
+            }
+        }
+        other => panic!("not a block of the noise: {other}"),
+    }
+}
+
+#[test]
+fn the_cpp_golden_of_the_fractals_and_the_rotations_comes_out_in_the_same_bits() {
+    let (points, blocks) = golden_blocks(|words| {
+        matches!(words[0], "NOISE" | "ROTATION") && words[1] == "OpenSimplex2"
+    });
+    assert_eq!(
+        blocks.len(),
+        11,
+        "the golden's blocks of OpenSimplex2: eight of a fractal and three of a rotation"
+    );
+    let mut compared = 0usize;
+    let mut different = Vec::new();
+    for (header, numbers) in &blocks {
+        let noise = golden_settings(&header.split_whitespace().collect::<Vec<_>>()).noise();
+        // A value in 2D, then one in 3D, per point; in 2D the point is `(x, z)`.
+        for (four, values) in points.chunks_exact(4).zip(numbers.chunks_exact(8)) {
+            let [x, y, z] = std::array::from_fn(|axis| std::array::from_fn(|k| four[k][axis]));
+            let two = get_noise_2d_4(&noise, x, z).expect("a noise of the OpenSimplex2 kind");
+            let three = get_noise_3d_4(&noise, x, y, z).expect("a noise of the OpenSimplex2 kind");
+            for k in 0..4 {
+                let [x, y, z] = four[k];
+                for (plane, expected, got) in [
+                    ("2D", values[2 * k], two[k]),
+                    ("3D", values[2 * k + 1], three[k]),
+                ] {
+                    compared += 1;
+                    if got.to_bits() != expected.to_bits() {
+                        different.push(format!(
+                            "{header}, ({x:e}, {y:e}, {z:e}), {plane}: the C++ {}, the lanes {}",
+                            shown(expected),
+                            shown(got)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        compared,
+        11 * 32 * 2,
+        "a value in 2D and one in 3D per point of eleven blocks"
+    );
+    assert!(
+        different.is_empty(),
+        "{} of {} values differ from the C++:\n{}",
+        different.len(),
+        compared,
         different.join("\n")
     );
 }
