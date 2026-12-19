@@ -1383,6 +1383,10 @@ pub struct VoxelTerrain {
     /// or removed. The instancer uses it to detect terrain edits (remeshes
     /// reuse the same mesh-block keys) and rescatter its instances.
     mesh_revision: u64,
+    /// How many times the node has left its tree. What an update made for
+    /// the scene before a leave is published to the node no further: the
+    /// scene it was made for is gone.
+    tree_leaves: u64,
     /// How long the last update took, while the statistics are read.
     update_timings: UpdateTimings,
     generator_resource: Option<Gd<Resource>>,
@@ -1559,6 +1563,7 @@ impl INode3D for VoxelTerrain {
             core: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
+            tree_leaves: 0,
             update_timings: UpdateTimings::default(),
             render_state: RenderState::default(),
             generator_resource: None,
@@ -1679,6 +1684,9 @@ impl INode3D for VoxelTerrain {
         if self.core.is_none() {
             return;
         }
+        // The node is in its tree here, and what this update makes is for
+        // that scene. It is applied only while the node stayed there.
+        let leaves = self.tree_leaves;
         let timed = self.update_timings.begin_update();
         let children = self.base().get_children();
         let (viewers, viewer_scripts) = collect_child_viewers_with_scripts(
@@ -1801,7 +1809,7 @@ impl INode3D for VoxelTerrain {
         // may read this terrain. The guard of the base holds no borrow of it
         // for as long as they run.
         {
-            let mut gd = self.to_gd();
+            let gd = self.to_gd();
             let _base = self.base_mut();
             for p in told.loaded {
                 gd.signals().block_loaded().emit(p);
@@ -1809,12 +1817,31 @@ impl INode3D for VoxelTerrain {
             for p in told.unloaded {
                 gd.signals().block_unloaded().emit(p);
             }
-            for p in told.mesh_entered {
-                gd.signals().mesh_block_entered().emit(p);
+        }
+        // A handler of one mesh signal may take the terrain out of its tree:
+        // `exit_tree` then makes every mesh block of the node go, and no
+        // later one of this update is told of as entering or leaving it. The
+        // count of leaves is read between two handlers, where the terrain is
+        // borrowed by this update alone.
+        for p in told.mesh_entered {
+            if self.tree_leaves != leaves {
+                break;
             }
-            for p in told.mesh_exited {
-                gd.signals().mesh_block_exited().emit(p);
+            let gd = self.to_gd();
+            let _base = self.base_mut();
+            gd.signals().mesh_block_entered().emit(p);
+        }
+        for p in told.mesh_exited {
+            if self.tree_leaves != leaves {
+                break;
             }
+            let gd = self.to_gd();
+            let _base = self.base_mut();
+            gd.signals().mesh_block_exited().emit(p);
+        }
+        {
+            let mut gd = self.to_gd();
+            let _base = self.base_mut();
             // A script override is reached through the engine, which holds
             // no borrow of the terrain while it runs.
             if gd.get_script().is_some() {
@@ -1832,15 +1859,24 @@ impl INode3D for VoxelTerrain {
         // Godot nodes are mutated only after the terrain core borrow ends.
         // Each operation is timed where it is applied.
         for op in pending_ops {
+            if self.tree_leaves != leaves {
+                // A handler took the terrain out of its tree, and `exit_tree`
+                // made every mesh block of the node go: the operations were
+                // made for the scene that is gone.
+                break;
+            }
             let started = publication_started(timed);
             let upload = matches!(op, PendingRenderOp::Upload { .. });
             self.apply_render_op(op);
             applied(&mut self.update_timings, started, upload);
         }
-        self.refresh_debug_draw();
+        if self.tree_leaves == leaves {
+            self.refresh_debug_draw();
+        }
     }
 
     fn exit_tree(&mut self) {
+        self.tree_leaves = self.tree_leaves.wrapping_add(1);
         match shutdown_core_retaining_on_error(&mut self.core, |core| core.shutdown_and_flush()) {
             Ok(_) => {
                 // Godot calls `_ready` only once by default. A successfully

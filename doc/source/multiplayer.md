@@ -157,9 +157,17 @@ for room, and nothing reports the drop.
 Voxel and metadata changes advance the block revision. Viewer counts and
 save completion can cause gaps in the sequence. Revisions restart with the
 server process. The session tells one run of a server from another: a server
-takes one when it starts, from the time, its process id and a count of the
-servers started before it in that process, and names it in every frame. A
-client keeps the session of the server its snapshots are from. The first
+takes one when it starts, from the time, its process id, a count of the
+servers started before it in that process and a seed its process reads once,
+and names it in every frame. Two starts that differ in any one of the four
+never give one session. The seed is eight bytes of `/dev/urandom` on unix: it
+is what tells two servers apart that have one process id and start in the
+same nanosecond, as the first server of two containers does. Where that file
+cannot be read, or on another system, the seed is where the system loaded
+the code and the stack of the process, which differs from one process to the
+next as long as address-space randomization is on; with it off, the session
+rests on the time, the pid and the count alone.
+A client keeps the session of the server its snapshots are from. The first
 frame that names another makes it forget every revision and snapshot it kept,
 and blocks it was yet to write, and take that frame: a restarted server
 counts from 1 again, and the revisions the client kept would have made it

@@ -46,7 +46,7 @@ use crate::terrain::area_finder::{box_subtraction, AreaError, AreaId, VoxelAreaF
 use crate::terrain::voxel_terrain_core::VoxelTerrainCore;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version of the frames a server makes. From it a frame carries the
@@ -1061,11 +1061,13 @@ impl ReplicationServer {
 }
 
 /// The session of a server that starts: the nanoseconds at which it starts,
-/// its process, and how many servers started before it in that process, as
-/// one number. Each is a step of its own, so of two starts that differ in
-/// one of them alone the sums differ, and the mixing that follows loses no
-/// difference. A server started again differs by the time; two of one
-/// process that start the same nanosecond differ by the count.
+/// its process, how many servers started before it in that process, and the
+/// seed of its process ([`process_seed`]), as one number. Two starts that
+/// differ in no term are one session, and two that differ in any term are
+/// two. A server started again differs by the time; two of one process that
+/// start the same nanosecond differ by the count; two processes that have
+/// one pid and start in one nanosecond, as in two containers, or after the
+/// clock went back and the pid was taken again, differ by the seed.
 fn new_session() -> u64 {
     static STARTED: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
@@ -1073,12 +1075,66 @@ fn new_session() -> u64 {
         .map(|elapsed| u64::try_from(elapsed.as_nanos()).unwrap_or(0))
         .unwrap_or(0);
     let started = STARTED.fetch_add(1, Ordering::Relaxed);
+    mix_session(nanos, std::process::id(), started, process_seed())
+}
+
+/// The four terms of a session as one number. Two starts that differ in no
+/// term give the same number, and two that differ in any one give two: each
+/// term goes in as itself times an odd constant, so a term that differs
+/// makes the sum differ, and the mixing that follows turns two sums that
+/// differ into two numbers that differ.
+fn mix_session(nanos: u64, process: u32, started: u64, seed: u64) -> u64 {
     let mut mixed = nanos
-        .wrapping_add(u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15))
-        .wrapping_add(started.wrapping_mul(0xD1B5_4A32_D192_ED03));
+        .wrapping_add(u64::from(process).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(started.wrapping_mul(0xD1B5_4A32_D192_ED03))
+        .wrapping_add(seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     mixed ^ (mixed >> 31)
+}
+
+/// Bits a process has that neither its pid nor the clock knows, read once
+/// in a process. Two servers that have one pid and start in one nanosecond,
+/// with as many servers started before each, are told apart by these alone.
+///
+/// On unix the kernel gives them: eight bytes of `/dev/urandom`, which two
+/// processes never read alike, whatever their pid, in a container as well,
+/// and whatever the clock says. The file is opened through `std::fs` and
+/// read once. Where it cannot be read, and on any other system, the seed is
+/// where the loader and the kernel put the code and the stack of the
+/// process: an address of its own in each process as long as address-space
+/// randomization is on. Where it is off, the two can be one address in two
+/// processes, and the session then rests on the time, the pid and the count,
+/// as it did before the seed.
+fn process_seed() -> u64 {
+    static SEED: OnceLock<u64> = OnceLock::new();
+    *SEED.get_or_init(|| {
+        os_random_u64().unwrap_or_else(|| {
+            // Neither address is read through; each is only taken.
+            let code = &SEED as *const OnceLock<u64> as usize as u64;
+            let stack = std::hint::black_box(&code) as *const u64 as usize as u64;
+            mix_session(code, 0, stack, 0)
+        })
+    })
+}
+
+/// Eight bytes of the kernel's random, on unix; `None` everywhere else and
+/// where the file cannot be read.
+#[cfg(unix)]
+fn os_random_u64() -> Option<u64> {
+    use std::io::Read;
+    let mut bytes = [0u8; 8];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .ok()?;
+    Some(u64::from_ne_bytes(bytes))
+}
+
+/// The kernel's file is not on every system; the seed of [`process_seed`]
+/// says what stands in.
+#[cfg(not(unix))]
+fn os_random_u64() -> Option<u64> {
+    None
 }
 
 /// The serializer bytes of an edited block of the terrain, compressed as
@@ -3104,6 +3160,94 @@ mod tests {
             Some(MetadataValue::Int(6))
         );
         assert!(client.shutdown_and_flush().is_ok());
+    }
+
+    #[test]
+    fn two_servers_of_one_process_differ_in_their_sessions() {
+        let first = ReplicationServer::new(8);
+        let second = ReplicationServer::new(8);
+        assert_ne!(first.session(), second.session());
+    }
+
+    #[test]
+    fn a_session_differs_by_the_seed_of_its_process_alone() {
+        // Two containers have one pid and start in one nanosecond, and each
+        // runs its first server: the time, the pid and the count are the
+        // same, and the seed of the process is all that tells them apart.
+        let nanosecond = 1_700_000_000_123_456_789;
+        let sessions: std::collections::HashSet<u64> = (0..65_536u64)
+            .map(|seed| mix_session(nanosecond, 1, 0, seed))
+            .collect();
+        assert_eq!(
+            sessions.len(),
+            65_536,
+            "seeds of one time, pid and count gave one session"
+        );
+        // A start that differs in another term alone differs as well.
+        assert_ne!(
+            mix_session(nanosecond, 1, 0, 7),
+            mix_session(nanosecond, 1, 1, 7)
+        );
+        assert_ne!(
+            mix_session(nanosecond, 1, 0, 7),
+            mix_session(nanosecond, 2, 0, 7)
+        );
+        assert_ne!(
+            mix_session(nanosecond, 1, 0, 7),
+            mix_session(nanosecond + 1, 1, 0, 7)
+        );
+        assert_eq!(
+            mix_session(nanosecond, 1, 0, 7),
+            mix_session(nanosecond, 1, 0, 7)
+        );
+    }
+
+    /// Run as the child of `two_processes_differ_in_their_seed`: prints the
+    /// seed of its process and does nothing else.
+    #[test]
+    fn child_prints_its_process_seed() {
+        if std::env::var_os("VOXEL_REPLICATION_SEED_CHILD").is_none() {
+            return;
+        }
+        println!("{:016x}", process_seed());
+    }
+
+    #[test]
+    fn two_processes_differ_in_their_seed() {
+        // The seed is read once in a process. Another run of this binary is
+        // another process, and reads its own.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "terrain::replication::tests::child_prints_its_process_seed",
+                "--nocapture",
+            ])
+            .env("VOXEL_REPLICATION_SEED_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "the child did not run: {}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let printed = String::from_utf8_lossy(&child.stdout);
+        let seed = printed
+            .lines()
+            .rev()
+            .find_map(|line| u64::from_str_radix(line.trim(), 16).ok())
+            .unwrap_or_else(|| panic!("no seed in what the child printed: {printed}"));
+        assert_ne!(seed, process_seed(), "two processes read one seed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_kernel_gives_each_reading_its_own_bits() {
+        // Where `/dev/urandom` cannot be read, the fallback is the source,
+        // and it gives a process the one seed.
+        let (Some(first), Some(second)) = (os_random_u64(), os_random_u64()) else {
+            return;
+        };
+        assert_ne!(first, second);
     }
 
     #[test]
