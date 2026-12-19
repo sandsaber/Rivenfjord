@@ -36,26 +36,29 @@ ones from the root of the repository.
 | 1 | Optimization: generation of a graph, the compiled path | `ground_16` 42.48 µs, the base 93.55: 2.20 times; `ground_16_fbm` 112.8 against 235.1: 2.08 times; the voxels in the same bits | `ground_16` ≤ 66.6 µs (1.4 times), the plan's goal 1.8 times; `ground_16_fbm`: the kernel 1.5 times faster a value; the same voxels | met | nothing for the plan |
 | 2 | Optimization: the noise kernel, bits against the crate and the C++, speed | 0 different from the crate and from the C++ golden (9 tests, debug and release); a value: 2D 8.63 → 4.09 ns (2.11 times), 3D 17.73 → 7.36 (2.41), the least of any set 1.87; the fractals and the rotations 2.50–2.72 | 0 different; ≥ 1.5 times for 2D and for 3D | met | NEON on one device only, under [Not verified](#not-verified) |
 | 3 | Optimization: the Fjord generator of the demo | `fjord_16` 29.87 µs, the base 49.26: 1.65 times; the voxels in the same bits | ≥ 1.12 times; the same voxels | met | nothing for the plan |
-| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed | **not met**: the threshold is not lifted — D1 found the generation of the padding, 31 per cent of the block, outside the kernel — and the block is 4.7 µs over it; against its base it is within 0.5 per cent | whether the target of −10 per cent is dropped, the article found being taken by no item of the plan, or an item is opened for the generation of the padding: the owner's decision |
+| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `074095f0` and `1990e2f9` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified) |
 | 5 | Optimization: publication on K | with the demo's budget of 8000 µs the arrival calms in 100.2 ms and the teleport in 83.0–83.1, without one in 100.2–100.3 and 83.0–83.1; no frame over 18 or 25 ms either way; the worst update is at most 0.40 ms over the budget at the teleport and 0.85 in the flight, and the costliest operation on K is 1.41–1.86 ms | for the demo's budget: the worst update within the costliest operation of the budget in all three runs, at most one frame over 25 ms a phase in each and none in two of them, and a time to calm at most 1.6 times that without the budget, in both phases, in each run | met | nothing for the plan |
 | 6 | Optimization: the latency of an edit on `VoxelLodTerrain` | with the demo's budget a stroke shows in 2 frames in flight (33.0–33.3 ms) and in 2 at rest (32.8–33.3 ms), 15 strokes each over three runs; none refused, none outrun; the stream waited 0 updates | in flight ≤ 3 frames (50 ms) in all three runs; at rest ≤ 2 frames | met | nothing for the plan |
 | 7 | Weak machines: threads by policy | `set_thread_count(0)` is taken: on K `get_hardware_threads()` gives 1 and the pool 1 thread; on the whole machine 32 and 16 | exactly 1 on K and 16 on 32; `get_hardware_threads()` on K ≤ 2; the demo starts on the automatic count | met | the demo's own start without arguments was read in `world.gd:90`, not run |
-| 8 | Weak machines: the `low` profile on K | `auto` picks `low`; `apply(low)` reads back 4 levels, colliders on LOD 0, the viewer at 128 voxels, the viewport at 0.75; the terrain of `low` is 77.4 per cent of `high` in vertices at three poses and so is `medium`'s; the flora 3.8–4.2 and 17.5–19.3 per cent; no frame over 25 ms on `low` or `medium`; `QUALITY PASS 103 checks` | `low` ≤ 50 per cent of `high`, `medium` ≤ 75; frames by the rule of criterion 5 | **not met** for the terrain — awaits the owner's decision | three levels for `low` end the terrain 131–189 voxels from the viewer where the fog is less than half closed, so they go with a fog by profile: how `low` is to look |
+| 8 | Weak machines: the `low` profile on K | `auto` picks `low`; `apply(low)` reads back 4 levels, colliders on LOD 0, the viewer at 128 voxels, the viewport at 0.75; the terrain of `low` is 77.4 per cent of `high` in vertices at three poses and so is `medium`'s; the flora 3.8–4.2 and 17.5–19.3 per cent; no frame over 25 ms on `low` or `medium`; `QUALITY PASS 103 checks` | `low` ≤ 50 per cent of `high`, `medium` ≤ 75; frames by the rule of criterion 5 | **not met** for the terrain, by the owner's decision of 18 December 2026: `low` keeps four levels | nothing for the plan; three levels for `low` would end the terrain 131–189 voxels from the viewer where the fog is less than half closed, and go only with a fog by profile, which nobody has asked for |
 | 9 | Server: the core without Godot from end to end | `SERVER OK`; 0 crates named godot in the tree of the core | the line `SERVER OK`; 0 | met | nothing for the plan |
-| 10 | Server: integrity of a region | 238 920 single-bit flips in a file of version 4 and 5 584 in one of version 3: 0 unnoticed, 0 palette changes, in debug and in release | every flip refused or the same blocks and the same palette; 0 unnoticed | met in the states the test takes; **not reached** for the undo record of an interrupted save in two of its states | whether a save commits at another point, so that a damaged record is an error: the owner's decision |
+| 10 | Server: integrity of a region | 238 920 single-bit flips in a file of version 4 and 5 584 in one of version 3: 0 unnoticed, 0 palette changes, in debug and in release | every flip refused or the same blocks and the same palette; 0 unnoticed | met in the states the test takes; **not reached** for the undo record of an interrupted save in two of its states, by the owner's decision of 20 December 2026 | nothing for the plan: a save keeps its commit point and the two states stay as they are; `doc/source/streams.md` has them |
 | 11 | Server: replication | 41 tests, among them `block_is_serialized_once_for_every_peer` and `new_session_is_applied_after_server_restart` | a block serialized once for every peer, the frames in the same bits; the session of the server in the frame, frames of version 1 taken as before | met | nothing for the plan |
 | 12 | Production: the whole check in one command | `scripts/verify.sh --with-godot --with-api` on `9d0b167d`: rc = 0 and `verify: OK, 17 steps run, 2 skipped`, twice that evening, once from the workflow and once with its log kept; its 11 commands in the order of the job; the smoke driver's 20 checks with 0 failures; the Python tests 150; over its four `cargo test` commands 77 results of test binaries: 6433 passed, 0 failed, 12 ignored, a test counted for each command that runs it | the commands of the job in its order; rc = 0 | met | nothing for the plan; the two skipped are the ThreadSanitizer tests and the audit, which `--with-tsan` and `--with-audit` add |
 | 13 | Production: the API against upstream in CI | `compare_upstream.py --fail-on-differ` is a step of `--with-api` and of the workflow; the Python tests hold both of its exits. On `9d0b167d`, on the dump of the build with the two script classes (83 classes) against upstream `44ef4bf1e`, rc = 0 on `0 declarations differ`: of 390 upstream properties present, 0 with another usage, order, group or hint and 17 resource hints left generic; of 305, 0 with another default; missing 19 methods, 36 properties, 0 accessors, 1 signal and 22 constants | with the flag rc = 0 on «0 declarations differ» and rc = 1 on any differing declaration, on a dump of the build with the two script classes | met | nothing for the plan; the missing members are the incompleteness of the port, which `port_status.json` tracks |
 | 14 | Production: no panic on an input | the expression parser 23 tests in debug and in release; `.vox` 35 and 35; five fuzz targets 60 s each, 1 252 220, 39 669, 6 960, 21 274 338 and 1 913 932 runs, no crash; the ratchet of `unwrap` and `expect` holds | deep and malformed inputs give `Err` in both profiles; a model without models gives `Err`; the ratchet grows in no module | met | nothing for the plan; the window of 300 s of the workflow was not run, under [Not verified](#not-verified) |
 | 15 | Optimization: the memory of resident meshes | the geometry retained: 7 785 728, 10 201 856, 28 626 944 and 28 626 944 bytes resident after the arrival, the teleport, the flight and the step back, 0 retained; released: 0 resident and 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608 and 8 335 360–8 380 416 retained; the same time to calm, the same frames | both counts printed and held; released, the resident bytes ≤ 50 per cent of the base and the calm and the frames on K within 10 per cent of it | met | nothing for the plan; the switch stays on by default, by the decision of X10 |
 
-Twelve of the fifteen are met: ten with nothing remaining for the plan, and
+Thirteen of the fifteen are met: ten with nothing remaining for the plan,
 the two of production by the final verification of the third part, which ran
 the whole of `scripts/verify.sh` with the smoke driver and the dumps against
-upstream on `9d0b167d` and got rc = 0 and `0 declarations differ`. The block
-of meshing is not met: 42.68 µs against the 38.0 µs the criterion keeps, 4.7
-over, though within 0.5 per cent of its base. Three wait for the owner's
-decision — the block, the `low` profile and the undo record of a save.
+upstream on `9d0b167d` and got rc = 0 and `0 declarations differ`, and the
+block of meshing by the owner's decision of 20 December 2026, the block not
+being dearer than its base. Two of the thirteen keep a part the owner chose
+to leave as it is: the terrain of the `low` profile (8) and the undo record
+of an interrupted save in two of its states (10). No criterion waits for a
+decision; what was open and what was decided is in
+[Decisions of the owner](#decisions-of-the-owner).
 
 ## Optimization: the graph, the noise and the block (1–4)
 
@@ -150,19 +153,54 @@ fills, so the assembly alone is 15.77 − 13.22 = 2.55 µs, 6.0 per cent of the
 42.68 of the block; the output is the rest, 0.32. The criterion keeps its
 threshold of 38.0 µs where D1 finds an article of a quarter of the block
 outside the kernel, to be taken by X4. D1 found one: the generation of the
-padding, 13.2 µs, 31 per cent of the block. So the threshold is not lifted,
-and the block is 4.7 µs over it: **not met**. X4 was gated on the assembly
-alone being a quarter of the block; at 6.0 per cent it is not, and no item
-of the plan has taken the generation since. Against its base the block is
-within the day's spread: in twelve pairs HEAD is dearer in six by 1.0–2.9
-per cent and not dearer in six (−0.8 to +0.05 per cent), the medians of all
-the runs are 42.68 against 42.45, 0.5 per cent, and the quietest run of each
-42.32 against 42.23; two runs of the base on the day of the audit differed
-by 0.5 per cent as well. That is what the criterion asks in its other
-branch, which does not apply here. Whether the target of −10 per cent is
-dropped, now that the article it was set for is taken by no item of the
-plan, or an item is opened for the generation of the padding, is the owner's
-decision.
+padding, 13.2 µs, 31 per cent of the block. So the threshold was not lifted,
+and the block was 4.7 µs over it: **not met** as the criterion stood. X4 was
+gated on the assembly alone being a quarter of the block; at 6.0 per cent it
+is not, and no item of the plan has taken the generation since. Against its
+base the block is within the day's spread: in twelve pairs HEAD is dearer in
+six by 1.0–2.9 per cent and not dearer in six (−0.8 to +0.05 per cent), the
+medians of all the runs are 42.68 against 42.45, 0.5 per cent, and the
+quietest run of each 42.32 against 42.23; two runs of the base on the day of
+the audit differed by 0.5 per cent as well.
+
+On 20 December 2026 the owner dropped the target of −10 per cent, the
+article it was set for being taken by no item of the plan, and kept the
+other branch: the block not dearer than its base, the decomposition printed.
+The kernel was then measured alone, on the base `074095f0` and on
+`1990e2f9`, each from a clean checkout of its commit, on one day with the
+desktop in use (load average 2.7–4.1 on 32 threads), the binaries run in
+turn — the first series under the machine's shared lock, the rest under its
+exclusive one:
+
+```sh
+cargo bench --locked -p voxel-core --bench transvoxel_bench -- sphere_16 --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench block_task_bench -- single/sphere_16 --warm-up-time 1 --measurement-time 3
+```
+
+| Build | `transvoxel/regular/sphere_16` | `single/sphere_16` |
+|---|---|---|
+| base `074095f0` | 26.87, 27.08, 27.08 µs | 43.40 µs |
+| HEAD `1990e2f9` | 27.88, 28.17, 28.10 µs | 43.33 µs |
+| base, its functions aligned to 64 bytes | 26.89 µs | — |
+| HEAD, its functions aligned to 64 bytes | 26.91 µs | — |
+
+The kernel's figures are the means of six, six and eight runs: six pairs
+with the base first, six with the order inside the pair alternating, and
+eight rounds of the four builds with the first of them rotating. As the two
+are built, HEAD's kernel is dearer in each of the twenty pairs, by 1.5–5.9
+per cent and 3.7–4.0 over a series. The block does not show it: HEAD is
+dearer in three pairs of six by 0.6–1.7 per cent and not dearer in three by
+0.9–1.5, as in the twelve of the audit. Of the code the kernel runs, one
+function changed between the two commits, `get_default_indices_raw_value`,
+which a buffer takes at its creation. Built once more with
+`RUSTFLAGS="-C llvm-args=-align-all-functions=6"`, the sources the same,
+HEAD's kernel takes 4.2 per cent less, the ranges of its eight runs apart;
+the base's is within its spread, and the two are equal, HEAD dearer in four
+rounds of eight. So the dearerness of the three series is read as the place
+of the code in the binary, not as a cost of the plan. **Met** by the owner's
+decision: the block is not dearer than its base, before it and after it,
+and the decomposition is printed. The alignment is a lead for the extension,
+which is another binary; it is under [Not verified](#not-verified).
 
 ## Publication on K and the latency of an edit (5, 6)
 
@@ -386,9 +424,10 @@ binary is built. Not in the count, and not met: two states of an interrupted
 save. A flip in their undo record is answered by no error, and one of two
 valid blocks, each under its sum, is served where the intact file serves the
 other; no damaged byte is read. To answer it with an error is to change where
-a save commits, which is the owner's decision; `doc/source/streams.md` has
-the two states. A file of version 3 has sums of blocks nowhere and is taken
-where its record stands only.
+a save commits: the owner decided on 20 December 2026 that a save keeps its
+commit point, so the two states stay as they are, and
+`doc/source/streams.md` has them. A file of version 3 has sums of blocks
+nowhere and is taken where its record stands only.
 
 ## Replication (11)
 
@@ -527,9 +566,9 @@ python3 scripts/unwrap_ratchet.py                 exit 0
 python3 -m unittest discover -s scripts/tests    Ran 150 tests in 10.889s, OK
 ```
 
-The run of the fuzzer adds `wide` to the dependencies of the core in
-`fuzz/Cargo.lock`, which has lacked it since B2; the workflows do not build
-with `--locked`, so nothing fails on it, and the line is not committed here.
+The run of the fuzzer added `wide` to the dependencies of the core in
+`fuzz/Cargo.lock`, which had lacked it since B2; the lock has named it since
+`1990e2f9`, so `--locked` holds in that workspace.
 
 ## The memory of resident meshes (15)
 
@@ -586,3 +625,41 @@ stays on by default, by the decision of X10.
   measurement repeats three of its lanes on a quiet host and not its two
   endurance runs. [COAST_BENCH.md](COAST_BENCH.md#the-arena-limit-by-the-protocol-of-the-goals)
   has what is open.
+- **The alignment of the functions of the release build.** With
+  `-C llvm-args=-align-all-functions=6` the kernel of meshing takes 4.2 per
+  cent less in its own bench, 26.91 against 28.10 µs in eight rounds each,
+  and as much as the base's (the block of meshing, above).
+  The extension is another binary, with another place for the code: the
+  flag was neither built into it nor measured in the demo, and the gain of
+  the bench is not the gain of the demo.
+
+## Decisions of the owner
+
+What this gate left open, and what the owner decided. The first three close
+criteria of the table; the rest were put to the owner with the gate.
+
+- **The block of meshing (4), 20 December 2026.** The target of −10 per cent
+  is lifted: the generation of the padding that D1 found is taken by no item
+  of the plan. The criterion is the block not dearer than its base, the
+  decomposition printed and the kernel measured alone; the generation of the
+  padding is an item for a later plan, if wanted. The owner decided before
+  the kernel was measured alone. Measured, it reads 3.7–4.0 per cent dearer
+  at HEAD as the two are built and equal with their functions aligned
+  otherwise: the place of the code in the binary, which changes no verdict.
+- **The `low` profile (8), 18 December 2026.** `low` keeps four levels. Its
+  terrain stays at 77.4 per cent of `high`; three levels would end the world
+  where the fog is not closed and go only with a fog by profile.
+- **The undo record of an interrupted save (10), 20 December 2026.** A save
+  keeps its commit point: the two states stay as they are, and no damaged
+  byte is read in either.
+- **The arenas of glibc, 20 December 2026.** Nothing changes: no limit in
+  the demo and no `mallopt` in the extension. A server on glibc sets
+  `MALLOC_ARENA_MAX=2` in its own environment if its memory is worth the jobs
+  of the [arena limit record](benchmarks/arena-limit/README.md).
+- **A hardware CRC-32C, 20 December 2026.** Not done: the safe table sum
+  stays, with its price on the worlds of version 4 (F3, F4).
+- **A `.vox` file whose only root node has id −1, 20 December 2026.**
+  Refused, as upstream refuses it (`format/vox/parser.rs`).
+- **The endurance band of the arena limit record, 20 December 2026.** The
+  five trials that remain run once, at an hour the owner is not at the
+  desktop, and stop for good at a second reset of the GPU.

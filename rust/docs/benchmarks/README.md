@@ -334,8 +334,8 @@ Godot process existed. It is the first reset of this boot, which began
 on 16 December with kernel 7.3.9; the second and third goal measurements
 ran on that kernel without one. The record stops at that trial, as its
 plan provided. The three trials of 600 seconds and the two of 180 seconds
-that remain in its lane wait for the owner's decision on more GPU load
-on this host.
+that remain in its lane were left to the owner, who decided on 20 December
+2026 that they run once, at an hour the desktop is not in use.
 
 ## Headless endurance and memory
 

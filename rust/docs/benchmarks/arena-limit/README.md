@@ -138,8 +138,9 @@ report. No reset is in the kernel journal of this boot, which began on
 timeline, what is recorded and what is not, and the earlier ones.
 
 The five trials that remain of the lane, the 600 s with the limit of
-the first pair and the second pair of each side, were not run. Their
-running is the owner's decision; Reproduce has the commands.
+the first pair and the second pair of each side, were not run. On 20
+December 2026 the owner decided that they run once, at an hour the desktop
+is not in use; Reproduce has the commands.
 
 ## Contents
 

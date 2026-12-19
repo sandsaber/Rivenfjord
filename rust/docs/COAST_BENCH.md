@@ -1159,7 +1159,8 @@ no Godot of another session existed. The
 has the timeline. The runner stopped the trial and the batch, and the
 record stops there, as its plan said it would: the trial of 600 seconds
 with the limit of the first pair and the second pair of each side were
-not run, five trials, and whether they run is the owner's decision. A
+not run, five trials. On 20 December 2026 the owner decided that they run
+once, at an hour the desktop is not in use. A
 flat RSS over twenty loops with the limit is therefore not in this
 record; over the four loops of a 180 s trial it is, here and in the
 attribution above.
@@ -1279,7 +1280,8 @@ over twenty loops with the limit is not in this record.
 
 #### Recommendation
 
-The choice is the owner's; the numbers say:
+The owner chose on 20 December 2026: nothing changes in the demo or in the
+extension. The numbers say:
 
 - **The demo: no limit.** Its frame is what it shows, and the limit costs
   1.0 to 2.0% of the FPS of four workloads and 6.9% of the fifth, 1.5 to
