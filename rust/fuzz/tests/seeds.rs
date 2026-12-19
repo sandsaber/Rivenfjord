@@ -43,7 +43,13 @@ fn every_target_has_sixteen_seeds() {
 #[test]
 fn models_are_written_and_the_file_parsed_again() {
     for (name, bytes) in seeds("vox_parser") {
-        assert_eq!(check_vox(&bytes), Vox::Written, "{name}");
+        // The one seed the parser refuses: its only root node has id -1,
+        // which upstream reads as no root.
+        let expected = match name.as_str() {
+            "root_minus_one.vox" => Vox::Rejected,
+            _ => Vox::Written,
+        };
+        assert_eq!(check_vox(&bytes), expected, "{name}");
     }
 }
 

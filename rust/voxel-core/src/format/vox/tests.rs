@@ -757,14 +757,38 @@ fn file_of_unreferenced_shapes(ids: &[u32]) -> Vec<u8> {
 }
 
 #[test]
-fn a_root_node_of_id_minus_one_is_the_root() {
-    // -1 says a file has no scene graph once the root is found; a node can
-    // have -1 for its id as any other number, and is a root like any other.
-    for _ in 0..1000 {
-        let data = parse(&file_of_unreferenced_shapes(&[u32::MAX]))
-            .expect("the one unreferenced node is the root, whatever its id");
-        assert!(matches!(data.node(-1), Some(Node::Shape(_))));
+fn a_root_node_of_id_minus_one_is_refused_as_upstream_does() {
+    // Upstream keeps -1 for "no root yet", so it reads the one unreferenced
+    // node of that id as none found and refuses the file.
+    match parse(&file_of_unreferenced_shapes(&[u32::MAX])) {
+        Err(VoxError::BadSceneGraph(m)) => {
+            assert!(m.contains("root node not found"), "message: {m}")
+        }
+        other => panic!("a root of id -1 was taken for a root: {other:?}"),
     }
+    // A node of that id which another node names is a child like any other:
+    // only a root of it is refused.
+    let mut transform = Vec::new();
+    transform.extend_from_slice(&u32_le(7));
+    transform.extend_from_slice(&dict_payload(&[]));
+    transform.extend_from_slice(&u32_le(u32::MAX)); // child_node_id
+    transform.extend_from_slice(&i32_le(-1)); // reserved
+    transform.extend_from_slice(&u32_le(u32::MAX)); // layer_id: none
+    transform.extend_from_slice(&u32_le(1)); // frame_count
+    transform.extend_from_slice(&dict_payload(&[]));
+    let mut size = Vec::new();
+    for axis in [1, 1, 1] {
+        size.extend_from_slice(&u32_le(axis));
+    }
+    let file = vox_file(&[
+        (b"SIZE", size),
+        (b"XYZI", u32_le(0).to_vec()),
+        (b"nTRN", transform),
+        (b"nSHP", shape_node(u32::MAX)),
+    ]);
+    let data = parse(&file).expect("a node of id -1 that a transform names is a child");
+    assert_eq!(data.root_node_id(), 7);
+    assert!(matches!(data.node(-1), Some(Node::Shape(_))));
     // Where there is no scene graph at all, the answer is still -1.
     let data = parse(&file_of_unreferenced_shapes(&[])).expect("a file without nodes");
     assert_eq!(data.root_node_id(), -1);
@@ -774,7 +798,9 @@ fn a_root_node_of_id_minus_one_is_the_root() {
 #[test]
 fn two_root_nodes_are_refused_whatever_their_ids() {
     // The nodes are visited in the order of a hash map, which differs from
-    // one parse to the next: so the answer may not depend on it.
+    // one parse to the next: so the answer may not depend on it. Upstream,
+    // which keeps -1 for "no root yet", answers by the order of its map when
+    // one of the two has that id.
     for ids in [[2u32, u32::MAX], [u32::MAX, 2], [2, 7]] {
         let file = file_of_unreferenced_shapes(&ids);
         let accepted = (0..4000).filter(|_| parse(&file).is_ok()).count();

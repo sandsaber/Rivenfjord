@@ -13,7 +13,8 @@
 //! mutates from. They shrink the time the fuzzer spends rediscovering the
 //! basic format structure.
 //!
-//! Seventeen go to `vox_parser`, one of them a root of id -1, and sixteen
+//! Seventeen go to `vox_parser`, one of them a file whose only root node
+//! has id -1, which the parser refuses as upstream does, and sixteen
 //! to each of `block_serializer` and `region_file`.
 //! Of `fastnoise2_tree` the six trees checked in before stay, and ten more
 //! are written here. An input of the two block targets starts with eight
@@ -347,8 +348,10 @@ fn vox_seeds() {
             ],
         ),
     );
-    // A root of id -1: a parser that tells "no root yet" from the root's id
-    // alone takes it for a scene with no root.
+    // A root of id -1: upstream keeps -1 for "no root yet", reads such a root
+    // as none found and refuses the file, and the parser does the same. The
+    // seed is the one input the target refuses; the test of the seeds
+    // expects it to.
     let root_minus_one = vox_file(
         150,
         &[
@@ -367,13 +370,14 @@ fn vox_seeds() {
             ),
         ],
     );
-    assert_eq!(
-        vox::parse(&root_minus_one)
-            .expect("a root of id -1 parses")
-            .root_node_id(),
-        -1
+    assert!(
+        matches!(
+            vox::parse(&root_minus_one),
+            Err(vox::VoxError::BadSceneGraph(_))
+        ),
+        "a file whose only root node has id -1 is refused"
     );
-    vox_seed("root_minus_one.vox", root_minus_one);
+    write_seed("vox_parser", "root_minus_one.vox", &root_minus_one);
     // A transform with a translation and a rotation over one shape.
     vox_seed(
         "transform.vox",

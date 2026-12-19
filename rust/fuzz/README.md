@@ -54,13 +54,15 @@ shorter than eight bytes reaches the decoder alone.
 
 From `rust/`, run `cargo run -p voxel-core --example gen_fuzz_seeds`
 to rebuild the model, block and FastNoise2 trees: seventeen for
-`vox_parser`, one of them a root node of id -1, and sixteen for each of
+`vox_parser` — one of them a file whose only root node has id -1, which the
+parser refuses as upstream does — and sixteen for each of
 `block_serializer` and `region_file`. Review changes under
 `fuzz/seed_corpus/` before committing.
 
 Run `cargo test --manifest-path fuzz/Cargo.toml --test seeds` from `rust/`
 after changing a harness, a decoder or the seeds: every seed must parse,
-round-trip or reach its region file the way its target checks.
+round-trip or reach its region file the way its target checks. The one
+seed a target refuses is named in that test; it keeps the refusal covered.
 
 Run `cargo test --manifest-path fuzz/Cargo.toml --test destruction_archive`
 from `rust/` to check the saved template, edited source and detached fragment,

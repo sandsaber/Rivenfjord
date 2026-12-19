@@ -497,7 +497,10 @@ test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 2125 filtered out; 
 ```
 
 The parenthetical words say which run a line is from; the lines are as
-printed. A function nested past 256 calls, a tree deeper than 256 nodes and
+printed. Since 20 December 2026 the test `a_root_node_of_id_minus_one_is_the_root`
+is `a_root_node_of_id_minus_one_is_refused_as_upstream_does`, the owner
+having chosen the refusal of upstream for a root of that id; the count is
+the same. A function nested past 256 calls, a tree deeper than 256 nodes and
 a counter of parentheses run over are refused with `ErrorId::TooDeep`, and a
 buffer without models is an error on write, each in both profiles.
 

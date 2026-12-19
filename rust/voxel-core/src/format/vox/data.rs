@@ -151,8 +151,8 @@ pub struct Data {
     pub scene_graph: HashMap<i32, Node>,
     /// `palette_index → material`.
     pub materials: HashMap<i32, Material>,
-    /// `-1` when the file has no scene graph. The root can have that id as
-    /// any other, which [`scene_graph`](Self::scene_graph) then holds.
+    /// `-1` when the file has no scene graph. A root of that id does not
+    /// load: the parse refuses it, as upstream does.
     pub root_node_id: i32,
     pub palette: [Color8; PALETTE_SIZE],
 }

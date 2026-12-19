@@ -633,11 +633,10 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
     }
 
     // The single unreferenced node is the root. (A cycle would leave none.)
-    // A node has -1 for its id as any other number, so "no root yet" is kept
-    // apart from the id. The nodes are visited in the order of a hash map,
-    // which differs from one parse to the next; the answer does not depend
-    // on it. Upstream tells the two apart by the id alone, and refuses a
-    // root of id -1.
+    // "No root yet" is kept apart from the id, and the nodes are visited in
+    // the order of a hash map, which differs from one parse to the next: two
+    // unreferenced nodes are refused whatever their ids, where upstream's
+    // answer depends on the order of its map.
     let mut root: Option<i32> = None;
     for &id in data.scene_graph.keys() {
         if referenced.contains(&id) {
@@ -654,9 +653,18 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
     if data.scene_graph.is_empty() {
         return Ok(-1);
     }
-    root.ok_or_else(|| {
-        VoxError::BadSceneGraph("scene graph has no root node (possible cycle)".into())
-    })
+    match root {
+        None => Err(VoxError::BadSceneGraph(
+            "scene graph has no root node (possible cycle)".into(),
+        )),
+        // Upstream keeps -1 for "no root yet", so it reads a root of that id
+        // as none found and refuses the file.
+        Some(-1) => Err(VoxError::BadSceneGraph(
+            "root node not found: the one node no other names has id -1, the mark of no root"
+                .into(),
+        )),
+        Some(id) => Ok(id),
+    }
 }
 
 /// Reinterpret a `u32` as a signed `i32` (two's complement), matching the C++
