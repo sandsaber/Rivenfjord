@@ -14,6 +14,12 @@ extends SceneTree
 ## the main thread. `resident_mesh_bytes` is the capacity the meshes the
 ## terrain holds reserve once the phase has calmed, and `retained_mesh_bytes`
 ## the capacity its pool of mesh buffers keeps for reuse, at most 8 MiB.
+## `stream_starved_updates` is how many updates since the terrain began gave
+## the stream no event while one waited behind the meshes edits asked for, and
+## `longest_stream_starved_run` the most that came in a row: zero until edits
+## fill the budget, and what tells then that the world is not brought in.
+## The phases print them before the first stroke, so a stroke prints them too,
+## as they stand once its mesh is shown.
 ## `--retain-geometry=0` turns `retain_mesh_geometry` of the terrain off:
 ## the blocks then keep their meshes without their arrays once Godot took
 ## them, and `resident_mesh_bytes` counts none. `--retain-geometry=1`, and
@@ -331,14 +337,21 @@ func _report(phase: String, p: Dictionary) -> void:
 	var per_upload: float = float(p.upload_sum) / p.uploads if p.uploads > 0 else 0.0
 	# What the meshes of the calm terrain reserve, and what its pool keeps for reuse.
 	var statistics: Dictionary = terrain.get_statistics()
-	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d" % [
+	# What the stream waited since the terrain began, counted at the end of the phase.
+	var stream_starved: int = statistics["stream_starved_updates"]
+	var stream_starved_run: int = statistics["longest_stream_starved_run"]
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d" % [
 		phase, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
-		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"])])
+		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"]),
+		stream_starved, stream_starved_run])
 
 
 func _print_stroke(stroke: Stroke) -> void:
-	print("PROBE edit %s n=%d max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f" % [
+	# What the stream waited since the terrain began, as the stroke is reported.
+	var statistics: Dictionary = terrain.get_statistics()
+	print("PROBE edit %s n=%d max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d mode=%s editable=%d outside=%d left=%d frames=%d ms=%.1f stream_starved_updates=%d longest_stream_starved_run=%d" % [
 		stroke.phase, stroke.index + 1, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining),
 		"none" if stroke.mode.is_empty() else stroke.mode, int(stroke.editable), stroke.outside,
-		int(stroke.left), stroke.frames, stroke.msec])
+		int(stroke.left), stroke.frames, stroke.msec,
+		int(statistics["stream_starved_updates"]), int(statistics["longest_stream_starved_run"])])

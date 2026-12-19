@@ -222,6 +222,14 @@ last read, so a script that reads every update measures them all and a game
 that never reads pays nothing. Read the statistics each frame into a maximum
 to judge a phase; one update may have had nothing to do in it.
 
+`stream_starved_updates` is how many updates since the terrain began
+published no event of the stream while one waited behind the meshes edits
+asked for, and `longest_stream_starved_run` the most that came in a row.
+Both are 0 without a budget of time, since an update then publishes all it
+reports, and always on `VoxelTerrain`, which has no budget of time. A
+number that grows while a player paints says that the world around is not
+coming in; "Spread work across frames" below says why and what to change.
+
 ### Memory of the resident meshes
 
 `resident_mesh_bytes` is the capacity the meshes of the resident blocks
@@ -298,10 +306,15 @@ A limit in meshes does not know what a mesh costs. Six an update made one
 CPU wait out frames its workers had left empty.
 `mesh_upload_time_budget_usec` limits an update by time instead: it publishes
 the mesh events the workers finished while that many microseconds last, and
-the rest in the updates after, the oldest first and a mesh an edit asked for
-ahead of them, as with the budget in meshes. One event always comes,
-whatever it costs, so the queue empties on any machine. Data blocks and
-topology changes are never held back. Zero is no limit. A flush of the saves
+the rest in the updates after, the oldest first. The meshes edits asked for
+go ahead of them, in their order, and the stream has what the budget leaves,
+as with the budget in meshes. One of them takes the place of the older
+meshes of its block that wait before it, which the scene drops when they
+come after it, so that a stroke shows though the stream had reported its
+block again; it passes nothing else of its block. One event always comes
+whatever it costs, so the queue empties on
+any machine. Data blocks and topology changes are never held back. Zero
+is no limit. A flush of the saves
 (`flush_pending_saves`) does not publish the waiting meshes either: it adds
 what it got to the queue, and the updates publish it within the budget, each
 mesh told of by `mesh_block_entered` as it comes. The time is the main
@@ -314,6 +327,24 @@ limit 166–169 and 133–135 ms in frames of up to 36 ms. A stroke of the brush
 in flight shows in two frames with any budget, the least there is: the mesh
 of an edit is applied and published ahead of what the stream brought. Until
 it was, a stroke took three with 8000 µs and five to six with six meshes.
+
+Where the edits fill the budget, the stream waits. An update reports the
+meshes of the edits made in it, and when what they cost to publish is as
+much as the budget, no event of the stream fits behind them: the stream
+then waits for as long as the edits keep coming, and no edit is made to wait
+for the stream. Where the budget fits the meshes an update reports, each is
+published in that update, and a stroke larger than the budget shows over as
+many updates as it has batches of meshes, the oldest first, with nothing of
+the stream between.
+For a player with a large brush on a slow machine this means that the world
+around stops coming in while they paint without a pause, and comes in at
+once when they stop; what they paint shows first all along. The statistics
+say when it happens: `stream_starved_updates` counts the updates that gave
+the stream no event while one waited, and `longest_stream_starved_run` the
+most that came in a row. Two settings move the balance: a larger
+`mesh_upload_time_budget_usec` lets the stream through where the frame has
+room for more than the meshes of the edits, and a smaller brush leaves it
+that room.
 
 ### Fade between levels
 

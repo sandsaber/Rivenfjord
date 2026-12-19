@@ -1259,6 +1259,19 @@ func _run_statistics_checks() -> void:
 			not listed and unmeasured.has("remaining_main_thread_blocks"),
 			"%s lists in `unmeasured` what it does not measure, and no time: %s" % [kind, str(unmeasured)]
 		)
+		# The stream's waiting is in the statistics of both terrains. The one
+		# of fixed LOD publishes all an update reports, so it never waited.
+		var starved: Dictionary = terrain.get_statistics()
+		var given: bool = starved.has("stream_starved_updates") and starved.has("longest_stream_starved_run")
+		var never: bool = kind == "VoxelLodTerrain" or (
+			int(starved["stream_starved_updates"]) == 0
+			and int(starved["longest_stream_starved_run"]) == 0
+		)
+		_ok(
+			given and never,
+			"%s gives `stream_starved_updates` and `longest_stream_starved_run`%s: %d and %d"
+				% [kind, ", at zero: it publishes all an update reports" if kind == "VoxelTerrain" else "", int(starved.get("stream_starved_updates", -1)), int(starved.get("longest_stream_starved_run", -1))]
+		)
 		terrain.free()
 
 
@@ -1272,6 +1285,12 @@ func _run_statistics_checks() -> void:
 ## the first shows one, and the rest come one to an update. A flush of the
 ## saves shows none of them: it adds what it got to the queue. The terrain of
 ## fixed LOD has no budget of time.
+## The gate counts the updates that gave the stream nothing while an event of
+## it waited, in `stream_starved_updates` and `longest_stream_starved_run`.
+## The stream gets an event of every update while nothing is edited, and
+## counts as waiting for none. The mesh of a stroke comes ahead of the
+## stream: the update that shows it while the stream waits counts, and the
+## updates that give the stream its events after add nothing.
 func _run_publication_budget_checks() -> void:
 	print("=== runtime correctness: the time budget of a publication ===")
 	var shown_and_saved := false
@@ -1337,6 +1356,12 @@ func _run_publication_budget_checks() -> void:
 		"with a budget of a microsecond the update that shows the first of them shows one node, and no update shows more: %d nodes in %d updates, at most %d in one, %d told of, %d left"
 			% [nodes, updates, most_in_an_update, entered.size(), exited.size()]
 	)
+	var not_waiting: Dictionary = gated.get_statistics()
+	_ok(
+		int(not_waiting["stream_starved_updates"]) == 0 and int(not_waiting["longest_stream_starved_run"]) == 0,
+		"the stream that gets an event of each of the %d updates did not wait: %d and %d"
+			% [updates, int(not_waiting["stream_starved_updates"]), int(not_waiting["longest_stream_starved_run"])]
+	)
 	gated.queue_free()
 	await get_tree().process_frame
 
@@ -1384,6 +1409,124 @@ func _run_publication_budget_checks() -> void:
 	flushed.queue_free()
 	await get_tree().process_frame
 
+	# A stroke under a budget of a microsecond while the meshes of the stream
+	# wait. Its mesh comes ahead of them, and the update that shows it counts
+	# as one the stream waited, as does each update that shows another mesh of
+	# the stroke: all of it is one run. The update that gives the stream its
+	# event after adds nothing, and so do the ones after it.
+	var counted: Node3D = await _terrain_before_its_meshes(1)
+	if counted == null:
+		return
+	# Updates of the stream, one mesh an update, until a mesh of the finest
+	# level is shown in a block whose center is air: the stroke is a ball made
+	# there, which changes the surface of that block and no other. The mesh
+	# nodes are named `mesh_lod{level}_{x}_{y}_{z}` and stand where their block
+	# begins.
+	var stroke: RefCounted = counted.get_voxel_tool()
+	stroke.set_channel(int(VoxelBuffer.CHANNEL_SDF))
+	var stroked: MeshInstance3D = null
+	var center := Vector3.ZERO
+	for update in range(shown):
+		await _update_once(counted)
+		if stroked != null:
+			break
+		for child in counted.get_children():
+			if stroked == null and child is MeshInstance3D and String(child.name).begins_with("mesh_lod0_"):
+				# A ball made in the solid changes no surface.
+				var at: Vector3 = child.position + Vector3(8, 8, 8)
+				if stroke.get_voxel_f(Vector3i(at)) > 0.0:
+					stroked = child
+					center = at
+	if stroked == null:
+		_ok(false, "no mesh of the finest level is shown in a block whose center is air, to make a stroke in")
+		counted.queue_free()
+		await get_tree().process_frame
+		return
+	var waiting: int = shown - _mesh_lod_nodes(counted)
+	# The stroke is made while the stream has meshes waiting, more than a
+	# stroke shows: what makes the stream wait below is the stroke alone.
+	_ok(
+		waiting > counted.get_lod_count(),
+		"the stream has %d meshes waiting when the stroke is made, more than the %d levels of it reach"
+			% [waiting, counted.get_lod_count()]
+	)
+	stroke.do_sphere(center, 1.5)
+	if not await _workers_finished():
+		_ok(false, "the workers did not finish meshing the stroke")
+		counted.queue_free()
+		await get_tree().process_frame
+		return
+	var waited: Dictionary = counted.get_statistics()
+	_ok(
+		int(waited["stream_starved_updates"]) == 0 and int(waited["longest_stream_starved_run"]) == 0,
+		"nothing is counted before an update publishes: %d and %d"
+			% [int(waited["stream_starved_updates"]), int(waited["longest_stream_starved_run"])]
+	)
+	# The mesh of the stroke is a new mesh on the same node. The update that
+	# asks for it gives the stream its event, as those before it; the one that
+	# shows it counts, and it shows it two updates after the stroke at most,
+	# not behind the meshes of the stream.
+	var mesh_before: int = stroked.mesh.get_instance_id() if stroked.mesh != null else 0
+	var updates_before := 0
+	var counted_before := 0
+	var new_mesh := false
+	var counted_in_it := 0
+	for update in range(shown):
+		var before: Dictionary = counted.get_statistics()
+		await _update_once(counted)
+		var now: Dictionary = counted.get_statistics()
+		new_mesh = stroked.mesh != null and stroked.mesh.get_instance_id() != mesh_before
+		counted_in_it = int(now["stream_starved_updates"]) - int(before["stream_starved_updates"])
+		if new_mesh:
+			break
+		updates_before += 1
+		counted_before = int(now["stream_starved_updates"])
+		if not await _workers_finished():
+			break
+	waited = counted.get_statistics()
+	_ok(
+		new_mesh
+		and updates_before <= 2
+		and counted_before == 0
+		and counted_in_it == 1
+		and int(waited["longest_stream_starved_run"]) == 1,
+		"the mesh of the stroke is shown %d updates after the stroke, ahead of the %d meshes of the stream that wait: the updates before it count %d, and its update %d and %d"
+			% [updates_before, waiting, counted_before, int(waited["stream_starved_updates"]), int(waited["longest_stream_starved_run"])]
+	)
+	# The mesh of the stroke at the next level, which the stroke reaches too,
+	# takes an update that counts as well while it shows. So the updates go on
+	# counting until one gives the stream its event: while meshes of the stream
+	# wait, an update is one the stream waited exactly when it gives none of
+	# them. That update adds nothing.
+	var starved: int = int(waited["stream_starved_updates"])
+	var stroke_updates := 1
+	var stream_again := false
+	for update in range(shown):
+		await _update_once(counted)
+		var now: Dictionary = counted.get_statistics()
+		if int(now["stream_starved_updates"]) == starved:
+			stream_again = true
+			break
+		starved += 1
+		stroke_updates += 1
+	waited = counted.get_statistics()
+	_ok(
+		stream_again and int(waited["stream_starved_updates"]) == starved and int(waited["longest_stream_starved_run"]) == starved,
+		"the %d updates that show the meshes of the stroke all count, in one run, and the stream goes on after: %d and %d"
+			% [stroke_updates, int(waited["stream_starved_updates"]), int(waited["longest_stream_starved_run"])]
+	)
+	var updates_after := 0
+	while updates_after < 5:
+		updates_after += 1
+		await _update_once(counted)
+	var after: Dictionary = counted.get_statistics()
+	_ok(
+		int(after["stream_starved_updates"]) == starved and int(after["longest_stream_starved_run"]) == starved,
+		"and the %d updates after, which show the stream, add nothing: %d and %d"
+			% [updates_after, int(after["stream_starved_updates"]), int(after["longest_stream_starved_run"])]
+	)
+	counted.queue_free()
+	await get_tree().process_frame
 
 ## `retain_mesh_geometry` of the terrains. On, the default, a resident block
 ## keeps the geometry of the mesh Godot took, which `resident_mesh_bytes`

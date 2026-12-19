@@ -241,3 +241,87 @@ fn a_revision_asked_in_place_of_an_edits_is_the_edits_until_one_is_applied() {
     assert_eq!(entry.requested_revision, Some(7));
     assert!(!entry.edit_is_requested());
 }
+
+/// Where an event of the results of the edit was reported, for the order the
+/// gate of the scene keeps them in.
+fn reported_edit_order(events: &[VoxelTerrainEvent], edits: &[MeshBlockLocation]) -> Vec<usize> {
+    events
+        .iter()
+        .filter_map(|event| {
+            let mesh = mesh_event_upload(event);
+            mesh.edited().then(|| {
+                edits
+                    .iter()
+                    .position(|location| *location == mesh.key().location)
+                    .expect("an edit result the edit did not reach")
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_stroke_is_reported_finest_block_first_whatever_the_workers_finished_first() {
+    // One stroke reaches the finest block and the coarser ones above it, and
+    // the workers may finish them in any order: the durable inbox here holds
+    // the results of the edit coarsest first, as a race of the tasks makes
+    // it. The scene keeps the order the events were reported in, and the
+    // meshes of edits keep their order there, so which of them the workers
+    // finished first would decide which of them the scene sees first. The
+    // finest block comes first whatever they do: that is the one a player
+    // waits for.
+    let (mut core, _streaming, edits) = settled_with_waiting_results();
+    let inbox = std::mem::take(&mut core.durable_completion_inbox);
+    let (streamed, edited): (Vec<_>, Vec<_>) = inbox
+        .into_iter()
+        .partition(|completion| !is_edit_result(completion));
+    assert_eq!(edited.len(), edits.len());
+    let mut by_place: Vec<((u8, i32, i32, i32), DurableCompletion)> = edited
+        .into_iter()
+        .map(|completion| {
+            let DurableCompletion::MeshFinished { output, .. } = &completion else {
+                unreachable!("an edit result is a finished mesh")
+            };
+            let location = output.upload().key().location;
+            (
+                (
+                    location.lod_index,
+                    location.position_in_blocks.x,
+                    location.position_in_blocks.y,
+                    location.position_in_blocks.z,
+                ),
+                completion,
+            )
+        })
+        .collect();
+    by_place.sort_by_key(|(place, _)| *place);
+    // The finest first is the sorted order; the inbox is staged coarsest
+    // first, the reverse, so the race the test stages is the adverse one.
+    let staged: Vec<_> = by_place
+        .into_iter()
+        .rev()
+        .map(|(_, completion)| completion)
+        .collect();
+    core.durable_completion_inbox = streamed.into_iter().chain(staged).collect();
+
+    let events = core.try_process(&[viewer()]).unwrap();
+    let order = reported_edit_order(&events, &edits);
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        order, sorted,
+        "the finest block of the edit is reported first"
+    );
+    let mut seen = order.clone();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        (0..edits.len()).collect::<Vec<_>>(),
+        "every block of the edit was reported once"
+    );
+    for location in &edits {
+        assert_eq!(applied(&core, location), requested(&core, location));
+    }
+
+    core.try_process(&[]).unwrap();
+    core.shutdown_and_flush().unwrap();
+}

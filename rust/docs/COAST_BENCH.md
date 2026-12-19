@@ -229,7 +229,13 @@ A line ends with the two byte counts of the calm terrain:
 and `retained_mesh_bytes` the capacity its pool of mesh buffers keeps for
 reuse. The pool keeps at most 128 buffers and 8 MiB of their capacity, and
 drops a buffer past either: a block that leaves hands its buffer to it, and
-one that takes a mesh takes a buffer from it.
+one that takes a mesh takes a buffer from it. Every line ends with what the
+stream waited since the terrain began: `stream_starved_updates` is how many
+updates published no event of the stream while one waited behind the meshes
+edits asked for, and `longest_stream_starved_run` the most that came in a
+row. Both are 0 without a budget of time, and wherever the meshes of the
+edits leave the stream room in it; a line of a stroke gives them as they
+stand once its mesh is shown.
 The probe costs a frame what `probe_us` says. `--budget=N` is the budget in
 meshes, `--budget-msec=N` the budget in milliseconds
 (`mesh_upload_time_budget_usec`) and `--threads=N` the threads of the pool,
@@ -665,6 +671,64 @@ after. No frame of a budget went over 25 ms in either series, and none over
 18 ms but one flight of the 8000 µs row after the change. The two libraries
 ran in two series, not in turn in one; a run that compares their calm is to
 interleave them.
+
+The meshes of edits keep the first place in every batch, and the gate counts
+what the stream waits, on the working tree of 324ccf62 with the change in it.
+A batch gives every mesh an edit asked for ahead of the events of the
+stream, in their order, each taking the place of the older meshes of its
+block the stream had waiting, and
+looks for each from the place of the one before, not from the front of the
+queue each time. Where the meshes of the edits an update reports cost as
+much as the budget of time, no event of the stream fits behind them: the
+stream waits for as long as the edits keep coming, as it did before the
+change, and what a player made is not made to wait for it. The statistics
+say when that happens, and the stream probe prints it. The numbers here are
+of the sequences the tests of the gate run, on a clock a test moves that
+reads one millisecond each time, so that a budget of as many milliseconds
+fits as many events; the gate before the change and the change ran under the
+same clock, and none is a number of a run in Godot.
+
+| What each of 400 updates reports | What a batch fits | Meshes of edits published, the longest an edit waited in updates, events of the stream published | The stream waited: updates, the most in a row |
+|---|---|---|---|
+| 8 edits and 8 of the stream | 8 events | 3200, 0, 0 | 400, 400 |
+| 8 edits and 1 of the stream | 8 events | 3200, 0, 0 | 400, 400 |
+| 8 edits and 8 of the stream | 12 events | 3200, 0, 1600 | 0, 0 |
+| 4 edits and 8 of the stream | 8 events | 1600, 0, 1600 | 0, 0 |
+| An edit in every other update, and 1 of the stream in each | 1 event | 200, 0, 200 | 200, 1 |
+
+The gate before the change and the change publish the same in every row:
+where the stream reports other blocks than the edits do, the change adds the
+two counts and nothing else to what comes out. In the first
+two rows the edits fill the batch, and the stream gets nothing in 400 updates;
+over 6400 updates of one edit and one of the stream under one event it gets
+nothing either, and both counts are 6400. In the third and fourth the budget
+leaves the stream four events an update, and it does not wait for one. In
+the last row every edit comes out in the update that reports it, and each
+of the 200 updates that holds one counts, none in a row with another. A
+stroke shows as many of its meshes as the budget fits in an update, the
+oldest first and with nothing of the stream between: 27 meshes take four
+updates of 8, 8, 8 and 3 under a budget of 8 events, and 14 updates under
+one of 2, where the stream waits 3 and 13 updates, as before the change.
+
+The stream probe, on the working tree with the change, with Godot 4.8 on a
+machine that gives the process 32 threads, `--edit` and one run per set of
+arguments, without the scope: these are not measurements under the protocol.
+With the demo's budget of 8000 µs and one thread in the pool every line
+gives 0 and 0, and a stroke shows in 2 frames at rest and in flight. With
+`--budget-msec=1` the strokes at rest give 0 and 0 in 2 frames. In flight,
+with one thread, they give 1, 7, 12, 14 and 21 updates, the most in a row
+1, 3, 4, 4 and 6, in 24, 54, 92, 129 and 164 frames; with eight threads,
+2, 6, 11, 16 and 22, the most in a row 1, 2, 5, 5 and 5, in 23, 51, 89,
+130 and 163 frames. So the meshes of a stroke in flight fill that budget
+for a few updates each, and the stream sees it. The publication of a stroke
+takes those few updates, and its latency does not change with the threads of
+the pool: most of it is elsewhere, and where is not decided by this probe.
+The committed library, built from 324ccf62, gives under the same arguments
+28, 57, 93, 133 and 167 frames with one thread and 24, 52, 85, 125 and 154
+with eight, and 2 frames with the demo's budget: one run each, and the
+change moves none of it beyond a few frames either way.
+The latency of a stroke where one mesh costs the budget on a weak machine is
+to be measured under the scope.
 
 ## Profile edit snapshots
 

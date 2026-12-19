@@ -174,7 +174,8 @@ every declared property is shown in the inspector or saved, with its hint),
 `runtime_scene.tscn` (terrain + generator + viewer paging), `smoke_test.tscn`,
 `runtime_correctness.tscn` (remesh, unload, invalid-input safety and
 persistence, a format's depths and saved form, the times of the statistics
-while a viewer streams, the time budget of a publication, the block
+while a viewer streams, the time budget of a publication and what the
+statistics say of a stream that waits behind the meshes of edits, the block
 checksums of a region files stream and the switch for the geometry of
 resident meshes, the methods of a buffer and its SDF as images, the tracker
 of a save and the engine's threads and stats), `voxel_tool.tscn` (buffer/terrain/LOD tools, the baked mesh SDF on either
@@ -371,7 +372,9 @@ to calm, the worst frame and the frames over 18 and 25 ms, the threads the
 machine gives the process and the count the pool has, what its updates spent
 publishing meshes and colliders (the worst update, the phase, the operations
 and the uploads, and the time per one) and, once the phase has calmed, the
-bytes the resident meshes and the pool of mesh buffers hold; `--threads`,
+bytes the resident meshes and the pool of mesh buffers hold; every line of
+a phase or a stroke gives how many updates gave the stream no event while one
+waited behind the meshes edits asked for, and the most in a row; `--threads`,
 `--budget`, `--budget-msec`, `--profile` and `--retain-geometry` set what it
 runs with, and with
 `--edit` it prints the latency of a stroke at rest and in flight; the
