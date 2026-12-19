@@ -15,6 +15,13 @@ and `3bfa50f3`, which the second measurement named as unmeasured.
 Twenty-four trials ran as before, and `endurance` ran twice, for 180
 seconds and then for 600. Every one passed the checks of its workload.
 
+Forty-nine commits later the [fourth measurement](../teardown-4/README.md)
+takes this standing again on the final build of the third part, and runs the
+build of this one the same day: the rows that moved between the two records
+moved with the day or were a tail's, and none of them is shown to come from
+the build. The loops of the table below are
+numbered as `endurance-growth.py` numbers them.
+
 ## Protocol
 
 The protocol of the second measurement, unchanged. Ryzen AI Max+ 395,
@@ -219,9 +226,9 @@ and as many repairs and flew 40.4 km at 864 FPS on average.
 
 | Loop | t s | Blocks | Meshed | RSS MiB | Video MiB | Objects | Orphan nodes | Bodies |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 4, the reference | 60.09 | 1,988 | 423 | 916.0 | 93.4 | 5,687 | 0 | 1 |
-| 10 | 240.37 | 1,988 | 423 | 925.2 | 93.5 | 5,697 | 0 | 1 |
-| 15 | 390.12 | 1,988 | 423 | 931.0 | 93.4 | 5,685 | 0 | 1 |
+| 3, the reference | 60.09 | 1,988 | 423 | 916.0 | 93.4 | 5,687 | 0 | 1 |
+| 9 | 240.37 | 1,988 | 423 | 925.2 | 93.5 | 5,697 | 0 | 1 |
+| 14 | 390.12 | 1,988 | 423 | 931.0 | 93.4 | 5,685 | 0 | 1 |
 | 20 | 570.44 | 1,988 | 423 | 938.0 | 93.4 | 5,690 | 0 | 1 |
 
 Resident memory is the reservation. It rose 22.0 MiB from the third loop

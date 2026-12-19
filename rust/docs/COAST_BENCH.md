@@ -909,8 +909,9 @@ was the longest frame of such a trial at a cap: 41–46 ms in the
 the first launch of a game (the same trial run again on the same folder
 had no frame above 18 ms). The demo draws the materials of a publication
 while it loads now, and the longest frame of `edit` and `save` is 16.9–17.6 ms
-in the [second](benchmarks/teardown-2/README.md) and 16.9–17.2 ms in the
-[third](benchmarks/teardown-3/README.md). A game that does not
+in the [second](benchmarks/teardown-2/README.md), 16.9–17.2 ms in the
+[third](benchmarks/teardown-3/README.md) and 17.1–17.6 ms in the
+[fourth](benchmarks/teardown-4/README.md). A game that does not
 draw them pays the compilation in its first cut: the maximum of a capped
 trial measures what the measured build does about it, and a report should
 say which of the two it shows.
@@ -938,6 +939,24 @@ rule, and its resident memory rose 1.3 MiB a circuit without one fall:
 the tolerance admits that for twenty-three circuits. A pass is the rule
 met in the circuits a trial ran; read the RSS column of the table before
 calling the goal met. Where that rise is, the next section says.
+
+The [fourth goal measurement](benchmarks/teardown-4/README.md) stands on
+the final build of the third part, `e51ebf9e`. Its twenty circuits pass the
+rule with the probes of the meter: resident memory without
+the storage of the measurement rose 2.7 MiB from the third loop to the
+twentieth, 0.12 MiB a loop, and the threads of the process stood at 67 from
+the second loop on. `endurance` ran at 867 FPS, the worst rolling second of
+the seven uncapped workloads is 289 FPS, and the longest frame of `edit` and
+`save` at a cap is 17.1–17.6 ms. The record also ran the build of the third
+measurement on the same day: the rows that differ between the two records
+differ with the day or were the tail of a trial, by as much as 22% of the
+frame rate of `voxelize`, and none of them is shown to come from the build.
+Read the difference between two records made on two days as the day's until
+two builds have run on one. Its five series ran one trial after another,
+which the rule of a quiet host does not allow: the record names it and holds
+the repeat of its three lanes, 24 trials each launched after the load average
+had fallen to 1.5 or less, which give the tables their numbers and bring down
+the three tails that stood out in the first series.
 
 ### Where the rise of the third measurement is
 
@@ -1237,6 +1256,19 @@ versions, mixed source or binary hashes within one input set, different
 numbers of extra process filters, and an incomplete batch when metadata
 is available. A raw JSON file cannot prove the driver's settings. Retain the
 run log and launch arguments.
+
+The tables of the README of a measurement come from
+[benchmark_tables.py](../scripts/benchmark_tables.py), which reads the
+reports of a measurement with the log and the trace of every trial and
+prints them from the archives alone: the frame time and the latency at the
+cap, the workloads against a baseline's and the levels of the endurance
+trial at the point of the loops named. It refuses a trial whose trace says
+the check for a competing Godot process was off or whose outcome is not
+`validated`. A latency row gives each trial; the other rows give the median
+of the trials, and the worst second is the lowest. A table of a measurement
+against a baseline says where each build stands: as the
+[fourth measurement](benchmarks/teardown-4/README.md#the-rows-that-moved-the-days-or-a-tails)
+shows, what differs between two days is not what the build changed.
 
 - `frame_ms_p50_p95_p99_p999_max` uses nearest-rank percentiles and the
   maximum wall interval between consecutive updates. Average FPS divides

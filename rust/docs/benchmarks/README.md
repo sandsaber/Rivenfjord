@@ -23,14 +23,25 @@ screen before its colliders are built, and the demo draws the shaders of a
 publication while it loads. A cut on the wall is seen 16.6 ms after its
 request at a cap of 60, where the first measurement had 33.2 ms.
 
-The [third measurement](teardown-3/README.md) is the newest measurement
-against the goals: the
-collider of a cut is built in the frame that shows it, and the sixth goal
+The [third measurement](teardown-3/README.md) is the record of `79fee0ff`:
+the collider of a cut is built in the frame that shows it, and the sixth goal
 is measured on the GPU. The script that judges `endurance` passes twenty
 loops, and resident memory rises 22 MiB in them without coming down. The
 record says that what grew was not known; it was attributed afterwards —
-the storage of the measurement and the arenas of glibc, nothing live — in
-the [guide](../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
+the storage of the measurement and the arenas of glibc, nothing live — in the
+[guide](../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
+
+The [fourth measurement](teardown-4/README.md) is the newest: the standing
+on the final build of the third part, `e51ebf9e`. The six goals hold as they
+held. Resident memory, judged without the storage of the measurement, rose
+0.12 MiB a loop in twenty. The rows that moved since the third moved with
+the day or were a tail's, and none of them is shown to come from the build:
+the build of the third measurement, run again the same afternoon, gives the
+fourth's numbers, among them 22% less frame rate in `voxelize`. The 28 trials of that run are beside the record.
+Its five series ran one trial after another, so the rule of the quiet host
+was not met in them: the record names it, and the 24 trials of its three
+lanes run again that evening, each after the host had calmed, are beside
+them and give the same standing.
 
 The [arena limit record](arena-limit/README.md) answers one question on
 `a3a0e292`: what `MALLOC_ARENA_MAX=2` costs, in the frame and in the jobs
