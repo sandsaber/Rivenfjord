@@ -157,18 +157,16 @@ def main():
     if args.zstd:
         features.append("zstd")
     # This build's stderr passes through to whoever runs the packager, and
-    # on Linux the release link of the extension prints one line of it:
+    # on Linux the release build of the extension prints one line of it:
     # "__cxa_thread_atexit_impl changed binding to STB_WEAK". The line is
-    # expected and benign, and no linker flag is wanted against it:
-    # godot-ffi 0.5.6 defines the symbol hidden inside this library (the
-    # global_asm! trampoline of register_hot_reload_workaround!), and the
-    # fat LTO of the release profile merges it with the weak declaration
-    # of Rust's standard library, which the linker reports. The artifact
-    # keeps the symbol local and hidden (readelf -sW on it shows LOCAL
-    # HIDDEN), and the trampoline forwards to glibc's function through
-    # dlsym(RTLD_NEXT). A real link problem is a failing build whose log
-    # has "undefined reference" or "multiple definition" errors, not this
-    # one line beside a finished build. INTEGRATION.md has the paragraph.
+    # expected and benign, printed by rustc's assembler and not by the
+    # linker, and no linker flag is wanted against it: the fat LTO of the
+    # release profile brings the definition godot-ffi 0.5.6 makes inside
+    # this library without exporting it together with the weak declaration
+    # of Rust's standard library. The library keeps the symbol local and
+    # hidden (readelf -sW on it shows LOCAL HIDDEN). A real link problem
+    # is a failing build whose log has "undefined reference" or "multiple
+    # definition" errors. INTEGRATION.md has the paragraph.
     command = ["cargo", "build", "--locked", "--release", "-p", "voxel-gdext",
                "--message-format=json-render-diagnostics"]
     feature_flags = [arg for feature in features for arg in ("--features", feature)]

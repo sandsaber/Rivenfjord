@@ -125,25 +125,29 @@ for gameplay, performance measurements and distribution. The
 [release profile](../Cargo.toml) sets optimization level 3, fat LTO,
 one codegen unit and panic unwinding.
 
-On Linux the release link prints one warning, from the linker:
+On Linux the release build prints one warning, from rustc itself:
 
 ```text
 warning: __cxa_thread_atexit_impl changed binding to STB_WEAK
 ```
 
-It is expected and benign, and it is not a reason to add linker flags.
-godot-ffi 0.5.6 defines that symbol hidden inside the extension, a
-`global_asm!` trampoline from its `register_hot_reload_workaround!`, so
-thread-local destructors cannot keep the library mapped; the fat LTO of
-the release profile merges the definition with the weak declaration of
-Rust's standard library, and the linker reports the binding it gives the
-merged symbol. The artifact keeps the symbol local and hidden —
+It is expected and benign, and it is not a reason to add linker flags: the
+linker has no part in it. godot-ffi 0.5.6 defines that symbol inside the
+extension without exporting it, a `global_asm!` trampoline from its
+`register_hot_reload_workaround!`. Godot loads an extension with
+`RTLD_DEEPBIND`, so a library the extension depends on would otherwise
+call the extension's definition of the symbol, and glibc would keep the
+extension mapped as long as that library is. The fat LTO of the release
+profile brings the definition into one module with the weak declaration of
+Rust's standard library, and rustc's assembler, which writes the object
+code of that module, reports that the symbol ends with the weak binding.
+The library keeps the symbol local and hidden —
 `readelf -sW target/release/libvoxel_gdext.so | grep cxa_thread_atexit`
-shows `LOCAL HIDDEN` — and the trampoline forwards to glibc's function
-through `dlsym(RTLD_NEXT)`, so thread destruction works as before. A
-real link problem is a failing build whose output has `undefined
-reference` or `multiple definition` errors, not this one line beside a
-finished build.
+shows `LOCAL HIDDEN` — and in a release build the trampoline forwards to
+glibc's function through `dlsym(RTLD_NEXT)`, so thread destruction works
+as before. A real link problem is a failing build whose output has
+`undefined reference` or `multiple definition` errors, not this one line
+beside a finished build.
 
 | Host | Release artifact | Example Godot feature tags |
 |---|---|---|
