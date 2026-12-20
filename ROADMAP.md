@@ -1,14 +1,19 @@
 # Rivenfjord roadmap
 
-**Voxel Godot Rust Engine**
+**A standalone Rust voxel engine with Godot integration**
 
-The Rust runtime ships as a Godot 4.7+ GDExtension. The
-[playable demo](rust/demo/README.md) uses five levels of terrain detail,
+Use the [standalone Rust core](rust/docs/HEADLESS.md) directly or integrate
+it through the Godot 4.7+ GDExtension. The
+[playable demo](rust/demo/README.md) uses four or five levels of terrain detail,
 a seeded coast and editable buildings. See the [feature matrix](doc/source/status.md)
 for integration limits and the [migration report](REPORT.md) for the original
 C++ comparison.
 
 ## Shattered Coast
+
+Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
+for priorities, acceptance criteria, current work and commands to resume
+on another machine.
 
 The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records the verified
 builds, outstanding hardware tests and steps to resume on another machine.
@@ -36,6 +41,12 @@ with competing-process checks. Investigate the desktop resets before
 repeating the ten-minute test and the release matrix on that host.
 Reserve the machine and use the [workload checks](rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
 to keep other Godot processes out of the comparison.
+
+The [castle motion review](rust/docs/CASTLE_MOTION.md) reproduces upward
+jumps when structural pieces become rigid bodies. The next steps are
+per-tick motion checks, overlap-free collision shapes and coordinated
+activation of adjacent pieces. The recorded experiment runs outside the
+demo. Frame-time targets alone cannot detect this defect.
 
 The current support model tests contact and connectivity. Open questions
 include streaming the source field of a single large asset, sharper texture
