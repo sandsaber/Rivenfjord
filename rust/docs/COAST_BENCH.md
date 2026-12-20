@@ -194,8 +194,12 @@ python3 scripts/benchmark-android.py --keystore ~/.local/share/godot/keystores/d
 A device takes no command line. The runner copies the demo, puts the arm64
 library of `scripts/android-build.sh` (or of `--library`) beside it, bakes
 the arguments of a workload into the APK of the demo's `Android` preset and
-exports once per trial. It installs the APK, clears the app's data, so every
-trial starts from an empty save, and starts it. The device keeps the log of
+exports once per trial. Each trial uses
+`org.rivenfjord.benchmark` by default, installs the APK and clears only
+the benchmark package's data. The runner refuses the main demo's package.
+An explicit `--template /absolute/path/android_release.apk` overrides the
+platform template and exports source scripts. Match the editor version
+to the template. An older runtime may reject newer project data. The device keeps the log of
 the engine while the trial runs; the report comes back through it in pieces
 (`--log-report` of the bench). Each result holds the readings of the device
 before and after the trial, the battery and the temperatures among them,
@@ -926,8 +930,8 @@ XDG_DATA_HOME="$data" bash /path/to/Rivenfjord/start.sh --headless \
 cat "$data/godot/app_userdata/Rivenfjord/physics.json"
 ```
 
-Use the standard archive and the one built with
-`python3 scripts/package-fjord.py --jolt`. Confirm that `backend` differs.
+Use the standard Jolt archive and the comparison build from
+`python3 scripts/package-fjord.py --godot-physics`. Confirm that `backend` differs.
 The fixed simulation step makes each trial cover eight seconds of
 simulation. The elapsed intervals include scene processing and data
 collection. Never convert these numbers into a graphics benchmark.
