@@ -180,7 +180,12 @@ if [[ -n "$ZSTD" ]]; then
 	BUILD_ARGS+=(--features zstd)
 fi
 export VOXEL_TEST_ZSTD="${ZSTD:-0}"
-cargo build --locked "${BUILD_ARGS[@]}"
+# The build script embeds the commit git names for the checkout. Git refuses
+# a checkout owned by another uid ("dubious ownership"), as root meets one
+# here, and would leave the marker that the checks refuse: for this one
+# command the driver trusts the checkout it builds.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
+	cargo build --locked "${BUILD_ARGS[@]}"
 
 # Copy the artifact next to the .gdextension (which points at res://libvoxel_gdext.so).
 EXT="so"; [[ "$(uname -s)" == "Darwin" ]] && EXT="dylib"
