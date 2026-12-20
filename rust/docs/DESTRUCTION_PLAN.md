@@ -15,23 +15,64 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Handoff
+### Handoff after synchronizing master · 20 December 2026
 
-- Baseline `5aadcd97`, Godot 4.8, Godot Physics, Apple M5 Pro. A north wall
-  sill moved up **1.977 m in one 60 Hz tick** while its velocity pointed
-  down. A change to the contact bias alone allowed a footing to rise 3 m
-  over time. A six-cut probe with live ground colliders found 18–21 of 34
-  bodies moving over 10 cm immediately in three trials. The 10-support
-  stress case evicted a moving piece at the 64-body limit.
-- Start with stages 0–3. Work on materials begins alongside the first
-  contact implementation. A stage is complete only when its exit checks
-  pass. Record the revision, machine, backend, input, measurements and
-  remaining failures here on each handoff. Never assume ignored binaries,
-  private saves or local capture folders follow a checkout.
-- Preserve the existing standalone core, GDExtension, smooth and cube
-  modes and the world archive. Before changing formats, provide a reader
-  for old records and fixtures that prove recovery. Do not silently drop
-  debris to make a save fit.
+**Current state.** The published checkpoint at `c24ca175` contains the plan,
+the original motion investigation and the standalone documentation. The
+first implementation is still a local prototype. A second checkout can
+reproduce the existing game and server checks. Check for the motion fixture
+and its accompanying runtime changes before running the new tests.
+
+| Revision | What changed | Consequence for this plan |
+| --- | --- | --- |
+| `5aadcd97` | Historical M5 Pro benchmark and source baseline for the [castle review](CASTLE_MOTION.md). | Preserve this reference for like-for-like measurements. The original north wall sill rose 1.977 m in one 60 Hz tick while moving down. |
+| `351a2fca`, `9f2dfe7b` | The build script tracks Git metadata in regular and linked worktrees and supplies an explicit fallback. | Verify the binary's embedded revision and record the dirty state. A hash alone cannot identify uncommitted changes. |
+| `af370eb3`, `01dcea69` | The [Linux release build notes](INTEGRATION.md) explain the rustc weak-binding warning. | Treat the documented warning separately from link failures. No linker changes are needed for this work. |
+| `c46dd86d`, `464f26a8`, `47dc2382` | The Godot driver adds shutdown recovery, handles Git ownership during the build and stops interrupted checks. | Reuse the 21st check. Add separate coverage for destruction transactions interrupted during a failed save. |
+| `f4e92f3e`, `c24ca175` | Standalone guide and motion plan published after the fast-forward to `47dc2382`. | Run headless Rust checks and real Godot integration checks independently. |
+
+The seven commits between `5aadcd97` and `47dc2382` changed build,
+verification and documentation files. They changed neither the destruction
+algorithms nor the demo. They do not resolve the observed jump. The
+[14 December checkpoint](COAST_CHECKPOINT.md) and [release gate](RELEASE_GATE.md)
+describe earlier builds. The shutdown failure in the terrain smoke suite
+is now covered. The separate API compatibility milestone R9 remains open.
+
+### Prototype evidence and next decisions
+
+The following observations come from a **local, uncommitted** release
+build started on `5aadcd97` before the fast-forward. They do not certify
+`c24ca175`. Rebuild on the current checkout and repeat before acceptance.
+The fixture used Godot 4.8, Godot Physics, Apple M5 Pro, medium profile,
+60 Hz fixed steps and a physics viewer at (−67, 24, −65). It waited for
+paging and ray-tested the terrain below every cut. This differs from the
+original capture camera, which did not keep all six ground colliders active.
+
+| Workload | Observations | Decision |
+| --- | --- | --- |
+| Unmodified six cuts, three runs | 18–21 of 34 bodies moved over 10 cm immediately. The ten-support control evicted a piece at the 64-body limit. | Keep these as controls and preserve the original cut positions. |
+| Prototype six cuts, three runs | 34 bodies each time, zero first steps over 10 cm. Largest first step 5.0–6.4 mm, maximum rise 0.1494–0.1577 m. 19–20 bodies fell at least 25 cm in the first 30 intervals. | Initial release improved. The short window does not establish stability. |
+| One tower and bridge | One run each passed the short motion checks. | Repeat each and add a free fall and an intact control. |
+| Ten supports | Two of three passed. SaltBase rose 0.2517 m in the failed run. CrownBase retained 5,912 embedded samples in the observed LOD0 case. | Keep the 0.25 m limit. Prove retention with a per-source sample ledger and a later excavation. |
+| Cascade | One of three passed. RavenBase rose 0.2911 m and RavenGallery 0.6598 m in separate runs. | Keep this gate open. Trace the first impact separately from the original gravity release. |
+| Extended exploratory trials with alternate contact settings | Some parts climbed slowly. Others fell hundreds of metres over 900 ticks. | Investigate terrain coverage along the full trajectory and tunnelling separately. Neither cause is established. |
+
+**Resume in this order.**
+
+1. Establish the exact source and binary on the new machine. Run the
+   existing verification commands below. Recover the local prototype or
+   start with the stage 0 fixture if it has not been published.
+2. Reproduce the failing ten-support and cascade cases on that build.
+   Capture per-tick displacement, velocity, contact partners, terrain
+   revision and collision coverage for at least 900 ticks, including
+   after the viewer leaves. Classify upward drift, true impact launches
+   and loss of ground separately.
+3. Isolate a single footing with live edits and a saved parent. Verify
+   conservation on a partially buried cut and on removal of its terrain
+   support. Then address neighbouring masonry and coordinated release.
+   Do not raise the thresholds or increase the pool just to pass.
+4. Record the first verified implementation commit here. Keep stages
+   0, 1a, 1b and 3 open until their respective exit checks pass.
 
 ### Decisions after independent review
 
@@ -58,7 +99,7 @@ cannot complete.
 
 ### First checkpoint scope
 
-The initial code slice adds a fixed-step Godot fixture, bounded voxel
+The local prototype includes a fixed-step Godot fixture, bounded voxel
 terrain sampling for static foundations, original convex contacts for
 eligible whole pieces and material-aware mass. It does not complete a
 milestone by itself. The ten-support case also contains a buried foundation.
@@ -310,6 +351,11 @@ speed up local connectivity or fix bad contact geometry.
 
 ### 8. Persistence, networking and release
 
+- Extend the existing [failed terrain shutdown test](RELEASE_GATE.md#the-exit-with-a-failed-shutdown-r9)
+  with a separate destruction fixture. Interrupt a save between staging
+  fragments and publishing their parent. Verify that a retry restores
+  exactly one generation, with no lost or duplicated material. The
+  terrain journal test alone does not cover the district sidecar.
 - Version component and material IDs, damage, joints, pending work, poses,
   local centres and velocities. Test interruption before and after each
   commit point, stale results after unload and rollback after partial writes.
@@ -334,9 +380,38 @@ report both median and worst cases. Track queue bytes, active bodies,
 colliders, dirty tiles and memory after warm-up. Measure gameplay with a
 real display. The fixed-step check below isolates physics behaviour.
 
+### Available from a clean checkout
+
+From the repository root, synchronize a clean working tree using
+`git pull --ff-only origin master`. Check `git status --short --branch`
+and `git rev-parse HEAD`. Then change to `rust/`. Use a fresh world path
+for the server example.
+
 ```sh
 cargo test --locked -p voxel-core --lib destruction::
 cargo test --locked -p voxel-core --test destruction_volume --test destruction_support
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/motion-test-world
+scripts/verify.sh --with-godot --with-api
+bash demo/start.sh --headless --script res://tools/coverage_check.gd
+```
+
+The [API comparison](../../doc/source/contributing.md#regenerate-the-class-reference)
+needs the pinned upstream Git object. For the full 21-check smoke suite
+run as a non-root user with script callbacks enabled. The 21st scene must
+observe the failed shutdown and refusal of terrain updates, then verify
+the original edit on disk after retry. A skip under root is a coverage
+gap. Treat an interrupted check as incomplete. Record the hash reported by
+`VoxelEngine.get_version_git_hash()` with the checkout revision. Rebuild
+if the two differ. The marker `not-a-git-checkout` cannot establish a
+commit for a comparison.
+
+### Once the motion fixture and runtime are present
+
+Check `git ls-files --error-unmatch demo/tools/castle_motion_check.gd`
+before running these commands on a new clone. If the file is absent,
+the published branch still has the planning checkpoint only.
+
+```sh
 cargo build --locked --release -p voxel-gdext
 bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd
 bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --single

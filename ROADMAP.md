@@ -15,8 +15,10 @@ Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
 for priorities, acceptance criteria, current work and commands to resume
 on another machine.
 
-The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records the verified
-builds, outstanding hardware tests and steps to resume on another machine.
+The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records earlier
+builds and hardware tests. Use the current plan for the handoff and
+the [release gate](rust/docs/RELEASE_GATE.md#the-exit-with-a-failed-shutdown-r9)
+for terrain shutdown recovery.
 
 The [fortress demo](doc/source/shattered-coast.md) and [destructible actor](doc/source/fracture.md)
 extend Rivenfjord beyond the pinned API. `RivenVolume` owns the sampled
