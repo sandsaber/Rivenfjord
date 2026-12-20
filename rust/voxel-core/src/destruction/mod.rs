@@ -13,5 +13,6 @@ mod parallel;
 pub mod publication;
 pub mod service;
 pub mod source;
+pub mod stress;
 pub mod support;
 pub mod volume;
