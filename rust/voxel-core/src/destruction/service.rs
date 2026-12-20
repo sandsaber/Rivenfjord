@@ -17,6 +17,36 @@ struct Key {
     margin: i32,
     adaptive: bool,
 }
+
+/// Validated input shared by structural contact and a later voxel bake.
+/// The cache identity belongs to the original triangles, before topology
+/// cleanup or the pitch-dependent thickening of an open sheet.
+#[derive(Clone)]
+pub struct BakeSource {
+    mesh: Arc<SourceMesh>,
+    hash: u64,
+    secondary_uv: u64,
+    input_bytes: usize,
+}
+
+impl BakeSource {
+    pub fn new(triangles: Vec<SourceTriangle>) -> Result<Self, &'static str> {
+        Ok(Self {
+            hash: fingerprint(&triangles),
+            secondary_uv: secondary_uv_key(&triangles),
+            input_bytes: std::mem::size_of_val(triangles.as_slice()),
+            mesh: Arc::new(SourceMesh::new(triangles)?),
+        })
+    }
+
+    pub fn solid_for(&self, pitch: f32) -> Result<Arc<SourceMesh>, &'static str> {
+        self.mesh.solid_for(pitch)
+    }
+
+    pub fn input_bytes(&self) -> usize {
+        self.input_bytes
+    }
+}
 struct Entry {
     key: Key,
     bytes: usize,
@@ -90,6 +120,26 @@ impl Drop for ActiveBake<'_> {
 #[derive(Default)]
 pub struct Templates(Mutex<Cache>);
 impl Templates {
+    /// Share the same pending or completed bake as an ordinary mesh request.
+    pub fn prepare_source(
+        &self,
+        source: BakeSource,
+        pitch: f32,
+        margin: i32,
+        adaptive: bool,
+    ) -> Result<(Arc<Blueprint>, bool), &'static str> {
+        let key = Key {
+            hash: source.hash,
+            secondary_uv: source.secondary_uv,
+            pitch: pitch.to_bits(),
+            margin,
+            adaptive,
+        };
+        self.get_or_bake(key, move || {
+            Blueprint::prepare(source.mesh, pitch, margin, adaptive, key.hash).map(Arc::new)
+        })
+    }
+
     /// Simultaneous requests for the same key share one bake. The second
     /// return value is true when reusing a pending or completed template.
     pub fn prepare(

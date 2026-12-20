@@ -52,6 +52,7 @@ def options():
     parser.add_argument("--mode", choices=("smooth", "blocky"), default="smooth")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--warmup", type=float, default=2)
+    parser.add_argument("--warm-templates", action="store_true", help="Prepare district templates during initial loading")
     parser.add_argument("--endurance-seconds", type=float, default=600)
     parser.add_argument("--legacy-seconds", type=float, default=60)
     parser.add_argument("--keep-going", action="store_true", help="Continue after ordinary validation failures")
@@ -82,6 +83,8 @@ def options():
         parser.error("--frame-cap is a whole number of frames per second from 0 to 1000")
     if args.frame_cap and "legacy" in args.scenarios:
         parser.error("The legacy route takes no --frame-cap: measure it in a batch of its own")
+    if args.warm_templates and "legacy" in args.scenarios:
+        parser.error("The legacy route has no template warmup report")
     if not re.fullmatch("[a-zA-Z0-9_-]+", args.label):
         parser.error("Use letters, digits, underscores and hyphens for the label")
     try:
@@ -154,6 +157,8 @@ def command(args, scenario, size, demo):
         return cmd + ["--", "--stress", f"--seconds={args.legacy_seconds}"]
     cmd += ["--", "--coast-bench", f"--scenario={scenario}", f"--seconds={duration(args, scenario)}",
             f"--warmup={args.warmup}", f"--mode={args.mode}"]
+    if getattr(args, "warm_templates", False):
+        cmd += ["--warm-templates"]
     if args.gpu_card:
         cmd += [f"--gpu-card={args.gpu_card}"]
     # A cap belongs to the workload: it follows the engine's own arguments.
@@ -165,6 +170,8 @@ def command(args, scenario, size, demo):
 def validate(args, data, log, scenario, size, code):
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON report object")
+    if bool(data.get("template_warmup")) != getattr(args, "warm_templates", False):
+        raise ValueError("Unexpected template warmup mode")
     if data.get("software_renderer"):
         raise ValueError("A software viewport cannot establish GPU performance")
     worker_columns(data)

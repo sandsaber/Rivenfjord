@@ -607,6 +607,7 @@ func _finish() -> void:
 	result.requested_seconds = _seconds
 	result.warmup_seconds = _warmup
 	result.startup_ms = _boot_ms
+	result.template_warmup = world.template_warmup
 	result.distance_m = _distance
 	result.work = _log
 	result.fortress = world.fortress.stats()

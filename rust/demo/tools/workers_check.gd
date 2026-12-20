@@ -59,8 +59,30 @@ func _drop_result(field: RivenVolume) -> void:
 	_check(local.stats().mesh_wait_us == 0 and _read().pending_mesh_bytes > 0, "Synchronous accounting")
 
 
+func _check_physics_windows() -> void:
+	var spans := Metrics.PhysicsFrames.new()
+	spans.end_ticks(5000)
+	spans.record(5000)
+	spans.tick(6000)
+	spans.tick(24000)
+	spans.end_ticks(31000)
+	spans.record(50001)
+	spans.tick(70000)
+	spans.tick(80000)
+	spans.end_ticks(83000)
+	spans.record(50000)
+	_check(spans.by_steps[0].physics_window_us == 0 and spans.by_steps[0].frames == 1,
+		"Zero-tick frame inherited physics work")
+	_check(spans.by_steps[2].frames == 2 and spans.by_steps[2].steps == 4
+		and spans.by_steps[2].physics_window_us == 38000 and spans.by_steps[2].frame_us == 100001,
+		"Catch-up window must include the first tick exactly once")
+	_check(spans.over_50.frames == 1 and spans.over_50.physics_window_us == 25000
+		and spans.by_steps[2].max_physics_window_us == 25000, "Slow-frame accounting")
+
+
 func _run() -> void:
 	create_timer(30).timeout.connect(func(): quit(2))
+	_check_physics_windows()
 	var start := _read()
 	_check(start.threads == 0 and start.submitted == 0, "A query created workers")
 	var box := BoxMesh.new()

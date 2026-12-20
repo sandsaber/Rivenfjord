@@ -16,7 +16,7 @@ use voxel_core::destruction::{
     debris::BodyShape,
     ground::{GroundContact, GroundRevision},
     publication::{PendingTiles, TileBacklog},
-    service::{Templates, Workers},
+    service::{BakeSource, Templates, Workers},
     source::SourceMesh,
     support::{support_graph, SupportConfig},
     volume::{BakePlan, Blueprint, Brush, Mode, Operation, Volume},
@@ -191,6 +191,7 @@ pub struct RivenVolumeGD {
     base: Base<RefCounted>,
     current: Option<Output>,
     contact_mesh: Option<Arc<SourceMesh>>,
+    bake_source: Option<BakeSource>,
     plan: Option<BakePlan>,
     ground: Option<(GroundContact, GroundRevision)>,
     pending_ground: Option<GroundRevision>,
@@ -211,6 +212,7 @@ impl IRefCounted for RivenVolumeGD {
             base,
             current: None,
             contact_mesh: None,
+            bake_source: None,
             plan: None,
             ground: None,
             pending_ground: None,
@@ -661,12 +663,12 @@ impl RivenVolumeGD {
     #[func]
     fn contact_source(mesh: Gd<Mesh>, scale: Vector3, pitch: f32) -> Option<Gd<Self>> {
         let source = extract(&mesh, scale)
-            .and_then(SourceMesh::new)
-            .map(Arc::new)
-            .and_then(|source| source.solid_for(pitch));
+            .and_then(BakeSource::new)
+            .and_then(|source| Ok((source.solid_for(pitch)?, source)));
         match source {
-            Ok(source) => Some(Gd::from_init_fn(|base| Self {
-                contact_mesh: Some(source),
+            Ok((solid, source)) => Some(Gd::from_init_fn(|base| Self {
+                contact_mesh: Some(solid),
+                bake_source: Some(source),
                 ..Self::init(base)
             })),
             Err(reason) => {
@@ -674,6 +676,32 @@ impl RivenVolumeGD {
                 None
             }
         }
+    }
+
+    /// Prepare a new independent field from an immutable contact_source.
+    /// The caller retains the original snapshot for contact measurements.
+    #[func]
+    fn fork_preparation(
+        &self,
+        pitch: f32,
+        margin: i32,
+        adaptive: bool,
+        threaded: bool,
+    ) -> Option<Gd<Self>> {
+        let source = self.bake_source.clone()?;
+        let mut field = Gd::from_init_fn(Self::init);
+        let cache = Arc::clone(&TEMPLATES);
+        let accepted = field
+            .bind_mut()
+            .dispatch(threaded, source.input_bytes(), move || {
+                let (base, hit) = cache.prepare_source(source, pitch, margin, adaptive)?;
+                Ok(Output {
+                    prepared: true,
+                    cache_hit: hit,
+                    ..Output::new(base.instance(Mode::Smooth))
+                })
+            });
+        accepted.then_some(field)
     }
     /// Immutable copy-on-write field reference for committed graph state.
     #[func]

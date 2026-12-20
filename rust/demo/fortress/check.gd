@@ -13,6 +13,19 @@ const ROUTE := [
 	Vector3(-56, 28, -56), Vector3(-32, 20, -56), Vector3(-32, 5.5, -75.5),
 	Vector3(-21, 1.65, -75.5)
 ]
+const Attachments = preload("res://fortress/attachments.gd")
+
+class AlternatingOwner:
+	var parity: int
+
+	func _init(index: int) -> void:
+		parity = index
+
+	func attachment_distances(points: PackedVector3Array) -> PackedFloat32Array:
+		var distances := PackedFloat32Array()
+		for i in points.size():
+			distances.append(0.0 if i % 2 == parity else 1.0)
+		return distances
 
 var _field := VoxelGeneratorFjord.new()
 var _fort := preload("res://fortress/citadel.gd").new()
@@ -63,6 +76,35 @@ func _run() -> void:
 	quit(1 if _failed else 0)
 
 
+func _check_trim_split(trim: MeshInstance3D) -> void:
+	var original: ArrayMesh = trim.mesh
+	var source := original.surface_get_arrays(0)
+	var indices: PackedInt32Array = source[Mesh.ARRAY_INDEX]
+	var cached: Array = original.get_meta("joinery_arrays")
+	_check(cached[Mesh.ARRAY_INDEX] == indices and cached[Mesh.ARRAY_VERTEX] == source[Mesh.ARRAY_VERTEX],
+		"joinery CPU geometry differs from the original mesh")
+	var ends: PackedInt32Array = trim.get_meta("ends")
+	if ends.size() < 2:
+		return
+	var expected := [PackedInt32Array(), PackedInt32Array()]
+	var first := 0
+	for i in ends.size():
+		expected[i % 2].append_array(indices.slice(first, ends[i]))
+		first = ends[i]
+	var holders: Array[Node3D] = [trim.get_parent(), Node3D.new()]
+	for i in 2:
+		Attachments._split(trim, [AlternatingOwner.new(i), AlternatingOwner.new(1 - i)], holders)
+		var piece := holders[1].get_child(0) as MeshInstance3D
+		_check(trim.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == expected[i]
+			and piece.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == expected[1 - i]
+			and piece.material_override == trim.material_override, "split trim changed ownership")
+		_check(cached[Mesh.ARRAY_INDEX] == indices, "split mutated shared joinery indices")
+		piece.free()
+		Attachments.reset(holders[0])
+		_check(trim.mesh == original and trim.visible, "reset lost the intact trim")
+	holders[1].free()
+
+
 func _validate_parts() -> void:
 	var bounds: Dictionary[String, AABB] = {}
 	var seen := {}
@@ -91,6 +133,7 @@ func _validate_parts() -> void:
 				_check(not ends.is_empty() and ends.size() == points.size()
 						and ends[-1] == child.mesh.surface_get_array_index_len(0),
 						label + " incomplete trim groups")
+				_check_trim_split(child)
 		var body := StaticBody3D.new()
 		body.collision_layer = 2
 		part.add_child(body)

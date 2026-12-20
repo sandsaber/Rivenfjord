@@ -3,8 +3,44 @@ mod fixture;
 
 use fixture::{cube, face, X, Y, Z};
 use std::sync::{Arc, Barrier};
-use voxel_core::destruction::service::{Templates, Workers};
+use voxel_core::destruction::service::{BakeSource, Templates, Workers};
 use voxel_core::math::Vector3f as V;
+
+#[test]
+fn contact_input_and_mesh_requests_share_exact_bakes() {
+    let mut solid = cube(V::splat(1.));
+    solid.push(face([X, X, Z], [[0.; 2]; 3], 12));
+    let sheet = vec![face([V::zero(), X, Y], [[0.; 2]; 3], 1)];
+    for mut mesh in [solid, sheet] {
+        let cache = Templates::default();
+        let input = BakeSource::new(mesh.clone()).unwrap();
+        assert_eq!(input.input_bytes(), std::mem::size_of_val(mesh.as_slice()));
+        // A contact sheet can be thicker than the requested field.
+        let _solid = input.solid_for(0.25).unwrap();
+        let (first, hit) = cache
+            .prepare_source(input.clone(), 0.125, 1, false)
+            .unwrap();
+        assert!(!hit);
+        let (same, hit) = cache.prepare(mesh.clone(), 0.125, 1, false).unwrap();
+        assert!(hit && Arc::ptr_eq(&first, &same));
+        cache.clear();
+        let (ordinary, hit) = cache.prepare(mesh.clone(), 0.125, 1, false).unwrap();
+        assert!(!hit);
+        assert_eq!(first.prepared_data(), ordinary.prepared_data());
+        assert!(
+            cache
+                .prepare_source(input.clone(), 0.125, 1, false)
+                .unwrap()
+                .1
+        );
+        assert!(!cache.prepare_source(input, 0.25, 1, false).unwrap().1);
+        for triangle in &mut mesh {
+            triangle.uv2 = Some([[0.5; 2]; 3]);
+        }
+        let changed = BakeSource::new(mesh).unwrap();
+        assert!(!cache.prepare_source(changed, 0.125, 1, false).unwrap().1);
+    }
+}
 
 #[test]
 fn simultaneous_cold_requests_share_one_blueprint() {

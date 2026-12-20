@@ -550,6 +550,21 @@ the game frees on its own leaves its batch and the pool with it.
 
 ### Stage publication work
 
+If a structure already uses `RivenVolume.contact_source(mesh, scale, pitch)`,
+keep the returned source while its authored mesh is unchanged. Call
+`source.fork_preparation(pitch, margin, adaptive, threaded)` to start a
+separate editable field without reading the GPU mesh a second time.
+The result is a new `RivenVolume`. Poll it as for `prepare` and handle
+a null return if the request could not start. A contact query on the
+original source stays available during the bake. The field uses the
+requested bake pitch, including when an open sheet needs thickening.
+
+The source is a snapshot. Replace it when the mesh or scale changes.
+The district checks resource identity and exact scale and drops the
+shortcut on the mesh's `changed` signal. Hosts that update GPU buffers
+directly must invalidate their snapshots themselves. Keep using ordinary
+`prepare` for mutable sources without a reliable change notification.
+
 The coordinated demo and moving-body brush call
 `volume.stage_publication(authored_release, shape_budget, substrate, density, skin)`
 before the next rebuild on a drained volume. It prepares the save delta,

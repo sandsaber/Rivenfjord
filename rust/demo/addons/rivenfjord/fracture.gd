@@ -123,6 +123,8 @@ var volume
 var initial_solid_count := -1
 var _phase := Phase.COLD
 var _source_scale := Vector3.ONE
+## Optional snapshot of this static mesh and its exact scaled vertices.
+var preparation_source: Callable
 var _slots: Array[Material] = []
 var _tiles: Tiles
 var _pending: Array[Array] = []
@@ -369,7 +371,6 @@ func prepare() -> bool:
 		return _abort("Call setup with a static mesh first")
 	if _phase != Phase.COLD:
 		return true
-	volume = ClassDB.instantiate("RivenVolume")
 	var cached := prepared_resource
 	if cached and (cached.pitch != pitch or cached.margin != margin or cached.adaptive != adaptive):
 		cached = null
@@ -382,12 +383,21 @@ func prepare() -> bool:
 			cached = null
 		else:
 			_source_scale = cached.baked_scale
+	var snapshot = null
+	if not cached and preparation_source.is_valid():
+		snapshot = preparation_source.call(source_mesh.mesh, _source_scale)
+	if snapshot and snapshot.has_method("fork_preparation"):
+		volume = snapshot.fork_preparation(pitch, margin, adaptive, threaded)
+		if not volume:
+			return _abort("Could not start preparation from the structural mesh")
+	else:
+		volume = ClassDB.instantiate("RivenVolume")
+		if not cached and not volume.prepare(source_mesh.mesh, _source_scale, pitch, margin, adaptive, threaded):
+			return _abort(volume.error_message())
 	if cached:
 		if not volume.load_prepared(source_mesh.mesh, _source_scale, cached.data):
 			return _abort(volume.error_message())
 		_stats.prepared_resource = true
-	elif not volume.prepare(source_mesh.mesh, _source_scale, pitch, margin, adaptive, threaded):
-		return _abort(volume.error_message())
 	_phase = Phase.PREPARING
 	if for_stroke:
 		# The stroke is served first from here on, and waits for this job

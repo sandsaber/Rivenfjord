@@ -1,0 +1,2924 @@
+{
+  "reference": "f4c41afa",
+  "notes": "See TEMPLATE_REUSE.md for device, source, rejected experiments and methodology. Measures are single trials unless repeated. Times are milliseconds unless otherwise noted.",
+  "template_runs": [
+    {
+      "all": {
+        "distinct_records": 90,
+        "hits": 85,
+        "load_us": 15895,
+        "packed_bytes": 560187,
+        "parts": 175,
+        "prepare_us": 135774,
+        "reuse_us": 120,
+        "sample_bytes": 5987958
+      },
+      "joinery_channel_bytes": 2559040,
+      "supports": {
+        "distinct_records": 10,
+        "hits": 0,
+        "load_us": 2730,
+        "packed_bytes": 55291,
+        "parts": 10,
+        "prepare_us": 17523,
+        "reuse_us": 10,
+        "sample_bytes": 1405280
+      }
+    },
+    {
+      "all": {
+        "distinct_records": 90,
+        "hits": 85,
+        "load_us": 16210,
+        "packed_bytes": 560187,
+        "parts": 175,
+        "prepare_us": 134727,
+        "reuse_us": 124,
+        "sample_bytes": 5987958
+      },
+      "joinery_channel_bytes": 2559040,
+      "supports": {
+        "distinct_records": 10,
+        "hits": 0,
+        "load_us": 2769,
+        "packed_bytes": 55291,
+        "parts": 10,
+        "prepare_us": 17582,
+        "reuse_us": 8,
+        "sample_bytes": 1405280
+      }
+    },
+    {
+      "all": {
+        "distinct_records": 90,
+        "hits": 85,
+        "load_us": 15498,
+        "packed_bytes": 560187,
+        "parts": 175,
+        "prepare_us": 133509,
+        "reuse_us": 138,
+        "sample_bytes": 5987958
+      },
+      "joinery_channel_bytes": 2559040,
+      "supports": {
+        "distinct_records": 10,
+        "hits": 0,
+        "load_us": 2665,
+        "packed_bytes": 55291,
+        "parts": 10,
+        "prepare_us": 17421,
+        "reuse_us": 8,
+        "sample_bytes": 1405280
+      }
+    }
+  ],
+  "timings": {
+    "A16 reference with readback logging": {
+      "debris5": {
+        "fps": 24.92,
+        "p99": 97.901,
+        "first_motion": 746.803,
+        "moving_edit": 82.26,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 18007.49,
+        "max_commit_us": 44867,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 30,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 202,
+        "steps": 486,
+        "over50": {
+          "frame_us": 2291441,
+          "frames": 32,
+          "max_frame_us": 108010,
+          "max_physics_window_us": 78958,
+          "physics_window_us": 971417,
+          "steps": 116
+        },
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 736,
+        "meshes": 384
+      }
+    },
+    "A16 joinery only with readback logging": {
+      "debris5": {
+        "fps": 27.68,
+        "p99": 81.961,
+        "first_motion": 701.312,
+        "moving_edit": 56.921,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 17963.28,
+        "max_commit_us": 10676,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 32,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 222,
+        "steps": 480,
+        "over50": {
+          "frame_us": 1590616,
+          "frames": 25,
+          "max_frame_us": 115395,
+          "max_physics_window_us": 43398,
+          "physics_window_us": 563305,
+          "steps": 78
+        },
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 688,
+        "meshes": 368
+      }
+    },
+    "A16 source reuse": {
+      "collapse": {
+        "fps": 25.34,
+        "p99": 81.968,
+        "first_motion": 1049.312,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 18812.52,
+        "max_commit_us": 8177,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 203,
+        "steps": 480,
+        "over50": {
+          "frame_us": 2209431,
+          "frames": 35,
+          "max_frame_us": 101692,
+          "max_physics_window_us": 58637,
+          "physics_window_us": 1083153,
+          "steps": 115
+        },
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 736,
+        "meshes": 384
+      },
+      "debris": {
+        "fps": 25.2,
+        "p99": 98.525,
+        "first_motion": 733.448,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 19385.08,
+        "max_commit_us": 8477,
+        "work": {
+          "debris_hits": 20,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 34,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 202,
+        "steps": 482,
+        "over50": {
+          "frame_us": 2329715,
+          "frames": 35,
+          "max_frame_us": 124273,
+          "max_physics_window_us": 82740,
+          "physics_window_us": 1128430,
+          "steps": 126
+        },
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 688,
+        "meshes": 368
+      },
+      "debris5": {
+        "fps": 28.43,
+        "p99": 66.411,
+        "first_motion": 533.347,
+        "moving_edit": 94.999,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 18007.67,
+        "max_commit_us": 8102,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 228,
+        "steps": 481,
+        "over50": {
+          "frame_us": 1082142,
+          "frames": 19,
+          "max_frame_us": 81294,
+          "max_physics_window_us": 43416,
+          "physics_window_us": 441997,
+          "steps": 49
+        },
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 736,
+        "meshes": 384
+      },
+      "edit": {
+        "fps": 39.04,
+        "p99": 44.093,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": 104.186,
+        "save": null,
+        "load": null,
+        "startup": 17908.29,
+        "max_commit_us": 16769,
+        "work": {
+          "cuts": 37,
+          "repairs": 37
+        },
+        "frame_count": 315,
+        "steps": 484,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 1,
+        "blocks_loaded": 0,
+        "meshes": 0
+      },
+      "explore": {
+        "fps": 37.57,
+        "p99": 39.811,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 17927.43,
+        "max_commit_us": 0,
+        "work": {},
+        "frame_count": 301,
+        "steps": 481,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 0,
+        "blocks_loaded": 724,
+        "meshes": 340
+      },
+      "save": {
+        "fps": 39.21,
+        "p99": 39.821,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": 166.024,
+        "save": 54.415,
+        "load": 160.051,
+        "startup": 17781.68,
+        "max_commit_us": 3115,
+        "work": {
+          "cuts": 15,
+          "loads": 15,
+          "saves": 15
+        },
+        "frame_count": 332,
+        "steps": 508,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 30,
+        "blocks_loaded": 0,
+        "meshes": 0
+      },
+      "stream": {
+        "fps": 40.99,
+        "p99": 38.967,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 17940.12,
+        "max_commit_us": 0,
+        "work": {},
+        "frame_count": 328,
+        "steps": 480,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 0,
+        "blocks_loaded": 5836,
+        "meshes": 2823
+      }
+    },
+    "A16 prototype prefetch": {
+      "collapse": {
+        "fps": 30.74,
+        "p99": 68.693,
+        "first_motion": 643.347,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 17886.03,
+        "max_commit_us": 10994,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 385,
+        "steps": 751,
+        "over50": {
+          "frame_us": 943646,
+          "frames": 15,
+          "max_frame_us": 97371,
+          "max_physics_window_us": 47567,
+          "physics_window_us": 372871,
+          "steps": 39
+        },
+        "warmup": null,
+        "cache_hits": 114,
+        "prepared": 114,
+        "blocks_loaded": 1368,
+        "meshes": 704
+      },
+      "debris5": {
+        "fps": 28.5,
+        "p99": 63.129,
+        "first_motion": 437.603,
+        "moving_edit": 66.069,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 17667.56,
+        "max_commit_us": 5941,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 29,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 228,
+        "steps": 480,
+        "over50": {
+          "frame_us": 1172899,
+          "frames": 21,
+          "max_frame_us": 84737,
+          "max_physics_window_us": 41982,
+          "physics_window_us": 632412,
+          "steps": 60
+        },
+        "warmup": null,
+        "cache_hits": 57,
+        "prepared": 57,
+        "blocks_loaded": 688,
+        "meshes": 368
+      }
+    },
+    "A16 warm flag": {
+      "collapse": {
+        "fps": 26.48,
+        "p99": 98.398,
+        "first_motion": 594.759,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 19390.79,
+        "max_commit_us": 9374,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 212,
+        "steps": 479,
+        "over50": {
+          "frame_us": 1466953,
+          "frames": 20,
+          "max_frame_us": 130690,
+          "max_physics_window_us": 99782,
+          "physics_window_us": 826756,
+          "steps": 76
+        },
+        "warmup": {
+          "attempted": 175,
+          "outstanding": 0,
+          "ready": 175
+        },
+        "cache_hits": 57,
+        "prepared": 57,
+        "blocks_loaded": 880,
+        "meshes": 448
+      },
+      "debris5": {
+        "fps": 29.17,
+        "p99": 70.741,
+        "first_motion": 516.486,
+        "moving_edit": 59.079,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 18032.6,
+        "max_commit_us": 9203,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 31,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 234,
+        "steps": 481,
+        "over50": {
+          "frame_us": 887061,
+          "frames": 15,
+          "max_frame_us": 83013,
+          "max_physics_window_us": 49912,
+          "physics_window_us": 422408,
+          "steps": 43
+        },
+        "warmup": {
+          "attempted": 175,
+          "outstanding": 0,
+          "ready": 175
+        },
+        "cache_hits": 57,
+        "prepared": 57,
+        "blocks_loaded": 688,
+        "meshes": 368
+      }
+    },
+    "Mac reference": {
+      "collapse": {
+        "fps": 60.0,
+        "p99": 20.901,
+        "first_motion": 99.906,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 811.63,
+        "max_commit_us": 2183,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 568,
+        "steps": 568,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 86,
+        "prepared": 114,
+        "blocks_loaded": 1488,
+        "meshes": 752
+      },
+      "debris5": {
+        "fps": 60.0,
+        "p99": 23.67,
+        "first_motion": 184.729,
+        "moving_edit": 32.884,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 833.63,
+        "max_commit_us": 5954,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 32,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 480,
+        "steps": 480,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 960,
+        "meshes": 504
+      }
+    },
+    "Mac source reuse": {
+      "collapse": {
+        "fps": 60.0,
+        "p99": 19.86,
+        "first_motion": 99.891,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 893.73,
+        "max_commit_us": 890,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 35,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 561,
+        "steps": 561,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 85,
+        "prepared": 114,
+        "blocks_loaded": 1464,
+        "meshes": 752
+      },
+      "debris": {
+        "fps": 60.0,
+        "p99": 19.641,
+        "first_motion": 183.875,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 861.33,
+        "max_commit_us": 941,
+        "work": {
+          "debris_hits": 22,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 32,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 612,
+        "steps": 612,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 85,
+        "prepared": 114,
+        "blocks_loaded": 1464,
+        "meshes": 752
+      },
+      "debris5": {
+        "fps": 60.0,
+        "p99": 19.362,
+        "first_motion": 200.83,
+        "moving_edit": 33.424,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 848.03,
+        "max_commit_us": 928,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 33,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 480,
+        "steps": 480,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 928,
+        "meshes": 480
+      },
+      "edit": {
+        "fps": 60.0,
+        "p99": 19.15,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": 33.302,
+        "save": null,
+        "load": null,
+        "startup": 826.17,
+        "max_commit_us": 2511,
+        "work": {
+          "cuts": 68,
+          "repairs": 68
+        },
+        "frame_count": 481,
+        "steps": 481,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 1,
+        "blocks_loaded": 0,
+        "meshes": 0
+      },
+      "explore": {
+        "fps": 60.0,
+        "p99": 17.708,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 836.58,
+        "max_commit_us": 0,
+        "work": {},
+        "frame_count": 481,
+        "steps": 481,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 0,
+        "blocks_loaded": 810,
+        "meshes": 402
+      },
+      "save": {
+        "fps": 60.0,
+        "p99": 17.557,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": 33.294,
+        "save": 33.327,
+        "load": 66.616,
+        "startup": 849.4,
+        "max_commit_us": 317,
+        "work": {
+          "cuts": 30,
+          "loads": 30,
+          "saves": 30
+        },
+        "frame_count": 484,
+        "steps": 484,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 59,
+        "prepared": 60,
+        "blocks_loaded": 0,
+        "meshes": 0
+      },
+      "stream": {
+        "fps": 59.99,
+        "p99": 17.73,
+        "first_motion": null,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 835.19,
+        "max_commit_us": 0,
+        "work": {},
+        "frame_count": 481,
+        "steps": 481,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 0,
+        "prepared": 0,
+        "blocks_loaded": 6094,
+        "meshes": 3034
+      }
+    },
+    "Mac Godot Physics": {
+      "collapse": {
+        "fps": 59.97,
+        "p99": 19.432,
+        "first_motion": 100.444,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 831.44,
+        "max_commit_us": 1157,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 42,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 569,
+        "steps": 569,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 86,
+        "prepared": 114,
+        "blocks_loaded": 1344,
+        "meshes": 688
+      },
+      "debris": {
+        "fps": 59.97,
+        "p99": 19.47,
+        "first_motion": 183.923,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 859.96,
+        "max_commit_us": 1159,
+        "work": {
+          "debris_hits": 22,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 610,
+        "steps": 610,
+        "over50": {},
+        "warmup": null,
+        "cache_hits": 86,
+        "prepared": 114,
+        "blocks_loaded": 1392,
+        "meshes": 720
+      }
+    },
+    "Mac normal flag control": {
+      "collapse": {
+        "fps": 60.0,
+        "p99": 19.58,
+        "first_motion": 98.956,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 841.8,
+        "max_commit_us": 1052,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 575,
+        "steps": 575,
+        "over50": {},
+        "warmup": {},
+        "cache_hits": 86,
+        "prepared": 114,
+        "blocks_loaded": 1344,
+        "meshes": 688
+      },
+      "debris5": {
+        "fps": 60.0,
+        "p99": 18.592,
+        "first_motion": 200.894,
+        "moving_edit": 27.487,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 847.29,
+        "max_commit_us": 1145,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 29,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 480,
+        "steps": 480,
+        "over50": {},
+        "warmup": {},
+        "cache_hits": 29,
+        "prepared": 57,
+        "blocks_loaded": 920,
+        "meshes": 448
+      }
+    },
+    "Mac warm flag": {
+      "collapse": {
+        "fps": 60.0,
+        "p99": 19.764,
+        "first_motion": 99.032,
+        "moving_edit": null,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 860.01,
+        "max_commit_us": 3465,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 36,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "frame_count": 561,
+        "steps": 561,
+        "over50": {},
+        "warmup": {
+          "attempted": 175,
+          "outstanding": 0,
+          "ready": 175
+        },
+        "cache_hits": 114,
+        "prepared": 114,
+        "blocks_loaded": 1344,
+        "meshes": 688
+      },
+      "debris5": {
+        "fps": 60.0,
+        "p99": 18.805,
+        "first_motion": 184.187,
+        "moving_edit": 33.239,
+        "edit": null,
+        "save": null,
+        "load": null,
+        "startup": 818.36,
+        "max_commit_us": 872,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 32,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "frame_count": 480,
+        "steps": 480,
+        "over50": {},
+        "warmup": {
+          "attempted": 175,
+          "outstanding": 0,
+          "ready": 175
+        },
+        "cache_hits": 57,
+        "prepared": 57,
+        "blocks_loaded": 960,
+        "meshes": 504
+      }
+    }
+  },
+  "interactions": {
+    "A16": {
+      "ground": {
+        "cut_call_ms": 3.22,
+        "cut_publish_ms": 50.258,
+        "cut_sdf": 1.94741439819336,
+        "cut_y": 5.03188514709473,
+        "initial_sdf": -1.16447257995605,
+        "initial_y": 8.16446971893311,
+        "repair_call_ms": 0.642,
+        "repair_publish_ms": 65.881,
+        "repair_sdf": -1.37475442886353,
+        "repair_y": 8.38478946685791,
+        "restored_sdf": -1.37475442886353,
+        "restored_y": 8.38478946685791
+      },
+      "streaming": {
+        "far_ms": 277.126,
+        "loads": 840,
+        "meshes": 304,
+        "return_ms": 2278.489,
+        "unloads": 1728
+      },
+      "matched": 16,
+      "overlap": {
+        "blocks_loaded": 80,
+        "blocks_unloaded": 0,
+        "flight_metres": 4.17158508300781,
+        "frames": 17,
+        "meshes_built": 66,
+        "over_25_ms": 13,
+        "ray_calls": 17,
+        "ray_hits": 17,
+        "ray_total_ms": 1.051,
+        "ray_worst_ms": 0.086,
+        "total_ms": 566.014,
+        "worst_ms": 55.035
+      },
+      "save": 117.349
+    },
+    "Mac": {
+      "ground": {
+        "cut_call_ms": 0.174,
+        "cut_publish_ms": 21.948,
+        "cut_sdf": 1.94741439819336,
+        "cut_y": 5.03188514709473,
+        "initial_sdf": -1.16447257995605,
+        "initial_y": 8.16446971893311,
+        "repair_call_ms": 0.142,
+        "repair_publish_ms": 21.788,
+        "repair_sdf": -1.37475442886353,
+        "repair_y": 8.38478946685791,
+        "restored_sdf": -1.37475442886353,
+        "restored_y": 8.38478946685791
+      },
+      "streaming": {
+        "far_ms": 115.783,
+        "loads": 876,
+        "meshes": 340,
+        "return_ms": 300.195,
+        "unloads": 1794
+      },
+      "matched": 16,
+      "overlap": {
+        "blocks_loaded": 80,
+        "blocks_unloaded": 0,
+        "flight_metres": 1.16633605957031,
+        "frames": 8,
+        "meshes_built": 68,
+        "over_25_ms": 0,
+        "ray_calls": 8,
+        "ray_hits": 8,
+        "ray_total_ms": 0.055,
+        "ray_worst_ms": 0.011,
+        "total_ms": 136.38,
+        "worst_ms": 19.452
+      },
+      "save": 49.996
+    },
+    "Mac Godot Physics": {
+      "ground": {
+        "cut_call_ms": 0.17,
+        "cut_publish_ms": 10.785,
+        "cut_sdf": 1.99024820327759,
+        "cut_y": 5.00041198730469,
+        "initial_sdf": -1.16447257995605,
+        "initial_y": 8.16447257995605,
+        "repair_call_ms": 0.152,
+        "repair_publish_ms": 20.088,
+        "repair_sdf": -1.34834551811218,
+        "repair_y": 8.35723876953125,
+        "restored_sdf": -1.34834551811218,
+        "restored_y": 8.35723876953125
+      },
+      "streaming": {
+        "far_ms": 114.237,
+        "loads": 876,
+        "meshes": 340,
+        "return_ms": 285.286,
+        "unloads": 1722
+      },
+      "matched": 16,
+      "overlap": {
+        "blocks_loaded": 80,
+        "blocks_unloaded": 72,
+        "flight_metres": 0.999614715576172,
+        "frames": 7,
+        "meshes_built": 68,
+        "over_25_ms": 0,
+        "ray_calls": 7,
+        "ray_hits": 7,
+        "ray_total_ms": 0.061,
+        "ray_worst_ms": 0.01,
+        "total_ms": 120.414,
+        "worst_ms": 24.91
+      },
+      "save": 49.619
+    }
+  },
+  "motion_columns": [
+    "passed",
+    "bodies",
+    "max_first_m",
+    "max_unexplained_up_m",
+    "max_rise_m",
+    "skew_ticks",
+    "errors"
+  ],
+  "motion": {
+    "gate22J": {
+      "away1": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        37,
+        0.046877,
+        0.032242,
+        0.077213,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        40,
+        0.047284,
+        0.031952,
+        0.076717,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        38,
+        0.046877,
+        0.032242,
+        0.076702,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046219,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046219,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.045298,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074249,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.046877,
+        0.032242,
+        0.074223,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.047284,
+        0.031952,
+        0.074245,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.047284,
+        0.031952,
+        0.074131,
+        0,
+        []
+      ],
+      "ten0": [
+        true,
+        55,
+        0.081037,
+        0.06669,
+        0.205137,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.083368,
+        0.069475,
+        0.209129,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.083766,
+        0.067774,
+        0.202822,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039598,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039312,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039598,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039742,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.035167,
+        0.055033,
+        0.04067,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.03948,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ]
+    },
+    "gate22G": {
+      "away1": [
+        true,
+        5,
+        0.005436,
+        0.000453,
+        0.030018,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.005436,
+        0.007826,
+        0.027813,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.005434,
+        0.000435,
+        0.015118,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.005434,
+        0.00043,
+        0.0152,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.005434,
+        0.000433,
+        0.015186,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.005434,
+        0.000434,
+        0.015167,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        37,
+        0.005436,
+        0.007228,
+        0.092083,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        37,
+        0.005436,
+        0.007572,
+        0.090366,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        39,
+        0.005436,
+        0.010216,
+        0.087219,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.005436,
+        0.007793,
+        0.026649,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.005436,
+        0.00642,
+        0.030516,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.005436,
+        0.006734,
+        0.030014,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.005436,
+        0.000448,
+        0.030048,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.005436,
+        0.000453,
+        0.029602,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.005436,
+        0.000488,
+        0.030228,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.005436,
+        0.008575,
+        0.026192,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.005436,
+        0.007458,
+        0.030352,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.005436,
+        0.007458,
+        0.030352,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.005436,
+        0.00626,
+        0.086857,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.005436,
+        0.010453,
+        0.08717,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.005436,
+        0.007217,
+        0.086811,
+        0,
+        []
+      ],
+      "ten0": [
+        true,
+        55,
+        0.005436,
+        0.01155,
+        0.186197,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.005436,
+        0.012153,
+        0.186008,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.005436,
+        0.011578,
+        0.199703,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.005436,
+        0.006603,
+        0.029613,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.005436,
+        0.006603,
+        0.023542,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.005436,
+        0.005421,
+        0.027327,
+        0,
+        []
+      ]
+    },
+    "final22J": {
+      "away1": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037659,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        37,
+        0.047004,
+        0.040462,
+        0.076965,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        37,
+        0.046877,
+        0.032242,
+        0.077206,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        37,
+        0.046973,
+        0.03196,
+        0.077175,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046329,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046329,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046219,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074242,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.047284,
+        0.031952,
+        0.074177,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.047225,
+        0.032043,
+        0.07431,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.047004,
+        0.032326,
+        0.074322,
+        0,
+        []
+      ],
+      "ten0": [
+        true,
+        55,
+        0.082292,
+        0.067921,
+        0.203623,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.081306,
+        0.066332,
+        0.20112,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.081994,
+        0.067505,
+        0.198952,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ]
+    },
+    "final22G": {
+      "away1": [
+        true,
+        5,
+        0.005436,
+        0.000457,
+        0.02972,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.005436,
+        0.008744,
+        0.025883,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.005434,
+        0.000433,
+        0.015217,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.005434,
+        0.000435,
+        0.015118,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.005434,
+        0.000435,
+        0.015194,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.005434,
+        0.000433,
+        0.015217,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        38,
+        0.005436,
+        0.005105,
+        0.091579,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        38,
+        0.005436,
+        0.005105,
+        0.091843,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        37,
+        0.005436,
+        0.00626,
+        0.091007,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.005436,
+        0.00642,
+        0.030397,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.005436,
+        0.00642,
+        0.030397,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.005436,
+        0.00642,
+        0.030397,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.005436,
+        0.000475,
+        0.030014,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.005436,
+        0.000483,
+        0.029972,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.005436,
+        0.000483,
+        0.029972,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.005436,
+        0.008749,
+        0.026978,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.005436,
+        0.007427,
+        0.029074,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.005436,
+        0.008749,
+        0.026978,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.005436,
+        0.007412,
+        0.086872,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.005436,
+        0.009997,
+        0.087154,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.005436,
+        0.00626,
+        0.086903,
+        0,
+        []
+      ],
+      "ten0": [
+        false,
+        55,
+        0.005436,
+        0.010235,
+        0.331341,
+        0,
+        [
+          "SaltBase rose 0.3313 m above release > 0.25 m"
+        ]
+      ],
+      "ten1": [
+        true,
+        55,
+        0.005436,
+        0.010105,
+        0.213034,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.005436,
+        0.010081,
+        0.186127,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.005436,
+        0.008385,
+        0.034958,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.005436,
+        0.007281,
+        0.033764,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.005436,
+        0.007826,
+        0.027813,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.005436,
+        0.006603,
+        0.023542,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.005436,
+        0.006603,
+        0.023542,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.005436,
+        0.006821,
+        0.03228,
+        0,
+        []
+      ]
+    },
+    "after22J": {
+      "away1": [
+        true,
+        5,
+        0.04687,
+        0.032154,
+        0.074085,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.039582,
+        0.026896,
+        0.037178,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        37,
+        0.046981,
+        0.032303,
+        0.077301,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        37,
+        0.046973,
+        0.040462,
+        0.077175,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        37,
+        0.046933,
+        0.035987,
+        0.076683,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.033013,
+        0.032311,
+        0.046329,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046329,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.033013,
+        0.027163,
+        0.046219,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.046863,
+        0.032154,
+        0.074146,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039598,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.035167,
+        0.035386,
+        0.03948,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.046877,
+        0.032242,
+        0.074291,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.046877,
+        0.032242,
+        0.074299,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.047004,
+        0.032326,
+        0.074322,
+        0,
+        []
+      ],
+      "ten0": [
+        true,
+        55,
+        0.082286,
+        0.066509,
+        0.205793,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.081306,
+        0.066332,
+        0.20112,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.08215,
+        0.066398,
+        0.191055,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039598,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.035167,
+        0.056309,
+        0.040083,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.039873,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.035167,
+        0.026745,
+        0.040083,
+        0,
+        []
+      ]
+    },
+    "after22G": {
+      "away1": [
+        true,
+        5,
+        0.005436,
+        0.000449,
+        0.029381,
+        0,
+        []
+      ],
+      "away2": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "away3": [
+        true,
+        7,
+        0.005434,
+        0.000433,
+        0.015217,
+        0,
+        []
+      ],
+      "bridge0": [
+        true,
+        7,
+        0.005434,
+        0.000433,
+        0.015217,
+        0,
+        []
+      ],
+      "bridge1": [
+        true,
+        7,
+        0.005434,
+        0.000434,
+        0.01519,
+        0,
+        []
+      ],
+      "bridge2": [
+        true,
+        7,
+        0.005434,
+        0.000435,
+        0.015194,
+        0,
+        []
+      ],
+      "cas0": [
+        true,
+        40,
+        0.005436,
+        0.009679,
+        0.08968,
+        0,
+        []
+      ],
+      "cas1": [
+        true,
+        37,
+        0.005436,
+        0.008266,
+        0.091316,
+        0,
+        []
+      ],
+      "cas2": [
+        true,
+        37,
+        0.005436,
+        0.008266,
+        0.09,
+        0,
+        []
+      ],
+      "court0": [
+        true,
+        9,
+        0.005436,
+        0.00642,
+        0.030397,
+        0,
+        []
+      ],
+      "court1": [
+        true,
+        9,
+        0.005436,
+        0.008247,
+        0.037346,
+        0,
+        []
+      ],
+      "court2": [
+        true,
+        9,
+        0.005436,
+        0.007723,
+        0.037825,
+        0,
+        []
+      ],
+      "foot0": [
+        true,
+        5,
+        0.005436,
+        0.000475,
+        0.030014,
+        0,
+        []
+      ],
+      "foot1": [
+        true,
+        5,
+        0.005436,
+        0.000454,
+        0.029655,
+        0,
+        []
+      ],
+      "foot2": [
+        true,
+        5,
+        0.005436,
+        0.000478,
+        0.029629,
+        0,
+        []
+      ],
+      "gate0": [
+        true,
+        9,
+        0.005436,
+        0.008749,
+        0.026978,
+        0,
+        []
+      ],
+      "gate1": [
+        true,
+        9,
+        0.005436,
+        0.008749,
+        0.026978,
+        0,
+        []
+      ],
+      "gate2": [
+        true,
+        9,
+        0.005436,
+        0.007412,
+        0.031305,
+        0,
+        []
+      ],
+      "six0": [
+        true,
+        34,
+        0.005436,
+        0.007245,
+        0.08717,
+        0,
+        []
+      ],
+      "six1": [
+        true,
+        34,
+        0.005436,
+        0.007535,
+        0.082497,
+        0,
+        []
+      ],
+      "six2": [
+        true,
+        34,
+        0.005436,
+        0.009497,
+        0.080078,
+        0,
+        []
+      ],
+      "ten0": [
+        true,
+        55,
+        0.005436,
+        0.009308,
+        0.237122,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.005436,
+        0.010762,
+        0.186068,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.005436,
+        0.012143,
+        0.212603,
+        0,
+        []
+      ],
+      "top0": [
+        true,
+        9,
+        0.005436,
+        0.008314,
+        0.032078,
+        0,
+        []
+      ],
+      "top1": [
+        true,
+        9,
+        0.005436,
+        0.00726,
+        0.027006,
+        0,
+        []
+      ],
+      "top2": [
+        true,
+        9,
+        0.005436,
+        0.008719,
+        0.029488,
+        0,
+        []
+      ],
+      "tower0": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "tower1": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "tower2": [
+        true,
+        9,
+        0.005436,
+        0.0106,
+        0.032553,
+        0,
+        []
+      ],
+      "wall0": [
+        true,
+        9,
+        0.005436,
+        0.006603,
+        0.023542,
+        0,
+        []
+      ],
+      "wall1": [
+        true,
+        9,
+        0.005436,
+        0.007673,
+        0.025385,
+        0,
+        []
+      ],
+      "wall2": [
+        true,
+        9,
+        0.005436,
+        0.007184,
+        0.036222,
+        0,
+        []
+      ]
+    },
+    "traceSalt": {
+      "ten0": [
+        true,
+        55,
+        0.005436,
+        0.007847,
+        0.185997,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.005436,
+        0.012003,
+        0.185997,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.005436,
+        0.010599,
+        0.185999,
+        0,
+        []
+      ],
+      "ten3": [
+        true,
+        55,
+        0.005436,
+        0.014626,
+        0.186077,
+        0,
+        []
+      ],
+      "ten4": [
+        true,
+        55,
+        0.005436,
+        0.010056,
+        0.211529,
+        0,
+        []
+      ],
+      "ten5": [
+        true,
+        55,
+        0.005436,
+        0.010448,
+        0.185991,
+        0,
+        []
+      ]
+    },
+    "extra22": {
+      "ten0": [
+        true,
+        55,
+        0.005436,
+        0.007915,
+        0.186193,
+        0,
+        []
+      ],
+      "ten1": [
+        true,
+        55,
+        0.005436,
+        0.012058,
+        0.186193,
+        0,
+        []
+      ],
+      "ten2": [
+        true,
+        55,
+        0.005436,
+        0.011559,
+        0.19615,
+        0,
+        []
+      ],
+      "ten3": [
+        true,
+        55,
+        0.005436,
+        0.013607,
+        0.186176,
+        0,
+        []
+      ],
+      "ten4": [
+        false,
+        55,
+        0.005436,
+        0.008914,
+        0.265587,
+        0,
+        [
+          "SaltBase rose 0.2656 m above release > 0.25 m"
+        ]
+      ],
+      "ten5": [
+        false,
+        55,
+        0.005436,
+        0.008594,
+        0.773945,
+        0,
+        [
+          "RavenStave0 rose 0.7739 m above release > 0.25 m"
+        ]
+      ]
+    }
+  }
+}

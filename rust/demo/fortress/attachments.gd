@@ -31,7 +31,9 @@ static func _split(trim: MeshInstance3D, fields: Array, holders: Array[Node3D]) 
 	var owners := _owners(trim.get_meta("points"), fields)
 	var ends: PackedInt32Array = trim.get_meta("ends")
 	var original: ArrayMesh = trim.get_meta("original")
-	var arrays := original.surface_get_arrays(0)
+	# Share packed vertex channels, but never replace the original index
+	# channel when a holder receives just part of the trim.
+	var arrays: Array = original.get_meta("joinery_arrays").duplicate()
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	var groups := {}
 	var first := 0

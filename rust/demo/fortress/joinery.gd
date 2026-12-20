@@ -33,7 +33,13 @@ func begin(part: MeshInstance3D) -> void:
 func end() -> void:
 	_tool.generate_normals()
 	_tool.index()
-	var trim := _child("Joinery", _tool.commit(), _finish.trim)
+	# Keep the CPU arrays with the original mesh. Fetching them back from
+	# the rendering server can stall the entire physics handoff on Vulkan.
+	var arrays := _tool.commit_to_arrays()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.set_meta("joinery_arrays", arrays)
+	var trim := _child("Joinery", mesh, _finish.trim)
 	trim.set_meta("original", trim.mesh)
 	trim.set_meta("points", _points)
 	trim.set_meta("ends", _ends)

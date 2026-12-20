@@ -30,6 +30,54 @@ var _initial_terrain := {}
 var _initial_workers := {}
 var _row_bytes := 0
 
+# From the first physics_frame to process_frame. Includes script callbacks,
+# simulation and waits in that window. Render timers can overlap this interval.
+class PhysicsFrames:
+	var _start := -1
+	var _steps := 0
+	var _elapsed := 0
+	var by_steps := {}
+	var over_50 := {}
+
+	func _physics() -> void:
+		tick(Time.get_ticks_usec())
+
+	func _process() -> void:
+		end_ticks(Time.get_ticks_usec())
+
+	func tick(now: int) -> void:
+		if _start < 0:
+			_start = now
+		_steps += 1
+
+	func end_ticks(now: int) -> void:
+		if _start >= 0:
+			_elapsed += now - _start
+			_start = -1
+
+	func _add(bucket: Dictionary, frame_us: int) -> void:
+		if bucket.is_empty():
+			bucket.merge({"frames": 0, "steps": 0, "frame_us": 0, "physics_window_us": 0,
+				"max_frame_us": 0, "max_physics_window_us": 0})
+		bucket.frames += 1
+		bucket.steps += _steps
+		bucket.frame_us += frame_us
+		bucket.physics_window_us += _elapsed
+		bucket.max_frame_us = maxi(bucket.max_frame_us, frame_us)
+		bucket.max_physics_window_us = maxi(bucket.max_physics_window_us, _elapsed)
+
+	func record(frame_us: int) -> void:
+		if not by_steps.has(_steps):
+			by_steps[_steps] = {}
+		_add(by_steps[_steps], frame_us)
+		if frame_us > 50000:
+			_add(over_50, frame_us)
+		_steps = 0
+		_elapsed = 0
+
+
+var _physics_frames := PhysicsFrames.new()
+
 
 func configure(view: Viewport, card: String) -> void:
 	_viewport = view.get_viewport_rid()
@@ -77,6 +125,8 @@ func storage_bytes() -> int:
 func begin(world, now: int) -> void:
 	begin_us = now
 	_last_us = now
+	world.get_tree().physics_frame.connect(_physics_frames._physics)
+	world.get_tree().process_frame.connect(_physics_frames._process)
 	_first_draw = Engine.get_frames_drawn()
 	_initial_terrain = world.terrain.get_statistics()
 	_initial_workers = RivenVolume.worker_stats()
@@ -85,6 +135,7 @@ func begin(world, now: int) -> void:
 
 func frame(world, now: int, phase: String) -> void:
 	var elapsed := (now - _last_us) * .001
+	_physics_frames.record(now - _last_us)
 	_last_us = now
 	if _phase != phase:
 		_end_phase()
@@ -253,6 +304,8 @@ static func worker_window(before: Dictionary, after: Dictionary, seconds: float)
 
 
 func finish(world) -> Dictionary:
+	world.get_tree().physics_frame.disconnect(_physics_frames._physics)
+	world.get_tree().process_frame.disconnect(_physics_frames._process)
 	var last_workers := RivenVolume.worker_stats()
 	_end_phase()
 	# Sort work windows only after sampling stops. Preserve each collapse
@@ -286,6 +339,7 @@ func finish(world) -> Dictionary:
 		"viewport": str(world.get_viewport().size), "godot": Engine.get_version_info().string,
 		"cpu": OS.get_processor_name(), "logical_cpus": OS.get_processor_count(), "host_cpus": _host_cpus,
 		"physics_backend": world.get_world_3d().direct_space_state.get_class(),
+		"physics_windows": {"by_steps": _physics_frames.by_steps, "over_50_ms": _physics_frames.over_50},
 		"godot_worker_limit": ProjectSettings.get_setting_with_override("threading/worker_pool/max_threads"),
 		"gpu_utilization_file": _gpu_file, "vsync_mode": DisplayServer.window_get_vsync_mode(),
 		"max_fps": Engine.max_fps, "wall_seconds": elapsed, "frames": frames.size(),

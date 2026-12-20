@@ -35,9 +35,24 @@ var _original := PackedFloat32Array()
 var _relative_masses := PackedFloat32Array()
 var _removed := {}
 var _cold := {}
+var _sources := {}
 var _footprint := {}
 var _states := {}
 var _preview: Preview
+
+
+## The district owns immutable authored meshes. Keep the identity check
+## separate from graph state so an edited field never becomes a template.
+func preparation_source(mesh: Mesh, scale: Vector3, id: String) -> RivenVolume:
+	var key: Array = _sources.get(id, [])
+	if key.is_empty() or key[0] != mesh.get_instance_id() or key[1] != scale:
+		return null
+	return _cold[id][0]
+
+
+func _mesh_changed(id: String, instance: int) -> void:
+	if _sources.has(id) and _sources[id][0] == instance:
+		_sources.erase(id)
 
 
 func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
@@ -49,6 +64,7 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 	_by_piece.clear()
 	_original.clear()
 	_cold.clear()
+	_sources.clear()
 	_footprint.clear()
 	for key in pieces:
 		_index[key] = ids.size()
@@ -60,6 +76,10 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 		var scale := part.global_transform.basis.get_scale()
 		var pose := part.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / scale), Vector3.ZERO)
 		_cold[key] = [RivenVolume.contact_source(part.mesh, scale, CONTACT_PITCH), pose, material]
+		_sources[key] = [part.mesh.get_instance_id(), scale]
+		var invalidate := _mesh_changed.bind(key, part.mesh.get_instance_id())
+		if not part.mesh.changed.is_connected(invalidate):
+			part.mesh.changed.connect(invalidate, CONNECT_ONE_SHOT)
 	for key in pieces:
 		var part: MeshInstance3D = pieces[key]
 		if part.get_meta("foundation", false):

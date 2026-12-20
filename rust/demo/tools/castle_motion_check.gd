@@ -276,6 +276,7 @@ func _note_releases(_source: String = "") -> void:
 			"initial_linear": velocity, "initial_angular": host.angular_velocity,
 			"angular": host.angular_velocity, "first_contact": {}, "first_motion": {}, "first_step": {}, "partners": {},
 			"worst_step": {}, "worst_rotation": {}, "worst_upward": {},
+			"highest": {}, "fastest_ascent": {}, "ascent_speed": 0.0,
 			"lowest": center, "deepest": {}, "deepest_metres": 0.0, "deep_ticks": 0,
 			"missing_coverage_ticks": 0, "first_missing_coverage": {}, "escape": {},
 			"release_tick": _tick, "release": center, "previous": center, "velocity": velocity,
@@ -392,7 +393,14 @@ func _sample() -> void:
 		if error > record.step_error:
 			record.step_error = error
 			record.worst_step = sample.duplicate(true)
-		record.rise = maxf(record.rise, center.y - record.release.y)
+		# A piece may roll or be launched long after the largest solver
+		# correction. Retain the actual ascent and apex for those failures.
+		if center.y - record.release.y > record.rise:
+			record.rise = center.y - record.release.y
+			record.highest = sample
+		if velocity.y > record.ascent_speed:
+			record.ascent_speed = velocity.y
+			record.fastest_ascent = sample
 		record.fall = maxf(record.fall, record.release.y - center.y)
 		if rotation_deg > record.rotation_step:
 			record.rotation_step = rotation_deg

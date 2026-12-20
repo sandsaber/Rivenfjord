@@ -320,6 +320,16 @@ class BenchmarkGuard(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             plotter.read([self.root / "candidate-edit-smooth-1920x1080-1.json"])
 
+    def test_template_warmup_must_be_requested_and_recorded(self):
+        with patch.object(sys, "argv", [str(script), "--warm-templates", "--output", str(self.root)]):
+            args = bench.options()
+        self.assertIn("--warm-templates", bench.command(args, "edit", "1920x1080", self.root))
+        report = self.valid_report("edit")
+        with self.assertRaisesRegex(ValueError, "template warmup"):
+            bench.validate(args, report, "COAST PASS edit ", "edit", "1920x1080", 0)
+        report["template_warmup"] = {"attempted": 175, "ready": 175, "outstanding": 0}
+        bench.validate(args, report, "COAST PASS edit ", "edit", "1920x1080", 0)
+
     def test_a_frame_cap_reaches_the_game_and_is_checked(self):
         argv = [str(script), "--frame-cap", "60", "--output", str(self.root)]
         with patch.object(sys, "argv", argv):

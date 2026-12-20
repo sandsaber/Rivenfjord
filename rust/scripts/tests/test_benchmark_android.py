@@ -119,6 +119,16 @@ class Preset(unittest.TestCase):
 
 
 class Arguments(unittest.TestCase):
+    def test_template_warmup_has_to_match_the_request(self):
+        args = argparse.Namespace(**dict(vars(ARGS), warm_templates=True))
+        self.assertIn("--warm-templates", android.user_args(args, "explore"))
+        with self.assertRaisesRegex(ValueError, "template warmup"):
+            android.validate(args, report(), LOG, "explore")
+        warm = report(template_warmup={"attempted": 175, "ready": 175, "outstanding": 0})
+        android.validate(args, warm, LOG, "explore")
+        with self.assertRaisesRegex(ValueError, "template warmup"):
+            android.validate(ARGS, warm, LOG, "explore")
+
     def test_a_workload_is_asked_as_on_the_desktop_and_its_report_logged(self):
         self.assertEqual(android.user_args(ARGS, "edit"),
                          ["--coast-bench", "--scenario=edit", "--seconds=30", "--warmup=2",

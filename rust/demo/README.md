@@ -48,6 +48,12 @@ multithreaded. The [Galaxy A16 measurements](../docs/GOAL_2_1.md)
 include both gameplay and the extra startup time. Recheck that setting
 on the devices you ship. The add-on does not change host project settings.
 
+To try preparing intact castle fields while the terrain loads, pass
+`-- --warm-templates` to the demo. This is optional. Only the undamaged
+source geometry is reusable. The actual impact, ground, remaining
+supports and movement still determine the break. See the
+[template benchmark](../docs/COAST_BENCH.md#measure-template-preparation).
+
 The demo also takes from the machine how much it asks of it: a quality
 profile, `low`, `medium` or `high`, chosen in `quality.gd` from the threads
 the machine gives the game (the count the pool is taken from, with the CPU

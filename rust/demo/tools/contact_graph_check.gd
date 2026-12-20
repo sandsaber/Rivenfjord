@@ -194,6 +194,30 @@ func _incremental(f: Candidate, g: Candidate) -> void:
 		_check(not graph.commit_preview(doomed) and graph.unsupported_groups().is_empty(), "free invalidates preview")
 
 
+func _source_cache() -> void:
+	var mesh: Mesh = pieces.F.mesh
+	var source := graph.preparation_source(mesh, Vector3.ONE, "F")
+	_check(source != null and not source.is_ready(), "contact input has no eager voxel field")
+	_check(not graph.preparation_source(mesh, Vector3.ONE * 2, "F")
+		and not graph.preparation_source(pieces.A.mesh, Vector3.ONE, "F"), "reject a different scale or resource")
+	var field := source.fork_preparation(0.25, 2, false, true)
+	_check(field != null, "dispatch immutable geometry")
+	if not field:
+		return
+	var status := field.poll_wait(50000)
+	while status == 0:
+		await process_frame
+		status = field.poll_wait(50000)
+	var direct := _volume("F")
+	_check(status == 1 and direct and direct.stats().cache_hit and field.prepared_data() == direct.prepared_data()
+		and field.delta() == direct.delta(), "prepared field and archive match direct extraction")
+	_check(not source.is_ready() and not field.fork_preparation(0.25, 2, false, false),
+		"only an immutable contact input can start a bake")
+	mesh.emit_changed()
+	_check(not graph.preparation_source(mesh, Vector3.ONE, "F"), "a changed mesh invalidates its bake input")
+	graph.build(pieces)
+
+
 func _run() -> void:
 	print("Backend ", root.world_3d.direct_space_state.get_class())
 	_piece("F", Vector3.ZERO, [])
@@ -203,6 +227,7 @@ func _run() -> void:
 	_piece("C", Vector3(6, 2, 0), ["G"])
 	_piece("D", Vector3(6, 4, 0), ["C"])
 	graph.build(pieces)
+	await _source_cache()
 	_check(graph.unsupported_groups().is_empty(), "initial supports")
 	var f := _cut("F")
 	var g := _cut("G")

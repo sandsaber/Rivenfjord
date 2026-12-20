@@ -64,6 +64,7 @@ var profile := ""
 var run: Node
 var stable := 0
 var _loading_updates := 0
+var template_warmup := {}
 var save_failed := false
 var journal: Dictionary = {}
 
@@ -493,6 +494,8 @@ func _process(delta: float) -> void:
 		# Compiling shaders on the first frame can exhaust the wall-clock
 		# timeout before the terrain has had a chance to publish any tiles.
 		_loading_updates += 1
+		if args.has("--warm-templates"):
+			fortress.warm_templates()
 		var timed_out := elapsed > 15000 and _loading_updates >= 60
 		if timed_out and terrain.get_mesh_block_count() == 0:
 			push_error("No terrain appeared during initial streaming")
@@ -500,6 +503,9 @@ func _process(delta: float) -> void:
 			stop(1)
 			return
 		if (stable >= 5 and not fortress.is_busy()) or timed_out:
+			if args.has("--warm-templates"):
+				template_warmup = fortress.finish_warmup()
+				print("TEMPLATES ", template_warmup)
 			print("PLAYING ",elapsed, " ms, blocks ",terrain.debug_get_data_block_count()," meshes ",terrain.get_mesh_block_count())
 			if _warm_effects:
 				_warm_effects.free()

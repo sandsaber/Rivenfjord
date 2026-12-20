@@ -177,7 +177,37 @@ of their own and refuses to average them with uncapped ones. Without a cap
 the same publication takes a few frames of about a millisecond each and
 hides. The legacy route takes no cap: the harness refuses the combination.
 
+### Measure template preparation
+
+Run `godot --headless --path demo --script res://tools/template_bench.gd`
+in a fresh process with a release extension. The test visits the ten
+benchmark supports first and then the rest of the castle. It checks
+serialized identity after cache reuse and after loading the saved field.
+Times exclude graph setup, serialization and disk I/O. The sample and
+joinery counters count packed arrays only. They exclude geometry trees,
+resource objects, transient copies and GPU memory.
+
+Both runners accept `--warm-templates`. The demo also accepts the same
+switch after Godot's `--` separator. This opt-in experiment schedules
+up to four field preparations at a time during the normal loading screen.
+It does not wait for them before starting play. Check
+`template_warmup.attempted`, `ready` and `outstanding` at scene entry.
+`ready` counts completed requests, including cache hits. An empty object
+means the option was off. Compare startup, cold cuts, steady play and
+the route without any damage. Keep both output folders.
+
 ### Motion window for collapse and debris
+
+The `physics_windows.by_steps` entries group measured frame intervals
+by the number of physics ticks in each. Sum `frames` to check coverage
+and `frame_us` to check elapsed time. The `over_50_ms` entry covers only
+intervals strictly longer than 50 ms and is empty when there are none.
+In each group, `physics_window_us` sums wall time from the first
+`physics_frame` signal to the following `process_frame` signal. Frames
+with no ticks contribute zero. This includes callbacks, solver work and
+waiting. The GPU and render timers can overlap this window. Adding those
+timers to the window would double-count time. The two maximum fields
+can come from different frames.
 
 The driver measures at least three seconds after the last observed
 structural release, including during drain. Copy the same workload to

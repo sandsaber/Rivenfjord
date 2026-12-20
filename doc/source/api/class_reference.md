@@ -58,6 +58,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `finish_gpu(values: PackedFloat32Array) -> bool`
 - `fork_delta(bytes: PackedByteArray) -> RivenVolume`
 - `fork_edit() -> RivenVolume`
+- `fork_preparation(pitch: float, margin: int, adaptive: bool, threaded: bool) -> RivenVolume`
 - `get_mode() -> int`
 - `ground_status(terrain: VoxelLodTerrain) -> int`
 - `impact_response(material: int, mass_kg: float, closing_m_s: float, limit_m: float) -> Dictionary`

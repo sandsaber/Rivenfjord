@@ -97,6 +97,8 @@ def user_args(args, scenario):
              f"--warmup={args.warmup}", f"--mode={args.mode}", "--log-report"]
     if args.profile != "auto":
         extra.append(f"--profile={args.profile}")
+    if getattr(args, "warm_templates", False):
+        extra.append("--warm-templates")
     if args.frame_cap:
         extra.append(f"--fps-cap={args.frame_cap}")
     return extra
@@ -143,6 +145,8 @@ def validate(args, data, log, scenario):
     """
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON report object")
+    if bool(data.get("template_warmup")) != getattr(args, "warm_templates", False):
+        raise ValueError("Unexpected template warmup mode")
     if data.get("software_renderer") or "COAST SOFTWARE " in log:
         raise ValueError("A software viewport cannot establish GPU performance")
     if f"COAST PASS {scenario} " not in log or re.search(ERRORS, log):
@@ -190,6 +194,7 @@ def options():
                         help="What the demo asks of the device; auto is what it picks for itself")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--warmup", type=float, default=2)
+    parser.add_argument("--warm-templates", action="store_true", help="Prepare district templates during initial loading")
     parser.add_argument("--endurance-seconds", type=float, default=600)
     parser.add_argument("--cooldown", type=float, default=45,
                         help="Seconds to wait between trials, for the device to cool; never before the first")

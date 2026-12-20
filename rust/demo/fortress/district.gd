@@ -10,6 +10,9 @@ const LAYER := 8
 const CENTER := Vector3(-65, 24, -54)
 const MATERIALS := ["stone", "wood", "brick", "concrete", "metal", "glass"]
 const MAX_JOBS := 10
+const PITCH := 0.25
+const MARGIN := 2
+const WARM_JOBS := 4
 
 signal changed
 signal failed(reason: String)
@@ -20,6 +23,9 @@ var debris := Debris.new()
 var citadel := Citadel.new()
 var _graph := Structure.new()
 var _terrain: WeakRef
+var _warm_index := 0
+var _warming: Array[RivenVolume] = []
+var _warmed := 0
 # Layout 1 keeps the original meshes so existing volume deltas still match.
 var _layout := 2
 # Bounded lookahead for a player who stays near a structure. Actual
@@ -123,8 +129,9 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.layer = LAYER
 	part.managed = true
 	part.coordinated = true
-	part.pitch = 0.25
-	part.margin = 2
+	part.preparation_source = _graph.preparation_source.bind(id)
+	part.pitch = PITCH
+	part.margin = MARGIN
 	part.tiles_per_frame = 12
 	part.apply_budget_us = 650
 	part.material_id = debris.substrates[id]
@@ -709,6 +716,34 @@ func _physics_process(delta: float) -> void:
 			_crushing = ""
 			_recheck = true
 		return
+
+
+## Optional, only during initial loading. Populate the shared Rust template
+## cache without touching actor phases, support, terrain or the debris pool.
+func warm_templates() -> void:
+	if not _resident or _loading_error or not _pending.is_empty():
+		return
+	for i in range(_warming.size() - 1, -1, -1):
+		var status := _warming[i].poll()
+		if status != 0:
+			_warmed += int(status == 1)
+			_warming.remove_at(i)
+	while _warming.size() < WARM_JOBS and _warm_index < _graph.ids.size():
+		var id: String = _graph.ids[_warm_index]
+		_warm_index += 1
+		var part: MeshInstance3D = _pieces[id]
+		var source := _graph.preparation_source(part.mesh, part.global_basis.get_scale(), id)
+		if source and source.has_method("fork_preparation"):
+			var field := source.fork_preparation(PITCH, MARGIN, true, true)
+			if not field:
+				break
+			_warming.append(field)
+
+
+func finish_warmup() -> Dictionary:
+	var counts := {"attempted": _warm_index, "ready": _warmed, "outstanding": _warming.size()}
+	_warming.clear()
+	return counts
 
 
 func _process(_delta: float) -> void:

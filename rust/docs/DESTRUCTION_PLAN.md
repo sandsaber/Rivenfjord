@@ -17,8 +17,9 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 is still open on mobile.** Start with the [new measurements
-and continuation notes](GOAL_2_1.md). The [stage 2 report](CASTLE_HANDOFF.md)
+**Stage 2.1 is still open on mobile.** Start with the [template and
+frame timings](TEMPLATE_REUSE.md) and [initial measurements](GOAL_2_1.md).
+The [stage 2 report](CASTLE_HANDOFF.md)
 records the earlier queue and activation behaviour. The [stage 1 report](CASTLE_CONTACT.md)
 retains the independent baseline. Keep the 64-member pool limit and the
 original movement gates.
@@ -278,6 +279,20 @@ old saves.
 
 Depends on 2–3.
 
+- Prototype reusable local weaknesses alongside the immutable template.
+  Store candidate mortar seams, grain directions or bond strengths in
+  model coordinates. A stable world seed, piece ID and local coordinate
+  can vary strengths across instances without storing a separate break
+  pattern for every object. Persist the seed and algorithm version.
+  A repair must replace or invalidate affected bonds. At impact, use
+  current material, remaining contacts, load, hit direction and energy
+  to decide which bonds fail. Recompute connectivity on the edited field.
+  Avoid predetermined islands, transforms or launch velocities.
+- Check the same seed across save, load and worker counts. Compare
+  different seeds under the same load, then vary the hit position,
+  undercut a support and repair it. A variation must never break an
+  intact unloaded object or keep cut material attached. Measure template
+  bytes, first use, sustained edits and traversal with no damage.
 - Replace equal load division with a bounded local solver. Begin with
   compression, cantilever moments and centre-of-mass projection onto
   surviving contacts. Add shear, tension, torsion and fatigue only with

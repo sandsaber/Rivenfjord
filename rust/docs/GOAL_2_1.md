@@ -9,6 +9,9 @@ The targets are 500 ms, 50 ms and at least 30 FPS. Keep the 60 Hz
 physics step, 64-member pool, 128-shape budget, camera, cut geometry and
 display scale fixed while working on those gaps.
 
+See the [subsequent geometry reuse and template measurements](TEMPLATE_REUSE.md)
+for the latest build, including the additional Godot Physics failures.
+
 ## Collision lookahead and ground crossings
 
 The [first pass](#what-changed-in-d41f0220) is in `d41f0220`. This
