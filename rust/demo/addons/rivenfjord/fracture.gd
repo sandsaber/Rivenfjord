@@ -831,7 +831,7 @@ func _apply() -> bool:
 			_batch.disperse(_impact.point, _impact.end, _impact.radius,
 				_impact.momentum, _stats.impact_pieces, _impact.energy_j)
 	if _input_field:
-		_prepared_delta = Marshalls.raw_to_base64(volume.delta())
+		_prepared_delta = Debris.State.encoded_delta(volume)
 		_count_publication(false)
 		_phase = Phase.HELD
 		return true
@@ -925,7 +925,7 @@ func install_publication() -> void:
 	_count_publication(false)
 	_eager = _tiles.collision_left() != 0
 	_visible_grid = true
-	_encoded = _prepared_delta if _input_field else Marshalls.raw_to_base64(volume.delta())
+	_encoded = _prepared_delta if _input_field else Debris.State.encoded_delta(volume)
 	_prepared_delta = ""
 	_input_field = null
 	_rollback = null

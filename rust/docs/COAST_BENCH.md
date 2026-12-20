@@ -196,6 +196,22 @@ It does not wait for them before starting play. Check
 means the option was off. Compare startup, cold cuts, steady play and
 the route without any damage. Keep both output folders.
 
+### Compare the same 24 moving edits
+
+Run `godot --headless --path demo --fixed-fps 60 --script res://tools/reinstall_bench.gd`
+from `rust/` with the release extension in place. Copy the same fixture
+to both builds. The plinth moves in an otherwise empty physics space.
+The 24 strokes follow two rings in model coordinates to avoid changes
+in the target from steering or contact timing.
+
+Check `sample_and_shape_counts` at every step before comparing timings.
+`prepare_ms` covers the staged synchronous rebuild and `install_ms` the
+owner's call to install the result. The ordinary brush edit, the archive
+comparison and the shape checks are outside these timers. Each output
+array reports p50, p95, p99, p99.9 and maximum. With 24 observations the
+last three coincide. Use the rendered `debris` and `debris5` workloads
+separately for end-to-end effects on play.
+
 ### Motion window for collapse and debris
 
 The `physics_windows.by_steps` entries group measured frame intervals

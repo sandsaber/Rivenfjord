@@ -79,6 +79,51 @@ func _heavy_field(source: Source):
 	return field
 
 
+func _check_reinstall(body: Body, field: RivenVolume, budget: int) -> void:
+	var original := body._boxes.duplicate()
+	var bias := pool.structural_bias
+	var first := body.shape_owner_get_shape(body._owners[0], 0)
+	# Force new allocations on a miss so the reuse check cannot pass
+	# simply by returning the same BoxShape3D from the shared pool.
+	body.install(field, field.solid_count(), budget, pool.density, {}, false, 0, bias)
+	_check(body.shape_owner_get_shape(body._owners[0], 0) == first
+		and body._boxes == original and _shape_count(body) == original.size(),
+		"identical moving geometry keeps every shape in place")
+	var smaller: Array = original.slice(0, original.size() - 1)
+	var retained := body._prepare_boxes({"boxes": smaller}, body._box_bias)
+	_check(retained == smaller.size() and _shape_count(body) == retained,
+		"shorter geometry removes only the old tail")
+	var longer := smaller.duplicate()
+	longer.append(original.back())
+	retained = body._prepare_boxes({"boxes": longer}, body._box_bias)
+	_check(retained == smaller.size(), "longer geometry keeps the short prefix")
+	for i in range(retained, longer.size()):
+		body._install_box(longer[i], i, {}, body._box_bias)
+	var changed := longer.duplicate()
+	var middle := changed.size() / 2
+	var box: AABB = changed[middle]
+	box.position.x += 0.125
+	changed[middle] = box
+	retained = body._prepare_boxes({"boxes": changed}, body._box_bias)
+	_check(retained == middle and _shape_count(body) == middle
+		and body.shape_owner_get_shape(body._owners[0], 0) == first,
+		"equal box count with one moved box keeps only the exact prefix")
+	for i in range(retained, changed.size()):
+		body._install_box(changed[i], i, {}, body._box_bias)
+	_check(body.shape_owner_get_transform(body._owners[middle]).origin == box.get_center(),
+		"replacement box is at the new centre")
+	_check(body._prepare_boxes({"boxes": changed}, body._box_bias + 0.01) == 0
+		and _shape_count(body) == 0, "a different solver bias invalidates every cached owner")
+	body.install(field, field.solid_count(), budget, pool.density, {}, false, 0, bias)
+	_check(_shape_count(body) == original.size(), "box geometry restored after a bias change")
+	for i in original.size():
+		var owner := body._owners[i]
+		_check(body.shape_owner_get_shape_index(owner, 0) == i
+			and body.shape_owner_get_shape(owner, 0).size == original[i].size
+			and body.shape_owner_get_transform(owner).origin == original[i].get_center(),
+			"reinstall preserves shape indices and dimensions")
+
+
 func _check_staged_install() -> void:
 	pool.max_bodies = 4
 	pool.activation_budget_us = 1
@@ -148,6 +193,7 @@ func _check_staged_install() -> void:
 	_check(pool.member_at_contact(root.world_3d.direct_space_state.intersect_ray(ray)) == body,
 		"published body has a physical ray hit")
 	_check(pool.snapshot()[0].delta == Marshalls.raw_to_base64(field.delta()), "staged archive preserves the exact volume")
+	_check_reinstall(body, field, pool.shape_budget)
 	pool.clear()
 	batch = pool.stage([_heavy_field(heavy)], heavy, "heavy", 0)
 	while not batch.installing and not batch.ready():
@@ -189,6 +235,9 @@ func _check_joint_failure() -> void:
 		pieces.append(batch.bodies[0])
 	_check(pool.publish_all(batches, [pieces]), "publish a chain at capacity")
 	var host := pieces[0].assembly as Assembly
+	var builtin := root.world_3d.direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D"
+	_check(host.max_contacts_reported == (256 if builtin else 64),
+		"multi-member host reserves contact reports for simultaneous bearings")
 	host.linear_velocity = Vector3(0.1, -0.5, 0.3)
 	host.angular_velocity = Vector3(0.1, 0.25, 0.5)
 	await physics_frame

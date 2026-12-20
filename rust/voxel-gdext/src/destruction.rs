@@ -1,7 +1,9 @@
 //! CPU-only volume snapshots cross the worker boundary. Poll and publish
 //! results on Godot's main thread, including all ArrayMesh construction.
 mod geometry;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use geometry::{core, extract, gd, upload};
+use godot::builtin::Encoding;
 use godot::classes::Mesh;
 use godot::prelude::*;
 use std::sync::{
@@ -106,10 +108,17 @@ impl PublicationRequest {
     }
 }
 
+fn snapshot_text(encoded: &str) -> GString {
+    // The Base64 alphabet needs no UTF-8 conversion.
+    GString::try_from_bytes(encoded.as_bytes(), Encoding::Latin1)
+        .unwrap_or_else(|_| GString::from(encoded))
+}
+
 struct Derivatives {
     revision: u64,
     mode: Mode,
     delta: Vec<u8>,
+    encoded: Option<String>,
     matches_source: bool,
     body: Option<(MassRequest, BodyShape)>,
 }
@@ -121,10 +130,12 @@ impl Derivatives {
             let request = publication.body_request(volume, prefer_hull, matches_source);
             (request, request.derive(volume))
         });
+        let delta = volume.delta();
         Self {
             revision: volume.revision(),
             mode: volume.mode(),
-            delta: volume.delta(),
+            encoded: Some(STANDARD.encode(&delta)),
+            delta,
             matches_source,
             body,
         }
@@ -1340,6 +1351,32 @@ impl RivenVolumeGD {
         }
         PackedByteArray::from(current.volume.delta().as_slice())
     }
+    /// The same padded text as Marshalls.raw_to_base64(delta()). Staged
+    /// publications have already encoded their bytes on a Rust worker.
+    #[func]
+    fn delta_base64(&mut self) -> GString {
+        if self.pending.is_some() {
+            return GString::new();
+        }
+        let Some(current) = &mut self.current else {
+            return GString::new();
+        };
+        let text = if let Some(cache) = current.cached() {
+            cache.encoded.as_deref().map_or_else(
+                || snapshot_text(&STANDARD.encode(&cache.delta)),
+                snapshot_text,
+            )
+        } else {
+            snapshot_text(&STANDARD.encode(current.volume.delta()))
+        };
+        // The script keeps the string. Drop the transport buffer when the
+        // publication is uniquely owned, retaining the original binary API.
+        if let Some(cache) = current.derivatives.as_mut().and_then(Arc::get_mut) {
+            cache.encoded = None;
+        }
+        text
+    }
+
     /// Validate the stored changes before loading a model. Returns -1 on
     /// invalid data or the wrong record kind. Restoration also checks identity.
     #[func]

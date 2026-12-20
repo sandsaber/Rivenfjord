@@ -3,6 +3,12 @@ extends RefCounted
 ## grid dimensions, format version and source identity checks.
 
 
+static func encoded_delta(field: Object) -> String:
+	if field.has_method("delta_base64"):
+		return field.delta_base64()
+	return Marshalls.raw_to_base64(field.delta())
+
+
 static func valid_pose(pose: Transform3D) -> bool:
 	return pose.is_finite() and pose.basis.determinant() > 0.0 \
 		and pose.basis.is_equal_approx(pose.basis.orthonormalized())

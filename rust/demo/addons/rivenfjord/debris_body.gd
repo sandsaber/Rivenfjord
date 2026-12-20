@@ -2,6 +2,7 @@ extends RigidBody3D
 ## Mesh and collision coordinates remain in the original model frame, even
 ## after a moving fragment splits. Only the center of mass moves within it.
 
+const State = preload("res://addons/rivenfjord/debris_state.gd")
 static var _stone: PhysicsMaterial
 static var _masonry: PhysicsMaterial
 
@@ -35,6 +36,8 @@ var reserved := 0
 var _tiles: Dictionary[Vector3i, MeshInstance3D] = {}
 var _spares: Array[MeshInstance3D] = []
 var _owners: Array[int] = []
+var _boxes: Array = []
+var _box_bias := 0.0
 var pool: Node
 var assembly: RigidBody3D
 var _assembly_layer := 0
@@ -211,8 +214,8 @@ func retire() -> void:
 	collision_mask = 0
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	for id in _owners:
-		shape_owner_clear_shapes(id)
+	_clear_shapes_from(0)
+	_boxes = []
 	_installing.clear()
 	_attach_space()
 	for coord: Vector3i in _tiles.keys():
@@ -280,6 +283,28 @@ func _attach_space() -> void:
 		_detached_space = false
 
 
+func _clear_shapes_from(first: int) -> void:
+	# Removing the last shape first avoids renumbering later shapes.
+	for i in range(_owners.size() - 1, first - 1, -1):
+		shape_owner_clear_shapes(_owners[i])
+
+
+func _prepare_boxes(props: Dictionary, bias: float) -> int:
+	# Shape indices are observable by the physics backend. Only keep an
+	# exact prefix, never reorder boxes around a changed or removed shape.
+	var boxes: Array = [] if props.has("hull") or props.has("source_hull") else props.boxes
+	var keep := 0
+	if _box_bias == bias:
+		var count := mini(_boxes.size(), boxes.size())
+		while keep < count and _boxes[keep] == boxes[keep]:
+			keep += 1
+	if not _boxes.is_empty():
+		_clear_shapes_from(keep)
+	_boxes = boxes
+	_box_bias = bias
+	return keep
+
+
 ## Only hidden reserved members may be detached. Shape owners stay on their
 ## original collision object, which enters its space once with all shapes.
 func begin_install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
@@ -287,9 +312,11 @@ func begin_install(field: Object, samples: int, budget: int, density: float, sha
 	if staged:
 		PhysicsServer3D.body_set_space(get_rid(), RID())
 		_detached_space = true
-	# A reinstall replaces every earlier contact shape.
-	for id in _owners:
-		shape_owner_clear_shapes(id)
+	# An active edit completes synchronously. Keep its old boxes until
+	# the new layout is known. A staged install can span several frames.
+	if staged or _boxes.is_empty():
+		_clear_shapes_from(0)
+		_boxes = []
 	set_detail(null)
 	continuous_cd = bias > 0.0
 	volume = field
@@ -314,7 +341,7 @@ func begin_install(field: Object, samples: int, budget: int, density: float, sha
 func advance_install(tile_limit: int = 1, shape_limit: int = 1) -> bool:
 	match int(_installing.phase):
 		0:
-			_encoded = Marshalls.raw_to_base64(volume.delta())
+			_encoded = State.encoded_delta(volume)
 			_installing.phase = 1
 		1:
 			if _install_tiles(tile_limit):
@@ -322,6 +349,7 @@ func advance_install(tile_limit: int = 1, shape_limit: int = 1) -> bool:
 		2:
 			_installing.props = volume.mass_boxes(_installing.budget, _installing.impact,
 				_installing.substrate, _installing.density, _installing.skin)
+			_installing.index = _prepare_boxes(_installing.props, _installing.bias)
 			_hull = false
 			physics_material_override = null
 			_installing.phase = 3

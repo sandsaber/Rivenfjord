@@ -161,6 +161,11 @@ func _body(field: RivenVolume, impact: bool, budget := BUDGET, substrate := SUBS
 
 func _compare(optimized: RivenVolume, reference: RivenVolume, impact: bool) -> void:
 	var archive := optimized.delta()
+	var expected := Marshalls.raw_to_base64(archive)
+	_check(optimized.delta_base64() == expected and optimized.delta_base64() == expected,
+		"Staged and repeated transport encoding differ from Godot")
+	_check(reference.delta_base64() == expected and optimized.delta() == archive,
+		"Encoding changed the ordinary field or binary API")
 	_check(archive == reference.delta(), "Worker archive differs from the original archive")
 	_check(optimized.matches_source() == reference.matches_source(), "Source match differs")
 	_check(optimized.solid_count() == reference.solid_count(), "Solid samples differ")
@@ -195,11 +200,19 @@ func _release(base: RivenVolume, kind: int) -> void:
 	var anchors: Array = [AABB(Vector3(-2.0, -2.0, -2.0), Vector3(1.5, 4.0, 4.0))] if kind == 3 else []
 	_check(field.stage_publication(kind != 4, BUDGET, SUBSTRATE, DENSITY, SKIN), "Staging rejected")
 	_check(field.rebuild(true, 0, 8, 1, anchors), "Release rejected")
+	_check(field.delta_base64().is_empty(), "A worker result was exposed before polling")
 	_check(reference.rebuild(false, 0, 8, 1, anchors), "Reference release rejected")
 	if not await _wait(field):
 		return
 	_check(field.stats().publication_derivatives and not field.stats().publication_mass,
 		"Parent publication derivatives unavailable")
+	var branch := field.fork_edit()
+	var encoded := Marshalls.raw_to_base64(reference.delta())
+	_check(branch != null and branch.delta_base64() == encoded and field.delta_base64() == encoded,
+		"Parent transport encoding changed")
+	_check(branch.set_mode(1) and branch.delta_base64() != encoded
+		and branch.delta_base64() == Marshalls.raw_to_base64(branch.delta())
+		and field.delta_base64() == encoded, "Mode change reused a sibling's transport buffer")
 	_check(not reference.stats().publication_derivatives, "Unconfigured rebuild staged work")
 	_check(field.delta() == reference.delta() and field.solid_count() == reference.solid_count(),
 		"Parent release state differs")
@@ -226,6 +239,8 @@ func _release(base: RivenVolume, kind: int) -> void:
 				"Authored fragment not editable")
 			_check(not edited.stats().publication_derivatives and not edited.matches_source()
 				and part.matches_source(), "Edit reused stale data or changed its source branch")
+			_check(edited.delta_base64() == Marshalls.raw_to_base64(edited.delta())
+				and edited.delta_base64() != part.delta_base64(), "Edited fragment retained old text")
 			_check(edited.rebuild(false, -1, 0, 0, []) and edited.tiles_left() > 0,
 				"First edit did not regenerate authored tiles")
 			_drain(edited)
@@ -293,6 +308,7 @@ func _moving_edit(base: RivenVolume, slots: int) -> void:
 
 func _run() -> void:
 	create_timer(30).timeout.connect(func(): quit(2))
+	_check(RivenVolume.new().delta_base64().is_empty(), "An unprepared volume exported data")
 	var box := BoxMesh.new()
 	box.size = Vector3(3.0, 2.0, 1.0)
 	var base := RivenVolume.new()

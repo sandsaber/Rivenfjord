@@ -93,10 +93,11 @@ func prepare(parts: Array, jobs: Dictionary, pool: Node, serial: String) -> void
 	_pool = pool
 	token = serial
 	members.assign(parts)
-	# Godot Physics reports individual triangle contacts in collider order.
-	# One bearing on a detailed base can occupy more than 96 slots.
-	if parts.size() > 2 and get_world_3d().direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D":
-		max_contacts_reported = 256
+	# Both bearings can hit on the same tick. The bridge reported up to
+	# 38 contacts on Jolt. Godot Physics can fill 96 on one bearing alone.
+	if parts.size() > 2:
+		var builtin := get_world_3d().direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D"
+		max_contacts_reported = 256 if builtin else 64
 	var total := 0.0
 	var center := Vector3.ZERO
 	var momentum := Vector3.ZERO

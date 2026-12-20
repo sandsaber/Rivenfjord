@@ -580,6 +580,20 @@ next brush. A cut, partial release or impact still publishes geometry.
 Indexed surfaces share vertices only within a material slot when all
 render attributes agree.
 
+Call `delta_base64()` when a JSON checkpoint needs the same text as
+`Marshalls.raw_to_base64(volume.delta())`. A staged worker encodes the
+binary delta before delivery. Only the owner creates the Godot string.
+The first read can release the temporary encoded bytes when the result
+is uniquely owned. Further reads and ordinary rebuilds use the current
+binary data. While a job is pending or the volume has no field, both
+export methods return empty values. The binary archive format is unchanged.
+
+A synchronous moving edit retains consecutive box shapes from the start
+of the old list while their bounds and solver bias match exactly. It
+removes the remaining shapes from the end before installing the new suffix.
+A convex hull, pooled reuse or staged installation starts with no retained
+boxes. Queries therefore see the same shape order as a fresh installation.
+
 `take_tiles(limit, true)` retains the full static collision triangles.
 `take_tiles(limit, true, true)` optionally retriangulates complete flat
 rectangles while preserving their boundary edges. Test it separately.

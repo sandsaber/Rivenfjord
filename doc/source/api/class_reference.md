@@ -52,6 +52,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `contact_snapshot() -> RivenVolume`
 - `contact_source(mesh: Mesh, scale: Vector3, pitch: float) -> RivenVolume`
 - `delta() -> PackedByteArray`
+- `delta_base64() -> String`
 - `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
 - `edit(operation: int, shape: int, center: Vector3, extent: Vector3, end: Vector3, material: int, stamp: Mesh) -> int`
 - `error_message() -> String`
