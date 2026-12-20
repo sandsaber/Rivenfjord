@@ -634,7 +634,12 @@ stays on by default, by the decision of X10.
   and as much as the base's (the block of meshing, above).
   The extension is another binary, with another place for the code: the
   flag was neither built into it nor measured in the demo, and the gain of
-  the bench is not the gain of the demo.
+  the bench is not the gain of the demo. Every bench of the core is run in
+  the two builds of the same sources by
+  [`scripts/bench_align_series.py`](../scripts/bench_align_series.py), in
+  turns of three rounds, on a quiet machine. No whole series has run: that
+  of 20 December 2026 was stopped after its first benches, a game running
+  on the host, under which two per cent are not to be read.
 
 ## Decisions of the owner
 
@@ -667,3 +672,7 @@ criteria of the table; the rest were put to the owner with the gate.
   five trials that remain run once, at an hour the owner is not at the
   desktop, and stop for good at a second reset of the GPU. They ran that
   night, from 01:21 to 02:25: all five passed and no reset came.
+- **The alignment of the functions of the release build, 20 December
+  2026.** Measured before it is taken: the flag goes into the build only on
+  a gain that the series of every bench shows, and is dropped under 2 per
+  cent.
