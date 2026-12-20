@@ -112,11 +112,16 @@ The medians of two trials. The trials one by one:
 ### Startup
 
 The demo plays when the terrain around the start has meshes, the flora
-near the viewer is ready and the pool is empty, for five updates in a row;
-after 15 seconds and sixty updates it plays whatever is there. Every trial
-of this record played at the timeout: 13.9 to 15.0 seconds after its
-start, with 1104 data blocks and 152 mesh blocks. The activity itself took
-0.4 to 0.8 seconds to come up. The time to calm was not measured: the
+near the viewer is ready and the pool is empty, for five updates in a row,
+and the fortress is not busy; after 15 seconds and sixty updates it plays
+whatever is there. Every trial of this record played 13.8 to 15.1 seconds
+after its start, with 1104 data blocks and 152 mesh blocks: ten by the
+first rule, two at the timeout. The 152 mesh blocks are the whole set of
+the arrival, which the reference desktop publishes as 152 at `low`
+([COAST_BENCH.md](../../COAST_BENCH.md#android)), so the terrain is not
+what the start waits for; which of the other terms holds it is part of the
+breakdown below. The activity itself took 0.4 to 0.8 seconds to come up.
+The time to calm was not measured: the
 [stream probe](../../../demo/tools/stream_probe.gd) did not run on the
 device (below).
 
