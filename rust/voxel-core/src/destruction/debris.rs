@@ -4,7 +4,9 @@ use super::damage::{Material, MaterialMass};
 use super::field::Field;
 use super::support::{analyze_occupancy, SupportConfig};
 use super::volume::{index, position, Volume, MAX_AXIS};
-use crate::math::{conv::vec3i_to_vec3f as float, vector3::math as v, Box3i, Vector3f, Vector3i};
+use crate::math::{
+    conv::vec3i_to_vec3f as float, vector3::math as v, Box3i, Vector3d, Vector3f, Vector3i,
+};
 
 #[derive(Default, Debug)]
 pub struct MassBoxes {
@@ -53,30 +55,12 @@ impl MassBoxes {
     }
 
     fn inset_exposed_faces(&mut self, skin: f32) {
-        // At most 256 greedy boxes. Test original faces before moving any
-        // of them. Even a partial joint keeps its common plane on both sides.
-        let mut joints = vec![0u8; self.boxes.len()];
-        for (i, &(lo, hi)) in self.boxes.iter().enumerate() {
-            for (j, &(a, b)) in self.boxes[..i].iter().enumerate() {
-                let overlap = v::min(hi, b) - v::max(lo, a);
-                for axis in 0..3 {
-                    if overlap[(axis + 1) % 3] <= 0.0 || overlap[(axis + 2) % 3] <= 0.0 {
-                        continue;
-                    }
-                    let lower = 1 << (2 * axis);
-                    let upper = lower << 1;
-                    if lo[axis] == b[axis] {
-                        joints[i] |= lower;
-                        joints[j] |= upper;
-                    }
-                    if hi[axis] == a[axis] {
-                        joints[i] |= upper;
-                        joints[j] |= lower;
-                    }
-                }
-            }
-        }
-        for ((lo, hi), shared) in self.boxes.iter_mut().zip(joints) {
+        let shared = shared_faces(&self.boxes);
+        self.inset_faces(skin, &shared);
+    }
+
+    fn inset_faces(&mut self, skin: f32, shared: &[u8]) {
+        for ((lo, hi), &shared) in self.boxes.iter_mut().zip(shared) {
             for axis in 0..3 {
                 // Keep at least 65% of a thin section.
                 let amount = skin.min((hi[axis] - lo[axis]) * 0.175);
@@ -87,6 +71,145 @@ impl MassBoxes {
                     hi[axis] -= amount;
                 }
             }
+        }
+    }
+}
+
+/// Every face-to-face joint, including a partial one, in original box
+/// coordinates. Lower and upper are the boxes on the two sides of the plane.
+fn for_each_joint(boxes: &[(Vector3f, Vector3f)], mut visit: impl FnMut(usize, usize, usize)) {
+    for (i, &(lo, hi)) in boxes.iter().enumerate() {
+        for (j, &(a, b)) in boxes[..i].iter().enumerate() {
+            let overlap = v::min(hi, b) - v::max(lo, a);
+            for axis in 0..3 {
+                if overlap[(axis + 1) % 3] <= 0.0 || overlap[(axis + 2) % 3] <= 0.0 {
+                    continue;
+                }
+                if lo[axis] == b[axis] {
+                    visit(j, i, axis);
+                }
+                if hi[axis] == a[axis] {
+                    visit(i, j, axis);
+                }
+            }
+        }
+    }
+}
+
+fn shared_faces(boxes: &[(Vector3f, Vector3f)]) -> Vec<u8> {
+    let mut shared = vec![0u8; boxes.len()];
+    for_each_joint(boxes, |lower, upper, axis| {
+        shared[lower] |= 2 << (2 * axis);
+        shared[upper] |= 1 << (2 * axis);
+    });
+    shared
+}
+
+/// The largest permitted lower bound and smallest permitted upper bound
+/// of each box. Protect every original shared plane and a positive, central
+/// part of every shared face's remaining overlap after the ordinary skin.
+fn clipping_limits(
+    original: &[(Vector3f, Vector3f)],
+    inset: &[(Vector3f, Vector3f)],
+    shared: &[u8],
+    pitch: f32,
+) -> Vec<(Vector3f, Vector3f)> {
+    let half = pitch * 0.5;
+    let mut limits: Vec<_> = original
+        .iter()
+        .zip(inset)
+        .zip(shared)
+        .map(|((&(a, b), &(lo, hi)), &mask)| {
+            let mut lower = v::max(a + Vector3f::splat(half), lo);
+            let mut upper = v::min(b - Vector3f::splat(half), hi);
+            for axis in 0..3 {
+                if mask & (1 << (2 * axis)) != 0 {
+                    lower[axis] = lo[axis];
+                }
+                if mask & (2 << (2 * axis)) != 0 {
+                    upper[axis] = hi[axis];
+                }
+            }
+            (lower, upper)
+        })
+        .collect();
+    for_each_joint(original, |a, b, axis| {
+        let lo = v::max(inset[a].0, inset[b].0);
+        let hi = v::min(inset[a].1, inset[b].1);
+        for tangent in [(axis + 1) % 3, (axis + 2) % 3] {
+            let quarter = (hi[tangent] - lo[tangent]) * 0.25;
+            if quarter <= 0.0 {
+                // The ordinary skin already consumed this overlap. Do not
+                // further trim either box along the contested direction.
+                for i in [a, b] {
+                    limits[i].0[tangent] = inset[i].0[tangent];
+                    limits[i].1[tangent] = inset[i].1[tangent];
+                }
+                continue;
+            }
+            for i in [a, b] {
+                limits[i].0[tangent] = limits[i].0[tangent].min(lo[tangent] + quarter);
+                limits[i].1[tangent] = limits[i].1[tangent].max(hi[tangent] - quarter);
+            }
+        }
+    });
+    limits
+}
+
+fn plane_excess(lo: Vector3f, hi: Vector3f, normal: Vector3d, offset: f64) -> f64 {
+    (0..3)
+        .map(|axis| {
+            normal[axis]
+                * f64::from(if normal[axis] < 0.0 {
+                    lo[axis]
+                } else {
+                    hi[axis]
+                })
+        })
+        .sum::<f64>()
+        - offset
+}
+
+/// Retract only an exposed outer face of a box whose supporting corner
+/// protrudes beyond a certified source plane. Prefer the least volume lost
+/// for the projected correction and stop at the half-cell and seam limits.
+fn fit_box(
+    bounds: &mut (Vector3f, Vector3f),
+    limits: (Vector3f, Vector3f),
+    minimum: Vector3f,
+    planes: &[(Vector3d, f64)],
+) {
+    let (lo, hi) = bounds;
+    for &(normal, offset) in planes {
+        let mut excess = plane_excess(*lo, *hi, normal, offset);
+        if excess <= 0.0 {
+            continue;
+        }
+        let mut axes = [0, 1, 2];
+        let score = |axis: usize| f64::from(hi[axis] - lo[axis]) * normal[axis].abs();
+        axes.sort_by(|&a, &b| score(b).total_cmp(&score(a)).then(a.cmp(&b)));
+        for axis in axes {
+            let weight = normal[axis].abs();
+            if excess <= 0.0 {
+                break;
+            }
+            if weight <= f64::EPSILON {
+                continue;
+            }
+            let thickness = (hi[axis] - lo[axis] - minimum[axis]).max(0.0);
+            let available = if normal[axis] > 0.0 {
+                hi[axis] - limits.1[axis]
+            } else {
+                limits.0[axis] - lo[axis]
+            };
+            let movement =
+                (excess / weight).min(f64::from(available.max(0.0).min(thickness))) as f32;
+            if normal[axis] > 0.0 {
+                hi[axis] -= movement;
+            } else {
+                lo[axis] += movement;
+            }
+            excess = plane_excess(*lo, *hi, normal, offset);
         }
     }
 }
@@ -104,6 +227,49 @@ impl Volume {
             return None;
         }
         Some(points.to_vec())
+    }
+
+    /// Conservative contact envelope for a cut compound from a certified
+    /// convex original. The usual exposed-face skin still applies to every
+    /// volume. Only an unpainted, strictly subtractive or unchanged field
+    /// may also use its original outer supporting planes to limit excess.
+    pub fn fit_contact_boxes(&self, props: &mut MassBoxes, skin: f32) {
+        if !skin.is_finite() || skin <= 0.0 {
+            return;
+        }
+        let Some(planes) = self.base.source.convex_support_planes() else {
+            props.inset_exposed_faces(skin);
+            return;
+        };
+        if !self.subtractive_contact_subset() {
+            props.inset_exposed_faces(skin);
+            return;
+        }
+        let original = props.boxes.clone();
+        let shared = shared_faces(&original);
+        props.inset_faces(skin, &shared);
+        let pitch = self.base.pitch;
+        let limits = clipping_limits(&original, &props.boxes, &shared, pitch);
+        for ((bounds, &(lo, hi)), limit) in props.boxes.iter_mut().zip(&original).zip(limits) {
+            let minimum = v::min(hi - lo, Vector3f::splat(pitch)) * 0.5;
+            fit_box(bounds, limit, minimum, &planes);
+        }
+    }
+
+    /// A cropped fragment has an air baseline in its own field, so compare
+    /// directly to the original grid in model coordinates. A construction
+    /// brush may deepen older solid samples even without leaving any paint.
+    /// Reject that as well as added negative samples. Bound the full scan at
+    /// the same size as the original convex-hull equality check.
+    fn subtractive_contact_subset(&self) -> bool {
+        const MAX_CROP_SAMPLES: u64 = 262_144;
+        if self.has_paint() || self.size.volume_u64() > MAX_CROP_SAMPLES {
+            return false;
+        }
+        self.field.iter().enumerate().all(|(i, &distance)| {
+            let p = self.offset + position(i, self.size);
+            distance >= self.base.samples[index(p, self.base.size)]
+        })
     }
 
     /// Reuse the collision pass's moments for uniform bodies. A painted

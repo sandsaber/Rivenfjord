@@ -203,7 +203,10 @@ func apply(tile: Dictionary, material_for: Callable, defer_shape := false) -> in
 		nodes = [MeshInstance3D.new(), _collider()]
 		if _defer:
 			nodes[0].visible = false
-			nodes[1].disabled = true
+			# The first replacement body already has zero layer and mask.
+			# Build enabled shapes on it incrementally. Enabling them one
+			# by one at commit makes Jolt rebuild the compound every time.
+			nodes[1].disabled = not is_instance_valid(_original)
 			_staged[pos] = nodes
 		else:
 			_tiles[pos] = nodes
@@ -287,7 +290,8 @@ func publish() -> void:
 		else:
 			_tiles[pos] = pair
 			pair[0].visible = true
-			pair[1].disabled = false
+			if pair[1].disabled and pair[1].shape:
+				pair[1].disabled = false
 	_staged.clear()
 	_defer = false
 	# A tile the publication removed owes no collider. What the tiles it

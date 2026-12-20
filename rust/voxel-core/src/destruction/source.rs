@@ -153,6 +153,24 @@ impl SourceMesh {
         self.convex_points.as_deref()
     }
 
+    /// Outward half-spaces of a certified convex original. The certification
+    /// already checked every source point against each face. Allow the same
+    /// model-scale roundoff when using these planes as collision limits.
+    pub(super) fn convex_support_planes(&self) -> Option<Vec<(Vector3d, f64)>> {
+        self.convex_points()?;
+        Some(
+            self.triangles
+                .iter()
+                .map(|triangle| {
+                    let [a, b, c] = triangle.vertices.map(wide);
+                    let n = cross(c - a, b - a) * self.orientation;
+                    let n = n * (1.0 / dot(n, n).sqrt());
+                    (n, dot(a, n) + f64::from(self.epsilon))
+                })
+                .collect(),
+        )
+    }
+
     /// Another shell can lie on the far side of a face, so a sample inside
     /// the union needs a winding test to find the boundary of the union.
     pub fn has_covered_faces(&self) -> bool {

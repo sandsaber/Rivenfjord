@@ -63,6 +63,9 @@ var _last_count := 0
 var _serial := 0
 var _stage_us := 0
 var _wave_start := -1.0
+var _released_at := -1.0
+var _motion_frames := PackedFloat32Array()
+const OBSERVE_SECONDS := 3.0
 var _support := 0
 var _busy_since := -1.0
 var _busy_total := 0.0
@@ -354,6 +357,12 @@ func _voxelize() -> void:
 func _collapse(t: float, draining: bool) -> void:
 	var staggered := _scenario == "debris"
 	var fort = world.fortress
+	if _stage in ["falling", "settling", "last_wave"] and fort.debris.active_count() > 0:
+		if _released_at < 0:
+			_released_at = t
+			_observe("first_release", roundi((t - _wave_start) * 1000000))
+		if not _meter.frames.is_empty():
+			_motion_frames.append(_meter.frames[-1])
 	if t >= _scan_at:
 		_scan_at = t + .1
 		var stats: Dictionary = fort.stats()
@@ -371,6 +380,7 @@ func _collapse(t: float, draining: bool) -> void:
 		if draining or fort.is_busy():
 			return
 		_wave_start = t
+		_released_at = -1.0
 		_support = 0
 		_busy_since = -1.0
 		_busy_total = 0.0
@@ -411,8 +421,10 @@ func _collapse(t: float, draining: bool) -> void:
 		_log.waves += 1
 		_stage = "settling"
 	if _stage == "settling" and not fort.is_busy():
-		var until := _wave_start + (5.0 if staggered else 3.0)
-		if t >= until or draining:
+		# A slow publication can already have used up the entire wave.
+		# Observe moving bodies on screen even after nominal measurement ends.
+		var until := maxf(_wave_start + (5.0 if staggered else 3.0), _released_at + OBSERVE_SECONDS)
+		if _released_at >= 0 and t >= until:
 			_stage = "idle"
 			if not draining and _seconds - t > (2.0 if staggered else 1.0):
 				_phase = "reset"
@@ -432,10 +444,10 @@ func _track_bodies(debris, damage: bool) -> void:
 	_log.peak_bodies = maxi(_log.peak_bodies, debris.active_count())
 	var moving := 0
 	var attempts := 0
-	for body in debris.get_children():
-		if not body is RigidBody3D or not debris.owns(body) or body.sleeping:
+	for body in debris.members():
+		if debris.physical_body(body).sleeping:
 			continue
-		if body.linear_velocity.length_squared() > .01:
+		if debris.member_velocity(body).length_squared() > .01:
 			moving += 1
 		if damage and attempts < 6:
 			attempts += 1
@@ -552,6 +564,9 @@ func _finish() -> void:
 	result.work = _log
 	result.fortress = world.fortress.stats()
 	result.timings_ms = {}
+	if not _motion_frames.is_empty():
+		result.timings_ms.active_debris_frame = {"n": _motion_frames.size(),
+			"p50_p95_p99_p999_max": Metrics.quantiles(_motion_frames)}
 	for key in _timings:
 		result.timings_ms[key] = {"n": _timings[key].size(), "p50_p95_p99_p999_max": Metrics.quantiles(_timings[key])}
 	result.success = _error.is_empty()

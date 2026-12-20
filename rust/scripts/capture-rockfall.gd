@@ -122,8 +122,8 @@ func _impact(rock: Rock, other: Object, point: Vector3, inward: Vector3) -> void
 		loose_hits += 1
 		follow = other
 		contact_center = other.to_global(other.center_of_mass)
-		print("RECONTACT ", frame, " ", other.source_id, " at ", point)
-		Effects.burst(world, point, other.paint, rock.radius, 24, true)
+		print("RECONTACT ", frame, " ", world.fortress.debris.source_ids(other), " at ", point)
+		Effects.burst(world, point, other.paint if "paint" in other else 1, rock.radius, 24, true)
 		return
 	var actor = world.fortress.owner_of(other)
 	if not actor:
@@ -181,7 +181,7 @@ func _separated(parts: Array, actor, source: MeshInstance3D) -> void:
 	var visible := 0
 	for part in parts:
 		detached += part.solid_count()
-	for body in world.fortress.debris.get_children():
+	for body in world.fortress.debris.members():
 		if world.fortress.debris.owns(body) and body.volume in parts:
 			visible += 1
 	var lost: int = before - actor.solid_count() - detached
@@ -266,7 +266,7 @@ func _run() -> void:
 			OS.delay_msec(3)
 		if Engine.get_physics_frames() != first + i:
 			failed = true
-		for body in world.fortress.debris.get_children():
+		for body in world.fortress.debris.members():
 			if body.visible and body.volume:
 				var pos: Vector3 = body.to_global(body.center_of_mass)
 				if not birth.has(body.volume):

@@ -71,7 +71,7 @@ func _impact_balance() -> void:
 	var samples: int = wall.solid_count()
 	var pieces := 0
 	var hulls := 0
-	for body in world.fortress.debris.get_children():
+	for body in world.fortress.debris.members():
 		if body.source_id == "NorthWall0" and world.fortress.debris.owns(body):
 			pieces += 1
 			samples += body.volume.solid_count()
@@ -86,7 +86,7 @@ func _check_restored(saved: Array) -> void:
 	# once and require a matching release for every additional body.
 	var pool = world.fortress.debris
 	var live := {}
-	for body in pool.get_children():
+	for body in pool.members():
 		if pool.owns(body):
 			var item: Dictionary = body.snapshot()
 			var key := [item.source_id, item.delta, int(item.generation), item.impact_hull]

@@ -1,70 +1,274 @@
 extends RefCounted
-## Each edge represents physical contact between one support and a dependent.
-## A hole through one contact must not remove support from an unrelated pier.
+## Directed supports retain their authored IDs, but only surviving physical
+## contact patches carry load. Cold neighbours need no baked volume.
+
+const Body = preload("res://addons/rivenfjord/debris_body.gd")
+const CONTACT_PITCH := 0.25
+const CONTACT_MARGIN := 0.28
+# A gravity load path can cross a small bearing. After cutting through
+# the foundation, carry the next section rigidly only on a broad bed.
+# Reserve a quarter of the footprint for partially sampled boundary cells.
+const BED_COVERAGE := 0.75
+
+# Measurements belong to a provisional generation until its physics swap.
+# Only changed fields and links need copies; the rest of the committed graph
+# is safe to read while the preview is suspended between frames.
+class Preview:
+	var signatures := {}
+	var roots: Array[String] = []
+	var root_cursor := 0
+	var links: Array = []
+	var link_cursor := 0
+	var states := {}
+	var masses := PackedFloat32Array()
+	var removed := {}
+	var patches := {}
+	var groups: Array = []
+	var ready := false
 
 var ids := PackedStringArray()
 var foundations := PackedInt32Array()
 var _index := {}
 var _links: Array[Dictionary] = []
 var _by_piece := {}
-var _removed := {}
 var _original := PackedFloat32Array()
 var _relative_masses := PackedFloat32Array()
+var _removed := {}
+var _cold := {}
+var _footprint := {}
+var _states := {}
+var _preview: Preview
 
 
 func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
+	discard_preview()
+	ids.clear()
+	foundations.clear()
+	_index.clear()
+	_links.clear()
+	_by_piece.clear()
+	_original.clear()
+	_cold.clear()
+	_footprint.clear()
 	for key in pieces:
 		_index[key] = ids.size()
 		ids.append(key)
-		var volume: float = pieces[key].mesh.get_meta("solid_m3", pieces[key].get_aabb().get_volume())
-		_original.append(volume * RivenVolume.material_density_scale(substrates.get(key, 0)))
-	_relative_masses = _original.duplicate()
+		var part: MeshInstance3D = pieces[key]
+		var material: int = substrates.get(key, 1)
+		var volume: float = part.mesh.get_meta("solid_m3", part.get_aabb().get_volume())
+		_original.append(volume * RivenVolume.material_density_scale(material))
+		var scale := part.global_transform.basis.get_scale()
+		var pose := part.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / scale), Vector3.ZERO)
+		_cold[key] = [RivenVolume.contact_source(part.mesh, scale, CONTACT_PITCH), pose, material]
 	for key in pieces:
 		var part: MeshInstance3D = pieces[key]
 		if part.get_meta("foundation", false):
 			foundations.append(_index[key])
 		var box := part.global_transform * part.get_aabb()
+		_footprint[key] = box.size.x * box.size.z
 		for parent in part.get_meta("supports", PackedStringArray()):
 			var base: MeshInstance3D = pieces[parent]
 			var other := base.global_transform * base.get_aabb()
-			var contact := other.grow(0.28).intersection(box.grow(0.28))
-			var edge := {"from": _index[parent], "to": _index[key], "area": contact, "lost": {}}
+			var region := other.grow(CONTACT_MARGIN).intersection(box.grow(CONTACT_MARGIN))
+			var edge := {"from": _index[parent], "to": _index[key], "region": region,
+				"patches": [], "original": []}
+			var link := _links.size()
 			_links.append(edge)
 			for id in [key, parent]:
 				if not _by_piece.has(id):
 					_by_piece[id] = []
-				_by_piece[id].append(edge)
+				_by_piece[id].append(link)
+	_states = _cold.duplicate()
+	_removed.clear()
+	_relative_masses = _original.duplicate()
+	for edge in _links:
+		_measure(edge)
+		edge.original = edge.patches
 
 
 func clear() -> void:
+	discard_preview()
 	_relative_masses = _original.duplicate()
 	_removed.clear()
-	for link in _links:
-		link.lost.clear()
+	_states = _cold.duplicate()
+	for edge in _links:
+		edge.patches = edge.original
+
+
+func _snapshot(actor: Node3D) -> Array:
+	var snapshot = actor.volume.contact_snapshot()
+	if not snapshot:
+		return []
+	return [snapshot, actor.global_transform, actor.substrate()]
+
+
+func _install(id: String, actor: Node3D) -> void:
+	var state := _snapshot(actor)
+	if state.is_empty():
+		return
+	_relative_masses[_index[id]] = state[0].relative_mass(state[2])
+	_states[id] = state
+	if state[0].solid_count() == 0:
+		_removed[id] = true
+	else:
+		_removed.erase(id)
+
+
+func _measure_patch(edge: Dictionary, states: Dictionary, removed: Dictionary) -> Variant:
+	var from_id := ids[edge.from]
+	var to_id := ids[edge.to]
+	var region: AABB = edge.region
+	if removed.has(from_id) or removed.has(to_id) or not region.has_volume():
+		return []
+	var from: Array = states.get(from_id, _states[from_id])
+	var to: Array = states.get(to_id, _states[to_id])
+	if not from[0] or not to[0]:
+		return null
+	return from[0].measure_contact(to[0], from[1], to[1], Vector2i(from[2], to[2]),
+		region, CONTACT_PITCH)
+
+
+func _measure(edge: Dictionary) -> void:
+	var patches = _measure_patch(edge, {}, _removed)
+	if patches != null:
+		edge.patches = patches
 
 
 func update_contacts(id: String, actor: Node3D) -> void:
-	_relative_masses[_index[id]] = actor.volume.relative_mass(actor.substrate())
-	if actor.solid_count() == 0:
-		_removed[id] = true
-		return
-	_removed.erase(id)
-	var local := actor.global_transform.affine_inverse()
-	for edge: Dictionary in _by_piece.get(id, []):
-		var area: AABB = edge.area
-		if area.has_volume() and actor.volume.contact_lost(local * area):
-			edge.lost[id] = true
+	discard_preview()
+	_install(id, actor)
+	for link in _by_piece.get(id, []):
+		_measure(_links[link])
+
+
+func discard_preview() -> void:
+	_preview = null
+
+
+func _signature(actor: Variant) -> Array:
+	if not is_instance_valid(actor) or not actor is Node3D or not is_instance_valid(actor.volume) \
+			or not actor.volume.is_ready():
+		return []
+	return [actor.get_instance_id(), actor.volume.get_instance_id(), actor.volume.revision(),
+		actor.global_transform, actor.substrate()]
+
+
+func _matches_preview(changes: Dictionary) -> bool:
+	if not _preview or changes.size() != _preview.signatures.size():
+		return false
+	for id in changes:
+		if not _preview.signatures.has(id) or _signature(changes[id]) != _preview.signatures[id]:
+			return false
+	return true
+
+
+func _begin_preview(changes: Dictionary) -> bool:
+	var preview := Preview.new()
+	preview.masses = _relative_masses.duplicate()
+	preview.removed = _removed.duplicate()
+	var touched := {}
+	for id in ids:
+		if not changes.has(id):
+			continue
+		var signature := _signature(changes[id])
+		if signature.is_empty():
+			return false
+		preview.signatures[id] = signature
+		preview.roots.append(id)
+		for link in _by_piece.get(id, []):
+			touched[link] = true
+	if preview.roots.size() != changes.size():
+		return false
+	preview.links = touched.keys()
+	preview.links.sort()
+	_preview = preview
+	return true
+
+
+## Advance a proposed publication in authored order. Recheck only the
+## incident edges, each once, after all root snapshots have been captured.
+## A positive budget yields between fields and edges; a nonpositive budget
+## finishes synchronously. Reads of the committed graph remain valid.
+func stage_preview(changes: Dictionary, budget_us: int) -> bool:
+	var start := Time.get_ticks_usec()
+	if _preview and not _matches_preview(changes):
+		discard_preview()
+	if not _preview and not _begin_preview(changes):
+		return false
+	if _preview.ready:
+		return true
+	while _preview.root_cursor < _preview.roots.size():
+		var id := _preview.roots[_preview.root_cursor]
+		var state := _snapshot(changes[id])
+		if state.is_empty():
+			discard_preview()
+			return false
+		_preview.states[id] = state
+		_preview.masses[_index[id]] = state[0].relative_mass(state[2])
+		if state[0].solid_count() == 0:
+			_preview.removed[id] = true
 		else:
-			edge.lost.erase(id)
+			_preview.removed.erase(id)
+		_preview.root_cursor += 1
+		if budget_us > 0 and Time.get_ticks_usec() - start >= budget_us:
+			return false
+	while _preview.link_cursor < _preview.links.size():
+		var link: int = _preview.links[_preview.link_cursor]
+		var patches = _measure_patch(_links[link], _preview.states, _preview.removed)
+		if patches == null:
+			discard_preview()
+			return false
+		_preview.patches[link] = patches
+		_preview.link_cursor += 1
+		if budget_us > 0 and Time.get_ticks_usec() - start >= budget_us:
+			return false
+	_preview.groups = _groups_for(_preview.masses, _preview.removed, _preview.patches)
+	_preview.ready = true
+	return true
 
 
-func _surviving_links() -> PackedInt32Array:
+## A ready preview answers without any additional contact sampling. The
+## synchronous path keeps isolated callers of this query compatible.
+func preview_groups(changes: Dictionary) -> Array:
+	if not stage_preview(changes, 0):
+		return []
+	return _preview.groups.duplicate(true)
+
+
+## Validate the ready proposal immediately before reserving the physics swap
+## without sampling, changing the graph, or discarding an existing proposal.
+func preview_ready(changes: Dictionary) -> bool:
+	return _matches_preview(changes) and _preview.ready
+
+
+## Publish the same root fields and link measurements used to plan the
+## release. The caller must validate and reserve the physics handoff first.
+func commit_preview(changes: Dictionary) -> bool:
+	if not preview_ready(changes):
+		discard_preview()
+		return false
+	for id in _preview.roots:
+		_states[id] = _preview.states[id]
+	for link in _preview.links:
+		_links[link].patches = _preview.patches[link]
+	_relative_masses = _preview.masses
+	_removed = _preview.removed
+	discard_preview()
+	return true
+
+
+func _surviving_links_for(masses: PackedFloat32Array, patches: Dictionary) -> PackedInt32Array:
 	var links := PackedInt32Array()
-	for edge in _links:
-		if edge.lost.is_empty() and _relative_masses[edge.from] > 0 and _relative_masses[edge.to] > 0:
+	for i in _links.size():
+		var edge := _links[i]
+		if not patches.get(i, edge.patches).is_empty() and masses[edge.from] > 0 and masses[edge.to] > 0:
 			links.append(edge.from)
 			links.append(edge.to)
 	return links
+
+
+func _surviving_links() -> PackedInt32Array:
+	return _surviving_links_for(_relative_masses, {})
 
 
 func carried(density: float) -> Dictionary:
@@ -78,11 +282,15 @@ func carried(density: float) -> Dictionary:
 	return result
 
 
-func waves() -> Array:
+func _waves_for(links: PackedInt32Array, gone: Dictionary) -> Array:
 	var removed := PackedInt32Array()
-	for id in _removed:
+	for id in gone:
 		removed.append(_index[id])
-	return RivenVolume.support_waves(ids.size(), foundations, _surviving_links(), removed)
+	return RivenVolume.support_waves(ids.size(), foundations, links, removed)
+
+
+func waves() -> Array:
+	return _waves_for(_surviving_links(), _removed)
 
 
 func newly_unsupported() -> Array[String]:
@@ -93,6 +301,133 @@ func newly_unsupported() -> Array[String]:
 		if not queue.is_empty():
 			break
 	return queue
+
+
+## Connected components across all unsupported waves, following surviving
+## links in either direction. A gone actor never joins two falling islands.
+func unsupported_groups() -> Array:
+	return _groups_for(_relative_masses, _removed, {})
+
+
+func _groups_for(masses: PackedFloat32Array, removed: Dictionary, patches: Dictionary) -> Array:
+	var remaining := {}
+	var adjacent := {}
+	var links := _surviving_links_for(masses, patches)
+	for wave: PackedInt32Array in _waves_for(links, removed):
+		for i in wave:
+			if masses[i] > 0 and not removed.has(ids[i]):
+				remaining[i] = true
+				adjacent[i] = []
+	for i in range(0, links.size(), 2):
+		var from := links[i]
+		var to := links[i + 1]
+		if remaining.has(from) and remaining.has(to):
+			adjacent[from].append(to)
+			adjacent[to].append(from)
+	var groups: Array = []
+	for component in _components(ids.size(), remaining, adjacent):
+		var group: Array[String] = []
+		for member in component:
+			group.append(ids[member])
+		groups.append(group)
+	return groups
+
+
+func _components(count: int, remaining: Dictionary, adjacent: Dictionary) -> Array:
+	var groups: Array = []
+	for i in count:
+		if not remaining.erase(i):
+			continue
+		var queue: Array[int] = [i]
+		var next := 0
+		while next < queue.size():
+			for neighbour in adjacent[queue[next]]:
+				if remaining.erase(neighbour):
+					queue.append(neighbour)
+			next += 1
+		queue.sort()
+		groups.append(queue)
+	return groups
+
+
+## Gravity-only detached children form a compound only across a real
+## surviving structural joint. Different islands within one source stay
+## independent, and struck fragments retain their individual activation.
+func body_groups(batches: Dictionary) -> Array:
+	var bodies: Array[Body] = []
+	var by_id := {}
+	var remaining := {}
+	var adjacent := {}
+	for id in ids:
+		if not batches.has(id):
+			continue
+		var batch = batches[id]
+		var members: Array[int] = []
+		for i in batch.bodies.size():
+			var body: Body = batch.bodies[i]
+			if (batch.jobs[i].get("impact_hull", false) or not is_instance_valid(body)
+					or not body.volume or body.volume.solid_count() == 0):
+				continue
+			var n := bodies.size()
+			bodies.append(body)
+			members.append(n)
+			remaining[n] = true
+			adjacent[n] = []
+		by_id[id] = members
+	for edge in _links:
+		var from_id := ids[edge.from]
+		var to_id := ids[edge.to]
+		if not by_id.has(from_id) or not by_id.has(to_id) or not edge.region.has_volume():
+			continue
+		for a in by_id[from_id]:
+			for b in by_id[to_id]:
+				var first := bodies[a]
+				var second := bodies[b]
+				if _bonded(first, second, edge):
+					adjacent[a].append(b)
+					adjacent[b].append(a)
+	var groups: Array = []
+	for component in _components(bodies.size(), remaining, adjacent):
+		if component.size() < 2:
+			continue
+		var group: Array[Body] = []
+		for member in component:
+			group.append(bodies[member])
+		groups.append(group)
+	return groups
+
+
+func _bonded(first: Body, second: Body, edge: Dictionary) -> bool:
+	var from: Array = _cold[first.source_id]
+	var to: Array = _cold[second.source_id]
+	var patches: Variant = edge.original
+	if not (first.volume.matches_source() and second.volume.matches_source()
+			and first.global_transform.is_equal_approx(from[1])
+			and second.global_transform.is_equal_approx(to[1])):
+		patches = first.volume.measure_contact(second.volume, first.global_transform,
+			second.global_transform, Vector2i(from[2], to[2]), edge.region, CONTACT_PITCH)
+	if patches == null or patches.is_empty():
+		return false
+	var area := 0.0
+	var bearing := 0.0
+	for patch in patches:
+		area += patch.area
+		bearing += patch.area * absf(patch.normal.y)
+	# A platform resting against the side of another material can
+	# slide away. Axial contacts can still transmit its weight.
+	if from[2] != to[2] and bearing < 0.5 * area:
+		return false
+	if foundations.has(edge.from):
+		var bed := maxf(_footprint[first.source_id], _footprint[second.source_id])
+		return bearing >= BED_COVERAGE * bed
+	return true
+
+
+func unsupported_ids() -> Array[String]:
+	var result: Array[String] = []
+	for group in unsupported_groups():
+		result.append_array(group)
+	return result
 
 
 func is_gone(id: String) -> bool:

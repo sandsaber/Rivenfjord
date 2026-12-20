@@ -14,7 +14,7 @@ const MAX_STROKES := 128
 const COLLIDING_PRIORITY := 1 << 30
 
 ## COLLIDING: the stroke is published, and the colliders it deferred are still being built.
-enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING, GROUND }
+enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING, GROUND, HELD }
 enum Activation { FIRST_HIT, EAGER, MANUAL }
 
 signal prepared
@@ -110,6 +110,15 @@ static var _following := false
 
 ## An external scheduler can share one main-thread budget across many actors.
 var managed := false
+## A district can hold completed edits until all affected actors are ready.
+## It owns the final collision swap, rollback and notification order.
+var coordinated := false
+var _input_field
+var _held_pose := Transform3D.IDENTITY
+var _prepared_delta := ""
+var _notification_parts := []
+var _notification_pool: Debris
+var _committing := false
 var volume
 var initial_solid_count := -1
 var _phase := Phase.COLD
@@ -190,6 +199,11 @@ func _cancel_batch() -> void:
 
 
 func _release() -> void:
+	_input_field = null
+	_prepared_delta = ""
+	_notification_parts = []
+	_notification_pool = null
+	_committing = false
 	_ground_input = null
 	_count_publication(false)
 	_cancel_batch()
@@ -290,7 +304,7 @@ func stats() -> Dictionary:
 
 
 func is_busy() -> bool:
-	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING, Phase.COLLIDING, Phase.GROUND] \
+	return _committing or _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING, Phase.COLLIDING, Phase.GROUND, Phase.HELD] \
 		or not _pending.is_empty() or _redraw
 
 
@@ -406,6 +420,8 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 	if _pending.size() >= MAX_STROKES:
 		return _error("Stroke queue is full")
 	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material_id, stamp])
+	if held():
+		return _reopen()
 	if _phase == Phase.COLD:
 		_stroke_prepares = true
 		return prepare()
@@ -500,7 +516,9 @@ func switch_mode(new_mode: int) -> bool:
 	return true
 
 
-func _abort(reason: String) -> bool:
+func _abort(reason: String, notify := true) -> bool:
+	_input_field = null
+	_prepared_delta = ""
 	_ground_input = null
 	_count_publication(false)
 	_stats.impact_pieces = 0
@@ -529,7 +547,7 @@ func _abort(reason: String) -> bool:
 		_phase = Phase.COLD
 	else:
 		_phase = Phase.READY
-	return _error(reason)
+	return _error(reason) if notify else false
 
 
 func cancel_contact(pool: Debris) -> void:
@@ -565,7 +583,7 @@ func _process(_delta: float) -> void:
 
 
 func _advance() -> bool:
-	if _pumping:
+	if _pumping or _committing:
 		return true
 	_pumping = true
 	# Keep the selected destination through preparation, meshing and upload,
@@ -623,7 +641,7 @@ func _step() -> bool:
 		return true
 	if _phase != Phase.READY:
 		return true
-	if _visible_grid and (_redraw or not _pending.is_empty() or volume.get_mode() != mode):
+	if _visible_grid and not _rollback and (_redraw or not _pending.is_empty() or volume.get_mode() != mode):
 		_rollback = volume.fork_edit()
 		if not _rollback:
 			return _abort(volume.error_message())
@@ -631,6 +649,11 @@ func _step() -> bool:
 		if not volume.set_mode(mode):
 			return _abort(volume.error_message())
 		_redraw = _visible_grid or _redraw
+	if not _pending.is_empty():
+		# A stroke submitted while a dependent was baking supersedes
+		# the provisional release. Preview the edited support again.
+		_release_once = false
+		_release_generation = 0
 	for request in _pending:
 		restoring = false
 		var count: int = volume.callv("edit", request)
@@ -698,6 +721,11 @@ func _retry_ground() -> bool:
 
 
 func _dispatch(faces: int) -> bool:
+	if coordinated and faces >= 0:
+		_input_field = _ground_input if _ground_input else volume.fork_edit()
+		if not _input_field:
+			return _abort("Cannot preserve the staged cut")
+		_held_pose = global_transform
 	var boxes := []
 	if not _release_once:
 		boxes.assign(anchors)
@@ -730,6 +758,7 @@ func _stage() -> bool:
 	_parts = volume.take_fragments()
 	if not _impact.is_empty() and _parts.is_empty():
 		_ground_input = null
+		_input_field = null
 		# A cold start can be eager even when the impact misses.
 		_eager = false
 		_impact.clear()
@@ -742,12 +771,23 @@ func _stage() -> bool:
 	if not _parts.is_empty() and _with_pool:
 		if not is_instance_valid(_publisher) or not _publisher.is_inside_tree():
 			return _abort("Debris destination was removed")
+		# The district draws a whole section using the authored mesh and
+		# trim. Drop the unused upload before it reaches the main thread.
+		# A later edit must regenerate every tile, including untouched ones.
+		var authored: bool = coordinated and _release_once and _parts.size() == 1 \
+			and volume.solid_count() == 0 and _parts[0].matches_source()
+		if authored:
+			var field = _parts[0].fork_edit()
+			if not field:
+				return _abort("Could not retain the released field")
+			field.invalidate_all()
+			_parts[0] = field
 		_batch = _publisher.stage(_parts, self, debris_source_id, _stats.impact_pieces,
-			_impact.get("generation", _release_generation))
-	if not _impact.is_empty() and not _batch:
+			_impact.get("generation", _release_generation), authored)
+	if not _impact.is_empty() and not _batch and not _input_field:
 		return _abort("Insufficient debris capacity for the impact")
 	_phase = Phase.APPLYING
-	_tiles.stage(self, _ground_input != null or (_with_pool and not _parts.is_empty()))
+	_tiles.stage(self, _input_field != null or _ground_input != null or (_with_pool and not _parts.is_empty()))
 	_count_publication(true)
 	_stats.apply_us = 0
 	_stats.collider_us = 0
@@ -769,35 +809,118 @@ func _apply() -> bool:
 			if Time.get_ticks_msec() > _ground_deadline:
 				return _abort("Timed out waiting for terrain collision")
 			return true
+	if _input_field and not _pending.is_empty():
+		return _reopen()
 	if _batch:
 		if _impact.has("carried_kg"):
 			_batch.crumble(_stats.impact_pieces, volume.actual_pitch())
 		elif not _impact.is_empty():
 			_batch.disperse(_impact.point, _impact.end, _impact.radius,
 				_impact.momentum, _stats.impact_pieces, _impact.energy_j)
-		if not _publisher.publish(_batch):
-			return _abort("Debris capacity changed during handoff")
+	if _input_field:
+		_prepared_delta = Marshalls.raw_to_base64(volume.delta())
+		_count_publication(false)
+		_phase = Phase.HELD
+		return true
+	if _batch and not _publisher.publish(_batch):
+		return _abort("Debris capacity changed during handoff")
+	install_publication()
+	return notify_publication()
+
+
+func held() -> bool:
+	return _phase == Phase.HELD
+
+
+func pending_generation() -> int:
+	return _impact.get("generation", _release_generation)
+
+
+func release_only() -> bool:
+	return _release_once
+
+
+func reservation() -> Debris.Batch:
+	return _batch
+
+
+func required_slots() -> int:
+	return _parts.size()
+
+
+func valid_publication() -> bool:
+	return held() and not is_queued_for_deletion() and is_instance_valid(source_mesh) \
+		and not source_mesh.is_queued_for_deletion() and global_transform == _held_pose \
+		and is_instance_valid(_publisher) and _publisher.is_inside_tree() \
+		and (_parts.is_empty() or (_batch and _batch.ready() and not _batch.cancelled)) \
+		and (not _ground_input or _ground_status() == 1)
+
+
+func refresh_ground() -> bool:
+	if not held() or not _ground_input:
+		return true
+	var status := _ground_status()
+	if status == 1:
+		return true
+	if status < 0:
+		_retry_ground()
+	elif Time.get_ticks_msec() > _ground_deadline:
+		_abort("Ground was unavailable during handoff")
+	return false
+
+
+func cancel_publication() -> void:
+	_abort("Discarded provisional handoff", false)
+
+
+# Apply a repair to the unsplit field. Cancelling a planned gravity
+# release leaves all its material available for the new brush.
+func _reopen() -> bool:
+	_count_publication(false)
+	if _batch and is_instance_valid(_publisher):
+		_publisher.cancel(_batch)
+	_batch = null
+	_parts = []
+	_tiles.discard()
+	volume = _input_field
+	_input_field = null
+	_prepared_delta = ""
+	_ground_input = null
+	_release_once = false
+	_release_generation = 0
+	_phase = Phase.READY
+	_redraw = true
+	if _pumping:
+		return true
+	return _advance()
+
+
+# District calls this for every participant before the first callback.
+func install_publication() -> void:
+	_committing = true
 	_tiles.publish()
 	_ground_input = null
 	_release_once = false
 	_count_publication(false)
 	_eager = _tiles.collision_left() != 0
 	_visible_grid = true
-	_encoded = Marshalls.raw_to_base64(volume.delta())
+	_encoded = _prepared_delta if _input_field else Marshalls.raw_to_base64(volume.delta())
+	_prepared_delta = ""
+	_input_field = null
 	_rollback = null
 	_phase = Phase.READY
 	_redraw = volume.get_mode() != mode
-	var parts := _parts
+	_notification_parts = _parts
 	_parts = []
 	last_generation = _impact.get("generation", _release_generation)
 	_release_generation = 0
-	var contact_pool := _publisher if _impact.has("point") and last_generation > 0 else null
+	_notification_pool = _publisher if _impact.has("point") and last_generation > 0 else null
 	if _impact.has("point"):
 		_bursts.append([_impact.point, _impact.material, _impact.radius])
 	_impact.clear()
-	if not _batch and _with_pool and not parts.is_empty():
+	if not _batch and _with_pool and not _notification_parts.is_empty():
 		# Preserve the queue's eviction policy for ordinary brush cuts.
-		_publisher.spawn(parts, global_transform, material_for, layer, debris_source_id, last_generation)
+		_publisher.spawn(_notification_parts, global_transform, material_for, layer, debris_source_id, last_generation)
 	_batch = null
 	_publisher = null
 	_with_pool = false
@@ -807,6 +930,14 @@ func _apply() -> bool:
 	if _tiles.collision_left() != 0:
 		_phase = Phase.COLLIDING
 		process_priority = COLLIDING_PRIORITY
+
+
+func notify_publication() -> bool:
+	var parts := _notification_parts
+	var contact_pool := _notification_pool
+	_notification_parts = []
+	_notification_pool = null
+	_committing = false
 	_emit_effects()
 	changed.emit()
 	# What the frame has left of the stroke builds the colliders now, so
@@ -1000,15 +1131,19 @@ func _apply_tiles() -> bool:
 	# A stroke installs one tile at least, and more only for what is left.
 	if _eager:
 		budget = float(_stroke_left_us())
+		if _input_field:
+			# The group is hidden. Give even a GPU-bound frame a small
+			# fixed slice and never use the entire frame on one member.
+			budget = clampf(budget, apply_budget_us, frame_budget_us)
 	var cap := maxi(1, tiles_per_frame)
 	# A grounded handoff stages its colliders with the mesh. An ordinary
 	# stroke shows its tiles at once and builds their colliders in the
 	# time left and in the frames after. The others install each tile whole:
 	# its mesh, its collider and its nodes. The budget holds between tiles.
 	var taken := 0
-	while volume.tiles_left() != 0 and (_eager or taken < cap):
+	while volume.tiles_left() != 0 and ((_eager and not _input_field) or taken < cap):
 		for tile in volume.take_tiles(1, true):
-			_stats.collider_us += _tiles.apply(tile, material_for, _eager and not _ground_input)
+			_stats.collider_us += _tiles.apply(tile, material_for, _eager and not _ground_input and not _input_field)
 			_stats.tiles += 1
 		taken += 1
 		if Time.get_ticks_usec() - start >= budget:

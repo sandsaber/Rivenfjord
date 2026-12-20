@@ -4,6 +4,7 @@ extends Node3D
 ## Actor batches share the install budget with the ordinary spawn queue.
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
 const State = preload("res://addons/rivenfjord/debris_state.gd")
+const Assembly = preload("res://addons/rivenfjord/debris_assembly.gd")
 
 signal failed(reason: String)
 signal retired(source_id: String, reason: String)
@@ -81,6 +82,8 @@ class Batch:
 ## bodies. An empty map preserves the uniform-density pool policy.
 var substrates: Dictionary[String, int] = {}
 var structural_bias := 0.0
+var foundation_areas: Dictionary[String, float] = {}
+var terrain_mask := 0
 
 
 func density_for(source_id: String) -> float:
@@ -97,6 +100,13 @@ var _secondary_hits := 0
 var _batches: Array[Batch] = []
 var _staged := 0
 var _active: Array[Body] = []
+var _assemblies: Array[Assembly] = []
+var _breaking: Array[Assembly] = []
+var _assembly_serial := 0
+var _prepared_batches := []
+var _prepared_groups := []
+var _prepared_jobs := {}
+var _prepared_hosts: Array[Assembly] = []
 var _idle: Array[Body] = []
 var _queued: Array[Dictionary] = []
 var _shapes := {}
@@ -115,7 +125,43 @@ func _notification(what: int) -> void:
 
 
 func owns(collider: Object) -> bool:
-	return collider is Body and collider.get_parent() == self and collider.volume != null and collider.visible
+	return is_instance_valid(collider) and ((collider is Body and collider in _active) \
+		or (collider is Assembly and collider in _assemblies))
+
+
+func members() -> Array[Body]:
+	return _active.duplicate()
+
+
+func physical_body(body: Body) -> RigidBody3D:
+	return body.assembly if is_instance_valid(body.assembly) else body
+
+
+func member_velocity(body: Body) -> Vector3:
+	var host := physical_body(body)
+	return host.linear_velocity + host.angular_velocity.cross(body.to_global(body.center_of_mass)
+		- host.to_global(host.center_of_mass))
+
+
+func source_ids(collider: Object) -> Array[String]:
+	var result: Array[String] = []
+	if collider is Assembly and owns(collider):
+		for body in collider.members:
+			if body.source_id not in result:
+				result.append(body.source_id)
+	elif collider is Body and owns(collider):
+		result.append(collider.source_id)
+	return result
+
+
+func member_at_contact(contact: Dictionary) -> Body:
+	var collider = contact.get("collider")
+	if not collider is Object or not owns(collider):
+		return null
+	if collider is Assembly:
+		var index = contact.get("shape")
+		return collider.member_for_shape(index) if index is int else null
+	return collider
 
 
 func active_count() -> int:
@@ -130,14 +176,16 @@ func available_count(for_actor: Node = null) -> int:
 
 
 func is_busy() -> bool:
-	return _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() or not _pending_hit.is_empty()
+	return _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
+		or not _pending_hit.is_empty() or not _breaking.is_empty()
 
 
 func stats() -> Dictionary:
 	var asleep := 0
 	for body in _active:
-		asleep += int(body.sleeping)
+		asleep += int(physical_body(body).sleeping)
 	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
+		"assemblies": _assemblies.size(),
 		"contacts": _contacts.size(), "secondary_hits": _secondary_hits,
 		"queued": _queued.size(), "staged": _staged, "editing": _editing, "expired": _expired,
 		"evictions": _evictions, "install_us": _last_install_us}
@@ -174,7 +222,8 @@ func spawn(parts: Array, pose: Transform3D, materials: Callable, layer: int = 8,
 			"source_id": source_id, "remaining": maxf(0.0, lifetime), "paint": paint, "generation": generation})
 
 
-func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generation: int = 0) -> Batch:
+func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generation: int = 0,
+		authored := false) -> Batch:
 	if _pending_hit.get("id") == actor.get_instance_id():
 		_contact_slots = 0
 	if parts.is_empty() or parts.size() > available_count() or not is_inside_tree() \
@@ -187,7 +236,7 @@ func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generat
 		if not part is Object or not is_instance_valid(part) or not part.is_class("RivenVolume") \
 				or not part.is_ready() or part.solid_count() < 1:
 			return null
-		batch.jobs.append({"volume": part, "pose": actor.global_transform, "palette": colors,
+		batch.jobs.append({"volume": part, "pose": actor.global_transform, "palette": colors, "authored": authored,
 			"layer": actor.layer, "source_id": source_id, "remaining": maxf(0.0, lifetime),
 			"paint": clampi(actor.material_id, 1, 6), "impact_hull": batch.jobs.size() < strikes,
 			"generation": generation})
@@ -199,6 +248,8 @@ func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generat
 func cancel(batch: Batch) -> void:
 	if batch not in _batches:
 		return
+	if batch in _prepared_batches:
+		discard_groups()
 	_batches.erase(batch)
 	_staged -= batch.jobs.size()
 	batch.cancelled = true
@@ -208,13 +259,234 @@ func cancel(batch: Batch) -> void:
 
 
 func publish(batch: Batch) -> bool:
-	if batch not in _batches or not batch.ready() or _active.size() + _staged > max_bodies:
+	return publish_all([batch], [])
+
+
+func can_publish_all(batches: Array) -> bool:
+	var seen := {}
+	if batches.is_empty() or _active.size() + _staged > max_bodies:
 		return false
-	_staged -= batch.jobs.size()
-	_batches.erase(batch)
-	for i in batch.jobs.size():
-		_enable(batch.bodies[i], batch.jobs[i])
+	for batch in batches:
+		if not batch is Batch or batch not in _batches or not batch.ready() or seen.has(batch):
+			return false
+		seen[batch] = true
 	return true
+
+
+func _restore_groups(jobs: Array, bodies: Array) -> Array:
+	var tokens := {}
+	for i in jobs.size():
+		var token: String = jobs[i].get("assembly", "")
+		if not token.is_empty():
+			if not tokens.has(token):
+				tokens[token] = []
+			tokens[token].append(bodies[i])
+	var result := []
+	for group in tokens.values():
+		if group.size() > 1:
+			result.append(group)
+	return result
+
+
+func _valid_groups(groups: Array, jobs: Dictionary) -> bool:
+	var assigned := {}
+	for group in groups:
+		if not group is Array or group.size() < 2:
+			return false
+		var layer := -1
+		for body in group:
+			if not body is Body or not jobs.has(body) or assigned.has(body):
+				return false
+			if body._hull:
+				return false
+			if layer != -1 and jobs[body].layer != layer:
+				return false
+			layer = jobs[body].layer
+			assigned[body] = true
+	return true
+
+
+func _publication(batches: Array, groups: Array) -> Dictionary:
+	if not can_publish_all(batches):
+		return {}
+	var jobs := {}
+	var restored := []
+	for batch: Batch in batches:
+		for i in batch.jobs.size():
+			jobs[batch.bodies[i]] = batch.jobs[i].duplicate()
+		restored.append_array(_restore_groups(batch.jobs, batch.bodies))
+	var all_groups := groups + restored
+	if not _valid_groups(all_groups, jobs):
+		return {}
+	return {"jobs": jobs, "groups": all_groups}
+
+
+func _matches_plan(batches: Array, plan: Dictionary) -> bool:
+	return _prepared_batches == batches and _prepared_groups == plan.groups and _prepared_jobs == plan.jobs
+
+
+func _prepared_ready() -> bool:
+	return _prepared_hosts.size() == _prepared_groups.size() \
+		and (_prepared_hosts.is_empty() or _prepared_hosts.back().ready())
+
+
+## Validate and install compound geometry under the ordinary activation
+## budget, leaving all source and replacement colliders unpublished.
+## -1 means the reservation is invalid, 0 means more work, 1 means ready.
+func prepare_groups(batches: Array, groups: Array) -> int:
+	var plan := _publication(batches, groups)
+	if plan.is_empty():
+		discard_groups()
+		return -1
+	if not _matches_plan(batches, plan):
+		discard_groups()
+		_prepared_batches = batches.duplicate()
+		_prepared_groups = plan.groups.duplicate(true)
+		_prepared_jobs = plan.jobs
+	var frame_start := Time.get_ticks_usec()
+	for i in maxi(1, spawns_per_frame):
+		if _prepared_ready():
+			return 1
+		var start := Time.get_ticks_usec()
+		var host: Assembly
+		if _prepared_hosts.is_empty() or _prepared_hosts.back().ready():
+			host = _new_host(_prepared_groups[_prepared_hosts.size()], _prepared_jobs)
+			_prepared_hosts.append(host)
+		else:
+			host = _prepared_hosts.back()
+		host.prepare_next()
+		_last_install_us = Time.get_ticks_usec() - start
+		if Time.get_ticks_usec() - frame_start >= activation_budget_us:
+			break
+	return int(_prepared_ready())
+
+
+func _new_host(group: Array, jobs: Dictionary) -> Assembly:
+	var host := Assembly.new()
+	add_child(host)
+	_assembly_serial += 1
+	host.prepare(group, jobs, self, str(_assembly_serial))
+	return host
+
+
+func _build_hosts(groups: Array, jobs: Dictionary) -> Array[Assembly]:
+	var result: Array[Assembly] = []
+	for group in groups:
+		var host := _new_host(group, jobs)
+		while not host.ready():
+			host.prepare_next()
+		result.append(host)
+	return result
+
+
+func _take_prepared() -> Array[Assembly]:
+	var result := _prepared_hosts
+	_prepared_hosts = []
+	_prepared_batches.clear()
+	_prepared_groups.clear()
+	_prepared_jobs.clear()
+	return result
+
+
+func discard_groups() -> void:
+	_discard_prepared()
+
+
+func _discard_prepared(except_host: Assembly = null, except_body: Body = null) -> void:
+	for host in _take_prepared():
+		if host == except_host or not is_instance_valid(host) or host.deleting:
+			continue
+		for body in host.members:
+			if body != except_body and is_instance_valid(body) and body.assembly == host:
+				body.leave_staged_assembly()
+		host.members.clear()
+		host.queue_free()
+
+
+func _activate_plan(jobs: Dictionary, hosts: Array[Assembly]) -> void:
+	for body: Body in jobs:
+		var job: Dictionary = jobs[body]
+		if is_instance_valid(body.assembly):
+			body.generation = job.get("generation", 0)
+			body.spent = job.get("spent", false)
+			_active.append(body)
+		else:
+			_enable(body, job)
+	for host in hosts:
+		host.activate()
+		_assemblies.append(host)
+
+
+## Validate every reservation and group before enabling any collider. The
+## district uses the same boundary to turn off all replaced static tiles.
+func publish_all(batches: Array, groups: Array) -> bool:
+	var plan := _publication(batches, groups)
+	if plan.is_empty():
+		discard_groups()
+		return false
+	var hosts: Array[Assembly]
+	if _matches_plan(batches, plan) and _prepared_ready():
+		hosts = _take_prepared()
+	else:
+		discard_groups()
+		hosts = _build_hosts(plan.groups, plan.jobs)
+	for batch: Batch in batches:
+		_staged -= batch.jobs.size()
+		_batches.erase(batch)
+	_activate_plan(plan.jobs, hosts)
+	return true
+
+
+func queue_assembly_break(host: Assembly) -> void:
+	if host in _assemblies and host not in _breaking:
+		_breaking.append(host)
+
+
+func can_break_connection(body: Body, delivered_mass: float, speed: float, bed_area := 0.0) -> bool:
+	var material: int = substrates.get(body.source_id, 0)
+	if material == 0:
+		material = body.paint
+	var response: Dictionary = ClassDB.class_call_static("RivenVolume", "impact_response",
+		material, delivered_mass, speed, 64.0 if bed_area > 0 else secondary_radius)
+	if response.is_empty():
+		return false
+	# A broad foundation joint parts when the impact can crush one
+	# layer across the joint. Local spalling alone leaves the bed intact.
+	return bed_area <= 0.0 or pow(response.radius, 3) >= bed_area * body.volume.actual_pitch()
+
+
+## No extra impulse is added. Releasing every source at its current center
+## with the host's rigid velocity field preserves linear and angular momentum.
+func _separate(host: Assembly, except: Body = null) -> void:
+	if host not in _assemblies or host.deleting:
+		return
+	_assemblies.erase(host)
+	_breaking.erase(host)
+	var asleep := host.sleeping
+	var angular := host.angular_velocity
+	var linear := host.linear_velocity
+	var center := host.to_global(host.center_of_mass)
+	host.freeze = true
+	host.collision_layer = 0
+	host.collision_mask = 0
+	for body in host.members:
+		if body != except and is_instance_valid(body):
+			body.leave_assembly(linear + angular.cross(body.to_global(body.center_of_mass) - center), angular, asleep)
+	host.members.clear()
+	host.queue_free()
+
+
+func forget_assembly(host: Assembly) -> void:
+	if not _closing:
+		if host in _prepared_hosts:
+			_discard_prepared(host)
+		_assemblies.erase(host)
+		_breaking.erase(host)
+
+
+func _physics_process(_delta: float) -> void:
+	for host in _breaking.duplicate():
+		_separate(host)
 
 
 func _queue(job: Dictionary) -> void:
@@ -228,6 +500,8 @@ func _queue(job: Dictionary) -> void:
 
 
 func _retire(body: Body, reason: String) -> void:
+	if is_instance_valid(body.assembly):
+		_separate(body.assembly)
 	var id := body.source_id
 	_active.erase(body)
 	_reserved -= body.reserved
@@ -251,9 +525,13 @@ func forget(body: Body) -> void:
 	for batch in _batches.duplicate():
 		if not batch.cancelled and body in batch.bodies:
 			# What was staged with it cannot publish. The owner rolls back.
+			if batch in _prepared_batches:
+				_discard_prepared(null, body)
 			batch.bodies.erase(body)
 			cancel(batch)
 	if body in _active:
+		if is_instance_valid(body.assembly):
+			_separate(body.assembly, body)
 		var id: String = body.source_id
 		_active.erase(body)
 		_reserved -= body.reserved
@@ -266,7 +544,7 @@ func _evict() -> bool:
 	for body in _active:
 		if body.pending:
 			continue
-		if body.sleeping:
+		if physical_body(body).sleeping:
 			candidate = body
 			break
 		if not candidate:
@@ -278,6 +556,7 @@ func _evict() -> bool:
 
 
 func clear() -> void:
+	discard_groups()
 	_contacts.clear()
 	_contact_slots = 0
 	if not _pending_hit.is_empty():
@@ -305,7 +584,7 @@ func _install(job: Dictionary) -> Body:
 	if samples == 0:
 		return null
 	# A whole structural piece may have had its tiles drained by a static actor.
-	if part.tiles_left() == 0:
+	if part.tiles_left() == 0 and not job.get("authored", false):
 		part.invalidate_all()
 		if not part.rebuild(false, -1, 0, 0, []) or part.poll() != 1:
 			failed.emit(part.error_message())
@@ -313,6 +592,7 @@ func _install(job: Dictionary) -> Body:
 	var body: Body
 	if _idle.is_empty():
 		body = Body.new()
+		body.pool = self
 		body.visible = false
 		add_child(body)
 	else:
@@ -344,8 +624,8 @@ func sculpt(contact: Dictionary, radius: float, add: bool) -> bool:
 	if not contact.get("collider") is Object or not owns(contact.collider) \
 			or not is_finite(radius) or radius <= 0.0:
 		return false
-	var body: Body = contact.collider
-	if body.pending or not contact.get("position") is Vector3 or not contact.get("normal") is Vector3:
+	var body := member_at_contact(contact)
+	if not body or body.pending or not contact.get("position") is Vector3 or not contact.get("normal") is Vector3:
 		return false
 	var point: Vector3 = contact.position
 	var normal: Vector3 = contact.normal
@@ -384,6 +664,8 @@ func _poll_edit(body: Body) -> void:
 	if status < 0:
 		failed.emit(field.error_message())
 		return
+	if is_instance_valid(body.assembly):
+		_separate(body.assembly)
 	var old_center := body.center_of_mass
 	var linear := body.linear_velocity
 	var angular := body.angular_velocity
@@ -479,6 +761,7 @@ func _process(delta: float) -> void:
 	while _active.size() > maxi(1, max_bodies):
 		if not _evict():
 			break
+	_trim_idle()
 	if _queued.is_empty() and _batches.is_empty():
 		return
 	var frame_start := Time.get_ticks_usec()
@@ -553,13 +836,44 @@ func restore(saved: Array, source_resolver: Callable, append: bool = false) -> b
 	if is_busy() or saved.size() > (available_count() if append else max_bodies):
 		return false
 	var batch: Array[Dictionary] = []
+	var layers := {}
 	for record in saved:
 		var job := _decode(record, source_resolver)
 		if job.is_empty():
 			return false
+		var token: String = job.assembly
+		if not token.is_empty():
+			if job.impact_hull or (layers.has(token) and layers[token] != job.layer):
+				return false
+			layers[token] = job.layer
 		batch.append(job)
+	# All fields have already been validated and rebuilt by _decode().
+	# Retire now so the restore can reuse the pool's existing body nodes.
 	if not append:
 		clear()
+	var prepared: Array[Body] = []
 	for job in batch:
-		_activate(job)
+		var body := _install(job)
+		if not body:
+			for staged in prepared:
+				staged.retire()
+				_idle.append(staged)
+			return false
+		prepared.append(body)
+	var groups := _restore_groups(batch, prepared)
+	var jobs := {}
+	for i in batch.size():
+		jobs[prepared[i]] = batch[i]
+	_activate_plan(jobs, _build_hosts(groups, jobs))
+	_trim_idle()
+	for body in prepared:
+		body_changed.emit(body.source_id)
 	return true
+
+
+func _trim_idle() -> void:
+	var installed := _active.size()
+	for batch in _batches:
+		installed += batch.bodies.size()
+	while not _idle.is_empty() and installed + _idle.size() > max_bodies:
+		_idle.pop_back().queue_free()

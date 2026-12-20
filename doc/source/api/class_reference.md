@@ -49,6 +49,8 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
 - `carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`
+- `contact_snapshot() -> RivenVolume`
+- `contact_source(mesh: Mesh, scale: Vector3, pitch: float) -> RivenVolume`
 - `delta() -> PackedByteArray`
 - `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
 - `edit(operation: int, shape: int, center: Vector3, extent: Vector3, end: Vector3, material: int, stamp: Mesh) -> int`
@@ -66,6 +68,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
 - `matches_source() -> bool`
 - `material_density_scale(material: int) -> float`
+- `measure_contact(other: RivenVolume, transform: Transform3D, other_transform: Transform3D, materials: Vector2i, area: AABB, pitch: float)`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
 - `poll_wait(timeout_us: int) -> int`

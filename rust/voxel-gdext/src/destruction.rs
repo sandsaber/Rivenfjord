@@ -11,6 +11,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use voxel_core::destruction::{
     archive::fingerprint,
+    contact::{contact_patches, ContactGeometry, ContactPose, ContactSolid},
     damage::{carried_masses, Material as DamageMaterial},
     ground::{GroundContact, GroundRevision},
     publication::{PendingTiles, TileBacklog},
@@ -92,6 +93,7 @@ type Reply = Result<Output, &'static str>;
 pub struct RivenVolumeGD {
     base: Base<RefCounted>,
     current: Option<Output>,
+    contact_mesh: Option<Arc<SourceMesh>>,
     plan: Option<BakePlan>,
     ground: Option<(GroundContact, GroundRevision)>,
     pending_ground: Option<GroundRevision>,
@@ -110,6 +112,7 @@ impl IRefCounted for RivenVolumeGD {
         Self {
             base,
             current: None,
+            contact_mesh: None,
             plan: None,
             ground: None,
             pending_ground: None,
@@ -328,6 +331,11 @@ impl RivenVolumeGD {
     fn volume(&self) -> Option<&Volume> {
         self.current.as_ref().map(|o| &o.volume)
     }
+    fn contact_geometry(&self) -> Option<ContactGeometry<'_>> {
+        self.volume()
+            .map(ContactGeometry::Voxels)
+            .or_else(|| self.contact_mesh.as_deref().map(ContactGeometry::Source))
+    }
 }
 
 #[godot_api]
@@ -512,6 +520,93 @@ impl RivenVolumeGD {
     #[func]
     fn solid_count(&self) -> i64 {
         self.volume().map_or(0, |v| v.solid_count() as i64)
+    }
+    /// The original solid of an untouched structural actor, with no field bake.
+    #[func]
+    fn contact_source(mesh: Gd<Mesh>, scale: Vector3, pitch: f32) -> Option<Gd<Self>> {
+        let source = extract(&mesh, scale)
+            .and_then(SourceMesh::new)
+            .map(Arc::new)
+            .and_then(|source| source.solid_for(pitch));
+        match source {
+            Ok(source) => Some(Gd::from_init_fn(|base| Self {
+                contact_mesh: Some(source),
+                ..Self::init(base)
+            })),
+            Err(reason) => {
+                godot_error!("Invalid structural contact source: {reason}");
+                None
+            }
+        }
+    }
+    /// Immutable copy-on-write field reference for committed graph state.
+    #[func]
+    fn contact_snapshot(&self) -> Option<Gd<Self>> {
+        self.volume()
+            .cloned()
+            .map(|volume| Self::from_output(Output::new(volume)))
+    }
+    /// Measure this link against both current solids. Returns null on invalid
+    /// input; an empty array means that no solid interface survives.
+    #[func]
+    fn measure_contact(
+        &self,
+        other: Gd<Self>,
+        transform: Transform3D,
+        other_transform: Transform3D,
+        materials: Vector2i,
+        area: Aabb,
+        pitch: f32,
+    ) -> Variant {
+        let pose = |transform: Transform3D| ContactPose {
+            origin: core(transform.origin),
+            axes: [
+                core(transform.basis.col_a()),
+                core(transform.basis.col_b()),
+                core(transform.basis.col_c()),
+            ],
+        };
+        let other = other.bind();
+        let (Some(first), Some(second)) = (self.contact_geometry(), other.contact_geometry())
+        else {
+            return Variant::nil();
+        };
+        let make_solid = |geometry, transform, substrate| ContactSolid {
+            geometry,
+            pose: pose(transform),
+            substrate,
+        };
+        let (Ok(first_material), Ok(second_material)) =
+            (u8::try_from(materials.x), u8::try_from(materials.y))
+        else {
+            return Variant::nil();
+        };
+        let result = contact_patches(
+            make_solid(first, transform, first_material),
+            make_solid(second, other_transform, second_material),
+            core(area.position),
+            core(area.position + area.size),
+            pitch,
+        );
+        match result {
+            Ok(patches) => {
+                let mut out = Array::<VarDictionary>::new();
+                for patch in patches {
+                    let mut entry = VarDictionary::new();
+                    entry.set("centroid", gd(patch.centroid));
+                    entry.set("normal", gd(patch.normal));
+                    entry.set("area", patch.area);
+                    entry.set("from_material", i32::from(patch.materials[0]));
+                    entry.set("to_material", i32::from(patch.materials[1]));
+                    out.push(&entry);
+                }
+                out.to_variant()
+            }
+            Err(reason) => {
+                godot_error!("Invalid structural contact: {reason}");
+                Variant::nil()
+            }
+        }
     }
     #[func]
     fn contact_lost(&self, area: Aabb) -> bool {
@@ -941,8 +1036,10 @@ impl RivenVolumeGD {
             if substrate != 0 {
                 if !prefer_hull {
                     let mut hull = v.intact_convex_hull().unwrap_or_default();
-                    props.inset_contacts(&mut hull, contact_skin);
-                    if !hull.is_empty() {
+                    if hull.is_empty() {
+                        v.fit_contact_boxes(&mut props, contact_skin);
+                    } else {
+                        props.inset_contacts(&mut hull, contact_skin);
                         let points: PackedVector3Array = hull.into_iter().map(gd).collect();
                         out.set("source_hull", &points);
                     }

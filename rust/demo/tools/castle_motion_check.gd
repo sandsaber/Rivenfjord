@@ -92,6 +92,8 @@ func _enable_contact_observation(body: RigidBody3D) -> void:
 func _partner(collider: Object) -> String:
 	if not is_instance_valid(collider):
 		return "unknown"
+	if "members" in collider and district.debris.owns(collider):
+		return "assembly:" + ",".join(district.debris.source_ids(collider))
 	if "source_id" in collider:
 		return "debris:" + str(collider.source_id)
 	if collider is Node:
@@ -254,7 +256,7 @@ func _wait_ready() -> bool:
 # Track the volume too so that reuse never looks like a metre-scale step.
 func _note_releases(_source: String = "") -> void:
 	var current := {}
-	for body in district.debris._active:
+	for body in district.debris.members():
 		if not is_instance_valid(body) or not is_instance_valid(body.volume):
 			_check(false, "active debris without a valid volume")
 			continue
@@ -264,14 +266,15 @@ func _note_releases(_source: String = "") -> void:
 			current[id] = _live[id]
 			continue
 		var center: Vector3 = body.to_global(body.center_of_mass)
-		var velocity: Vector3 = body.linear_velocity
-		_enable_contact_observation(body)
-		var gravity_only: bool = velocity.length() < 0.001 and body.angular_velocity.length() < 0.001
+		var host := district.debris.physical_body(body)
+		var velocity: Vector3 = district.debris.member_velocity(body)
+		_enable_contact_observation(host)
+		var gravity_only: bool = velocity.length() < 0.001 and host.angular_velocity.length() < 0.001
 		var record := {"source": body.source_id, "body": id, "volume": volume,
-			"generation": body.generation, "volume_revision": body.volume.revision(), "gravity_only": gravity_only,
+			"release_host": host.get_instance_id(), "generation": body.generation, "volume_revision": body.volume.revision(), "gravity_only": gravity_only,
 			"release_cause": "gravity" if gravity_only else "propelled",
-			"initial_linear": velocity, "initial_angular": body.angular_velocity,
-			"angular": body.angular_velocity, "first_contact": {}, "first_motion": {}, "first_step": {}, "partners": {},
+			"initial_linear": velocity, "initial_angular": host.angular_velocity,
+			"angular": host.angular_velocity, "first_contact": {}, "first_motion": {}, "first_step": {}, "partners": {},
 			"worst_step": {}, "worst_rotation": {}, "worst_upward": {},
 			"lowest": center, "deepest": {}, "deepest_metres": 0.0, "deep_ticks": 0,
 			"missing_coverage_ticks": 0, "first_missing_coverage": {}, "escape": {},
@@ -282,8 +285,8 @@ func _note_releases(_source: String = "") -> void:
 			"step_error": 0.0, "rotation_step": 0.0, "sleep_tick": -1, "max_speed": 0.0,
 			"contacts": 0, "contact_reporting": false, "collision_shapes": 0, "valid": true,
 			"early_fall": 0.0, "early_rise": 0.0}
-		_check(not body.freeze and (body.collision_layer & District.LAYER) != 0 \
-			and (body.collision_mask & (terrain.get_collision_layer() | District.LAYER)) == \
+		_check(not host.freeze and (host.collision_layer & District.LAYER) != 0 \
+			and (host.collision_mask & (terrain.get_collision_layer() | District.LAYER)) == \
 			(terrain.get_collision_layer() | District.LAYER), body.source_id + " missing release collision or simulation")
 		_emit_trace("release", record.duplicate(true))
 		_tracks.append(record)
@@ -318,24 +321,25 @@ func _omit_static_collider() -> void:
 func _sample() -> void:
 	_tick += 1
 	_note_releases()
-	for body in district.debris._active:
+	for body in district.debris.members():
 		if not is_instance_valid(body) or not _live.has(body.get_instance_id()):
 			continue
 		var record: Dictionary = _live[body.get_instance_id()]
-		_enable_contact_observation(body)
+		_enable_contact_observation(district.debris.physical_body(body))
 		var center: Vector3 = body.to_global(body.center_of_mass)
-		var velocity: Vector3 = body.linear_velocity
-		var angular: Vector3 = body.angular_velocity
+		var host := district.debris.physical_body(body)
+		var velocity: Vector3 = district.debris.member_velocity(body)
+		var angular: Vector3 = host.angular_velocity
 		var orientation: Quaternion = body.global_basis.get_rotation_quaternion()
 		if not center.is_finite() or not velocity.is_finite() or not angular.is_finite() or not orientation.is_finite():
 			record.valid = false
 			continue
 		var delta: Vector3 = center - record.previous
-		var contact := _body_contacts(body)
+		var contact := _body_contacts(host)
 		var ground := _ground_at(center)
 		var shapes := 0
-		for owner in body.get_shape_owners():
-			shapes += body.shape_owner_get_shape_count(owner)
+		for owner in host.get_shape_owners():
+			shapes += host.shape_owner_get_shape_count(owner)
 		var rotation_deg := rad_to_deg(orientation.angle_to(record.orientation))
 		var change: Quaternion = orientation * record.orientation.inverse()
 		if change.w < 0.0:
@@ -343,7 +347,7 @@ func _sample() -> void:
 		var rotation_vector := Vector3.ZERO
 		if change.get_angle() > 0.00001:
 			rotation_vector = change.get_axis() * change.get_angle()
-		var sample := {"tick": _tick, "body": record.body, "volume": record.volume, "source": record.source,
+		var sample := {"tick": _tick, "host": host.get_instance_id(), "body": record.body, "volume": record.volume, "source": record.source,
 			"generation": record.generation, "position": center, "previous_position": record.previous,
 			"delta": delta, "linear_before": record.velocity, "linear_after": velocity,
 			"angular_before": record.angular, "angular_after": angular, "rotation": orientation,
@@ -352,7 +356,7 @@ func _sample() -> void:
 			"rotation_vector_rad": rotation_vector, "angular_residual_before_rad": rotation_vector - record.angular * DT,
 			"angular_residual_after_rad": rotation_vector - angular * DT,
 			"residual_before": delta - record.velocity * DT, "residual_after": delta - velocity * DT,
-			"contacts": contact, "ground": ground, "sleeping": body.sleeping,
+			"contacts": contact, "ground": ground, "sleeping": host.sleeping,
 			"collision_shapes": shapes, "volume_revision": body.volume.revision()}
 		if record.first_motion.is_empty() and delta.length() > 0.00001:
 			record.first_motion = sample.duplicate(true)
@@ -394,10 +398,10 @@ func _sample() -> void:
 			record.rotation_step = rotation_deg
 			record.worst_rotation = sample.duplicate(true)
 		record.max_speed = maxf(record.max_speed, velocity.length())
-		record.contact_reporting = record.contact_reporting or body.max_contacts_reported > 0
+		record.contact_reporting = record.contact_reporting or host.max_contacts_reported > 0
 		record.contacts = maxi(record.contacts, contact.size())
 		record.collision_shapes = maxi(record.collision_shapes, shapes)
-		if body.sleeping and record.sleep_tick < 0:
+		if host.sleeping and record.sleep_tick < 0:
 			record.sleep_tick = _tick - int(record.release_tick)
 		record.previous = center
 		record.velocity = velocity
@@ -423,7 +427,7 @@ func _cut_output(id: String) -> void:
 	var actor := district.actor(id)
 	var stats := actor.stats()
 	var samples := actor.solid_count()
-	for body in district.debris._active:
+	for body in district.debris.members():
 		if body.source_id == id:
 			samples += body.volume.solid_count()
 	_check(_cuts.has(id) and samples == _cuts[id].expected, "unbalanced cut for " + id)
@@ -601,7 +605,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		var level: int = initial.get("ground_lod", -1)
 		var parent_samples: int = actor.solid_count()
 		var debris_samples := 0
-		for body in district.debris._active:
+		for body in district.debris.members():
 			if body.source_id == id:
 				debris_samples += body.volume.solid_count()
 		var missing: int = actor.initial_solid_count - parent_samples - debris_samples
@@ -630,6 +634,8 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 	else:
 		_check(gravity == _tracks.size(), "unexpected launch impulse in isolated gravity fixture")
 		_check(stats.debris.secondary_hits == 0, "unexpected secondary damage")
+	_check(stats.handoff.max_skew == 0, "generation crossed a physics step")
+	_check(stats.handoff.rejected == 0, "district rejected a handoff")
 	_check(stats.failed == 0, "district reported failed jobs")
 	_check(stats.debris.evictions == 0, "debris evicted by capacity budget")
 	_check(_retired.is_empty(), "debris retired during the observation")

@@ -28,6 +28,10 @@ static func _pose(values: Array) -> Transform3D:
 static func valid_record(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("version") != 1:
 		return false
+	var assembly = entry.get("assembly", "")
+	if not assembly is String or assembly.length() > 20 \
+			or (not assembly.is_empty() and not assembly.is_valid_int()):
+		return false
 	var depth = entry.get("generation", 0)
 	if not (depth is float or depth is int) or not is_finite(depth) or depth < 0 or depth > 4 \
 			or depth != int(depth) or not entry.get("spent", false) is bool:
@@ -67,4 +71,5 @@ static func decode(entry: Variant, resolver: Callable) -> Dictionary:
 		"source_id": entry.source_id, "remaining": entry.remaining, "paint": int(entry.paint),
 		"linear": linear, "angular": angular, "sleeping": entry.sleeping,
 		"impact_hull": entry.get("impact_hull", false),
+		"assembly": entry.get("assembly", ""),
 		"generation": int(entry.get("generation", 0)), "spent": entry.get("spent", false)}

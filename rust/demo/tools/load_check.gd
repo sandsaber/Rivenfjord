@@ -54,7 +54,7 @@ func _run() -> void:
 	_check(elapsed > 2 and district.stats().crushed == 1 and pier.solid_count() < before,
 		"Overloaded support failed to crumble progressively")
 	var samples := pier.solid_count()
-	for body in district.debris.get_children():
+	for body in district.debris.members():
 		if district.debris.owns(body) and body.source_id == "Pier1":
 			samples += body.volume.solid_count()
 	_check(samples == before, "Crushed support lost material")

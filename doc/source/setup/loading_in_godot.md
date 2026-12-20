@@ -19,6 +19,7 @@ addons/
     fracture_template.gd
     fracture_tiles.gd
     debris.gd
+    debris_assembly.gd
     debris_body.gd
     debris_state.gd
     destructible.gd

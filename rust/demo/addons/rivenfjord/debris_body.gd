@@ -3,7 +3,22 @@ extends RigidBody3D
 ## after a moving fragment splits. Only the center of mass moves within it.
 
 static var _stone: PhysicsMaterial
+static var _masonry: PhysicsMaterial
+
+
+# Keep the surface response continuous when a joint gives way. These
+# coefficients are an opt-in demo preset for rough moving masonry.
+static func configure_structure(body: RigidBody3D) -> void:
+	if not _masonry:
+		_masonry = PhysicsMaterial.new()
+		_masonry.friction = 0.6
+	body.physics_material_override = _masonry
+	body.angular_damp = 0.5
+	body.linear_damp = 0.12
+
 var _hull := false
+var _terrain_sweep: PhysicsRayQueryParameters3D
+var _last_center := Vector3.ZERO
 var _detail: Node3D
 var volume
 var generation := 0
@@ -20,6 +35,11 @@ var reserved := 0
 var _tiles: Dictionary[Vector3i, MeshInstance3D] = {}
 var _spares: Array[MeshInstance3D] = []
 var _owners: Array[int] = []
+var pool: Node
+var assembly: RigidBody3D
+var _assembly_layer := 0
+var _assembly_mask := 0
+var _assembly_pose := Transform3D.IDENTITY
 
 
 func _init() -> void:
@@ -33,20 +53,85 @@ func _init() -> void:
 func _notification(what: int) -> void:
 	# Freed outside the pool: tell it while this body's state can still be read.
 	if what == NOTIFICATION_PREDELETE:
-		var pool = get_parent()
-		if pool and pool.has_method("forget"):
+		if is_instance_valid(pool):
 			pool.forget(self)
+
+
+func enter_assembly(host: RigidBody3D, layer: int, mask: int) -> void:
+	_assembly_layer = layer
+	_assembly_mask = mask
+	_assembly_pose = global_transform
+	for owner in _owners:
+		shape_owner_set_disabled(owner, true)
+	assembly = host
+	reparent(host, true)
+	# All ancestors up to the prepared host keep the geometry hidden.
+	visible = true
+	reset_physics_interpolation()
+
+
+func leave_staged_assembly() -> void:
+	visible = false
+	reparent(pool, true)
+	global_transform = _assembly_pose
+	assembly = null
+	for owner in _owners:
+		shape_owner_set_disabled(owner, false)
+	reset_physics_interpolation()
+
+
+func leave_assembly(linear: Vector3, angular: Vector3, asleep: bool) -> void:
+	reparent(pool, true)
+	assembly = null
+	for owner in _owners:
+		shape_owner_set_disabled(owner, false)
+	collision_layer = _assembly_layer
+	collision_mask = _assembly_mask
+	freeze = false
+	set_motion(linear, angular, center_of_mass, asleep)
+	arm(generation, spent, pool.chain_depth)
+	reset_physics_interpolation()
 
 
 func arm(depth: int, used: bool, limit: int) -> void:
 	generation = depth
+	_last_center = to_global(center_of_mass)
 	spent = used
 	_incoming = linear_velocity
 	_spin = angular_velocity
 	max_contacts_reported = 4 if not spent and depth < limit else 0
 
 
+# A heavy section can squeeze a lighter piece completely through the
+# one-sided terrain triangles even with native CCD enabled. Sweep the
+# occupied centre between successive solver poses. Resolve only the
+# inward movement across an actual surface, retaining tangential motion.
+func _sweep_ground(state: PhysicsDirectBodyState3D) -> void:
+	var pose := state.transform
+	var center := pose * center_of_mass
+	var previous := _last_center
+	_last_center = center
+	if previous.distance_squared_to(center) < 0.00000001:
+		return
+	_terrain_sweep.from = previous
+	_terrain_sweep.to = center
+	var hit := state.get_space_state().intersect_ray(_terrain_sweep)
+	if hit.is_empty():
+		return
+	var normal: Vector3 = hit.normal
+	var depth := normal.dot(hit.position - center)
+	if depth < 0.0 or not normal.is_normalized():
+		return
+	var correction := normal * (depth + 0.001)
+	pose.origin += correction
+	_last_center += correction
+	state.transform = pose
+	state.linear_velocity -= normal * minf(0.0, normal.dot(state.linear_velocity))
+
+
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _terrain_sweep and not freeze:
+		_sweep_ground(state)
 	if not max_contacts_reported or spent or freeze:
 		return
 	var strongest := 0.75
@@ -188,6 +273,10 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 	# and CCD on both backends, and set bias only where supported.
 	if bias > 0 and get_world_3d().direct_space_state.get_class() != "GodotPhysicsDirectSpaceState3D":
 		bias = 0.0
+	# An intact source has no new fracture surface to separate. Keep
+	# contact clearance below a quarter of its sampling pitch.
+	if skin > 0 and volume.matches_source():
+		skin = minf(skin, pitch * .20)
 	var props: Dictionary = volume.mass_boxes(budget, impact_hull, substrate, density, skin)
 	_hull = props.has("hull")
 	if _hull:
@@ -199,6 +288,8 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 			_owners.append(create_shape_owner(self))
 		var hull := ConvexPolygonShape3D.new()
 		hull.points = props.hull
+		if bias > 0:
+			hull.custom_solver_bias = bias
 		shape_owner_set_transform(_owners[0], Transform3D.IDENTITY)
 		shape_owner_add_shape(_owners[0], hull)
 	elif props.has("source_hull"):
@@ -217,9 +308,25 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 	else:
 		physics_material_override = null
 		_install_boxes(props.boxes, shapes, bias)
+	if skin > 0.0:
+		if not _hull:
+			configure_structure(self)
+		else:
+			angular_damp = 0.5
+			linear_damp = 0.12
+	else:
+		angular_damp = 0.0
+		linear_damp = 0.0
 	var physical_mass: float = props.get("mass_kg", density * samples * pitch * pitch * pitch)
 	mass = maxf(0.01, physical_mass)
 	center_of_mass = props.get("mass_center", props.center)
+	_terrain_sweep = null
+	_last_center = to_global(center_of_mass)
+	if is_instance_valid(pool) and pool.terrain_mask and get_world_3d().direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D":
+		var nearest: PackedFloat32Array = volume.attachment_distances(PackedVector3Array([center_of_mass]))
+		if not nearest.is_empty() and nearest[0] <= pitch * sqrt(3.) * .5:
+			_terrain_sweep = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, pool.terrain_mask)
+			_terrain_sweep.hit_back_faces = false
 	inertia = props.mass_inertia * (mass / physical_mass) if props.has("mass_inertia") else props.inertia * mass
 
 
@@ -238,9 +345,18 @@ func snapshot() -> Dictionary:
 		values.append_array([v.x, v.y, v.z])
 	var v := linear_velocity
 	var w := angular_velocity
-	return {
+	var asleep := sleeping
+	if is_instance_valid(assembly):
+		v = assembly.linear_velocity + assembly.angular_velocity.cross(
+			to_global(center_of_mass) - assembly.to_global(assembly.center_of_mass))
+		w = assembly.angular_velocity
+		asleep = assembly.sleeping
+	var result := {
 		"version": 1, "source_id": source_id, "delta": _encoded,
 		"pose": values, "linear": [v.x, v.y, v.z], "angular": [w.x, w.y, w.z],
-		"sleeping": sleeping, "remaining": remaining, "paint": paint, "impact_hull": _hull,
+		"sleeping": asleep, "remaining": remaining, "paint": paint, "impact_hull": _hull,
 		"generation": generation, "spent": spent
 	}
+	if is_instance_valid(assembly):
+		result.assembly = assembly.token
+	return result

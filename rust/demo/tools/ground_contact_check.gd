@@ -73,7 +73,7 @@ func _check_live_edit() -> void:
 		await physics_frame
 	for body in district.debris._active:
 		if body.source_id == FOOT:
-			_check(body.sleeping, "footing still moving at save")
+			_check(district.debris.physical_body(body).sleeping, "footing still moving at save")
 	var saved := district.snapshot()
 	var before := actor.solid_count()
 	var count := district.debris.active_count()
