@@ -206,3 +206,37 @@ fn mixed_section_is_weaker_after_charring_and_stronger_after_a_metal_repair() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn burn_front_respects_wet_wood_and_metal_patches() {
+    let mut wall = fresh();
+    let metal = V::new(0.5, 0., 0.);
+    let wet = V::new(-0.5, 0., 0.);
+    wall.edit(metal, Brush::Sphere(0.1), Operation::Cut)
+        .unwrap();
+    wall.edit(metal, Brush::Sphere(0.1), Operation::Build(5))
+        .unwrap();
+    assert_eq!(pulse(&mut wall, wet, Exposure::Water), 1);
+    let initial = wall.solid_count();
+    for _ in 0..2 {
+        wall.expose(V::zero(), Brush::Sphere(0.55), 2, Exposure::Heat)
+            .unwrap();
+    }
+    assert_eq!(wall.material_at(wet, 2), Some(2));
+    assert_eq!(wall.material_at(V::zero(), 2), Some(7));
+    let mut resumed = fresh().fork_delta(&wall.delta()).unwrap();
+    let removed = resumed
+        .edit(V::zero(), Brush::Sphere(0.55), Operation::BurnChar(2))
+        .unwrap();
+    assert_eq!(removed, 5);
+    assert_eq!(initial - resumed.solid_count(), removed);
+    assert_eq!(resumed.material_at(metal, 2), Some(5));
+    assert_eq!(resumed.material_at(wet, 2), Some(2));
+    assert_eq!(
+        resumed
+            .edit(V::zero(), Brush::Sphere(0.55), Operation::BurnChar(2))
+            .unwrap(),
+        0
+    );
+    assert!(fresh().fork_delta(&resumed.delta()).is_ok());
+}

@@ -1102,6 +1102,15 @@ macro_rules! finish_lod_with {
                 self.run_tool_checked(|ops| ops.do_sphere_async(center, radius));
             }
 
+            /// One bounded gravity step for an SDF-only landscape.
+            /// Returns the moved sample count, or -1 for an unavailable window.
+            #[func]
+            fn settle_sdf_step(&mut self, origin:Vector3iGd, size:Vector3iGd)->i32{
+                let area=Box3i::new(to_core_vec3i(origin),to_core_vec3i(size));
+                self.with_tool_ops(|ops|voxel_core::edition::floating_chunks::settle_sdf_step(ops.access(),&area))
+                    .ok().and_then(Result::ok).map_or(-1,|n|n as i32)
+            }
+
             /// Turn floating voxels into rigid bodies. Inside `box`, in the
             /// terrain's own coordinates, every group of solid voxels that
             /// touches no border of the box is taken as a chunk: it is removed

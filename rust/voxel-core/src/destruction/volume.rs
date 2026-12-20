@@ -42,6 +42,8 @@ pub enum Operation {
     Cut,
     Build(u8),
     Restore,
+    /// Consume only the product of the wood heat reaction.
+    BurnChar(u8),
 }
 
 pub enum Brush<'a> {
@@ -588,6 +590,14 @@ impl Volume {
         if matches!(op,Operation::Build(m) if self.catalogue.key(m).is_none()) {
             return Err("invalid construction material");
         }
+        let charred = if let Operation::BurnChar(substrate) = op {
+            self.catalogue.key(substrate).ok_or("invalid substrate")?;
+            self.catalogue
+                .id("coast:charred_wood")
+                .ok_or("no charred wood in catalogue")?
+        } else {
+            0
+        };
         let (min, max) = shape.bounds(center)?;
         let pitch = self.base.pitch;
         let origin = self.origin();
@@ -615,6 +625,13 @@ impl Volume {
             let (old, old_paint) = writes.read(i);
             let (new, paint) = match op {
                 Operation::Cut if d < 2.0 && -q > old => (-q, if q > 0 { old_paint } else { 0 }),
+                Operation::BurnChar(substrate)
+                    if d <= 0.
+                        && old < 0
+                        && (if old_paint == 0 { substrate } else { old_paint }) == charred =>
+                {
+                    (-q, 0)
+                }
                 Operation::Build(m) if d < 2.0 && q < old => {
                     (q, if old >= 0 && q < 0 { m } else { old_paint })
                 }

@@ -152,18 +152,13 @@ impl Bounds {
     }
 }
 
-/// Take the islands of solid voxels (signed distance below zero) out of the
-/// SDF channel of `area`, which must be wholly editable, and return each with
-/// `CHUNK_PADDING` voxels around it. An island is a group of solid voxels touching face to face.
-///
-/// Only islands wholly inside `area` are taken: one touching its border may
-/// hang on to land outside it, and stays. Taken islands are removed from the
-/// volume in one edit, after their voxels were copied. Reads and edits the
-/// SDF channel whatever the tool's channel is.
-pub fn separate_floating_chunks(
-    access: &mut dyn VoxelToolAccess,
-    area: &Box3i,
-) -> Result<Vec<FloatingChunk>, ToolInputError> {
+struct Scan {
+    distances: Vec<f32>,
+    labels: Vec<u32>,
+    island_count: u32,
+}
+
+fn scan(access: &mut dyn VoxelToolAccess, area: &Box3i) -> Result<Scan, ToolInputError> {
     let size = area.size;
     if size.x <= 0 || size.y <= 0 || size.z <= 0 {
         return Err(ToolInputError::InvalidAreaSize);
@@ -172,9 +167,12 @@ pub fn separate_floating_chunks(
         return Err(ToolInputError::BrushTooLarge);
     }
     let channel = ChannelId::Sdf.index();
-    let depth = access
+    access
         .channel_depth(channel)
         .ok_or(ToolInputError::RequiresSdfChannel)?;
+    if (0..3).any(|axis| area.position[axis].checked_add(size[axis]).is_none()) {
+        return Err(ToolInputError::InvalidAreaSize);
+    }
     if !access.is_area_editable(area) {
         return Err(ToolInputError::AreaNotEditable);
     }
@@ -241,6 +239,122 @@ pub fn separate_floating_chunks(
             }
         }
     }
+    Ok(Scan {
+        distances,
+        labels,
+        island_count,
+    })
+}
+
+/// Settle enclosed, homogeneous SDF islands by one grid step. The field
+/// remains the only owner. Keep components touching a border and refuse
+/// to fall into a column with no known landing inside the loaded window.
+pub fn settle_sdf_step(
+    access: &mut dyn VoxelToolAccess,
+    area: &Box3i,
+) -> Result<usize, ToolInputError> {
+    let size = area.size;
+    if (0..3).any(|axis| !(3..=32).contains(&size[axis])) {
+        return Err(ToolInputError::InvalidAreaSize);
+    }
+    let Scan {
+        distances,
+        mut labels,
+        island_count,
+    } = scan(access, area)?;
+    if island_count == 0 {
+        return Ok(0);
+    }
+    let n = island_count as usize + 1;
+    let mut low = vec![size.y; n];
+    let mut pinned = vec![false; n];
+    let mut floor = vec![size.y; n];
+    for (i, &label) in labels.iter().enumerate() {
+        if !distances[i].is_finite() {
+            return Err(ToolInputError::NonFiniteInput);
+        }
+        if label == 0 {
+            continue;
+        }
+        let p = grid_position(i, size);
+        let id = label as usize;
+        low[id] = low[id].min(p.y);
+        pinned[id] |= (0..3).any(|a| p[a] == 0 || p[a] == size[a] - 1);
+    }
+    // A lower neighbour of the same island is part of the translating
+    // column. Only a fixed component can certify a landing.
+    for column in labels.chunks_exact(size.y as usize) {
+        let mut bed = None;
+        for (y, &label) in column.iter().enumerate() {
+            let id = label as usize;
+            if id == 0 {
+                continue;
+            }
+            if pinned[id] {
+                bed = Some(y as i32);
+            } else if let Some(bottom) = bed {
+                floor[id] = floor[id].min(y as i32 - bottom - 1);
+            }
+        }
+    }
+    let moves = |id: usize| id != 0 && !pinned[id] && floor[id] > 0 && floor[id] < low[id];
+    let moved = labels.iter().filter(|&&id| moves(id as usize)).count();
+    if moved == 0 {
+        return Ok(0);
+    }
+    // Preserve the one-cell air halo for smooth crossings. No sample is
+    // published until every component and landing has been classified.
+    propagate_labels(&mut labels, size);
+    let mut next = distances.clone();
+    for (i, &label) in labels.iter().enumerate() {
+        if moves(label as usize) && distances[i] < 0. {
+            next[i] = SDF_FAR_OUTSIDE;
+        }
+    }
+    for (i, &label) in labels.iter().enumerate() {
+        if moves(label as usize) && i % size.y as usize > 0 {
+            let below = i - 1;
+            if distances[i] < 0. || (below % size.y as usize != 0 && next[below] >= 0.) {
+                next[below] = next[below].min(distances[i]);
+            }
+        }
+    }
+    for (i, &value) in next.iter().enumerate() {
+        if value != distances[i] {
+            access.set_voxel_f(
+                area.position + grid_position(i, size),
+                ChannelId::Sdf.index(),
+                value,
+            );
+        }
+    }
+    access.post_edit(area);
+    Ok(moved)
+}
+
+/// Take the islands of solid voxels (signed distance below zero) out of the
+/// SDF channel of `area`, which must be wholly editable, and return each with
+/// `CHUNK_PADDING` voxels around it. An island is a group of solid voxels touching face to face.
+///
+/// Only islands wholly inside `area` are taken: one touching its border may
+/// hang on to land outside it, and stays. Taken islands are removed from the
+/// volume in one edit, after their voxels were copied. Reads and edits the
+/// SDF channel whatever the tool's channel is.
+pub fn separate_floating_chunks(
+    access: &mut dyn VoxelToolAccess,
+    area: &Box3i,
+) -> Result<Vec<FloatingChunk>, ToolInputError> {
+    let size = area.size;
+    let channel = ChannelId::Sdf.index();
+    let Scan {
+        distances,
+        mut labels,
+        island_count,
+    } = scan(access, area)?;
+    let depth = access
+        .channel_depth(channel)
+        .ok_or(ToolInputError::RequiresSdfChannel)?;
+    let volume = distances.len();
     if island_count == 0 {
         return Ok(Vec::new());
     }
@@ -423,6 +537,46 @@ mod tests {
         let state = VoxelToolState::default();
         let mut access = BufferToolAccess::new(buffer);
         VoxelToolOps::new(&state, &mut access).separate_floating_chunks(area)
+    }
+
+    #[test]
+    fn falling_sdf_keeps_border_supports_and_rejoins_without_losing_samples() {
+        let mut buffer = sdf_buffer(14);
+        let area = Box3i::new(Vector3i::zero(), Vector3i::splat(14));
+        for x in 0..14 {
+            for z in 0..14 {
+                buffer.set_voxel_f(-1., x, 1, z, SDF);
+            }
+        }
+        let edge = Vector3i::new(0, 7, 3);
+        add_sphere(&mut buffer, edge, 0);
+        add_sphere(&mut buffer, Vector3i::new(7, 8, 7), 2);
+        let count = |b: &VoxelBuffer| solid_voxels(b, 14).into_iter().filter(|v| *v).count();
+        let initial = count(&buffer);
+        for step in 0..6 {
+            let moved = settle_sdf_step(&mut BufferToolAccess::new(&mut buffer), &area).unwrap();
+            assert_eq!(moved, if step < 4 { 33 } else { 0 });
+            assert!(is_solid(&buffer, edge));
+            assert_eq!(count(&buffer), initial);
+        }
+        assert!(is_solid(&buffer, Vector3i::new(7, 2, 7)));
+    }
+
+    #[test]
+    fn falling_sdf_refuses_unloaded_windows_and_unknown_landings() {
+        let mut buffer = sdf_buffer(12);
+        add_sphere(&mut buffer, Vector3i::splat(6), 1);
+        let before = solid_voxels(&buffer, 12);
+        for size in [12, 13, 33] {
+            let area = Box3i::new(Vector3i::zero(), Vector3i::splat(size));
+            let result = settle_sdf_step(&mut BufferToolAccess::new(&mut buffer), &area);
+            if size == 12 {
+                assert_eq!(result, Ok(0));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        assert_eq!(solid_voxels(&buffer, 12), before);
     }
 
     #[test]

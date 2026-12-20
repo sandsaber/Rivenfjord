@@ -998,6 +998,7 @@ impl RivenVolumeGD {
                         Exposure::Water
                     },
                 ),
+                5 => volume.edit(center, brush, Operation::BurnChar(id()?)),
                 _ => Err("invalid brush operation"),
             }
         })();

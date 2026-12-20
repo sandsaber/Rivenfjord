@@ -3284,6 +3284,7 @@ The tool of a `VoxelLodTerrain`.
 - `set_voxel(pos: Vector3i, v: int)`
 - `set_voxel_f(pos: Vector3i, v: float)`
 - `set_voxel_metadata(pos: Vector3i, meta: Variant)`
+- `settle_sdf_step(origin: Vector3i, size: Vector3i) -> int`
 - `smooth_sphere(sphere_center: Vector3, sphere_radius: float, blur_radius: int)`
 - `stamp_sdf(mesh_sdf: VoxelMeshSDF, transform: Transform3D, isolevel: float, sdf_scale: float)`
 - `u16_indices_to_vec4i(e: int) -> Vector4i`
@@ -3308,7 +3309,7 @@ The tool of a `VoxelLodTerrain`.
 
 **Rivenfjord additions**
 
-`for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`
+`for_each_voxel_metadata_in_area(voxel_area: AABB, callback: Callable)`, `settle_sdf_step(origin: Vector3i, size: Vector3i) -> int`
 
 
 ### VoxelBoxMover

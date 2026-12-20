@@ -421,11 +421,11 @@ func sculpt(world_hit: Vector3, normal: Vector3, radius: float, add: bool) -> bo
 	return stroke(1 if add else 0, world_hit + (offset if add else -offset), Vector3.ONE * radius)
 
 
-## Operations: cut, build, restore, heat, water. Shapes: sphere, box, capsule, mesh stamp.
+## Operations: cut, build, restore, heat, water, burn char. Shapes: sphere, box, capsule, mesh stamp.
 ## Box half-extents and stamp scales follow the actor axes.
 func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 0,
 		world_end: Vector3 = Vector3.ZERO, stamp: Mesh = null) -> bool:
-	if not _impact.is_empty() or not _tiles or operation not in [0, 1, 2, 3, 4] or shape not in [0, 1, 2, 3] \
+	if not _impact.is_empty() or not _tiles or operation not in [0, 1, 2, 3, 4, 5] or shape not in [0, 1, 2, 3] \
 			or not world_point.is_finite() or not world_end.is_finite() or not extent.is_finite() \
 			or extent.x <= 0 or (shape in [1, 3] and (extent.y <= 0 or extent.z <= 0)) \
 			or (shape == 3 and not stamp) or material_id < 1 or material_id > 7:
@@ -434,7 +434,7 @@ func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 
 		return _error("Manual activation requires prepare() before editing")
 	if _pending.size() >= MAX_STROKES:
 		return _error("Stroke queue is full")
-	var material := substrate() if operation in [3, 4] else material_id
+	var material := substrate() if operation in [3, 4, 5] else material_id
 	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material, stamp])
 	if held():
 		return _reopen()
