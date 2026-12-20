@@ -23,10 +23,11 @@ probe below begins `PROBE build=75eb5f78 godot=4.8-stable (arch_linux)`. The
 probe reads that from `VoxelEngine.get_version_git_hash()`, which the build
 script embeds; a cached run of that script could carry an empty hash, as the
 library of an earlier series of runs on the same sources did. The script
-embeds an empty hash no longer: it watches the git directory a worktree's
-`.git` file points at, so a new commit rebuilds it, and where it finds no
-commit to name it embeds `not-a-git-checkout` and, inside a checkout, warns.
-Where `build=` prints neither a hash nor that marker, delete the
+embeds an empty hash no longer: it watches the directories git names for
+the checkout, a worktree's included, so that a new commit runs it again,
+and where git names no commit it embeds `not-a-git-checkout` and, inside
+a checkout, warns. Where `build=` prints neither a hash nor that marker,
+delete the
 `target/release/build/voxel-gdext-*/` whose `output` holds an empty
 `VOXEL_GIT_HASH` and build again.
 

@@ -1,130 +1,56 @@
 //! What the build script of the extension needs to know about the git
 //! checkout it builds from. `build.rs` pulls this file in with `#[path]`
 //! and compiles it into the build script; `lib.rs` pulls it in again under
-//! `#[cfg(test)]`, so the parsing and the derivation of the watched paths
-//! are unit-tested by `cargo test`.
+//! `#[cfg(test)]`, so the reading of git's answers and the derivation of the
+//! watched paths are unit-tested by `cargo test`.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What `VoxelEngine.get_version_git_hash` reports when the library was
-/// built from sources no git can name a commit of: a source archive, or a
+/// built from sources no git names a commit of: a source archive, or a
 /// checkout whose git is broken. Never an empty string.
 pub const NOT_A_GIT_CHECKOUT: &str = "not-a-git-checkout";
 
-/// The path a `.git` pointer file names: `gitdir: /path/.git/worktrees/x`.
-pub fn pointer_target(content: &str) -> Option<&str> {
-    let target = content.trim().strip_prefix("gitdir:")?.trim();
-    (!target.is_empty()).then_some(target)
+/// The two directories git names for a checkout in its answer to
+/// `rev-parse --path-format=absolute --git-dir --git-common-dir`: the git
+/// directory on the first line and the one its refs are shared with on the
+/// second, both absolute. `None` when the answer is not that.
+pub fn directories(answer: &str) -> Option<(PathBuf, PathBuf)> {
+    let mut lines = answer.lines().map(str::trim);
+    let git_dir = PathBuf::from(lines.next()?);
+    let common_dir = PathBuf::from(lines.next()?);
+    (git_dir.is_absolute() && common_dir.is_absolute()).then_some((git_dir, common_dir))
 }
 
-/// The reference a `HEAD` file names, when it names one: `ref: refs/heads/master`.
-pub fn head_reference(content: &str) -> Option<&str> {
-    let reference = content.trim().strip_prefix("ref:")?.trim();
-    (!reference.is_empty()).then_some(reference)
-}
-
-/// `base` joined with `target`; an absolute target is taken as it is. The
-/// `.` and `..` of the result are resolved lexically, so the same directory
-/// reached two ways is the same path: equal paths deduplicate, and what is
-/// watched reads as the file it is. The filesystem is not asked, so a path
-/// through a link is written as it reads, which cargo stats as it is.
-pub fn resolve_target(base: &Path, target: &str) -> PathBuf {
-    let target = Path::new(target);
-    let joined = if target.is_absolute() {
-        target.to_path_buf()
-    } else {
-        base.join(target)
-    };
-    normalize(joined)
-}
-
-/// The path with `.` and `..` worked out lexically. A `..` past the start
-/// of a relative path stays, for a path that was relative to begin with.
-fn normalize(path: PathBuf) -> PathBuf {
-    let mut parts: Vec<std::ffi::OsString> = Vec::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                if parts.pop().is_none() {
-                    parts.push(component.as_os_str().to_os_string());
-                }
-            }
-            component => parts.push(component.as_os_str().to_os_string()),
+/// The files and directories whose changes mean the commit the checkout
+/// holds has moved: the `HEAD` of each directory (a worktree's git directory
+/// has its own; its refs are in the common one), the `packed-refs` of each,
+/// a `reftable` directory, and `refs/heads` of each. A directory is watched
+/// whole, so a branch ref written loose is seen whether or not the refs
+/// were packed before. A path that does not exist is left out: cargo runs
+/// the script again when a path it watches goes missing, and a script that
+/// named a missing path again would run at every build.
+pub fn watched_paths(git_dir: &Path, common_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for dir in [git_dir, common_dir] {
+        candidates.push(dir.join("HEAD"));
+        candidates.push(dir.join("packed-refs"));
+        candidates.push(dir.join("reftable"));
+        candidates.push(dir.join("refs/heads"));
+    }
+    let mut watched = Vec::with_capacity(candidates.len());
+    for path in candidates {
+        if path.exists() && !watched.contains(&path) {
+            watched.push(path);
         }
     }
-    parts.into_iter().collect()
-}
-
-/// The files and directories whose changes mean the commit this checkout
-/// holds has moved, derived from the `.git` of `repo_root`. A worktree
-/// keeps a `.git` file naming its git directory, whose `commondir` names
-/// the directory its refs are shared with; both directories' `HEAD`, both
-/// `packed-refs`, a `reftable` directory of either, and the reference each
-/// `HEAD` names, read in both directories: the branch a worktree checks out
-/// is written beside the shared refs, so its file only one of the two
-/// candidates holds. A path that does not exist is left out: cargo finds a
-/// watched path missing on every build and runs the script again for it,
-/// and a path that appears later is taken up the next time the script runs
-/// for one of the paths it watches.
-pub fn watched_paths(repo_root: &Path) -> Vec<PathBuf> {
-    let Some((git_dir, common_dir)) = git_and_common_dirs(&repo_root.join(".git")) else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    for dir in [&git_dir, &common_dir] {
-        paths.push(dir.join("HEAD"));
-        paths.push(dir.join("packed-refs"));
-        paths.push(dir.join("reftable"));
-    }
-    for dir in [&git_dir, &common_dir] {
-        if let Ok(head) = fs::read_to_string(dir.join("HEAD")) {
-            if let Some(reference) = head_reference(&head) {
-                paths.push(resolve_target(&git_dir, reference));
-                paths.push(resolve_target(&common_dir, reference));
-            }
-        }
-    }
-    let mut unique: Vec<PathBuf> = Vec::with_capacity(paths.len());
-    for path in paths {
-        if path.exists() && !unique.contains(&path) {
-            unique.push(path);
-        }
-    }
-    unique
-}
-
-/// The git directory the checkout's `.git` stands for, and the one its refs
-/// are shared with, when there is a checkout. A `.git` directory is both;
-/// a `.git` file names the git directory, which a `commondir` file may
-/// point away from, its path relative to the git directory.
-fn git_and_common_dirs(dot_git: &Path) -> Option<(PathBuf, PathBuf)> {
-    if dot_git.is_dir() {
-        let dir = dot_git.to_path_buf();
-        return Some((dir.clone(), dir));
-    }
-    let pointer = fs::read_to_string(dot_git).ok()?;
-    let git_dir = resolve_target(dot_git.parent()?, pointer_target(&pointer)?);
-    // A `commondir` file holds the bare path of the shared directory, not a
-    // `gitdir:` line, relative to the git directory.
-    let common_dir = match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(content) => {
-            let target = content.trim();
-            if target.is_empty() {
-                git_dir.clone()
-            } else {
-                resolve_target(&git_dir, target)
-            }
-        }
-        Err(_) => git_dir.clone(),
-    };
-    Some((git_dir, common_dir))
+    watched
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn fixture_root(tag: &str) -> PathBuf {
@@ -153,123 +79,76 @@ mod tests {
     }
 
     #[test]
-    fn a_pointer_file_names_its_target_after_the_colon() {
+    fn git_names_two_absolute_directories() {
         assert_eq!(
-            pointer_target("gitdir: /repo/.git/worktrees/wt\n"),
-            Some("/repo/.git/worktrees/wt")
+            directories("/repo/.git/worktrees/wt\n/repo/.git\n"),
+            Some((
+                PathBuf::from("/repo/.git/worktrees/wt"),
+                PathBuf::from("/repo/.git")
+            ))
         );
         assert_eq!(
-            pointer_target("gitdir:../elsewhere\n"),
-            Some("../elsewhere")
-        );
-        assert_eq!(pointer_target(""), None);
-        assert_eq!(pointer_target("something else"), None);
-        assert_eq!(pointer_target("gitdir:   \n"), None);
-    }
-
-    #[test]
-    fn a_head_file_names_its_reference_after_ref() {
-        assert_eq!(
-            head_reference("ref: refs/heads/master\n"),
-            Some("refs/heads/master")
-        );
-        assert_eq!(head_reference("0123456789abcdef\n"), None);
-        assert_eq!(head_reference("ref:\n"), None);
-    }
-
-    #[test]
-    fn an_absolute_target_is_taken_as_it_is_and_a_relative_one_joins() {
-        assert_eq!(
-            resolve_target(Path::new("/base"), "/abs/path"),
-            PathBuf::from("/abs/path")
-        );
-        assert_eq!(
-            resolve_target(Path::new("/base"), "rel/path"),
-            PathBuf::from("/base/rel/path")
+            directories("/repo/.git\n/repo/.git"),
+            Some((PathBuf::from("/repo/.git"), PathBuf::from("/repo/.git")))
         );
     }
 
     #[test]
-    fn a_plain_checkout_watches_its_own_git_directory() {
+    fn an_answer_that_is_not_two_absolute_directories_is_none() {
+        // One line; a relative line, as a git older than 2.31 gives for the
+        // common directory; nothing; a failure on the way.
+        assert_eq!(directories("/repo/.git\n"), None);
+        assert_eq!(directories("/repo/.git\n../..\n"), None);
+        assert_eq!(directories(""), None);
+        assert_eq!(directories("fatal: not a git repository\n"), None);
+    }
+
+    #[test]
+    fn a_plain_checkout_watches_its_head_its_refs_and_what_else_is_there() {
         let root = fixture_root("plain");
-        fs::create_dir_all(root.join(".git/refs/heads")).unwrap();
-        fs::create_dir_all(root.join(".git/reftable")).unwrap();
-        fs::write(root.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
-        fs::write(root.join(".git/refs/heads/master"), "").unwrap();
-        let watched = watched_paths(&root);
+        let git_dir = root.join(".git");
+        fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(git_dir.join("packed-refs"), "").unwrap();
+        // `refs/heads` is watched whole, empty as it is here: the first
+        // commit of a checkout is a ref written into it.
         assert_eq!(
-            watched,
+            watched_paths(&git_dir, &git_dir),
             vec![
-                // What is not there is left out: the fixture makes no
-                // packed-refs, and cargo would find it missing on every
-                // build and run the script again for it.
-                root.join(".git/HEAD"),
-                root.join(".git/reftable"),
-                root.join(".git/refs/heads/master"),
+                git_dir.join("HEAD"),
+                git_dir.join("packed-refs"),
+                git_dir.join("refs/heads"),
             ]
         );
         drop_fixture(&root);
     }
 
     #[test]
-    fn a_worktree_watches_its_git_directory_and_the_common_one() {
+    fn a_worktree_watches_its_own_head_and_the_shared_refs() {
         let root = fixture_root("worktree");
         let git_dir = root.join("main/.git/worktrees/wt");
         let common_dir = root.join("main/.git");
         fs::create_dir_all(&git_dir).unwrap();
-        fs::create_dir_all(&common_dir).unwrap();
         fs::create_dir_all(common_dir.join("refs/heads")).unwrap();
-        fs::write(
-            root.join(".git"),
-            format!("gitdir: {}\n", git_dir.display()),
-        )
-        .unwrap();
-        fs::write(git_dir.join("commondir"), "../..\n").unwrap();
         fs::write(git_dir.join("HEAD"), "ref: refs/heads/hygiene\n").unwrap();
         fs::write(common_dir.join("HEAD"), "ref: refs/heads/master\n").unwrap();
         fs::write(common_dir.join("refs/heads/hygiene"), "").unwrap();
-        fs::write(common_dir.join("refs/heads/master"), "").unwrap();
-        let watched = watched_paths(&root);
         assert_eq!(
-            watched,
+            watched_paths(&git_dir, &common_dir),
             vec![
-                normalize(git_dir.join("HEAD")),
-                // Nothing of the worktree's own git directory beyond its
-                // HEAD is there: its refs live beside the shared ones.
-                normalize(common_dir.join("HEAD")),
-                normalize(common_dir.join("refs/heads/hygiene")),
-                normalize(common_dir.join("refs/heads/master")),
+                git_dir.join("HEAD"),
+                // The worktree's git directory has nothing else; its refs
+                // live beside the shared ones.
+                common_dir.join("HEAD"),
+                common_dir.join("refs/heads"),
             ]
         );
         drop_fixture(&root);
     }
 
     #[test]
-    fn a_worktree_without_a_commondir_file_shares_its_own_directory() {
-        let root = fixture_root("no-commondir");
-        let git_dir = root.join("main/.git/worktrees/wt");
-        fs::create_dir_all(&git_dir).unwrap();
-        fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
-        fs::write(
-            root.join(".git"),
-            format!("gitdir: {}\n", git_dir.display()),
-        )
-        .unwrap();
-        fs::write(git_dir.join("HEAD"), "ref: refs/heads/wt\n").unwrap();
-        fs::write(git_dir.join("refs/heads/wt"), "").unwrap();
-        let watched = watched_paths(&root);
-        assert_eq!(
-            watched,
-            vec![
-                normalize(git_dir.join("HEAD")),
-                normalize(git_dir.join("refs/heads/wt")),
-            ]
-        );
-        drop_fixture(&root);
-    }
-
-    #[test]
-    fn a_detached_head_watches_no_reference_file() {
+    fn a_checkout_with_nothing_but_a_head_watches_that_head() {
+        // A detached head keeps its hash in `HEAD` itself.
         let root = fixture_root("detached");
         fs::create_dir_all(root.join(".git")).unwrap();
         fs::write(
@@ -277,26 +156,22 @@ mod tests {
             "0123456789abcdef0123456789abcdef01234567\n",
         )
         .unwrap();
-        let watched = watched_paths(&root);
-        // The hash a detached head holds is written into `HEAD` itself, so
-        // a commit moves the file the watch list already names.
-        assert_eq!(watched, vec![root.join(".git/HEAD")]);
+        assert_eq!(
+            watched_paths(&root.join(".git"), &root.join(".git")),
+            vec![root.join(".git/HEAD")]
+        );
         drop_fixture(&root);
     }
 
     #[test]
-    fn a_checkout_without_a_head_file_watches_nothing() {
-        let root = fixture_root("no-head");
-        fs::create_dir_all(root.join(".git")).unwrap();
-        let watched = watched_paths(&root);
-        assert_eq!(watched, Vec::<PathBuf>::new());
-        drop_fixture(&root);
-    }
-
-    #[test]
-    fn no_dot_git_at_all_watches_nothing() {
-        let root = fixture_root("no-git");
-        assert!(watched_paths(&root).is_empty());
+    fn a_reftable_checkout_watches_its_tables() {
+        let root = fixture_root("reftable");
+        fs::create_dir_all(root.join(".git/reftable")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(
+            watched_paths(&root.join(".git"), &root.join(".git")),
+            vec![root.join(".git/HEAD"), root.join(".git/reftable")]
+        );
         drop_fixture(&root);
     }
 }

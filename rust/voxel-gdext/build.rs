@@ -3,8 +3,9 @@
 //! build from sources no repository holds embeds `not-a-git-checkout`, and
 //! a checkout whose git fails to name a commit warns and embeds it too.
 //! The build runs again when the commit moves: what is watched are the
-//! files of the git directory the checkout stands on, a worktree's
-//! included, whose `.git` is a file naming a git directory elsewhere.
+//! files of the two directories git names for the checkout, its git
+//! directory and the one its refs are shared with, a worktree's included,
+//! whose `.git` is a file naming a git directory elsewhere.
 
 #[path = "src/build_git.rs"]
 mod build_git;
@@ -17,17 +18,20 @@ fn main() {
     // the checkout around it is the parent of its parent.
     let repo_root = Path::new("../..");
     let hash = head_commit();
-    let mut watched = build_git::watched_paths(repo_root);
-    if watched.is_empty() {
-        // No `.git` beside the sources, yet git named a commit: the tree is
-        // a checkout git sees another way (`GIT_DIR` set, or a layout the
-        // files around the sources do not show). Watch what git itself
-        // names, so the hash still follows the commit.
-        watched = watched_from_git(hash.is_some());
-    }
-    for path in watched {
+    // The hash is what git answers with, so the watch follows the
+    // directories git names, whatever the layout: a worktree, a `GIT_DIR`
+    // in the environment, a repository nested in another. That git fails
+    // to name a commit is not that it fails to name them: a checkout
+    // without a commit yet has both.
+    let watched = git_directories().map_or_else(Vec::new, |(git_dir, common_dir)| {
+        build_git::watched_paths(&git_dir, &common_dir)
+    });
+    for path in &watched {
         println!("cargo:rerun-if-changed={}", path.display());
     }
+    // The commit named comes from the repository `GIT_DIR` names, when the
+    // environment names one.
+    println!("cargo:rerun-if-env-changed=GIT_DIR");
     let hash = match hash {
         Some(hash) => hash,
         // A checkout whose git is broken is told apart from a source
@@ -47,45 +51,48 @@ fn main() {
 }
 
 /// The commit git names for the tree around the package, whatever the
-/// layout of the checkout: git follows a worktree's `.git` file itself,
-/// and answers for symrefs, packed refs and the reftable backend, which
-/// the build script would otherwise re-derive. `None` when git is missing,
-/// refuses, or names nothing.
+/// layout of the checkout: git follows a worktree's `.git` file itself, and
+/// answers for symrefs, packed refs and the reftable backend. `None` when
+/// git is missing, refuses, or names nothing.
 fn head_commit() -> Option<String> {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!hash.is_empty()).then_some(hash)
+    let output = git(&["rev-parse", "HEAD"])?;
+    let hash = output.trim();
+    (!hash.is_empty()).then(|| hash.to_string())
 }
 
-/// What git itself watches, when git works and the files beside the sources
-/// name no checkout. Absolute, so the paths keep meaning what they meant
-/// whatever directory a later build runs in.
-fn watched_from_git(git_works: bool) -> Vec<PathBuf> {
-    if !git_works {
-        return Vec::new();
+/// The git directory of the checkout the package is in and the one its refs
+/// are shared with, both absolute, as git names them: the same git that
+/// names the commit, so the two cannot speak of two repositories. `None`
+/// when git is missing or refuses.
+fn git_directories() -> Option<(PathBuf, PathBuf)> {
+    if let Some((git_dir, common_dir)) = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ])
+    .and_then(|answer| build_git::directories(&answer))
+    {
+        return Some((git_dir, common_dir));
     }
-    let Ok(output) = Command::new("git")
-        .args(["rev-parse", "--absolute-git-dir"])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
+    // A git older than 2.31 has no `--path-format`: its common directory
+    // comes relative, or absolute as a worktree gives it. Of a relative one
+    // only this much is sure, that it is the git directory's own when the
+    // two are one, as they are in a plain checkout.
+    let answer = git(&["rev-parse", "--absolute-git-dir", "--git-common-dir"])?;
+    if let Some(directories) = build_git::directories(&answer) {
+        return Some(directories);
     }
-    let dir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    [
-        dir.join("HEAD"),
-        dir.join("packed-refs"),
-        dir.join("reftable"),
-    ]
-    .into_iter()
-    .filter(|path| path.exists())
-    .collect()
+    let git_dir = PathBuf::from(answer.lines().next()?.trim());
+    git_dir.is_absolute().then(|| (git_dir.clone(), git_dir))
+}
+
+/// What git prints for `arguments` on success, `None` when it cannot run or
+/// fails.
+fn git(arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(arguments).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
