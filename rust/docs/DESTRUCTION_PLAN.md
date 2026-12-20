@@ -17,7 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 is still open on mobile.** Start with the [source projection
+**Stage 2.1 optimization stops at this checkpoint.** The A16 frame and
+first movement targets remain unmet. Keep these as regression measurements
+and move on to the stage 3 material catalogue. Resume tuning for a
+reproducible gameplay problem or a measured regression. See the [source projection
 and frame measurements](SURFACE.md), [moving edit and
 surface profile](REINSTALL.md), [simultaneous
 edit measurements](BURST.md), [joint failure report](JOINTS.md),
@@ -78,6 +81,13 @@ cannot complete.
 
 ### Next implementation checkpoint
 
+Start with stable material IDs and the stage 3 catalogue. Keep
+[Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
+independent of the client solver. The current server example still
+delegates rigid simulation to the host.
+
+### Deferred mobile investigations
+
 1. Trace the time from the first input through ground residency, contact
    preview, actor readiness and the first visible motion on the A16.
    Independent support paths now publish separately. Android prepares
@@ -98,10 +108,6 @@ cannot complete.
    from its neighbours. Trace the remaining forces before distinguishing
    individual joints on that member. Test simultaneous bearing impacts,
    alternate paths through a roof, save order and edits on a full pool.
-4. Proceed with stable material IDs and the stage 3 catalogue. Keep
-   [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
-   independent of the client solver. The current server example still
-   delegates rigid simulation to the host.
 
 ## Architecture and invariants
 

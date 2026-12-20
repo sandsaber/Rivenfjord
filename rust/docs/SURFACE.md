@@ -2,8 +2,8 @@
 
 20 December 2026 · [Plan](DESTRUCTION_PLAN.md) · [Measurements](benchmarks/surface.json) · [Protocol](COAST_BENCH.md#compare-full-surface-rebuilds)
 
-**Rebuilding a cut surface got faster on both devices. Stage 2.1 remains
-open.** The Galaxy A16 still misses the frame p99 target and response
+**Rebuilding a cut surface got faster on both devices. Tuning stops
+at this checkpoint.** The Galaxy A16 still misses the frame p99 target and response
 varies between waves. The reference is `12d45279`. The new libraries
 were built with the source changes in the working tree. Their embedded
 revision still names the reference. The data file identifies each binary
@@ -159,11 +159,32 @@ front tower kept tipping in the same direction across a 144 ms gap.
 The video retains the original timestamps. The capture itself can add
 delay. Neither recording contributed to the performance tables.
 
-Next, run the recording camera with capture disabled. Timestamp
-individual group installs, first physics ticks, contact counts and
-visible movement against the same monotonic clock. Compare the long
-intervals with the missing time in the recorded run before attributing
-them to the solver, renderer or screen recorder.
+### Same camera without screen recording
+
+Temporary A16 diagnostics used the same viewpoint, ten simultaneous
+cuts, low profile, warm templates and Jolt. Each run covered 12 seconds
+from the cuts. A monotonic clock measured intervals between process
+signals and the first displacement of an occupied center over 1 mm.
+Counts include the first interval from the cut request.
+
+| Probe | First movement ms | Frames over 50 ms | Longest ms |
+| --- | ---: | ---: | ---: |
+| Current settings | 1,142 | 17 / 379 | 83.9 |
+| Three distinct nearby cells out to 108 m | 611 | 18 / 366 | 78.7 |
+| Same settings with install phase timers | 550 | 20 / 367 | 84.0 |
+| Same timers, polling coordinated jobs without waiting | 560 | 27 / 364 | 81.2 |
+
+Five of the 17 slow baseline frames coincided with a change in active
+body count. The longest interval ended 6.215 s after the cuts, with
+58 bodies and no new handoff. It included 55.3 ms between the pre-draw
+and post-draw signals and 25.6 ms across four physics ticks. These
+intervals include waits. The camera can hitch even without recording.
+This does not identify the cause of the 144 ms gap in the separate video.
+
+The wider range made the first response faster from this distant camera.
+It did not reduce the number of long frames. Its effect on traversal
+and district return is unverified. Keep the existing 52 m range and
+the current wait policy. No diagnostic variant ships.
 
 The trial identifiers in the data file use `faceOldA` and `faceA` for
 the Android destruction pair and `ptA` for the discarded thread probe.
