@@ -1,21 +1,23 @@
-# The core without Godot
+# Using Rivenfjord without Godot
 
-`voxel-core` is the engine as a plain Rust library: storage, generators,
-meshers, the paging terrain, edits, streams and replication. It depends on
-no engine, cross-compiles as pure Rust, and links into a server binary
-like any other crate. The GDExtension of the
-[integration guide](INTEGRATION.md) is one user of it; a dedicated server
-is another.
+Add `voxel-core` to a Rust application, server or offline tool. Its default
+dependency tree contains no Godot crates. The library handles voxel data,
+terrain generation, meshing, paging, editing, persistence and replication.
+It also computes object fractures, support, mass properties and collision
+geometry. Your application owns the update loop, rendering, rigid-body
+simulation and network transport. The playable demo uses Godot 4.7+ through
+the [separate binding](INTEGRATION.md).
 
-[`voxel-core/examples/headless_server.rs`](../voxel-core/examples/headless_server.rs)
-is a whole one in a single file: a world is paged in around a viewer, dug
-with a brush, sent to two peers, saved, and read back by a second server.
+The [server example](../voxel-core/examples/headless_server.rs) runs a
+finite end-to-end check with two simulated peers in the same process.
+It opens no listening socket. Use a fresh world directory because the
+example edits the world it opens.
 
 ## The example
 
 ```sh
 cd rust
-cargo run --release -p voxel-core --example headless_server -- /tmp/world
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
 ```
 
 The argument is the world's directory. It is created when missing, and one
@@ -36,8 +38,8 @@ Two arguments show the one writer a world allows ([below](#one-writer-per-world)
 in two terminals:
 
 ```sh
-cargo run --release -p voxel-core --example headless_server -- /tmp/world --hold-seconds 20
-cargo run --release -p voxel-core --example headless_server -- /tmp/world --expect-locked
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world --hold-seconds 20
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world --expect-locked
 ```
 
 `--hold-seconds N` makes the server hold its world for N seconds before it
@@ -101,12 +103,15 @@ frame.
 
 ## Depending on the core
 
+Pin both Git dependencies to the same revision for a reproducible build.
+The example below uses the revision tested with a separate Rust project.
+
 ```toml
 [dependencies]
-voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git" }
+voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "5aadcd97f07183aedf15b73570205ed04b12ae6a" }
 
 [patch.crates-io]
-fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git" }
+fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "5aadcd97f07183aedf15b73570205ed04b12ae6a" }
 ```
 
 Keep the patch. The Rivenfjord workspace replaces the noise engine with
@@ -151,9 +156,8 @@ same `VoxelData`, `MeshingDependency` and viewer updates.
 
 ## Threads
 
-**One thread owns a terrain.** Every method of `VoxelTerrainCore` takes
-`&mut self`, so building it, `try_process`, the edits, the saves and the
-shutdown all come from the thread of the server's loop. The pool runs the
+**One thread drives each terrain.** Call `try_process`, apply edits,
+flush saves and shut down from the owning loop. The pool runs the
 generators and streams you gave the terrain, the meshing and the file
 input and output; apart from those it calls nothing of yours, and it
 applies nothing. Every result reaches the game through `try_process`, on

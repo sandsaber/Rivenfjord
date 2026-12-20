@@ -1,6 +1,6 @@
 # Rivenfjord
 
-**Voxel Godot Rust Engine**
+**A standalone Rust voxel engine with Godot integration**
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
@@ -8,10 +8,25 @@
 
 ![Shattered Coast, a stone fortress above the forested fjord in Godot](doc/source/images/shattered/panorama.webp)
 
-Rivenfjord is an editable voxel terrain engine for **Godot 4.7+**. Stream a
-landscape around the player, carve tunnels, build with blocks and save
-changes to disk. The Rust core runs on its own. The GDExtension brings it
-into a standard Godot project.
+Rivenfjord streams editable worlds, generates terrain, builds meshes and
+splits destructible objects into fragments. Use `voxel-core` directly in
+a Rust application or load `voxel-gdext` in **Godot 4.7+** to work with
+scenes, rendering and rigid bodies.
+
+## Run without Godot
+
+From the repository root, run the [server example](rust/voxel-core/examples/headless_server.rs)
+with Rust and a native linker. Use a fresh directory for the test world.
+
+```sh
+cd rust
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+```
+
+The example edits terrain, sends block snapshots to two simulated peers,
+saves the world and reloads it. Look for `SERVER OK`. The
+[standalone guide](rust/docs/HEADLESS.md) shows how to add the library
+to your project and keep procedural terrain identical across builds.
 
 ## Take a walk through the fjord
 

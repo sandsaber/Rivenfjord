@@ -1,6 +1,8 @@
 # Building the extension
 
-Rivenfjord runs in Godot 4.7 or later as a native GDExtension. If you already
+For a Rust application or server, follow [Use Rust without Godot](standalone.md).
+
+The `voxel-gdext` crate integrates Rivenfjord with Godot 4.7+. If you already
 have the add-on ZIP for your operating system and CPU, go straight to
 [Loading in Godot](loading_in_godot.md).
 

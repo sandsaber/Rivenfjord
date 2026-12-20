@@ -1,6 +1,6 @@
 site_name: Rivenfjord
 copyright: Rivenfjord © 2026 sandsaber and Rivenfjord contributors
-site_description: Voxel Godot Rust Engine. Build, stream, edit and save voxel worlds in Godot 4.7+.
+site_description: Build, stream, edit and save voxel worlds in standalone Rust applications or in Godot 4.7+.
 repo_name: sandsaber/Rivenfjord
 repo_url: https://github.com/sandsaber/Rivenfjord
 edit_uri: ""
@@ -54,7 +54,8 @@ nav:
   - Play the demo: demo.md
   - Shattered Coast: shattered-coast.md
   - Getting started:
-      - Build the extension: setup/building.md
+      - Use Rust without Godot: setup/standalone.md
+      - Build the Godot extension: setup/building.md
       - Load it in Godot: setup/loading_in_godot.md
       - Create a terrain: terrain_setup.md
   - World systems:

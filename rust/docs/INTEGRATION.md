@@ -1,11 +1,11 @@
 # Integrating Rivenfjord with Godot
 
-Rivenfjord is a native Godot 4.7+ GDExtension. A game project needs a shared
+For a standalone application or dedicated server, use
+[`voxel-core` directly](HEADLESS.md). This guide covers the Godot 4.7+
+integration through `voxel-gdext`. A game project needs a shared
 library for its platform and a `.gdextension` descriptor. The desktop
 packager creates both. Use the [manual route](#manual-installation) for
 development builds or for a project that ships multiple architectures.
-The engine core also runs with no Godot in the process, in a dedicated
-server: [HEADLESS.md](HEADLESS.md) covers that.
 
 ## Opening a 4.7 project in Godot 4.8
 

@@ -1,11 +1,12 @@
 # Rivenfjord status and roadmap
 
-**Voxel Godot Rust Engine**
+**A standalone Rust voxel engine with Godot integration**
 
-Rivenfjord runs on Godot 4.7+ as a Rust GDExtension. The
+The [standalone Rust library](setup/standalone.md) runs without Godot.
+The compatibility figures below describe the Godot 4.7+ extension. The
 [terrain quickstart](terrain_setup.md) builds a scene from scratch.
 The [playable Linux demo](https://github.com/sandsaber/Rivenfjord/tree/master/rust/demo)
-uses five levels of detail to stream a seeded coast, with terrain editing,
+uses four or five levels of detail to stream a seeded coast, with terrain editing,
 collision and saves.
 
 ## API compatibility

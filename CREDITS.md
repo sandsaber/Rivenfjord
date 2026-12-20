@@ -1,7 +1,7 @@
 # Rivenfjord credits
 
 [**Rivenfjord**](https://github.com/sandsaber/Rivenfjord) is an independent
-voxel terrain engine for Godot. Its Rust runtime, Godot bindings, test
+voxel terrain engine written in Rust. Its standalone library, Godot bindings, test
 suites and playable fjord demo are maintained here. The Git history records
 [contributors](https://github.com/sandsaber/Rivenfjord/graphs/contributors)
 across the original project and the Rust work. Earlier reviews remain in the

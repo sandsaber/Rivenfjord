@@ -1,6 +1,6 @@
 # Rivenfjord
 
-**Voxel-Engine für Godot in Rust**
+**Eigenständige Voxel-Engine in Rust mit Godot-Integration**
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
@@ -8,11 +8,28 @@
 
 ![Shattered Coast, eine steinerne Festung oberhalb des bewaldeten Fjords in Godot](doc/source/images/shattered/panorama.webp)
 
-Rivenfjord ist eine Engine für veränderbares Voxel-Terrain in **Godot 4.7+**.
-Lade die Landschaft rund um den Spieler dynamisch nach, grabe Tunnel,
-baue mit Blöcken und speichere Änderungen auf der Festplatte. Der in Rust
-geschriebene Kern läuft eigenständig. Die GDExtension bindet ihn in ein
-gewöhnliches Godot-Projekt ein.
+Rivenfjord lädt veränderbare Welten dynamisch nach, erzeugt Gelände und
+Meshes und zerlegt zerstörbare Objekte in Fragmente. Binde `voxel-core`
+direkt in eine Rust-Anwendung ein oder nutze `voxel-gdext` in **Godot 4.7+**
+für Szenen, Rendering und Starrkörperphysik.
+
+## Ohne Godot starten
+
+Für das [Serverbeispiel](rust/voxel-core/examples/headless_server.rs)
+brauchst du Rust und einen nativen Linker. Führe die Befehle im
+Stammverzeichnis des Repositorys aus und verwende für die Testwelt
+ein neues Verzeichnis.
+
+```sh
+cd rust
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+```
+
+Das Beispiel verändert das Gelände, sendet Blockdaten an zwei simulierte
+Clients, speichert die Welt und lädt sie erneut. Bei Erfolg erscheint
+`SERVER OK`. Die [Anleitung für den eigenständigen Betrieb](rust/docs/HEADLESS.md)
+zeigt, wie du die Bibliothek einbindest und über verschiedene Builds
+hinweg dasselbe Gelände erzeugst.
 
 ## Ein Spaziergang durch den Fjord
 

@@ -1,6 +1,6 @@
 # Rivenfjord
 
-**Rust 製の Godot 向けボクセルエンジン**
+**単体でも Godot でも使える Rust 製ボクセルエンジン**
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
@@ -8,10 +8,24 @@
 
 ![Shattered Coast：Godot で描画された、森林に囲まれたフィヨルドを見下ろす石造りの要塞](doc/source/images/shattered/panorama.webp)
 
-Rivenfjord は **Godot 4.7+** 向けの編集可能なボクセル地形エンジンです。
-プレイヤーの周囲の地形をストリーミングし、トンネルを掘り、ブロックで建築し、
-変更をディスクに保存できます。Rust 製のコアは単独で動作し、
-GDExtension を通して標準の Godot プロジェクトに組み込めます。
+Rivenfjord は編集可能なワールドを逐次読み込み、地形やメッシュを生成し、破壊可能なオブジェクトを破片に分割します。
+Rust アプリケーションに `voxel-core` を直接組み込めます。
+**Godot 4.7+** でシーン、描画、剛体物理を扱う場合は `voxel-gdext` を使います。
+
+## Godot を使わずに実行する
+
+[サーバーのサンプル](rust/voxel-core/examples/headless_server.rs)には Rust とネイティブリンカーが必要です。
+リポジトリのルートから次のコマンドを実行してください。テスト用ワールドには新しいディレクトリを指定します。
+
+```sh
+cd rust
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+```
+
+サンプルは地形を編集し、ブロックのスナップショットを 2 つの模擬クライアントに送信した後、
+ワールドを保存して再度読み込みます。成功すると `SERVER OK` と表示されます。
+ライブラリの組み込み方と、異なるビルドで同じ地形を生成する方法は、
+[単体利用ガイド](rust/docs/HEADLESS.md)を参照してください。
 
 ## フィヨルドを散策する
 

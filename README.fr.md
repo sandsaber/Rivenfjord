@@ -1,6 +1,6 @@
 # Rivenfjord
 
-**Moteur de voxels pour Godot écrit en Rust**
+**Moteur de voxels autonome en Rust avec intégration à Godot**
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
@@ -8,11 +8,27 @@
 
 ![Shattered Coast, une forteresse de pierre surplombant un fjord boisé dans Godot](doc/source/images/shattered/panorama.webp)
 
-Rivenfjord est un moteur de terrain voxel modifiable pour **Godot 4.7+**.
-Chargez le paysage progressivement autour du joueur, creusez des tunnels,
-construisez avec des blocs et enregistrez vos modifications sur disque.
-Le cœur écrit en Rust fonctionne de manière autonome. La GDExtension
-permet de l'intégrer à un projet Godot standard.
+Rivenfjord charge progressivement des mondes modifiables, génère le terrain,
+construit les maillages et fragmente les objets destructibles. Intégrez
+`voxel-core` dans une application Rust ou utilisez `voxel-gdext` avec
+**Godot 4.7+** pour les scènes, le rendu et la physique des corps rigides.
+
+## Exécuter le moteur sans Godot
+
+Pour lancer [l’exemple de serveur](rust/voxel-core/examples/headless_server.rs),
+installez Rust et un éditeur de liens natif. Exécutez ces commandes à la racine
+du dépôt et choisissez un nouveau dossier pour le monde de test.
+
+```sh
+cd rust
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+```
+
+L’exemple modifie le terrain, transmet des instantanés de blocs à deux clients
+simulés, sauvegarde le monde et le recharge. En cas de succès, il affiche
+`SERVER OK`. Le [guide d’utilisation autonome](rust/docs/HEADLESS.md)
+explique comment intégrer la bibliothèque et générer un terrain identique
+d’une compilation à l’autre.
 
 ## Promenez-vous dans le fjord
 

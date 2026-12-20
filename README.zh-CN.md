@@ -1,6 +1,6 @@
 # Rivenfjord
 
-**基于 Rust 的 Godot 体素引擎**
+**可独立使用或集成到 Godot 的 Rust 体素引擎**
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
@@ -8,9 +8,23 @@
 
 ![Shattered Coast：Godot 场景中，一座石砌要塞俯瞰林木环绕的峡湾](doc/source/images/shattered/panorama.webp)
 
-Rivenfjord 是一款适用于 **Godot 4.7+** 的可编辑体素地形引擎。
-你可以流式加载玩家周围的地形、挖掘隧道、用方块建造建筑，并将修改保存到磁盘。
-Rust 核心可以独立运行，通过 GDExtension 即可集成到标准 Godot 项目中。
+Rivenfjord 支持流式加载可编辑的世界、生成地形和网格，以及将可破坏物体拆分为碎块。
+你可以在 Rust 应用中直接使用 `voxel-core`，也可以在 **Godot 4.7+** 中通过
+`voxel-gdext` 使用场景、渲染和刚体物理功能。
+
+## 不依赖 Godot 运行
+
+运行[服务器示例](rust/voxel-core/examples/headless_server.rs)需要 Rust 和本机链接器。
+在仓库根目录执行以下命令，并为测试世界指定一个新目录。
+
+```sh
+cd rust
+cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+```
+
+示例会编辑地形，将区块快照发送给两个模拟客户端，然后保存并重新加载世界。
+成功时会输出 `SERVER OK`。请参阅[独立使用指南](rust/docs/HEADLESS.md)，了解如何引入该库，
+以及如何确保不同构建版本生成相同的地形。
 
 ## 漫步峡湾
 

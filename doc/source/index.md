@@ -1,18 +1,20 @@
 # Rivenfjord
 
-**Voxel Godot Rust Engine**
+**A standalone Rust voxel engine with Godot integration**
 
 ![The sea fortress of Shattered Coast](images/shattered/panorama.webp)
 
-Rivenfjord streams editable voxel worlds in Godot 4.7+. The Rust runtime
-generates terrain, meshes it at several resolutions and saves changes as
-players move. Load the GDExtension into a standard Godot project or use
-the `voxel-core` crate independently.
+Use [`voxel-core` on its own](setup/standalone.md) to generate, mesh,
+edit and save voxel worlds in Rust. The library also computes fractures,
+structural support and collision geometry. For a playable scene, the
+[Godot 4.7+ extension](setup/building.md) connects that same core to
+Godot’s renderer, physics engine and editor.
 
 ## Start here
 
 | I want to… | First steps |
 | --- | --- |
+| Run a server example without Godot | [Build the standalone Rust example](setup/standalone.md) and verify edits, replication and a save round trip. |
 | Explore a working world | [Run the demo](demo.md), take the trail to the cave and cut an opening in the cabin. |
 | Bring down a bridge | [Explore Shattered Coast](shattered-coast.md) and see what happens when a pier loses support. |
 | Build my own world | [Build](setup/building.md) and [load](setup/loading_in_godot.md) the add-on, then [create a terrain](terrain_setup.md). |

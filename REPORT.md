@@ -1,8 +1,9 @@
 # Rivenfjord migration report
 
-**Voxel Godot Rust Engine**
+**A standalone Rust voxel engine with Godot integration**
 
-Rivenfjord runs a Rust voxel engine in Godot 4.7+ through a GDExtension.
+The [Rust engine](rust/docs/HEADLESS.md) runs independently.
+A GDExtension integrates it with Godot 4.7+.
 The original C++ module supplied the reference implementation. The
 [reference harnesses](rust/cpp-baseline/README.md) remain available for
 comparison. Building the extension requires no C++ module or custom Godot

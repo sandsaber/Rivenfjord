@@ -9,9 +9,10 @@ without starting Godot.
 | [`voxel-core`](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-core) | Voxel storage, generators, streams, meshers, paging, editing, worker scheduling, instancing, modifiers, mesh voxelization and structural analysis |
 | [`voxel-gdext`](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-gdext) | Native class registration, Godot resource conversion, scene callbacks, mesh upload, collision bodies, signals and editor integration |
 
-Only the binding depends on the `godot` crate. Keep engine-independent
-algorithms in the core. For example, a brush call should cross the extension
-boundary once and update the affected voxels in Rust.
+Only the binding depends on the `godot` crate. In a
+[standalone Rust application](../setup/standalone.md), the host drives
+the terrain update loop and consumes its events. The host can supply a
+renderer, physics simulation and network transport as needed.
 
 Choose storage by what needs to move. A landscape pages sparse blocks
 around viewers. A breakable arch has its own local grid, so part of it can
@@ -37,7 +38,7 @@ updating that path and any test references that moved with it.
 
 ### Terrain
 
-A terrain node is the entry point for each update. It passes viewer
+In Godot, a terrain node is the entry point for each update. It passes viewer
 positions to its own `VoxelTerrainCore` and applies the resulting changes
 to the scene.
 

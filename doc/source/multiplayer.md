@@ -5,6 +5,10 @@ on a fixed-resolution [`VoxelTerrain`](terrain_setup.md). The game manages
 connections, player input and delivery. A client with the same generator,
 seed, format and block library can generate untouched terrain locally.
 
+A [standalone Rust host](setup/standalone.md) can use `ReplicationServer`
+and `ReplicationClient` directly. They handle block snapshots. The example
+uses two in-process recipients. A networked game supplies the transport.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server
