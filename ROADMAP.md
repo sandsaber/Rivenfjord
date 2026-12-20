@@ -54,8 +54,10 @@ original upward jumps. Connected pieces now enter physics together.
 and the remaining slow frames on the Galaxy A16 separately.
 
 The [load fixtures](rust/docs/STRESS.md) cover a beam, loss of one
-arch support, repair and asymmetric tower cuts. The next checkpoint is
-motion and visual feedback. Elastic bending, fatigue, sharper texture
+arch support, repair and asymmetric tower cuts. [Moving fragments](rust/docs/PRESENTATION.md)
+now share a display pose with their trim and signal overload before failure.
+The next checkpoint is consistent interaction across world objects.
+Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.
 

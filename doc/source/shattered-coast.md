@@ -146,6 +146,16 @@ sleeping or older pieces to make room.
 
 ## Leave a bearing intact
 
+![A dark fracture opens along the ledge below the banner. Dust and fragments emerge as the tower starts to lean.](images/shattered/section-detail.webp)
+
+Look below the red banner. A crack grows across the exposed bearing
+while the remaining stone carries the load. A repair can clear the
+warning. A committed break releases dust and chips towards the opening.
+Nearby hard contacts share one sound cue. The preview above is a
+slowed crop. The video plays at the original 60 steps per second.
+
+### Compare the fixed camera
+
 ![A partial notch leaves a strip of stone supporting the front tower. The strip breaks under load and the tower tips.](images/shattered/section-failure.webp)
 
 Eight partial cuts leave between 33.5% and 44% of the width of the

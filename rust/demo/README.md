@@ -199,6 +199,9 @@ Try a partial cut with the box brush above the rocky base. Leave a
 strip on one edge and watch for delayed failure. A quick repair can
 save the pier. [Read about the load model](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/STRESS.md).
 
+The crack below the red banner signals overload. The moving assembly
+keeps its trim aligned when the player edits a fragment in flight.
+
 The standard package also includes the five-stone example. Run
 `bash start.sh --headless --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd`
 from the extracted directory to check the contacts and material balance.

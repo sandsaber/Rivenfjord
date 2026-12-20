@@ -56,6 +56,19 @@ for terrain, players and debris. The demo selects **Jolt Physics** explicitly. T
 Engine** in a separate project copy, then restart Godot.
 See [Godot's Jolt guide](https://docs.godotengine.org/en/stable/tutorials/physics/using_jolt_physics.html).
 
+### Interpolate the visible fragments
+
+The demo enables [Godot physics interpolation](https://docs.godotengine.org/en/stable/tutorials/physics/interpolation/using_physics_interpolation.html)
+and opts the free camera and scenery out. Before creating fragments,
+set the pool's `physics_interpolation_mode` to
+`Node.PHYSICS_INTERPOLATION_MODE_ON` and `interpolate_visuals` to `true`.
+The latter defaults to `false` for existing add-on users. The optional
+`InterpolatedModel` child holds tiles and trim together. On each display
+frame it uses the [interpolated pose](https://docs.godotengine.org/en/stable/classes/class_node3d.html#class-node3d-method-get-global-transform-interpolated)
+of the body or its connected assembly. The body still owns collision,
+velocity and saves. Ray queries use the current physics pose, which
+can lead the displayed pose by up to one physics tick.
+
 Keep the debris pool under an unscaled node. The pool inherits the source
 collision layer on each fragment. Its mask controls which bodies it can
 hit. Include the terrain layer in that mask and the debris layer in

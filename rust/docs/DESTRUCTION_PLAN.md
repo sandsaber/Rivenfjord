@@ -17,11 +17,12 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 4 now models eccentric loads and seeded fracture paths.**
-Start with the [solver, paired capture and test results](STRESS.md).
+**Stage 5 adds interpolated debris, visible strain and impact feedback.**
+See the [pixel tests, recording and remaining frame outliers](PRESENTATION.md).
+Stage 4 covers [eccentric loads and seeded fracture paths](STRESS.md).
 The [material catalogue](MATERIALS.md) covers heating, wetting,
 charring and repairing timber. The next gameplay checkpoint is
-stage 5. Stage 2.1 tuning has stopped.
+stage 6. Stage 2.1 tuning has stopped.
 The A16 frame and first movement targets remain unmet. Resume tuning for a
 reproducible gameplay problem or a measured regression. See the [source projection
 and frame measurements](SURFACE.md), [moving edit and
@@ -84,9 +85,10 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For stage 5, use the partial-cut capture to track the visible handoff,
-camera continuity and cues before a loaded section gives way. Keep
-the beam, arch, repair and seeded two-tower checks in the regression suite.
+For stage 6, start with the target and capability checks for the cabin,
+terrain, fortress and moving debris. Preserve the pixel checks across
+moving edits and reuse. Keep the beam, arch, repair and seeded two-tower
+checks in the regression suite.
 Keep [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
 independent of the client solver. The current server example still
 delegates rigid simulation to the host.
@@ -340,7 +342,10 @@ tower. Require repeatable failure order and no spontaneous collapse at rest.
 
 ### 5. Kinematics, surface quality and player feedback
 
-Depends on 1–4. Keep presentation separable from physics.
+The [first implementation](PRESENTATION.md) keeps presentation separate
+from physics. Retain the timing targets below. One sustained debris run
+missed both the p99 and maximum targets. Mobile presentation and physical
+high-refresh displays still need separate checks.
 
 - Compare 60 Hz physics at 60, 90, 120 and 144 Hz rendering, moving and
   stationary camera. Check interpolation on child meshes and trim,

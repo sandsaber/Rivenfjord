@@ -507,7 +507,8 @@ and tangents. Check shaders that depend on the exact original vertex layout,
 and rebuild baked lighting if the geometry changes.
 
 Use `interior_material` for newly exposed cuts. Without an override, the
-actor uses the selected build finish. Set `material_id` before building
+actor uses the structural substrate. When `structural_material` is zero,
+it follows the current brush. Set `material_id` before building
 and supply optional replacements in the zero-based `build_materials` array.
 
 | Material | ID | Array index | Native surface slot |

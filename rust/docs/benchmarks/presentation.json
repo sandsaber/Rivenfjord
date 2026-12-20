@@ -1,0 +1,785 @@
+{
+  "reference": "0adbdc10",
+  "implementation": "3ceb317f",
+  "method": "See PRESENTATION.md. Timings arrays give count, p50 and p95 in milliseconds. Pixel probe distances use model metres except trim_px.",
+  "probe": {
+    "before": [
+      {
+        "interpolation": false,
+        "max_step": 0.0666666666666669,
+        "pan": false,
+        "rate": 60,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 2.35922392732846e-16,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0688889357778761,
+        "pan": true,
+        "rate": 60,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.00888890160454649,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0666666666666669,
+        "pan": false,
+        "rate": 90,
+        "repeats": 28,
+        "spawn_error": 0.0,
+        "step_error": 0.0444444444444444,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0755555669466654,
+        "pan": true,
+        "rate": 90,
+        "repeats": 23,
+        "spawn_error": 0.0,
+        "step_error": 0.0466667148802015,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0666666666666669,
+        "pan": false,
+        "rate": 120,
+        "repeats": 58,
+        "spawn_error": 0.0,
+        "step_error": 0.0333333333333335,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0733333865801494,
+        "pan": true,
+        "rate": 120,
+        "repeats": 35,
+        "spawn_error": 0.0,
+        "step_error": 0.0400000532468161,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0666666666666669,
+        "pan": false,
+        "rate": 144,
+        "repeats": 81,
+        "spawn_error": 0.0,
+        "step_error": 0.0388888888888891,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "interpolation": false,
+        "max_step": 0.0722222367922466,
+        "pan": true,
+        "rate": 144,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.0444444590144688,
+        "ticks": 60,
+        "trim_px": 0.5
+      }
+    ],
+    "assembled": [
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0666666666666669,
+        "pan": false,
+        "rate": 60,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 2.35922392732846e-16,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0688889357778762,
+        "pan": true,
+        "rate": 60,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.0088889016045466,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0444444444444447,
+        "pan": false,
+        "rate": 90,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 2.84494650060196e-16,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0533333447244433,
+        "pan": true,
+        "rate": 90,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.00888890027999884,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0333333333333337,
+        "pan": false,
+        "rate": 120,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 3.2612801348364e-16,
+        "ticks": 60,
+        "trim_px": 0.0
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0400000532468159,
+        "pan": true,
+        "rate": 120,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.00666671991348255,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0333333333333337,
+        "pan": false,
+        "rate": 144,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 0.00555555555555588,
+        "ticks": 60,
+        "trim_px": 0.5
+      },
+      {
+        "edit_done": true,
+        "interpolation": true,
+        "max_step": 0.0277777923478022,
+        "pan": true,
+        "rate": 144,
+        "repeats": 0,
+        "spawn_error": 0.0,
+        "step_error": 4.5034620574369e-08,
+        "ticks": 60,
+        "trim_px": 0.5
+      }
+    ]
+  },
+  "rendered": {
+    "before5": {
+      "collapse": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 59.996,
+          "frame_p99_ms": 19.959,
+          "max_frame_ms": 29.092,
+          "startup_ms": 1145.28,
+          "over50": 0,
+          "work": {
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 38,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              100.085,
+              233.767
+            ]
+          }
+        }
+      ],
+      "debris": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 59.989,
+          "frame_p99_ms": 19.762,
+          "max_frame_ms": 23.241,
+          "startup_ms": 1157.443,
+          "over50": 0,
+          "work": {
+            "debris_hits": 22,
+            "peak_bodies": 58,
+            "peak_collapsed": 58,
+            "peak_moving": 39,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              183.782,
+              201.128
+            ]
+          }
+        }
+      ],
+      "edit": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 60.002,
+          "frame_p99_ms": 20.099,
+          "max_frame_ms": 20.963,
+          "startup_ms": 1173.335,
+          "over50": 0,
+          "work": {
+            "cuts": 68,
+            "repairs": 68
+          },
+          "timings_ms": {
+            "edit_to_collider": [
+              136,
+              33.277,
+              33.722
+            ],
+            "edit_to_next_frame": [
+              136,
+              33.277,
+              33.722
+            ],
+            "edit_to_publish": [
+              136,
+              18.193,
+              19.417
+            ]
+          }
+        }
+      ],
+      "explore": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 60.0,
+          "frame_p99_ms": 17.698,
+          "max_frame_ms": 18.041,
+          "startup_ms": 1189.054,
+          "over50": 0,
+          "work": {},
+          "timings_ms": {}
+        }
+      ]
+    },
+    "after5": {
+      "collapse": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 59.999,
+          "frame_p99_ms": 19.839,
+          "max_frame_ms": 23.714,
+          "startup_ms": 1167.545,
+          "over50": 0,
+          "work": {
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 38,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              98.931,
+              267.353
+            ]
+          }
+        }
+      ],
+      "debris": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 59.997,
+          "frame_p99_ms": 19.328,
+          "max_frame_ms": 23.92,
+          "startup_ms": 1162.414,
+          "over50": 0,
+          "work": {
+            "debris_hits": 22,
+            "peak_bodies": 58,
+            "peak_collapsed": 58,
+            "peak_moving": 36,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              166.823,
+              200.806
+            ]
+          }
+        }
+      ],
+      "edit": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 60.0,
+          "frame_p99_ms": 19.349,
+          "max_frame_ms": 21.165,
+          "startup_ms": 1150.0,
+          "over50": 0,
+          "work": {
+            "cuts": 68,
+            "repairs": 68
+          },
+          "timings_ms": {
+            "edit_to_collider": [
+              136,
+              33.297,
+              33.577
+            ],
+            "edit_to_collision": [
+              136,
+              17.901,
+              18.551
+            ],
+            "edit_to_field": [
+              136,
+              0.07,
+              0.084
+            ],
+            "edit_to_first_draw": [
+              136,
+              19.809,
+              21.074
+            ],
+            "edit_to_last_tile": [
+              136,
+              2.089,
+              2.805
+            ],
+            "edit_to_next_frame": [
+              136,
+              33.297,
+              33.577
+            ],
+            "edit_to_publish": [
+              136,
+              18.099,
+              18.792
+            ]
+          }
+        }
+      ],
+      "explore": [
+        {
+          "viewport": "(3456, 2104)",
+          "fps": 59.999,
+          "frame_p99_ms": 18.329,
+          "max_frame_ms": 19.035,
+          "startup_ms": 1200.542,
+          "over50": 0,
+          "work": {},
+          "timings_ms": {}
+        }
+      ]
+    },
+    "present1080": {
+      "collapse": [
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.992,
+          "frame_p99_ms": 19.112,
+          "max_frame_ms": 23.542,
+          "startup_ms": 1155.474,
+          "over50": 0,
+          "work": {
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 39,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              99.132,
+              233.787
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.995,
+          "frame_p99_ms": 19.154,
+          "max_frame_ms": 23.28,
+          "startup_ms": 1164.418,
+          "over50": 0,
+          "work": {
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 38,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              99.139,
+              233.909
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.996,
+          "frame_p99_ms": 21.876,
+          "max_frame_ms": 23.163,
+          "startup_ms": 1126.244,
+          "over50": 0,
+          "work": {
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 36,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              198.355,
+              254.569
+            ]
+          }
+        }
+      ],
+      "debris": [
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.99,
+          "frame_p99_ms": 19.253,
+          "max_frame_ms": 23.339,
+          "startup_ms": 1144.136,
+          "over50": 0,
+          "work": {
+            "debris_hits": 22,
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 34,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              183.812,
+              202.41
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.497,
+          "frame_p99_ms": 23.055,
+          "max_frame_ms": 68.746,
+          "startup_ms": 1120.919,
+          "over50": 1,
+          "work": {
+            "debris_hits": 22,
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 38,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              183.824,
+              200.667
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.995,
+          "frame_p99_ms": 19.492,
+          "max_frame_ms": 23.388,
+          "startup_ms": 1153.275,
+          "over50": 0,
+          "work": {
+            "debris_hits": 22,
+            "peak_bodies": 59,
+            "peak_collapsed": 59,
+            "peak_moving": 38,
+            "support_cuts": 20,
+            "waves": 2
+          },
+          "timings_ms": {
+            "first_motion": [
+              2,
+              183.752,
+              200.574
+            ]
+          }
+        }
+      ],
+      "edit": [
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 60.002,
+          "frame_p99_ms": 19.729,
+          "max_frame_ms": 20.922,
+          "startup_ms": 1167.196,
+          "over50": 0,
+          "work": {
+            "cuts": 68,
+            "repairs": 68
+          },
+          "timings_ms": {
+            "edit_to_collider": [
+              136,
+              33.296,
+              34.281
+            ],
+            "edit_to_collision": [
+              136,
+              17.854,
+              18.944
+            ],
+            "edit_to_field": [
+              136,
+              0.07,
+              0.155
+            ],
+            "edit_to_first_draw": [
+              136,
+              19.707,
+              20.829
+            ],
+            "edit_to_last_tile": [
+              136,
+              2.132,
+              4.777
+            ],
+            "edit_to_next_frame": [
+              136,
+              33.296,
+              34.281
+            ],
+            "edit_to_publish": [
+              136,
+              18.046,
+              19.125
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.987,
+          "frame_p99_ms": 20.228,
+          "max_frame_ms": 21.035,
+          "startup_ms": 1209.144,
+          "over50": 0,
+          "work": {
+            "cuts": 66,
+            "repairs": 66
+          },
+          "timings_ms": {
+            "edit_to_collider": [
+              132,
+              33.294,
+              34.888
+            ],
+            "edit_to_collision": [
+              132,
+              17.546,
+              19.409
+            ],
+            "edit_to_field": [
+              132,
+              0.144,
+              0.173
+            ],
+            "edit_to_first_draw": [
+              132,
+              19.349,
+              21.365
+            ],
+            "edit_to_last_tile": [
+              132,
+              4.113,
+              4.949
+            ],
+            "edit_to_next_frame": [
+              132,
+              33.294,
+              34.888
+            ],
+            "edit_to_publish": [
+              132,
+              17.738,
+              19.751
+            ]
+          }
+        },
+        {
+          "viewport": "(1920, 1080)",
+          "fps": 59.987,
+          "frame_p99_ms": 19.868,
+          "max_frame_ms": 21.668,
+          "startup_ms": 1141.526,
+          "over50": 0,
+          "work": {
+            "cuts": 68,
+            "repairs": 68
+          },
+          "timings_ms": {
+            "edit_to_collider": [
+              136,
+              33.314,
+              34.106
+            ],
+            "edit_to_collision": [
+              136,
+              17.85,
+              19.084
+            ],
+            "edit_to_field": [
+              136,
+              0.077,
+              0.159
+            ],
+            "edit_to_first_draw": [
+              136,
+              19.681,
+              21.102
+            ],
+            "edit_to_last_tile": [
+              136,
+              2.271,
+              4.852
+            ],
+            "edit_to_next_frame": [
+              136,
+              33.314,
+              34.106
+            ],
+            "edit_to_publish": [
+              136,
+              18.045,
+              19.268
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "motion": {
+    "J": {
+      "passed": 30,
+      "viewer_departures": 3,
+      "cut_ledgers": 90,
+      "max_skew_ticks": 0,
+      "max_first": 0.082904,
+      "max_unexplained_up": 0.068577,
+      "max_rise": 0.206963,
+      "overlap": {
+        "blocks_loaded": 80,
+        "blocks_unloaded": 0,
+        "flight_metres": 0.965950012207031,
+        "frames": 7,
+        "meshes_built": 56,
+        "over_25_ms": 0,
+        "ray_calls": 7,
+        "ray_hits": 7,
+        "ray_total_ms": 0.051,
+        "ray_worst_ms": 0.008,
+        "total_ms": 123.265,
+        "worst_ms": 19.94
+      },
+      "restored": 16
+    },
+    "G": {
+      "passed": 30,
+      "viewer_departures": 3,
+      "cut_ledgers": 90,
+      "max_skew_ticks": 0,
+      "max_first": 0.012005,
+      "max_unexplained_up": 0.020096,
+      "max_rise": 0.236427,
+      "overlap": {
+        "blocks_loaded": 80,
+        "blocks_unloaded": 72,
+        "flight_metres": 0.999118804931641,
+        "frames": 7,
+        "meshes_built": 68,
+        "over_25_ms": 0,
+        "ray_calls": 7,
+        "ray_hits": 7,
+        "ray_total_ms": 0.064,
+        "ray_worst_ms": 0.013,
+        "total_ms": 117.847,
+        "worst_ms": 23.865
+      },
+      "restored": 16
+    }
+  },
+  "capture": {
+    "showcase": {
+      "crushed": 6,
+      "collapsed": 57,
+      "failed": 0,
+      "max_skew": 0,
+      "evictions": 0,
+      "rejected": 0,
+      "breaks": 6,
+      "contacts": 13,
+      "warnings": 0,
+      "section_frames": [
+        102,
+        117,
+        127,
+        135,
+        159,
+        165
+      ]
+    },
+    "cold": {
+      "crushed": 6,
+      "collapsed": 61,
+      "failed": 0,
+      "max_skew": 0,
+      "evictions": 0,
+      "rejected": 0,
+      "breaks": 6,
+      "contacts": 18,
+      "warnings": 0,
+      "section_frames": [
+        108,
+        123,
+        133,
+        141,
+        165,
+        171
+      ]
+    }
+  }
+}
