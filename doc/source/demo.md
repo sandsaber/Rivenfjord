@@ -7,6 +7,8 @@ short trip across the bay to see what the terrain engine handles and
 where the game adds its own logic. Press **5** for the [Shattered Coast
 fortress](shattered-coast.md) or **8** to try an editable stone wall.
 Middle-click the stone to knock pieces loose. Scroll to change the radius.
+Press **7** for the [dry and wet timber comparison](shattered-coast.md#heat-a-timber-wall).
+Use **T** for heat and **Y** for water on fixed wooden panels.
 
 ## Language
 

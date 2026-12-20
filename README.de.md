@@ -76,6 +76,20 @@ das Baumaterial und mit **R** stellst du die Struktur wieder her. Der
 [Rundgang durch die Festung](doc/source/shattered-coast.md) beschreibt die
 Steuerung, das Tragwerksmodell und das Speicherverhalten.
 
+### Wie Hitze die Tragfähigkeit von Holz verändert
+
+Drücke **7** und ziele auf die Zedernwand am Halleneingang. Befeuchte eine
+Stelle mit **Y**. Erhitze mit **T** abwechselnd beide Stellen und warte nach
+jedem Schritt, bis die Bearbeitung abgeschlossen ist. Trockenes Holz verkohlt beim
+zweiten Hitzestoß, nasses beim dritten. Verkohltes Holz ist der siebte
+Baustoff und trägt weniger Gewicht.
+
+| Kleine Stellen mit anschließender Reparatur | Größere Stellen unter Last |
+| --- | --- |
+| ![Die trockene Stelle verkohlt zuerst, die Reparatur stellt beide Stellen wieder her](doc/source/images/shattered/timber-repair.webp) | ![Die geschwächte Wand gibt unter der Laterne nach](doc/source/images/shattered/timber-overload.webp) |
+
+[Materialleitfaden](rust/docs/MATERIALS.md)
+
 ### Ein Einschlag, sechs Materialien
 
 ![Sechs Platten nach Einschlägen mit gleicher Energie, von Glas und Holz bis Beton und Metall](doc/source/images/shattered/materials.webp)

@@ -68,6 +68,19 @@ Use **V** for the mesher, **B** for the brush, **C** for the building
 material and **R** for restoration. The [fortress walkthrough](doc/source/shattered-coast.md)
 covers the controls, support model and save behaviour.
 
+### What happens when timber gets hot?
+
+Press **7** and aim at a cedar panel by the hall entrance. Press **Y** to wet
+one spot. Heat each spot with **T**, waiting for each edit to finish. Dry
+wood chars on the second pulse. Wet wood takes a third. Charred wood is
+the seventh building material and carries less weight.
+
+| Small patches, then repair | Wider patches under load |
+| --- | --- |
+| ![The dry spot chars first, then both spots return to cedar](doc/source/images/shattered/timber-repair.webp) | ![A weakened section buckles below the lamp](doc/source/images/shattered/timber-overload.webp) |
+
+[Material guide](rust/docs/MATERIALS.md)
+
 ### One impact, six materials
 
 ![Six panels after equal-energy impacts, from glass and timber to concrete and metal](doc/source/images/shattered/materials.webp)

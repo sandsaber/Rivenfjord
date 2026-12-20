@@ -77,7 +77,8 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 Set `pool.substrates[source_id]` to the actor's structural material for
 a mixed pool. At the reference density of 1,600 kg/m³, the demo uses
 1,600 for stone, 650 for timber, 1,750 for brick, 2,300 for concrete,
-5,500 for metal and 2,200 for glass. These are gameplay values. Painted
+5,500 for metal, 2,200 for glass and 380 for [charred wood](fracture.md#heat-water-and-repair).
+These are gameplay values. Painted
 repairs contribute their own occupied samples. The centre of mass and
 diagonal inertia follow that distribution. Unmapped sources use the
 pool's uniform density.

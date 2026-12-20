@@ -228,6 +228,7 @@ addons/
     fracture_compute.gd         # Optional device baking with CPU fallback
     debris.gd                   # Pool of moving pieces
     debris_body.gd              # Rigid bodies, convex and compound collision
+    debris_assembly.gd          # Connected pieces and surviving joints
     debris_state.gd             # Saved body validation and reconstruction
     destructible.gd             # Original colour-grid component
     mesh_stamp.gd               # Original mesh baker
@@ -240,14 +241,17 @@ directory. A game using the desktop ZIP already has its own descriptor.
 After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
 The default build includes this class. Neither optional Cargo feature is
 required for the CPU destruction path. The current actor checks for
-`ClassDB.class_has_method("RivenVolume", "rebuild_overload")` and for
-`poll_wait` at setup, and refuses a library of an older revision.
+`rebuild_overload`, `material_at` and `poll_wait` on `RivenVolume` at setup.
+Coordinated actors also require `stage_publication`.
 
 To use [physical impacts](../../doc/source/fracture.md#knock-material-loose),
 assign `debris_pool` and a stable `debris_source_id` to the actor. Remove
 any existing `fragments_ready` callback that sends the same parts to
 `spawn()`. For a brush-only game the manual signal route remains available.
-The `RVD1` format is unchanged. The optional boolean `impact_hull` in
+The current add-on reads `RVD1` edits and writes `RVD2` with the
+[material manifest and sparse state](MATERIALS.md#standalone-and-save-compatibility).
+Back up existing saves before upgrading. An older reader cannot open
+the new deltas. The optional boolean `impact_hull` in
 version 1 body records defaults to false for older saves. `generation`
 and `spent` default to zero and false. Existing pools have secondary
 damage off until you assign a positive `chain_depth`. Use a stable,
@@ -265,6 +269,7 @@ first-hit edits use the CPU worker path with the default settings.
 | [Original colour-grid save](../../doc/source/destructible.md) | Keep the original mesh, pitch and tint. Pass its `cells` dictionary to `destructible.gd` through `build_from_mesh`. |
 | Prepared `.res` with an `RVT1` grid | Assign it to `fracture.gd` as `prepared_resource`. Retain the source mesh for projection and identity checks. Re-bake for a new asset or grid definition. |
 | Actor snapshot with an `RVD1` delta | Pass the snapshot to `setup(source, saved)` on a fresh actor. Restore the matching pitch, margin, scale and asset revision first. |
+| Actor snapshot with an `RVD2` delta | Use the same setup and a matching material catalogue. Keep the pack with your world. A different definition for an existing ID fails validation. |
 | Debris records (version 1) | Resolve each stable source ID to its prepared volume, material callback and collision layer. Restore the bodies after the actor jobs finish. |
 
 Keep a backup before changing a world. Legacy palette cells and signed

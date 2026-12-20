@@ -17,6 +17,7 @@ Godot’s renderer, physics engine and editor.
 | Run a server example without Godot | [Build the standalone Rust example](setup/standalone.md) and verify edits, replication and a save round trip. |
 | Explore a working world | [Run the demo](demo.md), take the trail to the cave and cut an opening in the cabin. |
 | Bring down a bridge | [Explore Shattered Coast](shattered-coast.md) and see what happens when a pier loses support. |
+| Compare dry and wet wood | [Heat two spots on a wall](shattered-coast.md#heat-a-timber-wall), then repair the damage or watch the support fail. |
 | Build my own world | [Build](setup/building.md) and [load](setup/loading_in_godot.md) the add-on, then [create a terrain](terrain_setup.md). |
 | Turn a model into an editable wall | [Import a static mesh](fracture.md) and save a cut through it. |
 | Estimate the cost of a collapse | Compare [frame times, mesh preparation and physics](performance.md) on measured workloads. |

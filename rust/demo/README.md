@@ -186,7 +186,8 @@ supports less weight. Try **Y** first on a fresh patch. The first heat
 pulse dries it, so it takes three pulses to char. Let each edit finish
 before the next. Water cools wood and leaves existing damage in place.
 Use **R** and left-click to repair it. **C** also selects charred wood
-for construction. See the [material guide](../docs/MATERIALS.md).
+for construction.
+See the [material guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/MATERIALS.md) for the rules and save format.
 
 Press **6** and fly below the bridge. Cut across both piers beneath the
 central span to break its load paths. Try a second cut on the falling pieces.

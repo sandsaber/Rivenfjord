@@ -13,6 +13,14 @@ Use **C** to choose any of the seven construction materials. Applying
 heat and water from the demo is limited to fixed fortress pieces. The
 Rust operations also work on detached volumes.
 
+| Local repair · 0.48 m radius | Support failure · 0.63 m radius |
+| --- | --- |
+| ![Dry cedar chars first. Both patches are repaired.](../../doc/source/images/shattered/timber-repair.webp) | ![The wider charred band fails under the weight above.](../../doc/source/images/shattered/timber-overload.webp) |
+
+The [walkthrough](../../doc/source/shattered-coast.md#record-the-timber-comparison)
+includes the capture and encoding commands. The first run restores
+the panel. The second keeps the damaged samples under load.
+
 ## Representation
 
 The local Tony Goblin checkout at `ef1ece2` uses a dense runtime table,

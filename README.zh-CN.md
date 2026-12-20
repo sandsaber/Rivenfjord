@@ -62,6 +62,18 @@ bash rust/demo/start.sh
 按 **V** 切换网格生成器，**B** 切换笔刷，**C** 切换建筑材料，**R** 进行修复。
 [要塞游玩指南](doc/source/shattered-coast.md)介绍了操作方法、结构支撑模型和存档机制。
 
+### 受热和水分如何影响木材的承重能力
+
+按 **7** 前往大厅，瞄准入口旁的雪松木墙。按 **Y** 打湿其中一处，再用 **T** 交替加热两处，
+每次都等操作完成后再继续。干木材在第二次加热后炭化，湿木材则要加热三次。
+炭化木材是第七种建筑材料，承重能力较低。
+
+| 小范围加热后修复 | 大范围加热后受力断裂 |
+| --- | --- |
+| ![干燥的一侧先炭化，修复后两处都恢复原状](doc/source/images/shattered/timber-repair.webp) | ![受损的墙体在灯笼下方断裂](doc/source/images/shattered/timber-overload.webp) |
+
+[材料指南](rust/docs/MATERIALS.md)
+
 ### 一次撞击，六种材料
 
 ![从玻璃、木材到混凝土和金属，六块面板受到等能量撞击后的状态](doc/source/images/shattered/materials.webp)

@@ -23,6 +23,21 @@ for two simulated peers and verifies the saved blocks after reopening the
 world. It prints `SERVER OK` and exits. Both peers run in the same process.
 The example opens no network port.
 
+## Replay a material change
+
+From `rust/`, run the [material example](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/examples/material_replay.rs)
+to transfer one detached timber panel over a local TCP connection.
+
+```sh
+cargo run --locked -p voxel-core --example material_replay
+```
+
+The peers compare their material tables before exchanging the panel.
+The first peer heats the wood and sends the fragment. The receiver
+applies a second heat pulse and checks that the charred panel weighs
+less. Look for `REPLAY OK`. The [pack guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/MATERIALS.md)
+describes the schema and the difference between legacy and extended saves.
+
 ## Add the library to a project
 
 For a Rust package beside the Rivenfjord checkout, add the dependency to

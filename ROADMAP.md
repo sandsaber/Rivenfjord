@@ -31,8 +31,10 @@ struck material into editable bodies. The pool prepares the bodies before
 the static surface changes. The [rockfall](doc/source/shattered-coast.md#record-the-rockfall)
 checks the material balance and follows a fifth stone into a moving roof.
 [Chain impacts](doc/source/fracture.md#chain-impacts-and-overload) use
-six material profiles. A damaged support can fail under its own weight
-and the load of the pieces it carries.
+material profiles. The [Coast pack](rust/docs/MATERIALS.md) adds charred
+wood to the original six materials. [Heat and water](doc/source/shattered-coast.md#heat-a-timber-wall)
+affect local samples. A support can fail under its load even before
+an edit removes any wood.
 
 See the [architecture audit](rust/docs/ARCHITECTURE_AUDIT.md), [device bake
 experiment](rust/docs/COMPUTE_PROBE.md) and [benchmark protocol](rust/docs/COAST_BENCH.md).
@@ -46,16 +48,14 @@ repeating the ten-minute test and the release matrix on that host.
 Reserve the machine and use the [workload checks](rust/docs/COAST_BENCH.md#check-for-other-godot-workloads)
 to keep other Godot processes out of the comparison.
 
-The [castle motion review](rust/docs/CASTLE_MOTION.md) reproduces upward
-jumps when structural pieces become rigid bodies. The next steps are
-per-tick motion checks, overlap-free collision shapes and coordinated
-activation of adjacent pieces. The recorded experiment runs outside the
-demo. Frame-time targets alone cannot detect this defect.
+The [castle motion review](rust/docs/CASTLE_MOTION.md) records the
+original upward jumps. Connected pieces now enter physics together.
+[Frame and motion measurements](rust/docs/SURFACE.md) track continuity
+and the remaining slow frames on the Galaxy A16 separately.
 
-The current support model tests contact and connectivity. Open questions
-include streaming the source field of a single large asset, sharper texture
-seams at low resolution, mixed-material strength within one actor, bending
-and more accurate moving collision under a fixed body budget.
+The next fixtures cover beams and arches under load. Open questions
+include bending, sharper texture seams, streaming the source field of a
+single large asset and moving collision under a fixed body budget.
 
 ## R9 — Canonical API compatibility
 

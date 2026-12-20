@@ -78,6 +78,20 @@ restaurer. Le [guide de la forteresse](doc/source/shattered-coast.md)
 décrit les commandes, le modèle de support structurel et le fonctionnement
 des sauvegardes.
 
+### Que devient le bois quand il chauffe ?
+
+Appuyez sur **7** et visez le mur en cèdre à l’entrée de la halle. Mouillez
+une zone avec **Y**. Chauffez les deux zones à tour de rôle avec **T** en
+attendant la fin de chaque action. Le bois sec se carbonise au deuxième
+passage, le bois mouillé au troisième. Le bois carbonisé, septième matériau
+de construction, supporte une charge plus faible.
+
+| Petites zones, puis réparation | Zones plus larges sous charge |
+| --- | --- |
+| ![La zone sèche se carbonise en premier, puis la réparation restaure le cèdre](doc/source/images/shattered/timber-repair.webp) | ![Le mur affaibli cède sous la lanterne](doc/source/images/shattered/timber-overload.webp) |
+
+[Guide des matériaux](rust/docs/MATERIALS.md)
+
 ### Un impact, six matériaux
 
 ![Six panneaux après des impacts de même énergie, du verre et du bois au béton et au métal](doc/source/images/shattered/materials.webp)

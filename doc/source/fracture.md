@@ -183,9 +183,10 @@ than a head-on hit. A separating contact has no closing speed.
 
 Set `structural_material` on the actor to keep the substrate independent
 of the construction brush. Zero follows `material_id`. The fortress pins
-the original substrate when it instantiates a piece. A metal patch changes
-the finish of the new samples. The whole piece still uses its assigned
-structural profile.
+the original substrate when it instantiates a piece. A metal patch adds
+metal samples with their own mass and strength. A strike on an edited
+piece uses the local material just inside the hit. An unedited piece
+uses the original substrate.
 
 | ID | Material | Onset (J) | Work coefficient (J/m³) | Depth / radius | Section capacity (MPa) |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -195,6 +196,7 @@ structural profile.
 | 4 | Concrete | 2,500 | 240,000 | 1.40 | 2.50 |
 | 5 | Metal | 8,000 | 600,000 | 0.80 | 5.00 |
 | 6 | Glass | 35 | 20,000 | 1.00 | 0.22 |
+| 7 | Charred wood | 90 | 28,000 | 1.80 | 0.16 |
 
 These values tune gameplay. They have no engineering safety rating.
 `RivenVolume.impact_response(material, mass_kg, closing_m_s, limit_m)`
@@ -215,6 +217,8 @@ Six identical
 a mass of 200 kg and closes at 20 m/s along the normal. The script checks
 the actual collider and measured speed at contact. All six panels share
 one pool with secondary damage off. This isolates the first contact.
+These panels cover the six original materials. For the seventh, see
+the [timber comparison](shattered-coast.md#heat-a-timber-wall).
 
 | Panel | Directly struck samples | Moving pieces |
 | --- | ---: | ---: |
@@ -266,9 +270,10 @@ The fortress shares the weight of each piece equally among surviving
 supports. After an edit, `wall.load_ratio(carried_kg)` checks the remaining
 horizontal cross-sections along local Y. The load includes the actor's
 own material above each section. The argument supplies only the mass
-from other pieces. Each damaged section's capacity is its remaining area
-times the material's capacity. An intact profile is trusted. A complete
-gap is handled by connectivity.
+from other pieces. For a mixed section the solver adds the compressive
+capacity of each remaining sample times its area and applies local damage.
+Heat can weaken a section even if it has lost no samples. Connectivity
+handles a complete gap.
 
 Above a ratio of one, the fortress allows 0.18–1.2 seconds of simulation
 time for the support to fail. A more severe overload shortens the delay.
@@ -391,7 +396,8 @@ share the unmodified pages. Restoring every distance and material on a
 page releases that override. A large cut can still touch most pages.
 Support checks examine the whole object so a distant anchor can hold
 the other end of a bridge. Existing `RVT1` resources and `RVD1` saves
-keep their sample order and format.
+remain readable. Check [delta compatibility](#heat-water-and-repair)
+before opening a world in an older build.
 
 Select the actor in the editor and click **Bake source grid**. Save the
 scene to embed **Prepared Resource**, or save the resource separately as
@@ -447,6 +453,7 @@ a cut, or just outside it for an addition. To control the exact centre use
 Operation `0` cuts, `1` builds with the selected material and `2` restores
 the original samples and clears paint in the brush. Restoration leaves
 already detached physics bodies under the control of their pool.
+Operations `3` and `4` [heat and wet wood](#heat-water-and-repair).
 
 | Shape | Value | Parameters |
 |---|---|---|
@@ -504,6 +511,8 @@ substrates for material-dependent mass. Use `dust_count`, `chip_count`,
 `max_emitters` and `effect_budget_us` to limit cosmetic impact particles.
 
 ### Heat, water and repair
+
+![The dry patch chars on pulse two, the wet patch on pulse three. Repair restores the cedar.](images/shattered/timber-repair.webp)
 
 Pin `structural_material` to the substrate when the brush changes.
 For example, set it to `2` for a timber panel. Call
@@ -863,9 +872,9 @@ small mesh in the layout of a tile, with and without a second UV set,
 under every distinct material of the array, two units in front of the
 camera, and returns the node that holds them. Free that node before the
 first frame of play, and pass every material a cut can show. The demo
-passes `District.publication_materials()`: the outside of each piece, the
-core under the stone and the six finishes. With that the longest frame of
-a cut on the wall is 17 ms in the
+passes `District.publication_materials()`, including the exterior materials,
+stone core, charred cedar and seven default finishes. An earlier build
+recorded a longest frame of 17 ms for a wall cut in the
 [second measurement](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/teardown-2/README.md).
 A material the warm-up leaves out is compiled at the first cut that uses
 it.

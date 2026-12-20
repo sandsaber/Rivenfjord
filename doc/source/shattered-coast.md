@@ -18,7 +18,7 @@ landmarks or use the number keys. Press **Esc** or **F1** to open the field guid
 | **3** | Crystal cave | Follow the passage towards daylight. Climb the wooden stairs through the skylight to the bridge. |
 | **5** | North overlook | Inspect the wall panels, buttresses and tower foundations. |
 | **6** | Causeway | Walk across the arches into the court. Fly below the deck to inspect the supports. |
-| **7** | Great hall | Enter the timber hall and look for the fireplace and windows. |
+| **7** | Great hall | [Heat the cedar panels](#heat-a-timber-wall) beside the entrance. |
 | **8** | North wall | Middle-click the masonry between windows to knock pieces loose. |
 | **9** | Harbour | Follow the two flights of stairs to the sea gate. |
 
@@ -41,7 +41,8 @@ step through once the collider has caught up.
 | --- | --- |
 | **V** | Switch between smooth Transvoxel and coloured cubes. Both meshers read the same edited field. |
 | **B** | Cycle through sphere, box, capsule and a closed crystal mesh. |
-| **C** | Select stone, wood, brick, concrete, metal or glass for construction. |
+| **C** | Select stone, wood, brick, concrete, metal, glass or charred wood for construction. |
+| **T** / **Y** | Heat or wet a fixed wooden part. |
 | **R** | Toggle between cutting and restoring original samples with the left button. |
 | Middle mouse | Strike the static piece at the reticle. Roll the wheel to set the impact radius. |
 | Right mouse | Add the selected material within the object's build margin. |
@@ -58,6 +59,39 @@ The two screenshots apply a sphere of radius 1.72 m to the same point on
 a fresh wall. In both cases the bricks retain their source material.
 Exposed stone uses a separate finish. The [actor guide](fracture.md)
 explains how to apply the same tools to your own models.
+
+## Heat a timber wall
+
+Press **7** and fly up to the cedar wall beside the hall entrance. Pick
+two spots on opposite sides of the lantern. Keep the brush small enough
+that the circles do not overlap.
+
+1. Press **Y** on the right spot only.
+2. Aim at each spot in turn and press **T** once. Wait for each edit
+   to finish. The first pulse heats the left side and dries the right.
+3. Repeat. The left side chars. The right side needs one more pulse.
+4. Press **R** and left-click each patch to restore the cedar.
+
+![The dry spot chars one pulse before the wet spot. Both patches disappear on repair.](images/shattered/timber-repair.webp)
+
+Water cools the wood and absorbs one heat pulse. Earlier damage stays
+until repair. The colour changes when the material becomes charred
+wood. No heat spreads between brush strokes.
+
+### When the wall gives way
+
+Enlarge the brush and repeat the experiment at the same height. A
+wider band of charred wood can leave the wall too weak to carry the
+roof. Watch the boards below the lamp. The narrow horizontal break
+appears without a cutting stroke.
+
+![The weakened section below the lantern breaks and the upper wall settles.](images/shattered/timber-overload.webp)
+
+The tests use radii of 0.48 m and 0.63 m on the same panel.
+The second recording leaves the damage in place. In this run one
+section failed and three pieces separated. The labels and circles
+are recording overlays. The [material guide](fracture.md#heat-water-and-repair)
+explains the actor calls and save format.
 
 ## Watch a structure lose support
 
@@ -81,6 +115,13 @@ the cut across the section until the top separates from the foot.
 The remaining anchor holds the stump. The next unsupported parts join
 the physics simulation in waves.
 
+![Ten foundation cuts leave the front tower tipping out first, followed by the side towers.](images/shattered/foundation-cuts.webp)
+
+This run cuts ten supports in one frame. The front tower tips first.
+The side towers follow as separate groups lose support. The recording
+uses fixed 60 Hz simulation steps, so it shows the order of motion
+without measuring device frame rate.
+
 | Before foundation cuts | After the fall begins |
 | --- | --- |
 | ![The intact curtain and bridge](images/shattered/intact.webp) | ![The towers and span drop away from the curtain](images/shattered/fallen.webp) |
@@ -102,6 +143,29 @@ recall pieces already in flight.
 The pool defaults to 64 bodies and a 90-second lifetime. Impacts require
 space for the entire batch. An ordinary brush cut can still retire
 sleeping or older pieces to make room.
+
+## Record the timber comparison
+
+From `rust/`, use a [release build](setup/building.md) installed in
+`demo/bin/`, a graphical display, FFmpeg with libx264 and `img2webp`
+from the WebP tools. The script runs the real actor strokes in a fresh
+test world. It checks the material IDs and the outcome of the load test.
+
+```sh
+work=$(mktemp -d)
+capture_timber() {
+    godot --path demo --fixed-fps 60 --resolution 1600x900 --audio-driver Dummy \
+        --script "$PWD/scripts/capture-timber.gd" -- "$@"
+}
+capture_timber "$work/repair" && capture_timber "$work/overload" &&
+bash scripts/encode-timber.sh "$work/repair" "$work/overload" "$work/video"
+```
+
+Both runs should print `TIMBER PASS 450`. Each MP4 preserves all 450
+frames. Each looping WebP samples the same 7.5 seconds at 20 FPS.
+The [castle capture](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/capture-castle.gd)
+uses its own camera and 720 frames. Pass `--high --cold` after its output
+directory to include preparation after the foundation cuts.
 
 ## Record the rockfall
 
@@ -197,7 +261,10 @@ cached. Motion and lifetime pause while the district is unloaded.
 The [normal save directory](demo.md#saves-and-repeatable-checks) remains
 the same. Existing version 1 cabin and terrain metadata starts with an
 intact district. Version 2 adds a checksummed district record with compressed
-changes and fragment poses and velocities. Use a copy of your save to test
-large collapses. Wait for writes to complete before copying it.
+changes and fragment poses and velocities. The object deltas inside
+that record now use `RVD2` to preserve heat, moisture, damage and the
+material manifest. The new reader accepts `RVD1`. Back up your save
+before upgrading if you need to open the world in an older build.
+Wait for writes to complete before copying it.
 
 ![A side view of the cliff-top bridge](images/shattered/cliff.webp)
