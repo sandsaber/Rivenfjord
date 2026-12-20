@@ -7,6 +7,7 @@ const MAX_STATE_BYTES := 96 * 1024 * 1024
 ## The digest of a slot this version could not read. The next generation
 ## written to that slot replaces it: refusing would fail every later save.
 const UNREADABLE := "unreadable"
+const Combustion = preload("res://fortress/combustion.gd")
 const Structure = preload("res://fortress/structure.gd")
 const BodyState = preload("res://addons/rivenfjord/debris_state.gd")
 static var _publish_lock := Mutex.new()
@@ -38,6 +39,8 @@ func _valid_district(district: Variant) -> bool:
 			or not district.get("objects") is Dictionary or not district.get("bodies") is Array \
 			or district.get("generation", 0) not in [0, 1, 2, 3, 4, 0.0, 1.0, 2.0, 3.0, 4.0] \
 			or district.bodies.size() > 64:
+		return false
+	if not Combustion.valid(district.get("fires", {}), district.objects):
 		return false
 	for id in district.objects:
 		var record = district.objects[id]

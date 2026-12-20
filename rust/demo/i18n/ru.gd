@@ -41,6 +41,8 @@ const TEXT := {
 	"Fell tree": "Срубить дерево",
 	"Break rock": "Расколоть валун",
 	"Aim at a surface": "Наведите на поверхность",
+	"Ignite": "Поджечь",
+	"Fire started": "Дерево загорелось",
 	"Glass": "Стекло",
 	"FIELD GUIDE": "ПОЛЕВОЙ ГИД",
 	"Move  /  Sprint": "Движение  /  ускорение",

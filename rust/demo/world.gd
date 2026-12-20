@@ -21,6 +21,7 @@ enum Target { NONE, GROUND, CABIN, STRUCTURE, FRAGMENT, PLANT, FIXED }
 const IMPACT := -2
 const HEAT := -3
 const WATER := -4
+const IGNITE := -5
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 const Quality := preload("res://quality.gd")
@@ -36,6 +37,8 @@ var jetty := preload("res://art/jetty.gd").new()
 var flora := preload("res://flora/flora.gd").new()
 var fortress := preload("res://fortress/district.gd").new()
 var sculptor := preload("res://tools/sculptor.gd").new()
+const FALL_BOX := Vector3i(15, 21, 15)
+var _falls: Array[Vector3i] = []
 var _save_waiting := false
 var _save_requested := false
 var _busy_frames := 0
@@ -155,6 +158,7 @@ func _ready() -> void:
 	add_child(jetty)
 	jetty.setup()
 	fortress.include_yard = true
+	fortress.debris.surface_hit = _surface_hit
 	add_child(fortress)
 	fortress.feedback = fortress.Feedback.new()
 	fortress.feedback.sound.connect(audio.fracture)
@@ -169,6 +173,7 @@ func _ready() -> void:
 	add_child(flora)
 	flora.setup(field,SEED,Quality.FLORA[profile])
 	flora.invalidate(Vector3(15, 11, -11), 5.2)
+	flora.invalidate(Vector3(16, 10, -16), 4.8)
 	flora.invalidate(Vector3(19, 10, -5), 3.2)
 	for row in archive.cuts:
 		flora.invalidate(Vector3(row[0],row[1],row[2]),row[3])
@@ -211,6 +216,7 @@ func _input(event: InputEvent) -> void:
 			return
 		match event.physical_keycode:
 			KEY_P: visit_yard()
+			KEY_G: action = IGNITE
 			KEY_T: action = HEAT
 			KEY_Y: action = WATER
 			KEY_SPACE: jump = true
@@ -283,7 +289,21 @@ func travel(index: int) -> void:
 	hit = {}
 
 
+# Settle only locally enclosed SDF islands. Rotate small jobs so a second
+# strike can make progress while a taller column is descending.
+func _queue_fall(point: Vector3) -> void:
+	var origin := Vector3i(point.floor()) - Vector3i(7, 12, 7)
+	if _falls.size() < 8 and origin not in _falls:
+		_falls.append(origin)
+
+
 func _physics_process(delta: float) -> void:
+	if not exiting and not ticket and not _falls.is_empty() and Engine.get_physics_frames() % 3 == 0:
+		var origin: Vector3i = _falls.pop_front()
+		if tool.settle_sdf_step(origin, FALL_BOX) > 0:
+			_falls.append(origin)
+			fortress.terrain_edited(AABB(Vector3(origin), Vector3(FALL_BOX)))
+			_mark_dirty()
 	if not playing or hud.menu or exiting or pending_exit:
 		return
 	if not demo_mode.is_empty():
@@ -302,8 +322,8 @@ func _physics_process(delta: float) -> void:
 	if cooldown <= 0.0 and action != 0:
 		if hit.is_empty():
 			hud.notify("Move closer",.75)
-		elif action in [HEAT, WATER]:
-			expose_wood(hit, current_radius(), action == WATER)
+		elif action in [HEAT, WATER, IGNITE]:
+			expose_wood(hit, current_radius(), action == WATER, action == IGNITE)
 		elif action == IMPACT:
 			impact(hit, current_radius())
 		else:
@@ -361,7 +381,7 @@ func on_cabin(contact: Dictionary) -> bool:
 	return target(contact) == Target.CABIN
 
 
-func expose_wood(contact: Dictionary, radius: float, water: bool) -> bool:
+func expose_wood(contact: Dictionary, radius: float, water: bool, ignite := false) -> bool:
 	if exiting or pending_exit or not fortress.can_edit():
 		return false
 	var part := fortress.owner_of(contact.get("collider"))
@@ -369,12 +389,22 @@ func expose_wood(contact: Dictionary, radius: float, water: bool) -> bool:
 		hud.notify("Aim at fixed wooden parts", 1.0)
 		return false
 	var point: Vector3 = contact.position - contact.normal * part.pitch * .25
+	if water and fortress.fire.extinguish(part, point, radius):
+		_mark_dirty()
+		hud.notify("Water applied", .9)
+		return true
 	var material := part.substrate()
 	if part.volume and part.volume.is_ready():
 		material = part.volume.material_at(part.to_local(point), material)
 	if material != 2:
 		hud.notify("Aim at fixed wooden parts", 1.0)
 		return false
+	if ignite:
+		if not fortress.fire.ignite(part, point, radius):
+			return false
+		_mark_dirty()
+		hud.notify("Fire started", .9)
+		return true
 	if not part.stroke(4 if water else 3, point, Vector3.ONE * radius):
 		return false
 	_mark_dirty()
@@ -414,6 +444,13 @@ func impact(contact: Dictionary, radius: float) -> bool:
 	_mark_dirty()
 	audio.fracture(point, material, clampf(sqrt(mass * 50.0 / 60000.0), .15, 1.0), false)
 	return true
+
+
+func _surface_hit(contact: Dictionary, energy: float) -> bool:
+	if not playing or ticket or not fortress.can_edit() or target(contact) not in [Target.GROUND, Target.CABIN]:
+		return false
+	var radius := clampf(pow(energy / 50000.0, 1.0 / 3.0), 1.0, 2.25)
+	return sculpt(contact, false, radius)
 
 
 func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
@@ -465,6 +502,8 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 			return false
 		tool.mode = VoxelTool.MODE_ADD if add else VoxelTool.MODE_REMOVE
 		tool.do_sphere(center, radius)
+		if not add:
+			_queue_fall(center)
 		fortress.terrain_edited(AABB(center - extent, 2 * extent))
 		flora.invalidate(center,radius)
 		archive.cuts.append([center.x,center.y,center.z,radius])
@@ -487,7 +526,7 @@ func _district_error(reason: String) -> void:
 func save_world(manual: bool) -> void:
 	if exiting:
 		return
-	if ticket or fortress.is_busy():
+	if ticket or not _falls.is_empty() or fortress.is_busy():
 		_save_waiting = true
 		_save_requested = _save_requested or manual
 		hud.busy = true
@@ -514,7 +553,7 @@ func save_world(manual: bool) -> void:
 
 
 func poll_save() -> void:
-	if not ticket and _save_waiting and not fortress.is_busy():
+	if not ticket and _save_waiting and _falls.is_empty() and not fortress.is_busy():
 		save_world(_save_requested)
 	if not ticket or not ticket.is_complete():
 		return

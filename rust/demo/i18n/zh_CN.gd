@@ -41,6 +41,8 @@ const TEXT := {
 	"Fell tree": "砍树",
 	"Break rock": "击碎岩石",
 	"Aim at a surface": "请瞄准表面",
+	"Ignite": "点燃",
+	"Fire started": "已点燃",
 	"Glass": "玻璃",
 	"FIELD GUIDE": "操作指南",
 	"Move  /  Sprint": "移动  /  加速",

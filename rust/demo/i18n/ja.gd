@@ -41,6 +41,8 @@ const TEXT := {
 	"Fell tree": "木を倒す",
 	"Break rock": "岩を砕く",
 	"Aim at a surface": "表面を狙ってください",
+	"Ignite": "着火",
+	"Fire started": "火がつきました",
 	"Glass": "ガラス",
 	"FIELD GUIDE": "操作ガイド",
 	"Move  /  Sprint": "移動  /  加速",

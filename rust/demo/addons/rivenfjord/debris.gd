@@ -10,6 +10,9 @@ signal failed(reason: String)
 signal retired(source_id: String, reason: String)
 signal body_changed(source_id: String)
 signal hard_contact(point: Vector3, normal: Vector3, material: int, energy: float)
+## New independent pieces. A replacement for a consumed parent already
+## occupies one slot in the district publication count.
+signal moving_split(additional: int)
 signal secondary_hit(source_id: String, target_id: String, generation: int)
 
 @export_range(1, 1024) var max_bodies := 64
@@ -100,6 +103,10 @@ func density_for(source_id: String) -> float:
 var _pending_hit := {}
 var _contact_slots := 0
 var _contacts := {}
+# Opt in to impacts outside fracture actors. Never mutate the scene in
+# _integrate_forces. The owner resolves ground and other editable surfaces.
+var surface_hit: Callable
+var _collisions := {}
 var _secondary_hits := 0
 var _batches: Array[Batch] = []
 var _priority_turns := 0
@@ -189,7 +196,7 @@ func available_count(for_actor: Node = null) -> int:
 
 func is_busy() -> bool:
 	return _repartitioning or _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
-		or not _pending_hit.is_empty() or not _breaking.is_empty()
+		or not _collisions.is_empty() or not _pending_hit.is_empty() or not _breaking.is_empty()
 
 
 func stats() -> Dictionary:
@@ -199,7 +206,7 @@ func stats() -> Dictionary:
 	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
 		"assemblies": _assemblies.size(),
 		"splits": _splits, "retained_groups": _retained_groups, "max_split_us": _max_split_us,
-		"contacts": _contacts.size(), "secondary_hits": _secondary_hits,
+		"contacts": _contacts.size() + _collisions.size(), "secondary_hits": _secondary_hits,
 		"queued": _queued.size(), "staged": _staged, "editing": _editing, "expired": _expired,
 		"evictions": _evictions, "install_us": _last_install_us}
 
@@ -673,6 +680,7 @@ func clear() -> void:
 	discard_groups()
 	_priority_turns = 0
 	_contacts.clear()
+	_collisions.clear()
 	_contact_slots = 0
 	if not _pending_hit.is_empty():
 		var target = instance_from_id(_pending_hit.id)
@@ -953,6 +961,8 @@ func _poll_edit(body: Body) -> void:
 			_queue(job)
 		index += 1
 	var samples: int = field.solid_count()
+	if generation >= 0:
+		moving_split.emit(children.size() - int(samples == 0))
 	if samples == 0:
 		var source := body.source_id
 		_retire(body, "destroyed")
@@ -962,6 +972,68 @@ func _poll_edit(body: Body) -> void:
 		substrates.get(body.source_id, 0), structural_bias)
 	body.set_motion(linear, angular, old_center, false)
 	body_changed.emit(body.source_id)
+
+
+# Reciprocal reports and manifold points share one normal work budget.
+# Keep points in member space while the queue drains. The volume and
+# physical host together identify a live incarnation of a pooled body.
+func queue_collision(body: Body, collider: Object, shape: int, point: Vector3,
+		normal: Vector3, speed: float) -> void:
+	if not surface_hit.is_valid() or not is_instance_valid(collider) or speed < 6.0 \
+			or body.spent or body.pending or body.generation >= chain_depth:
+		return
+	var member := member_at_contact({"collider": collider, "shape": shape})
+	var host := physical_body(body)
+	var mass := body.mass
+	if member:
+		if member.pending or member.source_id == body.source_id or host == collider:
+			return
+		mass = mass * member.mass / (mass + member.mass)
+		point = member.to_local(point)
+		normal = member.global_basis.inverse() * normal
+	elif collider is RigidBody3D or (collider is StaticBody3D and collider.get_parent() and "debris_pool" in collider.get_parent()):
+		return
+	var energy := .125 * mass * speed * speed
+	if not is_finite(energy) or energy < (250.0 if member else 50000.0):
+		return
+	var a := host.get_instance_id()
+	var b := collider.get_instance_id()
+	var key := [Engine.get_physics_frames(), mini(a, b), maxi(a, b)]
+	if _collisions.has(key):
+		if _collisions[key].energy >= energy:
+			return
+	elif _collisions.size() >= 8:
+		return
+	_collisions[key] = {"body":body, "host":host, "volume":body.volume, "collider":collider,
+		"target":member, "other":member.volume if member else null, "point":point,
+		"normal":normal, "mass":mass * .25, "speed":speed, "energy":energy}
+
+
+func _dispatch_collision() -> void:
+	if _collisions.is_empty():
+		return
+	var key: Array = _collisions.keys()[0]
+	var hit: Dictionary = _collisions[key]
+	_collisions.erase(key)
+	if not surface_hit.is_valid() or not is_instance_valid(hit.collider) or not is_instance_valid(hit.body):
+		return
+	var body: Body = hit.body
+	if not owns(body) or body.pending or body.spent or body.generation >= chain_depth \
+			or body.volume != hit.volume or physical_body(body) != hit.host:
+		return
+	var accepted := false
+	if hit.other:
+		if not is_instance_valid(hit.target) or not owns(hit.target) or hit.target.volume != hit.other \
+				or physical_body(hit.target) != hit.collider:
+			return
+		accepted = _strike_member(hit.target, hit.point, -hit.normal, secondary_radius,
+			hit.mass, hit.speed, body.generation + 1)
+	else:
+		accepted = surface_hit.call({"collider":hit.collider, "position":hit.point, "normal":hit.normal}, hit.energy)
+	if accepted:
+		body.spent = true
+		_secondary_hits += 1
+		body_changed.emit(body.source_id)
 
 
 func contact_target(body: Body, collider: StaticBody3D, speed: float) -> Node:
@@ -1040,6 +1112,7 @@ func _process(delta: float) -> void:
 		_contact_cue = {}
 		hard_contact.emit(cue.point, cue.normal, cue.material, cue.energy)
 	_dispatch_contact()
+	_dispatch_collision()
 	# A handler of `retired` may retire, clear or add bodies inside this
 	# pass. Walk a copy from the newest, and skip what left since.
 	var active := _active.duplicate()

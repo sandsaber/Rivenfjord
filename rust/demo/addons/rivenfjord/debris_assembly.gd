@@ -224,6 +224,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if energy > float(broken.get(member, 0.0)) and _pool.can_break_connection(member, delivered_mass, speed, _bed_area):
 			broken[member] = energy
 		var collider := state.get_contact_collider_object(i)
+		if speed >= 6.0:
+			_pool.queue_collision(member, collider, state.get_contact_collider_shape(i), point, normal, speed)
 		if collider is StaticBody3D:
 			var target: Node = _pool.contact_target(member, collider, speed)
 			if target and (not contacts.has(member) or contacts[member].speed < speed):

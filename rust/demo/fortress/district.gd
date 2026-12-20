@@ -3,6 +3,7 @@ extends Node3D
 ## Damage fields, collision objects and debris are resident only near the player.
 const Citadel = preload("citadel.gd")
 const Structure = preload("structure.gd")
+const Combustion = preload("combustion.gd")
 const Feedback = preload("feedback.gd")
 const Attachments = preload("attachments.gd")
 const Actor = preload("res://addons/rivenfjord/fracture.gd")
@@ -23,6 +24,7 @@ var cascading := true
 var include_yard := false
 var debris := Debris.new()
 var feedback: Feedback
+var fire := Combustion.new()
 var citadel := Citadel.new()
 var _graph := Structure.new()
 var _terrain: WeakRef
@@ -103,6 +105,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	# a quarter of the available slots for an entire frame.
 	debris.spawns_per_frame = 16
 	debris.activation_budget_us = 2600
+	add_child(fire)
 	add_child(citadel)
 	if not saved.is_empty() and saved.get("layout", 1) in [1, 1.0]:
 		_layout = 1
@@ -125,6 +128,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 		debris.hard_contact.connect(feedback.landing)
 	debris.failed.connect(_failure)
 	debris.body_changed.connect(_body_changed)
+	debris.moving_split.connect(func(additional: int): _stats.collapsed += additional)
 	debris.retired.connect(func(_id: String, _reason: String): changed.emit())
 	if not restore(saved):
 		_saved = saved.duplicate(true)
@@ -818,6 +822,10 @@ func _physics_process(delta: float) -> void:
 		_waiting_slots = 0
 		_recheck = true
 		return
+	if not fire.active.is_empty():
+		fire.advance(self)
+		if not _pending.is_empty():
+			return
 	# All overloaded sections age together. Submit at most one fracture
 	# before the contact graph is measured again, in stable source order.
 	var selected := ""
@@ -894,7 +902,8 @@ func snapshot() -> Dictionary:
 		if data.is_empty():
 			return {}
 		objects[id] = data
-	return {"version":1, "layout":_layout, "fracture_version":1, "fracture_seed":_pattern_seed, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
+	return {"version":1, "layout":_layout, "fracture_version":1, "fracture_seed":_pattern_seed,
+		"fires":fire.active.duplicate(true), "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
 
 
 func _resolve(id: String) -> Dictionary:
@@ -916,12 +925,15 @@ func restore(saved: Dictionary) -> bool:
 			or not objects is Dictionary \
 			or not bodies is Array or bodies.size() > debris.max_bodies or not Debris.State.valid_groups(bodies)):
 		return false
+	if not Combustion.valid(saved.get("fires", {}), objects):
+		return false
 	for id in objects:
 		if not _pieces.has(id) or not objects[id] is Dictionary or not objects[id].get("delta") is String:
 			return false
 	for record in bodies:
 		if not record is Dictionary or not objects.has(record.get("source_id")):
 			return false
+	fire.clear()
 	_pattern_seed = int(saved.get("fracture_seed", _world_seed))
 	for id: String in _actors:
 		if is_instance_valid(_actors[id]):
@@ -982,6 +994,7 @@ func _load_step() -> void:
 	if not _loading_error:
 		for id: String in _edited:
 			_dress(id)
+		fire.resume(self, _saved.get("fires", {}))
 		_saved.clear()
 		_recheck = not _edited.is_empty()
 
@@ -1032,6 +1045,7 @@ func stream(eye: Vector3) -> void:
 		if _saved.is_empty():
 			return
 		_resident = false
+		fire.clear()
 		if feedback:
 			feedback.clear()
 		_stats.unloads += 1

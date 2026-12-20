@@ -41,6 +41,8 @@ const TEXT := {
 	"Fell tree": "Abattre l’arbre",
 	"Break rock": "Briser le rocher",
 	"Aim at a surface": "Visez une surface",
+	"Ignite": "Enflammer",
+	"Fire started": "Feu allumé",
 	"Glass": "Verre",
 	"FIELD GUIDE": "GUIDE DE JEU",
 	"Move  /  Sprint": "Se déplacer  /  Accélérer",

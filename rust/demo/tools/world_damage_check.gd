@@ -59,6 +59,57 @@ func _moving_hit() -> Dictionary:
 	return {}
 
 
+func _post_hit() -> Dictionary:
+	var post = world.fortress.actor("YardPostE")
+	var point: Vector3 = post.global_position + Vector3.UP * .45
+	return world.explorer.cast(point + Vector3.BACK * 2., Vector3.FORWARD, 4, 8)
+
+
+func _contacts() -> void:
+	var pool = world.fortress.debris
+	var missile
+	var target
+	for body in pool.members():
+		if is_instance_valid(body.assembly):
+			continue
+		if body.source_id == CARGO and (not target or body.mass > target.mass):
+			target = body
+		elif body.source_id != CARGO and (not missile or body.mass > missile.mass):
+			missile = body
+	if not missile or not target:
+		_check(false, "Missing collision pair")
+		return
+	var before := _ledger()
+	missile.arm(0, false, pool.chain_depth)
+	target.arm(0, false, pool.chain_depth)
+	var point: Vector3 = target.to_global(target.center_of_mass)
+	pool.queue_collision(missile, target, 0, point, Vector3.UP, 32.)
+	pool.queue_collision(target, missile, 0, point, Vector3.DOWN, 24.)
+	_check(pool._collisions.size() == 1, "Double contact budget")
+	pool._dispatch_collision()
+	_check(missile.spent and target.pending != null, "Rejected secondary fracture")
+	await _idle()
+	var after := _ledger()
+	_check(after[0] == before[0] and after[2].size() > before[2].size(), "Secondary strike ledger")
+	# Launch one real member downward over open, loaded ground. The solver
+	# supplies its own manifold and must produce exactly one terrain cut.
+	var landing: Dictionary = world.explorer.cast(Vector3(7, 30, 5), Vector3.DOWN, 50, 1)
+	if landing.is_empty():
+		_check(false, "Missing ground")
+		return
+	var cuts: int = world.archive.cuts.size()
+	missile.global_position += landing.position + Vector3.UP * 8.0 - missile.to_global(missile.center_of_mass)
+	missile.sleeping = false
+	missile.angular_velocity = Vector3.ZERO
+	missile.linear_velocity = Vector3.DOWN * maxf(35., sqrt(1600000.0 / missile.mass))
+	missile.arm(0, false, pool.chain_depth)
+	print("DROP ", missile.source_id, " ", missile.mass, " ", missile.linear_velocity, " ", landing.position)
+	for i in 90:
+		await physics_frame
+	_check(missile.spent and world.archive.cuts.size() == cuts + 1, "Expected exactly one ground impact")
+	print("SECONDARY ", before[2].size(), " -> ", after[2].size(), " ground cuts ", world.archive.cuts.size() - cuts)
+
+
 func _run() -> void:
 	create_timer(75).timeout.connect(func(): quit(2))
 	await _spawn()
@@ -89,6 +140,7 @@ func _run() -> void:
 	_check(district.snapshot().is_empty(), "A pending branch leaked into a checkpoint")
 	await _idle()
 	var after := _ledger()
+	_check(district.published_fragments() == pool.active_count(), "Moving split escaped publication count")
 	_check(after[0] == before[0] and after[2].size() > before[2].size(), "Moving fragment lost or duplicated samples")
 	var tree := Vector3(-12.2, 0, 4.3)
 	tree.y = world.field.height_at(tree.x, tree.z)
@@ -97,6 +149,19 @@ func _run() -> void:
 	var trunk: Dictionary = world.flora.pick(start, end)
 	_check(world.sculpt(trunk, false, .3) and not world.sculpt(trunk, false, .3), "Duplicate tree harvest")
 	_check(world.flora.pick(start, end).is_empty(), "Tree stayed targetable")
+	var post = district.actor("YardPostE")
+	_check(world.expose_wood(_post_hit(), 1.35, false, true), "Cannot ignite the post")
+	await _idle()
+	var count: int = post.initial_solid_count
+	_check(district.fire.active.has("YardPostE") and count > 0, "Fire lost before checkpoint")
+	var checkpoint: Dictionary = district.snapshot()
+	if checkpoint.get("fires", {}).has("YardPostE"):
+		checkpoint.fires.YardPostE[5] = -1
+		_check(not world.archive._valid_district(checkpoint) and not district.restore(checkpoint),
+			"Invalid clock accepted")
+		_check(district.fire.active.YardPostE[5] > 0, "Checkpoint shared a mutable fire")
+	else:
+		_check(false, "Missing fire in checkpoint")
 	world.save_world(true)
 	while world.ticket or world._save_waiting or world.archive.write_pending():
 		await process_frame
@@ -116,6 +181,35 @@ func _run() -> void:
 	_check(world.archive.error.is_empty() and _ledger() == after, "Restart lost an edit")
 	_check(world.flora.pick(start, end).is_empty(), "Felled tree grew back")
 	_check(not world.fortress.stats().failed, "District failed")
+	district = world.fortress
+	post = district.actor("YardPostE")
+	_check(district.fire.active.has("YardPostE"), "Restart lost active fire")
+	_check(world.expose_wood(_post_hit(), 1.4, true), "Cannot extinguish")
+	await _idle()
+	_check(district.fire.active.is_empty() and post.solid_count() == count, "Water failed to save the post")
+	var west = district.actor("YardPostW")
+	var point: Vector3 = west.global_position + Vector3.UP * .55
+	var hit: Dictionary = world.explorer.cast(point + Vector3.BACK * 2., Vector3.FORWARD, 4, 8)
+	_check(world.expose_wood(hit, 1.4, false, true), "Cannot ignite dry wood")
+	await _idle()
+	var before_fire: int = west.initial_solid_count
+	for i in 200:
+		await physics_frame
+	await _idle()
+	print("BURN ", before_fire, " -> ", west.solid_count(), " saved ", post.solid_count(), "/", count)
+	_check(district.fire.active.is_empty() and west.solid_count() < before_fire and post.solid_count() == count, "Fire crossed or failed to consume the post")
+	var ball := Vector3i(6, 18, 8)
+	world.tool.mode = VoxelTool.MODE_ADD
+	world.tool.do_sphere(Vector3(ball), 1.85)
+	_check(world.tool.get_voxel_f(ball) < 0, "Missing island")
+	world._queue_fall(Vector3(ball))
+	world.save_world(true)
+	_check(world._save_waiting, "Checkpoint accepted moving terrain")
+	while world.ticket or world._save_waiting:
+		await process_frame
+	_check(world.tool.get_voxel_f(ball) > 0 and world.tool.get_voxel_f(ball - Vector3i(0, 4, 0)) < 0 \
+		and not world.save_failed, "Island did not settle on the floor")
+	await _contacts()
 	if not failed:
 		print("WORLD DAMAGE PASS ", before[2].size(), " -> ", after[2].size(), " bodies, ", after[0], " samples")
 	world.stop(int(failed))

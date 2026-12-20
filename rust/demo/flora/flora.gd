@@ -347,13 +347,14 @@ func harvest(hit: Dictionary, direction: Vector3) -> bool:
 			or not (cell.global_transform * hit.cell_pose).is_equal_approx(pose):
 		return false
 	var kind := batch.kind
+	var tint: Color = batch.tints[batch.poses.find(hit.cell_pose)]
 	invalidate(pose.origin, .05)
 	if kind != ROCK and _falling < 8:
-		_fell(kind, pose, direction)
+		_fell(kind, pose, direction, tint)
 	return true
 
 
-func _fell(kind: int, pose: Transform3D, direction: Vector3) -> void:
+func _fell(kind: int, pose: Transform3D, direction: Vector3, tint: Color) -> void:
 	var trunk := RigidBody3D.new()
 	trunk.collision_layer = 0
 	trunk.collision_mask = 1
@@ -365,14 +366,16 @@ func _fell(kind: int, pose: Transform3D, direction: Vector3) -> void:
 	var collision := CollisionShape3D.new()
 	collision.shape = shape
 	trunk.add_child(collision)
-	var crown := MeshInstance3D.new()
-	crown.mesh = _meshes[kind]
-	var bark := StandardMaterial3D.new()
-	bark.vertex_color_use_as_albedo = true
-	bark.vertex_color_is_srgb = true
-	bark.cull_mode = BaseMaterial3D.CULL_DISABLED
-	crown.material_override = bark
-	crown.transform = Transform3D(pose.basis, -up)
+	# Preserve the standing tree's per-instance tint and wind shader.
+	var crown := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = _meshes[kind]
+	batch.instance_count = 1
+	batch.set_instance_transform(0, Transform3D(pose.basis, -up))
+	batch.set_instance_custom_data(0, tint)
+	crown.multimesh = batch
 	trunk.add_child(crown)
 	trunk.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 	add_child(trunk)
