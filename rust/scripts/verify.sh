@@ -8,7 +8,7 @@
 #
 # A step that needs what not every machine has waits for its flag:
 #   --with-godot   the smoke driver with --script-callbacks: the library with
-#                  the two script classes, and all twenty checks
+#                  the two script classes, and all twenty-one checks
 #   --with-api     the API dumps of that build and their comparison with the
 #                  pinned upstream, which fails the run where a declaration
 #                  differs while compare_upstream.py takes --fail-on-differ

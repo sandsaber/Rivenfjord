@@ -157,21 +157,26 @@ checkout build it first via the driver:
 
 ```sh
 cd rust
-./voxel-gdext/smoke_test/run_smoke_test.sh          # builds library + runs all 20 checks
+./voxel-gdext/smoke_test/run_smoke_test.sh          # builds library + runs all 21 checks
 # (api_test, runtime paging, smoke scene, runtime correctness,
 #  3-LOD variable LOD, blocky terrain, voxel tools, graph function, instancer streaming,
 #  instancer library, instancer collision, mesher API, modifiers,
 #  LOD terrain API, blocky parity, type library, script classes,
-#  replication, persistence, re-entrancy)
+#  replication, persistence, re-entrancy, shutdown failure)
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks   # the build with the two script classes
 ```
 
 A plain build leaves out the script classes (a cargo feature, see the
 conventions below) and the driver skips their check; `--script-callbacks`
-builds with the feature and runs all twenty. A check fails on the failures
+builds with the feature and runs all twenty-one. A check fails on the failures
 the scene reports, and on what only its log shows: a Rust panic, a GDScript
 error (it aborts the function it is in, so the assertions after it never
 run), a terrain that could not shut down, or instances left behind at exit.
+The shutdown-failure check alone allows the `shutdown failed` line of the
+log, which its scene makes on purpose: a terrain leaves its tree while its
+stream cannot write, and the scene holds the recovery (the release gate's
+R9). Under root it says so and skips, for a read-only mode bit refuses a
+root process nothing.
 
 It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),
@@ -226,7 +231,12 @@ the four lifecycle signals of a terrain, and a script's `_on_data_block_entered`
 and `_on_area_edited`, read the terrain and set a property of it while the terrain
 is updating, and a handler of `mesh_block_entered` that takes the terrain out
 of its tree, for good or to put it back at once, after which no mesh event
-that waited reaches the node). A permanent check is a
+that waited reaches the node), and `shutdown_failure.tscn` (a terrain with a
+region files stream over a directory the driver has made read-only leaves its
+tree with an edit the flush of the exit cannot write: the failure is
+reported, nothing is written, and with the directory writable again the
+flush the next exit makes writes the edit into the region file, which the
+scene reads back). A permanent check is a
 `.tscn` with its `.gd` in the smoke project, listed in `run_smoke_test.sh`; a
 throwaway probe lives outside the repository.
 Requires `godot` (4.7+) on `PATH`.

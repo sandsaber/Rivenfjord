@@ -610,6 +610,37 @@ publishes 61 meshes against 8 and spends 14.0–14.6 ms publishing against
 its build, before R7; on this build it is 66.4 against 66.3–66.5. The switch
 stays on by default, by the decision of X10.
 
+## The exit with a failed shutdown (R9)
+
+The re-entrancy scene covers the exit with a successful shutdown and the
+exit with an immediate return; the failure itself was never run in Godot,
+because the smoke driver stops on the `shutdown failed` of the log. It runs
+now, as the driver's 21st check. The scene `shutdown_failure.tscn` gives a
+terrain a `VoxelStreamRegionFiles` over a directory the driver has made
+read-only (`VOXEL_R9_SAVE_DIR`, created before the check and taken back
+after it; under root the driver says so and skips the check, for a mode bit
+refuses a root process nothing), edits a block of it, and takes the node
+out of its tree. The flush of the exit cannot make its file:
+
+```
+ERROR: VoxelTerrain shutdown failed: 1 terrain block saves remain unsaved
+ERROR: VoxelTerrain shutdown retained save: block=(0, 0, 0) lod=0 revision=2 generation=1 retries=8 cause=stream I/O error: region <save dir>: open <save dir>/world.lock: Permission denied (os error 13)
+```
+
+and the driver allows the line for this check alone. Nothing is written.
+The core the failure keeps refuses its updates until a shutdown attempt
+succeeds (`VoxelTerrain.process` answers
+`terrain shutdown persistence retry is pending`), and the block it could
+not write stays in its save journal, not as resident data. The scene makes
+the directory writable again, puts the node back and takes it out once
+more: the same core flushes what it held, and the region file it wrote
+carries the edit, which the scene reads back through a stream of its own.
+The process exits 0, and no other check stops refusing the line.
+
+```sh
+./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks
+```
+
 ## Not verified
 
 - **A real weak machine and a weak video card.** K is an emulation: a quota
@@ -631,11 +662,8 @@ stays on by default, by the decision of X10.
 - **The window of 300 s of fuzzing in CI** was not run on GitHub: the
   workflows are disabled there. It ran locally for the three targets X1
   changed, and 60 s a target here.
-- **A node that leaves the tree with a failed shutdown** (R9) was not run in
-  Godot: the smoke driver stops on the `shutdown failed` of the log, so the
-  scene covers the exit with a successful shutdown and the exit with an
-  immediate return. Nor did the fallback of the session's seed ever run: the
-  seed of a session comes from `/dev/urandom`, which this machine has.
+- **The fallback of the session's seed** never ran: the seed of a session
+  comes from `/dev/urandom`, which this machine has.
 - **The endurance band of the benchmark protocol.** The arena limit
   record has its eight endurance runs since 20 December 2026, every
   verdict passing: the five that remained were launched on a locked

@@ -29,6 +29,7 @@ if [[ ! "$TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 LOG_DIR="$(mktemp -d /tmp/voxel-gdext-smoke.XXXXXX)"
+R9_DIR=
 
 cleanup_logs() {
 	if [[ "$LOG_DIR" == /tmp/voxel-gdext-smoke.* ]]; then
@@ -36,6 +37,13 @@ cleanup_logs() {
 	else
 		echo "refusing to remove unexpected smoke log directory: $LOG_DIR" >&2
 		return 1
+	fi
+	# The world of the shutdown-failure check outlives the check that
+	# cannot write to it, and a failure of the check can leave the write
+	# bit off; take it back before removing the tree.
+	if [[ -n "$R9_DIR" && "$R9_DIR" == /tmp/voxel-r9-save.* ]]; then
+		chmod -R u+w "$R9_DIR" 2>/dev/null
+		rm -rf -- "$R9_DIR"
 	fi
 }
 trap cleanup_logs EXIT
@@ -90,6 +98,11 @@ run_with_deadline() {
 run_godot_check() {
 	local label="$1"
 	shift
+	local allow_shutdown_failed=0
+	if [[ "${1:-}" == "--allow-shutdown-failed" ]]; then
+		allow_shutdown_failed=1
+		shift
+	fi
 	local log_file
 	log_file="$(mktemp "$LOG_DIR/check.XXXXXX")"
 	local -a pipeline_status
@@ -119,9 +132,21 @@ run_godot_check() {
 	fi
 	# A terrain that fails to shut down leaves its bookkeeping inconsistent;
 	# scenes trigger other errors on purpose, which say what was refused.
-	if grep -E -q 'shutdown failed|residency mismatch' "$log_file"; then
+	# The shutdown-failure check makes one on purpose (R9): the line is its
+	# premise, and the scene holds the rest -- the retry of the flush once
+	# the directory takes writes again. A `residency mismatch` stays fatal
+	# there too, so the two are asked separately.
+	if grep -E -q 'residency mismatch' "$log_file"; then
 		echo "smoke check '$label' left a terrain that could not shut down" >&2
 		return 1
+	fi
+	if grep -E -q 'shutdown failed' "$log_file"; then
+		if (( allow_shutdown_failed )); then
+			echo "smoke check '$label' reports the failed shutdown it exists to run" >&2
+		else
+			echo "smoke check '$label' left a terrain that could not shut down" >&2
+			return 1
+		fi
 	fi
 	# Instances left behind at exit are only a warning Godot prints, while the
 	# scene still reports its failures and exits 0: a handler of a signal that
@@ -175,81 +200,81 @@ if ! grep -Fxq 'res://voxel_gdext.gdextension' "$extension_list" 2>/dev/null; th
 fi
 
 echo
-echo ">> [1/20] API test (class registration, func surface, property usage, hints)..."
+echo ">> [1/21] API test (class registration, func surface, property usage, hints)..."
 run_godot_check "API" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" --verbose api_test.tscn
 
 echo
-echo ">> [2/20] runtime paging test (terrain + generator + viewer, real frames)..."
+echo ">> [2/21] runtime paging test (terrain + generator + viewer, real frames)..."
 run_godot_check "runtime paging" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" runtime_scene.tscn
 
 echo
-echo ">> [3/20] smoke scene (VoxelTerrain node in a scene)..."
+echo ">> [3/21] smoke scene (VoxelTerrain node in a scene)..."
 run_godot_check "smoke scene" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" smoke_test.tscn
 
 echo
-echo ">> [4/20] runtime correctness (remesh + unload + safety + persistence)..."
+echo ">> [4/21] runtime correctness (remesh + unload + safety + persistence)..."
 run_godot_check "runtime correctness" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" runtime_correctness.tscn
 
 echo
-echo ">> [5/20] 3-LOD Variable LOD integration (multi-LOD paging, split/join, negatives)..."
+echo ">> [5/21] 3-LOD Variable LOD integration (multi-LOD paging, split/join, negatives)..."
 run_godot_check "variable lod 3" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" variable_lod_3.tscn
 
 echo
-echo ">> [6/20] blocky library on terrain (type channel + baked cube)..."
+echo ">> [6/21] blocky library on terrain (type channel + baked cube)..."
 run_godot_check "blocky terrain" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" blocky_terrain.tscn
 
 echo
-echo ">> [7/20] voxel tools (buffer/terrain/LOD tools + blocky library terrain)..."
+echo ">> [7/21] voxel tools (buffer/terrain/LOD tools + blocky library terrain)..."
 run_godot_check "voxel tools" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" voxel_tool.tscn
 
 echo
-echo ">> [8/20] graph function (typed nodes, wires, parameters, sub-functions, save and load)..."
+echo ">> [8/21] graph function (typed nodes, wires, parameters, sub-functions, save and load)..."
 run_godot_check "graph function" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" graph_function.tscn
 
 echo
-echo ">> [9/20] instancer streaming on terrain (per-block spawn + unload)..."
+echo ">> [9/21] instancer streaming on terrain (per-block spawn + unload)..."
 run_godot_check "instancer streaming" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" instancer_streaming.tscn
 
 echo
-echo ">> [10/20] instancer library (items, mesh levels, removals, edits)..."
+echo ">> [10/21] instancer library (items, mesh levels, removals, edits)..."
 run_godot_check "instancer library" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" instancer_library.tscn
 
 echo
 echo
-echo ">> [11/20] instancer collision (collider bodies, distance limit, up_mode, fading)..."
+echo ">> [11/21] instancer collision (collider bodies, distance limit, up_mode, fading)..."
 run_godot_check "instancer collision" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" instancer_collision.tscn
 
-echo ">> [12/20] mesher API (base paddings, transvoxel, cubes, blocky, palette)..."
+echo ">> [12/21] mesher API (base paddings, transvoxel, cubes, blocky, palette)..."
 run_godot_check "mesher api" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" mesher_api.tscn
 
 echo
-echo ">> [13/20] modifiers (sphere and mesh shapes changing a LOD terrain)..."
+echo ">> [13/21] modifiers (sphere and mesh shapes changing a LOD terrain)..."
 run_godot_check "modifiers" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" modifiers.tscn
 
-echo ">> [14/20] LOD terrain API (region extent, look, collision by level, debug draw, scene dump)..."
+echo ">> [14/21] LOD terrain API (region extent, look, collision by level, debug draw, scene dump)..."
 run_godot_check "lod terrain api" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" lod_terrain_api.tscn
 
 echo
-echo ">> [15/20] blocky parity (cube tiles, library, model round trip, raycasts, materials, box mover)..."
+echo ">> [15/21] blocky parity (cube tiles, library, model round trip, raycasts, materials, box mover)..."
 run_godot_check "blocky parity" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" blocky_parity.tscn
 
 echo
-echo ">> [16/20] type library (attributes, ids, lookups, rotations, save and load, terrain)..."
+echo ">> [16/21] type library (attributes, ids, lookups, rotations, save and load, terrain)..."
 run_godot_check "type library" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" type_library.tscn
 
@@ -263,26 +288,48 @@ fi
 run_godot_check "script class registration" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" --script has_script_classes.gd -- "$expected_classes"
 if [[ "$expected_classes" == present ]]; then
-	echo ">> [17/20] script classes (a generator and a stream written in GDScript, called on the paging threads)..."
+	echo ">> [17/21] script classes (a generator and a stream written in GDScript, called on the paging threads)..."
 	run_godot_check "script classes" \
 		"$GODOT" --headless --path "$SCRIPT_DIR" script_classes.tscn
 else
-	echo ">> [17/20] script classes: skipped, this library was built without the script-callbacks feature"
+	echo ">> [17/21] script classes: skipped, this library was built without the script-callbacks feature"
 fi
 
 echo
-echo ">> [18/20] replication (edited blocks of a terrain reach another as byte frames)..."
+echo ">> [18/21] replication (edited blocks of a terrain reach another as byte frames)..."
 run_godot_check "replication" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" replication.tscn
 
-echo ">> [19/20] persistence (every stored property of every class survives a save and a load)..."
+echo ">> [19/21] persistence (every stored property of every class survives a save and a load)..."
 run_godot_check "persistence" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" persistence.tscn
 
 echo
-echo ">> [20/20] re-entrancy (handlers and script overrides of a terrain read it while it updates)..."
+echo ">> [20/21] re-entrancy (handlers and script overrides of a terrain read it while it updates)..."
 run_godot_check "re-entrancy" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" reentrancy.tscn
+
+echo
+# R9: a node leaves its tree with a failed shutdown. The terrain's stream is
+# a region files stream over a directory the write bit is taken off, and the
+# flush of the exit cannot make its file. `run_godot_check` refuses the
+# `shutdown failed` line of every other check's log; this one check allows
+# it, for the scene makes the line on purpose and holds the rest: nothing is
+# written, the scene quits, and the flush the directory takes again writes
+# what the failed one held. A read-only mode bit refuses a root process
+# nothing, so under root the check says so and skips instead of passing
+# vacuously.
+if [[ "$(id -u)" -eq 0 ]]; then
+	echo ">> [21/21] shutdown failure: skipped, a read-only mode bit refuses a root process nothing"
+else
+	R9_DIR="$(mktemp -d /tmp/voxel-r9-save.XXXXXX)"
+	chmod 555 "$R9_DIR"
+	echo ">> [21/21] shutdown failure (a terrain leaves its tree with a flush that cannot write)..."
+	export VOXEL_R9_SAVE_DIR="$R9_DIR"
+	run_godot_check "shutdown failure" --allow-shutdown-failed \
+		"$GODOT" --headless --path "$SCRIPT_DIR" shutdown_failure.tscn
+	unset VOXEL_R9_SAVE_DIR
+fi
 
 if [[ -n "$RENDER" ]]; then
 	echo ">> Forward+ LOD framebuffers (requires a display and Vulkan)..."

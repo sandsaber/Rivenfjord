@@ -240,6 +240,7 @@ All scene names below are relative to [`smoke_test/`](smoke_test/).
 | `graph_function.tscn` | Typed nodes, wires, parameters, subfunctions, graph persistence, signal callbacks and generated output |
 | `instancer_streaming.tscn`, `instancer_library.tscn`, `instancer_collision.tscn` | Placement, removal, mesh detail, scene transforms, persistence, collision shapes and viewer distance |
 | `mesher_api.tscn` | Padding, standalone mesh and transition builds, palettes, image conversion and raycast results |
+| `reentrancy.tscn`, `shutdown_failure.tscn` | Signal handlers and script overrides re-entering an updating terrain; a terrain leaving its tree while its flush cannot write, and the flush that succeeds once it can |
 | `script_classes.tscn` | Worker callbacks for generation, loading and saving, including reading an edit in a second terrain |
 | `replication.tscn` | Peer areas, edited revisions, malformed frames, headless server demand and delayed client application |
 | `persistence.tscn` | Save and reload of stored properties on registered resources and nodes |
