@@ -79,6 +79,14 @@ ending in `-jolt.zip`. Build it from `rust/` with
 only in that archive and checks the live physics implementation. Both
 variants use the same save folder. Close one before opening the other.
 
+The source project leaves the backend selector at `DEFAULT`. To identify
+the running implementation, look for `GodotPhysicsDirectSpaceState3D` or
+`JoltPhysicsDirectSpaceState3D` in the coverage or motion report. The
+[castle checks](../docs/DESTRUCTION_PLAN.md#measure-the-castle) cover
+ground contacts, support cuts and a reproducible recording. New worlds
+use fitted courtyard corners and tower guards. A save without a layout
+tag retains the original meshes so the saved damage fields still match.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

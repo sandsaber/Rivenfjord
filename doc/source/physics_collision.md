@@ -65,7 +65,7 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 
 | Setting on the pool | Default | Effect |
 | --- | ---: | --- |
-| `density` | 1,600 kg/m³ | Mass equals density × occupied samples × pitch³, with a 0.01 kg minimum. Use different pools for materials with different densities. |
+| `density` | 1,600 kg/m³ | Mass equals density × occupied samples × pitch³, with a 0.01 kg minimum. A substrate map enables per-material scaling. |
 | `chain_depth` | 0 | Enable up to four generations of [secondary impacts](fracture.md#chain-impacts-and-overload). Set this before creating the bodies. |
 | `secondary_radius` | 1.1 m | Cap the radius of a hit from moving debris. |
 | `shape_budget` | 32 | Upper bound on collision boxes per moving body. Fewer boxes can close small openings in the physical shape. |
@@ -73,6 +73,22 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 | `lifetime` | 90 s | Retires old debris. Use zero to keep pieces until retirement for another reason. |
 | `spawns_per_frame` | 4 | Limits new body installations per update. |
 | `activation_budget_us` | 1,500 µs | Stops preparing pieces once the current installation crosses this time. |
+
+Set `pool.substrates[source_id]` to the actor's structural material for
+a mixed pool. At the reference density of 1,600 kg/m³, the demo uses
+1,600 for stone, 650 for timber, 1,750 for brick, 2,300 for concrete,
+5,500 for metal and 2,200 for glass. These are gameplay values. Painted
+repairs contribute their own occupied samples. The centre of mass and
+diagonal inertia follow that distribution. Unmapped sources use the
+pool's uniform density.
+
+The fortress uses up to 128 boxes per body and requests continuous
+collision detection. For a closed convex piece that still matches its
+source, the pool can use the original hull. Edited and concave sections
+use voxel compounds. A small clearance on exposed faces keeps shared
+box planes aligned. The contact geometry can differ from the visible
+surface. Only Godot Physics receives a custom shape solver bias. The
+demo project includes separate solver and sweep settings for Jolt.
 
 Static surfaces use triangle collision. A freshly struck chip can use one
 convex shape with a small inset to help the fractured edges slide apart.

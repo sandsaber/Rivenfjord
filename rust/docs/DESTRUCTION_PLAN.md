@@ -15,13 +15,14 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Handoff after synchronizing master · 20 December 2026
+### Handoff · 20 December 2026
 
-**Current state.** The published checkpoint at `c24ca175` contains the plan,
-the original motion investigation and the standalone documentation. The
-first implementation is still a local prototype. A second checkout can
-reproduce the existing game and server checks. Check for the motion fixture
-and its accompanying runtime changes before running the new tests.
+**Stages 1a and 1b have local regression coverage on both backends.**
+Commit `07e903b0` contains the fixed-step motion probe, live excavation
+test, collision envelope tests and capture driver. See the [stage 1 results](CASTLE_CONTACT.md)
+for measured limits. The next work is stage 2. Run the six-cut and
+cascade cases first. Their delayed upward motion is still intermittent.
+Keep the existing thresholds and the 64-body limit.
 
 | Revision | What changed | Consequence for this plan |
 | --- | --- | --- |
@@ -38,41 +39,13 @@ algorithms nor the demo. They do not resolve the observed jump. The
 describe earlier builds. The shutdown failure in the terrain smoke suite
 is now covered. The separate API compatibility milestone R9 remains open.
 
-### Prototype evidence and next decisions
+### What changed after the prototype
 
-The following observations come from a **local, uncommitted** release
-build started on `5aadcd97` before the fast-forward. They do not certify
-`c24ca175`. Rebuild on the current checkout and repeat before acceptance.
-The fixture used Godot 4.8, Godot Physics, Apple M5 Pro, medium profile,
-60 Hz fixed steps and a physics viewer at (−67, 24, −65). It waited for
-paging and ray-tested the terrain below every cut. This differs from the
-original capture camera, which did not keep all six ground colliders active.
-
-| Workload | Observations | Decision |
-| --- | --- | --- |
-| Unmodified six cuts, three runs | 18–21 of 34 bodies moved over 10 cm immediately. The ten-support control evicted a piece at the 64-body limit. | Keep these as controls and preserve the original cut positions. |
-| Prototype six cuts, three runs | 34 bodies each time, zero first steps over 10 cm. Largest first step 5.0–6.4 mm, maximum rise 0.1494–0.1577 m. 19–20 bodies fell at least 25 cm in the first 30 intervals. | Initial release improved. The short window does not establish stability. |
-| One tower and bridge | One run each passed the short motion checks. | Repeat each and add a free fall and an intact control. |
-| Ten supports | Two of three passed. SaltBase rose 0.2517 m in the failed run. CrownBase retained 5,912 embedded samples in the observed LOD0 case. | Keep the 0.25 m limit. Prove retention with a per-source sample ledger and a later excavation. |
-| Cascade | One of three passed. RavenBase rose 0.2911 m and RavenGallery 0.6598 m in separate runs. | Keep this gate open. Trace the first impact separately from the original gravity release. |
-| Extended exploratory trials with alternate contact settings | Some parts climbed slowly. Others fell hundreds of metres over 900 ticks. | Investigate terrain coverage along the full trajectory and tunnelling separately. Neither cause is established. |
-
-**Resume in this order.**
-
-1. Establish the exact source and binary on the new machine. Run the
-   existing verification commands below. Recover the local prototype or
-   start with the stage 0 fixture if it has not been published.
-2. Reproduce the failing ten-support and cascade cases on that build.
-   Capture per-tick displacement, velocity, contact partners, terrain
-   revision and collision coverage for at least 900 ticks, including
-   after the viewer leaves. Classify upward drift, true impact launches
-   and loss of ground separately.
-3. Isolate a single footing with live edits and a saved parent. Verify
-   conservation on a partially buried cut and on removal of its terrain
-   support. Then address neighbouring masonry and coordinated release.
-   Do not raise the thresholds or increase the pool just to pass.
-4. Record the first verified implementation commit here. Keep stages
-   0, 1a, 1b and 3 open until their respective exit checks pass.
+The first prototype fixed many immediate jumps but let some debris fall
+out of loaded terrain. The district now shares collision-only viewers
+among pending foundations and moving or sleeping fragments. The original
+views and controlled cuts still run independently. The [stage 1 results](CASTLE_CONTACT.md)
+distinguish the old evidence from the repeated runs after this change.
 
 ### Decisions after independent review
 
@@ -97,16 +70,20 @@ cannot complete.
 | 7 | Voxel and scheduler performance | Profile each stage. A replacement must match the reference output and improve a measured budget. |
 | 8 | Persistent multiplayer and release | Versioning starts with the first new state. Rehearse recovery on every schema change. |
 
-### First checkpoint scope
+### Next implementation checkpoint
 
-The local prototype includes a fixed-step Godot fixture, bounded voxel
-terrain sampling for static foundations, original convex contacts for
-eligible whole pieces and material-aware mass. It does not complete a
-milestone by itself. The ten-support case also contains a buried foundation.
-Treat it as retained only if the terrain decision accounts for the solid
-samples and the parent still owns them. Keep recording unexpected lift
-after the first few ticks. Follow the first nonzero motion-test exit
-before treating any scene as a release reference.
+1. Preserve the stage 1 material ledger. For each delayed rise, record the
+   supporting patch, first impact, linear and angular energy and the
+   relative activation tick of adjacent bodies.
+2. Stage the contact-connected assembly together. Exercise a repair or
+   excavation between preparation and activation and deny an entire batch
+   when a required destination disappears.
+3. Prove bounded recovery with a full pool and retry the 900-tick group
+   fixtures on both backends. Leave the existing thresholds in force.
+4. Repeat viewer departure during live movement and test interrupted
+   destruction saves separately from terrain shutdown recovery. The six
+   material presets are initial mass data. Stable pack IDs and reactions
+   remain stage 3 work.
 
 ## Architecture and invariants
 
@@ -405,19 +382,38 @@ gap. Treat an interrupted check as incomplete. Record the hash reported by
 if the two differ. The marker `not-a-git-checkout` cannot establish a
 commit for a comparison.
 
-### Once the motion fixture and runtime are present
+### Measure the castle
 
-Check `git ls-files --error-unmatch demo/tools/castle_motion_check.gd`
-before running these commands on a new clone. If the file is absent,
-the published branch still has the planning checkpoint only.
+Use an isolated demo copy to compare backends. For Jolt, set the 3D
+physics engine to Jolt Physics and restart Godot. Keep the demo's Jolt
+settings. The Linux package driver does this with `--jolt`. Check the
+runtime class in `MOTION_JSON`. Run each case at least three times.
+A failing group check returns a nonzero exit so run the remaining
+checks individually.
 
 ```sh
+cargo test --locked -p voxel-core --test destruction_envelope -- --nocapture
 cargo build --locked --release -p voxel-gdext
-bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd
-bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --single
-bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --bridge
-bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --ten
-bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --cascade
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/ground_contact_check.gd
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --footing
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --single
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --bridge
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --ten
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --cascade
+```
+
+Append `--trace=/absolute/path.jsonl` for the tick stream. Add
+`--move-viewer` to move the viewer 180 m after release. In the single
+tower diagnostic, append one of `--without=Court0_0`, `--without=CaveGateBase`,
+`--without=NorthFoot0` or `--without=Raven` to omit that intact collider.
+For a recording, supply a new absolute directory. This uses all ten
+supports with secondary contacts enabled.
+
+```sh
+bash demo/start.sh --fixed-fps 60 --disable-vsync --audio-driver Dummy --resolution 1920x1080 \
+  --script "$PWD/scripts/capture-castle.gd" -- /tmp/riven-castle
+ffmpeg -framerate 60 -i /tmp/riven-castle/%04d.jpg -c:v libx264 -crf 17 -pix_fmt yuv420p castle.mp4
 ```
 
 Use a fresh save directory for each persistence series. Run district write

@@ -498,7 +498,8 @@ and supply optional replacements in the zero-based `build_materials` array.
 
 Slot `-1` is the cut finish. Nonnegative slots identify original surfaces.
 `material_for(slot)` resolves either kind. The presets control appearance.
-Density is a separate debris setting. Use `dust_count`, `chip_count`,
+The [debris pool](physics_collision.md#rigid-debris) can map source IDs to
+substrates for material-dependent mass. Use `dust_count`, `chip_count`,
 `max_emitters` and `effect_budget_us` to limit cosmetic impact particles.
 
 ## Detach unsupported sections
@@ -545,6 +546,33 @@ expiry, destruction, or a body the game freed (`freed`). `spawns_per_frame` and 
 body preparation per frame. A single installation can exceed the time
 budget. A staged batch enables all its prepared bodies together. A body
 the game frees on its own leaves its batch and the pool with it.
+
+### Ground a foundation on streaming terrain
+
+For a static foundation in the same world as a `VoxelLodTerrain`, set
+`actor.ground = weakref(terrain)` and keep the terrain's collision active
+around the object. Leave the local bottom bit set. An island that reaches
+that face needs live ground at the contact. Explicit box anchors still
+work. When a cut isolates a buried section, the static parent keeps its
+embedded samples. Only the exposed parts transfer to the pool. Independent
+islands at or above `min_samples` must fit the fragment budget together.
+If they do not fit, the rebuild fails before transferring them.
+
+After editing the terrain, call `actor.recheck_ground()` when the actor
+is idle. The demo's `district.terrain_edited(area)` schedules this for
+each intersected foundation. A restored parent already excludes the
+material in its saved bodies. Restoring it remeshes the saved field
+without detaching a second copy.
+
+The low-level sequence uses `RivenVolume.stage_ground(terrain, transform)`
+with a model-to-terrain transform, then `ground_status(terrain)` before
+dispatch and before installing staged tiles and bodies. A value of 1
+means the captured field and active collision agree. A value of 0 means
+wait for collision. A value of −1 means resample and retry from the
+edited field before separation. The actor keeps the previous visible
+state during the wait and rolls back after a ten-second timeout. The
+worker receives an immutable bounded field. The owner checks revisions
+and the actual Godot collision shapes.
 
 ## Save a wall and its falling pieces
 
