@@ -787,7 +787,7 @@ func restore(saved: Dictionary) -> bool:
 	var bodies = saved.get("bodies", [])
 	if not saved.is_empty() and (saved.get("version") != 1 or saved.get("layout", 1) != _layout \
 			or not objects is Dictionary \
-			or not bodies is Array or bodies.size() > debris.max_bodies):
+			or not bodies is Array or bodies.size() > debris.max_bodies or not Debris.State.valid_groups(bodies)):
 		return false
 	for id in objects:
 		if not _pieces.has(id) or not objects[id] is Dictionary or not objects[id].get("delta") is String:

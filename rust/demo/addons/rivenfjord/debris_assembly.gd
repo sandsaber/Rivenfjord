@@ -4,6 +4,7 @@ extends RigidBody3D
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
 
 var members: Array[Body] = []
+var joints: Array[PackedInt32Array] = []
 var token := ""
 var _pool: Node
 var _incoming := Vector3.ZERO
@@ -92,12 +93,18 @@ func prepare(parts: Array, jobs: Dictionary, pool: Node, serial: String) -> void
 	_pool = pool
 	token = serial
 	members.assign(parts)
+	# Godot Physics reports individual triangle contacts in collider order.
+	# One bearing on a detailed base can occupy more than 96 slots.
+	if parts.size() > 2 and get_world_3d().direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D":
+		max_contacts_reported = 256
 	var total := 0.0
 	var center := Vector3.ZERO
 	var momentum := Vector3.ZERO
 	var asleep := true
 	for part in members:
 		var job: Dictionary = jobs[part]
+		if job.has("joints"):
+			joints.append(job.joints)
 		var angular: Vector3 = job.get("angular", Vector3.ZERO)
 		var offset: Vector3 = part.global_basis * (part.center_of_mass - job.get("center", part.center_of_mass))
 		var linear: Vector3 = job.get("linear", Vector3.ZERO) + angular.cross(offset)
@@ -181,8 +188,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if freeze or deleting:
 		return
 	var center := state.transform * center_of_mass
-	var strongest := 0.0
-	var broken: Body
+	# Both ends of a structure may hit different supports on the same
+	# tick. A manifold can report a bearing repeatedly. Apply its strongest
+	# qualifying contact once, without summing the solver's velocity change.
+	var broken := {}
 	var contacts := {}
 	for i in state.get_contact_count():
 		var member := member_for_shape(state.get_contact_local_shape(i))
@@ -207,9 +216,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var impulse := maxf(absf(state.get_contact_impulse(i).dot(normal)), maxf(0.0, change.dot(normal)) / inverse_mass)
 		var delivered_mass := minf(member.mass, impulse / speed) * 0.25
 		var energy := delivered_mass * speed * speed
-		if energy > strongest and _pool.can_break_connection(member, delivered_mass, speed, _bed_area):
-			broken = member
-			strongest = energy
+		if energy > float(broken.get(member, 0.0)) and _pool.can_break_connection(member, delivered_mass, speed, _bed_area):
+			broken[member] = energy
 		var collider := state.get_contact_collider_object(i)
 		if collider is StaticBody3D:
 			var target: Node = _pool.contact_target(member, collider, speed)
@@ -221,5 +229,5 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			member.spent = true
 	_incoming = state.linear_velocity
 	_spin = state.angular_velocity
-	if broken:
-		_pool.queue_assembly_break(self)
+	for member in broken:
+		_pool.queue_assembly_break(self, member)

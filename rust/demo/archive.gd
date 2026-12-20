@@ -47,8 +47,10 @@ func _valid_district(district: Variant) -> bool:
 			return false
 		if RivenVolume.delta_mode(Marshalls.base64_to_raw(record.delta), false) != record.mode:
 			return false
+	if not BodyState.valid_groups(district.bodies):
+		return false
 	for body in district.bodies:
-		if not BodyState.valid_record(body) or not district.objects.has(body.source_id) \
+		if not district.objects.has(body.source_id) \
 				or RivenVolume.delta_mode(Marshalls.base64_to_raw(body.delta), true) < 0:
 			return false
 	return true

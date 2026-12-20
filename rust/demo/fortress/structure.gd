@@ -412,6 +412,7 @@ func _components(count: int, remaining: Dictionary, adjacent: Dictionary) -> Arr
 ## independent, and struck fragments retain their individual activation.
 func body_groups(batches: Dictionary) -> Array:
 	var bodies: Array[Body] = []
+	var jobs: Array[Dictionary] = []
 	var by_id := {}
 	var remaining := {}
 	var adjacent := {}
@@ -422,11 +423,13 @@ func body_groups(batches: Dictionary) -> Array:
 		var members: Array[int] = []
 		for i in batch.bodies.size():
 			var body: Body = batch.bodies[i]
+			batch.jobs[i].erase("joints")
 			if (batch.jobs[i].get("impact_hull", false) or not is_instance_valid(body)
 					or not body.volume or body.volume.solid_count() == 0):
 				continue
 			var n := bodies.size()
 			bodies.append(body)
+			jobs.append(batch.jobs[i])
 			members.append(n)
 			remaining[n] = true
 			adjacent[n] = []
@@ -450,6 +453,18 @@ func body_groups(batches: Dictionary) -> Array:
 		var group: Array[Body] = []
 		for member in component:
 			group.append(bodies[member])
+		# Each measured bond occurs once in local member order. A source
+		# can own several islands with the same authored ID.
+		var slots := {}
+		for i in component.size():
+			slots[component[i]] = i
+		for member in component:
+			var joints := PackedInt32Array()
+			for other in adjacent[member]:
+				if other > member and not joints.has(slots[other]):
+					joints.append(slots[other])
+			joints.sort()
+			jobs[member].joints = joints
 		groups.append(group)
 	return groups
 

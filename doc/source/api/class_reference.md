@@ -64,6 +64,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `impact_response(material: int, mass_kg: float, closing_m_s: float, limit_m: float) -> Dictionary`
 - `invalidate_all()`
 - `is_ready() -> bool`
+- `joint_components(count: int, bonds: PackedInt32Array, broken: PackedInt32Array) -> Array`
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`

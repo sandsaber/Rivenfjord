@@ -3,7 +3,9 @@
 //! changes to the parent, or defer the entire operation when physics is full.
 
 mod graph;
-pub use graph::{support_graph, SupportGraph, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES};
+pub use graph::{
+    joint_components, support_graph, SupportGraph, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+};
 
 use crate::math::{Box3i, Vector3f, Vector3i};
 use std::cmp::Reverse;

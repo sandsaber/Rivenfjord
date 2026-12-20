@@ -457,12 +457,18 @@ func stop(code: int) -> void:
 	if archive.write_pending() and archive.finish_commit(true) < 0:
 		push_error("Pending save failed at shutdown")
 		code = 1
+	var audio_deadline := Time.get_ticks_msec() + 400
 	audio.set_muted(true)
 	audio.queue_free()
 	tool = null
 	terrain.queue_free()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	await get_tree().create_timer(.40,true,false,true).timeout
+	# After the last recorded frame a fixed-step capture can run the
+	# entire timer before the audio thread has retired the two loops.
+	while demo_mode == "capture" and Time.get_ticks_msec() < audio_deadline:
+		OS.delay_msec(4)
+		await get_tree().process_frame
 	print("Leaving scene")
 	get_tree().quit(code)
 

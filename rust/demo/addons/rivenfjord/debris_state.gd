@@ -25,6 +25,52 @@ static func _pose(values: Array) -> Transform3D:
 	return Transform3D(Basis(_v(values), _v(values, 3), _v(values, 6)), _v(values, 9))
 
 
+static func _slot(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(value) and value >= 0 \
+		and value < 1024 and value == int(value)
+
+
+## Validate the entire graph before retiring any live bodies. Legacy
+## assemblies have no recorded joints and keep their original full split.
+static func valid_groups(records: Array) -> bool:
+	var groups := {}
+	for item in records:
+		if not valid_record(item):
+			return false
+		var token: String = item.get("assembly", "")
+		if token.is_empty():
+			continue
+		if not groups.has(token):
+			groups[token] = []
+		groups[token].append(item)
+	for entries: Array in groups.values():
+		var rows := {}
+		for item in entries:
+			if item.get("impact_hull", false):
+				return false
+			if item.has("joint_slot"):
+				var slot := int(item.joint_slot)
+				if slot >= entries.size() or rows.has(slot):
+					return false
+				rows[slot] = item.joints
+		if rows.is_empty():
+			continue
+		if rows.size() != entries.size() or rows.size() < 2:
+			return false
+		var links := PackedInt32Array()
+		for i in rows.size():
+			for endpoint in rows[i]:
+				links.append(i)
+				links.append(int(endpoint))
+		if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "joint_components"):
+			return false
+		var components: Array = ClassDB.class_call_static("RivenVolume", "joint_components",
+			rows.size(), links, PackedInt32Array())
+		if components.size() != 1:
+			return false
+	return true
+
+
 static func valid_record(entry: Variant) -> bool:
 	if not entry is Dictionary or entry.get("version") != 1:
 		return false
@@ -32,6 +78,15 @@ static func valid_record(entry: Variant) -> bool:
 	if not assembly is String or assembly.length() > 20 \
 			or (not assembly.is_empty() and not assembly.is_valid_int()):
 		return false
+	if entry.has("joints") or entry.has("joint_slot"):
+		if assembly.is_empty() or not _slot(entry.get("joint_slot")) \
+				or not entry.get("joints") is Array or entry.joints.size() >= 1024:
+			return false
+		var previous := int(entry.joint_slot)
+		for endpoint in entry.joints:
+			if not _slot(endpoint) or endpoint <= previous:
+				return false
+			previous = int(endpoint)
 	var depth = entry.get("generation", 0)
 	if not (depth is float or depth is int) or not is_finite(depth) or depth < 0 or depth > 4 \
 			or depth != int(depth) or not entry.get("spent", false) is bool:
@@ -67,9 +122,13 @@ static func decode(entry: Variant, resolver: Callable) -> Dictionary:
 	if not field or field.solid_count() == 0 or not field.rebuild(false, -1, 0, 0, []) \
 			or field.poll() != 1 or field.tiles_left() == 0:
 		return {}
-	return {"volume": field, "pose": pose, "materials": source.materials, "layer": source.layer,
+	var result := {"volume": field, "pose": pose, "materials": source.materials, "layer": source.layer,
 		"source_id": entry.source_id, "remaining": entry.remaining, "paint": int(entry.paint),
 		"linear": linear, "angular": angular, "sleeping": entry.sleeping,
 		"impact_hull": entry.get("impact_hull", false),
 		"assembly": entry.get("assembly", ""),
 		"generation": int(entry.get("generation", 0)), "spent": entry.get("spent", false)}
+	if entry.has("joint_slot"):
+		result.joint_slot = int(entry.joint_slot)
+		result.joints = PackedInt32Array(entry.joints)
+	return result

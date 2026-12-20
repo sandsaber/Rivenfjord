@@ -105,7 +105,11 @@ var _priority_turns := 0
 var _staged := 0
 var _active: Array[Body] = []
 var _assemblies: Array[Assembly] = []
-var _breaking: Array[Assembly] = []
+var _breaking := {}
+var _repartitioning := false
+var _splits := 0
+var _retained_groups := 0
+var _max_split_us := 0
 var _assembly_serial := 0
 var _prepared_batches := []
 var _prepared_groups := []
@@ -180,7 +184,7 @@ func available_count(for_actor: Node = null) -> int:
 
 
 func is_busy() -> bool:
-	return _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
+	return _repartitioning or _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
 		or not _pending_hit.is_empty() or not _breaking.is_empty()
 
 
@@ -190,6 +194,7 @@ func stats() -> Dictionary:
 		asleep += int(physical_body(body).sleeping)
 	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
 		"assemblies": _assemblies.size(),
+		"splits": _splits, "retained_groups": _retained_groups, "max_split_us": _max_split_us,
 		"contacts": _contacts.size(), "secondary_hits": _secondary_hits,
 		"queued": _queued.size(), "staged": _staged, "editing": _editing, "expired": _expired,
 		"evictions": _evictions, "install_us": _last_install_us}
@@ -284,15 +289,20 @@ func can_publish_all(batches: Array) -> bool:
 
 func _restore_groups(jobs: Array, bodies: Array) -> Array:
 	var tokens := {}
+	var slots := {}
 	for i in jobs.size():
 		var token: String = jobs[i].get("assembly", "")
 		if not token.is_empty():
 			if not tokens.has(token):
 				tokens[token] = []
 			tokens[token].append(bodies[i])
+			if jobs[i].has("joint_slot"):
+				slots[bodies[i]] = jobs[i].joint_slot
 	var result := []
 	for group in tokens.values():
 		if group.size() > 1:
+			if slots.has(group[0]):
+				group.sort_custom(func(a, b): return slots[a] < slots[b])
 			result.append(group)
 	return result
 
@@ -303,6 +313,7 @@ func _valid_groups(groups: Array, jobs: Dictionary) -> bool:
 		if not group is Array or group.size() < 2:
 			return false
 		var layer := -1
+		var linked := 0
 		for body in group:
 			if not body is Body or not jobs.has(body) or assigned.has(body):
 				return false
@@ -310,8 +321,14 @@ func _valid_groups(groups: Array, jobs: Dictionary) -> bool:
 				return false
 			if layer != -1 and jobs[body].layer != layer:
 				return false
+			if jobs[body].has("joints"):
+				if not jobs[body].joints is PackedInt32Array:
+					return false
+				linked += 1
 			layer = jobs[body].layer
 			assigned[body] = true
+		if linked != 0 and linked != group.size():
+			return false
 	return true
 
 
@@ -446,9 +463,17 @@ func publish_all(batches: Array, groups: Array) -> bool:
 	return true
 
 
-func queue_assembly_break(host: Assembly) -> void:
-	if host in _assemblies and host not in _breaking:
-		_breaking.append(host)
+func queue_assembly_break(host: Assembly, struck: Body = null) -> void:
+	if host not in _assemblies or (struck and struck.assembly != host):
+		return
+	if not _breaking.has(host):
+		_breaking[host] = {}
+	if struck:
+		_breaking[host][struck] = true
+	else:
+		# Explicit whole-assembly requests from older callers.
+		for body in host.members:
+			_breaking[host][body] = true
 
 
 func can_break_connection(body: Body, delivered_mass: float, speed: float, bed_area := 0.0) -> bool:
@@ -466,6 +491,78 @@ func can_break_connection(body: Body, delivered_mass: float, speed: float, bed_a
 
 ## No extra impulse is added. Releasing every source at its current center
 ## with the host's rigid velocity field preserves linear and angular momentum.
+func _part_joints(host: Assembly, struck: Dictionary) -> void:
+	if host not in _assemblies or host.deleting:
+		return
+	_repartitioning = true
+	var start := Time.get_ticks_usec()
+	_rebuild_components(host, struck)
+	_max_split_us = maxi(_max_split_us, Time.get_ticks_usec() - start)
+	_splits += 1
+	_repartitioning = false
+
+
+func _rebuild_components(host: Assembly, struck: Dictionary) -> void:
+	if host.joints.is_empty() or host.members.size() == 2:
+		_separate(host)
+		return
+	var broken := PackedInt32Array()
+	var links := PackedInt32Array()
+	for i in host.members.size():
+		if struck.has(host.members[i]):
+			broken.append(i)
+		for other in host.joints[i]:
+			links.append(i)
+			links.append(other)
+	var groups: Array = ClassDB.class_call_static("RivenVolume", "joint_components",
+		host.members.size(), links, broken)
+	if groups.is_empty() or groups.size() == host.members.size():
+		_separate(host)
+		return
+	var jobs := {}
+	var connected := []
+	var free_parts: Array[Body] = []
+	var spin := host.angular_velocity
+	var asleep := host.sleeping
+	for group: PackedInt32Array in groups:
+		var remap := {}
+		for i in group.size():
+			remap[group[i]] = i
+		var parts: Array[Body] = []
+		for i in group:
+			var body := host.members[i]
+			var neighbours := PackedInt32Array()
+			for other in host.joints[i]:
+				if remap.has(other):
+					neighbours.append(remap[other])
+			jobs[body] = {"linear": host.velocity_at(body.to_global(body.center_of_mass)),
+				"angular": spin, "sleeping": asleep, "layer": host.collision_layer, "joints": neighbours}
+			parts.append(body)
+		if group.size() == 1:
+			free_parts.append(parts[0])
+		else:
+			connected.append(parts)
+	# All replacements use the same poses. Children stay frozen on layer
+	# zero while their shape owners are copied to the new rigid hosts.
+	_assemblies.erase(host)
+	_breaking.erase(host)
+	host.freeze = true
+	host.collision_layer = 0
+	host.collision_mask = 0
+	for parts in connected:
+		for body: Body in parts:
+			body.restore_shape_owners()
+	var replacements := _build_hosts(connected, jobs)
+	_retained_groups += replacements.size()
+	for body in free_parts:
+		body.leave_assembly(jobs[body].linear, spin, asleep)
+	host.members.clear()
+	host.queue_free()
+	for replacement in replacements:
+		replacement.activate()
+		_assemblies.append(replacement)
+
+
 func _separate(host: Assembly, except: Body = null) -> void:
 	if host not in _assemblies or host.deleting:
 		return
@@ -494,8 +591,9 @@ func forget_assembly(host: Assembly) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	for host in _breaking.duplicate():
-		_separate(host)
+	for host in _breaking.keys():
+		if _breaking.has(host):
+			_part_joints(host, _breaking[host])
 
 
 func _queue(job: Dictionary) -> void:
@@ -760,7 +858,10 @@ func _poll_edit(body: Body) -> void:
 		failed.emit(field.error_message())
 		return
 	if is_instance_valid(body.assembly):
-		_separate(body.assembly)
+		var host: Assembly = body.assembly
+		var struck: Dictionary = _breaking.get(host, {})
+		struck[body] = true
+		_part_joints(host, struck)
 	var old_center := body.center_of_mass
 	var linear := body.linear_velocity
 	var angular := body.angular_velocity
@@ -901,10 +1002,10 @@ func _decode(record: Variant, resolver: Callable) -> Dictionary:
 ## The district can page bodies in over several frames. Start motion and
 ## contact reporting only once all saved colliders have been installed.
 func stage_restore(saved: Array, resolver: Callable) -> Batch:
-	if is_busy() or saved.is_empty() or saved.size() > available_count():
+	if is_busy() or saved.is_empty() or saved.size() > available_count() or not State.valid_groups(saved):
 		return null
 	var batch := Batch.new()
-	for record in saved:
+	for record in saved.duplicate(true):
 		batch.jobs.append({"record": record, "resolver": resolver})
 	_staged += saved.size()
 	_batches.append(batch)
@@ -915,6 +1016,8 @@ func stage_restore(saved: Array, resolver: Callable) -> Batch:
 ## Set append to true to stream in another group without removing existing bodies.
 func restore(saved: Array, source_resolver: Callable, append: bool = false) -> bool:
 	if is_busy() or saved.size() > (available_count() if append else max_bodies):
+		return false
+	if not State.valid_groups(saved):
 		return false
 	var batch: Array[Dictionary] = []
 	var layers := {}

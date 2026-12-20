@@ -17,8 +17,9 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 is still open on mobile.** Start with the [template and
-frame timings](TEMPLATE_REUSE.md) and [initial measurements](GOAL_2_1.md).
+**Stage 2.1 is still open on mobile.** Start with the [joint failure
+report](JOINTS.md), [template and frame timings](TEMPLATE_REUSE.md)
+and [initial measurements](GOAL_2_1.md).
 The [stage 2 report](CASTLE_HANDOFF.md)
 records the earlier queue and activation behaviour. The [stage 1 report](CASTLE_CONTACT.md)
 retains the independent baseline. Keep the 64-member pool limit and the
@@ -83,11 +84,11 @@ cannot complete.
    physics ticks. Recheck Android thread limits on a second class of device
    and include startup time. Keep `debris` and `debris5` as separate loads.
    Retry with power saving and repeat the mixed route from an empty save.
-3. Replay the late SaltBase rise in the additional Godot Physics stress
-   set. Trace the contact impulse and angular velocity before changing
-   contact geometry. Investigate smaller joint failures. A sufficiently strong
-   impact or an edit separates every member of that assembly. Retain the
-   surviving bonds and compare material and momentum after another edit.
+3. Replay late SaltBase rises and ejected timber under Godot Physics.
+   The district now retains connected groups when a struck member parts
+   from its neighbours. Trace the remaining forces before distinguishing
+   individual joints on that member. Test simultaneous bearing impacts,
+   alternate paths through a roof, save order and edits on a full pool.
 4. Proceed with stable material IDs and the stage 3 catalogue. Keep
    [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
    independent of the client solver. The current server example still

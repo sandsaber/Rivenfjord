@@ -173,6 +173,116 @@ func _check_staged_install() -> void:
 		"pool exit and reentry cancels partial preparation safely")
 
 
+func _check_joint_failure() -> void:
+	pool.max_bodies = 5
+	var source := _source("beam", Vector3.ONE, Vector3(0, 40, 0), 2)
+	var batches := []
+	for i in 5:
+		source.position.x = i
+		var batch = _stage("beam")
+		batch.jobs[0].joints = PackedInt32Array([i + 1] if i < 4 else [])
+		batches.append(batch)
+	var pieces: Array[Body] = []
+	for batch in batches:
+		while not batch.ready():
+			await process_frame
+		pieces.append(batch.bodies[0])
+	_check(pool.publish_all(batches, [pieces]), "publish a chain at capacity")
+	var host := pieces[0].assembly as Assembly
+	host.linear_velocity = Vector3(0.1, -0.5, 0.3)
+	host.angular_velocity = Vector3(0.1, 0.25, 0.5)
+	await physics_frame
+	var before: Array = JSON.parse_string(JSON.stringify(pool.snapshot(), "", true, true))
+	var poses := []
+	var velocities := []
+	var spin := host.angular_velocity
+	var initial := pool.stats()
+	for part in pieces:
+		poses.append(part.global_transform)
+		velocities.append(pool.member_velocity(part))
+	pool.queue_assembly_break(host, pieces[2])
+	pool._physics_process(1.0 / 60)
+	_check(pool.active_count() == 5 and pool.available_count() == 0 and pool.stats().assemblies == 2,
+		"two subassemblies and a single free piece consume five slots")
+	_check(pool.stats().retained_groups == initial.retained_groups + 2 and pool.stats().splits == initial.splits + 1,
+		"one impact kept both undamaged pairs")
+	_check(pieces[0].assembly == pieces[1].assembly and pieces[3].assembly == pieces[4].assembly
+		and pieces[0].assembly != pieces[3].assembly and pieces[2].assembly == null,
+		"losing the middle member preserves only the real connections")
+	for i in 5:
+		var body := pieces[i]
+		_check(poses[i].is_equal_approx(body.global_transform)
+			and velocities[i].distance_to(pool.member_velocity(body)) < 0.0001
+			and spin.distance_to(pool.physical_body(body).angular_velocity) < 0.0001
+			and body.volume.solid_count() == source.volume.solid_count(),
+			"split retains each mass, pose and velocity at its own centre")
+		_check(body.freeze == (i != 2) and (i == 2 or body.collision_layer == 0),
+			"exactly one live collision owner per piece")
+	var after: Array = JSON.parse_string(JSON.stringify(pool.snapshot(), "", true, true))
+	_check(State.valid_groups(after), "joint remap survives JSON")
+	for bad in [[0], [1, 1], [1.5], [5], []]:
+		var damaged := before.duplicate(true)
+		damaged[0].joints = bad
+		_check(not pool.restore(damaged, _resolve) and pool.stats().assemblies == 2,
+			"reject malformed or disconnected graph before clearing the live pool")
+	var repeated := before.duplicate(true)
+	repeated[2].joint_slot = 0
+	_check(not State.valid_groups(repeated), "duplicate local slot rejected")
+	await physics_frame
+	for piece in pieces:
+		var ray := PhysicsRayQueryParameters3D.create(piece.to_global(Vector3(0, 0, 2)),
+			piece.global_position, 8)
+		_check(pool.member_at_contact(root.world_3d.direct_space_state.intersect_ray(ray)) == piece,
+			"post-split collision identifies the correct island even with repeated source IDs")
+	pool.clear()
+	_check(not pool.stage_restore(repeated, _resolve) and pool.available_count() == 5,
+		"reject malformed staged restore before reserving")
+	var queued := pool.stage_restore(before, _resolve)
+	_check(queued != null, "stage a chain with repeated source IDs")
+	if not queued:
+		return
+	while not queued.ready():
+		await process_frame
+	_check(pool.publish(queued), "publish a restored chain")
+	var chain := pool.members()
+	var middle := chain[2]
+	pool.queue_assembly_break(middle.assembly, chain[0])
+	pool.queue_assembly_break(middle.assembly, chain[4])
+	pool._physics_process(1.0 / 60)
+	_check(middle.assembly and middle.assembly.members.size() == 3 and not chain[0].freeze
+		and not chain[4].freeze, "simultaneous end impacts leave one connected middle section")
+	pool.clear()
+	after.reverse()
+	_check(pool.restore(after, _resolve) and pool.stats().assemblies == 2, "reload does not weld severed bonds")
+	var restored := pool.members()
+	_check(restored[0].assembly == restored[1].assembly and restored[3].assembly == restored[4].assembly,
+		"member order on disk does not affect links")
+	pool.queue_assembly_break(restored[0].assembly, restored[0])
+	pool._physics_process(1.0 / 60)
+	_check(pool.stats().assemblies == 1 and not restored[0].freeze and not restored[1].freeze,
+		"a later impact breaks a surviving connection")
+	pool.clear()
+	_check(pool.restore(before, _resolve), "reload for a real moving edit")
+	await physics_frame
+	var tip := pool.members()[0]
+	var query := PhysicsRayQueryParameters3D.create(tip.to_global(Vector3(0, 0, 2)), tip.global_position, 8)
+	var hit := root.world_3d.direct_space_state.intersect_ray(query)
+	_check(pool.sculpt(hit, 0.25, false), "edit an end member on a full pool")
+	await _wait()
+	_check(not tip.assembly and pool.stats().assemblies == 1 and pool.active_count() == 5
+		and pool.members()[1].assembly.members.size() == 4, "moving edit keeps the other four linked")
+	pool.clear()
+	for item in before:
+		item.erase("joints")
+		item.erase("joint_slot")
+	_check(pool.restore(before, _resolve), "restore a legacy assembly without joint metadata")
+	var legacy := pool.members()[2]
+	pool.queue_assembly_break(legacy.assembly, legacy)
+	pool._physics_process(1.0 / 60)
+	_check(pool.stats().assemblies == 0 and pool.active_count() == 5, "legacy groups still break as a whole")
+	pool.clear()
+
+
 func _check_priority() -> void:
 	pool.max_bodies = 4
 	sources.b.released = true
@@ -223,6 +333,21 @@ func _check_ground_segment() -> void:
 		_check(state.transform.origin.y > 0.0 and state.transform.origin.y <= 0.006,
 			"shallow compression cannot cross the one-sided surface")
 		_check(state.linear_velocity.is_equal_approx(Vector3.RIGHT), "ground correction preserves sliding without a bounce")
+		# A mostly horizontal slide gains too little height by extending
+		# the segment backwards along its velocity alone.
+		state.transform = Transform3D(Basis.IDENTITY, Vector3(0.08, -0.0035, 0))
+		state.linear_velocity = Vector3(4.8, -0.03, 0)
+		piece._last_center = Vector3(0, -0.003, 0)
+		piece._sweep_ground(state)
+		_check(state.transform.origin.y > 0.0 and state.transform.origin.y < 0.002
+			and state.linear_velocity.is_equal_approx(Vector3(4.8, 0, 0)),
+			"catch grazing compression while retaining tangential speed")
+		state.transform = Transform3D(Basis.IDENTITY, Vector3(0.08, -0.0025, 0))
+		state.linear_velocity = Vector3(4.8, 0.03, 0)
+		piece._last_center = Vector3(0, -0.003, 0)
+		piece._sweep_ground(state)
+		_check(state.transform.origin.y < 0.0 and state.linear_velocity.y > 0.0,
+			"do not push a piece already moving out of the surface")
 		var beyond := Transform3D(Basis.IDENTITY, Vector3(20, -0.006, 0))
 		state.transform = beyond
 		state.linear_velocity = Vector3.DOWN
@@ -408,5 +533,6 @@ func _run() -> void:
 	_check(pool.available_count() == 2 and not pool.is_busy(), "all staged reservations released")
 	_check_priority()
 	await _check_staged_install()
+	await _check_joint_failure()
 	print("ASSEMBLY ", "FAIL" if broken else "PASS")
 	quit(int(broken))

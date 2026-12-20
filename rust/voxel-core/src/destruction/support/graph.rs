@@ -3,6 +3,66 @@ use super::SupportError;
 pub const MAX_SUPPORT_NODES: usize = 1 << 16;
 pub const MAX_SUPPORT_LINKS: usize = 1 << 20;
 
+/// Partition one moving body after losing the joints incident to the
+/// struck members. A broken member still owns its voxels and is returned
+/// as a singleton. The graph is undirected once released. Each bond must
+/// occur exactly once, with its smaller endpoint first, in sorted order.
+pub fn joint_components(
+    count: usize,
+    bonds: &[(usize, usize)],
+    broken: &[usize],
+) -> Result<Vec<Vec<usize>>, SupportError> {
+    if count == 0
+        || count > MAX_SUPPORT_NODES
+        || bonds.len() > MAX_SUPPORT_LINKS
+        || broken.len() > count
+        || bonds.windows(2).any(|p| p[0] >= p[1])
+    {
+        return Err(SupportError::InvalidGraph);
+    }
+    let mut detached = vec![false; count];
+    for &i in broken {
+        if i >= count || detached[i] {
+            return Err(SupportError::InvalidGraph);
+        }
+        detached[i] = true;
+    }
+    let mut neighbours = vec![Vec::new(); count];
+    for &(a, b) in bonds {
+        if a >= b || b >= count {
+            return Err(SupportError::InvalidGraph);
+        }
+        if !detached[a] && !detached[b] {
+            neighbours[a].push(b);
+            neighbours[b].push(a);
+        }
+    }
+    let mut group = vec![usize::MAX; count];
+    let mut stack = Vec::new();
+    let mut groups = Vec::new();
+    for start in 0..count {
+        if group[start] != usize::MAX {
+            continue;
+        }
+        let id = groups.len();
+        groups.push(Vec::new());
+        group[start] = id;
+        stack.push(start);
+        while let Some(node) = stack.pop() {
+            for &next in &neighbours[node] {
+                if group[next] == usize::MAX {
+                    group[next] = id;
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    for (member, id) in group.into_iter().enumerate() {
+        groups[id].push(member);
+    }
+    Ok(groups)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct SupportGraph {
     /// True for surviving foundations and everything they can still carry.

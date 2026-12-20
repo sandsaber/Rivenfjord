@@ -77,16 +77,19 @@ func leave_staged_assembly() -> void:
 	reparent(pool, true)
 	global_transform = _assembly_pose
 	assembly = null
+	restore_shape_owners()
+	reset_physics_interpolation()
+
+
+func restore_shape_owners() -> void:
 	for owner in _owners:
 		shape_owner_set_disabled(owner, false)
-	reset_physics_interpolation()
 
 
 func leave_assembly(linear: Vector3, angular: Vector3, asleep: bool) -> void:
 	reparent(pool, true)
 	assembly = null
-	for owner in _owners:
-		shape_owner_set_disabled(owner, false)
+	restore_shape_owners()
 	collision_layer = _assembly_layer
 	collision_mask = _assembly_mask
 	freeze = false
@@ -119,14 +122,19 @@ func _sweep_ground(state: PhysicsDirectBodyState3D) -> void:
 	# Extend only the query, covering the previous clearance even if the
 	# contact solver has pushed the centre slightly through the surface.
 	var direction := previous.direction_to(center)
-	_terrain_sweep.from = previous - direction * 0.01
+	var origin := previous - direction * 0.01
+	# A grazing approach barely extends above the surface. Start at
+	# least 1 cm above the previous centre on shallow ground approaches.
+	if absf(direction.y) < 0.5:
+		origin.y = previous.y + 0.01
+	_terrain_sweep.from = origin
 	_terrain_sweep.to = center + direction * 0.001
 	var hit := state.get_space_state().intersect_ray(_terrain_sweep)
 	if hit.is_empty():
 		return
 	var normal: Vector3 = hit.normal
 	var depth := normal.dot(hit.position - center)
-	if depth < 0.0 or not normal.is_normalized():
+	if depth < 0.0 or not normal.is_normalized() or normal.dot(direction) >= 0.0:
 		return
 	var correction := normal * (depth + 0.001)
 	pose.origin += correction
@@ -444,4 +452,8 @@ func snapshot() -> Dictionary:
 	}
 	if is_instance_valid(assembly):
 		result.assembly = assembly.token
+		if not assembly.joints.is_empty():
+			var slot: int = assembly.members.find(self)
+			result.joint_slot = slot
+			result.joints = Array(assembly.joints[slot])
 	return result

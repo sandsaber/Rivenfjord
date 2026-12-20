@@ -2,6 +2,7 @@ extends SceneTree
 ## Record the packaged Jolt demo at 1280 × 720 with --fixed-fps 60.
 ## The headless path checks contacts and structural motion without saving PNGs.
 const World = preload("res://world.tscn")
+const Assembly = preload("res://addons/rivenfjord/debris_assembly.gd")
 const Effects = preload("res://addons/rivenfjord/fracture_effects.gd")
 const FRAMES := 516
 # First frame, screen entry, aim, rock radius and flight time. Only the
@@ -29,7 +30,12 @@ class Rock extends RigidBody3D:
 		spent = true
 		var point := state.get_contact_collider_position(0)
 		var inward := state.transform.origin.direction_to(point)
-		hit.call_deferred(self, state.get_contact_collider_object(0), point, inward)
+		# This contact can part the assembly before the deferred callback.
+		# Follow the struck member across the change of physical owner.
+		var target := state.get_contact_collider_object(0)
+		if target is Assembly:
+			target = target.member_for_shape(state.get_contact_collider_shape(0))
+		hit.call_deferred(self, target, point, inward)
 
 var world
 var impacts := 0

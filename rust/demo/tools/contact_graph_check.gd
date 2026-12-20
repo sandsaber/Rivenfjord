@@ -256,9 +256,12 @@ func _run() -> void:
 	var groups := graph.body_groups({"D": d, "C": c, "B": b, "A": a})
 	_check(groups.size() == 1 and groups[0] == [a.bodies[0], b.bodies[0]],
 		"gravity children join even on secondary release, impact children stay independent")
+	_check(a.jobs[0].joints == PackedInt32Array([1]) and b.jobs[0].joints.is_empty()
+		and not d.jobs[0].has("joints"), "only measured bonds reach the corresponding member jobs")
 	_check(a.bodies[0].volume.edit(0, 1, Vector3.UP, Vector3(1.5, 0.5, 1.5),
 		Vector3.ZERO, 1, null) > 0, "cut detached joint")
 	_check(graph.body_groups({"A": a, "B": b}).is_empty(), "severed bodies stay independent")
+	_check(not a.jobs[0].has("joints") and not b.jobs[0].has("joints"), "replanning removes stale bonds")
 	graph.clear()
 	_check(graph.unsupported_groups().is_empty(), "clear restores source graph")
 	_cold_citadel()

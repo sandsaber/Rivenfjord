@@ -629,8 +629,21 @@ collision. Use `pool.member_velocity(member)` for the velocity at the
 member's centre. `pool.member_at_contact(hit)` resolves the shape index
 from a ray hit. Pass the original hit to `pool.sculpt()`. Several members
 can belong to one physical body, and each counts against the pool limit.
-An edit or a sufficiently energetic impact can release the group's members.
-They inherit the linear and angular motion of the assembly.
+The district records the actual surviving joints as it builds the
+compound. A sufficiently energetic impact parts the joints incident to
+the struck member. Repeated contacts on one member in the same step
+count once. Two members hitting different supports can both break free.
+A successful brush edit also releases the edited member. Other sections
+stay together wherever a path of surviving joints still connects them.
+This models complete failure of the affected member's joints. It does
+not yet distinguish individual fasteners within a contact patch.
+
+The pool rebuilds each connected section from the current world poses,
+sample masses and inertia tensors. Each member keeps the rigid velocity
+at its own centre and the assembly's angular velocity. A split reuses
+the same member slots and voxel fields. If the remaining section takes
+another impact, it can split again. A compound supplied without joint
+information retains the earlier whole-group release behaviour.
 
 ## Save a wall and its falling pieces
 
@@ -736,6 +749,13 @@ lifetime, paint IDs and a collision hint. Older records without `impact_hull`
 use compound boxes. The optional `generation` and `spent` fields preserve
 the chain limit and prevent a previously consumed contact from firing on
 reload. Older bodies start at generation zero with an unused contact.
+An assembly with known joints stores a local `joint_slot` on each record
+and a `joints` array pointing to higher slots in the same assembly.
+These numbers identify separate islands even when they came from the
+same source. Restore the complete group together. Reordering the records
+is safe. Missing slots, duplicate or invalid edges, and disconnected
+groups fail validation before the live pool is replaced. Saves made
+before this feature omit both fields and remain readable.
 Store scene placement, model revisions, material
 resources and preparation settings with your game data. Validate external
 JSON before indexing it. Write and verify a new checkpoint before removing

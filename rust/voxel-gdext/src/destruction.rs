@@ -18,7 +18,9 @@ use voxel_core::destruction::{
     publication::{PendingTiles, TileBacklog},
     service::{BakeSource, Templates, Workers},
     source::SourceMesh,
-    support::{support_graph, SupportConfig},
+    support::{
+        joint_components, support_graph, SupportConfig, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+    },
     volume::{BakePlan, Blueprint, Brush, Mode, Operation, Volume},
 };
 use voxel_core::math::{
@@ -478,6 +480,37 @@ impl RivenVolumeGD {
 
 #[godot_api]
 impl RivenVolumeGD {
+    /// Ordered rigid components including single members. Invalid input
+    /// returns an empty array, never a partial partition.
+    #[func]
+    fn joint_components(count: i32, bonds: PackedInt32Array, broken: PackedInt32Array) -> VarArray {
+        let mut out = VarArray::new();
+        if count as usize > MAX_SUPPORT_NODES
+            || broken.len() > count as usize
+            || bonds.len() > MAX_SUPPORT_LINKS * 2
+            || !bonds.len().is_multiple_of(2)
+        {
+            return out;
+        }
+        let pairs = bonds
+            .as_slice()
+            .chunks_exact(2)
+            .map(|pair| (pair[0] as usize, pair[1] as usize))
+            .collect::<Vec<_>>();
+        let detached = broken
+            .as_slice()
+            .iter()
+            .map(|&i| i as usize)
+            .collect::<Vec<_>>();
+        if let Ok(groups) = joint_components(count as usize, &pairs, &detached) {
+            for members in groups {
+                let ids: PackedInt32Array = members.into_iter().map(|i| i as i32).collect();
+                out.push(&ids.to_variant());
+            }
+        }
+        out
+    }
+
     #[func]
     fn prepare(
         &mut self,
