@@ -17,7 +17,8 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 is still open on mobile.** Start with the [moving edit and
+**Stage 2.1 is still open on mobile.** Start with the [source projection
+and frame measurements](SURFACE.md), [moving edit and
 surface profile](REINSTALL.md), [simultaneous
 edit measurements](BURST.md), [joint failure report](JOINTS.md),
 [template and frame timings](TEMPLATE_REUSE.md)
@@ -83,7 +84,13 @@ cannot complete.
    up to three nearby foundations after a short stop. Retain the 105 m
    traversal check and measure startup and district return separately.
 2. Measure solver jobs, rendering and terrain competition over consecutive
-   physics ticks. Recheck Android thread limits on a second class of device
+   physics ticks. Repeat the two-wave and five-hit routes in reversed build
+   order. Record the slower wave as well as the faster one. Separate time
+   spent installing a group, waiting for a frame and stepping contacts.
+   The [surface fixture](COAST_BENCH.md#compare-full-surface-rebuilds)
+   now isolates rebuild time. A separate physics thread failed picking
+   outside physics ticks and made the measured collapse slower. Keep it
+   off. Recheck Android thread limits on a second class of device
    and include startup time. Keep `debris` and `debris5` as separate loads.
    Retry with power saving and repeat the mixed route from an empty save.
 3. Replay late SaltBase rises and ejected timber under Godot Physics.

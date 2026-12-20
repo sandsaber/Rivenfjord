@@ -7,20 +7,31 @@ use crate::math::{vector3::math as v3, Vector3d, Vector3f};
 #[derive(Debug)]
 pub(super) struct Bvh {
     nodes: Vec<Node>,
-    order: Vec<u32>,
+    leaves: Vec<Face>,
+}
+
+#[derive(Debug)]
+struct Face {
+    bounds: Bounds,
+    index: u32,
 }
 
 #[derive(Debug)]
 struct Node {
-    lo: Vector3f,
-    hi: Vector3f,
+    bounds: Bounds,
     // Internal nodes have a left child immediately after the parent and
-    // store the right child in start. Leaves store an interval of order.
+    // store the right child in start. Leaves store an interval of faces.
     start: u32,
     count: u32,
 }
 
-impl Node {
+#[derive(Debug)]
+struct Bounds {
+    lo: Vector3f,
+    hi: Vector3f,
+}
+
+impl Bounds {
     fn lower_bound(&self, p: Vector3d) -> f64 {
         let d = |v: f64, a: f32, b: f32| (f64::from(a) - v).max(v - f64::from(b)).max(0.0);
         let x = d(p.x, self.lo.x, self.hi.x);
@@ -44,34 +55,42 @@ pub(super) struct Crossing {
 
 impl Bvh {
     pub fn new(triangles: &[SourceTriangle]) -> Result<Self, &'static str> {
-        let mut order = Vec::new();
-        order
+        // Store each box alongside its source index in traversal order. A
+        // rejected face needs no access to the much larger attribute record.
+        let mut leaves = Vec::new();
+        leaves
             .try_reserve_exact(triangles.len())
             .map_err(|_| "cannot allocate mesh index")?;
-        order.extend(0..triangles.len() as u32);
+        for (index, triangle) in triangles.iter().enumerate() {
+            let [a, b, c] = triangle.vertices;
+            leaves.push(Face {
+                bounds: Bounds {
+                    lo: v3::min(a, v3::min(b, c)),
+                    hi: v3::max(a, v3::max(b, c)),
+                },
+                index: index as u32,
+            });
+        }
         let mut nodes = Vec::new();
         // Splitting only when count > 4 leaves at least two faces in each
         // leaf, hence fewer nodes than triangles in the full binary tree.
         nodes
             .try_reserve_exact(triangles.len())
             .map_err(|_| "cannot allocate mesh hierarchy")?;
-        Self::build(triangles, &mut nodes, &mut order, 0);
-        Ok(Self { nodes, order })
+        Self::build(triangles, &mut nodes, &mut leaves, 0);
+        Ok(Self { nodes, leaves })
     }
 
-    fn build(faces: &[SourceTriangle], nodes: &mut Vec<Node>, order: &mut [u32], start: u32) {
+    fn build(faces: &[SourceTriangle], nodes: &mut Vec<Node>, order: &mut [Face], start: u32) {
         let mut lo = Vector3f::splat(f32::INFINITY);
         let mut hi = Vector3f::splat(f32::NEG_INFINITY);
-        for &i in order.iter() {
-            for p in faces[i as usize].vertices {
-                lo = v3::min(lo, p);
-                hi = v3::max(hi, p);
-            }
+        for face in order.iter() {
+            lo = v3::min(lo, face.bounds.lo);
+            hi = v3::max(hi, face.bounds.hi);
         }
         let parent = nodes.len();
         nodes.push(Node {
-            lo,
-            hi,
+            bounds: Bounds { lo, hi },
             start,
             count: order.len() as u32,
         });
@@ -88,15 +107,17 @@ impl Bvh {
         let plane = (f64::from(lo.axis(axis)) + f64::from(hi.axis(axis))) * 1.5;
         let mut mid = 0;
         for i in 0..order.len() {
-            if center(order[i]) < plane {
+            if center(order[i].index) < plane {
                 order.swap(i, mid);
                 mid += 1;
             }
         }
         if mid.min(order.len() - mid) < order.len().div_ceil(4) {
             mid = order.len() / 2;
-            order.select_nth_unstable_by(mid, |&i, &j| {
-                center(i).total_cmp(&center(j)).then(i.cmp(&j))
+            order.select_nth_unstable_by(mid, |a, b| {
+                center(a.index)
+                    .total_cmp(&center(b.index))
+                    .then(a.index.cmp(&b.index))
             });
         }
         let (left, right) = order.split_at_mut(mid);
@@ -107,7 +128,7 @@ impl Bvh {
     }
 
     pub fn bounds(&self) -> (Vector3f, Vector3f) {
-        (self.nodes[0].lo, self.nodes[0].hi)
+        (self.nodes[0].bounds.lo, self.nodes[0].bounds.hi)
     }
 
     pub fn nearest(&self, faces: &[SourceTriangle], p: Vector3f, limit: f64) -> Hit {
@@ -144,8 +165,8 @@ impl Bvh {
         if node.count == 0 {
             let left = id + 1;
             let right = node.start as usize;
-            let l = self.nodes[left].lower_bound(p);
-            let r = self.nodes[right].lower_bound(p);
+            let l = self.nodes[left].bounds.lower_bound(p);
+            let r = self.nodes[right].bounds.lower_bound(p);
             let (near, far) = if l <= r {
                 ((l, left), (r, right))
             } else {
@@ -158,7 +179,13 @@ impl Bvh {
                 self.search(far.1, faces, p, best, accept);
             }
         } else {
-            for &index in &self.order[node.start as usize..(node.start + node.count) as usize] {
+            for face in &self.leaves[node.start as usize..(node.start + node.count) as usize] {
+                // Keep near ties for the double-precision triangle test. Its
+                // distance can round differently from the box distance.
+                if face.bounds.lower_bound(p) > best.squared * (1.0 + f64::from(f32::EPSILON)) {
+                    continue;
+                }
+                let index = face.index;
                 let (squared, weights) = closest(p, faces[index as usize].vertices.map(wide));
                 // Ties go to the first face in source order.
                 if (squared < best.squared || (squared == best.squared && index < best.index))
@@ -186,14 +213,19 @@ impl Bvh {
         emit: &mut impl FnMut(Crossing),
     ) {
         let node = &self.nodes[id];
-        if p.x < node.lo.x || p.x > node.hi.x || p.z < node.lo.z || p.z > node.hi.z {
+        if p.x < node.bounds.lo.x
+            || p.x > node.bounds.hi.x
+            || p.z < node.bounds.lo.z
+            || p.z > node.bounds.hi.z
+        {
             return;
         }
         if node.count == 0 {
             self.column(id + 1, faces, p, emit);
             self.column(node.start as usize, faces, p, emit);
         } else {
-            for &index in &self.order[node.start as usize..(node.start + node.count) as usize] {
+            for face in &self.leaves[node.start as usize..(node.start + node.count) as usize] {
+                let index = face.index;
                 if let Some(hit) = crossing(wide(p), faces[index as usize].vertices.map(wide)) {
                     emit(hit);
                 }
@@ -266,4 +298,61 @@ pub(super) fn closest(p: Vector3d, [a, b, c]: [Vector3d; 3]) -> (f64, [f64; 3]) 
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::destruction::source::SourceMesh;
+    use Vector3f as V;
+
+    fn sheet(x: f32, surface: u16) -> SourceTriangle {
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        SourceTriangle {
+            vertices: uv.map(|[u, v]| V::new(x + 0.25 * u, u, v)),
+            uv,
+            uv2: Some(uv),
+            colors: [[1.; 4]; 3],
+            surface,
+        }
+    }
+
+    #[test]
+    fn bounded_and_filtered_queries_match_exhaustive_search() {
+        // Duplicates, shared bounds, an oblique plane and equidistant edges.
+        let faces = [0., 5., -2., 2., -1., 1., 0., -5., 3., 0., -3.].map(|x| sheet(x, 0));
+        let tree = Bvh::new(&faces).unwrap();
+        for x in -24..=24 {
+            for y in -4..=8 {
+                let p = V::new(x as f32 * 0.25, y as f32 * 0.25, 0.5);
+                for skip in [0, 1, 7, faces.len()] {
+                    for limit in [0., 0.25, 1., f64::INFINITY] {
+                        let hit = tree.nearest_where(&faces, p, limit, |i, _| i as usize >= skip);
+                        let expected = faces
+                            .iter()
+                            .enumerate()
+                            .skip(skip)
+                            .map(|(i, f)| (i as u32, closest(wide(p), f.vertices.map(wide))))
+                            .filter(|(_, (d, _))| *d <= limit)
+                            .min_by(|(_, (a, _)), (_, (b, _))| a.total_cmp(b))
+                            .unwrap_or((u32::MAX, (limit, [0.; 3])));
+                        assert_eq!((hit.index, (hit.squared, hit.weights)), expected, "{p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn projection_keeps_the_chart_even_beyond_the_first_search_radius() {
+        let mesh = SourceMesh::new(vec![sheet(0., 7)]).unwrap();
+        for offset in [0., 0.0625, 8.] {
+            let points = sheet(offset, 7).vertices;
+            let expected = mesh.project_face(points);
+            assert_eq!(
+                mesh.project_oriented(points, expected[0].normal, 0.125),
+                expected
+            );
+        }
+    }
 }

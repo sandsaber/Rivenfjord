@@ -196,6 +196,27 @@ It does not wait for them before starting play. Check
 means the option was off. Compare startup, cold cuts, steady play and
 the route without any damage. Keep both output folders.
 
+### Compare full surface rebuilds
+
+Use the [surface fixture](../demo/tools/surface_bench.gd) in a fresh
+process with the release library. Keep the same authored meshes, pitch,
+worker count and engine version on both sides.
+
+```sh
+godot --headless --path demo --script res://tools/surface_bench.gd
+```
+
+Each of eleven local-space castle meshes receives a horizontal cut at
+23% of its height. A fresh branch invalidates all tiles before each cut.
+The timed call includes support, detachment and synchronous remeshing
+of the parent and separated pieces. Edits and Godot mesh uploads are
+outside the interval. Discard one warm-up, then take 25 measurements
+per model. The `SURFACE_BENCH` record lists the number of detached
+pieces, remaining solid samples across all pieces and emitted vertices,
+then p50, p95, p99, p99.9 and maximum milliseconds. Compare counts
+before summing per-model medians. Check UV seams and material identity
+separately. This fixture measures CPU work and cannot establish frame rate.
+
 ### Compare the same 24 moving edits
 
 Run `godot --headless --path demo --fixed-fps 60 --script res://tools/reinstall_bench.gd`

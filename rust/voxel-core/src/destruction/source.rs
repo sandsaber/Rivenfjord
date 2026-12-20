@@ -273,7 +273,22 @@ impl SourceMesh {
         }
         let [a, b, c] = points.map(wide);
         let center = narrow((a + b + c) / 3.0);
-        let mut triangle = &self.triangles[self.locate(center).index as usize];
+        // A remeshed exterior usually lies within one voxel of its source.
+        // Use that as a first search radius only. Deep edits still need the
+        // nearest chart, and overlapping shells need the full union test.
+        let nearest = if pitch > 0.0 && !self.covered {
+            let close = self
+                .tree
+                .nearest(&self.triangles, center, f64::from(pitch).powi(2));
+            if close.index == u32::MAX {
+                self.locate(center)
+            } else {
+                close
+            }
+        } else {
+            self.locate(center)
+        };
+        let mut triangle = &self.triangles[nearest.index as usize];
         // At a box edge the closest source triangle can be perpendicular
         // to the emitted face. Look for its facing neighbour within one cell.
         if pitch > 0.0 {
