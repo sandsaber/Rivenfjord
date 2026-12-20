@@ -173,6 +173,8 @@ func activate() -> void:
 	sleeping = _planned_sleep
 	_incoming = linear_velocity
 	_spin = angular_velocity
+	if _pool.interpolate_visuals and is_physics_interpolated_and_enabled():
+		get_global_transform_interpolated()
 	reset_physics_interpolation()
 
 

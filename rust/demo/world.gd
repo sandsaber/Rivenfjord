@@ -72,6 +72,11 @@ var journal: Dictionary = {}
 
 
 func _ready() -> void:
+	# Keep free flight, picking and the HUD on their existing clocks. Only
+	# the moving structure and its child geometry interpolate between ticks.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	fortress.debris.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
+	fortress.debris.interpolate_visuals = true
 	get_tree().auto_accept_quit = false
 	print("RIVENFJORD ", RenderingServer.get_video_adapter_name(), " ",get_viewport().size)
 	for mode in ["--stress", "--capture", "--verify-write", "--verify-read", "--coast-bench"]:

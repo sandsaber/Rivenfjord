@@ -25,6 +25,7 @@ handheld/orientation=4
 worker_pool/max_threads.android=1
 
 [physics]
+common/physics_interpolation=true
 3d/solver/solver_iterations=32
 3d/physics_engine="Jolt Physics"
 ; Jolt only. Solve heavy masonry against light timber more accurately.

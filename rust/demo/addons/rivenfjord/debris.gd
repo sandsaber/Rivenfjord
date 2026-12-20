@@ -103,6 +103,8 @@ var _secondary_hits := 0
 var _batches: Array[Batch] = []
 var _priority_turns := 0
 var _staged := 0
+## Opt in before spawning. Other projects retain the direct mesh children.
+var interpolate_visuals := false
 var _active: Array[Body] = []
 var _assemblies: Array[Assembly] = []
 var _breaking := {}
@@ -804,7 +806,7 @@ func _enable(body: Body, job: Dictionary) -> void:
 	body.set_motion(job.get("linear", Vector3.ZERO), job.get("angular", Vector3.ZERO),
 		job.get("center", body.center_of_mass), job.get("sleeping", false))
 	body.arm(job.get("generation", 0), job.get("spent", false), chain_depth)
-	body.reset_physics_interpolation()
+	body.reset_visual()
 	_active.append(body)
 
 
@@ -949,6 +951,8 @@ func _process(delta: float) -> void:
 		var body: Body = active[i]
 		if _active.find(body) < 0:
 			continue
+		if interpolate_visuals:
+			body.update_visual()
 		if body.pending:
 			_poll_edit(body)
 		elif body.remaining > 0:

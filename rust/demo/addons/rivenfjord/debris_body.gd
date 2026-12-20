@@ -45,6 +45,40 @@ var _assembly_mask := 0
 var _assembly_pose := Transform3D.IDENTITY
 var _installing := {}
 var _detached_space := false
+var _model: Node3D
+
+
+# One visual transform for all tiles and trim. Newly replaced meshes get
+# the same sub-tick pose even if the physical body has already moved on.
+func _visual_parent() -> Node3D:
+	if _model:
+		return _model
+	if not pool or not pool.interpolate_visuals or not is_physics_interpolated_and_enabled():
+		return self
+	_model = Node3D.new()
+	_model.name = "InterpolatedModel"
+	# Inherit visibility, but never apply the parent's discrete pose twice.
+	_model.top_level = true
+	_model.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(_model)
+	_model.global_transform = global_transform
+	return _model
+
+
+func update_visual() -> void:
+	if not _model:
+		return
+	if is_instance_valid(assembly):
+		_model.global_transform = assembly.get_global_transform_interpolated() * transform
+	else:
+		_model.global_transform = get_global_transform_interpolated()
+
+
+func reset_visual() -> void:
+	if _model:
+		get_global_transform_interpolated()
+		_model.global_transform = global_transform
+	reset_physics_interpolation()
 
 
 func _init() -> void:
@@ -71,8 +105,8 @@ func enter_assembly(host: RigidBody3D, layer: int, mask: int) -> void:
 	assembly = host
 	reparent(host, true)
 	# All ancestors up to the prepared host keep the geometry hidden.
+	reset_visual()
 	visible = true
-	reset_physics_interpolation()
 
 
 func leave_staged_assembly() -> void:
@@ -81,7 +115,7 @@ func leave_staged_assembly() -> void:
 	global_transform = _assembly_pose
 	assembly = null
 	restore_shape_owners()
-	reset_physics_interpolation()
+	reset_visual()
 
 
 func restore_shape_owners() -> void:
@@ -98,7 +132,7 @@ func leave_assembly(linear: Vector3, angular: Vector3, asleep: bool) -> void:
 	freeze = false
 	set_motion(linear, angular, center_of_mass, asleep)
 	arm(generation, spent, pool.chain_depth)
-	reset_physics_interpolation()
+	reset_visual()
 
 
 func arm(depth: int, used: bool, limit: int) -> void:
@@ -197,7 +231,7 @@ func set_detail(node: Node3D, replace_tiles: bool = false) -> void:
 		_detail.free()
 	_detail = node
 	if node:
-		add_child(node)
+		_visual_parent().add_child(node)
 	for tile: MeshInstance3D in _tiles.values():
 		tile.visible = not replace_tiles
 
@@ -243,7 +277,7 @@ func _install_tiles(limit: int) -> bool:
 		if not _tiles.has(coord):
 			if _spares.is_empty():
 				var tile := MeshInstance3D.new()
-				add_child(tile)
+				_visual_parent().add_child(tile)
 				_tiles[coord] = tile
 			else:
 				_tiles[coord] = _spares.pop_back()
