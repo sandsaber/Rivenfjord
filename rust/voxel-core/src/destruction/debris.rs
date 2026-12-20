@@ -18,6 +18,15 @@ pub struct MassBoxes {
     pub inertia: Vector3f,
 }
 
+/// CPU-side collision envelope and mass information for body publication.
+#[derive(Debug)]
+pub struct BodyShape {
+    pub props: MassBoxes,
+    pub impact_hull: Vec<Vector3f>,
+    pub source_hull: Vec<Vector3f>,
+    pub mass: Option<MaterialMass>,
+}
+
 impl MassBoxes {
     /// Retract exposed faces without opening seams at compound joints.
     /// Scaling a concave compound about its centre can push its inner faces
@@ -215,6 +224,43 @@ fn fit_box(
 }
 
 impl Volume {
+    /// Resolve the shape exactly as requested by the body installer. The
+    /// output contains only Rust data and can be prepared on a worker.
+    pub fn body_shape(
+        &self,
+        budget: usize,
+        prefer_hull: bool,
+        substrate: i32,
+        density: f32,
+        contact_skin: f32,
+    ) -> BodyShape {
+        let mut props = self.mass_boxes(budget);
+        let mut impact_hull = Vec::new();
+        let mut source_hull = Vec::new();
+        if prefer_hull {
+            impact_hull = self.impact_hull(&props);
+        }
+        let mass = if substrate != 0 {
+            if !prefer_hull {
+                source_hull = self.intact_convex_hull().unwrap_or_default();
+                if source_hull.is_empty() {
+                    self.fit_contact_boxes(&mut props, contact_skin);
+                } else {
+                    props.inset_contacts(&mut source_hull, contact_skin);
+                }
+            }
+            self.body_mass(&props, substrate, density)
+        } else {
+            None
+        };
+        BodyShape {
+            props,
+            impact_hull,
+            source_hull,
+            mass,
+        }
+    }
+
     /// Original source points in model-local metres for an unchanged convex
     /// piece. A tight fragment can qualify if it still contains the entire
     /// original material and its unmodified surface halo.
@@ -919,9 +965,25 @@ mod tests {
         // A box needs one compound box and no hull.
         assert_eq!(whole.mass_boxes(32).boxes.len(), 1);
         assert!(whole.impact_hull(&whole.mass_boxes(32)).is_empty());
+        let authored = whole.body_shape(32, false, 2, 1600.0, 0.02);
+        assert_eq!(authored.source_hull.len(), 8);
+        assert!(authored.impact_hull.is_empty());
+        let expected_mass = whole.body_mass(&whole.mass_boxes(32), 2, 1600.0).unwrap();
+        let mass = authored.mass.unwrap();
+        assert_eq!(mass.mass_kg, expected_mass.mass_kg);
+        assert_eq!(mass.center, expected_mass.center);
+        assert_eq!(mass.inertia, expected_mass.inertia);
         // A notch of two cells is a surface step: the hull covers little.
         let props = nicked.mass_boxes(32);
         assert!(props.boxes.len() > 1 && !nicked.impact_hull(&props).is_empty());
+        let impact = nicked.body_shape(32, true, 2, 1600.0, 0.02);
+        assert_eq!(impact.impact_hull, nicked.impact_hull(&props));
+        assert!(impact.source_hull.is_empty());
+        assert_eq!(impact.props.boxes, props.boxes);
+        let ordinary = nicked.body_shape(32, false, 0, 1600.0, 0.02);
+        assert!(ordinary.source_hull.is_empty() && ordinary.impact_hull.is_empty());
+        assert!(ordinary.mass.is_none());
+        assert_eq!(ordinary.props.boxes, props.boxes);
         // Every earlier gate admits the corner piece: one island, no gap on
         // an axis. Its hull would cover half of the notch.
         let props = corner.mass_boxes(32);

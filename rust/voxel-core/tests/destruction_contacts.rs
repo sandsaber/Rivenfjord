@@ -207,3 +207,34 @@ fn contact_on_a_lattice_node_is_measured_once() {
     assert_eq!(patches.len(), 1, "{patches:?}");
     assert!((patches[0].area - 4.0).abs() < 0.7, "{patches:?}");
 }
+
+#[test]
+fn mixed_exact_node_contact_and_empty_halo_work_in_both_roles() {
+    let base = base();
+    let mut field = base.instance(Mode::Smooth);
+    let lo = V::new(-1.28, -PITCH * 0.5, -1.28);
+    let hi = V::new(1.28, PITCH * 0.5, 1.28);
+    let cold = solid(ContactGeometry::Source(base.source()), Y, 2);
+    let probe = |field: &Volume| {
+        let voxel = solid(ContactGeometry::Voxels(field), -Y, 1);
+        for (first, second) in [(voxel, cold), (cold, voxel)] {
+            let patches = contact_patches(first, second, lo, hi, PITCH).unwrap();
+            if field.matches_source() {
+                assert_eq!(patches.len(), 1, "{patches:?}");
+                assert!((patches[0].area - 4.0).abs() < 0.7, "{patches:?}");
+                assert_eq!(patches[0].materials, [first.substrate, second.substrate]);
+            } else {
+                assert!(patches.is_empty(), "{patches:?}");
+            }
+        }
+    };
+    probe(&field);
+    cut(&mut field, Y, V::new(1.5, 0.6, 1.5));
+    assert!(field.solid_count() > 0);
+    probe(&field);
+    let voxel = solid(ContactGeometry::Voxels(&field), -Y, 1);
+    assert_eq!(
+        contact_patches(voxel, cold, lo, V::splat(2_000.0), PITCH),
+        Err("contact sample budget exceeded")
+    );
+}

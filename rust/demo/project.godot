@@ -19,6 +19,11 @@ window/stretch/aspect="expand"
 window/vsync/vsync_mode=1
 handheld/orientation=4
 
+[threading]
+; The Android demo already runs separate Rust terrain and fracture pools.
+; Keep one Godot worker alongside the main thread on the measured A16.
+worker_pool/max_threads.android=1
+
 [physics]
 3d/solver/solver_iterations=32
 3d/physics_engine="Jolt Physics"

@@ -15,6 +15,8 @@ use crate::meshers::{
 };
 use std::collections::BTreeMap;
 
+mod collision;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
     Original(u16),
@@ -45,6 +47,24 @@ pub struct Tile {
     pub surfaces: BTreeMap<Slot, Vec<Vertex>>,
     /// Allocated only for source surfaces that actually carry a second chart.
     pub secondary_uv: BTreeMap<Slot, Vec<[f32; 2]>>,
+}
+
+impl Tile {
+    /// Optional exact reduction of static collision triangles. The full
+    /// visual mesh is retained, and irregular geometry uses its original faces.
+    pub fn reduced_collision_faces(&self) -> Option<Vec<Vector3f>> {
+        collision::reduce(self)
+    }
+}
+
+pub(super) fn reduce_collision_triangles<I>(
+    vertex_count: usize,
+    triangles: impl Fn() -> I,
+) -> Option<Vec<Vector3f>>
+where
+    I: Iterator<Item = [Vector3f; 3]>,
+{
+    collision::reduce_triangles(vertex_count, triangles)
 }
 
 const OVER_BUDGET: &str = "surface budget exceeded, increase pitch";

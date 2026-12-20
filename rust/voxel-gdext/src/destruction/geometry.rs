@@ -6,7 +6,8 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use voxel_core::destruction::{
-    mesh::{Slot, Tile},
+    mesh::Slot,
+    publication::PublishedTile,
     source::{SourceTriangle, MAX_SOURCE_TRIANGLES},
 };
 use voxel_core::math::Vector3f;
@@ -104,7 +105,7 @@ pub(super) fn extract(
     Ok(faces)
 }
 
-pub(super) fn upload(tile: Tile, collision: bool) -> VarDictionary {
+pub(super) fn upload(tile: PublishedTile, collision: bool, reduce_planar: bool) -> VarDictionary {
     let mut out = VarDictionary::new();
     let c = tile.coordinate;
     out.set("coord", Vector3i::new(c.x, c.y, c.z));
@@ -113,13 +114,28 @@ pub(super) fn upload(tile: Tile, collision: bool) -> VarDictionary {
         out.set("mesh", &Variant::nil());
     } else {
         let mut mesh = ArrayMesh::new_gd();
-        let mut faces = PackedVector3Array::new();
+        let reduced = (collision && reduce_planar)
+            .then(|| tile.reduced_collision_faces())
+            .flatten();
+        let original_collision = collision && reduced.is_none();
+        let mut faces: PackedVector3Array = reduced
+            .map(|positions| positions.into_iter().map(gd).collect())
+            .unwrap_or_default();
         for (slot, vertices) in tile.surfaces {
             let positions: PackedVector3Array = vertices.iter().map(|v| gd(v.position)).collect();
-            // Static collision consumes the same unindexed triangle list.
-            // Retain CPU positions before upload to avoid a GPU readback.
-            if collision {
-                faces.extend_array(&positions);
+            let indices = tile.indices.get(&slot);
+            // Static collision normally keeps every original triangle,
+            // independently of whether visual attributes were welded.
+            if original_collision {
+                if let Some(indices) = indices {
+                    let expanded: PackedVector3Array = indices
+                        .iter()
+                        .map(|&i| gd(vertices[i as usize].position))
+                        .collect();
+                    faces.extend_array(&expanded);
+                } else {
+                    faces.extend_array(&positions);
+                }
             }
             let normals: PackedVector3Array = vertices.iter().map(|v| gd(v.normal)).collect();
             let tangents: PackedFloat32Array = vertices.iter().flat_map(|v| v.tangent).collect();
@@ -148,6 +164,10 @@ pub(super) fn upload(tile: Tile, collision: bool) -> VarDictionary {
             }
             while arrays.len() < ArrayType::MAX.ord() as usize {
                 arrays.push(&Variant::nil());
+            }
+            if let Some(indices) = indices {
+                let packed: PackedInt32Array = indices.iter().map(|&i| i as i32).collect();
+                arrays.set(ArrayType::INDEX.ord() as usize, &packed.to_variant());
             }
             mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
                 .done();

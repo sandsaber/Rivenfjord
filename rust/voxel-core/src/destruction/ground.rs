@@ -35,8 +35,9 @@ impl GroundRevision {
 
     pub fn is_current(&self) -> bool {
         self.blocks.iter().all(|&(block, revision)| {
-            self.view.block_has_voxels(block, self.lod)
-                && self.view.block_revision(block, self.lod) == Some(revision)
+            self.view
+                .with_resident_payload(block, self.lod, |_, current| current)
+                == Some(revision)
         })
     }
 }
@@ -71,12 +72,9 @@ impl GroundContact {
             let mut complete = true;
             let mut blocks = Vec::new();
             for block in Box3i::from_min_max(start, end).iter_cells_zxy() {
-                let revision = terrain
-                    .block_revision(block, lod)
-                    .ok_or("invalid terrain level")?;
-                blocks.push((block, revision));
                 let origin = block << shift;
-                let copied = terrain.with_resident_voxels(block, lod, |buffer| {
+                let copied = terrain.with_resident_payload(block, lod, |buffer, revision| {
+                    blocks.push((block, revision));
                     let part = Box3i::new(origin, side).clipped(area);
                     for p in part.iter_cells_zxy() {
                         let local = p - origin;

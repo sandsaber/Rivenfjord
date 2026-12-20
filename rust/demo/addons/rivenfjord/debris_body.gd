@@ -40,6 +40,8 @@ var assembly: RigidBody3D
 var _assembly_layer := 0
 var _assembly_mask := 0
 var _assembly_pose := Transform3D.IDENTITY
+var _installing := {}
+var _detached_space := false
 
 
 func _init() -> void:
@@ -199,6 +201,8 @@ func retire() -> void:
 	angular_velocity = Vector3.ZERO
 	for id in _owners:
 		shape_owner_clear_shapes(id)
+	_installing.clear()
+	_attach_space()
 	for coord: Vector3i in _tiles.keys():
 		_recycle_tile(coord)
 	palette = {}
@@ -209,63 +213,74 @@ func retire() -> void:
 	reserved = 0
 
 
-func _install_tiles() -> void:
-	while volume.tiles_left() > 0:
-		var batch: Array = volume.take_tiles(32)
-		if batch.is_empty():
-			break
-		for data: Dictionary in batch:
-			var coord: Vector3i = data.coord
-			var mesh: ArrayMesh = data.mesh
-			if not mesh:
-				if _tiles.has(coord):
-					_recycle_tile(coord)
-				continue
-			var slots: PackedInt32Array = data.slots
-			for i in slots.size():
-				mesh.surface_set_material(i, palette.get(slots[i]))
-			if not _tiles.has(coord):
-				if _spares.is_empty():
-					var tile := MeshInstance3D.new()
-					add_child(tile)
-					_tiles[coord] = tile
-				else:
-					_tiles[coord] = _spares.pop_back()
-			_tiles[coord].mesh = mesh
+func _install_tiles(limit: int) -> bool:
+	var batch: Array = volume.take_tiles(limit)
+	for data: Dictionary in batch:
+		var coord: Vector3i = data.coord
+		var mesh: ArrayMesh = data.mesh
+		if not mesh:
+			if _tiles.has(coord):
+				_recycle_tile(coord)
+			continue
+		var slots: PackedInt32Array = data.slots
+		for i in slots.size():
+			mesh.surface_set_material(i, palette.get(slots[i]))
+		if not _tiles.has(coord):
+			if _spares.is_empty():
+				var tile := MeshInstance3D.new()
+				add_child(tile)
+				_tiles[coord] = tile
+			else:
+				_tiles[coord] = _spares.pop_back()
+		_tiles[coord].mesh = mesh
+	return batch.is_empty() or volume.tiles_left() == 0
 
 
-func _install_boxes(boxes: Array, shapes: Dictionary, bias: float) -> void:
+func _install_box(box: AABB, i: int, shapes: Dictionary, bias: float) -> void:
 	# A shape owner stores a transform on the body without an extra Node3D
 	# per cuboid. Cache repeated shapes across identical masonry and planks.
-	for id in _owners:
-		shape_owner_clear_shapes(id)
-	for i in boxes.size():
-		var box: AABB = boxes[i]
-		if i >= _owners.size():
-			_owners.append(create_shape_owner(self))
-		var key := [box.size, bias]
-		if not shapes.has(key):
-			var shape := BoxShape3D.new()
-			shape.size = box.size
-			if bias > 0:
-				shape.custom_solver_bias = bias
-			if shapes.size() >= 512:
-				shapes.clear()
-			shapes[key] = shape
-		shape_owner_set_transform(_owners[i], Transform3D(Basis.IDENTITY, box.get_center()))
-		shape_owner_add_shape(_owners[i], shapes[key])
+	if i >= _owners.size():
+		_owners.append(create_shape_owner(self))
+	var key := [box.size, bias]
+	if not shapes.has(key):
+		var shape := BoxShape3D.new()
+		shape.size = box.size
+		if bias > 0:
+			shape.custom_solver_bias = bias
+		if shapes.size() >= 512:
+			shapes.clear()
+		shapes[key] = shape
+	shape_owner_set_transform(_owners[i], Transform3D(Basis.IDENTITY, box.get_center()))
+	shape_owner_add_shape(_owners[i], shapes[key])
 
 
 func install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
 		impact_hull: bool = false, substrate: int = 0, bias: float = 0.0) -> void:
+	begin_install(field, samples, budget, density, shapes, impact_hull, substrate, bias, false)
+	while not advance_install(32, 256):
+		pass
+
+
+func _attach_space() -> void:
+	if _detached_space:
+		if is_inside_tree() and get_world_3d():
+			PhysicsServer3D.body_set_space(get_rid(), get_world_3d().space)
+		_detached_space = false
+
+
+## Only hidden reserved members may be detached. Shape owners stay on their
+## original collision object, which enters its space once with all shapes.
+func begin_install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
+		impact_hull: bool, substrate: int, bias: float, staged: bool) -> void:
+	if staged:
+		PhysicsServer3D.body_set_space(get_rid(), RID())
+		_detached_space = true
 	# A reinstall replaces every earlier contact shape.
 	for id in _owners:
 		shape_owner_clear_shapes(id)
 	set_detail(null)
 	continuous_cd = bias > 0.0
 	volume = field
-	_encoded = Marshalls.raw_to_base64(field.delta())
-	_install_tiles()
 	var pitch: float = volume.actual_pitch()
 	# Leave clearance at seams without opening gaps inside the compound.
 	var skin := minf(0.08, pitch * 0.32) if bias > 0 else 0.0
@@ -277,7 +292,65 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 	# contact clearance below a quarter of its sampling pitch.
 	if skin > 0 and volume.matches_source():
 		skin = minf(skin, pitch * .20)
-	var props: Dictionary = volume.mass_boxes(budget, impact_hull, substrate, density, skin)
+	_installing = {"phase": 0, "samples": samples, "budget": budget, "density": density,
+		"shapes": shapes, "impact": impact_hull, "substrate": substrate, "bias": bias,
+		"pitch": pitch, "skin": skin, "index": 0}
+
+
+## One native archive/props call, a bounded tile upload or a bounded shape
+## installation per step. The pool checks its budget between these units.
+func advance_install(tile_limit: int = 1, shape_limit: int = 1) -> bool:
+	match int(_installing.phase):
+		0:
+			_encoded = Marshalls.raw_to_base64(volume.delta())
+			_installing.phase = 1
+		1:
+			if _install_tiles(tile_limit):
+				_installing.phase = 2
+		2:
+			_installing.props = volume.mass_boxes(_installing.budget, _installing.impact,
+				_installing.substrate, _installing.density, _installing.skin)
+			_hull = false
+			physics_material_override = null
+			_installing.phase = 3
+		3:
+			var props: Dictionary = _installing.props
+			if props.has("hull") or props.has("source_hull"):
+				_install_hull(props, _installing.bias)
+				_installing.phase = 4
+			else:
+				var end := mini(props.boxes.size(), int(_installing.index) + shape_limit)
+				for i in range(_installing.index, end):
+					_install_box(props.boxes[i], i, _installing.shapes, _installing.bias)
+				_installing.index = end
+				if end == props.boxes.size():
+					_installing.phase = 4
+		4:
+			_finish_install(_installing.props, _installing.samples, _installing.density,
+				_installing.pitch, _installing.skin)
+			_installing.clear()
+			_attach_space()
+			return true
+	return false
+
+
+## Only eight distinct corners can substitute for a certified convex hull.
+## A bevel, skew, missing corner or even an uncertain bound keeps the hull.
+static func _exact_source_box(points: PackedVector3Array) -> AABB:
+	if points.size() != 8:
+		return AABB()
+	var box := AABB(points[0], Vector3.ZERO)
+	for point in points:
+		box = box.expand(point)
+	if not box.has_volume():
+		return AABB()
+	for i in 8:
+		if not points.has(box.get_endpoint(i)):
+			return AABB()
+	return box
+
+
+func _install_hull(props: Dictionary, bias: float) -> void:
 	_hull = props.has("hull")
 	if _hull:
 		if not _stone:
@@ -296,6 +369,14 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 		# This is an intact structural part. Keep its friction and archive
 		# identity distinct from a chip launched by an impact.
 		physics_material_override = null
+		# Godot Physics can eject slender hulls squeezed between two
+		# heavy faces. Use native box contacts for exact rectangular
+		# members. Jolt uses zero custom bias and retains its swept hull.
+		if bias > 0.0:
+			var box := _exact_source_box(props.source_hull)
+			if box.has_volume():
+				_install_box(box, 0, _installing.shapes, bias)
+				return
 		if _owners.is_empty():
 			_owners.append(create_shape_owner(self))
 		var original := ConvexPolygonShape3D.new()
@@ -305,9 +386,9 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 			original.custom_solver_bias = bias
 		shape_owner_set_transform(_owners[0], Transform3D.IDENTITY)
 		shape_owner_add_shape(_owners[0], original)
-	else:
-		physics_material_override = null
-		_install_boxes(props.boxes, shapes, bias)
+
+
+func _finish_install(props: Dictionary, samples: int, density: float, pitch: float, skin: float) -> void:
 	if skin > 0.0:
 		if not _hull:
 			configure_structure(self)
@@ -322,7 +403,7 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 	center_of_mass = props.get("mass_center", props.center)
 	_terrain_sweep = null
 	_last_center = to_global(center_of_mass)
-	if is_instance_valid(pool) and pool.terrain_mask and get_world_3d().direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D":
+	if is_instance_valid(pool) and pool.terrain_mask:
 		var nearest: PackedFloat32Array = volume.attachment_distances(PackedVector3Array([center_of_mass]))
 		if not nearest.is_empty() and nearest[0] <= pitch * sqrt(3.) * .5:
 			_terrain_sweep = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, pool.terrain_mask)

@@ -286,6 +286,7 @@ func finish(world) -> Dictionary:
 		"viewport": str(world.get_viewport().size), "godot": Engine.get_version_info().string,
 		"cpu": OS.get_processor_name(), "logical_cpus": OS.get_processor_count(), "host_cpus": _host_cpus,
 		"physics_backend": world.get_world_3d().direct_space_state.get_class(),
+		"godot_worker_limit": ProjectSettings.get_setting_with_override("threading/worker_pool/max_threads"),
 		"gpu_utilization_file": _gpu_file, "vsync_mode": DisplayServer.window_get_vsync_mode(),
 		"max_fps": Engine.max_fps, "wall_seconds": elapsed, "frames": frames.size(),
 		"meter_bytes": storage_bytes(), "sample_row_bytes": _row_bytes,

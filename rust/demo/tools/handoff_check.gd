@@ -185,6 +185,65 @@ func _recovery() -> void:
 		" invalid=", _bad_frames, " rejected=", stats.handoff.rejected)
 
 
+# Direct cuts on different roots can publish independently. A pair
+# deciding one span must keep the original colliders until both are ready.
+func _independent() -> void:
+	district.reset()
+	if not await _wait_until(_inactive, "reset before independent cuts"):
+		return
+	var before: int = district.stats().handoff.commits
+	var published := {}
+	for id: String in [BASE, TOP, "Pier1", "Pier2", "Span1"]:
+		var observe := func(key: String):
+			published[key] = Engine.get_physics_frames()
+			if published.size() == 1:
+				_check(district.snapshot().is_empty(), "a partial world cannot be saved")
+		district.actor(id).changed.connect(observe.bind(id), CONNECT_ONE_SHOT)
+	for id: String in ["Pier1", BASE, "Pier2"]:
+		_check(district.break_support(id), "multi-root cut " + id)
+	if not await _wait_until(_inactive, "independent releases did not drain"):
+		return
+	_check(published.size() == 5, "a root or dependant was not published")
+	if published.size() != 5:
+		return
+	_check(published.Pier1 == published.Pier2 and published.Pier1 == published.Span1,
+		"shared span activated on separate ticks")
+	_check(published[BASE] == published[TOP], "split the tower across physics ticks")
+	_check(district.stats().handoff.commits - before == 2 and published[BASE] != published.Pier1,
+		"unrelated structures blocked each other")
+	_check(not district.snapshot().is_empty(), "a complete world must be saveable")
+	print("INDEPENDENT tower_tick=", published[BASE], " bridge_tick=", published.Pier1)
+
+
+# Lose one reservation after its compound is ready. The unrelated cut
+# must survive, whichever worker completed first.
+func _isolated_failure() -> void:
+	district.reset()
+	if not await _wait_until(_inactive, "reset before selective rollback"):
+		return
+	district.set_physics_process(false)
+	var before := _reasons.size()
+	_expected_rejection = true
+	for id: String in ["Pier1", BASE, "Pier2"]:
+		_check(district.break_support(id), "independent input before failure")
+	if not await _wait_until(_publication_ready, "independent set did not stage"):
+		return
+	var tower := district._ready_ids.has(BASE)
+	var cancelled := BASE if tower else "Pier1"
+	var other := "Pier1" if tower else BASE
+	district.debris.cancel(district.actor(cancelled).reservation())
+	district.set_physics_process(true)
+	if not await _wait_until(_inactive, "selective rollback did not drain"):
+		return
+	_expected_rejection = false
+	var saved := district.snapshot()
+	_check(_reasons.size() == before + 1 and not saved.is_empty(), "exactly one failed group")
+	_check(not saved.objects.has(cancelled) and saved.objects.has(other), "lost or leaked the wrong edit")
+	_check(cancelled not in _sources() and other in _sources(), "wrong dynamic owner after rejection")
+	_check(district.debris.available_count() + district.debris.active_count() == 64,
+		"selective rollback leaked a reservation")
+
+
 func _run() -> void:
 	var requested := 0
 	for arg in OS.get_cmdline_user_args():
@@ -199,6 +258,10 @@ func _run() -> void:
 			await _repair()
 		if _errors.is_empty():
 			await _recovery()
+		if _errors.is_empty():
+			await _independent()
+		if _errors.is_empty():
+			await _isolated_failure()
 	else:
 		_check(false, "district did not load")
 	for error in _errors:

@@ -53,6 +53,10 @@ pub struct VoxelDataBlock {
 }
 
 impl VoxelDataBlock {
+    pub(crate) const fn payload_revision(&self) -> u64 {
+        self.payload_revision
+    }
+
     pub const fn empty(lod_index: u8) -> Self {
         Self {
             voxels: None,

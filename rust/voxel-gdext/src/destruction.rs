@@ -13,6 +13,7 @@ use voxel_core::destruction::{
     archive::fingerprint,
     contact::{contact_patches, ContactGeometry, ContactPose, ContactSolid},
     damage::{carried_masses, Material as DamageMaterial},
+    debris::BodyShape,
     ground::{GroundContact, GroundRevision},
     publication::{PendingTiles, TileBacklog},
     service::{Templates, Workers},
@@ -48,8 +49,89 @@ enum Impact {
     },
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct MassRequest {
+    budget: usize,
+    prefer_hull: bool,
+    substrate: i32,
+    density: f32,
+    skin: f32,
+}
+
+impl MassRequest {
+    fn derive(self, volume: &Volume) -> BodyShape {
+        volume.body_shape(
+            self.budget,
+            self.prefer_hull,
+            self.substrate,
+            self.density,
+            self.skin,
+        )
+    }
+}
+
+/// The owner's settings for the next structural publication only.
+struct PublicationRequest {
+    revision: u64,
+    authored_release: bool,
+    budget: usize,
+    substrate: i32,
+    density: f32,
+    skin: f64,
+}
+
+impl PublicationRequest {
+    fn body_request(
+        &self,
+        volume: &Volume,
+        prefer_hull: bool,
+        matches_source: bool,
+    ) -> MassRequest {
+        let pitch = f64::from(volume.blueprint().pitch());
+        // Match the installer, including its double-precision skin arithmetic
+        // before conversion to the f32 collision API.
+        let mut skin = self.skin.min(pitch * 0.32);
+        if matches_source {
+            skin = skin.min(pitch * 0.20);
+        }
+        MassRequest {
+            budget: self.budget,
+            prefer_hull,
+            substrate: self.substrate,
+            density: self.density,
+            skin: skin as f32,
+        }
+    }
+}
+
+struct Derivatives {
+    revision: u64,
+    mode: Mode,
+    delta: Vec<u8>,
+    matches_source: bool,
+    body: Option<(MassRequest, BodyShape)>,
+}
+
+impl Derivatives {
+    fn new(volume: &Volume, body: Option<(&PublicationRequest, bool)>) -> Self {
+        let matches_source = volume.matches_source();
+        let body = body.map(|(publication, prefer_hull)| {
+            let request = publication.body_request(volume, prefer_hull, matches_source);
+            (request, request.derive(volume))
+        });
+        Self {
+            revision: volume.revision(),
+            mode: volume.mode(),
+            delta: volume.delta(),
+            matches_source,
+            body,
+        }
+    }
+}
+
 struct Output {
     volume: Volume,
+    derivatives: Option<Arc<Derivatives>>,
     tiles: PendingTiles,
     fragments: Vec<Output>,
     impact_pieces: usize,
@@ -66,6 +148,7 @@ impl Output {
     fn new(volume: Volume) -> Self {
         Self {
             volume,
+            derivatives: None,
             tiles: PendingTiles::default(),
             fragments: Vec::new(),
             impact_pieces: 0,
@@ -78,11 +161,25 @@ impl Output {
             cache_hit: false,
         }
     }
-    fn remesh(mut volume: Volume, remaining: &mut usize) -> Result<Self, &'static str> {
+    fn remesh(
+        mut volume: Volume,
+        remaining: &mut usize,
+        indexed: bool,
+    ) -> Result<Self, &'static str> {
         let tiles = volume.rebuild_with_budget(remaining)?;
+        let tiles = if indexed {
+            BACKLOG.track_indexed(tiles)
+        } else {
+            BACKLOG.track(tiles)
+        };
         Ok(Self {
-            tiles: BACKLOG.track(tiles),
+            tiles,
             ..Self::new(volume)
+        })
+    }
+    fn cached(&self) -> Option<&Derivatives> {
+        self.derivatives.as_deref().filter(|cache| {
+            cache.revision == self.volume.revision() && cache.mode == self.volume.mode()
         })
     }
 }
@@ -97,6 +194,7 @@ pub struct RivenVolumeGD {
     plan: Option<BakePlan>,
     ground: Option<(GroundContact, GroundRevision)>,
     pending_ground: Option<GroundRevision>,
+    staged_publication: Option<PublicationRequest>,
     pending: Option<Receiver<Reply>>,
     error: String,
     prepare_us: i64,
@@ -116,6 +214,7 @@ impl IRefCounted for RivenVolumeGD {
             plan: None,
             ground: None,
             pending_ground: None,
+            staged_publication: None,
             pending: None,
             error: String::new(),
             prepare_us: 0,
@@ -139,6 +238,7 @@ impl RivenVolumeGD {
         false
     }
     fn publish(&mut self, reply: Reply) -> bool {
+        self.staged_publication = None;
         match reply {
             Ok(output) => {
                 if output.prepared {
@@ -165,6 +265,7 @@ impl RivenVolumeGD {
         bytes: usize,
         job: impl FnOnce() -> Reply + Send + 'static,
     ) -> bool {
+        self.staged_publication = None;
         if self.pending.is_some() {
             return self.fail("volume already busy");
         }
@@ -214,6 +315,7 @@ impl RivenVolumeGD {
         anchors: VarArray,
         impact: Option<Impact>,
     ) -> bool {
+        let publication = self.staged_publication.take();
         let Some(mut volume) = self.volume().cloned() else {
             return self.fail("missing field");
         };
@@ -251,6 +353,7 @@ impl RivenVolumeGD {
         }
         let bytes =
             volume.blueprint().sample_count() * 3 + ground.as_ref().map_or(0, GroundContact::bytes);
+        let publication = publication.filter(|request| request.revision == volume.revision());
         let dispatched = self.dispatch(threaded, bytes, move || {
             let mut parts = Vec::new();
             let mut embedded_samples = 0;
@@ -307,13 +410,46 @@ impl RivenVolumeGD {
                 return Ok(Output::new(volume));
             }
             let mut remaining = 3_000_000;
-            let mut out = Output::remesh(volume, &mut remaining)?;
+            let mut out = Output::remesh(volume, &mut remaining, publication.is_some())?;
+            if let Some(request) = &publication {
+                // Mode 64 keeps the largest island on the moving body. Its
+                // collider needs the same work as the separated children.
+                let moving = support_faces == 64 && out.volume.solid_count() > 0;
+                out.derivatives = Some(Arc::new(Derivatives::new(
+                    &out.volume,
+                    moving.then_some((request, false)),
+                )));
+            }
             out.impact_pieces = impact_pieces;
             out.impact_samples = impact_samples;
             out.embedded_samples = embedded_samples;
             out.ground_lod = ground.as_ref().map(GroundContact::lod);
-            for part in parts {
-                out.fragments.push(Output::remesh(part, &mut remaining)?);
+            let authored_release = publication
+                .as_ref()
+                .is_some_and(|request| request.authored_release)
+                && !hit
+                && parts.len() == 1
+                && out.volume.solid_count() == 0;
+            for (index, part) in parts.into_iter().enumerate() {
+                let derivatives = publication.as_ref().map(|request| {
+                    Arc::new(Derivatives::new(
+                        &part,
+                        Some((request, index < impact_pieces)),
+                    ))
+                });
+                let mut fragment = if authored_release
+                    && derivatives
+                        .as_ref()
+                        .is_some_and(|cache| cache.matches_source)
+                {
+                    // The owner's authored mesh replaces this fragment's
+                    // generated geometry. Leave every tile dirty for its first edit.
+                    Output::new(part)
+                } else {
+                    Output::remesh(part, &mut remaining, publication.is_some())?
+                };
+                fragment.derivatives = derivatives;
+                out.fragments.push(fragment);
             }
             Ok(out)
         });
@@ -629,6 +765,10 @@ impl RivenVolumeGD {
             _ => return self.fail("invalid mesh mode"),
         };
         if let Some(current) = &mut self.current {
+            if current.volume.mode() != mode {
+                current.derivatives = None;
+                self.staged_publication = None;
+            }
             current.volume.set_mode(mode);
         }
         true
@@ -689,6 +829,12 @@ impl RivenVolumeGD {
             out.set("impact_samples", output.impact_samples as i64);
             out.set("embedded_samples", output.embedded_samples as i64);
             out.set("ground_lod", output.ground_lod.map_or(-1, |lod| lod as i64));
+            let cached = output.cached();
+            out.set("publication_derivatives", cached.is_some());
+            out.set(
+                "publication_mass",
+                cached.is_some_and(|cache| cache.body.is_some()),
+            );
         }
         if let Some(v) = self.volume() {
             let s = v.size();
@@ -752,6 +898,12 @@ impl RivenVolumeGD {
         })();
         match result {
             Ok(n) => {
+                if n != 0 {
+                    if let Some(current) = &mut self.current {
+                        current.derivatives = None;
+                    }
+                    self.staged_publication = None;
+                }
                 self.error.clear();
                 n as i64
             }
@@ -815,6 +967,40 @@ impl RivenVolumeGD {
             return -1;
         }
         i32::from(terrain.ground_collision_ready(stamp))
+    }
+
+    /// Prepare the owner's archive and fragment collision derivatives with
+    /// the next structural rebuild. Only detached, unchanged whole pieces
+    /// may retain their authored visual in place of generated fragment tiles.
+    #[func]
+    fn stage_publication(
+        &mut self,
+        authored_release: bool,
+        shape_budget: i32,
+        substrate: i32,
+        density: f32,
+        skin: f64,
+    ) -> bool {
+        self.staged_publication = None;
+        if !self.is_ready() || self.has_pending_output() {
+            return self.fail("drain volume before staging publication");
+        }
+        if !skin.is_finite() || skin < 0.0 {
+            return self.fail("invalid publication contact skin");
+        }
+        let Some(volume) = self.volume() else {
+            return self.fail("missing field");
+        };
+        self.staged_publication = Some(PublicationRequest {
+            revision: volume.revision(),
+            authored_release,
+            budget: shape_budget.clamp(1, 256) as usize,
+            substrate,
+            density,
+            skin: skin.min(0.08),
+        });
+        self.error.clear();
+        true
     }
 
     #[func]
@@ -882,6 +1068,7 @@ impl RivenVolumeGD {
         anchors: VarArray,
     ) -> bool {
         let Some(profile) = DamageMaterial::from_id(material) else {
+            self.staged_publication = None;
             return self.fail("invalid structural material");
         };
         let request = Impact::Overload {
@@ -904,17 +1091,22 @@ impl RivenVolumeGD {
         self.current.as_ref().map_or(0, |o| o.tiles.len() as i64)
     }
     #[func]
-    fn take_tiles(&mut self, limit: i32, #[opt(default = false)] collision: bool) -> VarArray {
+    fn take_tiles(
+        &mut self,
+        limit: i32,
+        #[opt(default = false)] collision: bool,
+        #[opt(default = false)] reduce_planar: bool,
+    ) -> VarArray {
         let mut out = VarArray::new();
         if self.pending.is_some() {
             return out;
         }
         if let Some(state) = &mut self.current {
             for _ in 0..limit {
-                let Some(tile) = state.tiles.pop_front() else {
+                let Some(tile) = state.tiles.pop_front_published() else {
                     break;
                 };
-                out.push(&upload(tile, collision).to_variant());
+                out.push(&upload(tile, collision, reduce_planar).to_variant());
             }
         }
         out
@@ -984,7 +1176,12 @@ impl RivenVolumeGD {
 
     #[func]
     fn matches_source(&self) -> bool {
-        self.volume().is_some_and(Volume::matches_source)
+        self.current.as_ref().is_some_and(|output| {
+            output.cached().map_or_else(
+                || output.volume.matches_source(),
+                |cache| cache.matches_source,
+            )
+        })
     }
 
     #[func]
@@ -1024,40 +1221,48 @@ impl RivenVolumeGD {
         #[opt(default = 0.0)] contact_skin: f32,
     ) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some(v) = self.volume() {
-            let mut props = v.mass_boxes(budget.clamp(1, 256) as usize);
-            if prefer_hull {
-                let points: PackedVector3Array =
-                    v.impact_hull(&props).into_iter().map(gd).collect();
-                if !points.is_empty() {
-                    out.set("hull", &points);
-                }
+        let Some(current) = &self.current else {
+            return out;
+        };
+        let request = MassRequest {
+            budget: budget.clamp(1, 256) as usize,
+            prefer_hull,
+            substrate,
+            density,
+            skin: contact_skin,
+        };
+        let computed;
+        let shape = match current
+            .cached()
+            .and_then(|cache| cache.body.as_ref())
+            .filter(|(stored, _)| *stored == request)
+        {
+            Some((_, shape)) => shape,
+            None => {
+                computed = request.derive(&current.volume);
+                &computed
             }
-            if substrate != 0 {
-                if !prefer_hull {
-                    let mut hull = v.intact_convex_hull().unwrap_or_default();
-                    if hull.is_empty() {
-                        v.fit_contact_boxes(&mut props, contact_skin);
-                    } else {
-                        props.inset_contacts(&mut hull, contact_skin);
-                        let points: PackedVector3Array = hull.into_iter().map(gd).collect();
-                        out.set("source_hull", &points);
-                    }
-                }
-                if let Some(mass) = v.body_mass(&props, substrate, density) {
-                    out.set("mass_kg", mass.mass_kg);
-                    out.set("mass_center", gd(mass.center));
-                    out.set("mass_inertia", gd(mass.inertia));
-                }
-            }
-            let mut boxes = VarArray::new();
-            for (lo, hi) in props.boxes {
-                boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());
-            }
-            out.set("boxes", &boxes);
-            out.set("center", gd(props.center));
-            out.set("inertia", gd(props.inertia));
+        };
+        if !shape.impact_hull.is_empty() {
+            let points: PackedVector3Array = shape.impact_hull.iter().copied().map(gd).collect();
+            out.set("hull", &points);
         }
+        if !shape.source_hull.is_empty() {
+            let points: PackedVector3Array = shape.source_hull.iter().copied().map(gd).collect();
+            out.set("source_hull", &points);
+        }
+        if let Some(mass) = &shape.mass {
+            out.set("mass_kg", mass.mass_kg);
+            out.set("mass_center", gd(mass.center));
+            out.set("mass_inertia", gd(mass.inertia));
+        }
+        let mut boxes = VarArray::new();
+        for &(lo, hi) in &shape.props.boxes {
+            boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());
+        }
+        out.set("boxes", &boxes);
+        out.set("center", gd(shape.props.center));
+        out.set("inertia", gd(shape.props.inertia));
         out
     }
 
@@ -1066,9 +1271,13 @@ impl RivenVolumeGD {
         if self.pending.is_some() {
             return PackedByteArray::new();
         }
-        self.volume()
-            .map(|v| PackedByteArray::from(v.delta().as_slice()))
-            .unwrap_or_default()
+        let Some(current) = &self.current else {
+            return PackedByteArray::new();
+        };
+        if let Some(cache) = current.cached() {
+            return PackedByteArray::from(cache.delta.as_slice());
+        }
+        PackedByteArray::from(current.volume.delta().as_slice())
     }
     /// Validate the stored changes before loading a model. Returns -1 on
     /// invalid data or the wrong record kind. Restoration also checks identity.
@@ -1088,9 +1297,11 @@ impl RivenVolumeGD {
         if !self.is_ready() {
             return None;
         }
-        self.volume()
-            .cloned()
-            .map(|v| Self::from_output(Output::new(v)))
+        self.current.as_ref().map(|current| {
+            let mut output = Output::new(current.volume.clone());
+            output.derivatives = current.derivatives.clone();
+            Self::from_output(output)
+        })
     }
     #[func]
     fn fork_delta(&self, bytes: PackedByteArray) -> Option<Gd<Self>> {

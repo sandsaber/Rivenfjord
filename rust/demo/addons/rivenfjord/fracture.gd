@@ -238,7 +238,8 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
 	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload") \
-			or not ClassDB.class_has_method("RivenVolume", "poll_wait"):
+			or not ClassDB.class_has_method("RivenVolume", "poll_wait") \
+			or (coordinated and not ClassDB.class_has_method("RivenVolume", "stage_publication")):
 		return _error("Install matching RivenVolume and Rivenfjord add-on versions")
 	var pose_scale := Compute.scale_of(source.global_transform)
 	if pose_scale == Vector3.ZERO:
@@ -726,6 +727,13 @@ func _dispatch(faces: int) -> bool:
 		if not _input_field:
 			return _abort("Cannot preserve the staged cut")
 		_held_pose = global_transform
+		if _with_pool:
+			if not is_instance_valid(_publisher):
+				return _abort("Debris destination was removed")
+			if not volume.stage_publication(_release_once and _impact.is_empty(), _publisher.shape_budget,
+					_publisher.substrates.get(debris_source_id, 0), _publisher.density,
+					0.08 if _publisher.structural_bias > 0 else 0.0):
+				return _abort(volume.error_message())
 	var boxes := []
 	if not _release_once:
 		boxes.assign(anchors)
@@ -771,17 +779,10 @@ func _stage() -> bool:
 	if not _parts.is_empty() and _with_pool:
 		if not is_instance_valid(_publisher) or not _publisher.is_inside_tree():
 			return _abort("Debris destination was removed")
-		# The district draws a whole section using the authored mesh and
-		# trim. Drop the unused upload before it reaches the main thread.
-		# A later edit must regenerate every tile, including untouched ones.
-		var authored: bool = coordinated and _release_once and _parts.size() == 1 \
+		# The worker keeps an intact released field dirty for the first
+		# later brush edit and leaves the original mesh to the district.
+		var authored: bool = coordinated and _release_once and _impact.is_empty() and _parts.size() == 1 \
 			and volume.solid_count() == 0 and _parts[0].matches_source()
-		if authored:
-			var field = _parts[0].fork_edit()
-			if not field:
-				return _abort("Could not retain the released field")
-			field.invalidate_all()
-			_parts[0] = field
 		_batch = _publisher.stage(_parts, self, debris_source_id, _stats.impact_pieces,
 			_impact.get("generation", _release_generation), authored)
 	if not _impact.is_empty() and not _batch and not _input_field:
@@ -803,11 +804,11 @@ func _apply() -> bool:
 		return true
 	if _ground_input:
 		var status := _ground_status()
-		if status < 0:
-			return _retry_ground()
-		if status == 0:
+		if status != 1:
 			if Time.get_ticks_msec() > _ground_deadline:
 				return _abort("Timed out waiting for terrain collision")
+			if status < 0 or _stats.get("ground_lod", -1) > 0:
+				return _retry_ground()
 			return true
 	if _input_field and not _pending.is_empty():
 		return _reopen()
@@ -826,6 +827,12 @@ func _apply() -> bool:
 		return _abort("Debris capacity changed during handoff")
 	install_publication()
 	return notify_publication()
+
+
+# Once the worker has produced the field, its contacts can be examined
+# while the owner installs hidden tiles and the pool prepares the bodies.
+func field_ready() -> bool:
+	return _phase in [Phase.APPLYING, Phase.HELD] and _input_field != null and _pending.is_empty()
 
 
 func held() -> bool:
@@ -862,10 +869,12 @@ func refresh_ground() -> bool:
 	var status := _ground_status()
 	if status == 1:
 		return true
-	if status < 0:
-		_retry_ground()
-	elif Time.get_ticks_msec() > _ground_deadline:
+	# A collision-only viewer can replace the active LOD1 collider with
+	# LOD0 without changing the coarser data revision. Recapture it.
+	if Time.get_ticks_msec() > _ground_deadline:
 		_abort("Ground was unavailable during handoff")
+	elif status < 0 or _stats.get("ground_lod", -1) > 0:
+		_retry_ground()
 	return false
 
 

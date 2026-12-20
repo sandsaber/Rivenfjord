@@ -3199,12 +3199,26 @@ impl VoxelTerrainDataView {
         lod_index: usize,
         read: impl FnOnce(&VoxelBuffer) -> R,
     ) -> Option<R> {
+        self.with_resident_payload(block_pos, lod_index, |buffer, _| read(buffer))
+    }
+
+    /// Borrow data and its payload revision under the same map lock. Changes
+    /// to viewer counts or the saved bit do not alter any sampled voxels.
+    pub(crate) fn with_resident_payload<R>(
+        &self,
+        block_pos: Vector3i,
+        lod_index: usize,
+        read: impl FnOnce(&VoxelBuffer, u64) -> R,
+    ) -> Option<R> {
+        if lod_index >= self.data.lod_count() {
+            return None;
+        }
         self.data.with_lod_map(lod_index, |map| {
             let block = map.get_block(block_pos)?;
             if !block.has_voxels() {
                 return None;
             }
-            Some(read(block.voxels()))
+            Some(read(block.voxels(), block.payload_revision()))
         })
     }
 

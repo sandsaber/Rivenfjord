@@ -206,6 +206,15 @@ class Report(unittest.TestCase):
 
 
 class Device(unittest.TestCase):
+    def test_power_policy_and_switch_are_separate_readings(self):
+        device = android.Device("/usr/bin/adb", "SERIAL")
+        with patch.object(device, "shell", return_value="low_power=1\nbattery_saver=OFF\n") as shell:
+            self.assertEqual(device.readings(), {"low_power": "1", "battery_saver": "OFF"})
+            query = shell.call_args.args[0]
+            self.assertIn("settings get global low_power", query)
+            self.assertIn("dumpsys power", query)
+            self.assertNotIn("set-mode", query)
+
     def test_key_value_lines_are_read_and_other_lines_left(self):
         self.assertEqual(android.pairs("time=13:00:01\nbattery= level: 80;\n# a comment\n"),
                          {"time": "13:00:01", "battery": " level: 80;"})

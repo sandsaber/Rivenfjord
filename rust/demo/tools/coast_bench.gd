@@ -7,7 +7,8 @@ extends Node
 const Metrics = preload("res://tools/coast_bench_metrics.gd")
 const Archive = preload("res://archive.gd")
 const Actor = preload("res://addons/rivenfjord/fracture.gd")
-const SCENARIOS := ["explore", "stream", "voxelize", "edit", "collapse", "debris", "save", "endurance"]
+const SCENARIOS := ["explore", "stream", "voxelize", "edit", "collapse", "debris", "debris5", "save", "endurance"]
+const FIXED_HITS := 5
 const SUPPORTS := ["RavenBase", "BeaconBase", "SaltBase", "CrownBase", "WatchBase",
 	"NorthFoot0", "NorthFoot1", "Pier1", "Pier2", "EastFoot0"]
 const WALL := Vector3(-51.75, 31.25, -66)
@@ -64,6 +65,11 @@ var _serial := 0
 var _stage_us := 0
 var _wave_start := -1.0
 var _released_at := -1.0
+var _last_release_at := -1.0
+var _activated := 0
+var _moved := false
+var _edit_member: Object
+var _member_start := 0
 var _motion_frames := PackedFloat32Array()
 const OBSERVE_SECONDS := 3.0
 var _support := 0
@@ -164,7 +170,7 @@ func _move(t: float) -> void:
 			eye += Vector3(-320 * sin(angle), 92 * sin(PI * u), 320 * (cos(angle) - 1))
 			var heading := Vector3(-48 * cos(angle), -50, -48 * sin(angle))
 			focus = eye + (WALL - LOOKOUT).lerp(heading, smoothstep(0, .08, minf(u, 1 - u)))
-	elif _scenario in ["collapse", "debris"]:
+	elif _scenario in ["collapse", "debris", "debris5"]:
 		eye = Vector3(-49, 37, -96)
 		focus = Vector3(-64, 29, -56)
 	elif _scenario == "voxelize":
@@ -208,7 +214,7 @@ func advance(_delta: float) -> void:
 		"voxelize":
 			if not draining and not _request_us:
 				_voxelize()
-		"collapse", "debris":
+		"collapse", "debris", "debris5":
 			_collapse(t, draining)
 		"save":
 			_save(t, draining)
@@ -355,12 +361,31 @@ func _voxelize() -> void:
 
 
 func _collapse(t: float, draining: bool) -> void:
-	var staggered := _scenario == "debris"
+	var fixed := _scenario == "debris5"
+	var staggered := fixed or _scenario == "debris"
+	if _member_start and (not is_instance_valid(_edit_member) or not _edit_member.pending):
+		_observe("debris_edit_to_next_frame", Time.get_ticks_usec() - _member_start)
+		_member_start = 0
+		_edit_member = null
 	var fort = world.fortress
 	if _stage in ["falling", "settling", "last_wave"] and fort.debris.active_count() > 0:
 		if _released_at < 0:
 			_released_at = t
 			_observe("first_release", roundi((t - _wave_start) * 1000000))
+		var activated: int = fort.published_fragments()
+		if activated > _activated:
+			_activated = activated
+			_last_release_at = t
+		# Installation and movement are distinct. Compare the same
+		# occupied centre in the original and the simulated model pose.
+		if not _moved:
+			for member in fort.debris.members():
+				var source = fort.actor(member.source_id)
+				if source and member.to_global(member.center_of_mass).distance_squared_to(
+						source.to_global(member.center_of_mass)) > 0.000001:
+					_moved = true
+					_observe("first_motion", roundi((t - _wave_start) * 1000000))
+					break
 		if not _meter.frames.is_empty():
 			_motion_frames.append(_meter.frames[-1])
 	if t >= _scan_at:
@@ -370,7 +395,15 @@ func _collapse(t: float, draining: bool) -> void:
 		if stats.failed:
 			_fail("Structural job failed")
 			return
-		_track_bodies(fort.debris, staggered and not draining and _stage == "falling")
+		# A quick handoff can finish between two scans. Exercise a real
+		# debris edit even when the first body is observed after drain.
+		var attempt: bool = _stage == "falling" or (_stage == "settling" and _log.debris_hits == 0)
+		var damage: bool = staggered and attempt and (not draining or _log.debris_hits == 0)
+		if fixed:
+			# One wave with exactly five accepted, sequential edits. Do
+			# not stop issuing the outstanding edits when drain begins.
+			damage = _stage in ["falling", "settling"] and _log.debris_hits < FIXED_HITS and not _member_start
+		_track_bodies(fort.debris, damage)
 	if _stage == "reset":
 		_phase = _stage
 		if not fort.is_busy():
@@ -381,6 +414,9 @@ func _collapse(t: float, draining: bool) -> void:
 			return
 		_wave_start = t
 		_released_at = -1.0
+		_last_release_at = -1.0
+		_activated = 0
+		_moved = false
 		_support = 0
 		_busy_since = -1.0
 		_busy_total = 0.0
@@ -423,10 +459,13 @@ func _collapse(t: float, draining: bool) -> void:
 	if _stage == "settling" and not fort.is_busy():
 		# A slow publication can already have used up the entire wave.
 		# Observe moving bodies on screen even after nominal measurement ends.
-		var until := maxf(_wave_start + (5.0 if staggered else 3.0), _released_at + OBSERVE_SECONDS)
+		var until := maxf(_wave_start + (5.0 if staggered else 3.0), _last_release_at + OBSERVE_SECONDS)
+		if fixed and (_log.debris_hits < FIXED_HITS or _member_start):
+			return
 		if _released_at >= 0 and t >= until:
+			_observe("last_release", roundi((_last_release_at - _wave_start) * 1000000))
 			_stage = "idle"
-			if not draining and _seconds - t > (2.0 if staggered else 1.0):
+			if not fixed and not draining and _seconds - t > (2.0 if staggered else 1.0):
 				_phase = "reset"
 				_stage = "reset"
 				fort.reset()
@@ -453,7 +492,12 @@ func _track_bodies(debris, damage: bool) -> void:
 			attempts += 1
 			var center: Vector3 = body.to_global(body.center_of_mass)
 			var contact: Dictionary = world.explorer.cast(center + Vector3.UP * 5, Vector3.DOWN, 10, 8)
-			if debris.owns(contact.get("collider")) and debris.sculpt(contact, .72, false):
+			var hit = debris.member_at_contact(contact)
+			var started := Time.get_ticks_usec()
+			if hit and debris.sculpt(contact, .72, false):
+				if _scenario == "debris5":
+					_edit_member = hit
+					_member_start = started
 				_log.debris_hits += 1
 				damage = false
 	_log.peak_moving = maxi(_log.peak_moving, moving)
@@ -513,7 +557,7 @@ func _validate(result: Dictionary) -> void:
 	var jobs: Dictionary = result.destruction.delta
 	if jobs.panicked or jobs.delivery_panics or jobs.rejected_bytes or jobs.rejected_full:
 		_fail("The destruction queue reported failed or rejected jobs")
-	if _scenario in ["edit", "voxelize", "collapse", "debris", "save", "endurance"] \
+	if _scenario in ["edit", "voxelize", "collapse", "debris", "debris5", "save", "endurance"] \
 			and (not jobs.completed or not jobs.taken_mesh_bytes):
 		_fail("No asynchronous destruction work or mesh publication")
 	match _scenario:
@@ -531,12 +575,15 @@ func _validate(result: Dictionary) -> void:
 				_fail("No complete cut and restoration pair")
 			if _scenario == "endurance" and (_distance < 100 or result.blocks_unloaded < 1):
 				_fail("Endurance must include both editing and streaming")
-		"collapse", "debris":
-			if _log.waves < 1 or _log.peak_moving < 1 or _log.peak_collapsed < 1:
+		"collapse", "debris", "debris5":
+			if _log.waves < 1 or _log.peak_moving < 1 or _log.peak_collapsed < 1 or not _timings.has("first_motion"):
 				_fail("Expected a complete wave with moving rigid bodies")
-			if _scenario == "debris" and (_log.peak_bodies < mini(24, world.fortress.debris.max_bodies) \
+			if _scenario in ["debris", "debris5"] and (_log.peak_bodies < mini(24, world.fortress.debris.max_bodies) \
 					or _log.debris_hits < 1):
 				_fail("Debris load or secondary impacts missing")
+			if _scenario == "debris5" and (_log.waves != 1 or _log.support_cuts != SUPPORTS.size() \
+					or _log.debris_hits != FIXED_HITS or _timings.get("debris_edit_to_next_frame", []).size() != FIXED_HITS):
+				_fail("Expected one wave and five completed debris edits")
 		"save":
 			if _log.saves < 2 or _log.loads != _log.saves:
 				_fail("Expected multiple complete save and load cycles")

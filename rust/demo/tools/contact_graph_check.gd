@@ -102,6 +102,15 @@ func _cold_citadel() -> void:
 	for entry in cold._cold.values():
 		unbaked = unbaked and entry[0] != null and not entry[0].is_ready()
 	_check(unbaked, "cold contact graph needs no volume bakes")
+	var independent := cold.release_sets(["Pier1", "RavenBase", "Pier2", "NorthFoot1"])
+	_check(independent.size() == 3, "independent roots have separate publication sets")
+	var paired := false
+	for group in independent:
+		if "Pier1" in group.roots:
+			paired = "Pier2" in group.roots and group.affected.has("Span1") and group.roots.size() == 2
+	_check(paired, "a shared span has exactly one decision")
+	_check(cold.release_sets(["Pier0", "Pier2", "Pier1"]).size() == 1, "overlap is transitive")
+	_check(cold.release_sets(["Raven", "RavenBase"]).size() == 1, "direct edits on dependent and root share a plan")
 	citadel.free()
 
 

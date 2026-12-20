@@ -137,6 +137,22 @@ impl Lattice {
     fn point(&self, p: [usize; 3]) -> Vector3f {
         self.origin + Vector3f::new(p[0] as f32, p[1] as f32, p[2] as f32) * self.step
     }
+    fn could_touch(&self, solid: ContactSolid<'_>) -> bool {
+        // A face needs a negative sample of each solid. Even the second-side
+        // exact-zero exception in add_face requires a negative next node.
+        // Check the whole lattice, including its halo and lookahead nodes.
+        for z in 0..self.size[2] {
+            for x in 0..self.size[0] {
+                for y in 0..self.size[1] {
+                    let distance = solid.sample(self.point([x, y, z])).distance;
+                    if distance < 0.0 || !distance.is_finite() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
     fn gradient(&self, p: [usize; 3], side: usize) -> Vector3f {
         let mut result = Vector3f::zero();
         for axis in 0..3 {
@@ -315,19 +331,43 @@ pub fn contact_patches(
     let Some(count) = count.filter(|&n| n <= MAX_SAMPLES) else {
         return Err("contact sample budget exceeded");
     };
-    let mut lattice = Lattice {
+    let lattice = Lattice {
         origin: lo - Vector3f::splat(pitch * 0.5),
         step: pitch,
         size,
-        samples: Vec::with_capacity(count),
+        samples: Vec::new(),
     };
+    // In a mixed pair the field is inexpensive to query, whereas the cold
+    // source resolves the triangle solid. A cut that left no negative sample
+    // in the contact region needs neither that query nor a lattice allocation.
+    let voxel_side = match (first.geometry, second.geometry) {
+        (ContactGeometry::Voxels(_), ContactGeometry::Source(_)) => Some(first),
+        (ContactGeometry::Source(_), ContactGeometry::Voxels(_)) => Some(second),
+        _ => None,
+    };
+    if voxel_side.is_some_and(|solid| !lattice.could_touch(solid)) {
+        return Ok(Vec::new());
+    }
+    Ok(measure_lattice(lattice, count, [first, second], lo, hi))
+}
+
+fn measure_lattice(
+    mut lattice: Lattice,
+    count: usize,
+    solids: [ContactSolid<'_>; 2],
+    lo: Vector3f,
+    hi: Vector3f,
+) -> Vec<ContactPatch> {
+    let size = lattice.size;
+    let pitch = lattice.step;
+    lattice.samples = Vec::with_capacity(count);
     for z in 0..size[2] {
         for x in 0..size[0] {
             for y in 0..size[1] {
                 let point = lattice.point([x, y, z]);
                 lattice
                     .samples
-                    .push([first.sample(point), second.sample(point)]);
+                    .push(solids.map(|solid| solid.sample(point)));
             }
         }
     }
@@ -347,9 +387,7 @@ pub fn contact_patches(
                     if high[axis] == size[axis] {
                         continue;
                     }
-                    let Some(face) =
-                        add_face(&lattice, low, high, axis, tolerance, [first, second])
-                    else {
+                    let Some(face) = add_face(&lattice, low, high, axis, tolerance, solids) else {
                         continue;
                     };
                     if (0..3).any(|i| {
@@ -389,7 +427,7 @@ pub fn contact_patches(
         total.center += face.centroid * face.area;
         total.normal += face.normal * face.area;
     }
-    Ok(moments
+    moments
         .into_iter()
         .map(|(i, m)| ContactPatch {
             centroid: m.center / m.area,
@@ -401,5 +439,95 @@ pub fn contact_patches(
             area: m.area,
             materials: faces[i].materials,
         })
-        .collect())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::destruction::volume::{Blueprint, Brush, Mode, Operation};
+    use std::sync::Arc;
+
+    mod fixture {
+        use crate as voxel_core;
+        include!("../../tests/destruction/fixture.rs");
+    }
+
+    #[test]
+    fn mixed_contact_preflight_matches_exhaustive_lattice_for_rotated_cuts() {
+        use fixture::{cube, Y};
+        let pitch = 0.125;
+        let source = Arc::new(SourceMesh::new(cube(Vector3f::splat(1.0))).unwrap());
+        let base = Arc::new(Blueprint::prepare(source, pitch, 3, false, 1).unwrap());
+        let intact = base.instance(Mode::Smooth);
+        let mut cut = intact.clone();
+        cut.edit(Y, Brush::Box(Vector3f::new(1.5, 0.8, 1.5)), Operation::Cut)
+            .unwrap();
+        let mut strip = intact.clone();
+        strip
+            .edit(Y, Brush::Box(Vector3f::new(0.2, 0.5, 1.5)), Operation::Cut)
+            .unwrap();
+        assert!(cut.solid_count() > 0);
+
+        let mut seed = 41_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let abs = |p: Vector3f| Vector3f::new(p.x.abs(), p.y.abs(), p.z.abs());
+        let mut skipped = 0;
+        let mut surviving = 0;
+        for i in 0..32 {
+            let [a, b, c] = std::array::from_fn(|_| (random() * std::f32::consts::TAU).sin_cos());
+            let x = Vector3f::new(a.1 * b.1, a.0 * b.1, -b.0);
+            let up = Vector3f::new(-a.0, a.1, 0.0);
+            let forward = Vector3f::new(a.1 * b.0, a.0 * b.0, b.1);
+            let y = up * c.1 + forward * c.0;
+            let z = forward * c.1 - up * c.0;
+            let center = Vector3f::new(random(), random(), random()) * 8.0;
+            let extent = (abs(x) + abs(z)) * 0.4 + abs(y) * 0.015;
+            let lo = center - extent;
+            let hi = center + extent;
+            let step = [0.0625, pitch, 0.25][i % 3];
+            let d = (hi - lo) / step;
+            let size = [d.x, d.y, d.z].map(|n| n.ceil() as usize + 3);
+            let lattice = || Lattice {
+                origin: lo - Vector3f::splat(step * 0.5),
+                step,
+                size,
+                samples: Vec::new(),
+            };
+            let pose = |origin| ContactPose {
+                origin,
+                axes: [x, y, z],
+            };
+            for field in [&intact, &cut, &strip] {
+                let voxel = ContactSolid {
+                    geometry: ContactGeometry::Voxels(field),
+                    pose: pose(center - y),
+                    substrate: 1,
+                };
+                let cold = ContactSolid {
+                    geometry: ContactGeometry::Source(base.source()),
+                    pose: pose(center + y),
+                    substrate: 2,
+                };
+                skipped += usize::from(!lattice().could_touch(voxel));
+                for [first, second] in [[voxel, cold], [cold, voxel]] {
+                    let exhaustive =
+                        measure_lattice(lattice(), size.iter().product(), [first, second], lo, hi);
+                    surviving += usize::from(!exhaustive.is_empty());
+                    assert_eq!(
+                        contact_patches(first, second, lo, hi, step).unwrap(),
+                        exhaustive,
+                        "case {i} at pitch {step}"
+                    );
+                }
+            }
+        }
+        assert!(
+            skipped > 0 && surviving > 0,
+            "skipped {skipped}, surviving {surviving}"
+        );
+    }
 }

@@ -83,10 +83,11 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `set_mode(mode: int) -> bool`
 - `solid_count() -> int`
 - `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`
+- `stage_publication(authored_release: bool, shape_budget: int, substrate: int, density: float, skin: float) -> bool`
 - `stats() -> Dictionary`
 - `support_waves(node_count: int, foundations: PackedInt32Array, links: PackedInt32Array, removed: PackedInt32Array) -> Array`
 - `take_fragments() -> Array`
-- `take_tiles(limit: int, collision: bool) -> Array`
+- `take_tiles(limit: int, collision: bool, reduce_planar: bool) -> Array`
 - `tiles_left() -> int`
 - `worker_stats() -> Dictionary`
 

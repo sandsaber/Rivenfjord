@@ -27,6 +27,20 @@ func _check_live_edit() -> void:
 	var expected: int = reference.solid_count()
 	var local := terrain.global_transform.affine_inverse() * actor.global_transform
 	_check(reference.stage_ground(terrain, local) and reference.ground_status(terrain) == 1, "initial collider")
+	# Paging bookkeeping changes the viewer count and storage key but
+	# leaves the resident samples and active surface intact.
+	var pin := VoxelViewer.new()
+	pin.requires_visuals = false
+	pin.requires_collisions = true
+	pin.position = actor.global_position
+	pin.view_distance = 48
+	terrain.add_child(pin)
+	_check(await _wait_ready() and reference.ground_status(terrain) == 1,
+		"adding a viewer invalidated an unchanged ground sample")
+	pin.queue_free()
+	await process_frame
+	_check(await _wait_ready() and reference.ground_status(terrain) == 1,
+		"removing a viewer invalidated retained ground data")
 	_check(reference.rebuild(true, 4, 4, 12, []), "dispatch reference split")
 	var tool := terrain.get_voxel_tool()
 	tool.channel = VoxelBuffer.CHANNEL_SDF

@@ -303,6 +303,43 @@ func newly_unsupported() -> Array[String]:
 	return queue
 
 
+# Potential descendants use the authored links, including presently
+# broken ones. A pending repair can restore one of those links.
+func affected_by(root: String) -> Dictionary:
+	var found := {root: true}
+	var queue: Array[String] = [root]
+	var i := 0
+	while i < queue.size():
+		var id := queue[i]
+		i += 1
+		for link in _by_piece.get(id, []):
+			var edge: Dictionary = _links[link]
+			var child := ids[edge.to]
+			if edge.from == _index[id] and not found.has(child):
+				found[child] = true
+				queue.append(child)
+	return found
+
+
+# Merge intersecting closures transitively. Two severed bridge piers
+# that could both decide the fate of a span must publish together.
+func release_sets(roots: Array) -> Array:
+	var sets := []
+	for id: String in roots:
+		var affected := affected_by(id)
+		var merged: Array[String] = [id]
+		for index in range(sets.size() - 1, -1, -1):
+			var other: Dictionary = sets[index]
+			for key in other.affected:
+				if affected.has(key):
+					affected.merge(other.affected)
+					merged.append_array(other.roots)
+					sets.remove_at(index)
+					break
+		sets.append({"affected": affected, "roots": merged})
+	return sets
+
+
 ## Connected components across all unsupported waves, following surviving
 ## links in either direction. A gone actor never joins two falling islands.
 func unsupported_groups() -> Array:

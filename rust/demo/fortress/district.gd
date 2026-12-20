@@ -45,6 +45,9 @@ var _saved := {}
 var _resident := true
 var _loading_error := false
 var _planned := false
+var _selected := {}
+var _affected := {}
+var _plan_generation := 0
 var _root_edits := {}
 var _committed_contacts := {}
 var _preview_started := 0
@@ -57,7 +60,7 @@ var _capacity_frames := 0
 var _publishing := false
 var _cursor := 0
 var _started_tick := 0
-var _batch_stats := {"commits": 0, "rejected": 0, "groups": 0, "largest_group": 0,
+var _batch_stats := {"max_commit_us": 0, "max_track_us": 0, "commits": 0, "rejected": 0, "groups": 0, "largest_group": 0,
 	"max_swap_us": 0, "max_queue_ticks": 0, "max_skew": 0, "last_members": []}
 var _stats := {"crushed": 0, "peak_queued": 0, "edits": 0, "collapsed": 0, "prepared": 0, "cache_hits": 0,
 	"failed": 0, "prepare_us": 0, "mesh_us": 0, "apply_us": 0, "collider_us": 0,
@@ -72,6 +75,10 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	# budget matters on foundations whose lower face follows an SDF.
 	debris.structural_bias = 0.005
 	debris.shape_budget = 128
+	# Keep the time budget, but a cheap retained mesh should not cost
+	# a quarter of the available slots for an entire frame.
+	debris.spawns_per_frame = 16
+	debris.activation_budget_us = 2600
 	add_child(citadel)
 	if not saved.is_empty() and saved.get("layout", 1) in [1, 1.0]:
 		_layout = 1
@@ -159,42 +166,37 @@ func publication_materials() -> Array:
 
 # Keep collision residency independent of the camera. Share a small set
 # of collision-only viewers across the district, including sleeping bodies.
-func _hold_ground(point: Vector3, needed: Dictionary, foundation := false) -> void:
-	var terrain := _terrain.get_ref() as VoxelLodTerrain
-	if not terrain:
-		return
-	var local := terrain.to_local(point)
-	# A wide footing and its SDF halo can straddle a chunk behind the
-	# viewer. Keep the centre within half a finest chunk while staging.
-	var side := 16.0 if foundation else 32.0
-	var cell := Vector3i((local / side).floor() * side + Vector3.ONE * (side * .5))
-	needed[cell] = true
-	if _collision_viewers.has(cell):
-		return
-	var viewer := VoxelViewer.new()
-	viewer.requires_visuals = false
-	viewer.requires_collisions = true
-	viewer.position = Vector3(cell)
-	viewer.view_distance = 48
-	terrain.add_child(viewer)
-	_collision_viewers[cell] = viewer
-
-
 func _track_ground() -> void:
 	if not _terrain or (_pending.is_empty() and debris.active_count() == 0 and _collision_viewers.is_empty()):
 		return
+	var terrain := _terrain.get_ref() as VoxelLodTerrain
+	if not terrain:
+		return
+	var local := terrain.global_transform.affine_inverse()
 	var needed := {}
 	if _resident:
 		for id: String in _pending:
 			var part := actor(id)
 			if is_instance_valid(part) and part.ground:
-				_hold_ground(part.global_position, needed, true)
-		for body in debris.members():
-			if debris.owns(body):
-				var position_m: Vector3 = body.to_global(body.center_of_mass)
-				_hold_ground(position_m, needed)
-				if not debris.physical_body(body).sleeping:
-					_hold_ground(position_m + debris.member_velocity(body) * 0.5 + Vector3.DOWN * 5, needed)
+				# Keep the entire footing and its SDF halo inside the finest LOD.
+				var p := local * part.global_position
+				needed[Vector3i((p / 16.0).floor() * 16.0) + Vector3i(8, 8, 8)] = true
+		for member in debris.members():
+			var center: Vector3 = member.to_global(member.center_of_mass)
+			var p := local * center
+			needed[Vector3i((p / 32.0).floor() * 32.0) + Vector3i(16, 16, 16)] = true
+			if not debris.physical_body(member).sleeping:
+				var next := local * (center + debris.member_velocity(member) * .5 + Vector3.DOWN * 5)
+				needed[Vector3i((next / 32.0).floor() * 32.0) + Vector3i(16, 16, 16)] = true
+	for cell: Vector3i in needed:
+		if not _collision_viewers.has(cell):
+			var viewer := VoxelViewer.new()
+			viewer.requires_visuals = false
+			viewer.requires_collisions = true
+			viewer.position = Vector3(cell)
+			viewer.view_distance = 48
+			terrain.add_child(viewer)
+			_collision_viewers[cell] = viewer
 	for cell: Vector3i in _collision_viewers.keys():
 		if not needed.has(cell):
 			if is_instance_valid(_collision_viewers[cell]):
@@ -209,6 +211,8 @@ func _exit_tree() -> void:
 
 func _invalidate_plan() -> void:
 	_graph.discard_preview()
+	_selected.clear()
+	_affected.clear()
 	_root_edits = {}
 	_preview_started = 0
 	if not _ready_ids.is_empty():
@@ -222,8 +226,16 @@ func _schedule(id: String) -> void:
 	if _pending.is_empty():
 		_started_tick = Engine.get_physics_frames()
 	if not _in_flight.has(id) or not actor(id).release_only():
-		_invalidate_plan()
-		_in_flight.erase(id)
+		if _selected.has(id):
+			if not actor(id).field_ready():
+				_invalidate_plan()
+		elif not _selected.is_empty() and not _pending.has(id):
+			for key in _graph.affected_by(id):
+				if _affected.has(key):
+					_invalidate_plan()
+					break
+		if _in_flight.erase(id):
+			_invalidate_plan()
 	if not _pending.has(id):
 		_pending[id] = true
 		_times[id] = Time.get_ticks_usec()
@@ -288,6 +300,11 @@ func _dress(id: String) -> void:
 	Attachments.attach(actor(id), bodies)
 
 
+func published_fragments() -> int:
+	# Monotonic within a wave even if a separate brush removes debris.
+	return _stats.collapsed
+
+
 func _count_parts(parts: Array) -> void:
 	_stats.collapsed += parts.size()
 
@@ -350,17 +367,22 @@ func _pump() -> void:
 	var start := Time.get_ticks_usec()
 	# Prioritize input when forming the queue. Every participant keeps
 	# its current colliders until the district commits the complete set.
+	var priority: Array[String] = []
 	var order: Array[String] = []
 	var colliders: Array[String] = []
 	var later: Array[String] = []
 	for id: String in _pending:
 		var part := actor(id)
 		if not is_instance_valid(part) or not part.is_inside_tree() or part.is_queued_for_deletion():
+			if not _selected.has(id):
+				_invalidate_plan()
 			_reject("A participating actor left the scene")
 			return
 		if part.held():
 			continue
-		if not part.is_eager():
+		if _selected.has(id):
+			priority.append(id)
+		elif not part.is_eager():
 			later.append(id)
 		elif part.is_colliding():
 			colliders.append(id)
@@ -371,9 +393,14 @@ func _pump() -> void:
 	# A long mobile frame can have no spare time according to the display
 	# interval. Rotate through the ready jobs and guarantee bounded progress.
 	var offset := _cursor % maxi(1, order.size())
-	for i in order.size():
-		var id: String = order[(i + offset) % order.size()]
-		_cursor = (i + offset + 1) % order.size()
+	for i in priority.size() + order.size():
+		var id: String
+		if i < priority.size():
+			id = priority[i]
+		else:
+			var j := (i - priority.size() + offset) % order.size()
+			id = order[j]
+			_cursor = j + 1
 		var part := actor(id)
 		part.advance_work()
 		if not part.is_busy():
@@ -398,7 +425,8 @@ func _pump() -> void:
 			_ground_edits.erase(id)
 			if not _graph.is_gone(id):
 				part.recheck_ground()
-	_plan_handoff()
+	if not _pending.is_empty() or _recheck or not _falling.is_empty():
+		_plan_handoff()
 
 
 func _forget_plan() -> void:
@@ -412,15 +440,19 @@ func _forget_plan() -> void:
 
 
 func _reject(reason: String) -> void:
+	# Leave independent user requests and their reserved bodies alone.
+	# Failure before selection still invalidates the whole provisional set.
+	var rejected := _selected.keys() if not _selected.is_empty() else _pending.keys()
 	_invalidate_plan()
-	for id: String in _pending:
+	for id: String in rejected:
 		var part := actor(id)
 		if is_instance_valid(part) and part.is_inside_tree():
 			part.cancel_publication()
-	_pending.clear()
-	_times.clear()
-	_crushing = ""
-	_recheck = false
+		_pending.erase(id)
+		_times.erase(id)
+		if _crushing == id:
+			_crushing = ""
+	_recheck = not _pending.is_empty()
 	_forget_plan()
 	_batch_stats.rejected += 1
 	failed.emit(reason)
@@ -442,15 +474,45 @@ func _prepare_groups() -> void:
 		_groups_ready = status == 1
 
 
+func _select_inputs() -> bool:
+	if not _selected.is_empty() or _pending.is_empty():
+		return true
+	# After a repair, first reconcile all work that is already reserved.
+	var sets := _graph.release_sets(_pending.keys())
+	for group: Dictionary in sets:
+		# A terrain revision or repair can reopen a prepared component.
+		# Revalidate its own reserved descendants, not unrelated inputs.
+		if not _in_flight.is_empty() and not group.affected.has(_in_flight.keys()[0]):
+			continue
+		var ready := true
+		for id: String in group.roots:
+			if not actor(id).field_ready():
+				ready = false
+				break
+		if ready:
+			_affected = group.affected
+			for id: String in group.roots:
+				_selected[id] = true
+			return true
+	return false
+
+
 func _plan_handoff() -> void:
 	if not _ready_ids.is_empty():
 		_prepare_groups()
 		return
+	if not _select_inputs():
+		return
 	var roots := {}
 	var generation := _generation
-	for id: String in _pending.keys():
+	var slots := MAX_JOBS
+	for id: String in _selected.keys():
 		var part := actor(id)
-		if not part.held():
+		if not part.field_ready():
+			if _in_flight.has(id):
+				slots -= 1
+				continue
+			_invalidate_plan()
 			return
 		if not part.refresh_ground():
 			_invalidate_plan()
@@ -462,6 +524,7 @@ func _plan_handoff() -> void:
 			_reject("No room for the complete fracture. The previous structure was retained.")
 			return
 	if not _planned:
+		_plan_generation = generation
 		_falling.clear()
 		var needed := {}
 		if _preview_started == 0:
@@ -477,10 +540,14 @@ func _plan_handoff() -> void:
 				needed[id] = true
 				if not _pending.has(id):
 					_falling.append(id)
+				elif not _selected.has(id):
+					_invalidate_plan()
+					return
 		for id: String in _in_flight.keys():
 			if not needed.has(id):
 				actor(id).cancel_publication()
 				_in_flight.erase(id)
+				_selected.erase(id)
 				_pending.erase(id)
 				_times.erase(id)
 		_planned = true
@@ -489,15 +556,16 @@ func _plan_handoff() -> void:
 	if not _falling.is_empty():
 		# Every dependent needs at least one slot. Never evict existing
 		# material or leave an impossible reservation blocking the queue.
-		if _falling.size() > debris.available_count():
+		if _falling.size() + MAX_JOBS - slots > debris.available_count():
 			_capacity_frames += 1
 			if _falling.size() > debris.max_bodies or _capacity_frames >= 3:
 				_reject("Insufficient debris capacity for the connected structure")
 			return
-		for i in mini(_falling.size(), MAX_JOBS):
+		for i in mini(_falling.size(), maxi(0, slots)):
 			var id: String = _falling.pop_front()
 			_in_flight[id] = true
-			if not actor(id).release_supports(generation):
+			_selected[id] = true
+			if not actor(id).release_supports(_plan_generation):
 				_reject("Could not stage " + id)
 				return
 		return
@@ -508,10 +576,13 @@ func _plan_handoff() -> void:
 		if _overloads.is_empty() and not _waiting_slots:
 			_generation = 0
 		return
+	for id: String in _selected:
+		if not actor(id).held():
+			return
 	_batches.clear()
 	# Authored order makes assembly membership independent of worker order.
 	for id in _graph.ids:
-		if _pending.has(id):
+		if _selected.has(id):
 			_ready_ids.append(id)
 			if actor(id).reservation():
 				_batches[id] = actor(id).reservation()
@@ -577,6 +648,7 @@ func _commit_handoff() -> void:
 				_times.erase(id)
 	_committed_contacts.clear()
 	_publishing = false
+	_batch_stats.max_commit_us = maxi(_batch_stats.max_commit_us, Time.get_ticks_usec() - start)
 
 
 # Recompute the support graph after a wave, then scan only changed volumes
@@ -607,7 +679,6 @@ func _assess_loads() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_track_ground()
 	_commit_handoff()
 	if not _resident or _restoring or _recheck or not _pending.is_empty() or not _falling.is_empty():
 		return
@@ -636,6 +707,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	# Terrain consumes viewer changes in its process update. During
+	# physics catch-up only the latest set can reach that update.
+	var started := Time.get_ticks_usec()
+	_track_ground()
+	_batch_stats.max_track_us = maxi(_batch_stats.max_track_us, Time.get_ticks_usec() - started)
 	if _resident and is_busy():
 		_pump()
 

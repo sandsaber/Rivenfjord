@@ -30,6 +30,9 @@ signal secondary_hit(source_id: String, target_id: String, generation: int)
 class Batch:
 	var jobs: Array[Dictionary] = []
 	var bodies: Array[Body] = []
+	var installing: Body
+	var priority := false
+	var rebuilding := false
 	var cancelled := false
 
 	func ready() -> bool:
@@ -98,6 +101,7 @@ var _contact_slots := 0
 var _contacts := {}
 var _secondary_hits := 0
 var _batches: Array[Batch] = []
+var _priority_turns := 0
 var _staged := 0
 var _active: Array[Body] = []
 var _assemblies: Array[Assembly] = []
@@ -231,6 +235,7 @@ func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generat
 			or not State.valid_pose(actor.global_transform):
 		return null
 	var batch := Batch.new()
+	batch.priority = actor.has_method("release_only") and actor.release_only()
 	var colors := _palette(actor.material_for)
 	for part in parts:
 		if not part is Object or not is_instance_valid(part) or not part.is_class("RivenVolume") \
@@ -253,6 +258,10 @@ func cancel(batch: Batch) -> void:
 	_batches.erase(batch)
 	_staged -= batch.jobs.size()
 	batch.cancelled = true
+	if is_instance_valid(batch.installing):
+		batch.installing.retire()
+		_idle.append(batch.installing)
+		batch.installing = null
 	for body in batch.bodies:
 		body.retire()
 		_idle.append(body)
@@ -523,11 +532,13 @@ func forget(body: Body) -> void:
 		return
 	_idle.erase(body)
 	for batch in _batches.duplicate():
-		if not batch.cancelled and body in batch.bodies:
+		if not batch.cancelled and (body in batch.bodies or body == batch.installing):
 			# What was staged with it cannot publish. The owner rolls back.
 			if batch in _prepared_batches:
 				_discard_prepared(null, body)
 			batch.bodies.erase(body)
+			if body == batch.installing:
+				batch.installing = null
 			cancel(batch)
 	if body in _active:
 		if is_instance_valid(body.assembly):
@@ -557,6 +568,7 @@ func _evict() -> bool:
 
 func clear() -> void:
 	discard_groups()
+	_priority_turns = 0
 	_contacts.clear()
 	_contact_slots = 0
 	if not _pending_hit.is_empty():
@@ -589,6 +601,13 @@ func _install(job: Dictionary) -> Body:
 		if not part.rebuild(false, -1, 0, 0, []) or part.poll() != 1:
 			failed.emit(part.error_message())
 			return null
+	var body := _take_body(job)
+	body.install(part, samples, shape_budget, density, _shapes, job.get("impact_hull", false),
+		substrates.get(body.source_id, 0), structural_bias)
+	return body
+
+
+func _take_body(job: Dictionary) -> Body:
 	var body: Body
 	if _idle.is_empty():
 		body = Body.new()
@@ -602,9 +621,81 @@ func _install(job: Dictionary) -> Body:
 	body.paint = job.paint
 	body.palette = job.palette
 	body.global_transform = job.pose
-	body.install(part, samples, shape_budget, density, _shapes, job.get("impact_hull", false),
-		substrates.get(body.source_id, 0), structural_bias)
 	return body
+
+
+## Both priority classes stay FIFO. A waiting ordinary batch gets at
+## least every fourth install turn even during consecutive releases.
+func _next_batch() -> Batch:
+	var ordinary: Batch
+	var priority: Batch
+	for batch in _batches:
+		if batch.ready():
+			continue
+		if batch.priority:
+			if not priority:
+				priority = batch
+		elif not ordinary:
+			ordinary = batch
+		if ordinary and priority:
+			break
+	if priority and (not ordinary or _priority_turns < 3):
+		_priority_turns = mini(_priority_turns + 1, 3)
+		return priority
+	_priority_turns = 0
+	return ordinary
+
+
+## A batch's current body is not in bodies until its archive, uploads,
+## contact geometry and physics space are all prepared.
+func _advance_batch(batch: Batch, deadline: int) -> bool:
+	var index := batch.bodies.size()
+	var job := batch.jobs[index]
+	if not batch.installing:
+		if job.has("record"):
+			job = _decode(job.record, job.resolver)
+			if batch.cancelled:
+				return true
+			if job.is_empty():
+				cancel(batch)
+				return true
+			batch.jobs[index] = job
+			if Time.get_ticks_usec() >= deadline:
+				return false
+		var part = job.volume
+		if not batch.rebuilding and part.tiles_left() == 0 and not job.get("authored", false):
+			part.invalidate_all()
+			if not part.rebuild(threaded, -1, 0, 0, []):
+				cancel(batch)
+				failed.emit(part.error_message())
+				return true
+			batch.rebuilding = true
+		if batch.rebuilding:
+			var status: int = part.poll()
+			if status == 0:
+				return false
+			batch.rebuilding = false
+			if status != 1:
+				cancel(batch)
+				failed.emit(part.error_message())
+				return true
+		var samples: int = part.solid_count()
+		if samples <= 0:
+			cancel(batch)
+			return true
+		batch.installing = _take_body(job)
+		batch.installing.begin_install(part, samples, shape_budget, density, _shapes,
+			job.get("impact_hull", false), substrates.get(job.source_id, 0), structural_bias, true)
+		if Time.get_ticks_usec() >= deadline:
+			return false
+	while true:
+		if batch.installing.advance_install():
+			batch.bodies.append(batch.installing)
+			batch.installing = null
+			return true
+		if Time.get_ticks_usec() >= deadline:
+			return false
+	return false
 
 
 func _enable(body: Body, job: Dictionary) -> void:
@@ -642,6 +733,10 @@ func sculpt(contact: Dictionary, radius: float, add: bool) -> bool:
 	if changed <= 0:
 		return false
 	var slots := clampi(max_fragments, 0, available_count())
+	if not branch.stage_publication(false, shape_budget, substrates.get(body.source_id, 0),
+			density, 0.08 if structural_bias > 0.0 else 0.0):
+		failed.emit(branch.error_message())
+		return false
 	if not branch.rebuild(threaded, 64, slots, min_samples, []):
 		failed.emit(branch.error_message())
 		return false
@@ -767,25 +862,11 @@ func _process(delta: float) -> void:
 	var frame_start := Time.get_ticks_usec()
 	for i in maxi(1, spawns_per_frame):
 		var start := Time.get_ticks_usec()
-		var pending: Batch
-		for batch in _batches:
-			if not batch.ready():
-				pending = batch
-				break
+		var pending := _next_batch()
 		if pending:
-			var index := pending.bodies.size()
-			var job := pending.jobs[index]
-			if job.has("record"):
-				job = _decode(job.record, job.resolver)
-				if job.is_empty():
-					cancel(pending)
-					return
-				pending.jobs[index] = job
-			var body := _install(job)
-			if body:
-				pending.bodies.append(body)
-			else:
-				cancel(pending)
+			if not _advance_batch(pending, frame_start + activation_budget_us):
+				_last_install_us = Time.get_ticks_usec() - start
+				break
 		elif _queued.is_empty() or _staged + _contact_slots >= max_bodies:
 			break
 		elif _active.size() + _staged + _contact_slots >= max_bodies and not _evict():
@@ -875,5 +956,6 @@ func _trim_idle() -> void:
 	var installed := _active.size()
 	for batch in _batches:
 		installed += batch.bodies.size()
+		installed += int(is_instance_valid(batch.installing))
 	while not _idle.is_empty() and installed + _idle.size() > max_bodies:
 		_idle.pop_back().queue_free()

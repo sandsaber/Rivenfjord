@@ -212,8 +212,8 @@ def options():
     if args.template is not None and (not args.template.is_absolute() or not args.template.is_file()):
         parser.error("--template must be the absolute path of an existing Android release APK template")
     args.scenarios = args.scenarios.split(",")
-    if len(set(args.scenarios)) != len(args.scenarios) or set(args.scenarios) - set(SCENARIOS):
-        parser.error(f"Choose unique scenarios from {SCENARIOS}")
+    if len(set(args.scenarios)) != len(args.scenarios) or set(args.scenarios) - {*SCENARIOS, "debris5"}:
+        parser.error(f"Choose unique scenarios from {SCENARIOS + ('debris5',)}")
     if not (args.repeats > 0 and 1 <= args.warmup <= 60 and 3 <= args.seconds <= 7200
             and 8 <= args.endurance_seconds <= 7200):
         parser.error("Invalid repeats, warm-up (1..60) or duration (3..7200, endurance 8..7200)")
@@ -284,6 +284,8 @@ class Device:
         """What a trial changes: the clock, the battery, the frequencies, the temperatures."""
         return pairs(self.shell(r"""
 echo "time=$(date +%H:%M:%S)"
+echo "low_power=$(settings get global low_power)"
+echo "battery_saver=$(dumpsys power | sed -n 's/^ *Battery Saver is currently: *//p' | head -n 1)"
 echo "battery=$(dumpsys battery | grep -E '^  (level|temperature)' | tr -s ' \n' ' ')"
 for p in /sys/devices/system/cpu/cpufreq/policy*; do echo "$(basename $p)_khz=$(cat $p/scaling_cur_freq)"; done
 echo "thermal=$(dumpsys thermalservice 2>/dev/null | grep -o 'mValue=[0-9.-]*, mType=[0-9]*, mName=[A-Za-z_]*' | sort -u | sed -E 's/mValue=([0-9.-]*), mType=[0-9]*, mName=([A-Za-z_]*)/\2=\1/' | tr '\n' ' ')"

@@ -543,9 +543,32 @@ additions. The largest connected piece keeps the body when it splits.
 Set `lifetime = 0` to disable timed retirement. The `max_bodies` limit
 still applies. Listen to `retired(source_id, reason)` for eviction,
 expiry, destruction, or a body the game freed (`freed`). `spawns_per_frame` and `activation_budget_us` limit
-body preparation per frame. A single installation can exceed the time
-budget. A staged batch enables all its prepared bodies together. A body
+body preparation per frame. Staged members install tiles and shapes in
+steps. A single native call can still exceed the budget. A staged batch
+enables all its prepared bodies together. A body
 the game frees on its own leaves its batch and the pool with it.
+
+### Stage publication work
+
+The coordinated demo and moving-body brush call
+`volume.stage_publication(authored_release, shape_budget, substrate, density, skin)`
+before the next rebuild on a drained volume. It prepares the save delta,
+source comparison and requested debris mass and contact data on the worker.
+The largest island retained on a moving body (support mode 64) gets the
+same treatment. A changed field or different body settings force a fresh
+calculation. Godot mesh and physics resources still belong to the main thread.
+
+Pass `true` for `authored_release` only if the owner can display the
+original mesh of a whole, unchanged detached object. In that case the
+worker can omit the fragment upload and leaves the field dirty for the
+next brush. A cut, partial release or impact still publishes geometry.
+Indexed surfaces share vertices only within a material slot when all
+render attributes agree.
+
+`take_tiles(limit, true)` retains the full static collision triangles.
+`take_tiles(limit, true, true)` optionally retriangulates complete flat
+rectangles while preserving their boundary edges. Test it separately.
+Changing triangle contacts can change solver motion even on a flat wall.
 
 ### Ground a foundation on streaming terrain
 

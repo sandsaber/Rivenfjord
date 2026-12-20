@@ -68,8 +68,8 @@ def options():
         parser.error("--check-host requires competing process checks")
     args.scenarios = args.scenarios.split(",")
     args.resolutions = args.resolutions.split(",")
-    if len(set(args.scenarios)) != len(args.scenarios) or set(args.scenarios) - {*SCENARIOS, "legacy"}:
-        parser.error(f"Choose unique scenarios from {SCENARIOS + ('legacy',)}")
+    if len(set(args.scenarios)) != len(args.scenarios) or set(args.scenarios) - {*SCENARIOS, "legacy", "debris5"}:
+        parser.error(f"Choose unique scenarios from {SCENARIOS + ('legacy', 'debris5')}")
     if len(set(args.resolutions)) != len(args.resolutions) or not all(
             re.fullmatch(r"[1-9]\d{2,4}x[1-9]\d{2,4}", size) for size in args.resolutions):
         parser.error("Use unique WIDTHxHEIGHT resolutions")

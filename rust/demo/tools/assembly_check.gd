@@ -2,16 +2,21 @@ extends SceneTree
 ## Release two adjacent sources on the same physics boundary, retaining their
 ## own samples, shape hits, mass properties and reversible rigid motion.
 const Pool = preload("res://addons/rivenfjord/debris.gd")
+const Body = preload("res://addons/rivenfjord/debris_body.gd")
 const Assembly = preload("res://addons/rivenfjord/debris_assembly.gd")
 const State = preload("res://addons/rivenfjord/debris_state.gd")
 
 class Source extends Node3D:
 	var layer := 8
 	var material_id := 1
+	var released := false
 	var volume
 
 	func material_for(_slot: int) -> Material:
 		return null
+
+	func release_only() -> bool:
+		return released
 
 var pool := Pool.new()
 var sources := {}
@@ -60,8 +65,146 @@ func _wait() -> void:
 		await process_frame
 
 
+func _shape_count(body: RigidBody3D) -> int:
+	var total := 0
+	for owner in body.get_shape_owners():
+		total += body.shape_owner_get_shape_count(owner)
+	return total
+
+
+func _heavy_field(source: Source):
+	var field = source.volume.fork_edit()
+	_check(field.edit(0, 0, Vector3.ZERO, Vector3.ONE * 1.15, Vector3.ZERO, 1, null) > 0
+		and field.rebuild(false, -1, 0, 0, []) and field.poll() == 1, "bake heavy fragmented section")
+	return field
+
+
+func _check_staged_install() -> void:
+	pool.max_bodies = 4
+	pool.activation_budget_us = 1
+	pool.spawns_per_frame = 1
+	var heavy := _source("heavy", Vector3(6, 4, 4), Vector3(30, 20, 0), 0)
+	var field = _heavy_field(heavy)
+	var tiles: int = field.tiles_left()
+	var batch = pool.stage([field], heavy, "heavy", 0)
+	while not batch.installing and not batch.ready():
+		await process_frame
+	var partial: RigidBody3D = batch.installing
+	_check(partial and not batch.ready() and partial.freeze and not partial.visible
+		and not PhysicsServer3D.body_get_space(partial.get_rid()).is_valid()
+		and pool.active_count() == 0 and pool.available_count() == 3,
+		"partial member owns one hidden reservation outside physics space")
+	if not partial:
+		pool.cancel(batch)
+		return
+	while field.tiles_left() == tiles and not batch.ready():
+		await process_frame
+	_check(field.tiles_left() > 0 and field.tiles_left() < tiles and not pool.publish(batch),
+		"tile upload spans frames and cannot publish partial geometry")
+	pool.cancel(batch)
+	_check(batch.cancelled and partial.volume == null and pool.available_count() == 4
+		and PhysicsServer3D.body_get_space(partial.get_rid()) == root.world_3d.space,
+		"cancel returns the partially installed body and its slot")
+	field = _heavy_field(heavy)
+	var expected: Dictionary = field.mass_boxes(pool.shape_budget, false, 0, pool.density,
+		minf(0.08, field.actual_pitch() * 0.32))
+	_check(expected.boxes.size() > 1, "heavy fixture needs multiple shapes")
+	batch = pool.stage([field], heavy, "heavy", 0)
+	while not batch.installing and not batch.ready():
+		await process_frame
+	var body: RigidBody3D = batch.installing
+	_check(body == partial, "reuse the cancelled body for the next install")
+	if not body:
+		pool.cancel(batch)
+		return
+	while _shape_count(body) == 0 and not batch.ready():
+		await process_frame
+	_check(not batch.ready() and _shape_count(body) < expected.boxes.size()
+		and not PhysicsServer3D.body_get_space(body.get_rid()).is_valid(),
+		"multi-shape geometry remains unpublished while owners are installed")
+	while not batch.ready():
+		await process_frame
+	_check(PhysicsServer3D.body_get_space(body.get_rid()) == root.world_3d.space
+		and _shape_count(body) == expected.boxes.size() and field.tiles_left() == 0,
+		"complete member reattaches with every tile and collider")
+	var actual := []
+	for owner in body.get_shape_owners():
+		for i in body.shape_owner_get_shape_count(owner):
+			var shape := body.shape_owner_get_shape(owner, i) as BoxShape3D
+			var p := body.shape_owner_get_transform(owner).origin
+			actual.append(AABB(p - shape.size * 0.5, shape.size))
+	var exact: bool = actual.size() == expected.boxes.size()
+	for i in mini(actual.size(), expected.boxes.size()):
+		exact = exact and actual[i].is_equal_approx(expected.boxes[i])
+	_check(exact and body.mass > 0.0, "time-sliced owners preserve the exact box layout")
+	await physics_frame
+	var ray := PhysicsRayQueryParameters3D.create(body.to_global(Vector3(2, 0, 4)),
+		body.to_global(Vector3(2, 0, 0)), heavy.layer)
+	_check(root.world_3d.direct_space_state.intersect_ray(ray).is_empty() and pool.publish(batch),
+		"ready body stays noncolliding until publication")
+	await physics_frame
+	ray.from = body.to_global(Vector3(2, 0, 4))
+	ray.to = body.to_global(Vector3(2, 0, 0))
+	_check(pool.member_at_contact(root.world_3d.direct_space_state.intersect_ray(ray)) == body,
+		"published body has a physical ray hit")
+	_check(pool.snapshot()[0].delta == Marshalls.raw_to_base64(field.delta()), "staged archive preserves the exact volume")
+	pool.clear()
+	batch = pool.stage([_heavy_field(heavy)], heavy, "heavy", 0)
+	while not batch.installing and not batch.ready():
+		await process_frame
+	if batch.installing:
+		batch.installing.free()
+	_check(batch.cancelled and pool.available_count() == 4 and not pool.is_busy(),
+		"freeing a partially installed member cancels its reservation")
+	field = _heavy_field(heavy)
+	batch = pool.stage([field], heavy, "heavy", 0)
+	while not batch.installing and not batch.ready():
+		await process_frame
+	pool.clear()
+	_check(batch.cancelled and pool.available_count() == 4 and not pool.is_busy(),
+		"clear cancels a partially installed member")
+	batch = pool.stage([_heavy_field(heavy)], heavy, "heavy", 0)
+	while not batch.installing and not batch.ready():
+		await process_frame
+	root.remove_child(pool)
+	pool.clear()
+	root.add_child(pool)
+	_check(batch.cancelled and pool.available_count() == 4 and not pool.is_busy(),
+		"pool exit and reentry cancels partial preparation safely")
+
+
+func _check_priority() -> void:
+	pool.max_bodies = 4
+	sources.b.released = true
+	var ordinary_a = _stage("a")
+	var priority_a = _stage("b")
+	var ordinary_b = _stage("a")
+	var priority_b = _stage("b")
+	_check(priority_a.priority and not ordinary_a.priority and pool._next_batch() == priority_a
+		and pool._next_batch() == priority_a and pool._next_batch() == priority_a
+		and pool._next_batch() == ordinary_a, "release priority is FIFO and an ordinary batch gets the fourth turn")
+	pool.cancel(priority_a)
+	_check(pool._next_batch() == priority_b, "next release follows priority FIFO")
+	pool.cancel(priority_b)
+	_check(pool._next_batch() == ordinary_a, "older ordinary batch remains first")
+	pool.cancel(ordinary_a)
+	_check(pool._next_batch() == ordinary_b, "next ordinary batch follows FIFO")
+	pool.cancel(ordinary_b)
+	sources.b.released = false
+	pool.clear()
+
+
 func _run() -> void:
 	create_timer(15.0).timeout.connect(func(): quit(2))
+	var stave := AABB(Vector3(-0.25, -2, 0.5), Vector3(0.5, 4, 0.5))
+	var corners := PackedVector3Array()
+	for i in 8:
+		corners.append(stave.get_endpoint(7 - i))
+	_check(Body._exact_source_box(corners) == stave, "exact off-centre timber box")
+	corners[0] += Vector3(0.001, 0, 0)
+	_check(not Body._exact_source_box(corners).has_volume(), "retain the hull for a skewed corner")
+	corners[0] = corners[1]
+	_check(not Body._exact_source_box(corners).has_volume(), "retain the hull for a missing corner")
 	Engine.physics_ticks_per_second = 60
 	root.add_child(pool)
 	pool.max_bodies = 2
@@ -78,6 +221,11 @@ func _run() -> void:
 		await process_frame
 	await physics_frame
 	var members := [first.bodies[0], second.bodies[0]]
+	var part: RigidBody3D = members[0]
+	var shape := part.shape_owner_get_shape(part.get_shape_owners()[0], 0)
+	var native_boxes := root.world_3d.direct_space_state.get_class() == "GodotPhysicsDirectSpaceState3D"
+	_check((shape is BoxShape3D if native_boxes else shape is ConvexPolygonShape3D),
+		"rectangular contacts use the tested backend shape")
 	_check(pool.can_publish_all([first, second]) and not pool.can_publish_all([first, first]), "validate atomic batch")
 	_check(not pool.publish_all([first, second], [[members[0], members[0]]]) and pool.active_count() == 0,
 		"reject invalid group without publishing")
@@ -217,5 +365,7 @@ func _run() -> void:
 		"freeing staged member rolls back group without cancelling unrelated batch")
 	pool.cancel(second)
 	_check(pool.available_count() == 2 and not pool.is_busy(), "all staged reservations released")
+	_check_priority()
+	await _check_staged_install()
 	print("ASSEMBLY ", "FAIL" if broken else "PASS")
 	quit(int(broken))

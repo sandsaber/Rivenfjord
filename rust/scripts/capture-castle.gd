@@ -1,5 +1,6 @@
 extends SceneTree
-## Capture the medium profile at 60 physics ticks/s. Use a fresh directory.
+## Capture at 60 physics ticks/s. Use a fresh directory. Append --high
+## for full detail and --cold to include preparation after the cuts.
 ## Example from rust/
 ## godot --path demo --fixed-fps 60 --resolution 1920x1080 --audio-driver Dummy \
 ##     --script "$PWD/scripts/capture-castle.gd" -- /tmp/castle-frames
@@ -27,7 +28,7 @@ func _run() -> void:
 		return
 	var world = World.instantiate()
 	world.set_meta("test_controls", true)
-	world.args = PackedStringArray(["--profile=medium"])
+	world.args = PackedStringArray(["--profile=high" if args.has("--high") else "--profile=medium"])
 	root.add_child(world)
 	world.demo_mode = "capture"
 	var fort = world.fortress
@@ -42,9 +43,10 @@ func _run() -> void:
 	world.hud.hud_hidden = true
 	world.explorer.camera.fov = 49
 	world.explorer.place(Vector3(-21, 43, -116), Vector3(-55, 29, -65))
-	for id in Bench.SUPPORTS:
-		if not fort.actor(id).prepare():
-			_failed = true
+	if not args.has("--cold"):
+		for id in Bench.SUPPORTS:
+			if not fort.actor(id).prepare():
+				_failed = true
 	for i in 120:
 		await process_frame
 	while fort.is_busy() and Time.get_ticks_msec() < deadline:
@@ -62,6 +64,9 @@ func _run() -> void:
 					_failed = true
 		await RenderingServer.frame_post_draw
 		var frame := root.get_texture().get_image()
+		if i == 0:
+			print("CAPTURE frames=", FRAMES, " size=", frame.get_size(), " profile=", world.profile,
+				" cold=", args.has("--cold"))
 		if Engine.get_physics_frames() != start + i or frame.save_jpg(output.path_join("%04d.jpg" % i), .96) != OK:
 			printerr("Capture failed at frame ", i)
 			world.stop(1)
