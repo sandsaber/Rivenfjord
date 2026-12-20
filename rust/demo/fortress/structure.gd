@@ -41,6 +41,14 @@ var _states := {}
 var _preview: Preview
 
 
+static func valid_pattern(saved: Dictionary) -> bool:
+	if not saved.has("fracture_version") and not saved.has("fracture_seed"):
+		return true
+	var value = saved.get("fracture_seed")
+	return saved.get("fracture_version") in [1, 1.0] and typeof(value) in [TYPE_INT, TYPE_FLOAT] \
+		and is_finite(value) and value >= 0 and value <= 0xffffffff and value == int(value)
+
+
 ## The district owns immutable authored meshes. Keep the identity check
 ## separate from graph state so an edited field never becomes a template.
 func preparation_source(mesh: Mesh, scale: Vector3, id: String) -> RivenVolume:
@@ -75,7 +83,7 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 		_original.append(volume * RivenVolume.material_density_scale(material))
 		var scale := part.global_transform.basis.get_scale()
 		var pose := part.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / scale), Vector3.ZERO)
-		_cold[key] = [RivenVolume.contact_source(part.mesh, scale, CONTACT_PITCH), pose, material]
+		_cold[key] = [RivenVolume.contact_source(part.mesh, scale, CONTACT_PITCH), pose, material, part.global_transform * part.get_aabb().get_center()]
 		_sources[key] = [part.mesh.get_instance_id(), scale]
 		var invalidate := _mesh_changed.bind(key, part.mesh.get_instance_id())
 		if not part.mesh.changed.is_connected(invalidate):
@@ -119,14 +127,16 @@ func _snapshot(actor: Node3D) -> Array:
 	var snapshot = actor.volume.contact_snapshot()
 	if not snapshot:
 		return []
-	return [snapshot, actor.global_transform, actor.substrate()]
+	var distribution: Vector4 = snapshot.mass_center(actor.substrate())
+	var local := Vector3(distribution.x, distribution.y, distribution.z)
+	return [snapshot, actor.global_transform, actor.substrate(), actor.global_transform * local, distribution.w]
 
 
 func _install(id: String, actor: Node3D) -> void:
 	var state := _snapshot(actor)
 	if state.is_empty():
 		return
-	_relative_masses[_index[id]] = state[0].relative_mass(state[2])
+	_relative_masses[_index[id]] = state[4]
 	_states[id] = state
 	if state[0].solid_count() == 0:
 		_removed[id] = true
@@ -224,7 +234,7 @@ func stage_preview(changes: Dictionary, budget_us: int) -> bool:
 			discard_preview()
 			return false
 		_preview.states[id] = state
-		_preview.masses[_index[id]] = state[0].relative_mass(state[2])
+		_preview.masses[_index[id]] = state[4]
 		if state[0].solid_count() == 0:
 			_preview.removed[id] = true
 		else:
@@ -291,14 +301,32 @@ func _surviving_links() -> PackedInt32Array:
 	return _surviving_links_for(_relative_masses, {})
 
 
-func carried(density: float) -> Dictionary:
-	var masses := _relative_masses.duplicate()
-	for i in masses.size():
-		masses[i] *= density
-	var loads := RivenVolume.carried_loads(masses, _surviving_links())
+# Only committed contacts enter the gravity solve. Each patch can carry
+# compressive load at its centroid. A void or an unloaded piece carries none.
+func reactions(density: float) -> Dictionary:
+	var members := PackedVector4Array()
+	for i in ids.size():
+		var p: Vector3 = _states[ids[i]][3]
+		members.append(Vector4(p.x, p.y, p.z, _relative_masses[i] * density))
+	var pairs := PackedInt32Array()
+	var patches := PackedVector4Array()
+	for edge in _links:
+		for patch: Dictionary in edge.patches:
+			var p: Vector3 = patch.centroid
+			pairs.append(edge.from)
+			pairs.append(edge.to)
+			patches.append(Vector4(p.x, p.y, p.z, patch.area))
+	var loads := RivenVolume.bearing_reactions(members, pairs, patches)
 	var result := {}
 	for i in loads.size():
 		result[ids[i]] = loads[i]
+	return result
+
+
+func carried(density: float) -> Dictionary:
+	var result := reactions(density)
+	for id in result:
+		result[id] = result[id].w
 	return result
 
 

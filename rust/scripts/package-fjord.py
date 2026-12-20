@@ -49,6 +49,7 @@ def verify(archive, jolt=False):
             (["--fixed-fps", "60", "--script", "res://tools/ground_contact_check.gd"], "GROUND CONTACT PASS"),
             (["--script", "res://tools/workers_check.gd"], "WORKERS PASS"),
             (["--script", "res://tools/load_check.gd"], "LOAD PASS"),
+            (["--fixed-fps", "60", "--script", "res://tools/stress_check.gd"], "STRESS PASS"),
             (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
             (["--script", "res://tools/import_check.gd", "--",
               str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),

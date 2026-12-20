@@ -52,6 +52,12 @@ var _restore_bodies: Array = []
 var _restore_batch: Debris.Batch
 var _generation := 0
 var _crushing := ""
+var _world_seed := 0
+var _pattern_seed := 0
+var _load_queue: Array[String] = []
+var _loads := {}
+var _next_overloads := {}
+var _last_failure := {}
 var _saved := {}
 var _resident := true
 var _loading_error := false
@@ -82,6 +88,7 @@ var _stats := {"crushed": 0, "peak_queued": 0, "edits": 0, "collapsed": 0, "prep
 
 
 func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodTerrain = null) -> void:
+	_world_seed = generator.seed & 0xffffffff
 	if terrain:
 		_terrain = weakref(terrain)
 		debris.terrain_mask = terrain.get_collision_layer()
@@ -149,6 +156,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.max_fragments = 4
 	part.debris_pool = debris
 	part.debris_source_id = id
+	part.pattern_seed = maxi(1, (id.hash() ^ _pattern_seed) & 0xffffffff)
 	part.scheduled.connect(_schedule.bind(id))
 	part.prepared.connect(_prepared.bind(id))
 	part.changed.connect(_published.bind(id))
@@ -244,6 +252,12 @@ func _invalidate_plan() -> void:
 
 
 func _schedule(id: String) -> void:
+	if not _load_queue.is_empty():
+		# A new publication will supply a coherent replacement graph.
+		_load_queue.clear()
+		_next_overloads.clear()
+		_loads.clear()
+		_recheck = true
 	if _pending.is_empty():
 		_started_tick = Engine.get_physics_frames()
 		_burst_frame = Engine.get_process_frames() if not _restoring and _in_flight.is_empty() else -1
@@ -299,6 +313,8 @@ func _published(id: String) -> void:
 	_generation = maxi(_generation, part.last_generation)
 	if _crushing == id:
 		_stats.crushed += 1
+		_last_failure = _ratios.get(id, {}).duplicate()
+		_last_failure["source"] = id
 		_crushing = ""
 	_in_flight.erase(id)
 	if not _committed_contacts.erase(id):
@@ -355,13 +371,14 @@ func owns(body: Variant) -> bool:
 
 
 func is_busy() -> bool:
-	return _publishing or _restoring or _recheck or not _ground_edits.is_empty() or not _overloads.is_empty() or not _pending.is_empty() or not _falling.is_empty() \
+	return _publishing or _restoring or _recheck or not _load_queue.is_empty() or not _ground_edits.is_empty() or not _overloads.is_empty() or not _pending.is_empty() or not _falling.is_empty() \
 		or not _in_flight.is_empty() or debris.is_busy()
 
 
 func stats() -> Dictionary:
 	var output := _stats.duplicate()
 	output.handoff = _batch_stats.duplicate(true)
+	output.last_failure = _last_failure.duplicate()
 	output.merge({"overloaded": _overloads.size(), "active_bodies": debris.active_count(), "queued": _pending.size() + _falling.size(),
 		"edited": _edited.size(), "resident": _resident, "debris": debris.stats()})
 	return output
@@ -431,6 +448,10 @@ func _pump() -> void:
 		var part := actor(id)
 		part.advance_work(collect)
 		if not part.is_busy():
+			# A terrain stamp may leave the entire fault embedded. An empty
+			# result publishes nothing and must not tag a later brush edit.
+			if _crushing == id:
+				_crushing = ""
 			_pending.erase(id)
 			_times.erase(id)
 		# Every actor publishing in this frame gets its share of the budget,
@@ -634,7 +655,7 @@ func _plan_handoff() -> void:
 		_forget_plan()
 		if cascading:
 			_assess_loads()
-		if _overloads.is_empty() and not _waiting_slots:
+		if _load_queue.is_empty() and _overloads.is_empty() and not _waiting_slots:
 			_generation = 0
 		return
 	for id: String in _selected:
@@ -712,59 +733,88 @@ func _commit_handoff() -> void:
 	_batch_stats.max_commit_us = maxi(_batch_stats.max_commit_us, Time.get_ticks_usec() - start)
 
 
-# Recompute the support graph after a wave, then scan only changed volumes
-# or those whose carried mass changed. Physics ticks only age overloaded posts.
+# Recompute the contact resultants once per settled wave. Carry a bounded
+# number of uncached sections over to the next tick. Publish only a complete
+# set, so actor order never gives the first pier an extra head start.
 func _assess_loads() -> void:
-	var loads := _graph.carried(debris.density)
-	var next := {}
-	for id: String in _edited:
+	_loads = _graph.reactions(debris.density)
+	_next_overloads.clear()
+	_load_queue.assign(_edited.keys())
+	_load_queue.sort()
+	_load_queue.reverse()
+	_continue_loads()
+
+
+func _continue_loads() -> void:
+	var budget := 4
+	while not _load_queue.is_empty() and budget > 0:
+		var id: String = _load_queue.pop_back()
 		var part := actor(id)
-		if _graph.is_gone(id) or not loads.has(id):
+		if _graph.is_gone(id) or not _loads.has(id) or not part:
 			_ratios.erase(id)
 			continue
-		var carried: float = loads[id]
+		var force: Vector4 = _loads[id]
+		var point := part.to_local(Vector3(force.x, force.y, force.z))
 		var revision: int = part.volume.revision()
 		var cached: Dictionary = _ratios.get(id, {})
-		if cached.is_empty() or cached.revision != revision or cached.kg != carried \
-				or cached.material != part.substrate() or cached.density != debris.density:
-			cached = {"revision": revision, "kg": carried, "ratio": part.load_ratio(carried),
-				"material": part.substrate(), "density": debris.density}
+		if cached.is_empty() or cached.revision != revision or cached.kg != force.w \
+				or cached.point != point or cached.material != part.substrate() or cached.density != debris.density:
+			budget -= 1
+			cached = part.volume.section_stress(part.substrate(), debris.density_for(id), force.w, point)
+			if cached.is_empty():
+				_ratios.erase(id)
+				_failure("Invalid section load on " + id)
+				continue
+			cached.merge({"revision": revision, "kg": force.w, "point": point,
+				"material": part.substrate(), "density": debris.density})
 			_ratios[id] = cached
 		if cached.ratio <= 1.0:
 			continue
 		var delay := clampf(0.65 / sqrt(cached.ratio - 1.0), 0.18, 1.2)
-		if _overloads.has(id):
-			delay = minf(delay, _overloads[id].remaining)
-		next[id] = {"kg": carried, "remaining": delay}
-	_overloads = next
+		var strain := 0.0
+		if _overloads.has(id) and _overloads[id].row == cached.row:
+			strain = _overloads[id].strain
+		_next_overloads[id] = {"kg": force.w, "point": point, "row": cached.row, "strain": strain, "delay": delay}
+	if _load_queue.is_empty():
+		_overloads = _next_overloads
+		_next_overloads = {}
+		_loads.clear()
+		if _overloads.is_empty() and not _waiting_slots:
+			_generation = 0
 
 
 func _physics_process(delta: float) -> void:
 	_commit_handoff()
 	if not _resident or _restoring or _recheck or not _pending.is_empty() or not _falling.is_empty():
 		return
+	if not _load_queue.is_empty():
+		_continue_loads()
+		return
 	if _waiting_slots and debris.available_count() >= _waiting_slots:
 		_waiting_slots = 0
 		_recheck = true
 		return
+	# All overloaded sections age together. Submit at most one fracture
+	# before the contact graph is measured again, in stable source order.
+	var selected := ""
 	for id: String in _overloads:
 		var item: Dictionary = _overloads[id]
-		item.remaining -= delta
-		if item.remaining > 0.0:
-			continue
-		var part := actor(id)
-		# Reserve room for the crushed layer plus unsupported islands.
-		# At capacity, allow saves and check again when space opens up.
-		if debris.available_count() < 3 + part.max_fragments:
-			_waiting_slots = 3 + part.max_fragments
-			_overloads.clear()
-			return
-		_overloads.erase(id)
-		_crushing = id
-		if not part.crush_overload(item.kg, _generation):
-			_crushing = ""
-			_recheck = true
+		item.strain += delta / item.delay
+		if item.strain >= 1.0 and (selected.is_empty() or item.strain > _overloads[selected].strain):
+			selected = id
+	if selected.is_empty():
 		return
+	var part := actor(selected)
+	if debris.available_count() < 3 + part.max_fragments:
+		_waiting_slots = 3 + part.max_fragments
+		_overloads.clear()
+		return
+	var failure: Dictionary = _overloads[selected]
+	_overloads.erase(selected)
+	_crushing = selected
+	if not part.crush_overload(failure.kg, _generation, failure.point):
+		_crushing = ""
+		_recheck = true
 
 
 ## Optional, only during initial loading. Populate the shared Rust template
@@ -816,7 +866,7 @@ func snapshot() -> Dictionary:
 		if data.is_empty():
 			return {}
 		objects[id] = data
-	return {"version":1, "layout":_layout, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
+	return {"version":1, "layout":_layout, "fracture_version":1, "fracture_seed":_pattern_seed, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
 
 
 func _resolve(id: String) -> Dictionary:
@@ -827,7 +877,7 @@ func _resolve(id: String) -> Dictionary:
 
 
 func restore(saved: Dictionary) -> bool:
-	if is_busy():
+	if is_busy() or not Structure.valid_pattern(saved):
 		return false
 	var generation = saved.get("generation", 0)
 	if generation not in [0, 1, 2, 3, 4, 0.0, 1.0, 2.0, 3.0, 4.0]:
@@ -844,6 +894,11 @@ func restore(saved: Dictionary) -> bool:
 	for record in bodies:
 		if not record is Dictionary or not objects.has(record.get("source_id")):
 			return false
+	_pattern_seed = int(saved.get("fracture_seed", _world_seed))
+	for id: String in _actors:
+		if is_instance_valid(_actors[id]):
+			_actors[id].pattern_seed = maxi(1, (id.hash() ^ _pattern_seed) & 0xffffffff)
+	_last_failure = {}
 	_saved = saved.duplicate(true)
 	_resident = true
 	_restoring = true

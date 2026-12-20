@@ -21,6 +21,7 @@ use voxel_core::destruction::{
     publication::{PendingTiles, TileBacklog},
     service::{BakeSource, Templates, Workers},
     source::SourceMesh,
+    stress::{bearing_loads, Bearing, Load},
     support::{
         joint_components, support_graph, SupportConfig, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
     },
@@ -46,11 +47,13 @@ enum Impact {
         end: Vector3f,
         radius: f32,
         pieces: usize,
+        pattern: Option<(u32, u8)>,
     },
     Overload {
         density: f32,
         material: i32,
         carried_kg: f32,
+        section: Option<(Vector3f, u32)>,
     },
 }
 
@@ -381,25 +384,41 @@ impl RivenVolumeGD {
                         end,
                         radius,
                         pieces,
-                    } => volume.impact_with_ground(
+                        pattern,
+                    } => volume.patterned_impact(
                         center,
                         end,
                         radius,
                         pieces,
                         min_samples as usize,
                         ground.as_ref(),
+                        pattern,
                     )?,
                     Impact::Overload {
                         density,
                         material,
                         carried_kg,
-                    } => volume.crush_material_with_ground(
-                        material,
-                        density,
-                        carried_kg,
-                        min_samples as usize,
-                        ground.as_ref(),
-                    )?,
+                        section,
+                    } => match section {
+                        Some((point, seed)) => volume.fracture_section(
+                            material,
+                            density,
+                            Load {
+                                kg: carried_kg,
+                                point,
+                            },
+                            seed,
+                            min_samples as usize,
+                            ground.as_ref(),
+                        )?,
+                        None => volume.crush_material_with_ground(
+                            material,
+                            density,
+                            carried_kg,
+                            min_samples as usize,
+                            ground.as_ref(),
+                        )?,
+                    },
                 };
             }
             let impact_pieces = parts.len();
@@ -1123,8 +1142,19 @@ impl RivenVolumeGD {
         max_fragments: i32,
         min_samples: i32,
         anchors: VarArray,
+        #[opt(default = 0)] pattern_seed: i64,
+        #[opt(default = 0)] substrate: i32,
     ) -> bool {
+        let pattern = if pattern_seed == 0 {
+            None
+        } else {
+            let (Ok(seed), Ok(id)) = (u32::try_from(pattern_seed), u8::try_from(substrate)) else {
+                return self.fail("invalid impact pattern");
+            };
+            Some((seed, id))
+        };
         let hit = Impact::Contact {
+            pattern,
             center: core(center),
             end: core(end),
             radius,
@@ -1152,7 +1182,12 @@ impl RivenVolumeGD {
         max_fragments: i32,
         min_samples: i32,
         anchors: VarArray,
+        #[opt(default = 0)] pattern_seed: i64,
+        #[opt(default = Vector3::ZERO)] point: Vector3,
     ) -> bool {
+        let Ok(seed) = u32::try_from(pattern_seed) else {
+            return self.fail("invalid fracture seed");
+        };
         if Catalogue::coast()
             .ok()
             .and_then(|table| table.material(material))
@@ -1162,6 +1197,7 @@ impl RivenVolumeGD {
             return self.fail("invalid structural material");
         };
         let request = Impact::Overload {
+            section: (seed != 0).then(|| (core(point), seed)),
             density,
             material,
             carried_kg,
@@ -1253,6 +1289,89 @@ impl RivenVolumeGD {
                     .ok()
             })
             .unwrap_or(-1.)
+    }
+
+    /// Relative mass and centroid for an edited structural member.
+    #[func]
+    fn mass_center(&self, material: i32) -> Vector4 {
+        self.volume()
+            .and_then(|v| v.material_mass_properties(material, 1.))
+            .map_or(Vector4::ZERO, |m| {
+                Vector4::new(m.center.x, m.center.y, m.center.z, m.mass_kg)
+            })
+    }
+
+    /// The binding only marshals patch coordinates and forces.
+    #[func]
+    fn bearing_reactions(
+        members: PackedVector4Array,
+        links: PackedInt32Array,
+        patches: PackedVector4Array,
+    ) -> PackedVector4Array {
+        if members.len() > MAX_SUPPORT_NODES
+            || patches.len() > MAX_SUPPORT_LINKS
+            || links.len() != 2 * patches.len()
+        {
+            return PackedVector4Array::new();
+        }
+        let bodies: Vec<_> = members
+            .as_slice()
+            .iter()
+            .map(|p| Load {
+                kg: p.w,
+                point: Vector3f::new(p.x, p.y, p.z),
+            })
+            .collect();
+        let bed: Vec<_> = links
+            .as_slice()
+            .chunks_exact(2)
+            .zip(patches.as_slice())
+            .map(|(edge, p)| Bearing {
+                support: edge[0] as usize,
+                member: edge[1] as usize,
+                point: Vector3f::new(p.x, p.y, p.z),
+                area: p.w,
+            })
+            .collect();
+        bearing_loads(&bodies, &bed)
+            .map(|loads| {
+                loads
+                    .into_iter()
+                    .map(|v| Vector4::new(v.point.x, v.point.y, v.point.z, v.kg))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn section_stress(
+        &self,
+        material: i32,
+        density: f32,
+        carried_kg: f32,
+        point: Vector3,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if let Some(s) = self.volume().and_then(|v| {
+            v.section_stress(
+                material,
+                density,
+                Load {
+                    kg: carried_kg,
+                    point: core(point),
+                },
+            )
+            .ok()
+        }) {
+            out.set("ratio", s.ratio);
+            out.set("compression", s.compression);
+            out.set("moment_nm", s.moment_nm);
+            out.set("above_kg", s.above_kg);
+            out.set("center", gd(s.center));
+            out.set("direction", gd(s.direction));
+            out.set("row", s.row);
+        }
+        out
     }
 
     #[func]

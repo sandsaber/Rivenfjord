@@ -128,6 +128,8 @@ var preparation_source: Callable
 var _slots: Array[Material] = []
 var _tiles: Tiles
 var _pending: Array[Array] = []
+# Zero preserves the original unseeded impact and axial load API.
+var pattern_seed := 0
 var _impact := {}
 var _parts: Array = []
 var _batch: Debris.Batch
@@ -240,6 +242,7 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
 	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload") \
+			or not ClassDB.class_has_method("RivenVolume", "section_stress") \
 			or not ClassDB.class_has_method("RivenVolume", "material_at") \
 			or not ClassDB.class_has_method("RivenVolume", "poll_wait") \
 			or (coordinated and not ClassDB.class_has_method("RivenVolume", "stage_publication")):
@@ -485,11 +488,14 @@ func load_ratio(carried_kg: float = 0.0) -> float:
 	return volume.load_ratio(substrate(), debris_pool.density_for(debris_source_id), carried_kg)
 
 
-func crush_overload(carried_kg: float = 0.0, generation: int = 0) -> bool:
+func crush_overload(carried_kg: float = 0.0, generation: int = 0, load_point: Variant = null) -> bool:
 	if not _visible_grid or is_busy() or not is_instance_valid(debris_pool) or support_faces < 0 \
 			or max_fragments < 1 or debris_pool.available_count(self) == 0 or not is_finite(carried_kg) or carried_kg < 0:
 		return false
-	_impact = {"carried_kg": carried_kg, "material": substrate(), "generation": clampi(generation, 0, 4)}
+	if load_point != null and (not load_point is Vector3 or not load_point.is_finite()):
+		return false
+	_impact = {"carried_kg": carried_kg, "material": substrate(), "generation": clampi(generation, 0, 4),
+		"point_local": load_point if load_point != null else Vector3.ZERO, "seed": pattern_seed if load_point != null else 0}
 	_redraw = true
 	return _advance()
 
@@ -762,10 +768,10 @@ func _dispatch(faces: int) -> bool:
 		if not is_instance_valid(_publisher):
 			return _abort("Debris destination was removed")
 		accepted = volume.rebuild_overload(_impact.material, _publisher.density_for(debris_source_id), _impact.carried_kg,
-			threaded, faces, max_fragments, min_samples, boxes)
+			threaded, faces, max_fragments, min_samples, boxes, _impact.seed, _impact.point_local)
 	else:
 		accepted = volume.rebuild_impact(to_local(_impact.point), to_local(_impact.end),
-			_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes)
+			_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes, pattern_seed, substrate())
 	if not accepted:
 		return _abort(volume.error_message())
 	_phase = Phase.MESHING
