@@ -21,10 +21,14 @@ run a command again before quoting its number elsewhere. The library of the
 demo was built from the tree of `75eb5f78` and names it: every line of the
 probe below begins `PROBE build=75eb5f78 godot=4.8-stable (arch_linux)`. The
 probe reads that from `VoxelEngine.get_version_git_hash()`, which the build
-script embeds; a cached run of that script can carry an empty hash, as the
-library of an earlier series of runs on the same sources did. Where `build=`
-prints empty, delete the `target/release/build/voxel-gdext-*/` whose
-`output` holds an empty `VOXEL_GIT_HASH` and build again.
+script embeds; a cached run of that script could carry an empty hash, as the
+library of an earlier series of runs on the same sources did. The script
+embeds an empty hash no longer: it watches the git directory a worktree's
+`.git` file points at, so a new commit rebuilds it, and where it finds no
+commit to name it embeds `not-a-git-checkout` and, inside a checkout, warns.
+Where `build=` prints neither a hash nor that marker, delete the
+`target/release/build/voxel-gdext-*/` whose `output` holds an empty
+`VOXEL_GIT_HASH` and build again.
 
 Toolchain 1.96.1, Godot 4.8.stable. Commands run from `rust/`, the Godot
 ones from the root of the repository.

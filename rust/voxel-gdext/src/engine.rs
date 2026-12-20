@@ -367,8 +367,8 @@ impl VoxelEngineGD {
         "dev".to_godot()
     }
 
-    /// The commit this engine was built from, or an empty string when it was
-    /// built from no repository.
+    /// The commit this engine was built from, or `not-a-git-checkout` when
+    /// it was built from sources no working git names a commit of.
     #[func]
     fn get_version_git_hash(&self) -> GString {
         env!("VOXEL_GIT_HASH").to_godot()

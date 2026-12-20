@@ -2525,8 +2525,8 @@ func _run_engine_checks() -> void:
 	)
 	var hash: String = VoxelEngine.get_version_git_hash()
 	_ok(
-		hash.is_empty() or (hash.length() == 40 and hash.is_valid_hex_number(false)),
-		"and the commit it was built from, when it was built from a repository: %s" % hash
+		hash.length() == 40 and hash.is_valid_hex_number(false) and hash != "not-a-git-checkout",
+		"and the commit it was built from, 40 hex digits and not the marker a build without a repository takes: %s" % hash
 	)
 	_ok(
 		not VoxelEngine.get_threaded_graphics_resource_building_enabled(),

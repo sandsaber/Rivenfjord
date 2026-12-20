@@ -11,6 +11,11 @@
 
 mod blocky_model;
 mod blocky_types;
+// The logic of `build.rs`, shared with it through a `#[path]` include there
+// and unit-tested here: this module compiles into the library only in test
+// builds.
+#[cfg(test)]
+mod build_git;
 mod debug_draw;
 mod destruction;
 mod editor;
