@@ -826,6 +826,15 @@ func _apply() -> bool:
 		return _abort("Debris handoff cancelled")
 	if not _apply_tiles() or (_batch and not _batch.ready()):
 		return true
+	# On the first uncapped stroke the intact source can cover the
+	# remaining collision work. Keep it until the hidden tiles are
+	# ready. Short slices and live edits retain progressive publication.
+	if not _visible_grid and not _batch and not _ground_input and not _input_field \
+			and _tiles.collision_left() and frame_budget_us >= apply_budget_us and frame_interval_us() == 0:
+		if _stroke_left_us() > 0:
+			_install_colliders()
+		if _tiles.collision_left():
+			return true
 	if _ground_input:
 		var status := _ground_status()
 		if status != 1:
@@ -994,18 +1003,20 @@ func notify_publication() -> bool:
 ## frame has to spare for the stroke. Answers whether any are left. The
 ## phase is entered eager and left when the last collider is built.
 func _build_colliders() -> bool:
-	var start := Time.get_ticks_usec()
-	_tiles.build_collision(_stroke_left_us())
-	var elapsed := Time.get_ticks_usec() - start
-	_enter_frame()
-	_taken_us += elapsed
-	_stats.collider_us += elapsed
+	_install_colliders()
 	if _tiles.collision_left() == 0:
-		_stats.collision_at_us = start + elapsed
+		_stats.collision_at_us = Time.get_ticks_usec()
 		_phase = Phase.READY
 		_eager = false
 		process_priority = 0
 	return _phase == Phase.COLLIDING
+
+
+func _install_colliders() -> void:
+	var elapsed: int = _tiles.build_collision(_stroke_left_us())
+	_enter_frame()
+	_taken_us += elapsed
+	_stats.collider_us += elapsed
 
 
 func _count_publication(entering: bool) -> void:
