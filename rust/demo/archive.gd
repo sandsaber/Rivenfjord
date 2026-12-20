@@ -89,7 +89,7 @@ func _valid(state: Variant, seed_value: int) -> bool:
 
 func open(folder: String, seed_value: int) -> void:
 	if _pending:
-		error = "Дождитесь окончания записи"
+		error = "Wait for the save to finish"
 		return
 	restored = {}
 	cuts = []
@@ -98,7 +98,7 @@ func open(folder: String, seed_value: int) -> void:
 	_hashes = ["", ""]
 	directory = "user://" + folder
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
-		error = "Не удалось создать каталог сохранений"
+		error = "Could not create the save folder"
 	stream.directory = directory + "/terrain"
 	stream.region_size_po2 = 4
 	_sweep_staging()
@@ -107,22 +107,22 @@ func open(folder: String, seed_value: int) -> void:
 		var file := FileAccess.open(path, FileAccess.READ)
 		if not file:
 			if FileAccess.file_exists(path):
-				error = "Не удалось прочитать сохранение"
+				error = "Could not read the save"
 				_hashes[slot] = UNREADABLE
 			continue
 		var decoder := JSON.new()
 		if file.get_length() > MAX_STATE_BYTES:
-			error = "Пропущена слишком большая запись"
+			error = "Skipped an oversized save"
 			_hashes[slot] = UNREADABLE
 			continue
 		var text := file.get_as_text()
 		_hashes[slot] = text.sha256_text()
 		if decoder.parse(text) != OK or not _valid(decoder.data, seed_value):
-			error = "Пропущена повреждённая запись"
+			error = "Skipped a damaged save"
 			continue
 		var candidate: Dictionary = decoder.data
 		if int(candidate.serial) % 2 != slot:
-			error = "Пропущена повреждённая запись"
+			error = "Skipped a damaged save"
 			continue
 		if int(candidate.get("serial",0)) > serial:
 			restored = candidate

@@ -3,8 +3,8 @@ extends RefCounted
 ## the native edit API and the materials exposed by fracture.gd.
 
 const MODES := ["Smooth", "Cubes"]
-const BRUSHES := ["Шар", "Куб", "Капсула", "Кристалл"]
-const MATERIALS := ["Камень", "Дерево", "Кирпич", "Бетон", "Металл", "Стекло"]
+const BRUSHES := ["Sphere", "Cube", "Capsule", "Crystal"]
+const MATERIALS := ["Stone", "Wood", "Brick", "Concrete", "Metal", "Glass"]
 
 var mode := 0
 var material_id := 1

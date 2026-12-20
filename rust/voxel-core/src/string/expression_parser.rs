@@ -1,4 +1,4 @@
-//! Recursive-descent math expression parser.
+//! Iterative math expression parser.
 //!
 //! Ported from `util/string/expression_parser.{h,cpp}`. Produces an AST of
 //! [`Node`] variants (`Number`/`Variable`/`Operator`/`Function`) from a string
@@ -13,12 +13,11 @@
 //!
 //! Every tree the parser builds is at most [`MAX_DEPTH`] deep, and deeper text
 //! is refused with [`ErrorId::TooDeep`] before a node of that depth exists:
-//! the walks over a tree (the constant folder, the drop of a tree, the
-//! evaluator of a graph expression node) recurse as deep as the tree, on
-//! whatever thread runs them. Three counters keep the limit: the nesting of
-//! function calls, which is the parser's own recursion; the depth of every
-//! node made; and the precedence accumulator, which the parentheses raise.
-//! Parentheses make no node and are not limited.
+//! the recursive walks over a tree (including drop and graph expression
+//! evaluation) are bounded on whatever thread runs them. The parser and
+//! constant folder use explicit stacks. Parsing checks function nesting and the
+//! depth of every node made. Parentheses make no node and are limited only
+//! by the range of the precedence accumulator.
 
 /// Operator kinds. Matches `OperatorNode::Operation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +136,7 @@ pub struct Function {
 /// Matches `ExpressionParser::parse`.
 pub fn parse(text: &str, functions: &[Function]) -> ParseResult {
     let mut tokenizer = Tokenizer::new(text);
-    let operand = match parse_expression(&mut tokenizer, false, functions, None, 0) {
+    let operand = match parse_expression(&mut tokenizer, functions) {
         Ok(operand) => operand,
         Err(error) => return ParseResult { root: None, error },
     };
@@ -425,7 +424,7 @@ fn is_name_char(c: u8) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Parser (recursive descent with operator-precedence stack)
+// Parser (operator-precedence and function-call stacks)
 // ---------------------------------------------------------------------------
 
 const MAX_PRECEDENCE: i32 = 100;
@@ -505,124 +504,180 @@ fn pop_expression_operator(
     Ok(())
 }
 
-/// Parses one expression and gives its tree with the depth of that tree, or
-/// `None` where the text holds none (as between `sin(` and `)`).
-///
-/// `depth` is the number of function calls the expression is an argument of.
-/// The parser recurses once per call, so at [`MAX_DEPTH`] it refuses before
-/// recursing further: under that many calls a tree is past the limit whatever
-/// the text holds.
-#[allow(clippy::manual_pop_if)]
+/// Operator and operand stacks for one expression or function argument.
+#[derive(Default)]
+struct ParseState {
+    operators: Vec<OpEntry>,
+    operands: Vec<Operand>,
+    precedence_base: i32,
+    has_operand: bool,
+    last_was_name: bool,
+}
+
+impl ParseState {
+    fn finish(mut self, position: usize) -> Result<Option<Operand>, Error> {
+        if self.precedence_base != 0 {
+            return Err(Error::new(ErrorId::UnclosedParenthesis, position));
+        }
+        while !self.operators.is_empty() {
+            pop_expression_operator(&mut self.operators, &mut self.operands)
+                .map_err(|id| Error::new(id, position))?;
+        }
+        if self.operands.len() > 1 {
+            return Err(Error::new(ErrorId::MultipleOperands, position));
+        }
+        Ok(self.operands.pop())
+    }
+}
+
+/// The interrupted expression and arguments of an open function call.
+/// Keeping them on a vector avoids consuming thread stack for each call.
+struct CallFrame<'a> {
+    outer: ParseState,
+    function: &'a Function,
+    args: Vec<Operand>,
+}
+
 fn parse_expression(
     tokenizer: &mut Tokenizer,
-    in_argument_list: bool,
     functions: &[Function],
-    out_last_token: Option<&mut Token>,
-    depth: u32,
 ) -> Result<Option<Operand>, Error> {
-    if depth >= MAX_DEPTH {
-        return Err(Error::new(ErrorId::TooDeep, tokenizer.position()));
-    }
+    let mut state = ParseState::default();
+    let mut calls: Vec<CallFrame<'_>> = Vec::new();
 
-    let mut operations_stack: Vec<OpEntry> = Vec::new();
-    let mut operand_stack: Vec<Operand> = Vec::new();
-    let mut precedence_base = 0i32;
-    let mut previous_was_operand = false;
-    let mut last_token: Option<Token> = None;
-
-    while let Some(t) = tokenizer.get_next() {
-        if in_argument_list && matches!(t, Token::Comma) {
-            last_token = Some(t);
-            break;
+    while let Some(token) = tokenizer.get_next() {
+        let position = tokenizer.position();
+        if let Some(op) = token_to_op(&token) {
+            if !state.has_operand {
+                return Err(Error::new(ErrorId::MissingOperandArguments, position));
+            }
+            let precedence = state.precedence_base + op_precedence(op);
+            while state
+                .operators
+                .last()
+                .is_some_and(|last| precedence <= last.precedence)
+            {
+                pop_expression_operator(&mut state.operators, &mut state.operands)
+                    .map_err(|id| Error::new(id, position))?;
+            }
+            state.operators.push(OpEntry { precedence, op });
+            state.has_operand = false;
+            state.last_was_name = false;
+            continue;
         }
 
-        let mut current_is_operand = false;
-
-        if let Some(op) = token_to_op(&t) {
-            let precedence = precedence_base + op_precedence(op);
-            while let Some(last) = operations_stack.last() {
-                if precedence <= last.precedence {
-                    pop_expression_operator(&mut operations_stack, &mut operand_stack)
-                        .map_err(|id| Error::new(id, tokenizer.position()))?;
-                } else {
-                    break;
+        match token {
+            Token::Number(_) | Token::Name(_) => {
+                if state.has_operand {
+                    return Err(Error::new(ErrorId::MultipleOperands, position));
                 }
+                state.last_was_name = matches!(token, Token::Name(_));
+                state.operands.push(Operand {
+                    node: operand_to_node(token),
+                    depth: 1,
+                });
+                state.has_operand = true;
             }
-            operations_stack.push(OpEntry { precedence, op });
-        } else if matches!(t, Token::Number(_) | Token::Name(_)) {
-            if previous_was_operand {
-                return Err(Error::new(ErrorId::MultipleOperands, tokenizer.position()));
-            }
-            operand_stack.push(Operand {
-                node: operand_to_node(t),
-                depth: 1,
-            });
-            current_is_operand = true;
-        } else if matches!(t, Token::ParenthesisOpen) {
-            let mut is_function_call = false;
-            // A name right before a parenthesis is the function called: it
-            // leaves the stack as the callee. Anything else on top stays.
-            if let Some(callee) = operand_stack.pop() {
-                match *callee.node {
-                    Node::Variable(fn_name) => {
-                        match parse_function(tokenizer, fn_name, functions, depth) {
-                            Ok(operand) => operand_stack.push(operand),
-                            Err(error) => return Err(error),
-                        }
-                        is_function_call = true;
+            Token::ParenthesisOpen => {
+                if state.last_was_name {
+                    let Some(callee) = state.operands.pop() else {
+                        return Err(Error::new(ErrorId::UnexpectedToken, position));
+                    };
+                    let Node::Variable(name) = *callee.node else {
+                        return Err(Error::new(ErrorId::UnexpectedToken, position));
+                    };
+                    let function = functions.iter().find(|f| f.name == name).ok_or_else(|| {
+                        Error::with_symbol(ErrorId::UnknownFunction, position, name)
+                    })?;
+                    if calls.len() + 1 >= MAX_DEPTH as usize {
+                        return Err(Error::new(ErrorId::TooDeep, position));
                     }
-                    _ => operand_stack.push(callee),
+                    state.has_operand = false;
+                    state.last_was_name = false;
+                    calls.push(CallFrame {
+                        outer: std::mem::take(&mut state),
+                        function,
+                        args: Vec::new(),
+                    });
+                } else {
+                    if state.has_operand {
+                        return Err(Error::new(ErrorId::MultipleOperands, position));
+                    }
+                    state.precedence_base = state
+                        .precedence_base
+                        .checked_add(MAX_PRECEDENCE)
+                        .ok_or_else(|| Error::new(ErrorId::TooDeep, position))?;
                 }
             }
-            if !is_function_call {
-                // Parentheses make no node and the parser does not recurse for
-                // them, so their nesting is not limited; only the accumulator
-                // has to stay exact: the C++ `int` overflows there.
-                match precedence_base.checked_add(MAX_PRECEDENCE) {
-                    Some(raised) => precedence_base = raised,
-                    None => return Err(Error::new(ErrorId::TooDeep, tokenizer.position())),
+            Token::ParenthesisClose if state.precedence_base > 0 => {
+                if !state.has_operand {
+                    return Err(Error::new(ErrorId::MissingOperandArguments, position));
+                }
+                state.precedence_base -= MAX_PRECEDENCE;
+                state.last_was_name = false;
+            }
+            Token::Comma | Token::ParenthesisClose => {
+                let Some(call) = calls.last_mut() else {
+                    return Err(Error::new(ErrorId::UnexpectedToken, position));
+                };
+                let closing = matches!(token, Token::ParenthesisClose);
+                let argument_count = call.function.argument_count as usize;
+                if let Some(arg) = std::mem::take(&mut state).finish(position)? {
+                    call.args.push(arg);
+                } else if !(closing && argument_count == 0) {
+                    return Err(Error::with_symbol(
+                        ErrorId::ExpectedArgument,
+                        position,
+                        call.function.name,
+                    ));
+                }
+                if call.args.len() > argument_count
+                    || (!closing && call.args.len() == argument_count)
+                {
+                    return Err(Error::with_symbol(
+                        ErrorId::TooManyArguments,
+                        position,
+                        call.function.name,
+                    ));
+                }
+                if closing {
+                    if call.args.len() < argument_count {
+                        return Err(Error::with_symbol(
+                            ErrorId::TooFewArguments,
+                            position,
+                            call.function.name,
+                        ));
+                    }
+                    let depth = node_depth(call.args.iter().map(|arg| arg.depth))
+                        .map_err(|id| Error::new(id, position))?;
+                    let Some(call) = calls.pop() else {
+                        return Err(Error::new(ErrorId::UnexpectedToken, position));
+                    };
+                    let operand = Operand {
+                        node: Box::new(Node::Function {
+                            function_id: call.function.id,
+                            args: call.args.into_iter().map(|arg| arg.node).collect(),
+                        }),
+                        depth,
+                    };
+                    state = call.outer;
+                    state.operands.push(operand);
+                    state.has_operand = true;
+                    state.last_was_name = false;
                 }
             }
-        } else if matches!(t, Token::ParenthesisClose) {
-            last_token = Some(t.clone());
-            if in_argument_list && precedence_base < MAX_PRECEDENCE {
-                break;
-            }
-            if precedence_base < MAX_PRECEDENCE {
-                return Err(Error::new(ErrorId::UnexpectedToken, tokenizer.position()));
-            }
-            precedence_base -= MAX_PRECEDENCE;
-        } else {
-            return Err(Error::new(ErrorId::UnexpectedToken, tokenizer.position()));
+            _ => return Err(Error::new(ErrorId::UnexpectedToken, position)),
         }
-
-        previous_was_operand = current_is_operand;
     }
 
+    let position = tokenizer.position();
     if let Err(id) = tokenizer.error().try_into_none() {
-        return Err(Error::new(id, tokenizer.position()));
+        return Err(Error::new(id, position));
     }
-
-    if precedence_base != 0 {
-        return Err(Error::new(
-            ErrorId::UnclosedParenthesis,
-            tokenizer.position(),
-        ));
+    if !calls.is_empty() {
+        return Err(Error::new(ErrorId::UnclosedParenthesis, position));
     }
-
-    if let Some(slot) = out_last_token {
-        if let Some(t) = last_token {
-            *slot = t;
-        }
-    }
-
-    while !operations_stack.is_empty() {
-        pop_expression_operator(&mut operations_stack, &mut operand_stack)
-            .map_err(|id| Error::new(id, tokenizer.position()))?;
-    }
-
-    debug_assert!(operand_stack.len() <= 1);
-    Ok(operand_stack.pop())
+    state.finish(position)
 }
 
 fn operand_to_node(token: Token) -> Box<Node> {
@@ -633,137 +688,76 @@ fn operand_to_node(token: Token) -> Box<Node> {
     }
 }
 
-/// Parses the arguments of a call of `name`, following its `(`. The call is
-/// written where `depth` function calls are already open, so each of its
-/// arguments is parsed one level deeper.
-fn parse_function(
-    tokenizer: &mut Tokenizer,
-    name: String,
-    functions: &[Function],
-    depth: u32,
-) -> std::result::Result<Operand, Error> {
-    let function = functions.iter().find(|f| f.name == name);
-    let Some(function) = function else {
-        return Err(Error::with_symbol(
-            ErrorId::UnknownFunction,
-            tokenizer.position(),
-            name,
-        ));
-    };
-
-    let mut args: Vec<Operand> = Vec::with_capacity(function.argument_count as usize);
-    let mut last_token = Token::ParenthesisOpen;
-
-    for arg_index in 0..function.argument_count {
-        let arg =
-            match parse_expression(tokenizer, true, functions, Some(&mut last_token), depth + 1) {
-                Ok(Some(arg)) => arg,
-                Ok(None) => {
-                    return Err(Error::with_symbol(
-                        ErrorId::ExpectedArgument,
-                        tokenizer.position(),
-                        &name,
-                    ));
-                }
-                Err(error) => return Err(error),
-            };
-        if matches!(last_token, Token::ParenthesisClose) && arg_index + 1 < function.argument_count
-        {
-            return Err(Error::with_symbol(
-                ErrorId::TooFewArguments,
-                tokenizer.position(),
-                &name,
-            ));
-        }
-        args.push(arg);
-    }
-
-    if !matches!(last_token, Token::ParenthesisClose) {
-        return Err(Error::with_symbol(
-            ErrorId::TooManyArguments,
-            tokenizer.position(),
-            &name,
-        ));
-    }
-
-    // The call is one node over its deepest argument. Refused before the node
-    // is made, as an operator is; `depth` is asked first, so the `?` returns
-    // while the arguments are still there to be dropped.
-    Ok(Operand {
-        depth: node_depth(args.iter().map(|arg| arg.depth))
-            .map_err(|id| Error::new(id, tokenizer.position()))?,
-        node: Box::new(Node::Function {
-            function_id: function.id,
-            args: args.into_iter().map(|arg| arg.node).collect(),
-        }),
-    })
-}
-
-/// Recursively constant-folds an AST. Returns the (possibly rewritten) node
-/// and, when the entire subtree folds to a literal, the computed value via
-/// `out_number`. The function is structured to take and return ownership so
-/// the borrow checker stays happy across recursive calls.
-///
-/// Returns `(node, Some(value))` when the node is fully constant; in that
-/// case `node` is replaced with `Node::Number(value)`. Returns `(node, None)`
-/// when the node contains variables.
-///
-/// A tree made by the parser is at most [`MAX_DEPTH`] deep, which bounds this
-/// recursion.
+/// Constant-folds an AST in postorder, without recursion on the thread stack.
 fn precompute_constants(node: Box<Node>, functions: &[Function]) -> Box<Node> {
-    match *node {
-        Node::Number(_) | Node::Variable(_) => node,
-        Node::Operator { op, n0, n1 } => {
-            let n0_folded = precompute_constants(n0, functions);
-            let n1_folded = precompute_constants(n1, functions);
-            match (n0_folded.as_ref(), n1_folded.as_ref()) {
-                (Node::Number(a), Node::Number(b)) => {
-                    let v = match op {
+    enum Work {
+        Visit(Box<Node>),
+        Operator(Op),
+        Function { id: u32, arg_count: usize },
+    }
+
+    let mut work = vec![Work::Visit(node)];
+    let mut values: Vec<Box<Node>> = Vec::new();
+    while let Some(task) = work.pop() {
+        match task {
+            Work::Visit(node) => match *node {
+                Node::Number(_) | Node::Variable(_) => values.push(node),
+                Node::Operator { op, n0, n1 } => {
+                    work.push(Work::Operator(op));
+                    work.push(Work::Visit(n1));
+                    work.push(Work::Visit(n0));
+                }
+                Node::Function { function_id, args } => {
+                    work.push(Work::Function {
+                        id: function_id,
+                        arg_count: args.len(),
+                    });
+                    work.extend(args.into_iter().rev().map(Work::Visit));
+                }
+            },
+            Work::Operator(op) => {
+                let (Some(n1), Some(n0)) = (values.pop(), values.pop()) else {
+                    unreachable!("both operator children have been visited");
+                };
+                let node = match (n0.as_ref(), n1.as_ref()) {
+                    (Node::Number(a), Node::Number(b)) => Node::Number(match op {
                         Op::Add => a + b,
                         Op::Subtract => a - b,
                         Op::Multiply => a * b,
                         Op::Divide => a / b,
                         Op::Power => a.powf(*b),
-                    };
-                    Box::new(Node::Number(v))
-                }
-                _ => Box::new(Node::Operator {
-                    op,
-                    n0: n0_folded,
-                    n1: n1_folded,
-                }),
+                    }),
+                    _ => Node::Operator { op, n0, n1 },
+                };
+                values.push(Box::new(node));
             }
-        }
-        Node::Function { function_id, args } => {
-            let folded_args: Vec<Box<Node>> = args
-                .into_iter()
-                .map(|a| precompute_constants(a, functions))
-                .collect();
-            let all_constant = folded_args
-                .iter()
-                .all(|a| matches!(a.as_ref(), Node::Number(_)));
-            if all_constant {
-                if let Some(f) = functions.iter().find(|f| f.id == function_id) {
-                    if let Some(callback) = f.func {
-                        let constants: Vec<f32> = folded_args
-                            .iter()
-                            .map(|a| {
-                                let Node::Number(v) = a.as_ref() else {
-                                    unreachable!()
-                                };
-                                *v
-                            })
-                            .collect();
-                        return Box::new(Node::Number(callback(&constants)));
+            Work::Function { id, arg_count } => {
+                let args = values.split_off(values.len() - arg_count);
+                let callback = functions.iter().find(|f| f.id == id).and_then(|f| f.func);
+                if let Some(callback) = callback {
+                    let constants: Option<Vec<f32>> = args
+                        .iter()
+                        .map(|arg| match arg.as_ref() {
+                            Node::Number(value) => Some(*value),
+                            _ => None,
+                        })
+                        .collect();
+                    if let Some(constants) = constants {
+                        values.push(Box::new(Node::Number(callback(&constants))));
+                        continue;
                     }
                 }
+                values.push(Box::new(Node::Function {
+                    function_id: id,
+                    args,
+                }));
             }
-            Box::new(Node::Function {
-                function_id,
-                args: folded_args,
-            })
         }
     }
+    let Some(root) = values.pop() else {
+        unreachable!("the root has been visited");
+    };
+    root
 }
 
 // Small helper trait to convert ErrorId into a Result-friendly type.
@@ -867,6 +861,35 @@ mod tests {
                 assert!(matches!(*args[0], Node::Variable(_)));
             }
             other => panic!("expected function node, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn grouping_after_an_operator_does_not_call_the_previous_variable() {
+        let with_group = parse("x * (y + 3)", &[]).root.unwrap();
+        let expected = parse("x * ((y + 3))", &[]).root.unwrap();
+        assert!(is_tree_equal(&with_group, &expected));
+        assert_eq!(tree_to_string(&with_group, &[]), "(x * (y + 3))");
+    }
+
+    #[test]
+    fn malformed_operand_sequences_return_errors() {
+        for text in [
+            "1(2)",
+            "(x)y",
+            "sin(x)y",
+            "sin(x)(y)",
+            "x + ()",
+            "x + (*y)",
+            "x + (y *)",
+            "sin((x, y))",
+            "sin((x)",
+            "+x",
+            "x + + y",
+        ] {
+            let result = parse(text, &sample_functions());
+            assert_ne!(result.error.id, ErrorId::None, "{text}");
+            assert!(result.root.is_none(), "{text}");
         }
     }
 
@@ -1012,6 +1035,23 @@ mod tests {
             assert_eq!(result.error.id, ErrorId::TooDeep, "{} bytes", text.len());
             assert!(result.root.is_none());
         }
+    }
+
+    #[test]
+    fn nested_function_calls_parse_and_fold_on_a_256_kib_stack() {
+        std::thread::Builder::new().stack_size(256 * 1024).spawn(|| {
+            let functions = sample_functions();
+            let depth = MAX_DEPTH as usize - 1;
+            let result = parse(&nested_sin(depth), &functions);
+            assert_eq!(result.error.id, ErrorId::None);
+            assert_eq!(tree_depth(&result.root.unwrap()), MAX_DEPTH);
+            let text = format!("{}1{}", "sin(".repeat(depth), ")".repeat(depth));
+            let result = parse(&text, &functions);
+            let expected = (0..depth).fold(1.0_f32, |value, _| value.sin());
+            assert!(matches!(result.root.as_deref(), Some(Node::Number(value)) if value.to_bits() == expected.to_bits()));
+            let result = parse(&nested_sin(depth + 1), &functions);
+            assert_eq!(result.error.id, ErrorId::TooDeep);
+        }).unwrap().join().unwrap();
     }
 
     #[test]

@@ -319,15 +319,26 @@ impl Drop for LanesAsTheyWere {
     }
 }
 
-/// The switch of the noise lanes, for the tests that turn it: one at a time,
-/// or the block one test fills with it off is the block another begins by
-/// asserting it is on for.
+/// Serialize changes to the process-wide switch. Each comparison restores
+/// the platform default even when an assertion fails.
 static LANES_SWITCH: Mutex<()> = Mutex::new(());
 
 fn lanes_switch() -> std::sync::MutexGuard<'static, ()> {
     LANES_SWITCH
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[test]
+fn noise_kernel_default_matches_the_target() {
+    let _switch = lanes_switch();
+    let initial = LanesAsTheyWere(set_noise_lanes(true));
+    let scalar = cfg!(all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        not(debug_assertions)
+    ));
+    assert_eq!(initial.0, !scalar);
 }
 
 #[test]
@@ -341,10 +352,7 @@ fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
     const PATCH: i32 = 4;
     const HEIGHTS: [i32; 4] = [-24, -8, 8, 24];
     let _switch = lanes_switch();
-    assert!(
-        set_noise_lanes(true),
-        "the lanes are on unless a test turns them off"
-    );
+    let _restore = LanesAsTheyWere(set_noise_lanes(true));
     let generator = GraphGenerator::new(terrain_graph());
     // No section is filled without sampling: every voxel of every block goes
     // through the noise nodes on both paths.
@@ -382,7 +390,7 @@ fn compiled_noise_nodes_give_the_same_bits_with_and_without_lanes() {
     assert_eq!(origins.len(), 64);
 
     let lanes: Vec<Vec<u64>> = origins.iter().map(|&origin| fill(origin)).collect();
-    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    assert!(set_noise_lanes(false));
     let scalar: Vec<Vec<u64>> = origins.iter().map(|&origin| fill(origin)).collect();
 
     let mut voxels = 0;
@@ -421,7 +429,7 @@ fn simple_generators_give_the_same_bits_with_and_without_lanes() {
     use voxel_core::math::Interval;
 
     let _switch = lanes_switch();
-    set_noise_lanes(true);
+    let _restore = LanesAsTheyWere(set_noise_lanes(true));
     // The simple noise with the frequency of `benches/generator_bench.rs`,
     // on the SDF and on a blocky channel; the heightmap of a 2D noise without
     // a curve and with one.
@@ -541,7 +549,7 @@ fn simple_generators_give_the_same_bits_with_and_without_lanes() {
         .collect();
     let lane_ranges: Vec<Vec<[u32; 4]>> = cells.iter().map(ranges).collect();
 
-    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    assert!(set_noise_lanes(false));
     let scalar: Vec<Vec<u64>> = generators
         .iter()
         .flat_map(|&(_, generator, channel)| {
@@ -606,10 +614,7 @@ fn fjord_gives_the_same_bits_with_and_without_lanes() {
     // has the surface of the cove in.
     const HEIGHTS: [i32; 3] = [-16, 0, 16];
     let _switch = lanes_switch();
-    assert!(
-        set_noise_lanes(true),
-        "the lanes are on unless a test turns them off"
-    );
+    let _restore = LanesAsTheyWere(set_noise_lanes(true));
     let generator = Fjord::new(731);
     let mut format = VoxelFormat::new();
     // The SDF at its full width: a voxel compared is the whole `f32` of it.
@@ -659,7 +664,7 @@ fn fjord_gives_the_same_bits_with_and_without_lanes() {
     let all: Vec<Vector3i> = origins.iter().copied().chain(outside).collect();
 
     let lanes: Vec<_> = all.iter().map(|&origin| fill(origin)).collect();
-    let _restore = LanesAsTheyWere(set_noise_lanes(false));
+    assert!(set_noise_lanes(false));
     let scalar: Vec<_> = all.iter().map(|&origin| fill(origin)).collect();
 
     let mut voxels = 0;

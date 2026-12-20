@@ -27,12 +27,17 @@ use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, NoiseType, Rota
 /// The library's own domain warp amplitude, which an unset one keeps.
 const DEFAULT_WARP_AMPLITUDE: f32 = 1.0;
 
-/// Whether the lane kernels are taken. The lanes are on, and nothing in the
-/// engine turns them off: only a test does, to fill the same blocks with
-/// every sample one call of the crate and find the same voxels.
-static LANES: AtomicBool = AtomicBool::new(true);
+// Four-wide OpenSimplex2 costs more than scalar sampling on Apple Silicon
+// in the release measurements (M5 Pro). Keep the four-position API and
+// the vectorized terrain math. Only the noise kernel changes. Debug builds
+// keep the wrapping lane kernels for extreme inputs checked by parity tests.
+static LANES: AtomicBool = AtomicBool::new(!cfg!(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    not(debug_assertions)
+)));
 
-/// Test-only switch: whether the lane kernels are taken — by
+/// Test and benchmark switch: whether the lane kernels are taken — by
 /// [`NoiseSampler::get_noise_2d_4`] and [`NoiseSampler::get_noise_3d_4`], and
 /// by the fjord of the demo, which samples through the 2D one directly.
 /// Returns what it was. A noise the lanes give is the crate's bits, so

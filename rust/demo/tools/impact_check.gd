@@ -89,6 +89,19 @@ func _shared_pool() -> void:
 	shared.max_bodies = 6
 	shared.spawns_per_frame = 1
 	root.add_child(shared)
+	var missed := Actor.new()
+	missed.debris_pool = shared
+	root.add_child(missed)
+	var untouched := MeshInstance3D.new()
+	untouched.mesh = source.mesh
+	root.add_child(untouched)
+	_check(missed.setup(untouched) and missed.impact(Vector3(100, 0, 0), Vector3(101, 0, 0), 0.5, 3),
+		"Could not dispatch a first-hit miss")
+	while missed.is_busy():
+		await process_frame
+	_check(not missed.is_eager() and shared.available_count() == 6, "First-hit miss retained priority or debris")
+	missed.free()
+	untouched.free()
 	var walls: Array[Actor] = []
 	for i in 2:
 		var mesh := MeshInstance3D.new()

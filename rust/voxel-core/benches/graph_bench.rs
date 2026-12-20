@@ -28,6 +28,7 @@ use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
 use voxel_core::generators::graph::{
     CompiledGraph, CompiledScratch, Graph, GraphGenerator, GraphInputs, GraphPort, NodeKind,
 };
+use voxel_core::generators::noise::set_noise_lanes;
 use voxel_core::generators::simple::NoiseConfig;
 use voxel_core::math::{Interval, Vector3i};
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelBuffer, VoxelFormat};
@@ -218,6 +219,7 @@ fn bench_parts(c: &mut Criterion) {
     // The same voxels four at a time, on the lane kernels of the noise, as
     // the node samples them: `noise3d_16` over this is what the lanes make
     // of a noise node's share of a block.
+    let previous = set_noise_lanes(true);
     group.bench_function("noise3d_16_lanes", |b| {
         b.iter(|| {
             for row in 0..side {
@@ -236,6 +238,7 @@ fn bench_parts(c: &mut Criterion) {
             std::hint::black_box(&values);
         });
     });
+    set_noise_lanes(previous);
     group.finish();
 }
 

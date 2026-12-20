@@ -596,7 +596,7 @@ pub fn parse_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Data> {
 /// exist, and exactly one node must be unreferenced (the root). Returns the
 /// resolved root node id (or `-1` when the file has no scene graph).
 fn validate_scene_graph(data: &Data) -> Result<i32> {
-    let mut referenced: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    let mut incoming = HashMap::<i32, usize>::new();
 
     for node in data.scene_graph.values() {
         match node {
@@ -607,7 +607,7 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
                         "child node {child_id} does not exist"
                     )));
                 }
-                referenced.insert(child_id);
+                *incoming.entry(child_id).or_default() += 1;
 
                 let layer_id = t.layer_id;
                 if layer_id != -1 && !data.layers.iter().any(|l| l.id == layer_id) {
@@ -623,7 +623,7 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
                             "child node {child_id} does not exist"
                         )));
                     }
-                    referenced.insert(child_id);
+                    *incoming.entry(child_id).or_default() += 1;
                 }
             }
             Node::Shape(s) => {
@@ -637,14 +637,14 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
         }
     }
 
-    // The single unreferenced node is the root. (A cycle would leave none.)
+    // The single unreferenced node is the root.
     // "No root yet" is kept apart from the id, and the nodes are visited in
     // the order of a hash map, which differs from one parse to the next: two
     // unreferenced nodes are refused whatever their ids, where upstream's
     // answer depends on the order of its map.
     let mut root: Option<i32> = None;
     for &id in data.scene_graph.keys() {
-        if referenced.contains(&id) {
+        if incoming.contains_key(&id) {
             continue;
         }
         if root.is_some() {
@@ -668,7 +668,33 @@ fn validate_scene_graph(data: &Data) -> Result<i32> {
             "root node not found: the one node no other names has id -1, the mark of no root"
                 .into(),
         )),
-        Some(id) => Ok(id),
+        Some(id) => {
+            // A unique root does not exclude a cycle below it or a separate
+            // cyclic component. Peel incoming edges without using the call
+            // stack. Shared children become ready after their last parent.
+            let mut ready = vec![id];
+            let mut visited = 0;
+            while let Some(next) = ready.pop() {
+                visited += 1;
+                let children: &[i32] = match &data.scene_graph[&next] {
+                    Node::Transform(t) => std::slice::from_ref(&t.child_node_id),
+                    Node::Group(g) => &g.child_node_ids,
+                    Node::Shape(_) => &[],
+                };
+                for child in children {
+                    if let Some(count) = incoming.get_mut(child) {
+                        *count -= 1;
+                        if *count == 0 {
+                            ready.push(*child);
+                        }
+                    }
+                }
+            }
+            if visited != data.scene_graph.len() {
+                return Err(VoxError::BadSceneGraph("cycle in scene graph".into()));
+            }
+            Ok(id)
+        }
     }
 }
 

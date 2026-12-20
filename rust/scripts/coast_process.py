@@ -1,5 +1,6 @@
-"""Linux trial supervision for the rendered and CPU-only Godot probes."""
+"""Desktop trial supervision for the rendered and CPU-only Godot probes."""
 import datetime as dt
+import errno
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -131,8 +132,31 @@ def process_options(parser):
                        help="Also stop on this Linux process name prefix (1-15 bytes, repeatable)")
 
 
+def darwin_processes():
+    """Only process names and identifiers, never command-line arguments."""
+    try:
+        table = subprocess.check_output(
+            ["/bin/ps", "-axo", "pid=,pgid=,state=,ucomm="], timeout=5)
+        for row in table.splitlines():
+            pid, group, state, name = row.strip().split(None, 3)
+            yield int(pid), int(group), state[:1], name
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise BatchStopped("Unable to read macOS process names and groups") from exc
+
+
 def check_godot(trial_group=None, extra=()):
-    """Read Linux process names and groups only. Never signal other sessions."""
+    """Read process names and groups only. Never signal other sessions."""
+    if sys.platform == "darwin" and PROC == Path("/proc"):
+        visible = False
+        for pid, group, state, name in darwin_processes():
+            visible |= pid == os.getpid()
+            if state in (b"Z", b"X") or group == trial_group:
+                continue
+            if GODOT_NAME.match(name) or name.lower().startswith(tuple(extra)):
+                raise BatchStopped("Concurrent Godot or excluded process detected")
+        if not visible:
+            raise BatchStopped("macOS process information is unavailable")
+        return
     visible = False
     prefixes = tuple(extra)
     try:
@@ -174,23 +198,33 @@ def exited(pid):
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
+def signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+    except PermissionError as exc:
+        # Darwin reports EPERM for a group containing only its unreaped
+        # leader. Never swallow a denial while the child is still running.
+        if sys.platform != "darwin" or exc.errno != errno.EPERM or not exited(pid):
+            raise
+
+
 def stop_group(process):
     """Reap the launcher only after stopping any renderer left by the wrapper."""
     failed = False
     try:
         try:
-            os.killpg(process.pid, signal.SIGTERM)
+            signal_group(process.pid, signal.SIGTERM)
             deadline = time.monotonic() + 2
             while not exited(process.pid) and time.monotonic() < deadline:
                 time.sleep(.05)
-            os.killpg(process.pid, signal.SIGKILL)
+            signal_group(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         except OSError as exc:
             failed = True
             try:
                 # Wrapper children may still be signalled as a group; best effort.
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_group(process.pid, signal.SIGKILL)
             except OSError:
                 pass
             process.kill()
@@ -243,10 +277,34 @@ def extract(archive, destination):
         archive.extractall(root)
 
 
-def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=(), on_launch=None):
+def mac_display_awake():
+    # Metal can still report frames and GPU timestamps while the display
+    # sleeps. Such a run measures a different presentation path.
+    import ctypes
+    try:
+        graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        graphics.CGMainDisplayID.restype = ctypes.c_uint32
+        graphics.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
+        graphics.CGDisplayIsAsleep.restype = ctypes.c_bool
+        display = graphics.CGMainDisplayID()
+        return bool(display) and not graphics.CGDisplayIsAsleep(display)
+    except (OSError, AttributeError) as exc:
+        raise BatchStopped("Unable to check the macOS display state") from exc
+
+
+def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, extra=(), on_launch=None,
+                rendered=False):
+    def check_trial(group=None):
+        if rendered and sys.platform == "darwin" and not mac_display_awake():
+            raise BatchStopped("The main display is asleep or unavailable. Keep it awake during rendered trials.")
+        if group is None:
+            check_host(watch_since, exclusive, extra)
+        else:
+            check_host(watch_since, exclusive, extra, group)
+
     with log_path.open("x", encoding="utf-8") as output, log_path.open(encoding="utf-8", errors="replace") as log:
         check_cancelled()
-        check_host(watch_since, exclusive, extra)
+        check_trial()
         check_cancelled()
         process = subprocess.Popen(cmd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
@@ -264,7 +322,7 @@ def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, ext
                     chunk = tail + log.read()
                     check_device(chunk)
                     tail = chunk[-256:]  # A driver message may span two reads.
-                    check_host(watch_since, exclusive, extra, process.pid)
+                    check_trial(process.pid)
                     next_check = time.monotonic() + 2
                 time.sleep(min(.1, deadline - now))
         finally:
@@ -273,7 +331,7 @@ def run_process(cmd, env, log_path, timeout, watch_since, *, exclusive=True, ext
         log.seek(0)
         text = log.read()
         check_device(text)
-        check_host(watch_since, exclusive, extra)
+        check_trial()
         check_cancelled()
         if process.returncode == 75:
             raise BatchStopped("Display runner requested a batch stop (exit 75)")

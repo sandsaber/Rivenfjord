@@ -333,7 +333,7 @@ def materialize(args, work):
     preset.write_text(text, encoding="utf-8")
     digest = hashlib.sha256()
     for path in sorted(demo.rglob("*")):
-        if path.is_file() and path.suffix in {".gd", ".godot", ".tscn", ".gdshader", ".gdextension"}:
+        if path.is_file() and path.suffix in {".ttf", ".gd", ".godot", ".tscn", ".gdshader", ".gdextension"}:
             digest.update(path.relative_to(demo).as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return demo, {"demo_sha256": digest.hexdigest(), "library_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),

@@ -177,17 +177,17 @@ fn eval_node(node: &AstNode, vars: &[(String, usize)], inputs: &[f32]) -> f32 {
             }
         }
         AstNode::Function { function_id, args } => {
-            let evaluated: Vec<f32> = args
-                .iter()
-                .map(|a| eval_node(a.as_ref(), vars, inputs))
-                .collect();
+            // The parser validates the arity of each registered function.
+            // Evaluate only those arguments, without an iterator and a Vec
+            // on each recursive frame of a nested function call.
+            let arg = |i: usize| eval_node(args[i].as_ref(), vars, inputs);
             match *function_id {
-                0 => evaluated[0].min(evaluated[1]),
-                1 => evaluated[0].max(evaluated[1]),
-                2 => evaluated[0].abs(),
-                3 => evaluated[0].sin(),
-                4 => evaluated[0].cos(),
-                5 => evaluated[0].sqrt(),
+                0 => arg(0).min(arg(1)),
+                1 => arg(0).max(arg(1)),
+                2 => arg(0).abs(),
+                3 => arg(0).sin(),
+                4 => arg(0).cos(),
+                5 => arg(0).sqrt(),
                 _ => 0.0,
             }
         }
@@ -279,5 +279,22 @@ mod tests {
             .unwrap();
         // 1 for x, and one for each of the other summands.
         assert_eq!(value, terms as f32);
+    }
+
+    #[test]
+    fn nested_function_calls_evaluate_on_a_256_kib_stack() {
+        let depth = expression_parser::MAX_DEPTH as usize - 1;
+        let text = format!("{}x{}", "sin(".repeat(depth), ")".repeat(depth));
+        let value = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let node = ExpressionNode::new(&text, &[("x", 0)]).unwrap();
+                node.evaluate(&[1.0])
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let expected = (0..depth).fold(1.0_f32, |value, _| value.sin());
+        assert_eq!(value.to_bits(), expected.to_bits());
     }
 }

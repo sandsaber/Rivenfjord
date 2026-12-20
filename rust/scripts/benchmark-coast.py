@@ -26,7 +26,7 @@ from coast_process import (BatchStopped, boot_warning, check_cancelled, check_ho
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ("explore", "stream", "voxelize", "edit", "collapse", "debris", "save", "endurance")
-LIBRARY = "libvoxel_gdext.so"
+LIBRARY = "libvoxel_gdext.dylib" if sys.platform == "darwin" else "libvoxel_gdext.so"
 
 
 def options():
@@ -112,10 +112,10 @@ def materialize(args, work):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(library, target)
     if not (demo / "start.sh").is_file() or not target.is_file():
-        raise ValueError(f"{src} is missing the Linux demo launcher or GDExtension")
+        raise ValueError(f"{src} is missing the demo launcher or GDExtension")
     digest = hashlib.sha256()
     for path in sorted(demo.rglob("*")):
-        if path.is_file() and path.suffix in {".gd", ".godot", ".tscn", ".gdshader", ".gdextension", ".sh"}:
+        if path.is_file() and path.suffix in {".ttf", ".gd", ".godot", ".tscn", ".gdshader", ".gdextension", ".sh"}:
             digest.update(path.relative_to(demo).as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return demo, {"demo_sha256": digest.hexdigest(), "library_sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
@@ -128,7 +128,7 @@ def environment(items):
         name, sep, value = item.partition("=")
         if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError(f"--env takes NAME=VALUE, not {item!r}")
-        if name in ("XDG_DATA_HOME", "GODOT"):
+        if name in ("XDG_DATA_HOME", "GODOT") or (sys.platform == "darwin" and name == "HOME"):
             raise ValueError(f"--env cannot set {name}: the runner sets it for every trial")
         if name in variables:
             raise ValueError(f"--env names {name} twice")
@@ -210,6 +210,9 @@ def run_case(args, demo, metadata, scenario, size, repeat):
     started = dt.datetime.now(dt.timezone.utc)
     with tempfile.TemporaryDirectory(prefix="coast-user-") as home:
         env = dict(os.environ, XDG_DATA_HOME=home, GODOT=args.godot, **args.env)
+        if sys.platform == "darwin":
+            # Godot uses ~/Library/Application Support on macOS, ignoring XDG.
+            env["HOME"] = home
         timeout = duration(args, scenario) + args.warmup + 120
         trace = None
         if args.watch_amdgpu:
@@ -223,7 +226,7 @@ def run_case(args, demo, metadata, scenario, size, repeat):
         try:
             with trace or nullcontext():
                 code, log = run_process(cmd, env, log_path, timeout, args.watch_since,
-                                        exclusive=not args.allow_shared_godot, extra=args.exclude_process,
+                                        exclusive=not args.allow_shared_godot, extra=args.exclude_process, rendered=True,
                                         on_launch=trace.launch if trace else None)
                 run = dict(metadata, label=args.label, repeat=repeat, scenario=scenario,
                            watch_amdgpu=args.watch_amdgpu, godot_process_check=not args.allow_shared_godot,

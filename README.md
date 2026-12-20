@@ -2,6 +2,8 @@
 
 **Voxel Godot Rust Engine**
 
+[English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
+
 [Documentation](doc/source/index.md) · [Playable demo](doc/source/demo.md) · [Class reference](doc/source/api/class_reference.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE.md)
 
 ![Shattered Coast, a stone fortress above the forested fjord in Godot](doc/source/images/shattered/panorama.webp)
@@ -23,8 +25,11 @@ cd Rivenfjord
 bash rust/demo/start.sh
 ```
 
-The 16 × 16 km world streams at five levels of detail. Press **2** for
-the jetty, **3** for the cave, **4** for the summit or **Esc** for controls.
+The 16 × 16 km world streams at four or five levels of detail, depending
+on the quality profile. Press **2** for the jetty, **3** for the cave or
+**4** for the summit. Open the field guide with **Esc** or **F1** to see
+the controls and choose a language. The demo starts in English and remembers
+your choice of English, Russian, French, German, Japanese or Simplified Chinese.
 
 ### Shattered Coast
 

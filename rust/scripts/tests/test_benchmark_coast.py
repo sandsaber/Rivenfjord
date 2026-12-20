@@ -37,6 +37,9 @@ with patch.object(sys, "path", [str(script.parent), *sys.path]):
 
 class BenchmarkGuard(unittest.TestCase):
     def setUp(self):
+        display = patch.object(guard, "mac_display_awake", return_value=True)
+        display.start()
+        self.addCleanup(display.stop)
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
@@ -230,6 +233,32 @@ class BenchmarkGuard(unittest.TestCase):
         guard.run_to_end(["true"])
         with self.assertRaises(subprocess.CalledProcessError):
             guard.run_to_end(["false"])
+
+    def test_rendered_run_rejects_display_sleep_even_when_sharing(self):
+        with (patch.object(guard.sys, "platform", "darwin"),
+              patch.object(guard, "mac_display_awake", side_effect=[True, False]),
+              self.assertRaisesRegex(guard.BatchStopped, "display is asleep")):
+            guard.run_process(["true"], os.environ, self.log, 3, None, exclusive=False, rendered=True)
+
+    def test_darwin_preflight_excludes_own_group_and_zombies(self):
+        rows = f"{os.getpid()} 5 R python3\n1 23 S Godot\n2 34 Z Godot\n3 45 S runner with spaces\n".encode()
+        with (patch.object(guard.sys, "platform", "darwin"),
+              patch.object(guard, "PROC", Path("/proc")),
+              patch.object(guard.subprocess, "check_output", return_value=rows)):
+            guard.check_godot(23)
+            with self.assertRaises(guard.BatchStopped):
+                guard.check_godot(7)
+            with self.assertRaises(guard.BatchStopped):
+                guard.check_godot(23, (b"runner",))
+
+    def test_darwin_group_permission_error_only_tolerated_after_exit(self):
+        import errno
+        with (patch.object(guard.sys, "platform", "darwin"),
+              patch.object(guard.os, "killpg", side_effect=PermissionError(errno.EPERM, "denied")),
+              patch.object(guard, "exited", side_effect=[True, False])):
+            guard.signal_group(123, signal.SIGKILL)
+            with self.assertRaises(PermissionError):
+                guard.signal_group(123, signal.SIGKILL)
 
     def test_stop_group_survives_a_stuck_wait_and_signals_the_whole_group(self):
         class Stuck:

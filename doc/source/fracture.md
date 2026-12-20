@@ -683,11 +683,10 @@ held to `tiles_per_frame` and takes what the frame has to spare for it
 instead: the publication it asked for keeps `is_eager()` until its
 colliders are built or it is aborted, and a scheduler that asks for the
 flag serves the actor before the rest of its queue. While those colliders
-are pending `is_colliding()` is true, and a stroke made in the meantime is
-served before them: it takes the debris pool selected then. The district of
-the demo does, so a cut is published while a collapse or a reload is still
-publishing. A stroke that changes nothing is not eager, and neither is a
-collapse.
+are pending `is_colliding()` is true. The district can serve strokes on
+other actors ahead of that work. A stroke on the same actor reserves its
+choice of debris pool immediately and waits for that actor's colliders.
+A stroke that changes nothing is not eager, and neither is a collapse.
 
 What a stroke may take of a frame is `Fracture.stroke_budget_us()`. Where
 `Engine.max_fps` or a synchronized display says how long a frame is, it is

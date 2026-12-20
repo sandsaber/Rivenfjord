@@ -15,8 +15,8 @@ const VIEWS := [
 	[Vector3(-53, 31, -74), Vector3(-51.75, 31, -66)],
 	[Vector3(-23, 5, -88), Vector3(-48, 25, -61)],
 ]
-const NAMES := ["Сосновая бухта","Лесной дом","Северный плёс","Лазурный грот","Горный перевал",
-	"Северная крепость", "Каменный мост", "Большой зал", "Северная стена", "Гавань"]
+const NAMES := ["Pine Bay","Forest Cabin","North Reach","Azure Grotto","Mountain Pass",
+	"North Fortress", "Stone Bridge", "Great Hall", "North Wall", "Harbour"]
 const IMPACT := -2
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
@@ -85,6 +85,7 @@ func _ready() -> void:
 		if demo_mode.begins_with("--verify-"):
 			directory = "verification"
 	archive.open(directory, SEED)
+	hud.language.load_preference(archive.directory.path_join("language.cfg"))
 	# Zero is no count: a terrain takes half the threads the machine gives this
 	# process. --threads=N sets one, from 1 to 128.
 	var threads := 0
@@ -191,7 +192,8 @@ func _input(event: InputEvent) -> void:
 				var target := fortress.owner_of(hit.get("collider"))
 				if target and fortress.can_edit():
 					target.switch_mode(sculptor.mode)
-			hud.notify("%s   /   %s   /   %s" % [sculptor.mode_name(), sculptor.brush_name(), sculptor.material_name()])
+			hud.notify("%s   /   %s   /   %s" % [hud.language.text(sculptor.mode_name()),
+				hud.language.text(sculptor.brush_name()), hud.language.text(sculptor.material_name())])
 			return
 		match event.physical_keycode:
 			KEY_SPACE: jump = true
@@ -202,7 +204,7 @@ func _input(event: InputEvent) -> void:
 			KEY_M:
 				hud.muted = not hud.muted
 				audio.set_muted(hud.muted)
-				hud.notify("Звук выключен" if hud.muted else "Звук включён")
+				hud.notify("Sound off" if hud.muted else "Sound on")
 			KEY_H: hud.hud_hidden = not hud.hud_hidden
 			KEY_F3: hud.metrics = not hud.metrics
 			KEY_F5: save_world(true)
@@ -237,7 +239,11 @@ func _menu(open: bool) -> void:
 func _command(key: String) -> void:
 	if exiting:
 		return
-	if key == "discard" and save_failed and not ticket:
+	if key.begins_with("language/"):
+		hud.language.select(key.trim_prefix("language/"))
+		hud.refresh_language()
+		last_stats = -250
+	elif key == "discard" and save_failed and not ticket:
 		stop(0)
 	elif key == "exit":
 		pending_exit = true
@@ -278,7 +284,7 @@ func _physics_process(delta: float) -> void:
 		action = held
 	if cooldown <= 0.0 and action != 0:
 		if hit.is_empty():
-			hud.notify("Подойдите ближе",.75)
+			hud.notify("Move closer",.75)
 		elif action == IMPACT:
 			impact(hit, current_radius())
 		else:
@@ -302,7 +308,7 @@ func impact(contact: Dictionary, radius: float) -> bool:
 		return false
 	var part := fortress.owner_of(contact.get("collider"))
 	if not part:
-		hud.notify("Для удара выберите стену крепости", 1.0)
+		hud.notify("Aim at a fortress wall to strike it", 1.0)
 		return false
 	if part.is_busy():
 		return false
@@ -314,7 +320,7 @@ func impact(contact: Dictionary, radius: float) -> bool:
 	part.mode = sculptor.mode
 	if not part.collide(point, inward, mass, 10.0, radius, 6):
 		part.mode = previous_mode
-		hud.notify("Увеличьте радиус удара" if fortress.debris.available_count() else "Нет места для новых обломков", 1.0)
+		hud.notify("Increase the impact radius" if fortress.debris.available_count() else "No room for more debris", 1.0)
 		return false
 	_mark_dirty()
 	audio.strike(false, false)
@@ -328,7 +334,7 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 	var pos: Vector3 = contact.position
 	var normal: Vector3 = contact.normal
 	if add and pos.distance_to(explorer.camera.global_position) < radius + .6:
-		hud.notify("Отойдите от поверхности")
+		hud.notify("Step back from the surface")
 		return false
 	if fortress.owns(contact.collider):
 		if not fortress.can_edit():
@@ -355,7 +361,7 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 		var center := pos + normal * radius * (.26 if add else -.18)
 		var extent := Vector3.ONE*(radius+2)
 		if not tool.is_area_editable(AABB(center-extent,2*extent)):
-			hud.notify("Подойдите ближе к участку",1.0)
+			hud.notify("Move closer to the area",1.0)
 			return false
 		tool.mode = VoxelTool.MODE_ADD if add else VoxelTool.MODE_REMOVE
 		tool.do_sphere(center, radius)
@@ -393,7 +399,7 @@ func save_world(manual: bool) -> void:
 		hud.save_failed = true
 		save_failed = true
 		last_edit = Time.get_ticks_msec()
-		hud.notify("Не удалось сохранить состояние крепости", 6.0)
+		hud.notify("Could not save the fortress", 6.0)
 		return
 	_save_waiting = false
 	_save_requested = false
@@ -426,7 +432,7 @@ func poll_save() -> void:
 		last_edit = Time.get_ticks_msec()
 		pending_exit = false
 		hud.save_failed = true
-		hud.notify("Запись не удалась. Проверьте место на диске.",6.0)
+		hud.notify("Save failed. Check free disk space.",6.0)
 		return
 	hud.save_failed = false
 	if pending_exit:
@@ -435,7 +441,7 @@ func poll_save() -> void:
 		else:
 			stop(0)
 	elif saving_manual:
-		hud.notify("Мир сохранён")
+		hud.notify("World saved")
 
 
 func stop(code: int) -> void:
@@ -489,7 +495,7 @@ func _process(delta: float) -> void:
 		var timed_out := elapsed > 15000 and _loading_updates >= 60
 		if timed_out and terrain.get_mesh_block_count() == 0:
 			push_error("No terrain appeared during initial streaming")
-			hud.notify("Ошибка загрузки рельефа")
+			hud.notify("Could not load terrain")
 			stop(1)
 			return
 		if (stable >= 5 and not fortress.is_busy()) or timed_out:
@@ -506,7 +512,7 @@ func _process(delta: float) -> void:
 				run.begin(self,elapsed)
 			else:
 				_menu(hud.menu)
-				hud.notify(archive.error if archive.error else "WASD   Движение      E / Q   Высота      1–9   Маршруты",5.0)
+				hud.notify(archive.error if archive.error else "WASD   Move      E / Q   Altitude      0–9   Fast travel",5.0)
 		return
 	if dirty and now-last_edit > (8000 if save_failed else 2000):
 		save_world(false)
@@ -525,19 +531,23 @@ func _process(delta: float) -> void:
 	hud.debris_count = fortress.debris.active_count()
 	hud.flying = explorer.flying
 	if cave > .55 or (eye.x < -32 and eye.x > -104 and eye.y < 17 and absf(eye.z+25)<8):
-		hud.place = "Лазурный грот"
+		hud.place = "Azure Grotto"
 	elif eye.distance_to(fortress.CENTER) < 38:
-		hud.place = "Северная крепость"
+		hud.place = "North Fortress"
 	elif eye.y>60:
-		hud.place = "Горный перевал"
+		hud.place = "Mountain Pass"
 	elif eye.y<4 or (eye.z < -21 and eye.y < 21):
-		hud.place = "Северный плёс"
+		hud.place = "North Reach"
 	else:
-		hud.place = "Лесной дом" if eye.distance_to(Vector3(0,14,0)) < 12 else "Сосновая бухта"
+		hud.place = "Forest Cabin" if eye.distance_to(Vector3(0,14,0)) < 12 else "Pine Bay"
 	brush.point({} if hud.hud_hidden or hud.menu else hit,hud.radius)
 	if hud.metrics and now - last_stats >= 250:
 		last_stats = now
 		var renders := get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
-		hud.perf = "%d FPS   /   %.2f мс\nXYZ   %.0f   %.0f   %.0f\nБлоки данных    %d\nМеши    %d\nОтрисовки    %d\nВидеопамять    %.0f МБ" % [
-			Engine.get_frames_per_second(),delta*1000,eye.x,eye.y,eye.z,terrain.debug_get_data_block_count(),
-			terrain.get_mesh_block_count(),renders,RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)/1048576.0]
+		var language = hud.language
+		hud.perf = "%d FPS   /   %.2f %s\nXYZ   %.0f   %.0f   %.0f\n%s    %d\n%s    %d\n%s    %d\n%s    %.0f %s" % [
+			Engine.get_frames_per_second(), delta*1000, language.text("ms"), eye.x, eye.y, eye.z,
+			language.text("Data blocks"), terrain.debug_get_data_block_count(),
+			language.text("Meshes"), terrain.get_mesh_block_count(), language.text("Draw calls"), renders,
+			language.text("Video memory"), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)/1048576.0,
+			language.text("MB")]

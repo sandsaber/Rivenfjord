@@ -8,6 +8,12 @@ where the game adds its own logic. Press **5** for the [Shattered Coast
 fortress](shattered-coast.md) or **8** to try an editable stone wall.
 Middle-click the stone to knock pieces loose. Scroll to change the radius.
 
+## Language
+
+The demo opens in English on first launch. Press **Esc** or **F1** to
+choose English, Russian, French, German, Japanese or Simplified Chinese.
+The interface changes immediately and remembers your selection on restart.
+
 ## Launch on Linux
 
 Use a Vulkan-capable Linux x86-64 machine, Godot 4.7+ and a Rust toolchain

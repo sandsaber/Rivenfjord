@@ -3038,6 +3038,29 @@ fn every_mesh_block_is(core: &VoxelTerrainCore, visual: bool, collision: bool) -
 }
 
 #[test]
+fn fixed_lod_retention_switch_does_not_restore_released_arrays() {
+    let look = |demand| fixed_zero_distance_viewer(42, Vector3i::zero(), demand);
+    let shown = look(MeshDemand {
+        visuals: true,
+        collisions: true,
+    });
+    let hidden = look(MeshDemand {
+        visuals: false,
+        collisions: true,
+    });
+    let mut core = build_core();
+    core.set_retain_mesh_geometry(false);
+    settle_collecting(&mut core, &[shown]);
+    // The setting only applies to future uploads, including the rebuild.
+    core.set_retain_mesh_geometry(true);
+    settle_collecting(&mut core, &[hidden]);
+    assert!(!meshes_given(&settle_collecting(&mut core, &[shown])).is_empty());
+    assert!(core.stats.resident_mesh_bytes > 0);
+    settle_collecting(&mut core, &[hidden]);
+    assert!(meshes_given(&settle_collecting(&mut core, &[shown])).is_empty());
+}
+
+#[test]
 fn fixed_lod_block_shown_again_is_meshed_again_only_without_its_retained_geometry() {
     let shown = MeshDemand {
         visuals: true,

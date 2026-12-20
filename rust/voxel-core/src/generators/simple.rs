@@ -11,8 +11,8 @@
 //! parameter mutation is single-threaded by Rust's `&mut` borrow rules.
 
 use crate::generators::base::{
-    generate_heightmap, generate_heightmap_4, GenResult, HeightmapParams, VoxelGenerator,
-    VoxelQueryData,
+    block_coordinate, generate_heightmap, generate_heightmap_4, GenResult, HeightmapParams,
+    VoxelGenerator, VoxelQueryData,
 };
 use crate::math::funcs;
 use crate::math::{Vector2f, Vector2i, Vector3i};
@@ -325,7 +325,7 @@ impl VoxelGenerator for Noise {
         let origin = input.origin_in_voxels;
         let bs = input.buffer.size();
         let use_sdf = self.channel == ChannelId::Sdf;
-        let lod = input.lod;
+        let stride = 1i64 << input.lod;
 
         let noise_period = self.noise_period();
         let lower_bound = (self.height_start).floor() as i32;
@@ -341,7 +341,7 @@ impl VoxelGenerator for Noise {
             return GenResult::max_lod();
         }
         // Early-exit B: block entirely below the slab → solid.
-        if origin.y + (bs.y << lod) <= lower_bound {
+        if i64::from(origin.y) + i64::from(bs.y) * stride <= i64::from(lower_bound) {
             if use_sdf {
                 input.buffer.clear_channel_f(channel, SDF_FAR_INSIDE);
             } else {
@@ -350,7 +350,6 @@ impl VoxelGenerator for Noise {
             return GenResult::max_lod();
         }
 
-        let stride = 1i32 << lod;
         let inv_height_range = 1.0 / self.height_range;
 
         // The rows of the block that lie in the slab, the same in every
@@ -358,16 +357,18 @@ impl VoxelGenerator for Noise {
         // that is at its ceiling. A row is in the slab when the `gy` it is
         // sampled at is, as with a row looked at one by one.
         let row_at = |bound: i32| {
-            div_ceil(i64::from(bound) - i64::from(origin.y), i64::from(stride))
-                .clamp(0, i64::from(bs.y)) as i32
+            div_ceil(i64::from(bound) - i64::from(origin.y), stride).clamp(0, i64::from(bs.y))
+                as i32
         };
         let slab_bottom = row_at(lower_bound);
-        let slab_top = row_at(upper_bound);
+        // The raw public fields can contain an inverted slab. The scalar
+        // loop checks below the floor first, so no outside row precedes it.
+        let slab_top = row_at(upper_bound).max(slab_bottom);
 
-        let mut gz = origin.z;
         for z in 0..bs.z {
-            let mut gx = origin.x;
+            let gz = block_coordinate(origin.z, z, stride);
             for x in 0..bs.x {
+                let gx = block_coordinate(origin.x, x, stride);
                 for y in 0..slab_bottom {
                     if use_sdf {
                         input.buffer.set_voxel_f(SDF_FAR_INSIDE, x, y, z, channel);
@@ -380,11 +381,12 @@ impl VoxelGenerator for Noise {
                 // last group of four one by one.
                 let (columns, depth) = ([gx as f32; 4], [gz as f32; 4]);
                 let mut y = slab_bottom;
-                let mut gy = origin.y + slab_bottom * stride;
                 while y < slab_top {
-                    let rows =
-                        [gy, gy + stride, gy + 2 * stride, gy + 3 * stride].map(|row| row as f32);
                     let count = (slab_top - y).min(4) as usize;
+                    let mut rows = [0.0; 4];
+                    for (k, row) in rows.iter_mut().enumerate().take(count) {
+                        *row = block_coordinate(origin.y, y + k as i32, stride) as f32;
+                    }
                     let noise = if count == 4 {
                         self.sampler.get_noise_3d_4(columns, rows, depth)
                     } else {
@@ -408,7 +410,6 @@ impl VoxelGenerator for Noise {
                         }
                     }
                     y += count as i32;
-                    gy += count as i32 * stride;
                 }
                 for y in slab_top..bs.y {
                     if use_sdf {
@@ -417,9 +418,7 @@ impl VoxelGenerator for Noise {
                         input.buffer.set_voxel(0, x, y, z, channel);
                     }
                 }
-                gx += stride;
             }
-            gz += stride;
         }
 
         GenResult::default()
@@ -1355,6 +1354,48 @@ mod tests {
             let t = (gy as f32 - gen.height_start) * (1.0 / gen.height_range);
             let bias = 2.0 * t - 1.0;
             (gen.sampler.get_noise_3d(gx as f32, gy as f32, gz as f32) + bias) * gen.noise_period()
+        }
+    }
+
+    #[test]
+    fn noise_slab_tail_does_not_compute_rows_outside_the_block() {
+        let mut gen = configured_noise();
+        gen.height_start = 2_147_483_520.0;
+        gen.height_range = 128.0;
+        let origin = Vector3i::new(i32::MAX, i32::MAX - 2, i32::MAX);
+        let channel = ChannelId::Sdf.index();
+        let mut buffer = VoxelBuffer::with_size(Vector3i::new(1, 1, 1));
+        buffer.set_channel_depth(channel, crate::storage::ChannelDepth::Bit32);
+        gen.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin,
+            lod: 0,
+        });
+        assert_eq!(
+            buffer.get_voxel_f(0, 0, 0, channel).to_bits(),
+            noise_value_at(&gen, origin.x, origin.y, origin.z).to_bits()
+        );
+    }
+
+    #[test]
+    fn noise_inverted_slab_retains_floor_priority() {
+        let mut gen = configured_noise();
+        gen.height_start = 10.0;
+        gen.height_range = -2.0;
+        let origin = Vector3i::new(0, 7, 0);
+        let channel = ChannelId::Sdf.index();
+        let mut buffer = VoxelBuffer::with_size(Vector3i::new(1, 5, 1));
+        buffer.set_channel_depth(channel, crate::storage::ChannelDepth::Bit32);
+        gen.generate_block(VoxelQueryData {
+            buffer: &mut buffer,
+            origin_in_voxels: origin,
+            lod: 0,
+        });
+        for y in 0..5 {
+            assert_eq!(
+                buffer.get_voxel_f(0, y, 0, channel).to_bits(),
+                noise_value_at(&gen, 0, origin.y + y, 0).to_bits()
+            );
         }
     }
 

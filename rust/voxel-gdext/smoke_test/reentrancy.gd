@@ -181,6 +181,33 @@ func check_leaving(terrain: Node3D, put_back: bool) -> void:
 	await settle(5)
 
 
+func check_grid_change(terrain: Node3D, event: String) -> void:
+	var viewer := VoxelViewer.new()
+	viewer.set_view_distance(96)
+	var generator := VoxelGeneratorFlat.new()
+	generator.height = 10
+	terrain.set_generator(generator)
+	terrain.add_child(viewer)
+	var calls := [0]
+	terrain.connect(event, func(_position: Vector3i) -> void:
+		calls[0] += 1
+		if calls[0] == 1:
+			terrain.process_mode = Node.PROCESS_MODE_DISABLED
+			terrain.set_mesh_block_size(32)
+			terrain.set_mesh_block_size(16))
+	add_child(terrain)
+	for frame in 150:
+		await settle(1)
+		if calls[0] > 0:
+			break
+	await settle(2)
+	_ok(calls[0] == 1 and mesh_nodes(terrain) == 0,
+			"%s: resizing twice during %s cancels old callbacks and uploads (%d calls, %d nodes)"
+			% [terrain.get_class(), event, calls[0], mesh_nodes(terrain)])
+	terrain.queue_free()
+	await settle(3)
+
+
 func _ready() -> void:
 	print("=== voxel-gdext re-entrancy test ===")
 	await check(ClassDB.instantiate("VoxelLodTerrain"))
@@ -189,5 +216,8 @@ func _ready() -> void:
 	await check_leaving(Reading.new(), false)
 	await check_leaving(ClassDB.instantiate("VoxelLodTerrain"), true)
 	await check_leaving(Reading.new(), true)
+	for event in ["block_loaded", "mesh_block_entered"]:
+		await check_grid_change(VoxelLodTerrain.new(), event)
+		await check_grid_change(Reading.new(), event)
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)

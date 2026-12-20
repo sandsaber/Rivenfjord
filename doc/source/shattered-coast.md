@@ -10,8 +10,8 @@ its original geometry.
 ## Find the fortress
 
 [Launch the Linux demo](demo.md#launch-on-linux). You can fly between the
-landmarks or use the number keys. The field guide and the on-screen
-controls are in Russian.
+landmarks or use the number keys. Press **Esc** or **F1** to open the field guide and
+[choose a language](demo.md#language).
 
 | Key | Destination | What to try |
 | --- | --- | --- |

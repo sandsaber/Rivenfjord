@@ -44,7 +44,7 @@ use crate::streams::{
 };
 use crate::terrain::area_finder::{box_subtraction, AreaError, AreaId, VoxelAreaFinder};
 use crate::terrain::voxel_terrain_core::VoxelTerrainCore;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -248,7 +248,7 @@ impl RemoteBlockCache {
     /// kept, and `false`, when the payload alone is half the cache: such a
     /// block would empty the cache around it.
     pub fn insert(&self, position: Vector3i, revision: u64, payload: &[u8]) -> bool {
-        if self.max_blocks == 0 || payload.len() > self.max_bytes / 2 {
+        if !self.can_keep(payload.len()) {
             return false;
         }
         let mut state = self.lock();
@@ -269,6 +269,18 @@ impl RemoteBlockCache {
             evict_least_recently_used(&mut state, self.max_blocks, self.max_bytes);
         }
         true
+    }
+
+    fn can_keep(&self, bytes: usize) -> bool {
+        self.max_blocks != 0 && bytes <= self.max_bytes / 2
+    }
+
+    /// Forget a superseded snapshot when its replacement cannot be cached.
+    fn remove(&self, position: Vector3i) {
+        let mut state = self.lock();
+        if let Some(block) = state.blocks.remove(&position) {
+            state.bytes -= block.payload.len();
+        }
     }
 
     /// Forget every snapshot.
@@ -748,6 +760,28 @@ struct PeerOutbound {
     rescan: bool,
     /// Blocks to send, as far as they are still edited and unsent.
     pending: VecDeque<Vector3i>,
+    /// A position occurs at most once in `pending`. Its latest revision is
+    /// fetched when sent, regardless of how often it changed while waiting.
+    queued: HashSet<Vector3i>,
+}
+
+impl PeerOutbound {
+    fn queue(&mut self, position: Vector3i) {
+        if self.queued.insert(position) {
+            self.pending.push_back(position);
+        }
+    }
+
+    fn pop(&mut self) -> Option<Vector3i> {
+        let position = self.pending.pop_front()?;
+        self.queued.remove(&position);
+        Some(position)
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending.clear();
+        self.queued.clear();
+    }
 }
 
 impl ReplicationServer {
@@ -833,7 +867,7 @@ impl ReplicationServer {
                     && !entered.iter().any(|part| part.contains_point(position))
             });
             state.rescan = true;
-            state.pending.clear();
+            state.clear_pending();
         }
         // What was kept for this peer alone in the parts it left is kept for
         // no one now.
@@ -907,26 +941,37 @@ impl ReplicationServer {
         };
         let area = state.area;
         if state.rescan {
-            state.pending.extend(
-                edited
-                    .keys()
-                    .filter(|position| area.contains_point(**position))
-                    .copied(),
-            );
+            for position in edited
+                .keys()
+                .filter(|position| area.contains_point(**position))
+            {
+                state.queue(*position);
+            }
             state.rescan = false;
         } else {
             let unseen = changes.partition_point(|(number, _)| *number <= state.examined);
             for (_, position) in changes.iter().skip(unseen) {
                 if area.contains_point(*position) {
-                    state.pending.push_back(*position);
+                    state.queue(*position);
                 }
             }
         }
         state.examined = latest;
 
+        // A position that left the terrain cannot be sent. Bound the queue
+        // by the resident edited set even under a steady churn of blocks.
+        if state.pending.len() > edited.len() {
+            state
+                .pending
+                .retain(|position| edited.contains_key(position));
+            state
+                .queued
+                .retain(|position| edited.contains_key(position));
+        }
+
         let mut out = Vec::new();
         while out.len() < MAX_SNAPSHOTS_PER_POLL {
-            let Some(position) = state.pending.pop_front() else {
+            let Some(position) = state.pop() else {
                 break;
             };
             // Left the terrain, or stopped being edited, since it was queued.
@@ -1053,7 +1098,7 @@ impl ReplicationServer {
         if changes.len() > MAX_RECORDED_CHANGES {
             for peer in self.peers.values_mut() {
                 peer.rescan = true;
-                peer.pending.clear();
+                peer.clear_pending();
             }
             self.changes.clear();
         }
@@ -1301,28 +1346,46 @@ impl ReplicationClient {
         if !snapshot.materialize(&mut voxels) || voxels.size() != Vector3i::splat(block_size) {
             return false;
         }
+        // First establish whether this snapshot can be taken. If the terrain
+        // does not hold it and neither store has space for it, even a valid
+        // frame from a new session must leave the previous session intact.
+        let installed = terrain.try_install_remote_block(position, 0, voxels);
+        if !installed
+            && !self.cache.can_keep(snapshot.payload.len())
+            && snapshot.payload.len() > self.unwritten.max_bytes
+        {
+            return false;
+        }
         if another_server {
             self.reset();
             self.session = snapshot.session;
         }
         self.give_stream(terrain);
-        let kept = self
+        if !self
             .cache
-            .insert(position, snapshot.block_revision, &snapshot.payload);
+            .insert(position, snapshot.block_revision, &snapshot.payload)
+        {
+            // An older cached snapshot would otherwise be served when a
+            // block whose newer snapshot was accepted unloads and reloads.
+            self.cache.remove(position);
+        }
         // A block the terrain holds takes its content now. One it does not
         // hold takes it from the stream when it loads: put in the storage
         // ahead of the terrain, it would be one the terrain finds tracked
         // and absent when it comes to load or unload it. What is kept for
         // that block is kept here too, until it is written: the cache may
         // evict it, and the server will not send that revision again.
-        if terrain.try_install_remote_block(position, 0, voxels) {
+        if installed {
             self.unwritten.remove(position);
             return true;
         }
-        let kept_unwritten =
-            self.unwritten
-                .insert(position, snapshot.block_revision, &snapshot.payload);
-        kept || kept_unwritten
+        if !self
+            .unwritten
+            .insert(position, snapshot.block_revision, &snapshot.payload)
+        {
+            self.unwritten.remove(position);
+        }
+        true
     }
 
     /// Whether a snapshot is kept for a block the terrain did not hold yet.
@@ -2276,6 +2339,17 @@ mod tests {
         assert!(!rx.apply_snapshot(&mut client, &fourth));
         assert_eq!(rx.kept_revision(fourth.position_in_blocks), None);
 
+        // A valid but unkeepable snapshot from another server must not
+        // discard the session and snapshots that are still waiting here.
+        let unkeepable_restart = BlockSnapshot {
+            session: Some(8),
+            ..fourth
+        };
+        assert!(!rx.apply_snapshot(&mut client, &unkeepable_restart));
+        assert_eq!(rx.session(), Some(7));
+        assert_eq!(rx.unwritten.blocks.len(), 2);
+        assert_eq!(rx.cached_block_count(), 1);
+
         // The blocks load. The third comes from the cache, as its snapshot
         // has it; the first, whose snapshot the cache pushed out, as the
         // generator made it, and is written; the second has nothing left to
@@ -2305,6 +2379,52 @@ mod tests {
         );
         assert!(!client.data().block_is_edited(at(3), 0), "it went for room");
         assert!(client.data().block_is_edited(at(4), 0));
+        assert!(client.shutdown_and_flush().is_ok());
+    }
+
+    #[test]
+    fn a_newer_snapshot_that_cannot_be_cached_removes_the_older_cached_payload() {
+        let mut server = make_terrain(true);
+        let first = first_snapshot(&server);
+        edit_blocks_with_noise(&mut server, &[first.position_in_blocks]);
+        let newer = BlockSnapshot {
+            block_revision: first.block_revision + 1,
+            payload: server
+                .data()
+                .compressed_block(first.position_in_blocks, 0)
+                .unwrap(),
+            ..first.clone()
+        };
+        assert!(first.payload.len() <= newer.payload.len() / 2);
+
+        let mut client = streaming_client();
+        let mut rx = ReplicationClient::with_cache_capacity(1, newer.payload.len());
+        assert!(rx.apply_snapshot(&mut client, &first));
+        assert_eq!(
+            rx.cache.revision(first.position_in_blocks),
+            Some(first.block_revision)
+        );
+
+        // The large snapshot fits among unwritten snapshots, but the cache
+        // refuses it because it takes more than half of its capacity.
+        assert!(rx.apply_snapshot(&mut client, &newer));
+        assert_eq!(rx.cache.revision(first.position_in_blocks), None);
+        assert_eq!(
+            rx.kept_revision(first.position_in_blocks),
+            Some(newer.block_revision)
+        );
+        page_until(&mut client, &[viewer_at(1)], holds_block_zero);
+        assert_eq!(rx.catch_up(&mut client), 1);
+        assert_eq!(
+            client
+                .data()
+                .compressed_block(first.position_in_blocks, 0)
+                .as_deref(),
+            Some(newer.payload.as_slice())
+        );
+        // A later load of the block must never overlay its current stream
+        // with the outdated payload that was cached before this revision.
+        assert!(rx.cache.payload(first.position_in_blocks).is_none());
         assert!(client.shutdown_and_flush().is_ok());
     }
 
@@ -2428,6 +2548,57 @@ mod tests {
                 }),
                 Some(snapshot.clone())
             );
+        }
+    }
+
+    #[test]
+    fn a_slow_peer_queues_a_changed_block_only_once() {
+        let mut server = make_terrain(false);
+        let positions: Vec<_> = (0..260)
+            .map(|i| {
+                Vector3i::new(
+                    (i % 20) * 32 + 3,
+                    ((i / 20) % 4) * 32 + 3,
+                    (i / 80) * 32 + 3,
+                )
+            })
+            .collect();
+        let mut protocol = ReplicationServer::new(64);
+        protocol
+            .set_peer_area(5, Box3i::new(Vector3i::splat(-2), Vector3i::splat(600)))
+            .unwrap();
+        let mut sent = HashMap::new();
+        for value in 1..=4 {
+            for position in &positions {
+                assert!(server
+                    .try_edit_voxel(value, *position, ChannelId::Sdf.index())
+                    .unwrap()
+                    .is_some());
+            }
+            for snapshot in protocol.poll_outbound_for_peer(&server, 5) {
+                sent.insert(snapshot.position_in_blocks, snapshot.block_revision);
+            }
+            let state = &protocol.peers[&5];
+            assert!(state.pending.len() <= positions.len());
+            assert_eq!(
+                state.pending.len(),
+                state.pending.iter().collect::<HashSet<_>>().len()
+            );
+        }
+        // All queued blocks are eventually sent at their latest revision,
+        // including those edited while the peer was still catching up.
+        loop {
+            let snapshots = protocol.poll_outbound_for_peer(&server, 5);
+            if snapshots.is_empty() {
+                break;
+            }
+            for snapshot in snapshots {
+                sent.insert(snapshot.position_in_blocks, snapshot.block_revision);
+            }
+        }
+        assert_eq!(sent.len(), positions.len());
+        for (position, block) in &protocol.edited {
+            assert_eq!(sent.get(position), Some(&block.revision));
         }
     }
 

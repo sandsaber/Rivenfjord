@@ -277,7 +277,7 @@ class TheSeries(unittest.TestCase):
     def test_a_bench_that_is_not_built_is_refused(self):
         code, _, err = self.main("--bench", "nope_bench")
         self.assertEqual((code, err), (1, "nope_bench is not a bench target of voxel-core, or was not built under %s, "
-                                        "where the builds name: k_bench\n" % self.output))
+                                        "where the builds name: k_bench\n" % self.output.resolve()))
 
     def test_run_only_needs_the_builds_of_an_earlier_run(self):
         code, _, err = self.main("--run-only")

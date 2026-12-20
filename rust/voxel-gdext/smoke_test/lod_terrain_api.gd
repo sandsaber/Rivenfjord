@@ -682,12 +682,21 @@ func check_collider_update_delay() -> void:
 		await get_tree().process_frame
 	_ok(block.mesh != mesh1, "the second edit shows in the mesh at once")
 	_ok(collider_faces(block) == faces1, "while the collider keeps the first edit")
+	# Applying a delayed shape must respect a later change of collision policy.
+	delayed.set_generate_collisions(false)
+	_ok(not has_collider(block), "disabling collisions silences the existing body")
 	while collider_faces(block) == faces1 and Time.get_ticks_msec() - start < WAIT_TIMEOUT_MSEC:
 		await get_tree().process_frame
 	var waited := Time.get_ticks_msec() - start
 	_ok(
 		collider_faces(block) != faces1 and waited >= 200,
 		"and gets the second edit once the delay passed (%d ms)" % waited)
+	_ok(not has_collider(block), "the deferred shape stays inactive while collisions are disabled")
+	delayed.set_generate_collisions(true)
+	deadline = Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while not has_collider(block) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_ok(has_collider(block), "the updated collider can be enabled again")
 	delayed.free()
 
 

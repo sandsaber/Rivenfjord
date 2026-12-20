@@ -497,6 +497,9 @@ impl SharedRegionFile {
             *file = None;
         }
         if file.is_some() {
+            if let Some(writer) = writer {
+                self.keep_writer(writer);
+            }
             return Ok(true);
         }
 
@@ -854,7 +857,7 @@ impl RegionFilesStream {
         if Arc::strong_count(&lock) != 1 {
             return Err(live());
         }
-        let nested = (regions != source).then(|| forest_lock(regions));
+        let nested = (regions != source).then(|| forest_lock(regions.clone()));
         let _nested_guard = nested
             .as_ref()
             .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
@@ -864,6 +867,10 @@ impl RegionFilesStream {
         {
             return Err(live());
         }
+        // A process in another application may still be saving the source.
+        // Keep its layout and contents stable throughout the copy.
+        let _writer =
+            WorldWriter::acquire(&regions).map_err(|error| map_region_error(error, &source))?;
         Self::copy_directory(
             source,
             destination,
@@ -921,7 +928,7 @@ impl RegionFilesStream {
                 let count = file.header_block_count();
                 for index in 0..count {
                     let local = file.block_position_from_index(index as u32);
-                    if !file.has_block(local) {
+                    if !file.has_block(local) && !file.has_lost_block(local) {
                         continue;
                     }
                     let mut buffer = VoxelBuffer::with_size(Vector3i::splat(1));
@@ -983,6 +990,10 @@ impl RegionFilesStream {
                 meta.block_size_po2 = new_block_size_po2;
             }
         }
+        // An empty source has made no block saves, so the destination may
+        // not yet have taken its writer. Publishing its meta is a write too.
+        dest.lock_for_writing()
+            .map_err(|error| map_region_error(error, &dest.directory))?;
         meta.save(&dest.directory)
             .map_err(|error| VoxelStreamError::Io(error.to_string()))?;
         Ok(copied)
@@ -1030,10 +1041,6 @@ impl RegionFilesStream {
         writer: Option<&Arc<WorldWriter>>,
     ) -> Result<Option<Arc<SharedRegionFile>>, VoxelStreamError> {
         if let Some(region) = self.get_cached_region(key) {
-            // Opened to load before, and saved into from now on.
-            if let Some(writer) = writer {
-                region.keep_writer(writer);
-            }
             // Closed when this process took the world, for it had the file
             // open from under another's writing: opened again, and read
             // again. A file gone meanwhile is a region that is not there.
@@ -3260,6 +3267,38 @@ mod tests {
         assert_eq!(code, Some(0), "the last open region file closed: {printed}");
     }
 
+    #[test]
+    fn lock_is_kept_when_a_writer_shares_a_handle_already_open_for_reading() {
+        let dir = TestDir::new();
+        let seeded = RegionFilesStream::new(dir.path().to_path_buf());
+        save(&seeded, Vector3i::zero(), 0, &sample_block(1)).unwrap();
+        drop(seeded);
+
+        let writer = RegionFilesStream::new(dir.path().to_path_buf());
+        writer.lock_for_writing().unwrap();
+        let reader = RegionFilesStream::new(dir.path().to_path_buf());
+        assert_eq!(
+            load(&reader, Vector3i::zero(), 0).unwrap().0,
+            LoadResult::Found
+        );
+        save(&writer, Vector3i::new(1, 0, 0), 0, &sample_block(3)).unwrap();
+        drop(writer);
+
+        let (printed, code) = run_in_second_process(
+            "lock_child_cannot_save_into_a_world_another_process_writes",
+            CHILD_WORLD_HELD,
+            dir.path(),
+        );
+        assert_eq!(code, Some(3), "the shared handle is still open: {printed}");
+        drop(reader);
+        let (printed, code) = run_in_second_process(
+            "lock_child_saves_into_the_world_once_its_writer_closed",
+            CHILD_WORLD_RELEASED,
+            dir.path(),
+        );
+        assert_eq!(code, Some(0), "the shared handle closed: {printed}");
+    }
+
     /// The lock can be taken before the first save, as a server does at its
     /// start, and taking it again takes nothing more. It makes the directory
     /// and the lock file, and no world file: a second process is refused all
@@ -3665,6 +3704,119 @@ mod tests {
         let error = load(&stream, Vector3i::zero(), 0).unwrap_err();
 
         assert!(matches!(error, VoxelStreamError::CorruptData(_)));
+    }
+
+    #[test]
+    fn conversion_refuses_a_lost_block_table_entry() {
+        let source = TestDir::new();
+        let destination = TestDir::new();
+        let stream = RegionFilesStream::with_settings(source.path().to_path_buf(), 4, 512)
+            .with_block_checksums(true);
+        save(&stream, Vector3i::zero(), 0, &sample_block(77)).unwrap();
+        stream.flush().unwrap();
+        drop(stream);
+
+        let path = source.path().join("lod0/r.0.0.0.vxr");
+        let file = RegionFile::open(&path, false).unwrap();
+        let header = file.format().header_size_of(4).unwrap();
+        let slot_size = std::mem::size_of::<crate::streams::region::RegionBlockInfo>();
+        let table = header - file.header_block_count() * slot_size;
+        drop(file);
+        let mut damaged = std::fs::read(&path).unwrap();
+        assert_eq!(&damaged[table..table + slot_size], &[1, 0, 0, 0]);
+        damaged[table] ^= 1;
+        std::fs::write(&path, &damaged).unwrap();
+
+        let lost = |error| {
+            assert!(
+                matches!(&error, VoxelStreamError::CorruptData(message) if message.contains("entry of (0, 0, 0) is lost")),
+                "{error}"
+            );
+        };
+        lost(
+            RegionFilesStream::convert_directory(
+                source.path().to_path_buf(),
+                destination.path().to_path_buf(),
+                8,
+                512,
+                false,
+            )
+            .unwrap_err(),
+        );
+        lost(RegionFilesStream::convert_in_place(source.path(), 8, 512, 4, false).unwrap_err());
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        assert!(!source.path().join(super::conversion::STAGING).exists());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn conversion_refuses_a_source_locked_by_another_writer() {
+        let source = TestDir::new();
+        let destination = TestDir::new();
+        let stream = RegionFilesStream::new(source.path().to_path_buf());
+        save(&stream, Vector3i::zero(), 0, &sample_block(77)).unwrap();
+        stream.flush().unwrap();
+        drop(stream);
+        let foreign = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(source.path().join(LOCK_FILE_NAME))
+            .unwrap();
+        try_lock_exclusive(&foreign).unwrap();
+
+        let copy = || {
+            RegionFilesStream::convert_directory(
+                source.path().to_path_buf(),
+                destination.path().to_path_buf(),
+                8,
+                512,
+                false,
+            )
+        };
+        let rewrite = || RegionFilesStream::convert_in_place(source.path(), 8, 512, 4, false);
+        for error in [copy().unwrap_err(), rewrite().unwrap_err()] {
+            assert!(
+                matches!(&error, VoxelStreamError::Io(message) if message.starts_with("world locked:")),
+                "{error}"
+            );
+        }
+        assert!(!destination.path().join(META_FILE_NAME).exists());
+        drop(foreign);
+        assert_eq!(copy().unwrap(), 1);
+        assert_eq!(rewrite().unwrap(), 1);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn empty_conversion_refuses_a_destination_locked_by_another_writer() {
+        let source = TestDir::new();
+        let destination = TestDir::new();
+        let foreign = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(destination.path().join(LOCK_FILE_NAME))
+            .unwrap();
+        try_lock_exclusive(&foreign).unwrap();
+        let copy = || {
+            RegionFilesStream::convert_directory(
+                source.path().to_path_buf(),
+                destination.path().to_path_buf(),
+                8,
+                512,
+                false,
+            )
+        };
+        let error = copy().unwrap_err();
+        assert!(
+            matches!(&error, VoxelStreamError::Io(message) if message.starts_with("world locked:")),
+            "{error}"
+        );
+        assert!(!destination.path().join(META_FILE_NAME).exists());
+        drop(foreign);
+        assert_eq!(copy().unwrap(), 0);
+        assert!(destination.path().join(META_FILE_NAME).is_file());
     }
 
     #[test]

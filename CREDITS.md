@@ -41,3 +41,10 @@ The runtime runs entirely in Rust with Godot bindings provided by
 
 The desktop add-on and demo archives include this file, the MIT license
 and dependency notices in `THIRD_PARTY.txt`.
+
+## Demo fonts
+
+The demo includes character subsets of [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp)
+and [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc),
+copyright 2014–2021 Adobe. Both subsets are distributed under the
+[SIL Open Font License 1.1](rust/demo/i18n/OFL.txt).

@@ -831,6 +831,33 @@ fn parse_rejects_duplicate_node_id() {
 }
 
 #[test]
+fn unique_root_does_not_hide_cycles_or_forbid_shared_children() {
+    fn group(id: u32, children: &[u32]) -> Vec<u8> {
+        let mut bytes = u32_le(id).to_vec();
+        bytes.extend(dict_payload(&[]));
+        bytes.extend(u32_le(children.len() as u32));
+        for &child in children {
+            bytes.extend(u32_le(child));
+        }
+        bytes
+    }
+    for root in [group(0, &[]), group(0, &[1])] {
+        let bytes = vox_file(&[
+            (b"nGRP", root),
+            (b"nGRP", group(1, &[2])),
+            (b"nGRP", group(2, &[1])),
+        ]);
+        assert!(matches!(parse(&bytes), Err(VoxError::BadSceneGraph(_))));
+    }
+    let bytes = vox_file(&[
+        (b"nGRP", group(0, &[1, 2])),
+        (b"nGRP", group(1, &[2])),
+        (b"nGRP", group(2, &[])),
+    ]);
+    assert_eq!(parse(&bytes).unwrap().root_node_id, 0);
+}
+
+#[test]
 fn parse_rejects_dangling_child_reference() {
     // nGRP references child id 99, which is never defined.
     let mut ngrp = Vec::new();

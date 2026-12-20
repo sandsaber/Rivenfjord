@@ -203,9 +203,10 @@ impl MeshBlockEntry {
 
     /// Whether `required` asks for a feature the block stopped needing after
     /// it gave out its geometry, so the block is to be meshed again for it.
-    const fn publishes_again(&self, required: MeshBuildFeatures) -> bool {
-        (self.released.visuals && required.visuals)
-            || (self.released.collisions && required.collisions)
+    fn publishes_again(&self, required: MeshBuildFeatures) -> bool {
+        self.requested_revision == self.applied_revision
+            && ((self.released.visuals && required.visuals)
+                || (self.released.collisions && required.collisions))
     }
 
     pub const fn mesh_viewers(&self) -> u32 {
@@ -2040,17 +2041,16 @@ fn edit_result_order(key: MeshBlockKey) -> EditResultOrder {
     (lod_index, x, y, z, key.revision)
 }
 
-/// The order of the completion at `index` of the inbox, where it is of a mesh
-/// an edit asked for. `promote_edit_results` asks it only there.
-fn edit_result_order_at(
-    inbox: &VecDeque<DurableCompletion>,
-    index: usize,
-) -> Option<EditResultOrder> {
-    match inbox.get(index) {
-        Some(DurableCompletion::MeshFinished { output, .. }) => {
-            Some(edit_result_order(output.upload().key()))
+/// Edits sort ahead of the common key shared by all other completions.
+/// A stable sort preserves FIFO order for that entire suffix.
+fn completion_order(completion: &DurableCompletion) -> Result<EditResultOrder, ()> {
+    match completion {
+        DurableCompletion::MeshFinished { output, .. }
+            if !output.dropped() && output.upload().edited() =>
+        {
+            Ok(edit_result_order(output.upload().key()))
         }
-        _ => None,
+        _ => Err(()),
     }
 }
 
@@ -5570,24 +5570,6 @@ impl VoxelTerrainCore {
         }
     }
 
-    /// The features of a block whose mesh went out without being retained,
-    /// which the block stopped needing. Nothing to do while the terrain
-    /// retains the geometry of its meshes.
-    fn follow_released_geometry(&self, entry: &mut MeshBlockEntry) {
-        if !self.retain_mesh_geometry {
-            entry.follow_released_geometry();
-        }
-    }
-
-    /// Whether the block has to be meshed again to give a feature of
-    /// `required` out once more, which it stopped needing after its mesh went
-    /// out, and no mesh of its own is on the way to do that.
-    fn publishes_again(&self, entry: &MeshBlockEntry, required: MeshBuildFeatures) -> bool {
-        !self.retain_mesh_geometry
-            && entry.requested_revision == entry.applied_revision
-            && entry.publishes_again(required)
-    }
-
     /// Blocks the last explicit flush had to save: zero before any ran, and
     /// when one stopped before it gathered the edits of resident blocks.
     pub fn explicit_flush_block_count(&self) -> usize {
@@ -6548,7 +6530,7 @@ impl VoxelTerrainCore {
                 continue;
             }
 
-            self.follow_released_geometry(&mut entry);
+            entry.follow_released_geometry();
             let required_features = MeshBuildFeatures {
                 visuals: entry.needs_visual(),
                 collisions: entry.needs_collision(),
@@ -6556,7 +6538,7 @@ impl VoxelTerrainCore {
             };
             let accepted_contains = entry.accepted_upload.is_some()
                 && entry.applied_features.contains(required_features);
-            let publishes_again = self.publishes_again(&entry, required_features);
+            let publishes_again = entry.publishes_again(required_features);
             if publishes_again
                 || (!accepted_contains && !entry.requested_features.contains(required_features))
             {
@@ -7404,13 +7386,14 @@ impl VoxelTerrainCore {
                                     .is_some_and(|accepted| accepted.has_built_payload());
                                 let has_built_payload = upload.has_built_payload();
                                 entry.accepted_upload = Some(self.mesh_kept_for_block(upload));
+                                entry.released = MeshBuildFeatures::default();
                                 entry.applied_revision = Some(key.revision);
                                 entry.requested_features = upload.features();
                                 entry.applied_features = upload.features();
                                 entry.has_geometry =
                                     upload.visual_state() == PayloadState::NonEmpty;
                                 entry.is_loaded = true;
-                                self.follow_released_geometry(entry);
+                                entry.follow_released_geometry();
                                 next_stats.meshes_built = next_stats
                                     .meshes_built
                                     .checked_add(1)
@@ -7724,12 +7707,13 @@ impl VoxelTerrainCore {
                 .is_some_and(|accepted| accepted.has_built_payload());
             let has_built_payload = upload.has_built_payload();
             entry.accepted_upload = Some(self.mesh_kept_for_block(upload));
+            entry.released = MeshBuildFeatures::default();
             entry.applied_revision = Some(key.revision);
             entry.requested_features = upload.features();
             entry.applied_features = upload.features();
             entry.has_geometry = upload.visual_state() == PayloadState::NonEmpty;
             entry.is_loaded = true;
-            self.follow_released_geometry(entry);
+            entry.follow_released_geometry();
             next_stats.meshes_built = next_stats
                 .meshes_built
                 .checked_add(1)
@@ -11770,7 +11754,7 @@ impl VoxelTerrainCore {
             if entry.resident_refcount() == 0 {
                 continue;
             }
-            self.follow_released_geometry(entry);
+            entry.follow_released_geometry();
             if !entry.needs_visual() && !entry.needs_collision() {
                 continue;
             }
@@ -11779,7 +11763,7 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            if !entry.has_current_upload(required) || self.publishes_again(entry, required) {
+            if !entry.has_current_upload(required) || entry.publishes_again(required) {
                 mesh_work.push(shadow.location);
             }
         }
@@ -12022,7 +12006,7 @@ impl VoxelTerrainCore {
                 collisions: entry.needs_collision(),
                 variable_lod: true,
             };
-            let publishes_again = self.publishes_again(entry, required);
+            let publishes_again = entry.publishes_again(required);
             if entry.has_current_upload(required) && !publishes_again {
                 entry.is_in_update_list = false;
                 entry.physical_request = None;
@@ -16274,29 +16258,10 @@ impl VoxelTerrainCore {
         // is the one the player looks at, and the mesh of a coarser one may
         // wait in the gate behind an event of its own block.
         let inbox = &mut self.durable_completion_inbox;
-        // The results of edits placed so far are `[0, placed)`, in order.
-        let mut placed = 0;
-        let mut index = 0;
-        while index < inbox.len() {
-            let key = match inbox.get(index) {
-                Some(DurableCompletion::MeshFinished { output, .. })
-                    if !output.dropped() && output.upload().edited() =>
-                {
-                    edit_result_order(output.upload().key())
-                }
-                _ => {
-                    index += 1;
-                    continue;
-                }
-            };
-            let at = (0..placed)
-                .find(|&at| edit_result_order_at(inbox, at).is_some_and(|other| other > key))
-                .unwrap_or(placed);
-            if let Some(completion) = inbox.remove(index) {
-                inbox.insert(at, completion);
-            }
-            placed += 1;
-            index += 1;
+        // A tight upload budget leaves an ordered prefix of edits for the
+        // next tick. Do not remove and reinsert each one on every tick.
+        if !inbox.iter().map(completion_order).is_sorted() {
+            inbox.make_contiguous().sort_by_key(completion_order);
         }
     }
 
@@ -17794,7 +17759,6 @@ impl VoxelTerrainCore {
         let has_built_payload = upload.has_built_payload();
         let has_visual_geometry = upload.visual_state() == PayloadState::NonEmpty;
         let kept = self.mesh_kept_for_block(&upload);
-        let retain = self.retain_mesh_geometry;
         let (had_built_payload, retired, retired_request, from) = {
             let entry = self.mesh_maps[lod]
                 .get_mut(&bpos)
@@ -17807,14 +17771,13 @@ impl VoxelTerrainCore {
                 .is_some_and(|accepted| accepted.has_built_payload());
             let retired = entry.accepted_upload.replace(kept);
             let retired_request = entry.physical_request.take();
+            entry.released = MeshBuildFeatures::default();
             entry.applied_revision = Some(key.revision);
             entry.requested_features = upload.features();
             entry.applied_features = upload.features();
             entry.has_geometry = has_visual_geometry;
             entry.is_loaded = true;
-            if !retain {
-                entry.follow_released_geometry();
-            }
+            entry.follow_released_geometry();
             (had_built_payload, retired, retired_request, from)
         };
         if let Some(request) = &retired_request {

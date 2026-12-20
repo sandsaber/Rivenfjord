@@ -207,10 +207,9 @@ pub struct VoxelLodTerrainGD {
     /// The mesh events the updates reported and the budget of time has not
     /// given out yet, the oldest first.
     publication_gate: voxel_core::terrain::PublicationGate,
-    /// How many times the node has left its tree. What an update made for
-    /// the scene before a leave is published to the node no further: the
-    /// scene it was made for is gone.
-    tree_leaves: u64,
+    /// Invalidate outstanding callbacks and operations on tree exit or a
+    /// successful grid rebuild, even if a handler restores the same size.
+    scene_generation: u64,
     /// How long an update may spend publishing mesh events, in microseconds.
     /// Zero is no limit.
     mesh_upload_time_budget_usec_value: i64,
@@ -544,7 +543,7 @@ impl INode3D for VoxelLodTerrainGD {
             threaded_update_enabled_value: false,
             mesh_upload_budget: 0,
             publication_gate: voxel_core::terrain::PublicationGate::new(),
-            tree_leaves: 0,
+            scene_generation: 0,
             mesh_upload_time_budget_usec_value: 0,
             retain_mesh_geometry_value: true,
             use_gpu_generation_value: false,
@@ -766,7 +765,7 @@ impl INode3D for VoxelLodTerrainGD {
     }
 
     fn exit_tree(&mut self) {
-        self.tree_leaves = self.tree_leaves.wrapping_add(1);
+        self.scene_generation = self.scene_generation.wrapping_add(1);
         // An unpublished snapshot has never accepted edits.
         self.full_load = None;
         self.deferred_collision_updates.clear();
@@ -856,7 +855,7 @@ impl VoxelLodTerrainGD {
     fn advance(&mut self, delta: f64) {
         // The node is in its tree here, and what this update reports is for
         // that scene. It is published only while the node stayed there.
-        let leaves = self.tree_leaves;
+        let generation = self.scene_generation;
         let timed = self.update_timings.begin_update();
         if self.lod_fade_duration_value > 0.0 {
             self.lod_fades.advance(
@@ -901,20 +900,15 @@ impl VoxelLodTerrainGD {
         };
         // Godot nodes are mutated only after the terrain core borrow ends.
         let budget = self.mesh_upload_time_budget();
-        let (reported_operations, reported_uploads) =
-            self.take_reported(events, data_block_size, true, timed, leaves);
-        let (waiting_operations, waiting_uploads) =
-            self.publish_waiting(budget, true, timed, leaves);
-        self.update_timings.rendered(
-            reported_operations + waiting_operations,
-            reported_uploads + waiting_uploads,
-        );
-        if self.tree_leaves != leaves {
-            // A handler took the terrain out of its tree: the scene the
-            // update was made for is gone, and the node gets nothing more of
-            // it, be it back in a tree already with a core that is a new one.
+        self.take_reported(events, data_block_size, true, generation);
+        if self.scene_generation != generation {
             return;
         }
+        let (operations, uploads) = self.publish_waiting(budget, timed, generation);
+        if self.scene_generation != generation {
+            return;
+        }
+        self.update_timings.rendered(operations, uploads);
         let policy = self.collision_policy();
         let started = crate::terrain::publication_started(timed);
         policy.apply_due_colliders(
@@ -925,86 +919,56 @@ impl VoxelLodTerrainGD {
         self.refresh_debug_draw();
     }
 
-    /// The events an update or a flush reported, into the gate. Data and
-    /// topology events pass at once: the data blocks are told to the scripts
-    /// where `told` says so, and the topology is reduced and applied here. A
-    /// mesh event joins the queue behind those waiting, and
-    /// [`Self::publish_waiting`] gives it out. `leaves` is how many times the
-    /// node had left its tree when the events were made ([`Self::advance`]).
-    /// Gives how many render operations came of it and how many of them
-    /// uploaded a mesh.
+    /// Deliver data notifications immediately. Queue topology with mesh
+    /// lifetimes, even for a flush called from inside a mesh handler.
     fn take_reported(
         &mut self,
         events: Vec<voxel_core::terrain::VoxelTerrainEvent>,
         data_block_size: i32,
         told: bool,
-        timed: bool,
-        leaves: u64,
-    ) -> (usize, usize) {
+        generation: u64,
+    ) {
         use voxel_core::terrain::VoxelTerrainEvent;
         let mut blocks = crate::terrain::Told::default();
-        let mut at_once = Vec::new();
         for event in events {
-            match self.publication_gate.push(event) {
-                Some(VoxelTerrainEvent::DataBlockLoaded(loc)) => {
-                    let p = loc.position * data_block_size;
-                    blocks
-                        .loaded
-                        .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                }
-                Some(VoxelTerrainEvent::DataBlockUnloaded(loc)) => {
-                    let p = loc.position * data_block_size;
-                    blocks
-                        .unloaded
-                        .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                }
-                Some(event) => at_once.push(event),
-                None => {}
-            }
+            let (loc, notifications) = match self.publication_gate.push(event) {
+                Some(VoxelTerrainEvent::DataBlockLoaded(loc)) => (loc, &mut blocks.loaded),
+                Some(VoxelTerrainEvent::DataBlockUnloaded(loc)) => (loc, &mut blocks.unloaded),
+                _ => continue,
+            };
+            let p = loc.position * data_block_size;
+            notifications.push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
         }
-        // Godot runs each handler at once, and it may read this terrain. The
-        // guard of the base holds no borrow of it for as long as they run.
         if told {
             let gd = self.to_gd();
-            let _base = self.base_mut();
             for p in blocks.loaded {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
                 gd.signals().block_loaded().emit(p);
             }
             for p in blocks.unloaded {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
                 gd.signals().block_unloaded().emit(p);
             }
         }
-        let mut operations = 0;
-        let mut uploads = 0;
-        for event in at_once {
-            let (event_operations, event_uploads) = self.publish_event(event, None, timed, leaves);
-            operations += event_operations;
-            uploads += event_uploads;
-        }
-        (operations, uploads)
-    }
-
-    /// Whether the scene the events of an update were made for is gone: the
-    /// node left its tree, its core is gone, or its mesh grid changed.
-    fn scene_is_gone(&self, leaves: u64, mesh_block_size: i32) -> bool {
-        self.tree_leaves != leaves
-            || self.core.is_none()
-            || self.mesh_block_size_value != mesh_block_size
     }
 
     /// The mesh events the gate holds, to the scene: as many as `budget`
     /// allows, the oldest first, each reduced, told to the scripts and
     /// applied on its own, so that the budget sees what the one before it
-    /// cost; the rest wait for the next update. `None` is no budget. `leaves`
-    /// is how many times the node had left its tree when the events were
-    /// made ([`Self::advance`]). Gives how many render operations came of it
+    /// cost; the rest wait for the next update. `None` is no budget.
+    /// Gives how many render operations came of it
     /// and how many of them uploaded a mesh.
     fn publish_waiting(
         &mut self,
         budget: Option<Duration>,
-        told: bool,
         timed: bool,
-        leaves: u64,
+        generation: u64,
     ) -> (usize, usize) {
         let mut operations = 0;
         let mut uploads = 0;
@@ -1012,17 +976,14 @@ impl VoxelLodTerrainGD {
         // handler of a signal may have the terrain report events of its own, a
         // flush: the gate of the terrain takes them and they line up behind
         // what the batch leaves.
-        let mesh_block_size = self.mesh_block_size_value;
         let mut gate = std::mem::take(&mut self.publication_gate);
         for event in gate.batch(budget) {
-            // A handler of a data block may have taken the terrain out of its
-            // tree before the first of the waiting events comes.
-            if self.scene_is_gone(leaves, mesh_block_size) {
+            let signal = mesh_signal(&event, &self.render_state);
+            let (event_operations, event_uploads) =
+                self.publish_event(event, signal, timed, generation);
+            if self.scene_generation != generation {
                 break;
             }
-            let signal = told.then(|| mesh_signal(&event)).flatten();
-            let (event_operations, event_uploads) =
-                self.publish_event(event, signal, timed, leaves);
             operations += event_operations;
             uploads += event_uploads;
         }
@@ -1030,7 +991,7 @@ impl VoxelLodTerrainGD {
         // grid: the scene the waiting events were made for is gone. What is
         // left waits for no next update, not even in a tree the terrain was
         // put back into while the batch was given out.
-        if self.scene_is_gone(leaves, mesh_block_size) {
+        if self.scene_generation != generation {
             gate.clear();
         }
         gate.append(&mut self.publication_gate);
@@ -1047,7 +1008,7 @@ impl VoxelLodTerrainGD {
         event: voxel_core::terrain::VoxelTerrainEvent,
         signal: Option<(bool, godot::builtin::Vector3i)>,
         timed: bool,
-        leaves: u64,
+        generation: u64,
     ) -> (usize, usize) {
         let started = crate::terrain::publication_started(timed);
         let pending = crate::terrain::reduce_render_events(&mut self.render_state, vec![event]);
@@ -1068,7 +1029,7 @@ impl VoxelLodTerrainGD {
                 gd.signals().mesh_block_exited().emit(position);
             }
         }
-        if self.tree_leaves != leaves {
+        if self.scene_generation != generation {
             // A handler took the terrain out of its tree. `exit_tree` made
             // every mesh block of the node go, and this one must not be the
             // first of a scene that is gone.
@@ -1083,11 +1044,22 @@ impl VoxelLodTerrainGD {
 /// or leaving, and none for any other event.
 fn mesh_signal(
     event: &voxel_core::terrain::VoxelTerrainEvent,
+    state: &crate::terrain::RenderState,
 ) -> Option<(bool, godot::builtin::Vector3i)> {
     use voxel_core::terrain::VoxelTerrainEvent;
     let (entered, p) = match event {
-        VoxelTerrainEvent::MeshBlockEntered(upload) => {
-            (true, upload.key().location.position_in_blocks)
+        VoxelTerrainEvent::MeshBlockEntered(upload)
+        | VoxelTerrainEvent::MeshBlockUpdated(upload) => {
+            // An edit can overtake its initial upload. Announce entry on
+            // the first publication, never on a late, stale initial mesh.
+            let location = upload.key().location;
+            if state
+                .revision(crate::terrain::MeshBlockRenderId::from_location(location))
+                .is_some()
+            {
+                return None;
+            }
+            (true, location.position_in_blocks)
         }
         VoxelTerrainEvent::MeshBlockExited(location) => (false, location.position_in_blocks),
         _ => return None,
@@ -1279,7 +1251,7 @@ impl VoxelLodTerrainGD {
         // and tell the scripts of each mesh as it comes. Its times are not
         // the statistics': it is not an update of the terrain.
         if result.is_ok() {
-            self.take_reported(events, data_block_size, false, false, self.tree_leaves);
+            self.take_reported(events, data_block_size, false, self.scene_generation);
         }
         let succeeded = match result {
             Ok(succeeded) => succeeded,
@@ -1989,6 +1961,7 @@ impl VoxelLodTerrainGD {
             );
             // The meshes that waited were made for the grid that is gone.
             self.publication_gate.clear();
+            self.scene_generation = self.scene_generation.wrapping_add(1);
             self.mesh_revision = self.mesh_revision.wrapping_add(1);
         }
         self.mesh_block_size_value = size;

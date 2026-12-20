@@ -154,6 +154,13 @@ impl Default for HeightmapParams {
     }
 }
 
+/// World coordinate of an active voxel. The widened product avoids an
+/// overflow in the offset when the final signed coordinate is representable.
+#[inline]
+pub(super) fn block_coordinate(origin: i32, index: i32, stride: i64) -> i32 {
+    (i64::from(origin) + i64::from(index) * stride) as i32
+}
+
 /// Shared heightmap generation loop. Ported from
 /// `VoxelGeneratorHeightmap::generate`.
 ///
@@ -195,7 +202,8 @@ where
 /// `xs[0]`, and `z` their world z. A row is taken four columns at a time
 /// along x, and the columns past the last group of four come as one group of
 /// fewer: `count` is 4, or less at the end of a row. What the function
-/// returns past `count` is not read.
+/// returns past `count` is not read, and only the first `count` entries of
+/// `xs` contain column coordinates.
 pub fn generate_heightmap_4<H>(
     out_buffer: &mut VoxelBuffer,
     mut height_fn: H,
@@ -208,9 +216,9 @@ where
 {
     // Apply the 2D offset to the world origin, matching the C++ origin remap.
     let origin = Vector3i::new(
-        origin.x - params.offset.x,
+        origin.x.wrapping_sub(params.offset.x),
         origin.y,
-        origin.z - params.offset.y,
+        origin.z.wrapping_sub(params.offset.y),
     );
     let channel = params.channel.index();
     let bs = out_buffer.size();
@@ -221,34 +229,36 @@ where
         return GenResult::max_lod();
     }
     // Early-exit: block top below the lowest ground → uniform fill.
-    let block_top = origin.y + (bs.y << lod);
+    let stride = 1i64 << lod;
+    let block_top = i64::from(origin.y) + i64::from(bs.y) * stride;
     if (block_top as f32) < params.height_start {
         let clear = if use_sdf { 0 } else { params.matter_type };
         out_buffer.clear_channel(channel, clear);
         return GenResult::max_lod();
     }
 
-    let stride = 1i32 << lod;
     let xform = |h: f32| h * params.height_range + params.height_start;
 
-    let mut gz = origin.z;
     for z in 0..bs.z {
-        let (mut gx, mut x) = (origin.x, 0);
+        let gz = block_coordinate(origin.z, z, stride);
+        let mut x = 0;
         while x < bs.x {
             // The world x of four columns of the row from `x` on, and how
             // many of them the block has.
-            let xs = [gx, gx + stride, gx + 2 * stride, gx + 3 * stride];
             let count = (bs.x - x).min(4) as usize;
+            let mut xs = [0; 4];
+            for (k, world_x) in xs.iter_mut().enumerate().take(count) {
+                *world_x = block_coordinate(origin.x, x + k as i32, stride);
+            }
             let heights = height_fn(&xs, gz, count);
             for (k, &height) in heights.iter().enumerate().take(count) {
                 let x = x + k as i32;
                 if use_sdf {
                     let h = xform(height);
-                    let mut gy = origin.y;
                     for y in 0..bs.y {
+                        let gy = block_coordinate(origin.y, y, stride);
                         let sdf = params.iso_scale * (gy as f32 - h);
                         out_buffer.set_voxel_f(sdf, x, y, z, channel);
-                        gy += stride;
                     }
                 } else {
                     // Blocky: one sample per column, then fill [0, ih).
@@ -268,9 +278,7 @@ where
                 }
             }
             x += count as i32;
-            gx += count as i32 * stride;
         }
-        gz += stride;
     }
 
     GenResult::default()
@@ -431,6 +439,33 @@ mod tests {
             gz += stride;
         }
         GenResult::default()
+    }
+
+    #[test]
+    fn heightmap_tail_does_not_compute_columns_outside_the_block() {
+        for origin in [
+            Vector3i::new(i32::MAX - 2, 0, 0),
+            Vector3i::new(i32::MAX, i32::MAX, i32::MAX),
+        ] {
+            let params = super::HeightmapParams {
+                height_start: 0.0,
+                height_range: f32::MAX,
+                ..Default::default()
+            };
+            let channel = ChannelId::Sdf.index();
+            let mut block = VoxelBuffer::with_size(Vector3i::new(1, 1, 1));
+            block.set_channel_depth(channel, crate::storage::ChannelDepth::Bit32);
+            let height = |x, z| {
+                assert_eq!((x, z), (origin.x, origin.z));
+                0.0
+            };
+            let result = super::generate_heightmap(&mut block, height, &params, origin, 0);
+            assert_eq!(result, GenResult::default());
+            assert_eq!(
+                block.get_voxel_f(0, 0, 0, channel).to_bits(),
+                (origin.y as f32).to_bits()
+            );
+        }
     }
 
     #[test]

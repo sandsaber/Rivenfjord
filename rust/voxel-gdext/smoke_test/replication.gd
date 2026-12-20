@@ -404,5 +404,33 @@ func _ready() -> void:
 				again += 1
 		_ok(again == 0, "the frame of the server that started again is not taken twice (%d)" % again)
 
+	# The replicator node can leave and reenter the tree while the terrain and
+	# its local viewer remain. The same peer must receive the edits again.
+	var previous_session: int = 0 if frames.is_empty() else frames[0].decode_u64(24)
+	restarted.remove_child(restarted_replicator)
+	await settle(2)
+	_ok(restarted.get_node_or_null("ReplicatorPeer7") == null, "taking the replicator out of the tree releases its peer viewer")
+	restarted.add_child(restarted_replicator)
+	_ok(restarted_replicator.poll_outbound(7).is_empty(), "the replicator reenters without its old peer")
+	restarted_replicator.set_peer_area(7, Vector3(8.0, 24.0, 8.0), 1)
+	var reentered: Array = restarted_replicator.poll_outbound(7)
+	_ok(reentered.size() == 1, "the peer that joins again is sent the edited block (%d: %s)" % [reentered.size(), describe(reentered)])
+	if not reentered.is_empty():
+		_ok(reentered[0].decode_u64(24) != previous_session, "the replicator has a fresh session after reentry")
+	_ok(restarted_replicator.poll_outbound(7).is_empty(), "the rejoined peer is sent that revision once")
+
+	# Changing roles also ends the old server session and its peer tracking.
+	previous_session = 0 if reentered.is_empty() else reentered[0].decode_u64(24)
+	restarted_replicator.set_role(1)
+	await settle(2)
+	_ok(restarted.get_node_or_null("ReplicatorPeer7") == null, "changing to the client role releases the old server's peer viewer")
+	restarted_replicator.set_role(0)
+	_ok(restarted_replicator.poll_outbound(7).is_empty(), "changing back to the server role keeps no old peer")
+	restarted_replicator.set_peer_area(7, Vector3(8.0, 24.0, 8.0), 1)
+	var new_role: Array = restarted_replicator.poll_outbound(7)
+	_ok(new_role.size() == 1, "the same peer joins the new server session and is sent the edited block (%d: %s)" % [new_role.size(), describe(new_role)])
+	if not new_role.is_empty():
+		_ok(new_role[0].decode_u64(24) != previous_session, "changing server roles starts a fresh session")
+
 	print("=== replication result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)

@@ -657,7 +657,8 @@ func _step() -> bool:
 func _stage() -> bool:
 	_parts = volume.take_fragments()
 	if not _impact.is_empty() and _parts.is_empty():
-		# A grazing contact can miss the sampled material entirely.
+		# A cold start can be eager even when the impact misses.
+		_eager = false
 		_impact.clear()
 		if _rollback:
 			volume = _rollback

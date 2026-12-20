@@ -2,6 +2,7 @@ extends SceneTree
 ## Exercise the same public input path as the playable scene. Keep the fixture
 ## outside the normal player save, even when run directly by a developer.
 const Archive = preload("res://archive.gd")
+const Language = preload("res://i18n/language.gd")
 var world
 var failed := false
 
@@ -37,6 +38,41 @@ func click(pressed: bool, pos: Vector2) -> void:
 	root.push_input(event, true)
 
 
+func check_languages() -> void:
+	var hud = world.hud
+	var keys: Dictionary = Language.MESSAGES["ru"]
+	check(hud.language.code == "en" and hud.language.text("Resume") == "Resume", "English on first launch")
+	for code in ["fr", "ja", "zh_CN", "de", "ru", "en"]:
+		var button: String = "language/" + code
+		if not hud.hit_boxes.has(button):
+			check(false, "language button " + code)
+			continue
+		var point: Vector2 = hud.get_global_transform_with_canvas() * hud.hit_boxes[button].get_center()
+		click(true, point)
+		click(false, point)
+		await process_frame
+		var saved := Language.new()
+		saved.load_preference(world.archive.directory.path_join("language.cfg"))
+		check(hud.menu and hud.language.code == code and saved.code == code, "switch and remember " + code)
+		if code == "en":
+			continue
+		var messages: Dictionary = Language.MESSAGES[code]
+		var complete := messages.size() == keys.size()
+		for source in keys:
+			complete = complete and messages.has(source) and not hud.language.text(source).is_empty()
+		check(complete, "complete catalog " + code)
+		if code in ["ja", "zh_CN"]:
+			var font: FontFile = hud.japanese if code == "ja" else hud.chinese
+			var covered := true
+			for line: String in messages.values() + [Language.LABELS[code]]:
+				for i in line.length():
+					var point_code := line.unicode_at(i)
+					if point_code >= 0x3000 and not font.has_char(point_code):
+						covered = false
+			check(covered, "bundled glyphs " + code)
+	check(world.archive.serial == 0 and not world.dirty, "language choice leaves world untouched")
+
+
 func test() -> void:
 	world = load("res://world.tscn").instantiate()
 	world.set_meta("test_controls", true)
@@ -53,6 +89,7 @@ func test() -> void:
 	key(KEY_ESCAPE)
 	await pause_for(.1)
 	check(world.hud.menu, "guide opens")
+	await check_languages()
 	var p: Vector2 = world.hud.hit_boxes["resume"].get_center()
 	p = world.hud.get_global_transform_with_canvas()*p
 	click(true,p)

@@ -107,7 +107,9 @@ what it may take.
 | `receive_frame(frame)` | Client | Return `true` for an accepted snapshot, including one kept for later. Takes a frame of version 1 or 2. |
 | `reset_client()` | Client | Forget the snapshots kept, cached or yet to be written, their revisions and the server they came from. |
 
-Calling a method for the wrong role reports an error.
+Calling a method for the wrong role reports an error. Changing role or
+leaving the scene tree clears the peer viewers and pending snapshots.
+A returning server starts a new session. Register the peer areas again.
 
 ## What a client does with a frame
 
@@ -171,8 +173,8 @@ A client keeps the session of the server its snapshots are from. The first
 frame that names another makes it forget every revision and snapshot it kept,
 and blocks it was yet to write, and take that frame: a restarted server
 counts from 1 again, and the revisions the client kept would have made it
-refuse every block it has an older revision of. A frame that names another
-server but does not decode is refused like any other, and forgets nothing.
+refuse every block it has an older revision of. A rejected frame leaves the current session intact, including a valid
+snapshot too large to keep for a block that has yet to load.
 
 This replaces the blocks the restarted server sends. A block the client
 holds that the server before edited and the one after did not stays as it

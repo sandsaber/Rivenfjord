@@ -88,8 +88,6 @@ impl RegionFilesStream {
                 "close streams using this directory before conversion".into(),
             ));
         }
-        let source = RegionForestMeta::load(&root)
-            .map_err(|e| VoxelStreamError::CorruptData(e.to_string()))?;
         if !(1..=8).contains(&block_size_po2)
             || !(1..=128).contains(&region_size)
             || !(region_size as u32).is_power_of_two()
@@ -99,14 +97,6 @@ impl RegionFilesStream {
                 "invalid conversion settings".into(),
             ));
         }
-        let mut layout = RegionForestMeta::from_settings(block_size_po2, region_size, sector_size);
-        if let Some(meta) = source {
-            layout.channel_depths = meta.channel_depths;
-        }
-        layout
-            .to_region_format()
-            .validate_result()
-            .map_err(|e| VoxelStreamError::BlockFormatMismatch(e.to_string()))?;
         let nested = root.join("regions");
         if nested.is_symlink() {
             return Err(VoxelStreamError::Io(
@@ -120,8 +110,23 @@ impl RegionFilesStream {
                 "regions/ is in use as a separate world".into(),
             ));
         }
+        // A writer may finish after the conversion starts. Take the lock
+        // before reading its committed meta or enumerating its regions.
+        let regions = super::regions_directory(&root);
+        let _writer =
+            WorldWriter::acquire(&regions).map_err(|error| map_region_error(error, &root))?;
+        let source = RegionForestMeta::load(&root)
+            .map_err(|e| VoxelStreamError::CorruptData(e.to_string()))?;
+        let mut layout = RegionForestMeta::from_settings(block_size_po2, region_size, sector_size);
+        if let Some(meta) = source {
+            layout.channel_depths = meta.channel_depths;
+        }
+        layout
+            .to_region_format()
+            .validate_result()
+            .map_err(|e| VoxelStreamError::BlockFormatMismatch(e.to_string()))?;
         let mut original = world_files(&root)?;
-        let use_nested = super::regions_directory(&root) == nested;
+        let use_nested = regions == nested;
         if nested.is_dir() {
             let nested_files = world_files(&nested)?;
             if !nested_files.is_empty()
@@ -143,9 +148,6 @@ impl RegionFilesStream {
         if original.is_empty() {
             return Err(VoxelStreamError::Io("no world files to convert".into()));
         }
-        // Held to the end: the world is rewritten from here on.
-        let _writer = WorldWriter::acquire(&super::regions_directory(&root))
-            .map_err(|error| map_region_error(error, &root))?;
         let staging = root.join(STAGING);
         // Never reuse or remove a pre-existing directory, including a backup
         // left by an interrupted conversion.

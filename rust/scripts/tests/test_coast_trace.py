@@ -27,6 +27,9 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
 
 class TrialDiagnostics(unittest.TestCase):
     def setUp(self):
+        display = patch.object(guard, "mac_display_awake", return_value=True)
+        display.start()
+        self.addCleanup(display.stop)
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)

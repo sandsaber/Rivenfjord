@@ -197,6 +197,10 @@ block saved into such a file is saved under its sum. The sums find damage,
 as a failing drive or a broken copy leaves it. They are not a signature:
 bytes changed on purpose under recalculated sums are not detected.
 
+While a region has a known lost entry, conversion and saves to other slots
+fail to preserve the remaining data. Back up the region before repairing
+the affected slot. If several entries are lost, restore a known good copy.
+
 `single_bit_flips_in_a_file_of_version_3_or_4_are_refused_or_change_nothing` in
 `voxel-core` flips every bit of every significant byte of such a file
 (`cargo test -p voxel-core single_bit_flips`, with or without

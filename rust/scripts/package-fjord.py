@@ -102,7 +102,8 @@ def main():
             for file in sorted(DEMO.rglob("*")):
                 rel = file.relative_to(DEMO)
                 if (not file.is_file() or rel.parts[0] in {".godot", "bin"} or
-                        file.suffix not in {".gd", ".godot", ".tscn", ".gdextension", ".gdshader", ".md", ".sh"}):
+                        (rel != Path("i18n/OFL.txt") and file.suffix not in {
+                            ".ttf", ".gd", ".godot", ".tscn", ".gdextension", ".gdshader", ".md", ".sh"})):
                     continue
                 target_file = "Rivenfjord/" + rel.as_posix()
                 if args.jolt and rel == Path("project.godot"):

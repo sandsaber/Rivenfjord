@@ -5,8 +5,9 @@
 //! and an update that brings hundreds of them takes tens of milliseconds.
 //! [`PublicationGate`] stands between the report and the scene.
 //!
-//! Data and topology events pass at once: they come to a signal or to an entry
-//! of bookkeeping. Mesh events wait in a queue, the oldest first, and a
+//! Data events pass at once. Topology changes wait behind the mesh events
+//! they depend on so a split keeps the parent active until the children are
+//! uploaded. Mesh events wait in a queue, the oldest first, and a
 //! [`batch`](PublicationGate::batch) hands out its front: the first event of a
 //! batch always, so that the queue empties on any machine, and one more for as
 //! long as the budget lasts. The time between two events is the publisher's,
@@ -86,17 +87,13 @@ impl PublicationGate {
         }
     }
 
-    /// An event of an update. Data and topology pass at once and come back
-    /// here; a mesh event joins the queue and comes back from [`Self::batch`].
+    /// Data notifications pass through immediately. A topology batch must
+    /// follow earlier uploads and exits, including those from previous ticks.
     pub fn push(&mut self, event: VoxelTerrainEvent) -> Option<VoxelTerrainEvent> {
-        let passes_at_once = !matches!(
+        if matches!(
             event,
-            VoxelTerrainEvent::MeshBlockEntered(_)
-                | VoxelTerrainEvent::MeshBlockUpdated(_)
-                | VoxelTerrainEvent::MeshBlockBecameEmpty(_)
-                | VoxelTerrainEvent::MeshBlockExited(_)
-        );
-        if passes_at_once {
+            VoxelTerrainEvent::DataBlockLoaded(_) | VoxelTerrainEvent::DataBlockUnloaded(_)
+        ) {
             return Some(event);
         }
         if comes_of_an_edit(&event) {
@@ -690,22 +687,25 @@ mod tests {
     }
 
     #[test]
-    fn data_and_topology_events_pass_at_once() {
+    fn topology_waits_for_child_uploads_and_previous_lifetimes() {
         let mut gate = PublicationGate::new();
-
-        for event in [loaded(1), topology(7)] {
-            let passed = gate.push(event.clone());
-            assert!(passed.is_some(), "{event:?} passes at once");
-            assert_eq!(gate.deferred_len(), 0);
-        }
-
-        // A mesh event between them waits and does not hold the others.
-        assert!(gate.push(entered(1)).is_none());
-        let passed = gate.push(topology(8));
-        assert!(
-            matches!(passed, Some(VoxelTerrainEvent::RenderTopologyChanged(batch)) if batch.revision == 8)
+        push_all(
+            &mut gate,
+            &[exited(1), entered(1), entered(2), topology(8), exited(3)],
         );
-        assert_eq!(gate.deferred_len(), 1);
+        assert!(gate.push(loaded(4)).is_some());
+        // One event per tick. The old exit cannot erase the new activation,
+        // and the parent stays active until both children have arrived.
+        for expected in [exited(1), entered(1), entered(2), topology(8), exited(3)] {
+            let mut batch = gate.batch(Some(Duration::ZERO));
+            let event = batch.next().unwrap();
+            assert_eq!(
+                std::mem::discriminant(&event),
+                std::mem::discriminant(&expected)
+            );
+            assert_eq!(block_of(&event), block_of(&expected));
+            assert!(batch.next().is_none());
+        }
     }
 
     #[test]

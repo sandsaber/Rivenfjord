@@ -289,6 +289,13 @@ impl<F: VoxelFile> RegionFile<F> {
             .unwrap_or(false)
     }
 
+    /// Whether a damaged table entry names this slot. A converter must
+    /// report the lost block instead of skipping the slot as empty.
+    pub(super) fn has_lost_block(&self, position: Vector3i) -> bool {
+        self.block_index(position)
+            .is_some_and(|i| self.header.lost.contains(&i))
+    }
+
     /// Recover the 3D position from a flat LUT index.
     pub fn block_position_from_index(&self, i: u32) -> Vector3i {
         let rs = self.header.format.region_size;
@@ -1049,12 +1056,12 @@ impl<F: VoxelFile> RegionFile<F> {
             .block_index(position)
             .ok_or(RegionError::InvalidBlockPosition)?;
         let bi = self.header.blocks[lut_index];
+        // A missing or misdirected entry is damaged, even where it still
+        // points at a sector. Do not treat it as a valid lookup.
+        if self.header.lost.contains(&lut_index) {
+            return Err(lost_entry(position));
+        }
         if !bi.is_present() {
-            // A slot whose entry was lost is not empty: its block is in the
-            // file, and reading it is refused as the damage that made it so.
-            if self.header.lost.contains(&lut_index) {
-                return Err(lost_entry(position));
-            }
             return Err(RegionError::BlockNotFound);
         }
         // The sum the file keeps for the payload, where it keeps one.
@@ -1169,6 +1176,12 @@ impl<F: VoxelFile> RegionFile<F> {
         let lut_index = self
             .block_index(position)
             .ok_or(RegionError::InvalidBlockPosition)?;
+        // An append can truncate unreferenced sectors and a resize packs
+        // only referenced ones. Preserve the evidence of a lost block
+        // until its damaged slot is repaired by a save into that slot.
+        if let Some(&lost) = self.header.lost.iter().find(|&&lost| lost != lut_index) {
+            return Err(lost_entry(self.block_position_from_index(lost as u32)));
+        }
         let existing = self.header.blocks[lut_index];
         let count = self.sector_count_from_bytes(4 + payload.len());
         let index = if existing.is_present() {
@@ -1344,6 +1357,7 @@ impl<F: VoxelFile> RegionFile<F> {
         .map_err(io)?;
         self.header.blocks = blocks;
         self.header.sums = sums;
+        self.header.lost.retain(|&lost| lost != slot);
         self.sector_end = next;
         Ok(())
     }
@@ -1590,10 +1604,7 @@ fn io(e: std::io::Error) -> RegionError {
 /// table was lost ([`RegionFile::find_lost_entries`]).
 fn lost_entry(position: Vector3i) -> RegionError {
     let Vector3i { x, y, z } = position;
-    RegionError::BadHeader(format!(
-        "block table entry of ({x}, {y}, {z}) is lost: \
-         its block lies under its sum at the first sector"
-    ))
+    RegionError::BadHeader(format!("block table entry of ({x}, {y}, {z}) is lost"))
 }
 
 /// Read what follows the format block in a file of version 4: the palette
@@ -4224,6 +4235,59 @@ mod tests {
                 assert_eq!(value(&mut again, 5), Some(40));
             }
         }
+    }
+
+    #[test]
+    fn unrelated_saves_preserve_a_lost_entry_until_it_is_repaired() {
+        use compressed_data::Compression;
+
+        for another_block in [false, true] {
+            let mut base = open_new_memory(flip_format(), true);
+            save_into(&mut base, 0, &block_of(10, 0), Compression::None);
+            if another_block {
+                save_into(&mut base, 1, &block_of(11, 0), Compression::None);
+            }
+            let mut damaged = base.file.as_ref().unwrap().data().to_vec();
+            damaged[base.slot_offset(0) as usize] ^= 1;
+            let mut rf = reopen(&damaged);
+            let position = rf.block_position_from_index(1);
+            // Without another block this appends; with one it would compact
+            // the file on resizing, losing the unreferenced first sector.
+            assert_eq!(
+                rf.save_block(position, &block_of(40, 200), Compression::None),
+                Err(lost_entry(Vector3i::zero()))
+            );
+            assert_eq!(rf.file.as_ref().unwrap().data(), damaged);
+            let mut again = reopen(rf.file.as_ref().unwrap().data());
+            assert_eq!(read(&mut again, 0), Err(lost_entry(Vector3i::zero())));
+            save_into(&mut again, 0, &block_of(30, 0), Compression::None);
+            save_into(&mut again, 1, &block_of(40, 200), Compression::None);
+            let mut reopened = reopen(again.file.as_ref().unwrap().data());
+            assert_eq!(value(&mut reopened, 0), Some(30));
+            assert_eq!(value(&mut reopened, 1), Some(40));
+        }
+    }
+
+    #[test]
+    fn a_misdirected_overwrite_entry_is_refused_and_can_be_repaired_by_resize() {
+        use compressed_data::Compression;
+
+        let mut base = open_new_memory(flip_format(), true);
+        save_into(&mut base, 0, &block_of(10, 0), Compression::None);
+        let mut damaged = stopped_save(&base, 0, &block_of(11, 0), Compression::None, 4);
+        // The journal knows the old allocation was one sector. Flipping the
+        // count to three keeps the entry present and its payload intact, so
+        // validating the payload checksum alone would miss this damage.
+        damaged[base.slot_offset(0) as usize] ^= 2;
+        let mut rf = reopen(&damaged);
+        assert!(rf.has_block(Vector3i::zero()));
+        assert_eq!(rf.header.lost, [0]);
+        assert_eq!(read(&mut rf, 0), Err(lost_entry(Vector3i::zero())));
+        save_into(&mut rf, 0, &block_of(30, 50), Compression::None);
+        assert!(rf.header.lost.is_empty());
+        assert_eq!(value(&mut rf, 0), Some(30));
+        let mut reopened = reopen(rf.file.as_ref().unwrap().data());
+        assert_eq!(value(&mut reopened, 0), Some(30));
     }
 
     /// A block as a read answers it: every voxel of every channel, and the

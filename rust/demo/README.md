@@ -2,9 +2,22 @@
 
 Explore a procedural Nordic coast with the Rivenfjord GDExtension for Godot 4.7+.
 The terrain is 16,384 metres on each horizontal axis. Five levels of detail
-stream around the player, four on a machine the demo classes as `low`. A seed
+stream around the player on `high`, four on `medium` and `low`. A seed
 of 731 keeps the trail, cave mouths and building site in the same places on
 each visit.
+
+## Language
+
+The first launch uses English regardless of the system locale. Press **Esc**
+or **F1** and choose **English**, **Русский**, **Français**, **Deutsch**,
+**日本語** or **简体中文**. The change is immediate. The demo remembers the
+choice in `language.cfg` beside the save, independently of the world data.
+
+The [language files](i18n/) include subsets of [Noto Sans JP](https://github.com/google/fonts/tree/main/ofl/notosansjp)
+and [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)
+under the [SIL Open Font License](i18n/OFL.txt). To add new characters, install
+FontTools and run `python3 scripts/subset_demo_fonts.py 'NotoSansJP[wght].ttf' 'NotoSansSC[wght].ttf'`
+from `rust/` with the original variable fonts.
 
 ## Run on Linux
 

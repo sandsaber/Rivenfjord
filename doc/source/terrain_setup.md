@@ -313,8 +313,9 @@ meshes of its block that wait before it, which the scene drops when they
 come after it, so that a stroke shows though the stream had reported its
 block again; it passes nothing else of its block. One event always comes
 whatever it costs, so the queue empties on
-any machine. Data blocks and topology changes are never held back. Zero
-is no limit. A flush of the saves
+any machine. Data notifications pass through immediately. A topology change
+waits for the preceding mesh uploads and exits so the parent remains active
+until its replacements are ready. Zero is no limit. A flush of the saves
 (`flush_pending_saves`) does not publish the waiting meshes either: it adds
 what it got to the queue, and the updates publish it within the budget, each
 mesh told of by `mesh_block_entered` as it comes. The time is the main

@@ -11,6 +11,14 @@ before running on a shared desktop. A private compositor still uses the
 same physical GPU. Investigate any system resets before applying more
 load to the affected machine.
 
+On macOS use Python 3.14 with `os.waitid` and a checkout build. The runner
+loads the release `.dylib`, checks process groups with `ps`, and gives Godot
+a fresh home directory per trial. Keep the primary display awake. Each rendered
+trial checks the display before launch, during the run and after exit. On
+this Mac, Metal continued to report GPU frames when the display slept and
+the resulting FPS was inflated. Omit the Linux display and AMDGPU flags.
+The same Python version on PATH as `python3` runs `scripts/verify.sh`.
+
 ## Check for other Godot workloads
 
 Use the following preflight on Linux. It exits without building the
