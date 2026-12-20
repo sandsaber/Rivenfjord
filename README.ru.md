@@ -85,7 +85,7 @@ bash rust/demo/start.sh
 | --- | --- |
 | ![Сухой участок обугливается первым, затем ремонт восстанавливает оба участка](doc/source/images/shattered/timber-repair.webp) | ![Ослабленная стена надламывается под фонарём](doc/source/images/shattered/timber-overload.webp) |
 
-[Руководство по материалам](rust/docs/MATERIALS.md)
+[Руководство по материалам](rust/docs/MATERIALS.md) · [Как смещённая нагрузка ломает опоры замка](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### Один удар, шесть материалов
 

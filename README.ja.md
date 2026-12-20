@@ -77,7 +77,7 @@ bash rust/demo/start.sh
 | --- | --- |
 | ![乾いた側が先に炭化し、修復すると両側とも元の木材に戻る](doc/source/images/shattered/timber-repair.webp) | ![弱くなった壁がランタンの下で折れる](doc/source/images/shattered/timber-overload.webp) |
 
-[素材ガイド](rust/docs/MATERIALS.md)
+[素材ガイド](rust/docs/MATERIALS.md) · [偏った荷重で城の支柱が崩れる様子](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### 1 回の衝突、6 種類の素材
 

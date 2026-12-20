@@ -72,7 +72,7 @@ bash rust/demo/start.sh
 | --- | --- |
 | ![干燥的一侧先炭化，修复后两处都恢复原状](doc/source/images/shattered/timber-repair.webp) | ![受损的墙体在灯笼下方断裂](doc/source/images/shattered/timber-overload.webp) |
 
-[材料指南](rust/docs/MATERIALS.md)
+[材料指南](rust/docs/MATERIALS.md) · [偏心荷载如何压断城堡支柱](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### 一次撞击，六种材料
 

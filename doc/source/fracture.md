@@ -266,22 +266,38 @@ Busy targets and hits that cannot fit the body budget can be skipped.
 `secondary_hit(source_id, target_id, generation)` reports a published
 fracture. Ordinary rigid-body contacts continue after the depth limit.
 
-The fortress shares the weight of each piece equally among surviving
-supports. After an edit, `wall.load_ratio(carried_kg)` checks the remaining
-horizontal cross-sections along local Y. The load includes the actor's
-own material above each section. The argument supplies only the mass
-from other pieces. For a mixed section the solver adds the compressive
-capacity of each remaining sample times its area and applies local damage.
-Heat can weaken a section even if it has lost no samples. Connectivity
+The fortress projects each member's weight and the loads above it onto
+surviving contact patches. For a beam on two supports, moving the load
+towards one end increases the reaction there. A missing support carries
+no weight. The solver rejects a cyclic load graph. Connectivity still
 handles a complete gap.
 
-Above a ratio of one, the fortress allows 0.18–1.2 seconds of simulation
-time for the support to fail. A more severe overload shortens the delay.
-Repairing the neck or relieving its load can cancel the collapse. For a
-custom structure, call `wall.crush_overload(carried_kg)` on an idle actor
-after the delay. The worker rechecks the load, transfers the weakest
-layer into up to three chips and detaches the unsupported top. The model
-assumes upright actors and omits bending, shear and cumulative fatigue.
+After an edit the district tests the remaining horizontal sections along
+local Y. A cut at the edge shifts the centre of the remaining material.
+Weight acting away from that centre creates a bending moment. The same
+amount of material removed symmetrically can leave the wall standing.
+Heat also reduces local capacity without removing samples.
+
+For axial compression alone use `wall.load_ratio(carried_kg)`. For the
+district model use `volume.section_stress(material, density, carried_kg, point)`.
+Supply substrate density in kg/m³, imposed mass alone in kg and the
+load point in model metres. The field includes its own weight above each
+section. The result gives `ratio`, axial `compression`, `moment_nm`,
+`above_kg`, section `row`, local `center` and the direction towards the
+more heavily loaded side. A ratio above one indicates overload.
+
+Under a steady overload, strain accumulates over 0.18–1.2 seconds of
+simulation. Repair or unloading can cancel failure. A custom actor can
+set a stable nonzero `pattern_seed` and call
+`wall.crush_overload(carried_kg, 0, point)` on an idle actor after the
+delay. The worker checks the section again and follows a stepped path
+across the surviving material. It transfers up to three chips, then
+checks connectivity and embedded terrain before releasing the upper
+part. Leaving the point out preserves the axial path.
+
+The [partial-cut capture](shattered-coast.md#leave-a-bearing-intact)
+shows the result. This model estimates bending stress in upright
+sections. It does not deform meshes or model fatigue, shear or plastic flow.
 
 ## Adopt a scene or imported model
 

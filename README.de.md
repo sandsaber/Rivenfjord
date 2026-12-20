@@ -88,7 +88,7 @@ Baustoff und trägt weniger Gewicht.
 | --- | --- |
 | ![Die trockene Stelle verkohlt zuerst, die Reparatur stellt beide Stellen wieder her](doc/source/images/shattered/timber-repair.webp) | ![Die geschwächte Wand gibt unter der Laterne nach](doc/source/images/shattered/timber-overload.webp) |
 
-[Materialleitfaden](rust/docs/MATERIALS.md)
+[Materialleitfaden](rust/docs/MATERIALS.md) · [Wie außermittige Lasten die Burgstützen brechen](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### Ein Einschlag, sechs Materialien
 

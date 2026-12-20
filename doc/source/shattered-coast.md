@@ -133,8 +133,8 @@ load. A narrow, connected pier can still fail if the weight above it
 exceeds the capacity of a damaged layer. In the [bridge regression](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/tools/load_check.gd),
 a timely repair saves the pier. The same cuts left alone cause the
 narrowest overloaded layer to crumble and the capital above it to fall.
-This [upright support model](fracture.md#chain-impacts-and-overload)
-omits bending and fatigue.
+The [upright support model](fracture.md#chain-impacts-and-overload)
+accounts for off-centre weight and local material strength.
 
 Moving pieces have [convex or compound collision](physics_collision.md#rigid-debris),
 gravity, rotation and a finite lifetime. You can cut them again with a
@@ -143,6 +143,36 @@ recall pieces already in flight.
 The pool defaults to 64 bodies and a 90-second lifetime. Impacts require
 space for the entire batch. An ordinary brush cut can still retire
 sleeping or older pieces to make room.
+
+## Leave a bearing intact
+
+![A partial notch leaves a strip of stone supporting the front tower. The strip breaks under load and the tower tips.](images/shattered/section-failure.webp)
+
+Eight partial cuts leave between 33.5% and 44% of the width of the
+supports. No launch impulse is applied. Watch the tower with the red
+banner, then the bridge. In this run six sections failed under load
+and 61 moving pieces were released. The same cuts left all eight
+supports standing in the earlier axial compression model.
+
+Try a box brush with **B**. Cut into one side of a pier above the
+rock and leave a continuous strip on the other side. Press **R** and
+left-click the notch to restore it before failure. The surrounding
+rock may still support a cut close to the ground.
+
+To reproduce the inputs from `rust/`, use a fresh directory, a graphical
+display and the release extension in `demo/bin/`.
+
+```sh
+work=$(mktemp -d)
+godot --path demo --fixed-fps 60 --resolution 1920x1080 --audio-driver Dummy \
+    --script "$PWD/scripts/capture-castle.gd" -- "$work/frames" --high --notches
+ffmpeg -framerate 60 -i "$work/frames/%04d.jpg" -c:v libx264 -pix_fmt yuv420p \
+    -crf 17 -movflags +faststart "$work/castle.mp4"
+```
+
+The capture logs `SECTION` on each failure. The record includes the
+source ID, section height, load and direction. Contact timing and the
+final arrangement of debris can vary.
 
 ## Record the timber comparison
 

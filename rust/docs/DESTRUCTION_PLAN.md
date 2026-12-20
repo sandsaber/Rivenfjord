@@ -17,10 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**The stage 3 material and element foundation is playable.** See the
-[catalogue, compatibility rules and tests](MATERIALS.md). The first
-scenario covers heating, wetting, charring and repairing timber. The
-next gameplay checkpoint is stage 4. Stage 2.1 tuning has stopped.
+**Stage 4 now models eccentric loads and seeded fracture paths.**
+Start with the [solver, paired capture and test results](STRESS.md).
+The [material catalogue](MATERIALS.md) covers heating, wetting,
+charring and repairing timber. The next gameplay checkpoint is
+stage 5. Stage 2.1 tuning has stopped.
 The A16 frame and first movement targets remain unmet. Resume tuning for a
 reproducible gameplay problem or a measured regression. See the [source projection
 and frame measurements](SURFACE.md), [moving edit and
@@ -83,10 +84,10 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-Start with the stage 4 beam and arch fixtures. Use the existing sparse
-damage and mixed-material section loads before adding new simulation
-passes. Keep
-[Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
+For stage 5, use the partial-cut capture to track the visible handoff,
+camera continuity and cues before a loaded section gives way. Keep
+the beam, arch, repair and seeded two-tower checks in the regression suite.
+Keep [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
 independent of the client solver. The current server example still
 delegates rigid simulation to the host.
 
@@ -300,7 +301,12 @@ old saves.
 
 ### 4. Loads, stress and fracture paths
 
-Depends on 2–3.
+The [first implementation](STRESS.md) covers contact reactions, local
+bending demand, delayed crushing, grain and masonry variation, seed
+persistence and repeatable transfers. The scope below includes longer
+term work. Defer elastic bending, plastic yield, cyclic load sharing and
+fatigue until each has a gameplay fixture. Preserve the existing
+compression API and keep the voxel field authoritative.
 
 - Prototype reusable local weaknesses alongside the immutable template.
   Store candidate mortar seams, grain directions or bond strengths in

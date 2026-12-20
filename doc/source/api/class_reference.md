@@ -47,6 +47,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 
 - `actual_pitch() -> float`
 - `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
+- `bearing_reactions(members: PackedVector4Array, links: PackedInt32Array, patches: PackedVector4Array) -> PackedVector4Array`
 - `carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`
 - `contact_snapshot() -> RivenVolume`
@@ -69,6 +70,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
+- `mass_center(material: int) -> Vector4`
 - `matches_source() -> bool`
 - `material_at(point: Vector3, substrate: int) -> int`
 - `material_density_scale(material: int) -> float`
@@ -79,11 +81,12 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `prepare(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool, threaded: bool) -> bool`
 - `prepared_data() -> PackedByteArray`
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
-- `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
-- `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
+- `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, substrate: int) -> bool`
+- `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, point: Vector3) -> bool`
 - `relative_mass(substrate: int) -> float`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
+- `section_stress(material: int, density: float, carried_kg: float, point: Vector3) -> Dictionary`
 - `set_mode(mode: int) -> bool`
 - `solid_count() -> int`
 - `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`

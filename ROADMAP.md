@@ -53,9 +53,11 @@ original upward jumps. Connected pieces now enter physics together.
 [Frame and motion measurements](rust/docs/SURFACE.md) track continuity
 and the remaining slow frames on the Galaxy A16 separately.
 
-The next fixtures cover beams and arches under load. Open questions
-include bending, sharper texture seams, streaming the source field of a
-single large asset and moving collision under a fixed body budget.
+The [load fixtures](rust/docs/STRESS.md) cover a beam, loss of one
+arch support, repair and asymmetric tower cuts. The next checkpoint is
+motion and visual feedback. Elastic bending, fatigue, sharper texture
+seams, streaming one large source and moving collision under a fixed
+body budget remain open.
 
 ## R9 — Canonical API compatibility
 

@@ -241,7 +241,7 @@ directory. A game using the desktop ZIP already has its own descriptor.
 After restarting the editor, check `ClassDB.class_exists("RivenVolume")`.
 The default build includes this class. Neither optional Cargo feature is
 required for the CPU destruction path. The current actor checks for
-`rebuild_overload`, `material_at` and `poll_wait` on `RivenVolume` at setup.
+`rebuild_overload`, `section_stress`, `material_at` and `poll_wait` on `RivenVolume` at setup.
 Coordinated actors also require `stage_publication`.
 
 To use [physical impacts](../../doc/source/fracture.md#knock-material-loose),

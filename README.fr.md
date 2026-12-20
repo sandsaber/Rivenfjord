@@ -90,7 +90,7 @@ de construction, supporte une charge plus faible.
 | --- | --- |
 | ![La zone sèche se carbonise en premier, puis la réparation restaure le cèdre](doc/source/images/shattered/timber-repair.webp) | ![Le mur affaibli cède sous la lanterne](doc/source/images/shattered/timber-overload.webp) |
 
-[Guide des matériaux](rust/docs/MATERIALS.md)
+[Guide des matériaux](rust/docs/MATERIALS.md) · [Rupture des appuis sous une charge excentrée](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### Un impact, six matériaux
 

@@ -1,6 +1,9 @@
 extends SceneTree
 ## Capture at 60 physics ticks/s. Use a fresh directory. Append --high
 ## for full detail and --cold to include preparation after the cuts.
+## Append --notches for eccentric partial cuts under load instead of
+## severing the supports. The unchanged script can also record a reference
+## with an older checkout by passing --reference together with --notches.
 ## Example from rust/
 ## godot --path demo --fixed-fps 60 --resolution 1920x1080 --audio-driver Dummy \
 ##     --script "$PWD/scripts/capture-castle.gd" -- /tmp/castle-frames
@@ -9,6 +12,29 @@ const Bench = preload("res://tools/coast_bench.gd")
 const FRAMES := 720
 const CUT := 45
 var _failed := false
+# Leave a connected, off-centre bearing on each part. The same cuts run
+# against the previous library for comparison. No impulse is applied.
+const NOTCHES := {
+	"RavenBase": Vector3.FORWARD,
+	"BeaconBase": Vector3.FORWARD,
+	"SaltBase": Vector3.RIGHT,
+	"WatchBase": Vector3.LEFT,
+	"NorthFoot0": Vector3.FORWARD,
+	"NorthFoot1": Vector3.FORWARD,
+	"Pier1": Vector3.FORWARD,
+	"Pier2": Vector3.FORWARD,
+}
+
+
+func _notch(part, side: Vector3) -> bool:
+	var box: AABB = part.source_mesh.get_aabb()
+	var half := box.size * .5
+	var at := box.get_center()
+	at.y = box.end.y - 2.625
+	# Offset the brush to leave either 33.5% or 44% of the width.
+	at += side * half * (.88 if part.debris_source_id in ["RavenBase", "SaltBase", "WatchBase", "Pier2", "NorthFoot1"] else .67)
+	half.y = .875
+	return part.stroke(0, part.to_global(at), half, 1)
 
 
 func _initialize() -> void:
@@ -32,7 +58,11 @@ func _run() -> void:
 	root.add_child(world)
 	world.demo_mode = "capture"
 	var fort = world.fortress
-	fort.failed.connect(func(_reason: String): _failed = true)
+	fort.failed.connect(func(reason: String):
+		printerr("District rejected a change: ", reason)
+		_failed = true)
+	var notches := args.has("--notches")
+	var supports: Array = NOTCHES.keys() if notches else Array(Bench.SUPPORTS)
 	var deadline := Time.get_ticks_msec() + 30000
 	while (not world.playing or fort.is_busy()) and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -44,7 +74,7 @@ func _run() -> void:
 	world.explorer.camera.fov = 49
 	world.explorer.place(Vector3(-21, 43, -116), Vector3(-55, 29, -65))
 	if not args.has("--cold"):
-		for id in Bench.SUPPORTS:
+		for id in supports:
 			if not fort.actor(id).prepare():
 				_failed = true
 	for i in 120:
@@ -55,13 +85,20 @@ func _run() -> void:
 		world.stop(1)
 		return
 	print("CASTLE ", root.world_3d.direct_space_state.get_class(), " ", VoxelEngine.get_version_git_hash(),
-		" fps=", Engine.physics_ticks_per_second, " supports=", Bench.SUPPORTS)
+		" fps=", Engine.physics_ticks_per_second, " supports=", supports)
+	var crushed := 0
 	var start := Engine.get_physics_frames()
 	for i in FRAMES:
 		if i == CUT:
-			for id in Bench.SUPPORTS:
-				if not fort.break_support(id):
+			for id in supports:
+				var accepted: bool = _notch(fort.actor(id), NOTCHES[id]) if notches else fort.break_support(id)
+				if not accepted:
 					_failed = true
+		if notches:
+			var stats: Dictionary = fort.stats()
+			if stats.crushed != crushed:
+				crushed = stats.crushed
+				print("SECTION ", i, " ", stats.get("last_failure", {}))
 		await RenderingServer.frame_post_draw
 		var frame := root.get_texture().get_image()
 		if i == 0:
@@ -73,4 +110,9 @@ func _run() -> void:
 			return
 		await process_frame
 	print("CASTLE END ", fort.stats())
-	world.stop(1 if _failed or fort.stats().collapsed == 0 else 0)
+	var reference := notches and args.has("--reference")
+	var end: Dictionary = fort.stats()
+	var passed: bool = end.collapsed > 0 and (not notches or crushed > 0)
+	if reference:
+		passed = end.edits >= supports.size()
+	world.stop(1 if _failed or end.failed or end.handoff.rejected or not passed else 0)

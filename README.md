@@ -79,7 +79,7 @@ the seventh building material and carries less weight.
 | --- | --- |
 | ![The dry spot chars first, then both spots return to cedar](doc/source/images/shattered/timber-repair.webp) | ![A weakened section buckles below the lamp](doc/source/images/shattered/timber-overload.webp) |
 
-[Material guide](rust/docs/MATERIALS.md)
+[Material guide](rust/docs/MATERIALS.md) · [How off-centre loads break the castle](doc/source/shattered-coast.md#leave-a-bearing-intact)
 
 ### One impact, six materials
 
