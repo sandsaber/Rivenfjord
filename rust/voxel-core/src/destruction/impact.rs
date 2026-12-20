@@ -34,6 +34,25 @@ impl Volume {
         min_samples: usize,
         ground: Option<&super::ground::GroundContact>,
     ) -> Result<Vec<Volume>, &'static str> {
+        self.patterned_impact(center, end, radius, pieces, min_samples, ground, None)
+    }
+
+    /// The caller supplies the same stable piece seed for a crop and its
+    /// source. The hit capsule and energy limit still bound every removal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn patterned_impact(
+        &mut self,
+        center: Vector3f,
+        end: Vector3f,
+        radius: f32,
+        pieces: usize,
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+        pattern: Option<(u32, u8)>,
+    ) -> Result<Vec<Volume>, &'static str> {
+        if pattern.is_some_and(|(_, id)| self.catalogue.key(id).is_none()) {
+            return Err("invalid impact substrate");
+        }
         if let Some(ground) = ground {
             ground.check(self)?;
         }
@@ -60,10 +79,28 @@ impl Volume {
             if self.field[i] >= 0 {
                 continue;
             }
-            let cell = (p + self.offset) / 2;
-            let noise = hash(index(cell, self.base.size) as u32) & 255;
             let d = brush.distance(origin + float(p) * pitch, center, pitch);
-            if d < -roughness * (noise as f32 / 255.0) && ground.is_none_or(|g| !g.embedded(p)) {
+            if d >= 0. {
+                continue;
+            }
+            let cell = p + self.offset;
+            let resistance = if let Some((seed, base)) = pattern {
+                let ink = self.field.paint(i);
+                let id = if ink == 0 { base } else { ink };
+                let local = 0.5 + bond(seed, cell, id, self.base.size) * 0.25;
+                // Stagger the weak beds of masonry and keep metal's edge
+                // more uniform. The original grid fixes the grain in crops.
+                match id {
+                    1 | 3 | 4 if (cell.y as u32).wrapping_add(seed).is_multiple_of(4) => {
+                        local * 0.35
+                    }
+                    5 => 0.75 + local * 0.25,
+                    _ => local,
+                }
+            } else {
+                (hash(index(cell / 2, self.base.size) as u32) & 255) as f32 / 255.
+            };
+            if d < -roughness * resistance && ground.is_none_or(|g| !g.embedded(p)) {
                 hit.push(i as u32);
             }
         }
@@ -86,6 +123,18 @@ impl Volume {
         let mut membership = vec![0; self.size.volume_u64() as usize];
         self.extract(&groups, &mut membership, true)
     }
+}
+
+/// A repeatable bond field in model cells. Timber varies slowly along its
+/// longest axis. Masonry shares small patches along the same bed.
+pub(super) fn bond(seed: u32, p: Vector3i, id: u8, size: Vector3i) -> f32 {
+    let mut group = p / 2;
+    if id == 2 || id == 7 {
+        let axis = v::get_longest_axis(float(size)).as_index();
+        group[axis] = p[axis] / 8;
+    }
+    let h = hash(seed ^ (id as u32).wrapping_mul(0x9e3779b9) ^ index(group, size) as u32);
+    ((h & 255) as f32 - 127.5) / 64.
 }
 
 fn hash(mut x: u32) -> u32 {

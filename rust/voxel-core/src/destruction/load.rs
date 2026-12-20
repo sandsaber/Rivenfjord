@@ -1,7 +1,79 @@
 //! Compression of a standing volume under gravity along local -Y.
 
-use super::volume::{index, Volume, MAX_AXIS};
-use crate::math::Box3i;
+use super::volume::{index, position, Volume, MAX_AXIS};
+use super::{damage::Material, stress::Load};
+use crate::math::{Box3i, Vector3f, Vector3i};
+
+/// Local position and direction of the highest demand. Positive moments
+/// identify the side carrying extra compression. The neutral point is
+/// the centroid of the remaining cross-section.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stress {
+    pub ratio: f32,
+    pub compression: f32,
+    pub moment_nm: f32,
+    pub above_kg: f32,
+    pub center: Vector3f,
+    pub direction: Vector3f,
+    pub row: i32,
+}
+
+/// Grid moments of occupied square cells, shared by every fork of a template.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Moments {
+    n: f64,
+    x: f64,
+    z: f64,
+    xx: f64,
+    zz: f64,
+    xz: f64,
+}
+
+impl Moments {
+    fn add(&mut self, x: f64, z: f64, delta: f64) {
+        self.n += delta;
+        self.x += delta * x;
+        self.z += delta * z;
+        self.xx += delta * x * x;
+        self.zz += delta * z * z;
+        self.xz += delta * x * z;
+    }
+
+    /// Approximate the extreme fibre at sqrt(3) RMS radii. For a solid
+    /// rectangular neck loaded on one axis this gives 6 * offset / width.
+    /// Include each cell's own inertia so a one-cell ligament is finite.
+    fn bending(&self, dx: f64, dz: f64) -> f64 {
+        let x = self.x / self.n;
+        let z = self.z / self.n;
+        let xx = self.xx / self.n - x * x + 1. / 12.;
+        let zz = self.zz / self.n - z * z + 1. / 12.;
+        let xz = self.xz / self.n - x * z;
+        let q = (zz * dx * dx - 2. * xz * dx * dz + xx * dz * dz) / (xx * zz - xz * xz);
+        (3. * q.max(0.)).sqrt()
+    }
+}
+
+struct Row {
+    area: Moments,
+    capacity: f64,
+    weight: f64,
+    mx: f64,
+    mz: f64,
+    weakened: bool,
+}
+
+impl Row {
+    fn change(&mut self, p: Vector3i, profile: Material, delta: f64) {
+        let x = f64::from(p.x);
+        let z = f64::from(p.z);
+        self.area.add(x, z, delta);
+        let w = delta * f64::from(profile.density_kg_m3);
+        self.mx += x * w;
+        self.mz += z * w;
+        self.weight += w;
+        self.capacity += delta * f64::from(profile.capacity_pa);
+    }
+}
 
 impl Volume {
     /// Peak demand / capacity across partially cut horizontal sections.
@@ -100,62 +172,86 @@ impl Volume {
         density: f32,
         carried_kg: f32,
     ) -> Result<(f32, i32), &'static str> {
+        if !self.has_paint() && self.elements.is_empty() {
+            let profile = self
+                .catalogue
+                .material(substrate)
+                .ok_or("invalid substrate")?;
+            return self.weakest_section(density, profile.capacity_pa, carried_kg);
+        }
+        let s = self.evaluate(substrate, density, carried_kg, None)?;
+        Ok((s.ratio, s.row))
+    }
+
+    /// Read only the changed pages after building the template's moments.
+    /// The external load point is in the same model frame as the brush.
+    pub fn section_stress(
+        &self,
+        substrate: i32,
+        density: f32,
+        load: Load,
+    ) -> Result<Stress, &'static str> {
+        self.evaluate(substrate, density, load.kg, Some(load.point))
+    }
+
+    fn evaluate(
+        &self,
+        substrate: i32,
+        density: f32,
+        carried_kg: f32,
+        point: Option<Vector3f>,
+    ) -> Result<Stress, &'static str> {
         let original = self
             .catalogue
             .material(substrate)
             .ok_or("invalid substrate")?;
-        if !self.has_paint() && self.elements.is_empty() {
-            return self.weakest_section(density, original.capacity_pa, carried_kg);
-        }
-        if !density.is_finite() || density <= 0.0 || !carried_kg.is_finite() || carried_kg < 0.0 {
+        if !density.is_finite()
+            || density <= 0.0
+            || !carried_kg.is_finite()
+            || carried_kg < 0.
+            || point.is_some_and(|p| (0..3).any(|axis| !p[axis].is_finite()))
+        {
             return Err("invalid section load");
         }
-        if self.fragment || self.solid_count() == 0 {
-            return Ok((0., 0));
-        }
-        // A blueprint shares its section counts across forks. Visit only
-        // edited pages and the sparse thermal state after the first query.
-        struct Section {
-            remaining: usize,
-            original: usize,
-            capacity: f64,
-            density: f64,
-            weakened: bool,
+        if self.fragment
+            || self.solid_count() == 0
+            || (self.field.change_count() == 0 && self.elements.is_empty())
+        {
+            return Ok(Stress::default());
         }
         let height = self.size.y as usize;
-        let counts = self.base.sections.get_or_init(|| {
-            let mut counts = vec![0; height];
+        let base = self.base.sections.get_or_init(|| {
+            let mut rows = vec![Moments::default(); height];
             for (i, &sample) in self.base.samples.iter().enumerate() {
-                counts[i % height] += usize::from(sample < 0);
+                if sample < 0 {
+                    let p = position(i, self.size);
+                    rows[p.y as usize].add(f64::from(p.x), f64::from(p.z), 1.);
+                }
             }
-            counts
+            rows
         });
-        let mut sections: Vec<_> = counts
+        let rho = f64::from(original.density_kg_m3);
+        let mut sections: Vec<_> = base
             .iter()
-            .map(|&n| Section {
-                remaining: n,
-                original: n,
-                capacity: n as f64 * f64::from(original.capacity_pa),
-                density: n as f64 * f64::from(original.density_kg_m3),
+            .map(|&m| Row {
+                area: m,
+                capacity: m.n * f64::from(original.capacity_pa),
+                weight: m.n * rho,
+                mx: m.x * rho,
+                mz: m.z * rho,
                 weakened: false,
             })
             .collect();
-        let pitch = f64::from(self.base.pitch);
-        let area = pitch * pitch;
         self.field.visit_changes(|i, value, ink| {
-            let section = &mut sections[i % height];
+            let p = position(i, self.size);
+            let section = &mut sections[p.y as usize];
             if self.base.samples[i] < 0 {
-                section.remaining -= 1;
-                section.density -= f64::from(original.density_kg_m3);
-                section.capacity -= f64::from(original.capacity_pa);
+                section.change(p, original, -1.);
             }
             if value < 0 {
-                // Both construction and archive validation check every override.
-                let material = self.catalogue.material(i32::from(ink)).unwrap_or(original);
-                section.remaining += 1;
-                section.density += f64::from(material.density_kg_m3);
-                section.capacity += f64::from(material.capacity_pa);
-                section.weakened |= material.capacity_pa < original.capacity_pa;
+                let profile = self.catalogue.material(i32::from(ink)).unwrap_or(original);
+                section.change(p, profile, 1.);
+                section.weakened |= profile.capacity_pa < original.capacity_pa;
             }
         });
         for (&i, state) in &self.elements {
@@ -172,25 +268,114 @@ impl Volume {
                     .catalogue
                     .material(i32::from(id))
                     .ok_or("unknown damaged material")?;
-                let row = &mut sections[i % self.size.y as usize];
+                let row = &mut sections[i % height];
                 row.weakened = true;
                 row.capacity -= f64::from(profile.capacity_pa) * 0.5 * f64::from(state.damage)
                     / f64::from(threshold);
             }
         }
-        let scale = area * pitch * f64::from(density) / f64::from(original.density_kg_m3);
+        let origin = self.origin();
+        let pitch = f64::from(self.base.pitch);
+        let scale = pitch.powi(3) * f64::from(density) / rho;
         let mut above = f64::from(carried_kg);
-        let mut peak = (0.0_f64, 0);
-        for (y, section) in sections.iter().enumerate().rev() {
-            if section.remaining > 0 && (section.remaining < section.original || section.weakened) {
-                let ratio = 9.81 * above / (area * section.capacity);
-                if ratio > peak.0 {
-                    peak = (ratio, y as i32);
+        let at = point.unwrap_or(origin);
+        let mut mx = (f64::from(at.x) - f64::from(origin.x)) * above / pitch;
+        let mut mz = (f64::from(at.z) - f64::from(origin.z)) * above / pitch;
+        let mut peak = Stress::default();
+        for (y, r) in sections.iter().enumerate().rev() {
+            let m = r.area;
+            let cut = m.n < base[y].n;
+            if above > 0. && m.n > 0. && (cut || r.weakened) {
+                let x = m.x / m.n;
+                let z = m.z / m.n;
+                let dx = mx / above - x;
+                let dz = mz / above - z;
+                let eccentricity = dx.hypot(dz);
+                let compression = 9.81 * above / (pitch * pitch * r.capacity);
+                // Only a geometrically reduced bearing gains a bending term.
+                // Keep original tapers and material-only edits calibrated.
+                let bending = if point.is_some() && cut {
+                    m.bending(dx, dz)
+                } else {
+                    0.
+                };
+                let ratio = (compression * (1. + bending)).min(f64::from(f32::MAX)) as f32;
+                if ratio > peak.ratio {
+                    let direction = if eccentricity > 1e-6 {
+                        Vector3f::new((dx / eccentricity) as f32, 0., (dz / eccentricity) as f32)
+                    } else {
+                        Vector3f::zero()
+                    };
+                    peak = Stress {
+                        ratio,
+                        compression: compression.min(f64::from(f32::MAX)) as f32,
+                        moment_nm: (9.81 * above * pitch * eccentricity).min(f64::from(f32::MAX))
+                            as f32,
+                        above_kg: above.min(f64::from(f32::MAX)) as f32,
+                        center: origin
+                            + Vector3f::new(x as f32, y as f32, z as f32) * self.base.pitch,
+                        direction,
+                        row: y as i32,
+                    };
                 }
             }
-            above += scale * section.density;
+            above += scale * r.weight;
+            mx += scale * r.mx;
+            mz += scale * r.mz;
         }
-        Ok((peak.0.min(f64::from(f32::MAX)) as f32, peak.1))
+        Ok(peak)
+    }
+
+    /// Re-evaluate the neck on the worker. Use two neighbouring rows so
+    /// the fault is face-connected across columns without skipping a bond.
+    /// Select exactly one occupied sample per surviving column. Fresh holes
+    /// and embedded ground are never filled by the fracture path.
+    pub fn fracture_section(
+        &mut self,
+        substrate: i32,
+        density: f32,
+        load: Load,
+        seed: u32,
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+    ) -> Result<Vec<Volume>, &'static str> {
+        if let Some(g) = ground {
+            g.check(self)?;
+        }
+        if min_samples == 0 {
+            return Err("invalid fragment size");
+        }
+        let stress = self.section_stress(substrate, density, load)?;
+        if stress.ratio <= 1. {
+            return Ok(Vec::new());
+        }
+        let y = stress.row;
+        let center = (stress.center - self.origin()) / self.base.pitch;
+        let mut hit = Vec::new();
+        for z in 0..self.size.z {
+            for x in 0..self.size.x {
+                let mut p = Vector3i::new(x, y, z);
+                let i = index(p, self.size);
+                if self.field[i] >= 0 || ground.is_some_and(|g| g.embedded(p)) {
+                    continue;
+                }
+                let ink = self.field.paint(i);
+                let id = if ink == 0 { substrate as u8 } else { ink };
+                let lever = (x as f32 - center.x) * stress.direction.x
+                    + (z as f32 - center.z) * stress.direction.z;
+                let above = p + Vector3i::new(0, 1, 0);
+                let bond = super::impact::bond(seed, p, id, self.size);
+                if above.y < self.size.y
+                    && self.field[index(above, self.size)] < 0
+                    && ground.is_none_or(|g| !g.embedded(above))
+                    && lever + bond < 0.
+                {
+                    p = above;
+                }
+                hit.push(index(p, self.size) as u32);
+            }
+        }
+        self.split_samples(hit, 3, min_samples)
     }
 
     fn weakest_section(

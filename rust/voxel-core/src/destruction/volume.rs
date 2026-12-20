@@ -148,7 +148,7 @@ pub struct Blueprint {
     pub(super) padding: i32,
     pub(super) samples: Arc<Vec<i16>>,
     pub(super) solids: usize,
-    pub(super) sections: std::sync::OnceLock<Vec<usize>>,
+    pub(super) sections: std::sync::OnceLock<Vec<super::load::Moments>>,
     pub(super) identity: u64,
 }
 
