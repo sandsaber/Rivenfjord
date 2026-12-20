@@ -36,7 +36,7 @@ ones from the root of the repository.
 | 1 | Optimization: generation of a graph, the compiled path | `ground_16` 42.48 µs, the base 93.55: 2.20 times; `ground_16_fbm` 112.8 against 235.1: 2.08 times; the voxels in the same bits | `ground_16` ≤ 66.6 µs (1.4 times), the plan's goal 1.8 times; `ground_16_fbm`: the kernel 1.5 times faster a value; the same voxels | met | nothing for the plan |
 | 2 | Optimization: the noise kernel, bits against the crate and the C++, speed | 0 different from the crate and from the C++ golden (9 tests, debug and release); a value: 2D 8.63 → 4.09 ns (2.11 times), 3D 17.73 → 7.36 (2.41), the least of any set 1.87; the fractals and the rotations 2.50–2.72 | 0 different; ≥ 1.5 times for 2D and for 3D | met | NEON on one device only, under [Not verified](#not-verified) |
 | 3 | Optimization: the Fjord generator of the demo | `fjord_16` 29.87 µs, the base 49.26: 1.65 times; the voxels in the same bits | ≥ 1.12 times; the same voxels | met | nothing for the plan |
-| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `074095f0` and `1990e2f9` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified) |
+| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `074095f0` and `1990e2f9` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified); the 42.68 µs is the block of the bench, whose gather generates the padding, and the block a terrain gives a task is `single/sphere_16_halo`, not yet measured on a quiet host |
 | 5 | Optimization: publication on K | with the demo's budget of 8000 µs the arrival calms in 100.2 ms and the teleport in 83.0–83.1, without one in 100.2–100.3 and 83.0–83.1; no frame over 18 or 25 ms either way; the worst update is at most 0.40 ms over the budget at the teleport and 0.85 in the flight, and the costliest operation on K is 1.41–1.86 ms | for the demo's budget: the worst update within the costliest operation of the budget in all three runs, at most one frame over 25 ms a phase in each and none in two of them, and a time to calm at most 1.6 times that without the budget, in both phases, in each run | met | nothing for the plan |
 | 6 | Optimization: the latency of an edit on `VoxelLodTerrain` | with the demo's budget a stroke shows in 2 frames in flight (33.0–33.3 ms) and in 2 at rest (32.8–33.3 ms), 15 strokes each over three runs; none refused, none outrun; the stream waited 0 updates | in flight ≤ 3 frames (50 ms) in all three runs; at rest ≤ 2 frames | met | nothing for the plan |
 | 7 | Weak machines: threads by policy | `set_thread_count(0)` is taken: on K `get_hardware_threads()` gives 1 and the pool 1 thread; on the whole machine 32 and 16 | exactly 1 on K and 16 on 32; `get_hardware_threads()` on K ≤ 2; the demo starts on the automatic count | met | the demo's own start without arguments was read in `world.gd:90`, not run |
@@ -201,6 +201,18 @@ of the code in the binary, not as a cost of the plan. **Met** by the owner's
 decision: the block is not dearer than its base, before it and after it,
 and the decomposition is printed. The alignment is a lead for the extension,
 which is another binary; it is under [Not verified](#not-verified).
+
+**What the block of the bench is.** `single/sphere_16` is measured with the
+centre block alone resident, so its gather leaves the padding to the
+generator: the 13.2 µs of the generation are the configuration of the bench,
+not of a terrain. A terrain asks for the mesh of a block only once the data
+blocks around it are there, and the gather then copies the padding from them;
+a task of a terrain does not pay the generation. Of those 13.2 µs about 10.4
+are the generator on the 2,763 voxels of the padding, at 3.8 ns a voxel; the
+rest is the scratch buffer each region is generated in. The bench has the
+block of a terrain too since 20 December 2026, `single/sphere_16_halo`, the
+3×3×3 data blocks resident, and checks that it meshes the same vertices; it
+is under [Not verified](#not-verified) until it runs on a quiet host.
 
 ## Publication on K and the latency of an edit (5, 6)
 
@@ -640,6 +652,12 @@ stays on by default, by the decision of X10.
   turns of three rounds, on a quiet machine. No whole series has run: that
   of 20 December 2026 was stopped after its first benches, a game running
   on the host, under which two per cent are not to be read.
+- **The block a terrain gives a task, `single/sphere_16_halo`.** The bench
+  has it since 20 December 2026 and checks that it meshes the same
+  vertices as `single/sphere_16`; it was not yet measured on a quiet host,
+  so the block of a terrain has no figure of its own: the 42.68 µs of the
+  criterion is the block of the bench, whose gather generates the padding
+  (the block (4), above).
 
 ## Decisions of the owner
 
@@ -654,6 +672,11 @@ criteria of the table; the rest were put to the owner with the gate.
   the kernel was measured alone. Measured, it reads 3.7–4.0 per cent dearer
   at HEAD as the two are built and equal with their functions aligned
   otherwise: the place of the code in the binary, which changes no verdict.
+  Later that day the owner asked for the generation of the padding. It is
+  the configuration of the bench: a terrain copies the padding from the
+  data blocks around, which are there before the mesh is asked (the block
+  (4), above). What stays of the item is the figure of the block as a
+  terrain gives it, `single/sphere_16_halo`; the gather is not changed.
 - **The `low` profile (8), 18 December 2026.** `low` keeps four levels. Its
   terrain stays at 77.4 per cent of `high`; three levels would end the world
   where the fog is not closed and go only with a fog by profile.

@@ -16,13 +16,19 @@
 //!   in it, and is still a third of the block (`block_task/parts`).
 //!
 //! Three groups:
-//! - `block_task/single` — single-threaded gather+mesh of one block.
+//! - `block_task/single` — single-threaded gather+mesh of one block, on two
+//!   sets of resident data. `sphere_16`: the centre block alone is resident,
+//!   so the gather generates the rest of the padding. `sphere_16_halo`: the
+//!   3×3×3 data blocks around it are resident, so the gather copies the whole
+//!   padding. That is the block a terrain gives a task: it asks for the mesh
+//!   of a block only once the data blocks around it are there.
 //! - `block_task/mt` — N worker threads meshing blocks round-robin from the
 //!   in-bounds block range (asserting every task does real work), to show
 //!   multi-threaded throughput scaling (the retired `rust/pilot` Wave-1 DoD:
 //!   "time ~1/N, >1 core utilized").
-//! - `block_task/parts` — one block of the `single` group taken apart: the
-//!   generator's share of it, and the whole gather it is part of.
+//! - `block_task/parts` — one block of the `single` group taken apart on the
+//!   centre block alone: the generator's share of it, and the whole gather it
+//!   is part of.
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -99,45 +105,71 @@ impl VoxelGenerator for SphereSdfGenerator {
     }
 }
 
-/// Build the data of the bench. Only the central block is resident (so the
-/// `single` group's gather mostly copies resident data), forced so by
-/// inserting a populated block: its contents match the periodic generator's
-/// sphere for that block.
-fn sphere_voxel_data(block_size: i32) -> VoxelData {
+/// Which data blocks are resident before a task gathers a block.
+#[derive(Clone, Copy)]
+enum Resident {
+    /// The centre block alone: every part of the padding that no block holds
+    /// is left to the generator.
+    Centre,
+    /// The 3×3×3 data blocks around the centre: the gather copies the whole
+    /// padding, as it does for a block of a terrain.
+    Halo,
+}
+
+/// One buffer of a block of the bench: the periodic generator's sphere for
+/// that block, in the format of the bench.
+fn sphere_block_buffer(block_size: i32) -> VoxelBuffer {
+    let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(block_size));
+    let mut format = VoxelFormat::new();
+    format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit16;
+    format.configure_buffer(&mut block_buf);
+    let centre = block_size as f32 * 0.5;
+    let radius = SphereSdfGenerator::new(block_size).radius;
+    for z in 0..block_size {
+        for x in 0..block_size {
+            for y in 0..block_size {
+                let d = ((x as f32 - centre).powi(2)
+                    + (y as f32 - centre).powi(2)
+                    + (z as f32 - centre).powi(2))
+                .sqrt()
+                    - radius;
+                block_buf.set_voxel_f(d, x, y, z, ChannelId::Sdf.index());
+            }
+        }
+    }
+    block_buf
+}
+
+/// Build the data of the bench: the blocks `resident` names, each holding that
+/// sphere. They are inserted populated and edited, which makes them resident
+/// whatever the streaming mode says.
+fn sphere_voxel_data(block_size: i32, resident: Resident) -> VoxelData {
     let mut data = VoxelData::new();
     data.set_bounds(volume_bounds(block_size));
     data.set_streaming_enabled(false);
     data.set_full_load_completed(true);
-    let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(block_size));
-    {
-        let mut format = VoxelFormat::new();
-        format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit16;
-        format.configure_buffer(&mut block_buf);
-        let centre = block_size as f32 * 0.5;
-        let radius = SphereSdfGenerator::new(block_size).radius;
-        for z in 0..block_size {
-            for x in 0..block_size {
-                for y in 0..block_size {
-                    let d = ((x as f32 - centre).powi(2)
-                        + (y as f32 - centre).powi(2)
-                        + (z as f32 - centre).powi(2))
-                    .sqrt()
-                        - radius;
-                    block_buf.set_voxel_f(d, x, y, z, ChannelId::Sdf.index());
-                }
-            }
-        }
+    let halo = Box3i::new(Vector3i::splat(-1), Vector3i::splat(3));
+    let positions: Box<dyn Iterator<Item = Vector3i>> = match resident {
+        Resident::Centre => Box::new(std::iter::once(Vector3i::zero())),
+        Resident::Halo => Box::new(halo.iter_cells_zxy()),
+    };
+    for position in positions {
+        let mut block = VoxelDataBlock::with_voxels(sphere_block_buffer(block_size), 0);
+        block.set_edited(true);
+        data.try_set_block(position, block);
     }
-    let mut block = VoxelDataBlock::with_voxels(block_buf, 0);
-    block.set_edited(true);
-    data.try_set_block(Vector3i::zero(), block);
     data
 }
 
 /// Build a `SharedVoxelData` holding that data, and a transvoxel meshing
 /// dependency on the same sphere.
-fn sphere_setup(block_size: i32) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
-    let shared = Arc::new(SharedVoxelData::new(sphere_voxel_data(block_size)));
+fn sphere_setup(
+    block_size: i32,
+    resident: Resident,
+) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
+    let shared = Arc::new(SharedVoxelData::new(sphere_voxel_data(
+        block_size, resident,
+    )));
     let mesher: Arc<dyn VoxelMesher> = Arc::new(TransvoxelMesher::new());
     let generator: Arc<dyn VoxelGenerator> = Arc::new(SphereSdfGenerator::new(block_size));
     let meshing_dep = MeshingDependency::new(mesher, Some(generator));
@@ -177,22 +209,34 @@ fn run_one_block(
 
 fn bench_block_task_single(c: &mut Criterion) {
     let block_size = 16; // matches the default VoxelData block size
-    let (data, meshing_dep) = sphere_setup(block_size);
-    let pool = Arc::new(MeshArraysPool::new());
-    // Confirm the setup actually produces geometry before timing it
-    // (also guards against future regressions that would drop the task).
-    let verts = run_one_block(&data, &meshing_dep, &pool, Vector3i::zero());
-    assert!(verts > 0, "bench setup produced no geometry");
-
     let mut group = c.benchmark_group("block_task/single");
     // Throughput unit = voxels in one data block (the work one task does).
     group.throughput(Throughput::Elements((block_size as u64).pow(3)));
-    group.bench_function("sphere_16", |b| {
-        b.iter(|| {
-            let n = run_one_block(&data, &meshing_dep, &pool, Vector3i::zero());
-            std::hint::black_box(n);
+    let mut vertex_count = None;
+    for (id, resident) in [
+        ("sphere_16", Resident::Centre),
+        ("sphere_16_halo", Resident::Halo),
+    ] {
+        let (data, meshing_dep) = sphere_setup(block_size, resident);
+        let pool = Arc::new(MeshArraysPool::new());
+        // Confirm the setup actually produces geometry before timing it
+        // (also guards against future regressions that would drop the task),
+        // and that the two sets of resident data give the same mesh: the
+        // copied padding is what the generator gives.
+        let verts = run_one_block(&data, &meshing_dep, &pool, Vector3i::zero());
+        assert!(verts > 0, "bench setup produced no geometry");
+        if let Some(first) = vertex_count {
+            assert_eq!(verts, first, "{id} meshes another block than sphere_16");
+        }
+        vertex_count = Some(verts);
+
+        group.bench_function(id, |b| {
+            b.iter(|| {
+                let n = run_one_block(&data, &meshing_dep, &pool, Vector3i::zero());
+                std::hint::black_box(n);
+            });
         });
-    });
+    }
     group.finish();
 }
 
@@ -208,7 +252,7 @@ fn bench_block_task_single(c: &mut Criterion) {
 /// volume are generated, including at the edges and corners.
 fn bench_block_task_mt(c: &mut Criterion) {
     let block_size = 16;
-    let (data, meshing_dep) = sphere_setup(block_size);
+    let (data, meshing_dep) = sphere_setup(block_size, Resident::Centre);
     let pool = Arc::new(MeshArraysPool::new());
 
     let blocks_in_bounds =
@@ -332,7 +376,7 @@ fn generated_regions(
 /// on the shared handle around that work are not in the part.
 fn bench_block_task_parts(c: &mut Criterion) {
     let block_size = 16;
-    let data = sphere_voxel_data(block_size);
+    let data = sphere_voxel_data(block_size, Resident::Centre);
     let format = data.format();
     let generator = SphereSdfGenerator::new(block_size);
     let mesher = TransvoxelMesher::new();
