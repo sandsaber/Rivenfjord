@@ -4,6 +4,7 @@ extends RefCounted
 
 var _cache: Dictionary[Array, ArrayMesh] = {}
 var _surface := SurfaceTool.new()
+var _horizontal := false
 
 
 func box(size: Vector3) -> ArrayMesh:
@@ -16,13 +17,14 @@ func box(size: Vector3) -> ArrayMesh:
 
 ## Profile vertices run counterclockwise in the XY plane. Keep the caps and
 ## side faces separate for flat shading, with matching positions at every seam.
-func extrude(profile: PackedVector2Array, depth: float) -> ArrayMesh:
-	var key := [profile, depth]
+func extrude(profile: PackedVector2Array, depth: float, horizontal := false) -> ArrayMesh:
+	var key := [profile, depth, horizontal]
 	if _cache.has(key):
 		return _cache[key]
 	var indices := Geometry2D.triangulate_polygon(profile)
 	assert(indices.size() == 3 * (profile.size() - 2))
 	_begin()
+	_horizontal = horizontal
 	var z := depth * .5
 	for i in range(0, indices.size(), 3):
 		var a := profile[indices[i]]
@@ -90,10 +92,11 @@ func _begin() -> void:
 
 func _vertex(pos: Vector3, uv: Vector2) -> void:
 	_surface.set_uv(Vector2(uv.x, -uv.y))
-	_surface.add_vertex(pos)
+	_surface.add_vertex(Vector3(pos.x, -pos.z, pos.y) if _horizontal else pos)
 
 
 func _end(key: Array, cubic_metres: float) -> ArrayMesh:
+	_horizontal = false
 	_surface.generate_normals()
 	_surface.index()
 	_surface.generate_tangents()

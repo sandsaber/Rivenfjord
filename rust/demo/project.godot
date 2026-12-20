@@ -19,6 +19,14 @@ window/stretch/aspect="expand"
 window/vsync/vsync_mode=1
 handheld/orientation=4
 
+[physics]
+; Jolt only. Solve heavy masonry against light timber more accurately.
+; Spread overlap correction over time and sweep narrow parts earlier.
+jolt_physics_3d/simulation/velocity_steps=24
+jolt_physics_3d/simulation/baumgarte_stabilization_factor=0.03
+jolt_physics_3d/simulation/continuous_cd_movement_threshold=0.25
+jolt_physics_3d/simulation/continuous_cd_max_penetration=0.1
+
 [rendering]
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"

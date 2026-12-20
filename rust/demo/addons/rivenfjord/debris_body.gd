@@ -149,7 +149,7 @@ func _install_tiles() -> void:
 			_tiles[coord].mesh = mesh
 
 
-func _install_boxes(boxes: Array, shapes: Dictionary) -> void:
+func _install_boxes(boxes: Array, shapes: Dictionary, bias: float) -> void:
 	# A shape owner stores a transform on the body without an extra Node3D
 	# per cuboid. Cache repeated shapes across identical masonry and planks.
 	for id in _owners:
@@ -158,26 +158,37 @@ func _install_boxes(boxes: Array, shapes: Dictionary) -> void:
 		var box: AABB = boxes[i]
 		if i >= _owners.size():
 			_owners.append(create_shape_owner(self))
-		if not shapes.has(box.size):
+		var key := [box.size, bias]
+		if not shapes.has(key):
 			var shape := BoxShape3D.new()
 			shape.size = box.size
+			if bias > 0:
+				shape.custom_solver_bias = bias
 			if shapes.size() >= 512:
 				shapes.clear()
-			shapes[box.size] = shape
+			shapes[key] = shape
 		shape_owner_set_transform(_owners[i], Transform3D(Basis.IDENTITY, box.get_center()))
-		shape_owner_add_shape(_owners[i], shapes[box.size])
+		shape_owner_add_shape(_owners[i], shapes[key])
 
 
 func install(field: Object, samples: int, budget: int, density: float, shapes: Dictionary,
-		impact_hull: bool = false) -> void:
+		impact_hull: bool = false, substrate: int = 0, bias: float = 0.0) -> void:
 	# A reinstall replaces every earlier contact shape.
 	for id in _owners:
 		shape_owner_clear_shapes(id)
 	set_detail(null)
+	continuous_cd = bias > 0.0
 	volume = field
 	_encoded = Marshalls.raw_to_base64(field.delta())
 	_install_tiles()
-	var props: Dictionary = volume.mass_boxes(budget, impact_hull)
+	var pitch: float = volume.actual_pitch()
+	# Leave clearance at seams without opening gaps inside the compound.
+	var skin := minf(0.08, pitch * 0.32) if bias > 0 else 0.0
+	# Jolt has no per-shape solver bias. Keep the same contact clearance
+	# and CCD on both backends, and set bias only where supported.
+	if bias > 0 and get_world_3d().direct_space_state.get_class() != "GodotPhysicsDirectSpaceState3D":
+		bias = 0.0
+	var props: Dictionary = volume.mass_boxes(budget, impact_hull, substrate, density, skin)
 	_hull = props.has("hull")
 	if _hull:
 		if not _stone:
@@ -190,13 +201,26 @@ func install(field: Object, samples: int, budget: int, density: float, shapes: D
 		hull.points = props.hull
 		shape_owner_set_transform(_owners[0], Transform3D.IDENTITY)
 		shape_owner_add_shape(_owners[0], hull)
+	elif props.has("source_hull"):
+		# This is an intact structural part. Keep its friction and archive
+		# identity distinct from a chip launched by an impact.
+		physics_material_override = null
+		if _owners.is_empty():
+			_owners.append(create_shape_owner(self))
+		var original := ConvexPolygonShape3D.new()
+		original.points = props.source_hull
+		original.margin = 0.001
+		if bias > 0:
+			original.custom_solver_bias = bias
+		shape_owner_set_transform(_owners[0], Transform3D.IDENTITY)
+		shape_owner_add_shape(_owners[0], original)
 	else:
 		physics_material_override = null
-		_install_boxes(props.boxes, shapes)
-	var pitch: float = volume.actual_pitch()
-	mass = maxf(0.01, density * samples * pitch * pitch * pitch)
-	center_of_mass = props.center
-	inertia = props.inertia * mass
+		_install_boxes(props.boxes, shapes, bias)
+	var physical_mass: float = props.get("mass_kg", density * samples * pitch * pitch * pitch)
+	mass = maxf(0.01, physical_mass)
+	center_of_mass = props.get("mass_center", props.center)
+	inertia = props.mass_inertia * (mass / physical_mass) if props.has("mass_inertia") else props.inertia * mass
 
 
 ## A split inherits the parent's velocity field at the child's center of mass.

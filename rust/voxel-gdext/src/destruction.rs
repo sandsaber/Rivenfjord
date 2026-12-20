@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use voxel_core::destruction::{
     archive::fingerprint,
     damage::{carried_masses, Material as DamageMaterial},
+    ground::{GroundContact, GroundRevision},
     publication::{PendingTiles, TileBacklog},
     service::{Templates, Workers},
     source::SourceMesh,
@@ -52,6 +53,8 @@ struct Output {
     fragments: Vec<Output>,
     impact_pieces: usize,
     impact_samples: usize,
+    embedded_samples: usize,
+    ground_lod: Option<usize>,
     elapsed_us: i64,
     wait_us: i64,
     prepared: bool,
@@ -66,6 +69,8 @@ impl Output {
             fragments: Vec::new(),
             impact_pieces: 0,
             impact_samples: 0,
+            embedded_samples: 0,
+            ground_lod: None,
             elapsed_us: 0,
             wait_us: 0,
             prepared: false,
@@ -88,6 +93,8 @@ pub struct RivenVolumeGD {
     base: Base<RefCounted>,
     current: Option<Output>,
     plan: Option<BakePlan>,
+    ground: Option<(GroundContact, GroundRevision)>,
+    pending_ground: Option<GroundRevision>,
     pending: Option<Receiver<Reply>>,
     error: String,
     prepare_us: i64,
@@ -104,6 +111,8 @@ impl IRefCounted for RivenVolumeGD {
             base,
             current: None,
             plan: None,
+            ground: None,
+            pending_ground: None,
             pending: None,
             error: String::new(),
             prepare_us: 0,
@@ -139,6 +148,7 @@ impl RivenVolumeGD {
                     self.mesh_us = output.elapsed_us;
                     self.mesh_wait_us = output.wait_us;
                 }
+                self.ground = None;
                 self.current = Some(output);
                 self.error.clear();
                 true
@@ -229,8 +239,18 @@ impl RivenVolumeGD {
             }
             boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
         }
-        self.dispatch(threaded, volume.blueprint().sample_count() * 3, move || {
+        if self.pending.is_some() {
+            return self.fail("volume already busy");
+        }
+        let (ground, revision) = self.ground.take().unzip();
+        if revision.as_ref().is_some_and(|stamp| !stamp.is_current()) {
+            return self.fail("terrain changed before structural rebuild");
+        }
+        let bytes =
+            volume.blueprint().sample_count() * 3 + ground.as_ref().map_or(0, GroundContact::bytes);
+        let dispatched = self.dispatch(threaded, bytes, move || {
             let mut parts = Vec::new();
+            let mut embedded_samples = 0;
             let hit = impact.is_some();
             if let Some(request) = impact {
                 parts = match request {
@@ -239,16 +259,24 @@ impl RivenVolumeGD {
                         end,
                         radius,
                         pieces,
-                    } => volume.impact(center, end, radius, pieces, min_samples as usize)?,
+                    } => volume.impact_with_ground(
+                        center,
+                        end,
+                        radius,
+                        pieces,
+                        min_samples as usize,
+                        ground.as_ref(),
+                    )?,
                     Impact::Overload {
                         density,
                         capacity_pa,
                         carried_kg,
-                    } => volume.crush_overload(
+                    } => volume.crush_overload_with_ground(
                         density,
                         capacity_pa,
                         carried_kg,
                         min_samples as usize,
+                        ground.as_ref(),
                     )?,
                 };
             }
@@ -257,7 +285,7 @@ impl RivenVolumeGD {
             // A hit that took nothing may still free what an earlier
             // rebuild had to leave attached, for want of fragments.
             if support_faces >= 0 && max_fragments > 0 {
-                parts.extend(volume.detach(
+                let (released, retained) = volume.detach_with_ground(
                     &boxes,
                     SupportConfig {
                         faces: (support_faces as u8) & 63,
@@ -266,7 +294,10 @@ impl RivenVolumeGD {
                         max_fragments: max_fragments as usize,
                         ..Default::default()
                     },
-                )?);
+                    ground.as_ref(),
+                )?;
+                parts.extend(released);
+                embedded_samples = retained;
             }
             // A hit that took nothing and freed nothing changes nothing.
             if hit && parts.is_empty() {
@@ -276,11 +307,17 @@ impl RivenVolumeGD {
             let mut out = Output::remesh(volume, &mut remaining)?;
             out.impact_pieces = impact_pieces;
             out.impact_samples = impact_samples;
+            out.embedded_samples = embedded_samples;
+            out.ground_lod = ground.as_ref().map(GroundContact::lod);
             for part in parts {
                 out.fragments.push(Output::remesh(part, &mut remaining)?);
             }
             Ok(out)
-        })
+        });
+        if dispatched {
+            self.pending_ground = revision;
+        }
+        dispatched
     }
 
     fn has_pending_output(&self) -> bool {
@@ -440,6 +477,14 @@ impl RivenVolumeGD {
                     }
                 };
             self.pending = None;
+            if self
+                .pending_ground
+                .as_ref()
+                .is_some_and(|stamp| !stamp.is_current())
+            {
+                self.fail("terrain changed during structural rebuild");
+                return -1;
+            }
             self.publish(reply);
         }
         if self.current.is_some() && self.error.is_empty() {
@@ -547,6 +592,8 @@ impl RivenVolumeGD {
         if let Some(output) = &self.current {
             out.set("impact_pieces", output.impact_pieces as i64);
             out.set("impact_samples", output.impact_samples as i64);
+            out.set("embedded_samples", output.embedded_samples as i64);
+            out.set("ground_lod", output.ground_lod.map_or(-1, |lod| lod as i64));
         }
         if let Some(v) = self.volume() {
             let s = v.size();
@@ -618,6 +665,61 @@ impl RivenVolumeGD {
                 -1
             }
         }
+    }
+
+    /// Capture resident terrain for one structural rebuild. The caller
+    /// provides the volume-to-terrain transform in terrain voxel units.
+    #[func]
+    fn stage_ground(
+        &mut self,
+        terrain: Gd<crate::lod_terrain::VoxelLodTerrainGD>,
+        model_to_terrain: Transform3D,
+    ) -> bool {
+        self.ground = None;
+        if !self.is_ready() || self.has_pending_output() {
+            return self.fail("drain volume before sampling terrain");
+        }
+        let Some(volume) = self.volume() else {
+            return self.fail("missing field");
+        };
+        let Some(view) = terrain.bind().core().map(|terrain| terrain.data()) else {
+            return self.fail("terrain not ready");
+        };
+        match GroundContact::capture(
+            volume,
+            crate::voxel_tool::to_core_transform(model_to_terrain),
+            &view,
+        ) {
+            Ok(contact) => {
+                self.ground = Some(contact);
+                self.error.clear();
+                true
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// 1 when the captured surface and active collision agree, 0 while
+    /// collision is catching up, -1 if the owner must take a new snapshot.
+    #[func]
+    fn ground_status(&self, terrain: Gd<crate::lod_terrain::VoxelLodTerrainGD>) -> i32 {
+        let Some(stamp) = self
+            .ground
+            .as_ref()
+            .map(|(_, stamp)| stamp)
+            .or(self.pending_ground.as_ref())
+        else {
+            return -1;
+        };
+        let terrain = terrain.bind();
+        if !stamp.is_current()
+            || terrain
+                .core()
+                .is_none_or(|core| !stamp.belongs_to(&core.data()))
+        {
+            return -1;
+        }
+        i32::from(terrain.ground_collision_ready(stamp))
     }
 
     #[func]
@@ -806,19 +908,49 @@ impl RivenVolumeGD {
     }
 
     #[func]
+    fn relative_mass(&self, substrate: i32) -> f32 {
+        self.volume()
+            .and_then(|v| v.relative_mass(substrate))
+            .unwrap_or(-1.0)
+    }
+
+    #[func]
+    fn material_density_scale(material: i32) -> f32 {
+        DamageMaterial::density_scale(material).unwrap_or(1.0)
+    }
+
+    #[func]
     fn mass_boxes(
         &self,
         #[opt(default = 32)] budget: i32,
         #[opt(default = false)] prefer_hull: bool,
+        #[opt(default = 0)] substrate: i32,
+        #[opt(default = 1600.0)] density: f32,
+        #[opt(default = 0.0)] contact_skin: f32,
     ) -> VarDictionary {
         let mut out = VarDictionary::new();
         if let Some(v) = self.volume() {
-            let props = v.mass_boxes(budget.clamp(1, 256) as usize);
+            let mut props = v.mass_boxes(budget.clamp(1, 256) as usize);
             if prefer_hull {
                 let points: PackedVector3Array =
                     v.impact_hull(&props).into_iter().map(gd).collect();
                 if !points.is_empty() {
                     out.set("hull", &points);
+                }
+            }
+            if substrate != 0 {
+                if !prefer_hull {
+                    let mut hull = v.intact_convex_hull().unwrap_or_default();
+                    props.inset_contacts(&mut hull, contact_skin);
+                    if !hull.is_empty() {
+                        let points: PackedVector3Array = hull.into_iter().map(gd).collect();
+                        out.set("source_hull", &points);
+                    }
+                }
+                if let Some(mass) = v.body_mass(&props, substrate, density) {
+                    out.set("mass_kg", mass.mass_kg);
+                    out.set("mass_center", gd(mass.center));
+                    out.set("mass_inertia", gd(mass.inertia));
                 }
             }
             let mut boxes = VarArray::new();

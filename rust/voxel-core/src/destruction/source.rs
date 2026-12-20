@@ -60,6 +60,8 @@ pub struct SourceMesh {
     triangles: Vec<SourceTriangle>,
     tree: Bvh,
     orientation: f64,
+    /// Points of a verified small, convex, closed original mesh.
+    convex_points: Option<Vec<Vector3f>>,
     uniform_color: bool,
     /// More than one shell, or an edge shared by more than two faces.
     covered: bool,
@@ -90,10 +92,18 @@ impl SourceMesh {
         let uniform_color = triangles.iter().all(|face| face.colors == [first; 3]);
         let (lo, hi) = tree.bounds();
         let extent = hi - lo;
+        // Only a single closed shell with exactly two uses of every edge
+        // leaves both topology lists empty.
+        let convex_points = if overlapped.is_empty() && open.is_empty() {
+            convex_points(&triangles, orientation, extent)
+        } else {
+            None
+        };
         Ok(Self {
             triangles,
             tree,
             orientation,
+            convex_points,
             uniform_color,
             covered: overlapped.iter().any(|flag| *flag),
             overlapped,
@@ -121,11 +131,13 @@ impl SourceMesh {
         }
         let open = self.open.as_deref().unwrap_or_default();
         let faces = topology::thicken(&self.triangles, open, f64::from(SHEET_THICKNESS * pitch))?;
-        let solid = Arc::new(Self::new(faces)?);
+        let mut solid = Self::new(faces)?;
         if solid.is_sheet() {
             return Err("sheet could not be closed into a solid");
         }
-        Ok(solid)
+        // The extra material belongs to the bake, not the original mesh.
+        solid.convex_points = None;
+        Ok(Arc::new(solid))
     }
 
     pub fn bounds(&self) -> (Vector3f, Vector3f) {
@@ -135,6 +147,10 @@ impl SourceMesh {
     /// The validated mesh, in input order after removing degeneracies.
     pub fn triangles(&self) -> &[SourceTriangle] {
         &self.triangles
+    }
+
+    pub(super) fn convex_points(&self) -> Option<&[Vector3f]> {
+        self.convex_points.as_deref()
     }
 
     /// Another shell can lie on the far side of a face, so a sample inside
@@ -575,6 +591,60 @@ fn quantized(d: f32) -> i16 {
 
 fn finite(v: Vector3f) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
+
+/// Certify a single closed shell as convex. The bounded face/point test is
+/// done once per mesh; debris publication only needs to copy the point set.
+fn convex_points(
+    triangles: &[SourceTriangle],
+    orientation: f64,
+    extent: Vector3f,
+) -> Option<Vec<Vector3f>> {
+    const MAX_FACES: usize = 512;
+    const MAX_POINTS: usize = 128;
+    if triangles.len() > MAX_FACES {
+        return None;
+    }
+    let mut points: Vec<_> = triangles
+        .iter()
+        .flat_map(|t| t.vertices)
+        // Canonicalize signed zero at split seams.
+        .map(|p| p + Vector3f::zero())
+        .collect();
+    points.sort_unstable_by(|a, b| {
+        a.x.total_cmp(&b.x)
+            .then(a.y.total_cmp(&b.y))
+            .then(a.z.total_cmp(&b.z))
+    });
+    points.dedup();
+    if !(4..=MAX_POINTS).contains(&points.len()) {
+        return None;
+    }
+    let vertices: Vec<_> = points.iter().copied().map(wide).collect();
+    let center = vertices.iter().fold(Vector3d::zero(), |sum, &p| sum + p) / vertices.len() as f64;
+    // Allow only coordinate roundoff on flat faces, including tapered prisms
+    // produced with single-precision vertices. Use model scale, not voxel pitch.
+    let tolerance =
+        f64::from(extent.x.max(extent.y).max(extent.z)) * (2.0 * f64::from(f32::EPSILON));
+    let mut angle = 0.0;
+    for triangle in triangles {
+        let [a, b, c] = triangle.vertices.map(wide);
+        let n = cross(c - a, b - a) * orientation;
+        let slack = tolerance * dot(n, n).sqrt();
+        if dot(center - a, n) >= -slack || vertices.iter().any(|&p| dot(p - a, n) > slack) {
+            return None;
+        }
+        // A valid closed convex surface surrounds the interior point exactly
+        // once. Edge closure alone can admit overlapping triangulations of
+        // the same surface. All faces here point outward, so their positive
+        // solid angles must add up to one sphere.
+        let (a, b, c) = (a - center, b - center, c - center);
+        let (la, lb, lc) = (dot(a, a).sqrt(), dot(b, b).sqrt(), dot(c, c).sqrt());
+        let numerator = dot(a, cross(c, b)) * orientation;
+        let denominator = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
+        angle += 2.0 * numerator.atan2(denominator);
+    }
+    ((angle - 4.0 * std::f64::consts::PI).abs() <= 1e-7).then_some(points)
 }
 
 // f64 intermediates keep products, including squared areas, in range for

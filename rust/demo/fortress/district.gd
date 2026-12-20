@@ -19,6 +19,11 @@ var cascading := true
 var debris := Debris.new()
 var citadel := Citadel.new()
 var _graph := Structure.new()
+var _terrain: WeakRef
+# Layout 1 keeps the original meshes so existing volume deltas still match.
+var _layout := 2
+var _collision_viewers: Dictionary[Vector3i, VoxelViewer] = {}
+var _ground_edits := {}
 var _pieces := {}
 var _actors := {}
 var _pending := {}
@@ -45,13 +50,23 @@ var _stats := {"crushed": 0, "peak_queued": 0, "edits": 0, "collapsed": 0, "prep
 	"visible_us": 0, "unloads": 0, "loads": 0}
 
 
-func setup(generator: VoxelGeneratorFjord, saved: Dictionary) -> void:
+func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodTerrain = null) -> void:
+	if terrain:
+		_terrain = weakref(terrain)
+	# Only this district opts into structural contact tuning. The finer
+	# budget matters on foundations whose lower face follows an SDF.
+	debris.structural_bias = 0.005
+	debris.shape_budget = 128
 	add_child(citadel)
-	citadel.setup(generator)
+	if not saved.is_empty() and saved.get("layout", 1) in [1, 1.0]:
+		_layout = 1
+	citadel.setup(generator, _layout == 1)
 	for child in citadel.get_children():
 		if child.has_meta("destructible"):
-			_pieces[String(child.name)] = child
-	_graph.build(_pieces)
+			var id := String(child.name)
+			_pieces[id] = child
+			debris.substrates[id] = 1 + MATERIALS.find(child.get_meta("destructible"))
+	_graph.build(_pieces, debris.substrates)
 	debris.chain_depth = 2 if cascading else 0
 	add_child(debris)
 	debris.failed.connect(_failure)
@@ -81,7 +96,9 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.margin = 2
 	part.tiles_per_frame = 12
 	part.apply_budget_us = 650
-	part.material_id = 1 + MATERIALS.find(source.get_meta("destructible"))
+	part.material_id = debris.substrates[id]
+	if source.get_meta("foundation", false):
+		part.ground = _terrain
 	part.structural_material = part.material_id
 	if part.material_id == 1:
 		part.interior_material = citadel.stone_core()
@@ -119,6 +136,51 @@ func publication_materials() -> Array:
 	for id in range(1, 7):
 		add.call(Actor.Effects.finish(id))
 	return materials
+
+
+# Keep collision residency independent of the camera. Share a small set
+# of collision-only viewers across the district, including sleeping bodies.
+func _hold_ground(point: Vector3, needed: Dictionary) -> void:
+	var terrain := _terrain.get_ref() as VoxelLodTerrain
+	if not terrain:
+		return
+	var cell := Vector3i((terrain.to_local(point) / 32.0).floor())
+	needed[cell] = true
+	if _collision_viewers.has(cell):
+		return
+	var viewer := VoxelViewer.new()
+	viewer.requires_visuals = false
+	viewer.requires_collisions = true
+	viewer.position = Vector3(cell) * 32.0 + Vector3.ONE * 16.0
+	viewer.view_distance = 48
+	terrain.add_child(viewer)
+	_collision_viewers[cell] = viewer
+
+
+func _track_ground() -> void:
+	if not _terrain or (_pending.is_empty() and debris.active_count() == 0 and _collision_viewers.is_empty()):
+		return
+	var needed := {}
+	if _resident:
+		for id: String in _pending:
+			if actor(id).ground:
+				_hold_ground(actor(id).global_position, needed)
+		for body in debris.get_children():
+			if debris.owns(body):
+				var position_m: Vector3 = body.to_global(body.center_of_mass)
+				_hold_ground(position_m, needed)
+				if not body.sleeping:
+					_hold_ground(position_m + body.linear_velocity * 0.5 + Vector3.DOWN * 5, needed)
+	for cell: Vector3i in _collision_viewers.keys():
+		if not needed.has(cell):
+			if is_instance_valid(_collision_viewers[cell]):
+				_collision_viewers[cell].queue_free()
+			_collision_viewers.erase(cell)
+
+
+func _exit_tree() -> void:
+	_resident = false
+	_track_ground()
 
 
 func _schedule(id: String) -> void:
@@ -208,7 +270,7 @@ func owns(body: Variant) -> bool:
 
 
 func is_busy() -> bool:
-	return _restoring or _recheck or not _overloads.is_empty() or not _pending.is_empty() or not _falling.is_empty() \
+	return _restoring or _recheck or not _ground_edits.is_empty() or not _overloads.is_empty() or not _pending.is_empty() or not _falling.is_empty() \
 		or not _in_flight.is_empty() or debris.is_busy()
 
 
@@ -229,6 +291,16 @@ func break_support(id: String) -> bool:
 	cut.y = bounds.position.y + bounds.size.y * 0.23
 	var extent := Vector3(bounds.size.x, minf(0.5, bounds.size.y * 0.15), bounds.size.z)
 	return part.stroke(0, part.to_global(cut), extent, 1)
+
+
+func terrain_edited(area: AABB) -> void:
+	if not _terrain or not _resident:
+		return
+	for i in _graph.foundations:
+		var id := _graph.ids[i]
+		var piece: MeshInstance3D = _pieces[id]
+		if area.intersects(piece.global_transform * piece.get_aabb()):
+			_ground_edits[id] = true
 
 
 func _pump() -> void:
@@ -261,6 +333,14 @@ func _pump() -> void:
 	if _restoring:
 		_load_step()
 		return
+	for id: String in _ground_edits.keys():
+		if _pending.size() >= MAX_JOBS:
+			return
+		var part := actor(id)
+		if not part.is_busy():
+			_ground_edits.erase(id)
+			if not _graph.is_gone(id):
+				part.recheck_ground()
 	# Resolve one support wave only after the previous wave has published.
 	if _recheck and _in_flight.is_empty() and _pending.is_empty():
 		_recheck = false
@@ -317,6 +397,7 @@ func _assess_loads() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_track_ground()
 	if not _resident or _restoring or _recheck or not _pending.is_empty() or not _falling.is_empty():
 		return
 	if _waiting_slots and debris.available_count() >= _waiting_slots:
@@ -359,7 +440,7 @@ func snapshot() -> Dictionary:
 		if data.is_empty():
 			return {}
 		objects[id] = data
-	return {"version":1, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
+	return {"version":1, "layout":_layout, "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
 
 
 func _resolve(id: String) -> Dictionary:
@@ -377,7 +458,8 @@ func restore(saved: Dictionary) -> bool:
 		return false
 	var objects = saved.get("objects", {})
 	var bodies = saved.get("bodies", [])
-	if not saved.is_empty() and (saved.get("version") != 1 or not objects is Dictionary \
+	if not saved.is_empty() and (saved.get("version") != 1 or saved.get("layout", 1) != _layout \
+			or not objects is Dictionary \
 			or not bodies is Array or bodies.size() > debris.max_bodies):
 		return false
 	for id in objects:

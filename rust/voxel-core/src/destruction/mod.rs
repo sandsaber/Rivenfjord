@@ -3,6 +3,7 @@ pub mod archive;
 pub mod damage;
 pub mod debris;
 mod field;
+pub mod ground;
 mod impact;
 pub mod load;
 pub mod mesh;

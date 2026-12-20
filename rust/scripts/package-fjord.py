@@ -74,6 +74,14 @@ def verify(archive, jolt=False):
                 raise SystemExit("Packaged demo did not start Jolt Physics")
 
 
+def jolt_settings(settings: bytes) -> bytes:
+    """Keep the demo's collision settings and change only the backend."""
+    section = b"[physics]"
+    if settings.count(section) != 1 or b"3d/physics_engine=" in settings:
+        raise SystemExit("Update the Jolt package override for the new physics settings")
+    return settings.replace(section, section + b'\n3d/physics_engine="Jolt Physics"', 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jolt", action="store_true", help="Select Jolt in a separate demo archive")
@@ -107,10 +115,7 @@ def main():
                     continue
                 target_file = "Rivenfjord/" + rel.as_posix()
                 if args.jolt and rel == Path("project.godot"):
-                    settings = file.read_bytes()
-                    if b"[physics]" in settings:
-                        raise SystemExit("Update the Jolt package override for the new physics settings")
-                    package.writestr(target_file, settings + b'\n[physics]\n3d/physics_engine="Jolt Physics"\n')
+                    package.writestr(target_file, jolt_settings(file.read_bytes()))
                 else:
                     package.write(file, target_file)
             package.write(ROOT / "scripts/capture-rockfall.gd", "Rivenfjord/tools/rockfall.gd")

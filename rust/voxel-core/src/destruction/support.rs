@@ -26,6 +26,7 @@ pub enum SupportError {
     InvalidGrid,
     InvalidAnchors,
     InvalidGraph,
+    FragmentBudgetExceeded,
 }
 
 impl fmt::Display for SupportError {
@@ -34,6 +35,7 @@ impl fmt::Display for SupportError {
             Self::InvalidGrid => "invalid support grid dimensions, length or sample count",
             Self::InvalidAnchors => "invalid anchor faces, padding, box dimensions or count",
             Self::InvalidGraph => "invalid support graph size or node index",
+            Self::FragmentBudgetExceeded => "fragment budget exceeded by independent islands",
         })
     }
 }
@@ -123,6 +125,23 @@ pub fn analyze_support(
     .map(|(report, _)| report)
 }
 
+/// As `analyze_support`, but each unsupported island at least as large as
+/// `config.min_samples` needs its own body. If the fragment budget cannot
+/// accommodate them, defer the detachment by returning an error. Smaller
+/// islands may still join the nearest body; a field of only small islands
+/// gets one compound body. A zero budget still leaves all samples on the parent.
+pub fn analyze_support_separate_macro_islands(
+    size: Vector3i,
+    sdf: &[i16],
+    anchors: &[Box3i],
+    config: SupportConfig,
+) -> Result<SupportReport, SupportError> {
+    analyze_occupancy_separate_macro_islands(size, sdf.len(), anchors, config, || {
+        sdf.iter().map(|&s| u8::from(s < 0)).collect()
+    })
+    .map(|(report, _)| report)
+}
+
 /// All solid runs are consumed, leaving a zeroed mask the caller can reuse
 /// for gathering fragments without another object-sized allocation.
 pub(super) fn analyze_occupancy(
@@ -130,6 +149,28 @@ pub(super) fn analyze_occupancy(
     len: usize,
     anchors: &[Box3i],
     config: SupportConfig,
+    occupancy: impl FnOnce() -> Vec<u8>,
+) -> Result<(SupportReport, Vec<u8>), SupportError> {
+    analyze_occupancy_impl(size, len, anchors, config, false, None, occupancy)
+}
+
+pub(super) fn analyze_occupancy_separate_macro_islands(
+    size: Vector3i,
+    len: usize,
+    anchors: &[Box3i],
+    config: SupportConfig,
+    occupancy: impl FnOnce() -> Vec<u8>,
+) -> Result<(SupportReport, Vec<u8>), SupportError> {
+    analyze_occupancy_impl(size, len, anchors, config, true, None, occupancy)
+}
+
+pub(super) fn analyze_occupancy_impl(
+    size: Vector3i,
+    len: usize,
+    anchors: &[Box3i],
+    config: SupportConfig,
+    separate_macro_islands: bool,
+    ground: Option<&super::ground::GroundContact>,
     occupancy: impl FnOnce() -> Vec<u8>,
 ) -> Result<(SupportReport, Vec<u8>), SupportError> {
     if size.x <= 0
@@ -177,7 +218,7 @@ pub(super) fn analyze_occupancy(
             samples += len;
             let p = Vector3i::from_zxy_index(run.start, size);
             if !anchored && !config.keep_largest {
-                anchored = touches_anchor(p, len as i32, size, anchors, config);
+                anchored = touches_anchor(p, len as i32, size, anchors, config, ground);
             }
             // Only adjoining columns with overlapping Y intervals can connect.
             let sy = size.y as u32;
@@ -223,7 +264,12 @@ pub(super) fn analyze_occupancy(
         // Keep the largest independent bodies. Only sort the bounded prefix.
         let limit = config.max_fragments.min(MAX_FRAGMENTS);
         if islands.len() > limit {
-            islands.select_nth_unstable_by_key(limit, priority);
+            let (_, excess, _) = islands.select_nth_unstable_by_key(limit, priority);
+            // The first excluded island is the largest one that would be
+            // merged. Defer rather than merging it if it needs its own body.
+            if separate_macro_islands && excess.samples as usize >= config.min_samples {
+                return Err(SupportError::FragmentBudgetExceeded);
+            }
         }
         let n = limit.min(islands.len());
         islands[..n].sort_unstable_by_key(priority);
@@ -283,12 +329,17 @@ fn touches_anchor(
     size: Vector3i,
     anchors: &[Box3i],
     config: SupportConfig,
+    ground: Option<&super::ground::GroundContact>,
 ) -> bool {
     let faces = config.faces;
     let padding = config.padding;
     (faces & NEG_X != 0 && p.x <= padding)
         || (faces & POS_X != 0 && p.x >= size.x - 1 - padding)
-        || (faces & NEG_Y != 0 && p.y <= padding)
+        // A live footing loses its bottom anchor once excavated. Keep
+        // explicit box anchors and the other authored faces independent.
+        || (faces & NEG_Y != 0 && p.y <= padding && ground.is_none_or(|contact|
+            (p.y..(p.y + len).min(padding.saturating_add(1)))
+                .any(|y| contact.embedded(Vector3i::new(p.x, y, p.z)))))
         || (faces & POS_Y != 0 && p.y + len >= size.y - padding)
         || (faces & NEG_Z != 0 && p.z <= padding)
         || (faces & POS_Z != 0 && p.z >= size.z - 1 - padding)

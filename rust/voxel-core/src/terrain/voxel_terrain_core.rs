@@ -3179,6 +3179,11 @@ pub struct VoxelTerrainDataView {
 }
 
 impl VoxelTerrainDataView {
+    /// A replacement terrain can reuse block coordinates and revision numbers.
+    pub fn same_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
     /// Whether `block_pos` holds voxel data at `lod_index`.
     pub fn block_has_voxels(&self, block_pos: Vector3i, lod_index: usize) -> bool {
         self.data

@@ -21,6 +21,22 @@ impl Volume {
         pieces: usize,
         min_samples: usize,
     ) -> Result<Vec<Volume>, &'static str> {
+        self.impact_with_ground(center, end, radius, pieces, min_samples, None)
+    }
+
+    /// Preserve material embedded in the current terrain when making chips.
+    pub fn impact_with_ground(
+        &mut self,
+        center: Vector3f,
+        end: Vector3f,
+        radius: f32,
+        pieces: usize,
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+    ) -> Result<Vec<Volume>, &'static str> {
+        if let Some(ground) = ground {
+            ground.check(self)?;
+        }
         if !(1..=MAX_PIECES).contains(&pieces) || min_samples == 0 {
             return Err("invalid impact piece budget");
         }
@@ -47,7 +63,7 @@ impl Volume {
             let cell = (p + self.offset) / 2;
             let noise = hash(index(cell, self.base.size) as u32) & 255;
             let d = brush.distance(origin + float(p) * pitch, center, pitch);
-            if d < -roughness * (noise as f32 / 255.0) {
+            if d < -roughness * (noise as f32 / 255.0) && ground.is_none_or(|g| !g.embedded(p)) {
                 hit.push(i as u32);
             }
         }

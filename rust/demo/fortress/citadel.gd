@@ -17,9 +17,11 @@ var _field: VoxelGeneratorFjord
 var _solids := Solids.new()
 var _finish := Finish.new()
 var _trim := Joinery.new(_finish)
+var _legacy_layout := false
 
 
-func setup(field: VoxelGeneratorFjord) -> void:
+func setup(field: VoxelGeneratorFjord, legacy_layout := false) -> void:
+	_legacy_layout = legacy_layout
 	_field = field
 	_bridge()
 	_gallery()
@@ -248,11 +250,38 @@ func _trestle(label: String, deck: Vector3, tide_line: float, bays: int) -> void
 	_trim.end()
 
 
+# The tower plinth owns the corner. Cut the exact mating profile out
+# of the courtyard instead of stacking two solids in the same space.
+const TOWER_RADIUS := 3.5
+const TOWER_CENTRES := [Vector2(-68, -66), Vector2(-44, -66), Vector2(-68, -44), Vector2(-44, -44), Vector2(-68, -54)]
+
+
+func _court(label: String, top: Vector3) -> void:
+	if _legacy_layout:
+		_foot(label, top, 7, 9.5, "pale")
+		return
+	var profile := PackedVector2Array([Vector2(-3.5, -4.75), Vector2(3.5, -4.75),
+		Vector2(3.5, 4.75), Vector2(-3.5, 4.75)])
+	for centre: Vector2 in TOWER_CENTRES:
+		var offset := centre - Vector2(top.x, top.z)
+		if absf(offset.x) > 7.5 or absf(offset.y) > 8.75:
+			continue
+		var footprint := PackedVector2Array()
+		for i in 12:
+			var angle := TAU * (i + 0.5) / 12
+			footprint.append(offset + Vector2(cos(angle), sin(angle)) * (TOWER_RADIUS / cos(PI / 12)))
+		var result := Geometry2D.clip_polygons(profile, footprint)
+		assert(result.size() == 1)
+		profile = result[0]
+	var height := maxf(.5, top.y - _bed(top.x, top.z, 7, 9.5))
+	_part(label, _solids.extrude(profile, height, true), top - UP * height * .5, "pale", [])
+
+
 func _fort() -> void:
 	for i in 3:
 		for j in 2:
 			var p := Vector3(-63 + i * 7, COURT, -59.75 + j * 9.5)
-			_foot("Court%d_%d" % [i, j], p, 7, 9.5, "pale")
+			_court("Court%d_%d" % [i, j], p)
 
 	_tower("Raven", -68, -66, 4.0, 7.5)
 	_tower("Beacon", -44, -66, 0, 0)
@@ -387,7 +416,7 @@ func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void
 	var bottom := _bed(x, z, 7, 7)
 	var base := label + "Base"
 	var rise := COURT - bottom
-	var plinth := _part(base, _solids.drum(3.75, 3.5, rise), center - UP * rise * .5, "granite", [])
+	var plinth := _part(base, _solids.drum(3.75 if _legacy_layout else TOWER_RADIUS, TOWER_RADIUS, rise), center - UP * rise * .5, "granite", [])
 	var outward := {"Beacon": 1, "Raven": 5, "Crown": 8, "Watch": 6, "Salt": 11}
 	var face: int = outward[label]
 	_trim.begin(plinth)
@@ -412,7 +441,7 @@ func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void
 	_trim.end()
 	var rim := label + "Gallery"
 	# Raise the lip just above the wall walk where the corbels overlap it.
-	_part(rim, _solids.drum(3.63, 4.05, 1.03), center + UP * 5.515, "pale", [label])
+	_part(rim, _solids.drum(3.63 if _legacy_layout else TOWER_RADIUS, 4.05 if _legacy_layout else TOWER_RADIUS, 1.03), center + UP * 5.515, "pale", [label])
 	var walk := Vector3(x, WALK + .03, z)
 	if loft == 0:
 		_battlement(rim, walk, x > -55)
@@ -468,8 +497,11 @@ func _battlement(rim: String, walk: Vector3, east: bool) -> void:
 		if i in ([0, 1, 2, 3, 4, 5] if east else [4, 5, 6, 7, 8]):
 			var yaw := TAU * i / 12
 			var radial := X.rotated(UP, yaw)
-			var part := _block(rim + "Guard%d" % i, walk + radial * 3.65 + UP * .4,
-				Vector3(.73, .8, 1.97), "granite", [rim], yaw)
+			# Fit inside the gallery and meet neighbours at the inner edge.
+			var radius := 3.65 if _legacy_layout else TOWER_RADIUS - .365
+			var width := 1.97 if _legacy_layout else 2.0 * (radius - .365) * tan(PI / 12)
+			var part := _block(rim + "Guard%d" % i, walk + radial * radius + UP * .4,
+				Vector3(.73, .8, width), "granite", [rim], yaw)
 			_trim.begin(part)
 			_trim.beam(UP * .4, UP * 1.32, .78, 1, Color("b9a792"))
 			_trim.beam(UP * 1.32, UP * 1.44, .9, 1.1, Finish.INK)

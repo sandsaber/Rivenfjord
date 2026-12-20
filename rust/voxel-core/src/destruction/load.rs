@@ -29,6 +29,21 @@ impl Volume {
         carried_kg: f32,
         min_samples: usize,
     ) -> Result<Vec<Volume>, &'static str> {
+        self.crush_overload_with_ground(density, capacity_pa, carried_kg, min_samples, None)
+    }
+
+    /// Preserve material embedded in the current terrain when making chips.
+    pub fn crush_overload_with_ground(
+        &mut self,
+        density: f32,
+        capacity_pa: f32,
+        carried_kg: f32,
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+    ) -> Result<Vec<Volume>, &'static str> {
+        if let Some(ground) = ground {
+            ground.check(self)?;
+        }
         if min_samples == 0 {
             return Err("invalid fragment size");
         }
@@ -39,6 +54,7 @@ impl Volume {
         let section = Box3i::from_coords(0, y, 0, self.size.x, 1, self.size.z);
         let hit = section
             .iter_cells_zxy()
+            .filter(|&p| ground.is_none_or(|g| !g.embedded(p)))
             .map(|p| index(p, self.size))
             .filter(|&i| self.field[i] < 0)
             .map(|i| i as u32)

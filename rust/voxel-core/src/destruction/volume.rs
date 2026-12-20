@@ -1,8 +1,11 @@
 //! An immutable source field shared by instances, with copy-on-write edits.
 //! Distances use 1/256 of a cell so smooth and cube meshing share one grid.
 use super::field::Field;
+use super::ground::GroundContact;
 use super::source::{SourceMesh, SHEET_THICKNESS};
-use super::support::{analyze_occupancy, SupportConfig};
+use super::support::{
+    analyze_occupancy_impl, analyze_occupancy_separate_macro_islands, SupportConfig, SupportError,
+};
 use crate::math::{
     conv::{ceil_to_int, floor_to_int, vec3i_to_vec3f as float},
     vector3::math as v,
@@ -347,6 +350,12 @@ impl Volume {
     pub fn origin(&self) -> Vector3f {
         self.base.origin + float(self.offset) * self.base.pitch
     }
+    /// Whether a material override page exists. Unpainted fields can
+    /// reuse the uniform mass moments without a second scan.
+    pub fn has_paint(&self) -> bool {
+        self.field.has_paint()
+    }
+
     pub fn is_fragment(&self) -> bool {
         self.fragment
     }
@@ -510,28 +519,81 @@ impl Volume {
     pub fn detach(
         &mut self,
         anchors: &[Box3i],
-        mut config: SupportConfig,
+        config: SupportConfig,
     ) -> Result<Vec<Volume>, &'static str> {
+        self.detach_with_ground(anchors, config, None)
+            .map(|(parts, _)| parts)
+    }
+
+    /// Resolve structural support first. Only the unsupported islands may
+    /// split at the terrain interface. Removing embedded samples before the
+    /// first flood would sever an otherwise intact footing from its anchor.
+    /// Return the released volumes and number of otherwise detached solid
+    /// samples retained by the terrain.
+    pub fn detach_with_ground(
+        &mut self,
+        anchors: &[Box3i],
+        mut config: SupportConfig,
+        ground: Option<&GroundContact>,
+    ) -> Result<(Vec<Volume>, usize), &'static str> {
+        if let Some(ground) = ground {
+            ground.check(self)?;
+        }
         config.padding = if self.fragment {
             GUARD
         } else {
             self.base.padding
         };
         config.keep_largest |= self.fragment;
-        let (report, mut membership) = analyze_occupancy(
+        let (mut report, mut membership) = analyze_occupancy_impl(
             self.size,
             self.size.volume_u64() as usize,
             anchors,
             config,
+            false,
+            ground,
             || self.field.occupancy(),
         )
         .map_err(|_| "invalid support parameters")?;
+        let mut embedded = 0;
+        if let Some(ground) = ground {
+            for fragment in &report.fragments {
+                for &i in &fragment.indices {
+                    if ground.embedded(position(i as usize, self.size)) {
+                        embedded += 1;
+                    } else {
+                        membership[i as usize] = 1;
+                    }
+                }
+            }
+            // The first pass resolves authored anchors. Reflood even in open
+            // air, since budget merging may already have joined remote islands.
+            drop(report);
+            (report, membership) = analyze_occupancy_separate_macro_islands(
+                self.size,
+                membership.len(),
+                &[],
+                SupportConfig {
+                    faces: 0,
+                    keep_largest: false,
+                    ..config
+                },
+                || membership,
+            )
+            .map_err(|error| match error {
+                SupportError::FragmentBudgetExceeded => {
+                    "independent islands exceed fragment budget"
+                }
+                _ => "invalid exposed support grid",
+            })?;
+        }
         let groups: Vec<_> = report
             .fragments
             .iter()
             .map(|part| (part.bounds, part.indices.as_slice()))
             .collect();
-        self.extract(&groups, &mut membership, false)
+        self.extract(&groups, &mut membership, embedded > 0)
+            .map(|parts| (parts, embedded))
     }
 
     /// Direct fractures cut across solid material. Unsupported islands already

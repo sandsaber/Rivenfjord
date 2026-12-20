@@ -36,6 +36,7 @@ func _run() -> void:
 	root.add_child(_fort)
 	_fort.setup(_field)
 	_validate_parts()
+	_validate_masonry()
 	root.add_child(_player)
 	_player.position = Vector3(-68, 7, -32)
 	await _load_coast()
@@ -100,6 +101,42 @@ func _validate_parts() -> void:
 		body.add_child(collider)
 	for kind in ["wood", "stone", "brick", "concrete", "metal", "glass"]:
 		_check(kinds.has(kind), "missing " + kind)
+
+
+# Measure the horizontal faces independently of the courtyard clipping
+# code. These foundation meshes are vertical prisms with a common top.
+func _validate_masonry() -> void:
+	var worst := 0.0
+	for tower: String in ["Raven", "Watch", "Crown", "Salt", "Beacon"]:
+		var base := _fort.get_node(tower + "Base") as MeshInstance3D
+		var points := PackedVector2Array()
+		for vertex in base.mesh.get_faces():
+			var p := base.to_global(vertex)
+			points.append(Vector2(p.x, p.z))
+		var footprint := Geometry2D.convex_hull(points)
+		for neighbour: MeshInstance3D in _fort.get_children():
+			if neighbour == base or not neighbour.get_meta("foundation", false):
+				continue
+			if not (base.transform * base.get_aabb()).intersects(neighbour.transform * neighbour.get_aabb()):
+				continue
+			var overlap := 0.0
+			var faces := neighbour.mesh.get_faces()
+			for i in range(0, faces.size(), 3):
+				var triangle := PackedVector2Array()
+				for j in 3:
+					var v := neighbour.to_global(faces[i + j])
+					if absf(v.y - _fort.COURT) < .001:
+						triangle.append(Vector2(v.x, v.z))
+				if triangle.size() != 3:
+					continue
+				for poly in Geometry2D.intersect_polygons(footprint, triangle):
+					var area := 0.0
+					for j in range(2, poly.size()):
+						area += (poly[j - 1] - poly[0]).cross(poly[j] - poly[0])
+					overlap += absf(area) * .5
+			worst = maxf(worst, overlap)
+			_check(overlap < .001, "%s intersects %s by %.6f m2" % [base.name, neighbour.name, overlap])
+	print("CITADEL worst shared plinth area ", worst, " m2")
 
 
 func _on_ground(box: AABB) -> bool:

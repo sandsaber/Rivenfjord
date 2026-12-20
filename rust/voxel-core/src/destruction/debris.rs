@@ -1,5 +1,6 @@
 //! Compound box colliders for editable rigid bodies. Box limits affect only
 //! contact resolution. Mass properties always use the full occupied field.
+use super::damage::{Material, MaterialMass};
 use super::field::Field;
 use super::support::{analyze_occupancy, SupportConfig};
 use super::volume::{index, position, Volume, MAX_AXIS};
@@ -15,7 +16,125 @@ pub struct MassBoxes {
     pub inertia: Vector3f,
 }
 
+impl MassBoxes {
+    /// Retract exposed faces without opening seams at compound joints.
+    /// Scaling a concave compound about its centre can push its inner faces
+    /// into a neighbouring support. A convex hull can safely use that scale.
+    /// Neither contact approximation changes the mass or centre of inertia.
+    pub fn inset_contacts(&mut self, hull: &mut [Vector3f], skin: f32) {
+        let Some(&(mut lo, mut hi)) = self.boxes.first() else {
+            return;
+        };
+        if !skin.is_finite() || skin <= 0.0 {
+            return;
+        }
+        if hull.is_empty() {
+            self.inset_exposed_faces(skin);
+            return;
+        }
+        for &(min, max) in &self.boxes {
+            lo = v::min(lo, min);
+            hi = v::max(hi, max);
+        }
+        let center = (lo + hi) * 0.5;
+        let size = hi - lo;
+        let scale = v::max(
+            Vector3f::splat(1.0) - Vector3f::splat(2.0 * skin) / size,
+            Vector3f::splat(0.65),
+        );
+        let inset = |p: Vector3f| center + (p - center) * scale;
+        for (min, max) in &mut self.boxes {
+            *min = inset(*min);
+            *max = inset(*max);
+        }
+        for p in hull {
+            *p = inset(*p);
+        }
+    }
+
+    fn inset_exposed_faces(&mut self, skin: f32) {
+        // At most 256 greedy boxes. Test original faces before moving any
+        // of them. Even a partial joint keeps its common plane on both sides.
+        let mut joints = vec![0u8; self.boxes.len()];
+        for (i, &(lo, hi)) in self.boxes.iter().enumerate() {
+            for (j, &(a, b)) in self.boxes[..i].iter().enumerate() {
+                let overlap = v::min(hi, b) - v::max(lo, a);
+                for axis in 0..3 {
+                    if overlap[(axis + 1) % 3] <= 0.0 || overlap[(axis + 2) % 3] <= 0.0 {
+                        continue;
+                    }
+                    let lower = 1 << (2 * axis);
+                    let upper = lower << 1;
+                    if lo[axis] == b[axis] {
+                        joints[i] |= lower;
+                        joints[j] |= upper;
+                    }
+                    if hi[axis] == a[axis] {
+                        joints[i] |= upper;
+                        joints[j] |= lower;
+                    }
+                }
+            }
+        }
+        for ((lo, hi), shared) in self.boxes.iter_mut().zip(joints) {
+            for axis in 0..3 {
+                // Keep at least 65% of a thin section.
+                let amount = skin.min((hi[axis] - lo[axis]) * 0.175);
+                if shared & (1 << (2 * axis)) == 0 {
+                    lo[axis] += amount;
+                }
+                if shared & (2 << (2 * axis)) == 0 {
+                    hi[axis] -= amount;
+                }
+            }
+        }
+    }
+}
+
 impl Volume {
+    /// Original source points in model-local metres for an unchanged convex
+    /// piece. A tight fragment can qualify if it still contains the entire
+    /// original material and its unmodified surface halo.
+    pub fn intact_convex_hull(&self) -> Option<Vec<Vector3f>> {
+        let points = self.base.source.convex_points()?;
+        // Full instances check the page changes; fragment equality scans the
+        // cropped field. Bound that scan at the body publication boundary.
+        const MAX_CROP_SAMPLES: u64 = 262_144;
+        if (self.fragment && self.size.volume_u64() > MAX_CROP_SAMPLES) || !self.matches_source() {
+            return None;
+        }
+        Some(points.to_vec())
+    }
+
+    /// Reuse the collision pass's moments for uniform bodies. A painted
+    /// fragment can have a different mass centre from its geometric centre.
+    pub fn body_mass(
+        &self,
+        props: &MassBoxes,
+        substrate: i32,
+        density: f32,
+    ) -> Option<MaterialMass> {
+        if self.has_paint() {
+            return self.material_mass_properties(substrate, density);
+        }
+        let mass_kg = self.solid_count() as f32
+            * self.base.pitch.powi(3)
+            * density
+            * Material::density_scale(substrate)?;
+        let inertia = props.inertia * mass_kg;
+        if !mass_kg.is_finite()
+            || mass_kg <= 0.0
+            || (0..3).any(|axis| !inertia[axis].is_finite() || inertia[axis] <= 0.0)
+        {
+            return None;
+        }
+        Some(MaterialMass {
+            mass_kg,
+            center: props.center,
+            inertia,
+        })
+    }
+
     /// Compact impact pieces can use a single convex contact shape to
     /// prevent adjacent voxel steps from locking together. Leave a small
     /// contact skin, capped at one quarter of a cell. Thin or sparse crops,
@@ -377,6 +496,47 @@ mod tests {
     }
 
     #[test]
+    fn inset_preserves_shared_faces_and_mass() {
+        let mut m = MassBoxes {
+            boxes: vec![
+                (Vector3f::zero(), Vector3f::new(1., 0.1, 1.)),
+                (Vector3f::new(1., 0., 0.), Vector3f::new(2., 0.1, 1.)),
+            ],
+            center: Vector3f::new(1., 0.05, 0.5),
+            inertia: Vector3f::splat(2.),
+        };
+        let mut points = [Vector3f::zero()];
+        m.inset_contacts(&mut points, 0.08);
+        assert_eq!(m.boxes[0].0, points[0]);
+        assert_eq!(m.boxes[0].1.x, m.boxes[1].0.x);
+        assert!(m.boxes[0].1.y - m.boxes[0].0.y > 0.064);
+        assert_eq!(m.center, Vector3f::new(1., 0.05, 0.5));
+        assert_eq!(m.inertia, Vector3f::splat(2.));
+    }
+
+    #[test]
+    fn inset_does_not_close_a_concavity_or_separate_a_partial_joint() {
+        let mut shape = MassBoxes {
+            boxes: vec![
+                (Vector3f::zero(), Vector3f::new(1., 3., 1.)),
+                (Vector3f::new(1., 2., 0.), Vector3f::new(4., 3., 1.)),
+                (Vector3f::new(3., 0., 0.), Vector3f::new(4., 2., 1.)),
+            ],
+            ..Default::default()
+        };
+        let original = shape.boxes.clone();
+        shape.inset_contacts(&mut [], 0.08);
+        for (&(a, b), &(lo, hi)) in shape.boxes.iter().zip(&original) {
+            for i in 0..3 {
+                assert!(a[i] >= lo[i] && b[i] <= hi[i] && a[i] < b[i]);
+            }
+        }
+        assert_eq!(shape.boxes[0].1.x, shape.boxes[1].0.x);
+        assert_eq!(shape.boxes[1].0.y, shape.boxes[2].1.y);
+        assert!(shape.boxes[2].0.x > 3.);
+    }
+
+    #[test]
     fn rectangular_solid_has_analytic_inertia_and_offset() {
         let size = Vector3i::new(4, 6, 8);
         let origin = Vector3f::new(-1.0, 3.0, 5.0);
@@ -607,6 +767,138 @@ mod tests {
             corner.impact_hull(&props).is_empty(),
             "a hull filled the notch"
         );
+    }
+
+    #[test]
+    fn intact_convex_prism_uses_original_points_after_detachment_and_restore() {
+        use crate::destruction::{service::Templates, volume::Mode};
+
+        // The tapered drum used for castle galleries and roofs, with cap
+        // centers and split UV seams. Offset it from the origin and mirror it
+        // to exercise model coordinates and the source orientation factor.
+        let sides = 12;
+        let offset = Vector3f::new(2.5, 1.25, -3.);
+        let ring = |i: usize, radius: f32, y: f32| {
+            let theta = std::f64::consts::TAU * (i as f64 + 0.5) / sides as f64;
+            Vector3f::new(
+                -(theta.cos() as f32) * radius,
+                y,
+                (theta.sin() as f32) * radius,
+            ) + offset
+        };
+        let mut faces = Vec::new();
+        for i in 0..sides {
+            let j = (i + sides - 1) % sides;
+            let (a, b) = (ring(j, 1.8, -2.), ring(i, 1.8, -2.));
+            let (c, d) = (ring(i, 0.23, 2.), ring(j, 0.23, 2.));
+            for vertices in [
+                [a, b, c],
+                [c, d, a],
+                [offset + Vector3f::new(0., 2., 0.), d, c],
+                [offset - Vector3f::new(0., 2., 0.), b, a],
+            ] {
+                faces.push(fixture::face(vertices, [[0.; 2]; 3], 0));
+            }
+        }
+        let (base, _) = Templates::default()
+            .prepare(faces.clone(), 0.125, 3, false)
+            .unwrap();
+        let mut parent = base.instance(Mode::Smooth);
+        let points = parent.intact_convex_hull().unwrap();
+        assert_eq!(points.len(), sides * 2 + 2);
+        assert!(faces
+            .iter()
+            .flat_map(|t| t.vertices)
+            .all(|p| points.contains(&p)));
+        let mass = parent.mass_boxes(32);
+        let count = parent.solid_count();
+        let config = SupportConfig {
+            faces: 0,
+            min_samples: 12,
+            ..Default::default()
+        };
+        let mut children = parent.detach(&[], config).unwrap();
+        assert_eq!(children.len(), 1);
+        let child = children.remove(0);
+        assert!(child.is_fragment());
+        assert_ne!(child.origin(), parent.origin());
+        assert_eq!(child.solid_count(), count);
+        assert_eq!(parent.solid_count(), 0);
+        assert!(parent.intact_convex_hull().is_none());
+        assert_eq!(child.intact_convex_hull(), Some(points.clone()));
+        let child_mass = child.mass_boxes(32);
+        assert!(v::length(child_mass.center - mass.center) < 1e-5);
+        assert!(v::length(child_mass.inertia - mass.inertia) < 1e-5);
+        let restored = parent.fork_delta(&child.delta()).unwrap();
+        assert_eq!(restored.intact_convex_hull(), Some(points));
+    }
+
+    #[test]
+    fn source_hull_rejects_an_edited_field_even_if_its_solid_count_matches() {
+        use crate::destruction::{
+            service::Templates,
+            volume::{Brush, Mode, Operation},
+        };
+        let (base, _) = Templates::default()
+            .prepare(fixture::cube(Vector3f::splat(1.)), 0.25, 3, false)
+            .unwrap();
+        let mut volume = base.instance(Mode::Smooth);
+        assert_eq!(volume.intact_convex_hull().unwrap().len(), 8);
+        let count = volume.solid_count();
+        // A tiny interior edit changes signed distances between samples,
+        // without changing their signs.
+        assert!(
+            volume
+                .edit(Vector3f::zero(), Brush::Sphere(0.1), Operation::Cut)
+                .unwrap()
+                > 0
+        );
+        assert_eq!(volume.solid_count(), count);
+        assert!(volume.intact_convex_hull().is_none());
+        let mut children = volume
+            .detach(
+                &[],
+                SupportConfig {
+                    faces: 0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(children.len(), 1);
+        let child = children.remove(0);
+        assert_eq!(child.solid_count(), count);
+        assert!(child.intact_convex_hull().is_none());
+    }
+
+    #[test]
+    fn source_hull_rejects_concave_shells_gaps_and_thickened_sheets() {
+        use crate::destruction::{service::Templates, source::SourceMesh, volume::Mode};
+        let cube = fixture::cube(Vector3f::splat(1.));
+        let [a, b, c] = cube[0].vertices;
+        let d = cube[1].vertices[2];
+        let mut dented = cube[2..].to_vec();
+        for (u, w) in [(a, b), (b, c), (c, d), (d, a)] {
+            dented.push(fixture::face(
+                [u, w, Vector3f::new(0.5, 0., 0.)],
+                [[0.; 2]; 3],
+                0,
+            ));
+        }
+        let mut separate = cube.clone();
+        for face in &mut separate {
+            face.vertices = face.vertices.map(|p| p + Vector3f::new(3., 0., 0.));
+        }
+        separate.extend(cube.clone());
+        for faces in [dented, separate, cube[..2].to_vec()] {
+            let (base, _) = Templates::default().prepare(faces, 0.25, 0, false).unwrap();
+            let volume = base.instance(Mode::Smooth);
+            assert!(volume.matches_source());
+            assert!(volume.intact_convex_hull().is_none());
+        }
+        // A winding-balanced mesh can still have more than two faces per
+        // edge. It cannot certify an original convex hull.
+        let doubled = cube.iter().chain(&cube).cloned().collect();
+        assert!(SourceMesh::new(doubled).unwrap().convex_points().is_none());
     }
 
     mod fixture {

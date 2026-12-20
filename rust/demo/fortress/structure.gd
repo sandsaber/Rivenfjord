@@ -9,15 +9,16 @@ var _links: Array[Dictionary] = []
 var _by_piece := {}
 var _removed := {}
 var _original := PackedFloat32Array()
-var _volumes := PackedFloat32Array()
+var _relative_masses := PackedFloat32Array()
 
 
-func build(pieces: Dictionary) -> void:
+func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 	for key in pieces:
 		_index[key] = ids.size()
 		ids.append(key)
-		_original.append(pieces[key].mesh.get_meta("solid_m3", pieces[key].get_aabb().get_volume()))
-	_volumes = _original.duplicate()
+		var volume: float = pieces[key].mesh.get_meta("solid_m3", pieces[key].get_aabb().get_volume())
+		_original.append(volume * RivenVolume.material_density_scale(substrates.get(key, 0)))
+	_relative_masses = _original.duplicate()
 	for key in pieces:
 		var part: MeshInstance3D = pieces[key]
 		if part.get_meta("foundation", false):
@@ -36,14 +37,14 @@ func build(pieces: Dictionary) -> void:
 
 
 func clear() -> void:
-	_volumes = _original.duplicate()
+	_relative_masses = _original.duplicate()
 	_removed.clear()
 	for link in _links:
 		link.lost.clear()
 
 
 func update_contacts(id: String, actor: Node3D) -> void:
-	_volumes[_index[id]] = actor.solid_count() * pow(actor.volume.actual_pitch(), 3)
+	_relative_masses[_index[id]] = actor.volume.relative_mass(actor.substrate())
 	if actor.solid_count() == 0:
 		_removed[id] = true
 		return
@@ -60,14 +61,14 @@ func update_contacts(id: String, actor: Node3D) -> void:
 func _surviving_links() -> PackedInt32Array:
 	var links := PackedInt32Array()
 	for edge in _links:
-		if edge.lost.is_empty() and _volumes[edge.from] > 0 and _volumes[edge.to] > 0:
+		if edge.lost.is_empty() and _relative_masses[edge.from] > 0 and _relative_masses[edge.to] > 0:
 			links.append(edge.from)
 			links.append(edge.to)
 	return links
 
 
 func carried(density: float) -> Dictionary:
-	var masses := _volumes.duplicate()
+	var masses := _relative_masses.duplicate()
 	for i in masses.size():
 		masses[i] *= density
 	var loads := RivenVolume.carried_loads(masses, _surviving_links())

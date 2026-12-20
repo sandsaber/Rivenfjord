@@ -149,7 +149,7 @@ func _ready() -> void:
 	fortress.changed.connect(_mark_dirty)
 	fortress.failed.connect(_district_error)
 	hud.sculptor = sculptor
-	fortress.setup(field, archive.restored.get("fortress", {}))
+	fortress.setup(field, archive.restored.get("fortress", {}), terrain)
 	if DisplayServer.get_name() != "headless":
 		# The materials of a cut's tiles: compiled here, not in the first cut.
 		_warm_tiles = preload("res://addons/rivenfjord/fracture_tiles.gd").warm_up(explorer.camera,
@@ -365,6 +365,7 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 			return false
 		tool.mode = VoxelTool.MODE_ADD if add else VoxelTool.MODE_REMOVE
 		tool.do_sphere(center, radius)
+		fortress.terrain_edited(AABB(center - extent, 2 * extent))
 		flora.invalidate(center,radius)
 		archive.cuts.append([center.x,center.y,center.z,radius])
 	_mark_dirty()

@@ -57,13 +57,15 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `fork_delta(bytes: PackedByteArray) -> RivenVolume`
 - `fork_edit() -> RivenVolume`
 - `get_mode() -> int`
+- `ground_status(terrain: VoxelLodTerrain) -> int`
 - `impact_response(material: int, mass_kg: float, closing_m_s: float, limit_m: float) -> Dictionary`
 - `invalidate_all()`
 - `is_ready() -> bool`
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
-- `mass_boxes(budget: int, prefer_hull: bool) -> Dictionary`
+- `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
 - `matches_source() -> bool`
+- `material_density_scale(material: int) -> float`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
 - `poll_wait(timeout_us: int) -> int`
@@ -72,10 +74,12 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
+- `relative_mass(substrate: int) -> float`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
 - `set_mode(mode: int) -> bool`
 - `solid_count() -> int`
+- `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`
 - `stats() -> Dictionary`
 - `support_waves(node_count: int, foundations: PackedInt32Array, links: PackedInt32Array, removed: PackedInt32Array) -> Array`
 - `take_fragments() -> Array`

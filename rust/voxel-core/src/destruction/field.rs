@@ -52,6 +52,10 @@ impl Field {
         self.solids
     }
 
+    pub fn has_paint(&self) -> bool {
+        self.pages.iter().flatten().any(|page| page.ink.is_some())
+    }
+
     pub fn change_count(&self) -> usize {
         self.pages.iter().flatten().map(|p| p.changes).sum()
     }

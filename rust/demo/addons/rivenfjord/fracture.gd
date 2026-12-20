@@ -14,7 +14,7 @@ const MAX_STROKES := 128
 const COLLIDING_PRIORITY := 1 << 30
 
 ## COLLIDING: the stroke is published, and the colliders it deferred are still being built.
-enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING }
+enum Phase { COLD, PREPARING, READY, MESHING, APPLYING, COLLIDING, GROUND }
 enum Activation { FIRST_HIT, EAGER, MANUAL }
 
 signal prepared
@@ -48,6 +48,9 @@ signal fragments_ready(parts: Array)
 ## Zero follows material_id. Pin a substrate when material_id is a brush selection.
 @export_enum("From finish:0", "Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6")
 var structural_material := 0
+## Optional live terrain for foundation contact. Keep a weak reference so
+## a detached actor cannot extend the terrain lifetime.
+var ground: WeakRef
 
 ## When set, the actor installs fragments itself. Do not also call spawn()
 ## from fragments_ready. Use a stable source ID for save and restore.
@@ -121,6 +124,12 @@ var _publisher: Debris
 var _with_pool := false
 var _saved := PackedByteArray()
 var _rollback
+# The edited field before detachment. Re-use it if the terrain changes
+# while the worker is running or while hidden tiles wait for publication.
+var _ground_input
+var _ground_faces := 0
+var _ground_deadline := 0
+var _ground_transform := Transform3D.IDENTITY
 var _visible_grid := false
 var _encoded := ""
 var _resume := {}
@@ -181,6 +190,7 @@ func _cancel_batch() -> void:
 
 
 func _release() -> void:
+	_ground_input = null
 	_count_publication(false)
 	_cancel_batch()
 	if _tiles:
@@ -280,7 +290,7 @@ func stats() -> Dictionary:
 
 
 func is_busy() -> bool:
-	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING, Phase.COLLIDING] \
+	return _phase in [Phase.PREPARING, Phase.MESHING, Phase.APPLYING, Phase.COLLIDING, Phase.GROUND] \
 		or not _pending.is_empty() or _redraw
 
 
@@ -440,7 +450,7 @@ func collide(point: Vector3, inward: Vector3, mass_kg: float, closing_speed: flo
 func load_ratio(carried_kg: float = 0.0) -> float:
 	if is_busy() or not volume or not is_instance_valid(debris_pool):
 		return 0.0
-	return volume.load_ratio(substrate(), debris_pool.density, carried_kg)
+	return volume.load_ratio(substrate(), debris_pool.density_for(debris_source_id), carried_kg)
 
 
 func crush_overload(carried_kg: float = 0.0, generation: int = 0) -> bool:
@@ -491,6 +501,7 @@ func switch_mode(new_mode: int) -> bool:
 
 
 func _abort(reason: String) -> bool:
+	_ground_input = null
 	_count_publication(false)
 	_stats.impact_pieces = 0
 	_stats.impact_samples = 0
@@ -524,6 +535,13 @@ func _abort(reason: String) -> bool:
 func cancel_contact(pool: Debris) -> void:
 	if _publisher == pool and _impact.get("generation", 0) > 0 and _impact.has("point"):
 		_abort("Contact cancelled by the debris pool")
+
+
+func recheck_ground() -> bool:
+	if is_busy() or not ground or not _tiles:
+		return false
+	_redraw = true
+	return prepare() if _phase == Phase.COLD else _advance()
 
 
 func release_supports(generation: int = 0) -> bool:
@@ -570,11 +588,16 @@ func _advance() -> bool:
 
 
 func _step() -> bool:
+	var restoring := false
 	if not is_instance_valid(source_mesh):
 		return _abort("Source mesh was freed")
+	if _phase == Phase.GROUND:
+		return _sample_ground()
 	if _phase == Phase.PREPARING or _phase == Phase.MESHING:
 		var result: int = _await(_job_wait_us())
 		if result < 0:
+			if _ground_input and _ground_status() < 0:
+				return _retry_ground()
 			return _abort(volume.error_message())
 		if result == 0:
 			return true
@@ -583,6 +606,7 @@ func _step() -> bool:
 			_phase = Phase.READY
 			initial_solid_count = volume.solid_count()
 			if not _saved.is_empty():
+				restoring = true
 				if not volume.restore_delta(_saved):
 					return _abort(volume.error_message())
 				_saved.clear()
@@ -608,6 +632,7 @@ func _step() -> bool:
 			return _abort(volume.error_message())
 		_redraw = _visible_grid or _redraw
 	for request in _pending:
+		restoring = false
 		var count: int = volume.callv("edit", request)
 		if count < 0:
 			return _abort(volume.error_message())
@@ -620,43 +645,91 @@ func _step() -> bool:
 	if _redraw:
 		if not _visible_grid:
 			volume.invalidate_all()
-		var boxes := []
-		if not _release_once:
-			boxes.assign(anchors)
 		var faces := 0 if _release_once else support_faces
-		_release_once = false
-		var accepted: bool
-		if _impact.is_empty():
-			accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)
-		elif _impact.has("carried_kg"):
-			# The pool of an overload can go in a handler of the publication before.
-			if not is_instance_valid(_publisher):
-				return _abort("Debris destination was removed")
-			accepted = volume.rebuild_overload(_impact.material, _publisher.density, _impact.carried_kg,
-				threaded, faces, max_fragments, min_samples, boxes)
-		else:
-			accepted = volume.rebuild_impact(to_local(_impact.point), to_local(_impact.end),
-				_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes)
-		if not accepted:
-			return _abort(volume.error_message())
-		_phase = Phase.MESHING
-		_redraw = false
-		if not threaded:
-			return _step()
-		# A stroke waits for its mesh where the frame has time to spare,
-		# and the cut shows in the frame it was made in.
-		if _eager and _await(_job_wait_us()) != 0:
-			return _step()
+		if restoring and _impact.is_empty() and not _release_once:
+			# The saved bodies already own the detached material.
+			faces = -1
+		if ground and faces >= 0 and max_fragments > 0:
+			_ground_input = volume.fork_edit()
+			if not _ground_input:
+				return _abort(volume.error_message())
+			_ground_faces = faces
+			_ground_deadline = Time.get_ticks_msec() + 10000
+			_phase = Phase.GROUND
+			return _sample_ground()
+		return _dispatch(faces)
+	_rollback = null
+	_eager = false
+	return true
+
+
+func _sample_ground() -> bool:
+	var terrain := ground.get_ref() as VoxelLodTerrain
+	if not terrain or Time.get_ticks_msec() > _ground_deadline:
+		return _abort("No current terrain collision at foundation")
+	_ground_transform = terrain.global_transform.affine_inverse() * global_transform
+	if not volume.stage_ground(terrain, _ground_transform):
+		return true
+	if volume.ground_status(terrain) != 1:
+		return true
+	return _dispatch(_ground_faces)
+
+
+func _ground_status() -> int:
+	var terrain := ground.get_ref() as VoxelLodTerrain
+	if not terrain or terrain.global_transform.affine_inverse() * global_transform != _ground_transform:
+		return -1
+	return volume.ground_status(terrain)
+
+
+func _retry_ground() -> bool:
+	_count_publication(false)
+	if _batch and is_instance_valid(_publisher):
+		_publisher.cancel(_batch)
+	_batch = null
+	_parts = []
+	_tiles.discard()
+	volume = _ground_input.fork_edit()
+	if not volume:
+		return _abort("Could not retry foundation edit")
+	_phase = Phase.GROUND
+	_stats.ground_retries = _stats.get("ground_retries", 0) + 1
+	return true
+
+
+func _dispatch(faces: int) -> bool:
+	var boxes := []
+	if not _release_once:
+		boxes.assign(anchors)
+	var accepted: bool
+	if _impact.is_empty():
+		accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)
+	elif _impact.has("carried_kg"):
+		# The pool of an overload can go in a handler of the publication before.
+		if not is_instance_valid(_publisher):
+			return _abort("Debris destination was removed")
+		accepted = volume.rebuild_overload(_impact.material, _publisher.density_for(debris_source_id), _impact.carried_kg,
+			threaded, faces, max_fragments, min_samples, boxes)
 	else:
-		_rollback = null
-		# A stroke that changed nothing left the eagerness of its cold start.
-		_eager = false
+		accepted = volume.rebuild_impact(to_local(_impact.point), to_local(_impact.end),
+			_impact.radius, _impact.pieces, threaded, faces, max_fragments, min_samples, boxes)
+	if not accepted:
+		return _abort(volume.error_message())
+	_phase = Phase.MESHING
+	_redraw = false
+	if not threaded:
+		return _step()
+	# A stroke waits for its mesh where the frame has time to spare,
+	# and the cut shows in the frame it was made in.
+	if _eager and _await(_job_wait_us()) != 0:
+		return _step()
 	return true
 
 
 func _stage() -> bool:
 	_parts = volume.take_fragments()
 	if not _impact.is_empty() and _parts.is_empty():
+		_ground_input = null
 		# A cold start can be eager even when the impact misses.
 		_eager = false
 		_impact.clear()
@@ -674,7 +747,7 @@ func _stage() -> bool:
 	if not _impact.is_empty() and not _batch:
 		return _abort("Insufficient debris capacity for the impact")
 	_phase = Phase.APPLYING
-	_tiles.stage(self, _with_pool and not _parts.is_empty())
+	_tiles.stage(self, _ground_input != null or (_with_pool and not _parts.is_empty()))
 	_count_publication(true)
 	_stats.apply_us = 0
 	_stats.collider_us = 0
@@ -688,6 +761,14 @@ func _apply() -> bool:
 		return _abort("Debris handoff cancelled")
 	if not _apply_tiles() or (_batch and not _batch.ready()):
 		return true
+	if _ground_input:
+		var status := _ground_status()
+		if status < 0:
+			return _retry_ground()
+		if status == 0:
+			if Time.get_ticks_msec() > _ground_deadline:
+				return _abort("Timed out waiting for terrain collision")
+			return true
 	if _batch:
 		if _impact.has("carried_kg"):
 			_batch.crumble(_stats.impact_pieces, volume.actual_pitch())
@@ -697,6 +778,8 @@ func _apply() -> bool:
 		if not _publisher.publish(_batch):
 			return _abort("Debris capacity changed during handoff")
 	_tiles.publish()
+	_ground_input = null
+	_release_once = false
 	_count_publication(false)
 	_eager = _tiles.collision_left() != 0
 	_visible_grid = true
@@ -918,13 +1001,14 @@ func _apply_tiles() -> bool:
 	if _eager:
 		budget = float(_stroke_left_us())
 	var cap := maxi(1, tiles_per_frame)
-	# A stroke shows its tiles at once and builds their colliders in the
+	# A grounded handoff stages its colliders with the mesh. An ordinary
+	# stroke shows its tiles at once and builds their colliders in the
 	# time left and in the frames after. The others install each tile whole:
 	# its mesh, its collider and its nodes. The budget holds between tiles.
 	var taken := 0
 	while volume.tiles_left() != 0 and (_eager or taken < cap):
 		for tile in volume.take_tiles(1, true):
-			_stats.collider_us += _tiles.apply(tile, material_for, _eager)
+			_stats.collider_us += _tiles.apply(tile, material_for, _eager and not _ground_input)
 			_stats.tiles += 1
 		taken += 1
 		if Time.get_ticks_usec() - start >= budget:

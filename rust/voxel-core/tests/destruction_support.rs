@@ -196,6 +196,99 @@ fn budget_merges_into_nearest_larger_body_without_dropping_samples() {
 }
 
 #[test]
+fn separate_macro_islands_defers_over_budget_detachment() {
+    let size = Vector3i::new(1, 32, 1);
+    let mut sdf = vec![1; 32];
+    sdf[0..4].fill(-1);
+    sdf[20..23].fill(-1);
+    sdf[5] = -1;
+    sdf[24] = -1;
+    let config = SupportConfig {
+        max_fragments: 1,
+        min_samples: 3,
+        ..free()
+    };
+    // Both large islands are candidates for detachment, but there is only one
+    // body available. Legacy callers can still use the compound policy.
+    let legacy = analyze_support(size, &sdf, &[], config).unwrap();
+    assert_eq!(legacy.fragments.len(), 1);
+    assert_eq!(legacy.fragments[0].indices.len(), 9);
+    assert_eq!(
+        analyze_support_separate_macro_islands(size, &sdf, &[], config),
+        Err(SupportError::FragmentBudgetExceeded)
+    );
+
+    let retry = SupportConfig {
+        max_fragments: 2,
+        ..config
+    };
+    let report = analyze_support_separate_macro_islands(size, &sdf, &[], retry).unwrap();
+    assert_eq!(report.retained_samples, 0);
+    assert_eq!(report.detached_islands, 4);
+    assert_eq!(report.fragments.len(), 2);
+    assert_eq!(report.fragments[0].indices, [0, 1, 2, 3, 5]);
+    assert_eq!(report.fragments[1].indices, [20, 21, 22, 24]);
+    assert_eq!(report.fragments[0].islands, 2);
+    assert_eq!(report.fragments[1].islands, 2);
+    assert_eq!(
+        analyze_support_separate_macro_islands(size, &sdf, &[], retry).unwrap(),
+        report
+    );
+
+    // The limit counts only islands to be detached, after anchors or largest
+    // island retention have been applied.
+    let anchored = SupportConfig {
+        faces: NEG_Y,
+        ..config
+    };
+    let moving = SupportConfig {
+        keep_largest: true,
+        ..config
+    };
+    for config in [anchored, moving] {
+        let report = analyze_support_separate_macro_islands(size, &sdf, &[], config).unwrap();
+        assert_eq!(report.retained_samples, 4);
+        assert_eq!(report.detached_islands, 3);
+        assert_eq!(report.fragments.len(), 1);
+        assert_eq!(report.fragments[0].indices.len(), 5);
+    }
+}
+
+#[test]
+fn separate_macro_islands_respects_clamped_and_zero_budgets() {
+    let size = Vector3i::new(1, (MAX_FRAGMENTS * 2 + 1) as i32, 1);
+    let sdf: Vec<_> = (0..size.y)
+        .map(|y| if y % 2 == 0 { -1 } else { 1 })
+        .collect();
+    let config = SupportConfig {
+        max_fragments: usize::MAX,
+        ..free()
+    };
+    assert_eq!(
+        analyze_support_separate_macro_islands(size, &sdf, &[], config),
+        Err(SupportError::FragmentBudgetExceeded)
+    );
+
+    let tiny = SupportConfig {
+        min_samples: 2,
+        ..config
+    };
+    let report = analyze_support_separate_macro_islands(size, &sdf, &[], tiny).unwrap();
+    assert_eq!(report.fragments.len(), 1);
+    assert_eq!(report.fragments[0].islands, MAX_FRAGMENTS + 1);
+    assert_eq!(report.fragments[0].indices.len(), MAX_FRAGMENTS + 1);
+
+    let zero = SupportConfig {
+        max_fragments: 0,
+        ..config
+    };
+    let report = analyze_support_separate_macro_islands(size, &sdf, &[], zero).unwrap();
+    assert_eq!(report.retained_samples, MAX_FRAGMENTS + 1);
+    assert_eq!(report.detached_islands, MAX_FRAGMENTS + 1);
+    assert!(report.fragments.is_empty());
+}
+
+#[test]
 fn fragmented_field_conserves_all_samples_and_clamps_body_count() {
     let size = Vector3i::new(35, 29, 17);
     let sdf: Vec<_> = (0..35 * 29 * 17)

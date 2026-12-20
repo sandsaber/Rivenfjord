@@ -77,6 +77,19 @@ class Batch:
 				jobs[i].angular *= scale_down
 
 
+## Source IDs resolve through the same map for new, edited and restored
+## bodies. An empty map preserves the uniform-density pool policy.
+var substrates: Dictionary[String, int] = {}
+var structural_bias := 0.0
+
+
+func density_for(source_id: String) -> float:
+	var material: int = substrates.get(source_id, 0)
+	if material == 0:
+		return density
+	return density * float(ClassDB.class_call_static("RivenVolume", "material_density_scale", material))
+
+
 var _pending_hit := {}
 var _contact_slots := 0
 var _contacts := {}
@@ -309,7 +322,8 @@ func _install(job: Dictionary) -> Body:
 	body.paint = job.paint
 	body.palette = job.palette
 	body.global_transform = job.pose
-	body.install(part, samples, shape_budget, density, _shapes, job.get("impact_hull", false))
+	body.install(part, samples, shape_budget, density, _shapes, job.get("impact_hull", false),
+		substrates.get(body.source_id, 0), structural_bias)
 	return body
 
 
@@ -383,7 +397,8 @@ func _poll_edit(body: Body) -> void:
 	if samples == 0:
 		_retire(body, "destroyed")
 		return
-	body.install(field, samples, shape_budget, density, _shapes)
+	body.install(field, samples, shape_budget, density, _shapes, false,
+		substrates.get(body.source_id, 0), structural_bias)
 	body.set_motion(linear, angular, old_center, false)
 	body_changed.emit(body.source_id)
 

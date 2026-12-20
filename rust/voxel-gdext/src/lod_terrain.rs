@@ -1082,6 +1082,58 @@ impl VoxelLodTerrainGD {
     #[signal]
     fn mesh_block_entered(position: godot::builtin::Vector3i);
 
+    /// Check both the accepted mesh and the collision actually installed in
+    /// Godot. A newer SDF may precede upload or a deferred shape replacement.
+    pub(crate) fn ground_collision_ready(
+        &self,
+        stamp: &voxel_core::destruction::ground::GroundRevision,
+    ) -> bool {
+        use voxel_core::meshers::PayloadState;
+        let (region, lod) = stamp.region();
+        let Some(core) = self.core() else {
+            return false;
+        };
+        if !self.collision_policy().wanted_at(lod) || !stamp.belongs_to(&core.data()) {
+            return false;
+        }
+        let blocks = core.mesh_blocks_at_lod(lod);
+        crate::terrain::cells_are_meshed(
+            region.position,
+            region.position + region.size,
+            core.mesh_block_size(),
+            |cell| {
+                let Some(entry) = blocks.get(&cell) else {
+                    return false;
+                };
+                let Some(upload) = entry.accepted_upload() else {
+                    return false;
+                };
+                if !entry.is_loaded || entry.requested_revision != entry.applied_revision {
+                    return false;
+                }
+                let rendered = self
+                    .mesh_instances
+                    .get(&crate::terrain::MeshBlockRenderId::new(cell, lod));
+                match upload.collision_state() {
+                    PayloadState::NotBuilt => false,
+                    PayloadState::Empty => rendered.is_none_or(|r| {
+                        r.deferred_collision.is_none()
+                            && !crate::terrain::has_collision_body(&r.instance)
+                    }),
+                    PayloadState::NonEmpty => {
+                        entry.collision_active
+                            && rendered.is_some_and(|r| {
+                                Some(r.revision) == entry.applied_revision
+                                    && r.activity.collisions
+                                    && r.deferred_collision.is_none()
+                                    && crate::terrain::has_collision_body(&r.instance)
+                            })
+                    }
+                }
+            },
+        )
+    }
+
     /// Emitted when a mesh block gets unloaded.
     #[signal]
     fn mesh_block_exited(position: godot::builtin::Vector3i);
