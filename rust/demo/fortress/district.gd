@@ -57,6 +57,9 @@ var _resident := true
 var _loading_error := false
 var _planned := false
 var _selected := {}
+var _burst_frame := -1
+var _waited_for_release := false
+var _promoted: Array[Debris.Batch] = []
 var _affected := {}
 var _plan_generation := 0
 var _root_edits := {}
@@ -223,6 +226,9 @@ func _exit_tree() -> void:
 
 func _invalidate_plan() -> void:
 	_graph.discard_preview()
+	for batch in _promoted:
+		batch.priority = false
+	_promoted.clear()
 	_selected.clear()
 	_affected.clear()
 	_root_edits = {}
@@ -237,6 +243,11 @@ func _invalidate_plan() -> void:
 func _schedule(id: String) -> void:
 	if _pending.is_empty():
 		_started_tick = Engine.get_physics_frames()
+		_burst_frame = Engine.get_process_frames() if not _restoring and _in_flight.is_empty() else -1
+		_waited_for_release = false
+	elif not _pending.has(id) and _burst_frame != Engine.get_process_frames():
+		# Later input cannot overtake a ready edit from an earlier frame.
+		_burst_frame = -1
 	if not _in_flight.has(id) or not actor(id).release_only():
 		if _selected.has(id):
 			if not actor(id).field_ready():
@@ -383,6 +394,7 @@ func _pump() -> void:
 	var order: Array[String] = []
 	var colliders: Array[String] = []
 	var later: Array[String] = []
+	var collect := _burst_frame >= 0 and _pending.size() > 1 and _selected.is_empty()
 	for id: String in _pending:
 		var part := actor(id)
 		if not is_instance_valid(part) or not part.is_inside_tree() or part.is_queued_for_deletion():
@@ -414,7 +426,7 @@ func _pump() -> void:
 			id = order[j]
 			_cursor = j + 1
 		var part := actor(id)
-		part.advance_work()
+		part.advance_work(collect)
 		if not part.is_busy():
 			_pending.erase(id)
 			_times.erase(id)
@@ -491,22 +503,56 @@ func _select_inputs() -> bool:
 		return true
 	# After a repair, first reconcile all work that is already reserved.
 	var sets := _graph.release_sets(_pending.keys())
+	# Only the first component in a burst can pass a ready edit. Then
+	# return to input order, including for continuously arriving strokes.
+	var prefer_release := _burst_frame >= 0 and _in_flight.is_empty() and sets.size() > 1
+	var choice := {}
+	var least_tiles := 0
+	var detaching := false
+	var waiting := false
 	for group: Dictionary in sets:
 		# A terrain revision or repair can reopen a prepared component.
 		# Revalidate its own reserved descendants, not unrelated inputs.
 		if not _in_flight.is_empty() and not group.affected.has(_in_flight.keys()[0]):
 			continue
 		var ready := true
+		var releases := false
+		var tiles := 0
 		for id: String in group.roots:
-			if not actor(id).field_ready():
+			var part := actor(id)
+			if not part.field_ready():
 				ready = false
+				waiting = true
 				break
-		if ready:
-			_affected = group.affected
-			for id: String in group.roots:
-				_selected[id] = true
-			return true
-	return false
+			if prefer_release:
+				releases = releases or part.reservation() != null
+				tiles += part.volume.tiles_left()
+		if not ready:
+			continue
+		if choice.is_empty():
+			choice = group
+			if not prefer_release:
+				break
+		if releases and (not detaching or tiles < least_tiles):
+			choice = group
+			detaching = true
+			least_tiles = tiles
+	if choice.is_empty():
+		return false
+	# The first completed edit may leave only a static stump. Give the
+	# other workers one more poll, never an unbounded wait for a release.
+	if prefer_release and waiting and not detaching and not _waited_for_release:
+		_waited_for_release = true
+		return false
+	_burst_frame = -1
+	_affected = choice.affected
+	for id: String in choice.roots:
+		_selected[id] = true
+		var batch := actor(id).reservation()
+		if detaching and batch and not batch.priority:
+			batch.priority = true
+			_promoted.append(batch)
+	return true
 
 
 func _plan_handoff() -> void:

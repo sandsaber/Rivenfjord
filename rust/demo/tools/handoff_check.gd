@@ -244,6 +244,59 @@ func _isolated_failure() -> void:
 		"selective rollback leaked a reservation")
 
 
+func _collect(part) -> bool:
+	var deadline := Time.get_ticks_msec() + TIMEOUT_MSEC
+	while not part.field_ready() and Time.get_ticks_msec() < deadline:
+		part.advance_work(true)
+		OS.delay_msec(1)
+		await process_frame
+	_check(part.field_ready(), "could not collect the provisional field")
+	return part.field_ready()
+
+
+func _burst(wait_twice: bool, later_input := false) -> void:
+	district.reset()
+	if not await _wait_until(_inactive, "reset before burst"):
+		return
+	district.set_process(false)
+	var wall := district.actor("NorthWall1")
+	var base := district.actor(BASE)
+	var order := []
+	wall.changed.connect(func(): order.append("wall"), CONNECT_ONE_SHOT)
+	base.changed.connect(func(): order.append("base"), CONNECT_ONE_SHOT)
+	_check(wall.stroke(0, Vector3(-51.75, 31.25, -66), Vector3.ONE * 0.45), "initial wall stroke")
+	if later_input:
+		await process_frame
+	_check(district.break_support(BASE), "independent tower stroke")
+	if not await _collect(wall):
+		district.set_process(true)
+		return
+	_check(not wall.reservation() and wall.volume.tiles_left() > 0,
+		"a provisional static edit must still have its hidden uploads")
+	if not later_input:
+		_check(not district._select_inputs(), "a static result did not yield one poll to the burst")
+	var promoted: District.Debris.Batch
+	if later_input:
+		if await _collect(base):
+			_check(district._select_inputs() and district._selected.has("NorthWall1"),
+				"a later input overtook a ready wall edit")
+	elif wait_twice:
+		_check(district._select_inputs() and district._selected.has("NorthWall1"),
+			"an unrelated worker can delay a static edit by only one poll")
+	elif await _collect(base):
+		promoted = base.reservation()
+		_check(district._select_inputs() and district._selected.has(BASE)
+			and promoted and promoted.priority,
+			"a ready reservation must get the first install turn")
+	_check(order.is_empty() and district.snapshot().is_empty(), "selection exposed a partial result")
+	district.set_process(true)
+	if await _wait_until(_inactive, "burst did not drain"):
+		var expected := ["wall", "base"] if wait_twice or later_input else ["base", "wall"]
+		_check(order == expected, "burst publication order or fairness changed")
+		_check(not promoted or not promoted.priority, "finished burst retained its temporary priority")
+		_check(not district.snapshot().is_empty(), "both edits must survive the burst")
+
+
 func _run() -> void:
 	var requested := 0
 	for arg in OS.get_cmdline_user_args():
@@ -262,6 +315,12 @@ func _run() -> void:
 			await _independent()
 		if _errors.is_empty():
 			await _isolated_failure()
+		if _errors.is_empty():
+			await _burst(false)
+		if _errors.is_empty():
+			await _burst(true)
+		if _errors.is_empty():
+			await _burst(false, true)
 	else:
 		_check(false, "district did not load")
 	for error in _errors:

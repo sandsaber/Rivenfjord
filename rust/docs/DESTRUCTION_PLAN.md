@@ -17,8 +17,9 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 is still open on mobile.** Start with the [joint failure
-report](JOINTS.md), [template and frame timings](TEMPLATE_REUSE.md)
+**Stage 2.1 is still open on mobile.** Start with the [simultaneous
+edit measurements](BURST.md), [joint failure report](JOINTS.md),
+[template and frame timings](TEMPLATE_REUSE.md)
 and [initial measurements](GOAL_2_1.md).
 The [stage 2 report](CASTLE_HANDOFF.md)
 records the earlier queue and activation behaviour. The [stage 1 report](CASTLE_CONTACT.md)

@@ -584,16 +584,16 @@ func release_supports(generation: int = 0) -> bool:
 	return _advance()
 
 
-func advance_work() -> void:
+func advance_work(collect_only := false) -> void:
 	if managed and is_busy():
-		_advance()
+		_advance(collect_only)
 
 
 func _process(_delta: float) -> void:
 	_advance()
 
 
-func _advance() -> bool:
+func _advance(collect_only := false) -> bool:
 	if _pumping or _committing:
 		return true
 	_pumping = true
@@ -605,7 +605,7 @@ func _advance() -> bool:
 			and (_phase in [Phase.PREPARING, Phase.READY] or (_phase == Phase.COLLIDING and not _pending.is_empty())):
 		_publisher = debris_pool
 		_with_pool = true
-	var ok := _step()
+	var ok := _step(collect_only)
 	if not is_busy():
 		_publisher = null
 		_with_pool = false
@@ -616,7 +616,7 @@ func _advance() -> bool:
 	return ok
 
 
-func _step() -> bool:
+func _step(collect_only := false) -> bool:
 	var restoring := false
 	if not is_instance_valid(source_mesh):
 		return _abort("Source mesh was freed")
@@ -644,7 +644,9 @@ func _step() -> bool:
 		else:
 			if not _stage():
 				return false
-			if _phase != Phase.APPLYING:
+			# During a burst let the district inspect every finished field
+			# before the first tile upload can exhaust this frame's budget.
+			if _phase != Phase.APPLYING or (collect_only and _input_field):
 				return true
 	if _phase == Phase.APPLYING:
 		return _apply()
