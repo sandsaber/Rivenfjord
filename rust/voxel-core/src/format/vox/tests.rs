@@ -682,6 +682,44 @@ fn node_attributes_are_kept_as_the_file_gives_them() {
 }
 
 #[test]
+fn layer_attributes_are_kept_as_the_file_gives_them() {
+    // A layer that carries `_name`, `_hidden` and one attribute the parser
+    // has no field for. Upstream reads the two with `find`, which leaves them
+    // in the map (vox_data.cpp, the LAYR chunk).
+    let mut layr = Vec::new();
+    layr.extend_from_slice(&u32_le(7)); // layer id
+    layr.extend_from_slice(&dict_payload(&[
+        ("_name", "ground"),
+        ("_hidden", "1"),
+        ("_order", "2"),
+    ])); // attributes
+    layr.extend_from_slice(&i32_le(-1)); // reserved
+
+    let mut size = Vec::new();
+    for axis in [1, 1, 1] {
+        size.extend_from_slice(&u32_le(axis));
+    }
+    let bytes = vox_file(&[
+        (b"SIZE", size),
+        (b"XYZI", u32_le(0).to_vec()),
+        (b"LAYR", layr),
+    ]);
+    let data = parse(&bytes).expect("the layer should parse");
+
+    let layer = data.layers.first().expect("one layer");
+    assert_eq!(layer.id, 7);
+    assert_eq!(layer.name, "ground");
+    assert!(layer.hidden);
+    for (key, value) in [("_name", "ground"), ("_hidden", "1"), ("_order", "2")] {
+        assert_eq!(
+            layer.attributes.get(key).map(String::as_str),
+            Some(value),
+            "{key} is kept"
+        );
+    }
+}
+
+#[test]
 fn parse_unknown_chunk_is_skipped() {
     // An unknown chunk must be skipped by seeking past its payload.
     let mut size = Vec::new();

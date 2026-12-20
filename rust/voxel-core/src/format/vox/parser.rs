@@ -486,12 +486,13 @@ pub fn parse_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Data> {
                     "layer with id {layer_id} already exists"
                 )));
             }
-            let mut attributes = parse_dictionary(&mut r, limits)?;
-            let name = attributes.remove("_name").unwrap_or_default();
-            let hidden = match attributes.remove("_hidden") {
-                Some(v) => v == "1",
-                None => false,
-            };
+            // Upstream reads the name and the flag with `find`, which leaves
+            // them in the attributes of the layer.
+            let attributes = parse_dictionary(&mut r, limits)?;
+            let name = attributes.get("_name").cloned().unwrap_or_default();
+            let hidden = attributes
+                .get("_hidden")
+                .is_some_and(|value| value.as_str() == "1");
             let reserved = i32_from_u32(r.u32()?);
             if reserved != -1 {
                 return Err(VoxError::InvalidData(
