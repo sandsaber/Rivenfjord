@@ -22,6 +22,17 @@ native library SHA-256
 `983255eff1d16989d37d17b134b9b1c82f18d2c44908cf5fb539ed92104616a1`, in
 every trial. The day is 19 December 2026, from 14:39 to 16:02 EET.
 
+The five endurance trials that the reset left ran on 20 December 2026,
+from 01:21 to 02:25 EET, on the tree of `9d0b167d`: demo SHA-256
+`f8ff16975582159e8ab927080336ad124adb75e1cecabee1fad57c834681997a`,
+which is the demo of `850e8037`, and native library SHA-256
+`153b7264e45d2267eae66a3eae7cb2854879802c6a88bc210717ebf7d649e900`,
+built on 19 December at 22:46. The core and the binding of that library
+are those of `1990e2f9`; `850e8037` differs from them by the refusal of a
+`.vox` file whose root has id −1, which the workload does not reach. Each
+of the five was launched with the desktop locked and a one-minute load
+average of 1.5 or less.
+
 The limit is one variable of the launch environment,
 `--env MALLOC_ARENA_MAX=2`; each report names it under `run.env`, and
 so does the first record of its trace.
@@ -42,12 +53,13 @@ so does the first record of its trace.
   Reproduce.
 - **Endurance.** Uncapped, in steps: 180 seconds, and 600 only when the
   verdict of the 180 s trial passed. Planned twice to a side, eight
-  trials; three ran, as [the GPU reset](#the-gpu-reset) says. Not run:
-  the trial of 600 seconds with the limit, and the second pair of each
-  side.
+  trials; eight ran: three on 19 December, before
+  [the GPU reset](#the-gpu-reset), and the five that it left on 20
+  December. Every verdict passed, and the eight are in the guide's table
+  of [nothing accumulates](../../COAST_BENCH.md#nothing-accumulates).
 
-**The host was not reserved, and the rule of the quiet host was not
-met.** The desktop was in use: a browser's media decoder and the window
+**On 19 December the host was not reserved, and the rule of the quiet
+host was not met.** The desktop was in use: a browser's media decoder and the window
 of the session that ran the measurement were the largest of its
 programs. They took 0.9 to 1.3 cores in 37 of the 45 trials, 1.4 to
 1.6 in six and 2.5 to 2.6 in the first two, and their worst five
@@ -78,6 +90,25 @@ under 2.5 cores of other programs, the first of `edit`, and shows
 1.0 to 1.6 cores; the next section has the ten. The levels of this
 record are this day's on that desktop and are not compared with the
 third measurement's; the two sides of a workload are.
+
+**On 20 December the desktop was locked, and the rule was met at the
+five launches and in three of the five trials.** The one-minute load
+average before them was 1.39, 1.48, 0.24, 1.22 and 1.07. Other programs
+took 0.15 to 0.36 cores on average in the three trials after 02:00 and
+2.2 in the first two, from 01:21 to 01:40, while the browser was still
+open; the sampler of that night names no program, so what took them is
+not recorded. The one-minute load average inside the first two trials
+averaged 3.4 and 3.0, against 1.2, 1.5 and 1.8 in the three after 02:00,
+with the trial's own 1.1 cores in each of the five.
+The rule asks the average before the launch, and each of the five is
+within it; the background inside each is in `trials.csv`, and the three
+after 02:00 are the ones on a quiet desktop. No Godot of another session
+existed in the five. Their rows in `host.csv` come from the reports' own
+samples, the busy percentage of the machine and of the game, and from
+that sampler for the load average; on 19 December a sampler of the
+process tree of the trial read 1.48 cores of other programs in the trial
+of 180 s without the limit, where the samples of the same report give
+1.40.
 
 ## The pairs and their background
 
@@ -129,7 +160,8 @@ nothing of the kind since. The GPU was at 60 °C and 67% busy on average,
 where the three endurance trials before it had at most 63 °C and 66 to
 67%; in its last four seconds of readings the busy percentage of the
 device rose from 65 to 99%. No Godot of another session existed. The
-runner stopped the trial and the batch, and the record stops there. Its
+runner stopped the trial and the batch, and the record stopped there,
+to be completed on 20 December. Its
 trace, its console line and the 132 host readings of that trial are in
 `endurance/measurements.zip` under `stopped/`; the trial wrote no
 report. No reset is in the kernel journal of this boot, which began on
@@ -137,21 +169,24 @@ report. No reset is in the kernel journal of this boot, which began on
 [incident report](../README.md#interrupted-arena-limit-trial) has the
 timeline, what is recorded and what is not, and the earlier ones.
 
-The five trials that remain of the lane, the 600 s with the limit of
-the first pair and the second pair of each side, were not run. On 20
-December 2026 the owner decided that they run once, at an hour the desktop
-is not in use; Reproduce has the commands.
+The five trials that remained of the lane, the 600 s with the limit of
+the first pair and the second pair of each side, ran on 20 December
+2026, from 01:21 to 02:25 EET: the owner decided that they run once, at
+an hour the desktop is not in use. No reset is in the kernel journal of
+that night, and the compositor logged no pageflip timeout. The GPU was
+at 65 °C at most and 64 to 71% busy on average in the five trials; in
+the three before the reset it was at 63 °C and 66 to 67%.
 
 ## Contents
 
 | File | Contents |
 |---|---|
-| `trials.csv` | The 45 trials: lane, side and its variable, the frame percentiles, the longest frame, the worst second, the frames over 16.67, 18 and 25 ms, the settle of a collapse, the hashes and the background of the host. `other_godot_seconds` is 0 in every row: no recorded trial ran while a Godot of another session existed. `stopped_attempt_with_this_name` is 1 where an attempt of that name, in another lane or batch, was stopped by one; those attempts are under `stopped/` of the uncapped archive and have no row here. |
-| `host.csv` | One row a second inside each trial: the load average, the busy cores of the machine, of the trial and of the rest, and whether a Godot of another session existed. No name of another program is in it. |
+| `trials.csv` | The 50 trials: 45 of 19 December and the five of endurance of 20 December. Lane, side and its variable, the frame percentiles, the longest frame, the worst second, the frames over 16.67, 18 and 25 ms, the settle of a collapse, the hashes and the background of the host. `other_godot_seconds` is 0 in every row: no recorded trial ran while a Godot of another session existed. `stopped_attempt_with_this_name` is 1 where an attempt of that name was stopped by one: those attempts are under `stopped/` of the uncapped archive and have no row here; it is 1 as well on the trial of 600 seconds with the limit of the first pair, whose first attempt the GPU reset stopped, under `stopped/` of the endurance archive. |
+| `host.csv` | One row a second inside each trial: the load average, the busy cores of the machine, of the trial and of the rest, and whether a Godot of another session existed. No name of another program is in it. The rows of 20 December come from other readings than those of 19 December, as the protocol says. |
 | `uncapped/measurements.zip` | 22 trials: report, console log, trace and GPU readings. The three under `replaced/` are the first batch of `save`, whose second trial with the limit another session's Godot stopped; the batch was run again, and the workload's four trials without the limit and two with it are both batches. The two stopped attempts are under `stopped/`, without a report. |
 | `capped/measurements.zip` | 20 trials of the capped lane, on the copy of the demo. |
 | `capped/meter.patch` | The whole difference of that copy from the checkout of `a3a0e292`: a unified diff of `tools/coast_bench_metrics.gd` that adds two counters, the frames over 18 and 25 ms. |
-| `endurance/measurements.zip` | Three completed trials with the verdict of `endurance-growth.py` beside each report, and the stopped trial. The verdicts are also beside the archive. |
+| `endurance/measurements.zip` | Eight completed trials with the verdict of `endurance-growth.py` beside each report, and the stopped trial. The verdicts are also beside the archive. |
 
 ## What the workers paid
 
@@ -217,7 +252,8 @@ another build the patch may not apply, and a trial says so by its hash.
 A trial starts on a quiet host only, without a Godot of another session
 and with a one-minute load average of 1.5 or less, and one that ran
 with the average above 1.5 is repeated. The sixteen of this record come
-from launching without that wait.
+from launching without that wait; the five of 20 December were launched
+with it.
 
 The endurance lane is one trial to a side and then again, each 600 s
 trial only after the verdict of the 180 s trial of its pair:

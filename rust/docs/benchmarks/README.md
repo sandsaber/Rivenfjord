@@ -46,14 +46,15 @@ them and give the same standing.
 The [arena limit record](arena-limit/README.md) answers one question on
 `a3a0e292`: what `MALLOC_ARENA_MAX=2` costs, in the frame and in the jobs
 on the workers, by the protocol of the goals, two trials to a side. RSS
-stands 166.8 MiB lower and flat with the limit over the 180 s trial;
-without a cap p99 is 1.5 to 8.9% longer, a capped trial has more frames
-over 18 ms, and the mesh job of a cut in `voxelize` takes 16% longer. A
-GPU reset stopped its first trial of 600 seconds with the limit, so the
-lane of endurance is one pair of 180 s and 600 s without the limit and
-one trial of 180 s with it. The host was not reserved, and the rule of
-its load average was not met: sixteen trials began above 1.5 and were
-not repeated. The
+stands 148.5 to 166.8 MiB lower with the limit and flat over twenty
+loops; without a cap p99 is 1.5 to 8.9% longer, a capped trial has more
+frames over 18 ms, and the mesh job of a cut in `voxelize` takes 16%
+longer. A GPU reset stopped its first trial of 600 seconds with the
+limit; the five endurance trials that remained ran on 20 December 2026, on
+a later build and a locked desktop, all passing, so the lane is eight of
+its eight. The
+host of 19 December was not reserved, and the rule of its load average
+was not met: sixteen trials began above 1.5 and were not repeated. The
 [guide](../COAST_BENCH.md#the-arena-limit-by-the-protocol-of-the-goals)
 has the verdict and the recommendation.
 
@@ -335,7 +336,9 @@ on 16 December with kernel 7.3.9; the second and third goal measurements
 ran on that kernel without one. The record stops at that trial, as its
 plan provided. The three trials of 600 seconds and the two of 180 seconds
 that remain in its lane were left to the owner, who decided on 20 December
-2026 that they run once, at an hour the desktop is not in use.
+2026 that they run once, at an hour the desktop is not in use; they ran
+that night, from 01:21 to 02:25 EET, all five passing, and the kernel
+journal of the night holds no reset.
 
 ## Headless endurance and memory
 

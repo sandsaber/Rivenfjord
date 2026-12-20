@@ -1091,10 +1091,12 @@ protocol of the goals, is the next section.
 
 ### The arena limit by the protocol of the goals
 
-A record of 45 trials on `a3a0e292`, on 19 December 2026, stands after
-the single trials above: the limit against no limit, in one day, with
-two trials to a side of each workload in the lanes without a cap and
-at a cap, which were completed; the lane of endurance was not. Every trial
+A record of 50 trials stands after the single trials above. Forty-five
+ran on `a3a0e292`, on 19 December 2026: the limit against no limit, in
+one day, with two trials to a side of each workload in the lanes without
+a cap and at a cap, which were completed, and the lane of endurance,
+which a GPU reset stopped. The five trials of that lane that remained ran
+on 20 December 2026, on a later build. Every trial
 ran in a new process on a private headless gamescope, 1920 × 1080 in
 Smooth mode, with two seconds of warm-up and a private data folder,
 through the runner, with `--env MALLOC_ARENA_MAX=2` on one side. The
@@ -1127,26 +1129,57 @@ compared with the third measurement's: `voxelize` ran at 362 to 377 FPS
 without the limit where that record had 459 to 463, for 367 to 369
 models in the 16 seconds against 377.
 
+**On 20 December the desktop was locked, and the rule was met at the
+five launches and in three of the five trials.** Their load averages
+before the launches were 1.39, 1.48, 0.24, 1.22 and 1.07. Other programs
+took 0.15 to 0.36 cores on average in the three trials after 02:00 and
+2.2 in the first two, while the browser was still open; no sampler of
+that night names a program, and the record says so.
+
 #### Nothing accumulates
 
 | Trial | Loops | Verdict | RSS MiB, third loop | last loop | Rise a loop | FPS | p99 ms |
 |---|---:|---|---:|---:|---:|---:|---:|
-| Without the limit, 180 s | 6 | pass | 939.3 | 942.5 | 1.03 | 865.9 | 4.62 |
-| Without the limit, 600 s | 20 | pass | 942.2 | 963.5 | 1.17 | 861.6 | 4.71 |
-| With the limit, 180 s | 6 | pass | 772.5 | 772.6 | 0.01 | 858.9 | 4.95 |
-| With the limit, 600 s | — | stopped at 131 s | — | — | — | — | — |
+| Without the limit, 180 s, 19 December | 6 | pass | 939.3 | 942.5 | 1.03 | 865.9 | 4.62 |
+| Without the limit, 600 s, 19 December | 20 | pass | 942.2 | 963.5 | 1.17 | 861.6 | 4.71 |
+| With the limit, 180 s, 19 December | 6 | pass | 772.5 | 772.6 | 0.01 | 858.9 | 4.95 |
+| With the limit, 600 s, 19 December | — | stopped at 131 s | — | — | — | — | — |
+| With the limit, 600 s, 20 December | 20 | pass | 752.2 | 764.6 | 0.71 | 886.2 | 4.67 |
+| Without the limit, 180 s, 20 December | 6 | pass | 925.1 | 930.3 | 1.67 | 892.3 | 4.40 |
+| Without the limit, 600 s, 20 December | 20 | pass | 916.7 | 939.9 | 1.29 | 864.7 | 4.78 |
+| With the limit, 180 s, 20 December | 6 | pass | 768.5 | 768.6 | 0.01 | 858.0 | 4.86 |
+| With the limit, 600 s, 20 December | 20 | pass | 768.2 | 769.7 | 0.03 | 861.3 | 4.98 |
 
 "Rise a loop" is the least-squares rise of RSS over loops 3..N as
 [endurance-growth.py](../scripts/endurance-growth.py) gives it; without
-the meter's storage it is 0.24, 0.37 and -0.79 MiB. The three verdicts
-are beside the reports in the record.
+the meter's storage it is 0.24, 0.37 and -0.79 MiB in the three of 19
+December and -0.10, 0.86, 0.49, -0.79 and -0.77 in the five of 20
+December, in the order of the table. The eight verdicts are beside the
+reports in the record.
 
 Without the limit RSS rose 21.3 MiB from the third loop to the twentieth
-of the 600 s trial, 1.25 a loop, where the third measurement rose 22.0
-over the same seventeen loops, 916.0 to 938.0. With the limit it stood at
-772.5 and 772.6 MiB at the third and the sixth loop, 166.8 MiB under the
-trial without it. That pair of 180 s trials is one to a side: the limit
-cost 0.8% of the FPS, 865.9 to 858.9, and 0.34 ms of p99, 4.62 to 4.95.
+of the 600 s trial of 19 December, 1.25 a loop, where the third
+measurement rose 22.0 over the same seventeen loops, 916.0 to 938.0, and
+23.2 MiB in the trial of 20 December, 916.7 to 939.9. With the limit it
+stood at 772.5 and 772.6 MiB at the third and the sixth loop of 19
+December and at 768.2 and 769.7 at the third and the twentieth loop of
+20 December: 1.5 MiB in seventeen loops, and 0.03 a loop by the slope of
+the table, the flat RSS that the stopped trial was to show. In the other
+trial with the limit, of the first pair, RSS rose from 752.2 to 764.6
+MiB, 0.71 a loop, all of it the storage of the meter, 0.81 a loop:
+without it −0.10. With the limit RSS stood 148.5 to 166.8 MiB under the
+trial without it at the third loop of each pair that ran in a day.
+
+Two pairs give the price in the frame, one to a day. On 19 December the
+pair of 180 s: the limit cost 0.8% of the FPS, 865.9 to 858.9, and 0.34
+ms of p99, 4.62 to 4.95. On 20 December the second pair: 3.8% of the FPS
+in the trial of 180 s, 892.3 to 858.0, with 0.46 ms of p99, 4.40 to 4.86,
+and 0.4% in the trial of 600 s, 864.7 to 861.3, with 0.20 ms, 4.78 to
+4.98. The trial without the limit of that pair of 180 s is one of the two
+that ran under 2.2 cores of other programs, and its partner under 0.36;
+the pair of 600 s ran under 0.15 and 0.31. The trial of 600 s with the
+limit of the first pair ran a day after its partner and is not compared
+with it.
 
 **A GPU reset ended the lane.** At 16:01:44 EET, 131 seconds into the
 first trial of 600 seconds with the limit, `gfx_0.0.0` timed out under
@@ -1160,10 +1193,11 @@ has the timeline. The runner stopped the trial and the batch, and the
 record stops there, as its plan said it would: the trial of 600 seconds
 with the limit of the first pair and the second pair of each side were
 not run, five trials. On 20 December 2026 the owner decided that they run
-once, at an hour the desktop is not in use. A
-flat RSS over twenty loops with the limit is therefore not in this
-record; over the four loops of a 180 s trial it is, here and in the
-attribution above.
+once, at an hour the desktop is not in use, and they ran that night,
+from 01:21 to 02:25 EET, on the locked desktop, without a reset: the GPU
+was at 65 °C at most and 64 to 71% busy on average in the five. A
+flat RSS over twenty loops with the limit is in the record since, here
+and above over the four loops of a 180 s trial.
 
 #### Without a cap
 
@@ -1250,9 +1284,10 @@ four trials without the limit and two with it.
 `prepare_execution`, and "mean job" the `mean_execution_us` of the
 destruction queue over the trial. The work that a clock paces is the
 same with the limit: `edit` cut 158 times and meshed a cut as fast,
-and `endurance`, in its one pair of 180 s trials, cut 357 times in its
-six circuits both ways, loaded 74,234 blocks, built 37,182 meshes and
-ran a job 5.16 ms on average. The work that goes as fast as the actors
+and `endurance`, in each of its pairs of 180 s trials, cut 357 times in
+its six circuits on every side; in the pair of 19 December it loaded
+74,234 blocks, built 37,182 meshes and ran a job 5.16 ms on average. The
+work that goes as fast as the actors
 are free did less: `voxelize` cut 3.7% fewer models. What the limit
 slows is the work of the workloads that keep the most threads busy, 4.7
 cores of the process at the median in `voxelize` and 2.3 in the collapses
@@ -1274,9 +1309,11 @@ It is not fit. Without a cap p99 is above the base by 3.2% in `edit`,
 difference here was measured under the load of that desktop, much the
 same for both sides of a pair; the rule of the quiet host was not met,
 and the record says what each trial ran against. The endurance lane is
-three trials of the eight planned: one pair without the limit, of 180
-and 600 seconds, and one trial of 180 seconds with it, so a flat RSS
-over twenty loops with the limit is not in this record.
+eight trials of the eight planned since 20 December 2026: two pairs to a
+side, every verdict passing, and the RSS with the limit flat over twenty
+loops in both trials of 600 seconds. Its five trials of that day were
+launched on a locked desktop at load averages of 1.5 or less; the
+sixteen of 19 December were not repeated.
 
 #### Recommendation
 
@@ -1285,7 +1322,9 @@ extension. The numbers say:
 
 - **The demo: no limit.** Its frame is what it shows, and the limit costs
   1.0 to 2.0% of the FPS of four workloads and 6.9% of the fifth, 1.5 to
-  8.9% of p99, and more frames over 18 ms at a cap.
+  8.9% of p99, and more frames over 18 ms at a cap; in the endurance
+  trials of 20 December 0.4 to 3.8% of the FPS and 0.20 to 0.46 ms of
+  p99.
 - **The extension: no `mallopt`.** `M_ARENA_MAX` is a setting of the whole
   process, Godot's threads included, and what a game would pay for it is
   above. The extension leaves the arena count to its host, as it did.
@@ -1294,15 +1333,15 @@ extension. The numbers say:
   what it pays is on the workers: the mesh job of a cut in `voxelize`
   16% longer and 3.7% fewer models in the time, the jobs of a collapse
   12% longer, those of debris 6%, a save 5%; the paging and the cuts
-  that a clock paces are unchanged. What it buys is 166.8 MiB and a
-  flat RSS, shown over the four loops of one pair of 180 s trials here
-  and over loops 3 to 6 of the trial with the limit in the attribution
-  above. A run of days with the limit was not measured: its trial of
-  600 seconds is the one the GPU reset stopped.
+  that a clock paces are unchanged. What it buys is 148.5 to 166.8 MiB at
+  the third loop and a flat RSS, shown over twenty loops in both trials
+  of 600 seconds with the limit and over six in both of 180 seconds, and
+  over loops 3 to 6 of the trial with the limit in the attribution
+  above. A run of days with the limit was not measured.
 - **Not measured:** arena counts between 2 and the default, 4 or 8 among
   them, which may keep most of the saving with less contention; the
-  limit for longer than 180 s, the 600 s trials included; and any of it
-  on a reserved host.
+  limit for longer than the 600 seconds of a trial; and any of it on a
+  reserved host.
 
 ## Read and compare
 

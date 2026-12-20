@@ -620,11 +620,14 @@ stays on by default, by the decision of X10.
   scene covers the exit with a successful shutdown and the exit with an
   immediate return. Nor did the fallback of the session's seed ever run: the
   seed of a session comes from `/dev/urandom`, which this machine has.
-- **The endurance band of the benchmark protocol** stands at three of its
-  eight runs and at no pair on a quiet host (M2 and Z1); the fourth
-  measurement repeats three of its lanes on a quiet host and not its two
-  endurance runs. [COAST_BENCH.md](COAST_BENCH.md#the-arena-limit-by-the-protocol-of-the-goals)
-  has what is open.
+- **The endurance band of the benchmark protocol.** The arena limit
+  record has its eight endurance runs since 20 December 2026, every
+  verdict passing: the five that remained were launched on a locked
+  desktop at load averages of 1.5 or less, and other programs took 0.15
+  to 0.36 cores in three of them and 2.2 in two. The two endurance runs
+  of the fourth measurement itself have no repeat of their own on a
+  quiet host: that measurement repeats three of its lanes there.
+  [COAST_BENCH.md](COAST_BENCH.md#nothing-accumulates) has the eight.
 - **The alignment of the functions of the release build.** With
   `-C llvm-args=-align-all-functions=6` the kernel of meshing takes 4.2 per
   cent less in its own bench, 26.91 against 28.10 µs in eight rounds each,
@@ -662,4 +665,5 @@ criteria of the table; the rest were put to the owner with the gate.
   Refused, as upstream refuses it (`format/vox/parser.rs`).
 - **The endurance band of the arena limit record, 20 December 2026.** The
   five trials that remain run once, at an hour the owner is not at the
-  desktop, and stop for good at a second reset of the GPU.
+  desktop, and stop for good at a second reset of the GPU. They ran that
+  night, from 01:21 to 02:25: all five passed and no reset came.

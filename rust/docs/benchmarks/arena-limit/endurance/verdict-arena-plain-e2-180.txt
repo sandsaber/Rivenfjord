@@ -1,0 +1,35 @@
+
+=== arena-plain-e2-180-endurance-smooth-1920x1080-1.json ==================
+  adapter='AMD Radeon 8060S Graphics (RADV STRIX_HALO)' mode='smooth' requested=180.0 s + 2.0 s warm-up wall=180.0 s
+  run: process_check=True watch_amdgpu=True label='arena-plain-e2-180' batch=62e90d9e planned_trials=1
+  t is the trial clock (starts after warm-up); circuit k (0-based) spans [30k, 30k+30) s.
+  Levels sit at the circuit's matching point. dLoads/dUnload/dMesh are what the circuit
+  streamed, between its point and the next one (the last circuit runs to the final sample).
+  objQ/objR/pend are the destruction queue; objPk* and peak_rss are lifetime highs (ratchet).
+  statMiB is what Godot's allocator accounts, mtrMiB the storage the measurement keeps (part of it), thr the threads.
+  loop      t_s   phase   blocks   meshed    rssMiB  statMiB  mtrMiB  thr   vidMiB    objs  orph  bod  fBod  tasks  wrk  objQ  objR  pendMiB  objQpk  objRpk  pendPkMiB   fQpk  dLoads   dUnl  dMesh
+     1     0.00   start    1,658      323     898.4    110.7    0.00   62     90.3   5,277     0    0     0      0    0     0     0     0.00       0       0       0.00      0  12,504 12,174  6,272
+     2    30.04    edit    1,988      423     921.6    119.9    0.82   67     93.4   5,675     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     3    60.10    edit    1,988      423     925.1    121.1    1.62   67     93.4   5,687     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     4    90.16    edit    1,988      423     927.2    121.9    2.44   67     93.4   5,677     0    1     0      0    0     0     0     1.00       1       1       1.26      1  12,346 12,346  6,182
+     5   120.21    edit    1,988      423     928.2    123.0    3.25   67     93.4   5,682     0    1     0      0    0     0     1     0.00       1       1       1.26      1  12,346 12,346  6,182
+     6   150.24    edit    1,988      423     930.3    123.6    4.06   67     93.4   5,679     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+  work totals: cuts=357 repairs=357 circuits=6 distance=12,125.8 m  (per-circuit cut and repair counts are not in the report)
+  Verdict — goal: no rise after the first three loops. Reference: circuit 3, t=60.10 s. 3 later circuits: 4..6.
+  Slope is the least-squares rise a loop over loops 3..6:
+                                     RSS: 1.67 MiB
+                     the meter's storage: 0.81 MiB
+                     what Godot accounts: 0.87 MiB
+   what Godot accounts without the meter: 0.06 MiB
+   RSS without the meter, the judged one: 0.86 MiB
+                 threads, least and most: 67..67
+  RSS is judged without the meter's storage: 1.62 MiB at the reference, 4.06 MiB at the last circuit.
+            metric    reference    later max       spread    tolerance         exceed
+   resident blocks        1,988        1,988            0           22           none
+     meshed blocks          423          423            0            6           none
+               RSS        923.5        926.3          1.5         25.2           none
+      video memory         93.4         93.4          0.0         16.9           none
+           objects        5,687        5,682            5           61           none
+      orphan nodes            0            0            0            2           none
+    physics bodies            1            1            0            2           none
+  PASS: no metric rises above tolerance in circuits 4..6. One trial is one observation, not a verdict: every repeat of the workload must meet the goal.

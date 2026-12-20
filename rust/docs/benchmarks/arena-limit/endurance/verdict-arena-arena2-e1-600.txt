@@ -1,0 +1,49 @@
+
+=== arena-arena2-e1-600-endurance-smooth-1920x1080-1.json =================
+  adapter='AMD Radeon 8060S Graphics (RADV STRIX_HALO)' mode='smooth' requested=600.0 s + 2.0 s warm-up wall=600.0 s
+  run: process_check=True watch_amdgpu=True label='arena-arena2-e1-600' batch=24d235b3 planned_trials=1
+  t is the trial clock (starts after warm-up); circuit k (0-based) spans [30k, 30k+30) s.
+  Levels sit at the circuit's matching point. dLoads/dUnload/dMesh are what the circuit
+  streamed, between its point and the next one (the last circuit runs to the final sample).
+  objQ/objR/pend are the destruction queue; objPk* and peak_rss are lifetime highs (ratchet).
+  statMiB is what Godot's allocator accounts, mtrMiB the storage the measurement keeps (part of it), thr the threads.
+  loop      t_s   phase   blocks   meshed    rssMiB  statMiB  mtrMiB  thr   vidMiB    objs  orph  bod  fBod  tasks  wrk  objQ  objR  pendMiB  objQpk  objRpk  pendPkMiB   fQpk  dLoads   dUnl  dMesh
+     1     0.00   start    1,658      323     751.6    110.7    0.00   62     90.3   5,277     0    0     0      0    0     0     0     0.00       0       0       0.00      0  12,504 12,174  6,272
+     2    30.05    edit    1,988      423     752.2    119.8    0.81   67     93.4   5,669     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     3    60.10    edit    1,988      423     752.2    121.1    1.62   67     93.4   5,689     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     4    90.15    edit    1,988      423     752.3    122.0    2.43   67     93.4   5,676     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     5   120.20    edit    1,988      423     752.5    123.2    3.23   67     93.4   5,694     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     6   150.25    edit    1,988      423     752.6    123.8    4.04   67     93.4   5,694     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     7   180.30    edit    1,988      423     753.8    125.2    4.85   67     93.4   5,698     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     8   210.35    edit    1,988      423     754.0    125.7    5.66   67     93.4   5,698     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+     9   240.41    edit    1,988      423     755.8    127.5    6.47   67     93.4   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    10   270.47    edit    1,988      423     756.0    128.2    7.27   67     93.5   5,685     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    11   300.05    edit    1,988      423     756.2    128.8    8.07   67     93.5   5,689     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    12   330.12    edit    1,988      423     756.4    129.1    8.87   67     93.4   5,689     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    13   360.18    edit    1,988      423     759.0    131.4    9.69   67     93.4   5,687     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    14   390.22    edit    1,988      423     759.2    132.1   10.50   67     93.4   5,693     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    15   420.28    edit    1,988      423     759.4    132.7   11.31   67     93.4   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    16   450.33    edit    1,988      423     759.6    133.2   12.11   67     93.4   5,692     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    17   480.40    edit    1,988      423     759.8    133.8   12.92   67     93.4   5,697     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    18   510.45    edit    1,988      423     760.0    134.3   13.73   67     93.4   5,692     0    1     0      0    0     0     0     0.00       1       1       1.26      1  12,346 12,346  6,182
+    19   540.01    edit    1,988      423     764.5    137.4   14.53   67     93.4   5,677     0    1     0      0    0     0     0     1.00       1       1       1.26      1  12,346 12,346  6,182
+    20   570.05    edit    1,988      423     764.6    138.1   15.34   67     93.6   5,683     0    1     0      0    0     0     0     1.00       1       1       1.26      1  12,346 12,346  6,182
+  work totals: cuts=1190 repairs=1190 circuits=20 distance=40,419.3 m  (per-circuit cut and repair counts are not in the report)
+  Verdict — goal: no rise after the first three loops. Reference: circuit 3, t=60.10 s. 17 later circuits: 4..20.
+  Slope is the least-squares rise a loop over loops 3..20:
+                                     RSS: 0.71 MiB
+                     the meter's storage: 0.81 MiB
+                     what Godot accounts: 0.96 MiB
+   what Godot accounts without the meter: 0.15 MiB
+   RSS without the meter, the judged one: -0.10 MiB
+                 threads, least and most: 67..67
+  RSS is judged without the meter's storage: 1.62 MiB at the reference, 15.34 MiB at the last circuit.
+            metric    reference    later max       spread    tolerance         exceed
+   resident blocks        1,988        1,988            0           22           none
+     meshed blocks          423          423            0            6           none
+               RSS        750.6        750.0          3.7         23.5           none
+      video memory         93.4         93.6          0.2         16.9           none
+           objects        5,689        5,698           22           61           none
+      orphan nodes            0            0            0            2           none
+    physics bodies            1            1            0            2           none
+  PASS: no metric rises above tolerance in circuits 4..20. One trial is one observation, not a verdict: every repeat of the workload must meet the goal.
