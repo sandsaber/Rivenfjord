@@ -90,8 +90,9 @@ one model and two materials. The original stays on the left. The middle
 and right copies receive the same cuts. Once the last support disappears,
 Jolt simulates both falling pieces.
 
-To try the same backend, build the optional [Jolt demo](rust/demo/README.md#run-on-linux)
-with `python3 scripts/package-fjord.py --jolt` from `rust/`.
+The [demo](rust/demo/README.md#run-on-linux) uses Jolt by default.
+Run `python3 scripts/package-fjord.py --godot-physics` from `rust/` for the
+Godot Physics comparison build.
 See the [64-body comparison](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 for timing, collision shape counts and the effect of sleeping.
 

@@ -70,22 +70,28 @@ def verify(archive, jolt=False):
             if (result.returncode or marker not in result.stdout or
                     any(error in result.stdout for error in ("ERROR:", "panicked at", "leaked at exit", "FAIL "))):
                 raise SystemExit(f"Godot verification failed in {args}")
-            if jolt and marker == "COVERAGE PASS" and "JoltPhysicsDirectSpaceState3D" not in result.stdout:
-                raise SystemExit("Packaged demo did not start Jolt Physics")
+            backend = "JoltPhysicsDirectSpaceState3D" if jolt else "GodotPhysicsDirectSpaceState3D"
+            if marker == "COVERAGE PASS" and backend not in result.stdout:
+                raise SystemExit(f"Packaged demo did not start {backend}")
 
 
-def jolt_settings(settings: bytes) -> bytes:
-    """Keep the demo's collision settings and change only the backend."""
-    section = b"[physics]"
-    if settings.count(section) != 1 or b"3d/physics_engine=" in settings:
-        raise SystemExit("Update the Jolt package override for the new physics settings")
-    return settings.replace(section, section + b'\n3d/physics_engine="Jolt Physics"', 1)
+def physics_settings(settings: bytes, jolt: bool) -> bytes:
+    """Preserve the authored Jolt defaults and override only a comparison build."""
+    entry = b'3d/physics_engine="Jolt Physics"'
+    if settings.count(b"[physics]") != 1 or settings.count(b"3d/physics_engine=") != 1 or entry not in settings:
+        raise SystemExit("Expected an explicit Jolt default in the demo project")
+    if jolt:
+        return settings
+    return settings.replace(entry, b'3d/physics_engine="GodotPhysics3D"', 1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jolt", action="store_true", help="Select Jolt in a separate demo archive")
+    backend = parser.add_mutually_exclusive_group()
+    backend.add_argument("--jolt", action="store_true", help="Name the default Jolt archive with the legacy -jolt suffix")
+    backend.add_argument("--godot-physics", action="store_true", help="Build a separate Godot Physics comparison archive")
     args = parser.parse_args()
+    use_jolt = not args.godot_physics
     if platform.system() != "Linux":
         raise SystemExit("This launcher targets a Linux host.")
     spec = importlib.util.spec_from_file_location("desktop", ROOT / "scripts/package-desktop.py")
@@ -102,7 +108,7 @@ def main():
     Path(out.name).replace(DEMO / "bin" / LIBRARY)
     target = ROOT / "target/packages"
     target.mkdir(parents=True, exist_ok=True)
-    suffix = "-jolt" if args.jolt else ""
+    suffix = "-godot-physics" if args.godot_physics else ("-jolt" if args.jolt else "")
     name = f"Rivenfjord-linux-{platform.machine()}{suffix}.zip"
     with tempfile.TemporaryDirectory(dir=target) as directory:
         archive = Path(directory) / name
@@ -114,8 +120,8 @@ def main():
                             ".ttf", ".gd", ".godot", ".tscn", ".gdextension", ".gdshader", ".md", ".sh"})):
                     continue
                 target_file = "Rivenfjord/" + rel.as_posix()
-                if args.jolt and rel == Path("project.godot"):
-                    package.writestr(target_file, jolt_settings(file.read_bytes()))
+                if rel == Path("project.godot"):
+                    package.writestr(target_file, physics_settings(file.read_bytes(), use_jolt))
                 else:
                     package.write(file, target_file)
             package.write(ROOT / "scripts/capture-rockfall.gd", "Rivenfjord/tools/rockfall.gd")
@@ -123,7 +129,7 @@ def main():
             package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
             package.write(ROOT.parent / "CREDITS.md", "Rivenfjord/CREDITS.md")
             package.writestr("Rivenfjord/THIRD_PARTY.txt", desktop.dependency_notices([]))
-        verify(archive, args.jolt)
+        verify(archive, use_jolt)
         sha = hashlib.sha256(archive.read_bytes()).hexdigest()
         archive.replace(target / name)
         (target / (name + ".sha256")).write_text(f"{sha}  {name}\n")

@@ -97,9 +97,9 @@ UV-координаты и материалы на её воксельную п�
 На средней и правой копиях выполняются одинаковые вырезы. После исчезновения
 последней опоры Jolt симулирует падение обоих обломков.
 
-Для работы с тем же физическим движком соберите дополнительную
-[демоверсию с Jolt](rust/demo/README.md#run-on-linux) командой
-`python3 scripts/package-fjord.py --jolt` из `rust/`.
+В [демоверсии](rust/demo/README.md#run-on-linux) по умолчанию используется Jolt.
+Для сравнения с Godot Physics выполните в `rust/` команду
+`python3 scripts/package-fjord.py --godot-physics`.
 В [сравнении на 64 телах](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 приведены замеры времени, количество форм коллизии и влияние перехода тел в сон.
 

@@ -51,9 +51,9 @@ unsupported sections and [impact pieces](fracture.md#knock-material-loose)
 to Godot as `RigidBody3D` nodes. Rust identifies the
 connected components and calculates mass properties from the occupied cells.
 Godot simulates motion, contacts and sleeping. Use a single physics world
-for terrain, players and debris. The add-on works with both Godot Physics
-and Jolt. To try the latter, select **Jolt Physics** under **Project Settings
-→ Physics → 3D → Physics Engine**, then restart the project.
+for terrain, players and debris. The demo selects **Jolt Physics** explicitly. To compare it to
+**GodotPhysics3D**, use **Project Settings → Physics → 3D → Physics
+Engine** in a separate project copy, then restart Godot.
 See [Godot's Jolt guide](https://docs.godotengine.org/en/stable/tutorials/physics/using_jolt_physics.html).
 
 Keep the debris pool under an unscaled node. The pool inherits the source

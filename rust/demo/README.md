@@ -73,14 +73,13 @@ add `-- --profile=low`, `medium` or `high` after the other arguments;
 the profile the game took and what the machine gave to decide it, and the
 statistics behind F3 name the profile on their last line.
 
-To try the same project with Godot's built-in Jolt backend, use the ZIP
-ending in `-jolt.zip`. Build it from `rust/` with
-`python3 scripts/package-fjord.py --jolt`. The packager selects Jolt
-only in that archive and checks the live physics implementation. Both
-variants use the same save folder. Close one before opening the other.
+The source project and standard Linux archive explicitly use Jolt Physics.
+Build the comparison archive with `python3 scripts/package-fjord.py --godot-physics`
+from `rust/`. The `--jolt` flag keeps the previous Jolt archive name for
+existing scripts. The archives share the same save folder. Close one before
+opening another.
 
-The source project leaves the backend selector at `DEFAULT`. To identify
-the running implementation, look for `GodotPhysicsDirectSpaceState3D` or
+To identify the running implementation, look for `GodotPhysicsDirectSpaceState3D` or
 `JoltPhysicsDirectSpaceState3D` in the coverage or motion report. The
 [castle checks](../docs/DESTRUCTION_PLAN.md#measure-the-castle) cover
 ground contacts, support cuts and a reproducible recording. New worlds
@@ -174,7 +173,7 @@ The bridge, stairways, towers, hall and harbour use 175 named structural
 parts. Decorative trim and flags follow their owner. Detached pieces have
 a finite lifetime and a separate collision budget.
 
-The Jolt package also includes the five-stone example. Run
+The standard package also includes the five-stone example. Run
 `bash start.sh --headless --resolution 1280x720 --fixed-fps 60 --script res://tools/rockfall.gd`
 from the extracted directory to check the contacts and material balance.
 Append `-- --cascade` to use material thresholds, secondary impacts and

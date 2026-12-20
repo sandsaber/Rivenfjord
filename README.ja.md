@@ -87,9 +87,9 @@ UV とマテリアルをボクセル表面に転写し、切断面に別の仕�
 中央と右側のコピーには同じ切削を施します。最後の支えがなくなると、
 Jolt が両方の破片の落下をシミュレートします。
 
-同じ物理バックエンドを試すには、`rust/` から
-`python3 scripts/package-fjord.py --jolt` を実行して、オプションの
-[Jolt デモ](rust/demo/README.md#run-on-linux)をビルドしてください。
+[デモ](rust/demo/README.md#run-on-linux)は標準で Jolt を使います。
+Godot Physics と比較するには、`rust/` で
+`python3 scripts/package-fjord.py --godot-physics` を実行してください。
 [剛体 64 個の比較](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)で、
 処理時間、コリジョン形状の数、スリープによる効果を確認できます。
 

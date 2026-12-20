@@ -81,9 +81,9 @@ bash rust/demo/start.sh
 左侧保留原始模型，中间和右侧的副本接受相同的切削。
 最后一处支撑消失后，Jolt 会模拟两块碎片的坠落。
 
-如需尝试相同的物理后端，请在 `rust/` 目录下运行
-`python3 scripts/package-fjord.py --jolt`，构建可选的
-[Jolt 演示](rust/demo/README.md#run-on-linux)。
+[演示项目](rust/demo/README.md#run-on-linux)默认使用 Jolt。
+如需与 Godot Physics 对比，请在 `rust/` 目录下运行
+`python3 scripts/package-fjord.py --godot-physics`。
 有关耗时、碰撞形状数量和休眠的影响，请参见
 [64 个刚体的对比](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)。
 

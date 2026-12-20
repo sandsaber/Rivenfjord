@@ -30,11 +30,10 @@ If you have the extracted Linux demo ZIP, run `bash start.sh` inside
 `Rivenfjord/`. It already contains the library. Set `GODOT` to the editor
 path if `godot` is missing from your PATH.
 
-The optional `-jolt.zip` selects Jolt Physics. Both archives share the
-same game scripts, native library and save path. Extract them into
-different directories and run one at a time. From the Rust workspace,
-`python3 scripts/package-fjord.py --jolt` creates and verifies the Jolt
-archive without changing the source project.
+The project and standard archive use Jolt Physics. From the Rust workspace,
+`python3 scripts/package-fjord.py --godot-physics` builds the comparison
+archive ending in `-godot-physics.zip`. Both archives use the same save path.
+Extract them into separate directories and run one at a time.
 
 ## From the ridge to the water
 

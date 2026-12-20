@@ -100,9 +100,9 @@ ein Modell und zwei Materialien. Links bleibt das Original erhalten.
 Die mittlere und die rechte Kopie erhalten dieselben Ausschnitte. Sobald
 die letzte Stütze verschwindet, simuliert Jolt beide herabfallenden Teile.
 
-Um dasselbe Physik-Backend auszuprobieren, baue die optionale
-[Jolt-Demo](rust/demo/README.md#run-on-linux) mit
-`python3 scripts/package-fjord.py --jolt` aus `rust/`.
+Die [Demo](rust/demo/README.md#run-on-linux) verwendet standardmäßig Jolt.
+Für einen Vergleich mit Godot Physics führe in `rust/`
+`python3 scripts/package-fjord.py --godot-physics` aus.
 Der [Vergleich mit 64 Körpern](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 enthält die gemessenen Zeiten, die Anzahl der Kollisionsformen und die
 Auswirkungen des Ruhezustands der Körper.

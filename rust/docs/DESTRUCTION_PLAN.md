@@ -68,6 +68,7 @@ cannot complete.
 | 5 | Presentation and responsiveness | Stable physics and a baseline visual trace. Keep a separate render gate. |
 | 6 | Cross-system damage | Working single-object and group ledgers. Verify a chain through multiple owners. |
 | 7 | Voxel and scheduler performance | Profile each stage. A replacement must match the reference output and improve a measured budget. |
+| 7a | Standalone server physics with Rapier 3D | Stable group ownership and material mass from stages 2–3. Qualify against the same fixtures as Jolt before multiplayer integration. |
 | 8 | Persistent multiplayer and release | Versioning starts with the first new state. Rehearse recovery on every schema change. |
 
 ### Next implementation checkpoint
@@ -326,6 +327,49 @@ grids. Compare against identical seeds, edits and outputs before replacing
 any storage layout. A sparse octree for distant terrain does not by itself
 speed up local connectivity or fix bad contact geometry.
 
+### 7a. Standalone server physics with Rapier 3D
+
+The [standalone server](HEADLESS.md) already handles terrain and edits.
+Add [Rapier 3D](https://rapier.rs/docs/user_guides/rust/getting_started/)
+as an optional Rust server adapter. The playable demo uses Jolt by default.
+Keep Godot Physics as a comparison target. The server owns rigid motion
+for authoritative sessions. A Godot client presents the resulting state
+and can predict visual motion until it receives an authoritative update.
+
+1. **Define the boundary after stage 2.** Keep the default `voxel-core`
+   free of physics engine dependencies. Give each body and compound member
+   a stable ID and generation. Export mass, local centre, inertia, shape
+   descriptors, material IDs, collision filters, activation tick, pose and
+   velocities in metres, kilograms and seconds. Use explicit conversions
+   between model space, body space and world space. Keep solver handles
+   private to the adapter.
+2. **Build a headless pilot after stage 3.** Add a separate, opt-in
+   `rapier3d` integration and a fixed-step example alongside the existing
+   two-peer server. Install static terrain by accepted mesh revision.
+   Replace a parent and its children together. Handle streaming, sleep,
+   continuous collision detection and removal without ghost colliders.
+   Return contact points, normals, relative speeds and applied impulses
+   to the core. Consume each physical hit once.
+3. **Run an identical-input comparison.** Replay free fall, resting piles,
+   the original six and ten supports, the bridge, secondary contacts,
+   excavation and a full pool. Compare ownership, mass, initial momentum,
+   rise, settling, missed contacts, p50/p95/p99 step time, peak resident
+   memory and active collider counts against Jolt. Include one and many
+   worker configurations. Record crate versions and feature flags.
+4. **Integrate with stage 8.** Persist engine-independent state and
+   rebuild solver handles on load. The server assigns fracture IDs,
+   validates inputs and transmits ownership changes, tick-stamped poses
+   and velocities. Deduplicate out-of-order events, reconcile prediction
+   and test a late join and a save during a collapse. Keep cosmetic dust
+   client-side. Different solvers need no bit-identical trajectories.
+
+Exit with a reproducible Linux headless run without Godot, the original
+stage 2 motion and capacity checks, exactly one owner per sample through
+reconnect and restore, and a published CPU and memory comparison. Verify
+that a default core build still has no Godot or Rapier dependency. Decide
+the server tick and concurrency limits from those measurements. This is
+planned work. The current headless example performs no rigid-body step.
+
 ### 8. Persistence, networking and release
 
 - Extend the existing [failed terrain shutdown test](RELEASE_GATE.md#the-exit-with-a-failed-shutdown-r9)
@@ -384,9 +428,9 @@ commit for a comparison.
 
 ### Measure the castle
 
-Use an isolated demo copy to compare backends. For Jolt, set the 3D
-physics engine to Jolt Physics and restart Godot. Keep the demo's Jolt
-settings. The Linux package driver does this with `--jolt`. Check the
+Use an isolated demo copy to compare backends. Jolt is selected explicitly
+in the source project. Set `physics/3d/physics_engine` to `GodotPhysics3D`
+in the comparison copy or build it with `--godot-physics`. Check the
 runtime class in `MOTION_JSON`. Run each case at least three times.
 A failing group check returns a nonzero exit so run the remaining
 checks individually.

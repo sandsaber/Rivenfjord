@@ -101,8 +101,9 @@ utilise un modèle et deux matériaux. L'original reste à gauche.
 Les copies au milieu et à droite subissent les mêmes découpes. Lorsque
 le dernier support disparaît, Jolt simule la chute des deux morceaux.
 
-Pour essayer le même moteur physique, compilez la [démo Jolt](rust/demo/README.md#run-on-linux)
-facultative avec `python3 scripts/package-fjord.py --jolt` depuis `rust/`.
+La [démo](rust/demo/README.md#run-on-linux) utilise Jolt par défaut.
+Pour la comparer à Godot Physics, exécutez
+`python3 scripts/package-fjord.py --godot-physics` depuis `rust/`.
 Consultez la [comparaison avec 64 corps](rust/docs/benchmarks/runtime/README.md#physical-debris-in-godot)
 pour connaître les temps de calcul, le nombre de formes de collision et
 l'effet de la mise en veille des corps.

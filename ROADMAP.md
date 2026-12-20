@@ -13,7 +13,9 @@ C++ comparison.
 
 Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
 for priorities, acceptance criteria, current work and commands to resume
-on another machine.
+on another machine. The demo uses Jolt Physics by default. Stage 7a
+plans a [Rapier 3D adapter for the standalone server](rust/docs/DESTRUCTION_PLAN.md#7a-standalone-server-physics-with-rapier-3d).
+The default voxel core stays independent of both physics engines.
 
 The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records earlier
 builds and hardware tests. Use the current plan for the handoff and

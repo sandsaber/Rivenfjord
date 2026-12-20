@@ -20,6 +20,7 @@ window/vsync/vsync_mode=1
 handheld/orientation=4
 
 [physics]
+3d/physics_engine="Jolt Physics"
 ; Jolt only. Solve heavy masonry against light timber more accurately.
 ; Spread overlap correction over time and sweep narrow parts earlier.
 jolt_physics_3d/simulation/velocity_steps=24
