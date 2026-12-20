@@ -1,0 +1,76 @@
+Benchmark,Primary run median ns,Final run median ns
+block_task/mt/1_threads,681437.503,680421.996
+block_task/mt/2_threads,730983.609,737897.25
+block_task/mt/4_threads,806739.22,792971.059
+block_task/mt/8_threads,1090240.501,1090829.374
+block_task/parts/gather_16,11603.439,11579.293
+block_task/parts/generate_16,8301.743,8343.582
+block_task/single/sphere_16,32791.01,32723.202
+block_task/single/sphere_16_halo,24441.459,24289.446
+buffer_lifecycle/create + fill + compress + decompress,176.46,170.428
+generators/fjord_16,38051.979,35983.068
+generators/parts/fjord_noise_16,14561.812,14490.263
+generators/simple_noise_16,66649.793,51484.304
+graph/parts/analysis_16,104.234,102.78
+graph/parts/noise3d_16,42902.923,43328.039
+graph/parts/noise3d_16_lanes,59047.887,58835.274
+graph/parts/row_16,10430.689,8978.549
+graph/single/ground_16,74708.699,70908.157
+graph/single/ground_16_fbm,205371.528,160231.318
+graph/single/ground_16_fbm_no_noise3d,9301.319,10214.881
+graph/single/ground_16_no_noise3d,9240.476,10188.492
+graph/threads/1,4790880.125,4931729.167
+graph/threads/16,6852798.667,6774440.125
+graph/threads/2,4953572.917,5090368.056
+graph/threads/4,5132049.5,5168980.917
+graph/threads/8,6320429.688,6318639.55
+mesh_block/multi/sphere_16/32,391782.038,382569.318
+mesh_block/single/sphere_16,28912.125,29054.543
+meshers/blocky/lodge_library,57270.539,57128.501
+meshers/cubes/greedy,43815.609,42017.677
+meshers/cubes/simple,41048.625,40631.507
+meshers/transvoxel/fjord_lod1,36083.724,35900.304
+meshers/transvoxel/fjord_lod2,32778.416,32695.588
+meshers/transvoxel/fjord_lod3,31420.98,31215.852
+noise_lanes/crate_api/2d_block,22234.844,21734.212
+noise_lanes/crate_api/2d_fbm_block,66227.637,65597.843
+noise_lanes/crate_api/2d_fjord,21902.292,21476.963
+noise_lanes/crate_api/2d_random_signs,19277.375,19011.425
+noise_lanes/crate_api/3d_block,41364.298,41498.964
+noise_lanes/crate_api/3d_block_at_origin,38331.637,38206.327
+noise_lanes/crate_api/3d_block_improve_xy,45342.471,45152.767
+noise_lanes/crate_api/3d_block_improve_xz,45335.236,45163.258
+noise_lanes/crate_api/3d_fbm_5_block,197576.521,199457.606
+noise_lanes/crate_api/3d_fbm_block,119503.971,119586.951
+noise_lanes/crate_api/3d_pingpong_block,136565.412,137406.917
+noise_lanes/crate_api/3d_random_signs,37057.239,37945.25
+noise_lanes/crate_api/3d_ridged_block,125254.71,126108.209
+noise_lanes/lanes_4/2d_block,30315.671,30215.499
+noise_lanes/lanes_4/2d_fbm_block,88578.016,87070.613
+noise_lanes/lanes_4/2d_fjord,30709.565,30458.389
+noise_lanes/lanes_4/2d_random_signs,30692.25,30385.252
+noise_lanes/lanes_4/3d_block,59784.164,58373.627
+noise_lanes/lanes_4/3d_block_at_origin,60177.113,58363.394
+noise_lanes/lanes_4/3d_block_improve_xy,62429.558,62140.165
+noise_lanes/lanes_4/3d_block_improve_xz,62378.589,61780.577
+noise_lanes/lanes_4/3d_fbm_5_block,304889.881,306883.429
+noise_lanes/lanes_4/3d_fbm_block,191088.151,189378.106
+noise_lanes/lanes_4/3d_pingpong_block,202833.455,202944.611
+noise_lanes/lanes_4/3d_random_signs,59999.048,58019.252
+noise_lanes/lanes_4/3d_ridged_block,190170.741,189931.228
+packed_array/voxel_access/fill 16³ block,78.538,78.302
+packed_array/voxel_access/get_voxel_f 16³ block,2591.653,2565.896
+packed_array/voxel_access/set_voxel 16³ block,3428.047,3330.181
+streams/block_codec/decompress_deserialize_lz4,1222.375,1210.26
+streams/block_codec/serialize_compress_lz4,5265.879,5215.017
+streams/region_4/load_all_lz4,192397.57,188687.182
+streams/region_4/save_all_lz4,9319250.0,9025666.5
+streams/region_block/load_block_lz4,2225.291,2177.229
+streams/region_block/save_block_lz4,65070.933,64193.848
+transvoxel/regular/sphere_16,21702.315,21500.754
+transvoxel/regular/sphere_32,114542.549,114115.589
+transvoxel/regular/sphere_64,636904.308,633374.143
+variable_lod/enter_burst_tick/3-LOD first tick,763071.729,705397.355
+variable_lod/octree_motion_same_frontier,2276.118,2247.089
+variable_lod/steady_state_tick/3-LOD converged,281.988,272.761
+"variable_lod/steady_state_tick/3-LOD converged, timings on",465.088,455.331
