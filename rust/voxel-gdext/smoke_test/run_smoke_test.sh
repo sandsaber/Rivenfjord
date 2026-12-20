@@ -199,7 +199,9 @@ run_godot_check() {
 		return 1
 	fi
 	local pattern
-	for pattern in "${required[@]}"; do
+	# macOS Bash 3.2 treats an empty array as unset under nounset. Expand
+	# zero arguments for ordinary checks and keep each expression intact.
+	for pattern in ${required[@]+"${required[@]}"}; do
 		if grep -E -q -- "$pattern" "$log_file"; then
 			echo "smoke check '$label' reports what it must: $pattern" >&2
 		else
