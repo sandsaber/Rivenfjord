@@ -42,6 +42,12 @@ container counts. To set the count yourself, add `-- --threads=N` after the
 other arguments, from 1 to 128. `--threads=0` is the automatic count, and
 the default.
 
+On Android the demo sets `threading/worker_pool/max_threads.android=1`
+for Godot. This leaves the separate Rust terrain and object pools
+multithreaded. The [Galaxy A16 measurements](../docs/GOAL_2_1.md)
+include both gameplay and the extra startup time. Recheck that setting
+on the devices you ship. The add-on does not change host project settings.
+
 The demo also takes from the machine how much it asks of it: a quality
 profile, `low`, `medium` or `high`, chosen in `quality.gd` from the threads
 the machine gives the game (the count the pool is taken from, with the CPU

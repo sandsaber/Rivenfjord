@@ -1,0 +1,2055 @@
+{
+  "reference": "ec93f4ee",
+  "notes": "See ../GOAL_2_1.md for hardware, method, experimental failures and build provenance. Frame and GPU times use p50, p95, p99, p99.9 and maximum. Missing observations are null.",
+  "motion_columns": [
+    "bodies",
+    "early_falling",
+    "first_m",
+    "unexplained_up_m",
+    "rise_m",
+    "commits",
+    "skew_ticks",
+    "swap_us"
+  ],
+  "motion": {
+    "Jolt": {
+      "away1": [
+        5,
+        1,
+        0.046863,
+        0.032154,
+        0.074146,
+        1,
+        0,
+        114
+      ],
+      "away2": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.03977,
+        1,
+        0,
+        150
+      ],
+      "away3": [
+        7,
+        2,
+        0.039582,
+        0.026896,
+        0.037178,
+        1,
+        0,
+        164
+      ],
+      "bridge0": [
+        7,
+        2,
+        0.039582,
+        0.026896,
+        0.037178,
+        1,
+        0,
+        138
+      ],
+      "bridge1": [
+        7,
+        2,
+        0.039582,
+        0.026896,
+        0.037178,
+        1,
+        0,
+        129
+      ],
+      "bridge2": [
+        7,
+        2,
+        0.039582,
+        0.026896,
+        0.037178,
+        1,
+        0,
+        159
+      ],
+      "cas0": [
+        37,
+        16,
+        0.046823,
+        0.031906,
+        0.076992,
+        6,
+        0,
+        176
+      ],
+      "cas1": [
+        37,
+        16,
+        0.047004,
+        0.032326,
+        0.07711,
+        6,
+        0,
+        199
+      ],
+      "cas2": [
+        37,
+        16,
+        0.046877,
+        0.032242,
+        0.077278,
+        6,
+        0,
+        202
+      ],
+      "court0": [
+        9,
+        6,
+        0.033013,
+        0.027163,
+        0.046329,
+        1,
+        0,
+        164
+      ],
+      "court1": [
+        9,
+        6,
+        0.033013,
+        0.027163,
+        0.046244,
+        1,
+        0,
+        148
+      ],
+      "court2": [
+        9,
+        6,
+        0.033013,
+        0.027163,
+        0.047508,
+        1,
+        0,
+        324
+      ],
+      "foot0": [
+        5,
+        1,
+        0.046863,
+        0.032154,
+        0.074146,
+        1,
+        0,
+        376
+      ],
+      "foot1": [
+        5,
+        1,
+        0.046863,
+        0.032154,
+        0.074261,
+        1,
+        0,
+        108
+      ],
+      "foot2": [
+        5,
+        1,
+        0.046863,
+        0.032154,
+        0.074146,
+        1,
+        0,
+        121
+      ],
+      "gate0": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040083,
+        1,
+        0,
+        177
+      ],
+      "gate1": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.039873,
+        1,
+        0,
+        161
+      ],
+      "gate2": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.039873,
+        1,
+        0,
+        159
+      ],
+      "six0": [
+        34,
+        16,
+        0.047004,
+        0.032326,
+        0.074322,
+        5,
+        0,
+        165
+      ],
+      "six1": [
+        34,
+        16,
+        0.047004,
+        0.044532,
+        0.074322,
+        5,
+        0,
+        189
+      ],
+      "six2": [
+        34,
+        16,
+        0.046819,
+        0.031639,
+        0.074318,
+        5,
+        0,
+        268
+      ],
+      "ten0": [
+        55,
+        23,
+        0.08215,
+        0.066398,
+        0.191055,
+        9,
+        0,
+        182
+      ],
+      "ten1": [
+        55,
+        23,
+        0.081306,
+        0.066332,
+        0.20112,
+        9,
+        0,
+        209
+      ],
+      "ten2": [
+        55,
+        23,
+        0.081584,
+        0.066267,
+        0.201597,
+        9,
+        0,
+        177
+      ],
+      "top0": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.039873,
+        1,
+        0,
+        145
+      ],
+      "top1": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040083,
+        1,
+        0,
+        162
+      ],
+      "top2": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040083,
+        1,
+        0,
+        158
+      ],
+      "tower0": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040083,
+        1,
+        0,
+        173
+      ],
+      "tower1": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.03977,
+        1,
+        0,
+        142
+      ],
+      "tower2": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.03977,
+        1,
+        0,
+        175
+      ],
+      "wall0": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.039873,
+        1,
+        0,
+        153
+      ],
+      "wall1": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040117,
+        1,
+        0,
+        181
+      ],
+      "wall2": [
+        9,
+        6,
+        0.035167,
+        0.026745,
+        0.040083,
+        1,
+        0,
+        165
+      ]
+    },
+    "GodotPhysics3D": {
+      "away1": [
+        5,
+        1,
+        0.005436,
+        0.000453,
+        0.029778,
+        1,
+        0,
+        306
+      ],
+      "away2": [
+        9,
+        7,
+        0.005436,
+        0.009013,
+        0.027374,
+        1,
+        0,
+        285
+      ],
+      "away3": [
+        7,
+        3,
+        0.005434,
+        0.000433,
+        0.015217,
+        1,
+        0,
+        431
+      ],
+      "bridge0": [
+        7,
+        3,
+        0.005434,
+        0.000434,
+        0.01519,
+        1,
+        0,
+        429
+      ],
+      "bridge1": [
+        7,
+        3,
+        0.005434,
+        0.000435,
+        0.015118,
+        1,
+        0,
+        474
+      ],
+      "bridge2": [
+        7,
+        3,
+        0.005434,
+        0.000435,
+        0.015194,
+        1,
+        0,
+        479
+      ],
+      "cas0": [
+        42,
+        20,
+        0.045116,
+        0.009679,
+        0.092995,
+        8,
+        0,
+        451
+      ],
+      "cas1": [
+        40,
+        18,
+        0.005436,
+        0.009679,
+        0.095509,
+        9,
+        0,
+        453
+      ],
+      "cas2": [
+        38,
+        18,
+        0.005436,
+        0.007378,
+        0.093132,
+        7,
+        0,
+        592
+      ],
+      "court0": [
+        9,
+        7,
+        0.005436,
+        0.00642,
+        0.030397,
+        1,
+        0,
+        293
+      ],
+      "court1": [
+        9,
+        7,
+        0.005436,
+        0.007027,
+        0.032879,
+        1,
+        0,
+        510
+      ],
+      "court2": [
+        9,
+        7,
+        0.005436,
+        0.007862,
+        0.031193,
+        1,
+        0,
+        288
+      ],
+      "foot0": [
+        5,
+        1,
+        0.005436,
+        0.000491,
+        0.029064,
+        1,
+        0,
+        527
+      ],
+      "foot1": [
+        5,
+        1,
+        0.005436,
+        0.00045,
+        0.029522,
+        1,
+        0,
+        352
+      ],
+      "foot2": [
+        5,
+        1,
+        0.005436,
+        0.000491,
+        0.029064,
+        1,
+        0,
+        391
+      ],
+      "gate0": [
+        9,
+        7,
+        0.005436,
+        0.007458,
+        0.030352,
+        1,
+        0,
+        322
+      ],
+      "gate1": [
+        9,
+        7,
+        0.005436,
+        0.006655,
+        0.026978,
+        1,
+        0,
+        316
+      ],
+      "gate2": [
+        9,
+        7,
+        0.005436,
+        0.007458,
+        0.030352,
+        1,
+        0,
+        278
+      ],
+      "six0": [
+        34,
+        18,
+        0.005436,
+        0.007953,
+        0.086811,
+        5,
+        0,
+        471
+      ],
+      "six1": [
+        34,
+        18,
+        0.005436,
+        0.010582,
+        0.085918,
+        5,
+        0,
+        506
+      ],
+      "six2": [
+        34,
+        18,
+        0.005436,
+        0.00724,
+        0.087002,
+        5,
+        0,
+        721
+      ],
+      "ten0": [
+        55,
+        32,
+        0.005436,
+        0.013607,
+        0.211859,
+        9,
+        0,
+        624
+      ],
+      "ten1": [
+        55,
+        31,
+        0.005436,
+        0.008593,
+        0.185966,
+        9,
+        0,
+        1029
+      ],
+      "ten2": [
+        55,
+        32,
+        0.005436,
+        0.013607,
+        0.186026,
+        9,
+        0,
+        478
+      ],
+      "top0": [
+        9,
+        7,
+        0.005436,
+        0.007984,
+        0.028521,
+        1,
+        0,
+        291
+      ],
+      "top1": [
+        9,
+        7,
+        0.005436,
+        0.00726,
+        0.027006,
+        1,
+        0,
+        298
+      ],
+      "top2": [
+        9,
+        7,
+        0.005436,
+        0.006361,
+        0.031546,
+        1,
+        0,
+        350
+      ],
+      "tower0": [
+        9,
+        7,
+        0.005436,
+        0.005421,
+        0.031525,
+        1,
+        0,
+        305
+      ],
+      "tower1": [
+        9,
+        7,
+        0.005436,
+        0.0106,
+        0.032553,
+        1,
+        0,
+        271
+      ],
+      "tower2": [
+        9,
+        7,
+        0.005436,
+        0.0106,
+        0.032553,
+        1,
+        0,
+        317
+      ],
+      "wall0": [
+        9,
+        7,
+        0.005436,
+        0.006603,
+        0.023542,
+        1,
+        0,
+        296
+      ],
+      "wall1": [
+        9,
+        7,
+        0.005436,
+        0.006603,
+        0.023542,
+        1,
+        0,
+        489
+      ],
+      "wall2": [
+        9,
+        7,
+        0.005436,
+        0.008521,
+        0.03615,
+        1,
+        0,
+        278
+      ]
+    }
+  },
+  "benchmarks": {
+    "Mac baseline": [
+      {
+        "scenario": "collapse",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 875.5,
+        "wall_s": 10.301,
+        "fps": 60.0,
+        "frame_ms": [
+          16.668,
+          17.876,
+          25.036,
+          35.232,
+          35.232
+        ],
+        "gpu_ms": [
+          6.122,
+          8.715,
+          9.349,
+          9.836,
+          9.836
+        ],
+        "active_p99_ms": 18.719,
+        "first_motion_ms": 924.685,
+        "first_release_ms": 917.255,
+        "last_release_ms": 2083.344,
+        "idle_ms": 924.685,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 42,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "produced_bytes": 138047232,
+        "taken_bytes": 93778176,
+        "saver": []
+      },
+      {
+        "scenario": "debris",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 887.5,
+        "wall_s": 8.001,
+        "fps": 60.0,
+        "frame_ms": [
+          16.668,
+          18.001,
+          18.593,
+          40.189,
+          40.189
+        ],
+        "gpu_ms": [
+          6.157,
+          8.42,
+          9.213,
+          9.438,
+          9.438
+        ],
+        "active_p99_ms": 18.593,
+        "first_motion_ms": 2202.476,
+        "first_release_ms": 2190.599,
+        "last_release_ms": 3384.692,
+        "idle_ms": 2207.826,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 1,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 179452416,
+        "taken_bytes": 157317888,
+        "saver": []
+      },
+      {
+        "scenario": "edit",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 948.6,
+        "wall_s": 8.017,
+        "fps": 60.0,
+        "frame_ms": [
+          16.678,
+          20.574,
+          21.359,
+          23.192,
+          23.192
+        ],
+        "gpu_ms": [
+          4.888,
+          7.28,
+          7.509,
+          7.77,
+          7.77
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 33.294,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "cuts": 67,
+          "repairs": 67
+        },
+        "produced_bytes": 123871872,
+        "taken_bytes": 123871872,
+        "saver": []
+      },
+      {
+        "scenario": "explore",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 861.6,
+        "wall_s": 8.0,
+        "fps": 60.0,
+        "frame_ms": [
+          16.663,
+          17.316,
+          18.174,
+          18.655,
+          18.655
+        ],
+        "gpu_ms": [
+          6.069,
+          6.684,
+          7.356,
+          7.403,
+          7.403
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": []
+      },
+      {
+        "scenario": "save",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 842.6,
+        "wall_s": 8.0,
+        "fps": 60.0,
+        "frame_ms": [
+          16.668,
+          17.613,
+          18.804,
+          23.224,
+          23.224
+        ],
+        "gpu_ms": [
+          6.015,
+          7.025,
+          7.288,
+          7.305,
+          7.305
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 33.304,
+        "moving_edit_ms": null,
+        "save_ms": 33.313,
+        "work": {
+          "cuts": 29,
+          "loads": 29,
+          "saves": 29
+        },
+        "produced_bytes": 76793856,
+        "taken_bytes": 76793856,
+        "saver": []
+      },
+      {
+        "scenario": "stream",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 851.6,
+        "wall_s": 8.001,
+        "fps": 59.99,
+        "frame_ms": [
+          16.642,
+          17.52,
+          17.874,
+          18.393,
+          18.393
+        ],
+        "gpu_ms": [
+          3.824,
+          7.043,
+          7.63,
+          7.987,
+          7.987
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": []
+      }
+    ],
+    "Mac baseline fixed": [
+      {
+        "scenario": "debris5",
+        "viewport": "(3456, 2168)",
+        "worker_limit": null,
+        "startup_ms": 876.1,
+        "wall_s": 8.0,
+        "fps": 60.0,
+        "frame_ms": [
+          16.66,
+          16.989,
+          17.652,
+          34.909,
+          34.909
+        ],
+        "gpu_ms": [
+          6.132,
+          8.037,
+          9.302,
+          9.445,
+          9.445
+        ],
+        "active_p99_ms": 17.173,
+        "first_motion_ms": 2209.478,
+        "first_release_ms": 2201.925,
+        "last_release_ms": 3367.8,
+        "idle_ms": 2209.478,
+        "edit_ms": null,
+        "moving_edit_ms": 33.435,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 39,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 183568512,
+        "taken_bytes": 161433984,
+        "saver": []
+      }
+    ],
+    "Mac Jolt": [
+      {
+        "scenario": "collapse",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 845.3,
+        "wall_s": 9.417,
+        "fps": 60.0,
+        "frame_ms": [
+          16.667,
+          17.493,
+          21.694,
+          29.988,
+          29.988
+        ],
+        "gpu_ms": [
+          5.832,
+          8.509,
+          8.826,
+          8.909,
+          8.909
+        ],
+        "active_p99_ms": 20.463,
+        "first_motion_ms": 100.036,
+        "first_release_ms": 87.125,
+        "last_release_ms": 1650.501,
+        "idle_ms": 651.581,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "produced_bytes": 34809912,
+        "taken_bytes": 34809912,
+        "saver": []
+      },
+      {
+        "scenario": "debris",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 867.5,
+        "wall_s": 10.218,
+        "fps": 59.99,
+        "frame_ms": [
+          16.669,
+          17.649,
+          22.346,
+          33.985,
+          33.985
+        ],
+        "gpu_ms": [
+          5.101,
+          8.422,
+          8.791,
+          8.89,
+          8.89
+        ],
+        "active_p99_ms": 22.346,
+        "first_motion_ms": 183.455,
+        "first_release_ms": 169.156,
+        "last_release_ms": 2067.469,
+        "idle_ms": 1350.882,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 22,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 35,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "produced_bytes": 41570056,
+        "taken_bytes": 41570056,
+        "saver": []
+      },
+      {
+        "scenario": "debris5",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 831.4,
+        "wall_s": 8.001,
+        "fps": 59.99,
+        "frame_ms": [
+          16.651,
+          17.44,
+          23.356,
+          25.768,
+          25.768
+        ],
+        "gpu_ms": [
+          5.896,
+          8.524,
+          8.903,
+          8.931,
+          8.931
+        ],
+        "active_p99_ms": 22.837,
+        "first_motion_ms": 186.179,
+        "first_release_ms": 174.031,
+        "last_release_ms": 2050.893,
+        "idle_ms": 1351.353,
+        "edit_ms": null,
+        "moving_edit_ms": 22.657,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 29,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 17356576,
+        "taken_bytes": 17356576,
+        "saver": []
+      },
+      {
+        "scenario": "edit",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 885.7,
+        "wall_s": 8.033,
+        "fps": 60.0,
+        "frame_ms": [
+          16.665,
+          20.1,
+          20.771,
+          22.027,
+          22.027
+        ],
+        "gpu_ms": [
+          5.146,
+          7.284,
+          7.515,
+          7.669,
+          7.669
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 33.307,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "cuts": 67,
+          "repairs": 66
+        },
+        "produced_bytes": 61518144,
+        "taken_bytes": 61518144,
+        "saver": []
+      },
+      {
+        "scenario": "explore",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 836.0,
+        "wall_s": 8.016,
+        "fps": 60.0,
+        "frame_ms": [
+          16.668,
+          17.4,
+          17.581,
+          18.173,
+          18.173
+        ],
+        "gpu_ms": [
+          5.875,
+          6.685,
+          7.162,
+          7.432,
+          7.432
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": []
+      },
+      {
+        "scenario": "save",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 820.2,
+        "wall_s": 8.016,
+        "fps": 60.0,
+        "frame_ms": [
+          16.68,
+          19.667,
+          25.269,
+          25.982,
+          25.982
+        ],
+        "gpu_ms": [
+          4.512,
+          7.047,
+          7.371,
+          7.522,
+          7.522
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 33.037,
+        "moving_edit_ms": null,
+        "save_ms": 33.513,
+        "work": {
+          "cuts": 28,
+          "loads": 28,
+          "saves": 28
+        },
+        "produced_bytes": 56404992,
+        "taken_bytes": 56404992,
+        "saver": []
+      },
+      {
+        "scenario": "stream",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 853.5,
+        "wall_s": 8.001,
+        "fps": 59.99,
+        "frame_ms": [
+          16.675,
+          17.456,
+          17.856,
+          18.182,
+          18.182
+        ],
+        "gpu_ms": [
+          4.306,
+          7.174,
+          7.597,
+          8.101,
+          8.101
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": []
+      }
+    ],
+    "Mac GodotPhysics3D": [
+      {
+        "scenario": "collapse",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 880.7,
+        "wall_s": 9.052,
+        "fps": 59.99,
+        "frame_ms": [
+          16.639,
+          18.78,
+          19.722,
+          31.757,
+          31.757
+        ],
+        "gpu_ms": [
+          6.157,
+          7.39,
+          8.469,
+          8.77,
+          8.77
+        ],
+        "active_p99_ms": 19.276,
+        "first_motion_ms": 100.405,
+        "first_release_ms": 85.798,
+        "last_release_ms": 1336.632,
+        "idle_ms": 652.179,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 41,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "produced_bytes": 33710824,
+        "taken_bytes": 33710824,
+        "saver": []
+      },
+      {
+        "scenario": "debris",
+        "viewport": "(3456, 2168)",
+        "worker_limit": -1,
+        "startup_ms": 863.2,
+        "wall_s": 10.186,
+        "fps": 59.99,
+        "frame_ms": [
+          16.653,
+          18.5,
+          20.004,
+          26.039,
+          26.039
+        ],
+        "gpu_ms": [
+          5.556,
+          8.384,
+          8.764,
+          8.817,
+          8.817
+        ],
+        "active_p99_ms": 20.004,
+        "first_motion_ms": 183.781,
+        "first_release_ms": 168.186,
+        "last_release_ms": 2054.423,
+        "idle_ms": 1352.94,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 22,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 39,
+          "support_cuts": 20,
+          "waves": 2
+        },
+        "produced_bytes": 40698776,
+        "taken_bytes": 40698776,
+        "saver": []
+      }
+    ],
+    "Android baseline": [
+      {
+        "scenario": "collapse",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15186.0,
+        "wall_s": 10.649,
+        "fps": 19.25,
+        "frame_ms": [
+          35.72,
+          131.155,
+          218.096,
+          294.466,
+          294.466
+        ],
+        "gpu_ms": [
+          31.25,
+          36.667,
+          45.525,
+          73.669,
+          73.669
+        ],
+        "active_p99_ms": 294.466,
+        "first_motion_ms": 4502.621,
+        "first_release_ms": 4502.621,
+        "last_release_ms": 7645.693,
+        "idle_ms": 4797.087,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 39,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 59238912,
+        "taken_bytes": 33576960,
+        "saver": [
+          null,
+          null
+        ]
+      },
+      {
+        "scenario": "debris",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15000.0,
+        "wall_s": 10.571,
+        "fps": 21.0,
+        "frame_ms": [
+          35.971,
+          111.232,
+          151.086,
+          187.695,
+          187.695
+        ],
+        "gpu_ms": [
+          30.148,
+          37.395,
+          57.899,
+          60.697,
+          60.697
+        ],
+        "active_p99_ms": 178.58,
+        "first_motion_ms": 4967.91,
+        "first_release_ms": 4780.215,
+        "last_release_ms": 7557.06,
+        "idle_ms": 5775.172,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 7,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 115869696,
+        "taken_bytes": 62020224,
+        "saver": [
+          null,
+          null
+        ]
+      },
+      {
+        "scenario": "edit",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15017.5,
+        "wall_s": 8.178,
+        "fps": 31.79,
+        "frame_ms": [
+          32.274,
+          55.09,
+          65.971,
+          103.15,
+          103.15
+        ],
+        "gpu_ms": [
+          25.624,
+          33.469,
+          35.085,
+          43.048,
+          43.048
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 250.307,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "cuts": 15,
+          "repairs": 15
+        },
+        "produced_bytes": 27945600,
+        "taken_bytes": 27945600,
+        "saver": [
+          null,
+          null
+        ]
+      },
+      {
+        "scenario": "explore",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15034.8,
+        "wall_s": 8.028,
+        "fps": 32.39,
+        "frame_ms": [
+          32.6,
+          44.941,
+          53.576,
+          61.39,
+          61.39
+        ],
+        "gpu_ms": [
+          30.59,
+          33.453,
+          35.007,
+          36.784,
+          36.784
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": [
+          null,
+          null
+        ]
+      },
+      {
+        "scenario": "save",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15021.8,
+        "wall_s": 8.269,
+        "fps": 29.63,
+        "frame_ms": [
+          33.787,
+          45.11,
+          63.673,
+          69.078,
+          69.078
+        ],
+        "gpu_ms": [
+          29.213,
+          30.324,
+          34.563,
+          39.398,
+          39.398
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 490.23,
+        "moving_edit_ms": null,
+        "save_ms": 74.325,
+        "work": {
+          "cuts": 8,
+          "loads": 8,
+          "saves": 8
+        },
+        "produced_bytes": 21184512,
+        "taken_bytes": 21184512,
+        "saver": [
+          null,
+          null
+        ]
+      },
+      {
+        "scenario": "stream",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15012.3,
+        "wall_s": 8.013,
+        "fps": 34.32,
+        "frame_ms": [
+          30.535,
+          41.051,
+          64.863,
+          76.609,
+          76.609
+        ],
+        "gpu_ms": [
+          25.845,
+          28.57,
+          30.915,
+          32.048,
+          32.048
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": [
+          null,
+          null
+        ]
+      }
+    ],
+    "Android baseline fixed": [
+      {
+        "scenario": "debris5",
+        "viewport": "(2340, 1080)",
+        "worker_limit": null,
+        "startup_ms": 15009.9,
+        "wall_s": 12.184,
+        "fps": 17.81,
+        "frame_ms": [
+          38.871,
+          161.91,
+          244.463,
+          281.988,
+          281.988
+        ],
+        "gpu_ms": [
+          31.447,
+          38.611,
+          57.422,
+          63.112,
+          63.112
+        ],
+        "active_p99_ms": 281.988,
+        "first_motion_ms": 5904.7,
+        "first_release_ms": 5904.7,
+        "last_release_ms": 9158.552,
+        "idle_ms": 7306.74,
+        "edit_ms": null,
+        "moving_edit_ms": 250.191,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 114796800,
+        "taken_bytes": 56958336,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      }
+    ],
+    "Android Jolt": [
+      {
+        "scenario": "collapse",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 17949.1,
+        "wall_s": 8.012,
+        "fps": 27.83,
+        "frame_ms": [
+          33.941,
+          57.8,
+          98.446,
+          124.994,
+          124.994
+        ],
+        "gpu_ms": [
+          28.738,
+          32.703,
+          41.578,
+          42.861,
+          42.861
+        ],
+        "active_p99_ms": 98.965,
+        "first_motion_ms": 1260.834,
+        "first_release_ms": 1260.834,
+        "last_release_ms": 4846.888,
+        "idle_ms": 2785.277,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 35,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 14972844,
+        "taken_bytes": 14972844,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "debris",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 17850.9,
+        "wall_s": 8.016,
+        "fps": 24.83,
+        "frame_ms": [
+          35.43,
+          76.939,
+          108.105,
+          116.131,
+          116.131
+        ],
+        "gpu_ms": [
+          29.465,
+          40.182,
+          49.933,
+          66.277,
+          66.277
+        ],
+        "active_p99_ms": 108.105,
+        "first_motion_ms": 843.644,
+        "first_release_ms": 843.644,
+        "last_release_ms": 4932.1,
+        "idle_ms": 3308.042,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 19,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 37,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 25250776,
+        "taken_bytes": 25250776,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "debris5",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 18553.1,
+        "wall_s": 8.003,
+        "fps": 24.49,
+        "frame_ms": [
+          36.177,
+          81.731,
+          112.591,
+          115.156,
+          115.156
+        ],
+        "gpu_ms": [
+          30.873,
+          36.63,
+          43.376,
+          48.379,
+          48.379
+        ],
+        "active_p99_ms": 112.591,
+        "first_motion_ms": 807.72,
+        "first_release_ms": 750.621,
+        "last_release_ms": 4919.442,
+        "idle_ms": 3041.012,
+        "edit_ms": null,
+        "moving_edit_ms": 83.696,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 33,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 17352160,
+        "taken_bytes": 17352160,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "edit",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 17799.2,
+        "wall_s": 8.078,
+        "fps": 35.78,
+        "frame_ms": [
+          26.662,
+          50.26,
+          56.86,
+          61.212,
+          61.212
+        ],
+        "gpu_ms": [
+          22.849,
+          28.191,
+          32.204,
+          32.463,
+          32.463
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 112.397,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "cuts": 34,
+          "repairs": 33
+        },
+        "produced_bytes": 31104288,
+        "taken_bytes": 31104288,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "explore",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 18004.6,
+        "wall_s": 8.013,
+        "fps": 38.19,
+        "frame_ms": [
+          22.833,
+          33.947,
+          35.933,
+          38.812,
+          38.812
+        ],
+        "gpu_ms": [
+          23.235,
+          27.878,
+          28.794,
+          31.367,
+          31.367
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "save",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 17945.8,
+        "wall_s": 8.379,
+        "fps": 30.67,
+        "frame_ms": [
+          33.325,
+          47.91,
+          59.346,
+          68.482,
+          68.482
+        ],
+        "gpu_ms": [
+          28.375,
+          29.443,
+          33.649,
+          34.274,
+          34.274
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": 277.144,
+        "moving_edit_ms": null,
+        "save_ms": 69.737,
+        "work": {
+          "cuts": 11,
+          "loads": 11,
+          "saves": 11
+        },
+        "produced_bytes": 22159104,
+        "taken_bytes": 22159104,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      },
+      {
+        "scenario": "stream",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 17920.1,
+        "wall_s": 8.0,
+        "fps": 42.0,
+        "frame_ms": [
+          22.637,
+          33.283,
+          34.593,
+          41.412,
+          41.412
+        ],
+        "gpu_ms": [
+          20.624,
+          24.577,
+          26.713,
+          27.578,
+          27.578
+        ],
+        "active_p99_ms": null,
+        "first_motion_ms": null,
+        "first_release_ms": null,
+        "last_release_ms": null,
+        "idle_ms": null,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {},
+        "produced_bytes": 0,
+        "taken_bytes": 0,
+        "saver": [
+          "OFF",
+          "OFF"
+        ]
+      }
+    ],
+    "Android Jolt saver": [
+      {
+        "scenario": "collapse",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 23599.8,
+        "wall_s": 8.983,
+        "fps": 23.16,
+        "frame_ms": [
+          37.729,
+          73.09,
+          105.686,
+          186.841,
+          186.841
+        ],
+        "gpu_ms": [
+          31.9,
+          37.565,
+          44.37,
+          48.849,
+          48.849
+        ],
+        "active_p99_ms": 114.694,
+        "first_motion_ms": 1539.401,
+        "first_release_ms": 1539.401,
+        "last_release_ms": 5981.433,
+        "idle_ms": 4079.073,
+        "edit_ms": null,
+        "moving_edit_ms": null,
+        "save_ms": null,
+        "work": {
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 36,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 14620380,
+        "taken_bytes": 14620380,
+        "saver": [
+          "ON",
+          "ON"
+        ]
+      },
+      {
+        "scenario": "debris5",
+        "viewport": "(2340, 1080)",
+        "worker_limit": 1,
+        "startup_ms": 23399.4,
+        "wall_s": 8.809,
+        "fps": 22.02,
+        "frame_ms": [
+          38.717,
+          84.468,
+          122.182,
+          147.65,
+          147.65
+        ],
+        "gpu_ms": [
+          30.916,
+          37.583,
+          47.865,
+          49.426,
+          49.426
+        ],
+        "active_p99_ms": 122.182,
+        "first_motion_ms": 1294.253,
+        "first_release_ms": 1294.253,
+        "last_release_ms": 5805.26,
+        "idle_ms": 4104.694,
+        "edit_ms": null,
+        "moving_edit_ms": 106.542,
+        "save_ms": null,
+        "work": {
+          "debris_hits": 5,
+          "peak_bodies": 58,
+          "peak_collapsed": 58,
+          "peak_moving": 38,
+          "support_cuts": 10,
+          "waves": 1
+        },
+        "produced_bytes": 16793752,
+        "taken_bytes": 16793752,
+        "saver": [
+          "ON",
+          "ON"
+        ]
+      }
+    ]
+  },
+  "interaction": {
+    "Mac baseline": {
+      "cut_ms": 20.396,
+      "repair_ms": 23.547,
+      "save_ms": 49.711,
+      "matched": 16,
+      "saved": 16,
+      "overlap_frames": 13,
+      "ray_hits": 13,
+      "max_overlap_ms": 19.5,
+      "streaming": {
+        "far_ms": 116.33,
+        "loads": 876,
+        "meshes": 340,
+        "return_ms": 417.034,
+        "unloads": 1794
+      }
+    },
+    "Mac Jolt": {
+      "cut_ms": 20.226,
+      "repair_ms": 30.258,
+      "save_ms": 50.02,
+      "matched": 16,
+      "saved": 16,
+      "overlap_frames": 8,
+      "ray_hits": 8,
+      "max_overlap_ms": 33.696,
+      "streaming": {
+        "far_ms": 115.611,
+        "loads": 876,
+        "meshes": 340,
+        "return_ms": 383.602,
+        "unloads": 1794
+      }
+    },
+    "Mac GodotPhysics3D": {
+      "cut_ms": 18.655,
+      "repair_ms": 37.706,
+      "save_ms": 49.343,
+      "matched": 16,
+      "saved": 16,
+      "overlap_frames": 8,
+      "ray_hits": 8,
+      "max_overlap_ms": 43.227,
+      "streaming": {
+        "far_ms": 81.722,
+        "loads": 876,
+        "meshes": 340,
+        "return_ms": 368.528,
+        "unloads": 1722
+      }
+    },
+    "Android baseline": {
+      "cut_ms": 67.371,
+      "repair_ms": 113.385,
+      "save_ms": 178.614,
+      "matched": 16,
+      "saved": 16,
+      "overlap_frames": 19,
+      "ray_hits": 19,
+      "max_overlap_ms": 138.681,
+      "streaming": {
+        "far_ms": 415.054,
+        "loads": 840,
+        "meshes": 304,
+        "return_ms": 2636.447,
+        "unloads": 1656
+      }
+    },
+    "Android Jolt": {
+      "cut_ms": 71.583,
+      "repair_ms": 72.713,
+      "save_ms": 118.156,
+      "matched": 16,
+      "saved": 16,
+      "overlap_frames": 15,
+      "ray_hits": 15,
+      "max_overlap_ms": 62.0,
+      "streaming": {
+        "far_ms": 262.493,
+        "loads": 840,
+        "meshes": 304,
+        "return_ms": 2701.199,
+        "unloads": 1728
+      }
+    }
+  }
+}

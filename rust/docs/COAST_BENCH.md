@@ -179,15 +179,19 @@ hides. The legacy route takes no cap: the harness refuses the combination.
 
 ### Motion window for collapse and debris
 
-The driver measures at least three seconds after the first body appears,
-including during drain. It used to permit an immediate reset after a
-slow publication. Compare builds with the same observation window and
-report how many waves ran. A fixed amount of time can cover a different
-number of cuts on different devices.
+The driver measures at least three seconds after the last observed
+structural release, including during drain. Copy the same workload to
+both builds. Report wave, support cut and accepted debris edit counts.
+An earlier release gives the continuous workload more time to edit
+moving objects. Use the additional `debris5` case to control that count.
 
 - `timings_ms.first_release` runs from the first cut request to the first
-  observed moving-body publication. Before coordinated activation this
-  could represent just one of the ten inputs.
+  observed body publication. Independent supports can release separately.
+- `first_motion` ends at the first sampled displacement over 1 mm of a
+  member centre relative to its original source pose. This samples game
+  transforms before presentation. It excludes display scanout latency.
+- `last_release` uses the district's cumulative fragment count. This
+  includes secondary structural releases even if other members retired.
 - `timings_ms.active_debris_frame` contains frame intervals while the
   district has active bodies. It includes bodies that have gone to sleep.
 - `collapse_to_idle` tracks completion of the edit pipeline. Rigid bodies
@@ -195,6 +199,26 @@ number of cuts on different devices.
 - `fortress.handoff.max_swap_us` times the collider swap and bookkeeping.
   Later notifications, the physics step and rendering are excluded.
   Keep the end-to-end frame timings beside it.
+
+### Interact with the world during a collapse
+
+Use the real demo, an isolated save and a rendered viewport for timings.
+The route walks, aims, cuts terrain, breaks supports, repairs terrain
+while fragments move, requests a save during publication, travels out
+of range and returns. It checks the reloaded state in a new scene.
+
+```sh
+godot --path demo --fullscreen --max-fps 60 --script res://tools/world_interaction_check.gd -- --profile=high
+python3 scripts/check-android-world.py --keystore ~/.android/debug.keystore \
+    --profile low --output target/measure/android-world
+```
+
+The desktop script prints `WORLD_INTERACTION_JSON`. The Android runner
+exports a temporary package, verifies the complete report from the log,
+writes `world.json` and removes that package. Supply `--godot`, `--template`,
+`--library` and `--serial` as needed. Check `metrics.busy_and_moving` for
+overlap. The camera can point away from the test ground during travel.
+Compare the number of hits in the same interval on both builds.
 
 ## Android
 
@@ -228,6 +252,11 @@ which reports no memory to the game. `--cooldown` is the wait between two
 trials, 45 seconds by default. The runner refuses a device that is asleep,
 locked, or has another app in front of it, and keeps its screen on while
 the batch runs.
+
+Check `run.before` and `run.after` for `low_power` (the setting) and
+`battery_saver` (the live policy where the device reports it). An empty
+value means unknown. Keep power-saving and normal trials separate.
+The runner does not switch power profiles.
 
 The display of a device keeps its VSync on whatever the run asks. The frame
 times are multiples of the interval of the display and there is no uncapped
@@ -966,6 +995,7 @@ collection. Never convert these numbers into a graphics benchmark.
 | `edit` | Repeated cuts and restorations at the centre of NorthWall1. Requests run at up to 20 Hz and wait for the actor's changed signal and a subsequent frame. Each cut must remove material and each restoration must recover the initial solid count. |
 | `collapse` | Issues ten structural cuts in the same frame against tower, bridge and curtain foundations. Measures the first second of impact separately from settling and can repeat after the live queues drain and the fortress resets. Requires structural loss and rigid body motion. |
 | `debris` | Staggers the same cuts by 140 ms, then raycasts and cuts live fragments. Checks secondary hits, motion and at least 24 active fragments, or the configured pool limit if lower. A support that is still rebuilding the impact of an earlier fragment is waited for, for at most two seconds in all. |
+| `debris5` | Opt-in comparison. Staggers the ten supports as above, requires exactly five sequential debris edits in one wave, and keeps the same minimum active load. `debris_edit_to_next_frame` measures acceptance to the frame that observes the end of the pending edit, including retirement. Target geometry and trajectories can vary. |
 | `save` | Cuts a wall and calls the normal terrain and sidecar save. Clears the fortress, reopens the committed sidecar from disk, reloads the fortress and checks the wall's remaining solid count and mesh mode. Requires two complete cycles. This measures a live fortress reload. Use the separate restart checks for terrain persistence across processes. |
 | `endurance` | Loops between six seconds of edits and a 24-second flight that crosses the streaming boundary and returns. Requires edits, repairs, travel and terrain unloads. Compare memory, object counts and queues at matching points in successive loops; [endurance-growth.py](../scripts/endurance-growth.py) judges a report. |
 

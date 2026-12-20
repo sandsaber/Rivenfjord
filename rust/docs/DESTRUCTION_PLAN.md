@@ -17,9 +17,9 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**The stage 2 desktop motion and ownership checks passed on both
-backends.** See the [stage 2 measurements](CASTLE_HANDOFF.md) for
-the Android result and remaining risks. The [stage 1 report](CASTLE_CONTACT.md)
+**Stage 2.1 is still open on mobile.** Start with the [new measurements
+and continuation notes](GOAL_2_1.md). The [stage 2 report](CASTLE_HANDOFF.md)
+records the earlier queue and activation behaviour. The [stage 1 report](CASTLE_CONTACT.md)
 retains the independent baseline. Keep the 64-member pool limit and the
 original movement gates.
 
@@ -62,6 +62,7 @@ cannot complete.
 | 1a | Live ground contact for a single footing | Test solid, open, tunnel, stale, save and restored states. |
 | 1b | Contact geometry for adjacent masonry | Compare isolated tower, full walls and remaining interpenetration. |
 | 2 | Connected handoff and bounded capacity | Stages 1a and 1b. Require the system-level motion gates and a full-pool recovery test. |
+| 2.1 | Response under mixed load | Preserve stage 2. Check active movement, world edits, streaming and saves on Android and at desktop display resolution. |
 | 3 | Physical material IDs and sparse reactions | Initial properties in parallel with 1. Stable external IDs before saves or packs use a seventh material. |
 | 4 | Loads and failure paths | Stable groups and material identities. Validate beam, arch and tower fixtures. |
 | 5 | Presentation and responsiveness | Stable physics and a baseline visual trace. Keep a separate render gate. |
@@ -72,13 +73,14 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-1. Prioritize visible response and sustained simulation on the Galaxy A16.
-   Preserve the three-second window with active debris. Separate time in
-   physics, tile installation, Godot uploads and rendering. Repeat all
-   motion checks for any change to shape budgets or solver settings.
-2. Stage independent components earlier where they share no supporting
-   contacts. A quick response to the first brush must preserve atomic
-   handoff of the entire affected group, including stale-result checks.
+1. Trace the time from the first input through ground residency, contact
+   preview, actor readiness and the first visible motion on the A16.
+   Independent support paths now publish separately. Test any prefetch
+   policy on approach, on a fast crossing and when leaving without editing.
+2. Measure solver jobs, rendering and terrain competition over consecutive
+   physics ticks. Recheck Android thread limits on a second class of device
+   and include startup time. Keep `debris` and `debris5` as separate loads.
+   Retry with power saving and repeat the mixed route from an empty save.
 3. Investigate smaller joint failures. Currently a sufficiently strong
    impact or an edit separates every member of that assembly. Retain the
    surviving bonds and compare material and momentum after another edit.
@@ -220,6 +222,26 @@ Exit when the original six and ten cuts meet the motion gates and no
 measured group spends a physics step with both generations colliding or
 neither one present. Confirm identical topology with one and
 many workers. Solver trajectories may differ within measured tolerances.
+
+### 2.1. Responsiveness while the world remains editable
+
+The [implementation report](GOAL_2_1.md) includes what worked, failed
+experiments and reproduction steps. Use the same input routes, renderer,
+resolution, profile, body capacity, physics ticks and observation window
+on both sides. Check full-screen Metal and physical Android separately.
+
+- Aim for at least 30 FPS, p99 at most 50 ms and first measured movement
+  within 500 ms on the A16. Keep the final three seconds of each release
+  wave, including drain time. Report the active-body window as well.
+- Repeat all 60 motion checks across Jolt and Godot Physics. Require
+  material balance, coverage, unchanged movement limits and a zero-tick
+  generation swap. Keep adverse trials in the report.
+- Require successful camera motion, picking, terrain edits, streamed
+  departure and return, queued save and live reloaded debris. Measure
+  these operations during a collapse and on their own.
+- Keep sparse terrain and object-local fields. Reconsider storage only
+  after a measured bottleneck, independent review and a comparison with
+  the CPU reference on the same edits. Preserve standalone operation.
 
 ### 3. Material catalogue and sparse element state
 
