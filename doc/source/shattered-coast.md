@@ -5,7 +5,12 @@
 Walk from a cave to the upper court, cut through a wall and take a pier out
 of the bridge. The 175 structural pieces start as ordinary meshes. The first
 edit turns the target into a voxel field. The rest of the fortress can keep
-its original geometry.
+its original geometry. The yard near the cabin adds ten separate
+pieces. Press **P** to visit.
+
+The stone towers have solid twelve-sided shafts. The shutters decorate
+the outside. A shaft, gallery, posts and roof each have their own
+support relationships. There is open space between the upper posts.
 
 ## Find the fortress
 
@@ -138,7 +143,7 @@ accounts for off-centre weight and local material strength.
 
 Moving pieces have [convex or compound collision](physics_collision.md#rigid-debris),
 gravity, rotation and a finite lifetime. You can cut them again with a
-sphere. Restoring a static wall changes its own field. It does not
+sphere or strike them again with the middle button. Restoring a static wall changes its own field. It does not
 recall pieces already in flight.
 The pool defaults to 64 bodies and a 90-second lifetime. Impacts require
 space for the entire batch. An ordinary brush cut can still retire

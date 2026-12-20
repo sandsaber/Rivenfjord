@@ -10,6 +10,11 @@ Middle-click the stone to knock pieces loose. Scroll to change the radius.
 Press **7** for the [dry and wet timber comparison](shattered-coast.md#heat-a-timber-wall).
 Use **T** for heat and **Y** for water on fixed wooden panels.
 
+Press **P** for the timber yard. Middle-click a crate, then middle-click
+a loose fragment. Aim at the posts with a 1.3 m brush. Ignite both with
+**G** and put one out with **Y**. Cut the last support with the left
+button.
+
 ## Language
 
 The demo opens in English on first launch. Press **Esc** or **F1** to
@@ -109,7 +114,10 @@ Press **3** to enter the cave and **L** to toggle the lamp. Follow the
 crystals towards daylight. Use the same buttons on rock to remove or add
 ground. If a brush reaches unloaded blocks, approach the surface and try
 again. The [terrain tool](editing.md) edits the signed distance field.
-The demo also clears vegetation around each brush stroke.
+Small disconnected islands settle one grid step at a time when the
+whole search window and a landing beneath the island are loaded. The
+demo clears vegetation around the brush. Left-click a tree or boulder
+directly to remove it. Felled trunks fall briefly. The clearing persists.
 
 ![Blue crystals beside the cave passage leading to a skylight](images/light.webp)
 
@@ -122,7 +130,7 @@ Close the game before backing up the whole folder.
 
 [Region files](streams.md) store terrain changes. Two alternating JSON
 files store the camera, cabin edits, removed vegetation, sound setting and
-[fortress changes](shattered-coast.md#leave-and-return).
+[fortress changes](shattered-coast.md#leave-and-return), including yard edits and active fires.
 The game chooses the newest valid metadata file. This fallback covers
 metadata only. Region writes have their own lifetime.
 

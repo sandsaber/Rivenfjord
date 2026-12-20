@@ -17,12 +17,13 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 5 adds interpolated debris, visible strain and impact feedback.**
+**Stage 6 connects world damage, timber fires and persistent terrain edits.**
+See the [interaction recording, coverage and limits](WORLD_DAMAGE.md).
+Stage 5 adds interpolated debris, visible strain and impact feedback.
 See the [pixel tests, recording and remaining frame outliers](PRESENTATION.md).
 Stage 4 covers [eccentric loads and seeded fracture paths](STRESS.md).
 The [material catalogue](MATERIALS.md) covers heating, wetting,
-charring and repairing timber. The next gameplay checkpoint is
-stage 6. Stage 2.1 tuning has stopped.
+charring and repairing timber. Stage 2.1 tuning has stopped.
 The A16 frame and first movement targets remain unmet. Resume tuning for a
 reproducible gameplay problem or a measured regression. See the [source projection
 and frame measurements](SURFACE.md), [moving edit and
@@ -85,10 +86,11 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For stage 6, start with the target and capability checks for the cabin,
-terrain, fortress and moving debris. Preserve the pixel checks across
-moving edits and reuse. Keep the beam, arch, repair and seeded two-tower
-checks in the regression suite.
+For stage 7, profile the latency from an edit to first movement while
+the player keeps moving. Measure the cold and repeated cases separately.
+Retain the world damage, moving edit, beam, arch, repair and seeded tower
+checks. Start with one measured bottleneck and keep the voxel reference
+path for comparison.
 Keep [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
 independent of the client solver. The current server example still
 delegates rigid simulation to the host.
@@ -364,7 +366,11 @@ below without increasing physical drift.
 
 ### 6. Destruction across the world
 
-Depends on 2–5. Expand by interaction type, with one measured scene per type.
+The [first playable pass](WORLD_DAMAGE.md) covers the ownership and
+save gate below. Small terrain islands settle in the SDF. Free rigid
+terrain, granular piles, fire crossing between objects and general
+imported-scene targeting remain extensions. Keep the following design
+targets for those follow-ups.
 
 1. Unify targeting for terrain, the cabin and fortress, imported objects,
    moving debris, props and foliage. Publish the exact capability of each

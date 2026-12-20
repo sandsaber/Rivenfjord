@@ -138,12 +138,14 @@ line; to measure it, use the
 | Space | Jump on foot |
 | Left / right mouse | Remove / add material at the reticle |
 | Scroll wheel | Change brush radius |
-| Middle click | Strike a fortress piece and release physical fragments |
+| Middle click | Strike a structure or loose fragment, dig ground, cut the cabin or clear a plant |
+| P | Visit the timber yard |
+| G | Ignite a fixed wooden part |
 | 0 / 1 / 2 / 3 / 4 | Overview / cabin / jetty / cave / summit |
 | 5 / 6 / 7 / 8 / 9 | Fortress overlook / bridge / hall / north wall / harbour |
 | V / B | Switch Smooth and Cubes / cycle sphere, box, capsule and mesh stamp |
 | C / R | Cycle build materials / toggle restoration with the left button |
-| T / Y | Heat / wet a fixed wooden part of the fortress |
+| T / Y | Heat timber / wet timber and put out a local fire |
 | L / M | Toggle lamp / mute |
 | H / F3 | Hide the interface / show live statistics |
 | F5 | Save |
@@ -163,10 +165,16 @@ consistently wound solid spanning at most 85 cells on its longest
 axis. Triangle surfaces can meet along material seams. Features thinner
 than one cell can vanish. Colour comes from the lodge palette. Skinned animation, automatic material transfer, structural
 collapse and debris simulation are outside this example. The jetty, boat and
-crystals are scenery. The deck is walkable. Foliage is visual and clears
-around edits. Water is animated and supports swimming, without a fluid solver.
+crystals are scenery. The deck is walkable. Left-click to fell a tree or
+clear a boulder. Grass clears around terrain edits. Water is animated and supports swimming, without a fluid solver.
 
 ## Shattered Coast
+
+Press **P** to visit the timber yard. Middle-click a crate, then hit a
+loose piece with the same button. Try **G** on the two posts with a
+1.3 m brush. Press **Y** on one flame before the wood burns through.
+Cut the surviving post to drop the lintel.
+Read the [limits and test results](../docs/WORLD_DAMAGE.md).
 
 Press **8** to face the north wall. Aim at the stone between two windows,
 scroll to set the radius and **middle-click** to knock material loose.
@@ -178,7 +186,8 @@ is full, the impact leaves the wall intact. Left-click for a clean cut.
 Press **V** to switch between Smooth and Cubes.
 Press **R** and left-click an edge to restore the original material within
 your brush. Right-click adds the selected material. These controls apply
-to the fortress. The terrain and the original cabin retain their own tools.
+to the fortress and timber yard. The terrain and the original cabin
+retain their own tools.
 
 Press **7** and fly up to a cedar panel beside the entrance to the hall.
 Press **T** twice at the same spot. The surface darkens, loses mass and

@@ -264,7 +264,14 @@ The pool keeps at most eight pending targets, retains the strongest
 queued hit per target and submits one automatic fracture at a time.
 Busy targets and hits that cannot fit the body budget can be skipped.
 `secondary_hit(source_id, target_id, generation)` reports a published
-fracture. Ordinary rigid-body contacts continue after the depth limit.
+fracture on a fixed actor. Ordinary rigid-body contacts continue after the depth limit.
+
+The demo also sets the pool's `surface_hit` callable. This opts into
+secondary strikes on other moving members and heavy impacts on the
+ground and cabin. A separate queue retains the strongest report for
+each pair of physical bodies per physics tick. Moving splits report
+their net additional body count through `moving_split`. See the
+[world damage limits](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/WORLD_DAMAGE.md).
 
 The fortress projects each member's weight and the loads above it onto
 surviving contact patches. For a beam on two supports, moving the load
@@ -541,7 +548,9 @@ and preserves existing damage. Restoration clears both. Stone and other
 nonreactive materials ignore these pulses.
 
 The low-level `RivenVolume.edit` uses its material argument as the
-substrate for operations 3 and 4. A construction override takes
+substrate for operations 3, 4 and 5. Operation 5 consumes only charred
+wood in the brush. The demo schedules local pulses and saves the fire
+clock per fixed member. A construction override takes
 precedence. `material_at(local_point, substrate)` resolves the material
 at a hit. `stats().element_samples` counts stored element states.
 The add-on reads old `RVD1` deltas and writes `RVD2` with the material
@@ -920,6 +929,7 @@ extension. The import check loads an external Blender-exported GLB with
 ```sh
 bash rust/demo/start.sh --headless --script res://tools/fracture_check.gd
 bash rust/demo/start.sh --headless --script res://tools/debris_check.gd
+bash rust/demo/start.sh --headless --script res://tools/world_damage_check.gd
 bash rust/demo/start.sh --headless --script res://tools/impact_check.gd
 bash rust/demo/start.sh --headless --script res://tools/damage_check.gd
 bash rust/demo/start.sh --headless --script res://tools/load_check.gd

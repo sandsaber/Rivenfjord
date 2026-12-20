@@ -10,8 +10,9 @@ The charred patch is lighter and weaker. On fresh timber press **Y**
 first. The first heat pulse dries it. The next warms it and the third
 chars it. Cooling preserves damage. Restore with **R** and left-click.
 Use **C** to choose any of the seven construction materials. Applying
-heat and water from the demo is limited to fixed fortress pieces. The
-Rust operations also work on detached volumes.
+heat and water from the demo is limited to fixed fortress and yard
+pieces. The Rust operations also work on detached volumes. Press **G**
+for a [timed fire](WORLD_DAMAGE.md) on a dry beam and **Y** to put it out.
 
 | Local repair · 0.48 m radius | Support failure · 0.63 m radius |
 | --- | --- |
@@ -58,8 +59,8 @@ IDs and a small JSON document. The runtime has no Tony dependency.
   receive records in a persistent ordered map. One operation can change
   at most 65,536 states and the volume can retain that many. Limits
   are checked before writes. No frame callback advances idle reactions.
-  No stochastic process, fire propagation, fluid transport or global
-  temperature field is enabled. Identical event order gives identical
+  The demo schedules two follow-up brushes per local fire. The core
+  has no autonomous spread, fluid transport or global temperature field. Identical event order gives identical
   results independent of worker timing.
 - A mixed section starts from cached original counts and adjusts them
   from modified pages and sparse damage. Body mass and moments use the
