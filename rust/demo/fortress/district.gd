@@ -22,6 +22,11 @@ var _graph := Structure.new()
 var _terrain: WeakRef
 # Layout 1 keeps the original meshes so existing volume deltas still match.
 var _layout := 2
+# Bounded lookahead for a player who stays near a structure. Actual
+# ground requests and moving pieces keep their own residency guarantees.
+var _nearby: Array[String] = []
+var _approach := Vector3.INF
+var _approach_at := -1
 var _collision_viewers: Dictionary[Vector3i, VoxelViewer] = {}
 var _ground_edits := {}
 var _pieces := {}
@@ -167,7 +172,7 @@ func publication_materials() -> Array:
 # Keep collision residency independent of the camera. Share a small set
 # of collision-only viewers across the district, including sleeping bodies.
 func _track_ground() -> void:
-	if not _terrain or (_pending.is_empty() and debris.active_count() == 0 and _collision_viewers.is_empty()):
+	if not _terrain or (_nearby.is_empty() and _pending.is_empty() and debris.active_count() == 0 and _collision_viewers.is_empty()):
 		return
 	var terrain := _terrain.get_ref() as VoxelLodTerrain
 	if not terrain:
@@ -175,7 +180,7 @@ func _track_ground() -> void:
 	var local := terrain.global_transform.affine_inverse()
 	var needed := {}
 	if _resident:
-		for id: String in _pending:
+		for id: String in _pending.keys() + _nearby:
 			var part := actor(id)
 			if is_instance_valid(part) and part.ground:
 				# Keep the entire footing and its SDF halo inside the finest LOD.
@@ -816,7 +821,40 @@ func reset() -> void:
 	restore({})
 
 
+# Defer optional viewers during a flyby. Reuse the same cells as a cut
+# and keep their demand independent of any currently falling objects.
+func _approach_ground(eye: Vector3, now: int) -> void:
+	if not _resident or _restoring or _loading_error or eye.distance_squared_to(CENTER) > 108.0 * 108.0:
+		_nearby.clear()
+		_approach = Vector3.INF
+		_approach_at = -1
+		return
+	# Wait until the eye stays within one metre. Once installed, keep
+	# the same cells through small steps to avoid repeated LOD changes.
+	var radius := 1.0 if _approach_at >= 0 else 8.0
+	if eye.distance_squared_to(_approach) >= radius * radius:
+		_approach = eye
+		_approach_at = now + 350
+		_nearby.clear()
+		return
+	if _approach_at < 0 or now < _approach_at or is_busy():
+		return
+	_approach_at = -1
+	var candidates := []
+	for i in _graph.foundations:
+		var id: String = _graph.ids[i]
+		var piece: MeshInstance3D = _pieces[id]
+		var distance := piece.global_position.distance_squared_to(eye)
+		if distance <= 52.0 * 52.0 and not _graph.is_gone(id):
+			candidates.append([distance, id])
+	candidates.sort_custom(func(a, b): return a[0] < b[0])
+	for i in mini(3, candidates.size()):
+		_nearby.append(candidates[i][1])
+
+
 func stream(eye: Vector3) -> void:
+	if _terrain and OS.has_feature("android"):
+		_approach_ground(eye, Time.get_ticks_msec())
 	if is_busy() or _loading_error:
 		return
 	var distance := eye.distance_squared_to(CENTER)

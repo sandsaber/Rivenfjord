@@ -115,8 +115,12 @@ func _sweep_ground(state: PhysicsDirectBodyState3D) -> void:
 	_last_center = center
 	if previous.distance_squared_to(center) < 0.00000001:
 		return
-	_terrain_sweep.from = previous
-	_terrain_sweep.to = center
+	# A segment starting exactly on a one-sided triangle may miss it.
+	# Extend only the query, covering the previous clearance even if the
+	# contact solver has pushed the centre slightly through the surface.
+	var direction := previous.direction_to(center)
+	_terrain_sweep.from = previous - direction * 0.01
+	_terrain_sweep.to = center + direction * 0.001
 	var hit := state.get_space_state().intersect_ray(_terrain_sweep)
 	if hit.is_empty():
 		return

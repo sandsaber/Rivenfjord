@@ -2,11 +2,93 @@
 
 20 December 2026 · [Plan](DESTRUCTION_PLAN.md) · [Run data](benchmarks/castle-stage2-1.json) · [Protocol](COAST_BENCH.md)
 
-**Mobile work remains open.** The Galaxy A16 took 1.26 s to show
-movement after ten simultaneous cuts. The frame p99 fell to 98 ms.
+**Mobile work remains open.** The first pass cut the Galaxy A16 wait
+from 4.50 s to 1.26 s. The [follow-up](#collision-lookahead-and-ground-crossings)
+also measures terrain requests while walking and adverse solver outcomes.
 The targets are 500 ms, 50 ms and at least 30 FPS. Keep the 60 Hz
 physics step, 64-member pool, 128-shape budget, camera, cut geometry and
 display scale fixed while working on those gaps.
+
+## Collision lookahead and ground crossings
+
+The [first pass](#what-changed-in-d41f0220) is in `d41f0220`. This
+follow-up uses the same native libraries. The Android
+demo can request collision around up to three foundations within 52 m
+after the eye remains within 1 m for 350 ms. It keeps those cells through
+small steps and re-evaluates after 8 m. Actual edits and debris keep
+their own viewers. The request creates no visual viewer and cannot
+authorize a cut with missing or stale ground.
+
+| Final build | FPS | Frame p99 ms | First movement ms | Waves |
+| --- | ---: | ---: | ---: | ---: |
+| A16 ten cuts | 25.73 | 93.62 | 773 | 1 |
+| A16 five edits | 25.24 | 92.92 | 755 | 1 |
+| Fullscreen Mac ten cuts | 60.00 | 20.93 | 99 | 2 |
+| Fullscreen Mac five edits | 59.99 | 20.56 | 184 | 1 |
+| Fullscreen Mac continuous edits | 59.99 | 22.27 | 182 | 2 |
+
+These are the last individual Jolt trials. The A16 took 19.91 s to
+start in the simultaneous run. Five accepted edits had a 62.28 ms
+median latency. The two earlier lookahead probes reached 29.26 FPS
+over two waves and 26.17 FPS over one. Their first movement times
+were 952 and 1160 ms. Avoid treating the fastest result as sustained.
+The final phone recording used a different camera from the benchmark.
+It took 2.13 seconds to observe the first release while recording.
+All 561 video frames retain their original timestamps over 20.86 s,
+including the longest gap of 155 ms. The final Mac movie uses a fixed
+step, as in the first pass.
+
+One instrumented trial finished preparing all ten sources at 166 ms.
+All were waiting on ground until at least 438 ms. The prototype prefetched
+too eagerly. The controls below cover about 105 m on the same camera route.
+
+| A16 exploration | Blocks loaded | Blocks unloaded | Meshes built | FPS | Frame p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 724 | 264 | 340 | 32.39 | 53.58 |
+| First pass | 724 | 264 | 340 | 38.19 | 35.93 |
+| Rejected 8 m activation radius | 2524 | 2064 | 1372 | 35.57 | 42.86 |
+| 1 m activation radius | 724 | 264 | 340 | 43.11 | 37.42 |
+
+With the narrower trigger, the separate stream route ran at 38.75 FPS,
+p99 37.72 ms. The continuous debris run measured 22.68 FPS, p99
+116.19 ms, 862 ms to first motion and 24 accepted edits. The corresponding
+first-pass run accepted 19 edits. These two routes used the intermediate
+5 mm ground clearance. The two Android mixed probes recovered all 16 saved bodies
+and registered 16/16 and 17/17 hits during overlap. Save latency was
+110 and 124 ms. Return took 3.23 and 2.89 s, slower than the 2.64 s
+baseline. Investigate this cost before increasing the lookahead radius.
+The final Mac mixed check recovered 16/16 bodies on both backends.
+The battery table further down is for the first pass only.
+
+An occupied centre can already be slightly below a one-sided terrain
+triangle at the start of a solver step. The final sweep extends only the
+ray query by 10 mm behind the previous point and 1 mm beyond the current
+one. It keeps the original 1 mm separation, preserves tangential velocity
+and rejects hits beyond the movement. A fixture starting 3 mm inside
+the surface failed before the change on both backends. Both pass with
+the change, including the control that falls through a real opening.
+
+The follow-up motion matrix passed 30/30 on each backend, plus 3/3
+viewer departures each. Maximum first step, unexplained upward step
+and rise were 0.08374, 0.06807 and 0.20716 m on Jolt, and 0.04253,
+0.01035 and 0.22591 m on Godot Physics. **An additional 30 Godot
+Physics stress runs passed 29/30.** A SaltBase fragment rose 0.3408 m
+in the last ten-support case. Keep the 0.25 m gate and investigate the
+contact with the remaining static base. The last two rockfall modes
+passed on both backends. Earlier cascade misses remain relevant.
+
+The JSON retains the extra stress trials and discarded experiments.
+`stillGateG` caught late rail and timber ejections. `woodtrial`,
+`publG`, `stressG`, `skinGateG` and `targetedG` tested lower timber friction with
+different crossing guards. A long run ejected a wedged post by 47.47 m.
+`biasMatrix`, `tightG` and `radiusGate` tested contact bias and contact
+reuse settings. `actualG` and `actualExtra` tested 5 mm clearance with
+the original materials. These variants all remain disabled.
+`marginExtra` is the additional stress set with the retained settings.
+Trials with the same backend can follow different secondary impacts.
+The next step is to trace the forces on pinched posts and preserve
+surviving joints when the foundation fails. Avoid global solver changes
+or trajectory clamps based on these outliers.
 
 ## What changed in `d41f0220`
 
@@ -236,10 +318,9 @@ for cube faces. The smooth terrain and edited surfaces have extra
 constraints at seams, contacts and material boundaries. Keep the sparse
 voxel world and the existing Jolt integration while measuring the following.
 
-1. Trace the ten cold support jobs on the phone, including wait for
-   collision LOD, resource uploads, first accepted preview and first
-   motion. Try bounded lookahead only when approaching editable structures.
-   Record the cost of crossing the same region without hitting anything.
+1. Split time to first movement between terrain readiness, resource
+   uploads, preview and physics. Benchmark a moving player who cuts
+   immediately and another who stops first. Retain the crossing test.
 2. Compare one, two and automatic Godot workers with the same Rust pool
    sizes. Alternate runs on a cooled device and include startup, camera
    input and save latency. Capture physics ticks per displayed frame.

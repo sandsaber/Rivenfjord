@@ -75,13 +75,16 @@ cannot complete.
 
 1. Trace the time from the first input through ground residency, contact
    preview, actor readiness and the first visible motion on the A16.
-   Independent support paths now publish separately. Test any prefetch
-   policy on approach, on a fast crossing and when leaving without editing.
+   Independent support paths now publish separately. Android prepares
+   up to three nearby foundations after a short stop. Retain the 105 m
+   traversal check and measure startup and district return separately.
 2. Measure solver jobs, rendering and terrain competition over consecutive
    physics ticks. Recheck Android thread limits on a second class of device
    and include startup time. Keep `debris` and `debris5` as separate loads.
    Retry with power saving and repeat the mixed route from an empty save.
-3. Investigate smaller joint failures. Currently a sufficiently strong
+3. Replay the late SaltBase rise in the additional Godot Physics stress
+   set. Trace the contact impulse and angular velocity before changing
+   contact geometry. Investigate smaller joint failures. A sufficiently strong
    impact or an edit separates every member of that assembly. Retain the
    surviving bonds and compare material and momentum after another edit.
 4. Proceed with stable material IDs and the stage 3 catalogue. Keep

@@ -194,6 +194,46 @@ func _check_priority() -> void:
 	pool.clear()
 
 
+# Start just inside a one-sided terrain triangle, as can happen under
+# solver compression. A ray from the previous point alone misses it.
+func _check_ground_segment() -> void:
+	var floor_node := StaticBody3D.new()
+	floor_node.collision_layer = 16
+	var collider := CollisionShape3D.new()
+	var surface := ConcavePolygonShape3D.new()
+	surface.set_faces(PackedVector3Array([Vector3(-10, 0, -10), Vector3(10, 0, -10), Vector3(0, 0, 10)]))
+	collider.shape = surface
+	floor_node.add_child(collider)
+	root.add_child(floor_node)
+	var piece := Body.new()
+	piece.freeze = false
+	piece.gravity_scale = 0.0
+	piece.position = Vector3(0, -0.006, 0)
+	root.add_child(piece)
+	await physics_frame
+	await physics_frame
+	var state := PhysicsServer3D.body_get_direct_state(piece.get_rid())
+	_check(state != null, "direct state for a terrain crossing")
+	if state:
+		piece._terrain_sweep = PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, 16)
+		piece._terrain_sweep.hit_back_faces = false
+		piece._last_center = Vector3(0, -0.003, 0)
+		state.linear_velocity = Vector3(1, -0.2, 0)
+		piece._sweep_ground(state)
+		_check(state.transform.origin.y > 0.0 and state.transform.origin.y <= 0.006,
+			"shallow compression cannot cross the one-sided surface")
+		_check(state.linear_velocity.is_equal_approx(Vector3.RIGHT), "ground correction preserves sliding without a bounce")
+		var beyond := Transform3D(Basis.IDENTITY, Vector3(20, -0.006, 0))
+		state.transform = beyond
+		state.linear_velocity = Vector3.DOWN
+		piece._last_center = Vector3(20, 0.003, 0)
+		piece._sweep_ground(state)
+		_check(state.transform == beyond and state.linear_velocity == Vector3.DOWN,
+			"the crossing guard leaves genuine openings free")
+	piece.free()
+	floor_node.free()
+
+
 func _run() -> void:
 	create_timer(15.0).timeout.connect(func(): quit(2))
 	var stave := AABB(Vector3(-0.25, -2, 0.5), Vector3(0.5, 4, 0.5))
@@ -206,6 +246,7 @@ func _run() -> void:
 	corners[0] = corners[1]
 	_check(not Body._exact_source_box(corners).has_volume(), "retain the hull for a missing corner")
 	Engine.physics_ticks_per_second = 60
+	await _check_ground_segment()
 	root.add_child(pool)
 	pool.max_bodies = 2
 	pool.structural_bias = 0.05

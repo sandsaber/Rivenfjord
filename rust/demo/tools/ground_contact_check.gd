@@ -163,9 +163,37 @@ func _legacy_restore() -> void:
 			_check(base.snapshot().get("delta") == saved.objects.RavenBase.delta, "legacy delta changed")
 
 
+func _check_approach() -> void:
+	var eye := district.actor(FOOT).global_position
+	for step in 10:
+		district._approach_ground(eye + Vector3.RIGHT * (10 - step) * 1.25, step * 100)
+		_check(district._nearby.is_empty(), "walking past a footing pinned it")
+	district._approach_ground(eye, 1000)
+	district._approach_ground(eye, 1349)
+	_check(district._nearby.is_empty(), "a flyby allocated collision viewers")
+	district._approach_ground(eye, 1350)
+	district._track_ground()
+	_check(FOOT in district._nearby and district._nearby.size() <= 3,
+		"nearby foundations are missing or exceed the prefetch budget")
+	_check(district._collision_viewers.size() > 0 and district._collision_viewers.size() <= 3,
+		"unexpected collision demand from nearby foundations")
+	for pin in district._collision_viewers.values():
+		_check(pin.requires_collisions and not pin.requires_visuals, "lookahead requested a visual")
+	var retained := district._nearby.duplicate()
+	district._approach_ground(eye + Vector3.RIGHT * 3, 1400)
+	_check(retained == district._nearby, "a small step unpinned the same foundations")
+	district._approach_ground(eye + Vector3.RIGHT * 256, 1500)
+	district._track_ground()
+	_check(district._nearby.is_empty() and district._collision_viewers.is_empty(),
+		"leaving the area retained lookahead cells")
+	await process_frame
+	_check(await _wait_ready(), "terrain stalled after releasing lookahead cells")
+
+
 func _run() -> void:
 	_setup(false)
 	if await _wait_ready():
+		await _check_approach()
 		await _check_live_edit()
 		await _buried_tower()
 		await _legacy_restore()
