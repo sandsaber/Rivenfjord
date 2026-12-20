@@ -3,6 +3,7 @@ extends Node3D
 ## Damage fields, collision objects and debris are resident only near the player.
 const Citadel = preload("citadel.gd")
 const Structure = preload("structure.gd")
+const Feedback = preload("feedback.gd")
 const Attachments = preload("attachments.gd")
 const Actor = preload("res://addons/rivenfjord/fracture.gd")
 const Debris = preload("res://addons/rivenfjord/debris.gd")
@@ -20,6 +21,7 @@ signal failed(reason: String)
 ## Reference captures can isolate a fixed set of contacts.
 var cascading := true
 var debris := Debris.new()
+var feedback: Feedback
 var citadel := Citadel.new()
 var _graph := Structure.new()
 var _terrain: WeakRef
@@ -115,6 +117,9 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	_graph.build(_pieces, debris.substrates)
 	debris.chain_depth = 2 if cascading else 0
 	add_child(debris)
+	if feedback:
+		add_child(feedback)
+		debris.hard_contact.connect(feedback.landing)
 	debris.failed.connect(_failure)
 	debris.body_changed.connect(_dress)
 	debris.retired.connect(func(_id: String, _reason: String): changed.emit())
@@ -150,8 +155,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.structural_material = part.material_id
 	part.build_materials.resize(7)
 	part.build_materials[6] = citadel.charred_wood()
-	if part.material_id == 1:
-		part.interior_material = citadel.stone_core()
+	part.interior_material = citadel.cut_finish(part.substrate())
 	part.min_samples = 12
 	part.max_fragments = 4
 	part.debris_pool = debris
@@ -183,7 +187,10 @@ func publication_materials() -> Array:
 	for source: MeshInstance3D in _pieces.values():
 		for surface in source.mesh.get_surface_count():
 			add.call(source.get_active_material(surface))
-	add.call(citadel.stone_core())
+	for id in range(1, 5):
+		add.call(citadel.cut_finish(id))
+	if feedback:
+		add.call(Feedback.overlay())
 	add.call(citadel.charred_wood())
 	for id in range(1, 8):
 		add.call(Actor.Effects.finish(id))
@@ -309,6 +316,8 @@ func _prepared(id: String) -> void:
 
 func _published(id: String) -> void:
 	var part := actor(id)
+	if feedback:
+		feedback.forget(id)
 	_edited[id] = true
 	_generation = maxi(_generation, part.last_generation)
 	if _crushing == id:
@@ -316,6 +325,8 @@ func _published(id: String) -> void:
 		_last_failure = _ratios.get(id, {}).duplicate()
 		_last_failure["source"] = id
 		_crushing = ""
+		if feedback and not _restoring and _last_failure.has("center"):
+			feedback.release(part, _last_failure)
 	_in_flight.erase(id)
 	if not _committed_contacts.erase(id):
 		_graph.update_contacts(id, part)
@@ -778,6 +789,8 @@ func _continue_loads() -> void:
 	if _load_queue.is_empty():
 		_overloads = _next_overloads
 		_next_overloads = {}
+		if feedback:
+			feedback.sync(self)
 		_loads.clear()
 		if _overloads.is_empty() and not _waiting_slots:
 			_generation = 0
@@ -800,6 +813,8 @@ func _physics_process(delta: float) -> void:
 	for id: String in _overloads:
 		var item: Dictionary = _overloads[id]
 		item.strain += delta / item.delay
+		if feedback:
+			feedback.progress(id, item.strain)
 		if item.strain >= 1.0 and (selected.is_empty() or item.strain > _overloads[selected].strain):
 			selected = id
 	if selected.is_empty():
@@ -808,6 +823,8 @@ func _physics_process(delta: float) -> void:
 	if debris.available_count() < 3 + part.max_fragments:
 		_waiting_slots = 3 + part.max_fragments
 		_overloads.clear()
+		if feedback:
+			feedback.sync(self)
 		return
 	var failure: Dictionary = _overloads[selected]
 	_overloads.erase(selected)
@@ -899,6 +916,8 @@ func restore(saved: Dictionary) -> bool:
 		if is_instance_valid(_actors[id]):
 			_actors[id].pattern_seed = maxi(1, (id.hash() ^ _pattern_seed) & 0xffffffff)
 	_last_failure = {}
+	if feedback:
+		feedback.clear()
 	_saved = saved.duplicate(true)
 	_resident = true
 	_restoring = true
@@ -1002,6 +1021,8 @@ func stream(eye: Vector3) -> void:
 		if _saved.is_empty():
 			return
 		_resident = false
+		if feedback:
+			feedback.clear()
 		_stats.unloads += 1
 		debris.clear()
 		for part in _actors.values():

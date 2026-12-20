@@ -11,6 +11,9 @@ var _stone: AudioStreamPlayer
 var _wood: AudioStreamPlayer
 var _place: AudioStreamPlayer
 var _foot: AudioStreamPlayer
+var _collision: Array[AudioStreamPlayer3D] = []
+var _rumble: AudioStreamWAV
+var _snap: AudioStreamWAV
 var _muted := false
 var _time := 0.0
 var _next_gull := 9.0
@@ -29,6 +32,15 @@ func setup() -> void:
 	_wood = _voice(_impact(202.0, 0.29, 23.0), -11.0)
 	_place = _voice(_impact(121.0, 0.11, 28.0), -12.0)
 	_foot = _voice(_impact(78.0, 0.14, 33.0), -20.0)
+	_rumble = _clip(_crumble(false))
+	_snap = _clip(_crumble(true))
+	for i in 6:
+		var spatial := AudioStreamPlayer3D.new()
+		spatial.unit_size = 23.0
+		spatial.max_distance = 145.0
+		spatial.max_db = -5.0
+		add_child(spatial)
+		_collision.append(spatial)
 	if not _muted:
 		_wind.play()
 		_surf.play()
@@ -58,6 +70,20 @@ func strike(wood: bool, add: bool) -> void:
 	_play(_place if add else (_wood if wood else _stone))
 
 
+func fracture(point: Vector3, material: int, strength: float, landing: bool) -> void:
+	if _muted:
+		return
+	for voice in _collision:
+		if voice.playing:
+			continue
+		voice.global_position = point
+		voice.stream = _snap if material in [2, 7] else _rumble
+		voice.volume_db = lerpf(-13., -3., strength)
+		voice.pitch_scale = (0.78 if landing else 1.0) * lerpf(1.3, .92, strength)
+		voice.play()
+		break
+
+
 func step() -> void:
 	_play(_foot)
 
@@ -69,7 +95,7 @@ func set_muted(muted: bool) -> void:
 	if _wind == null:
 		return
 	if muted:
-		for voice: AudioStreamPlayer in get_children():
+		for voice in get_children():
 			voice.stop()
 	else:
 		_wind.play()
@@ -82,7 +108,7 @@ func _play(voice: AudioStreamPlayer) -> void:
 		voice.play()
 
 
-func _voice(data: PackedByteArray, db: float, loop := false) -> AudioStreamPlayer:
+func _clip(data: PackedByteArray, loop := false) -> AudioStreamWAV:
 	var clip := AudioStreamWAV.new()
 	clip.format = AudioStreamWAV.FORMAT_16_BITS
 	clip.mix_rate = RATE
@@ -90,8 +116,12 @@ func _voice(data: PackedByteArray, db: float, loop := false) -> AudioStreamPlaye
 	if loop:
 		clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		clip.loop_end = data.size() >> 1
+	return clip
+
+
+func _voice(data: PackedByteArray, db: float, loop := false) -> AudioStreamPlayer:
 	var voice := AudioStreamPlayer.new()
-	voice.stream = clip
+	voice.stream = _clip(data, loop)
 	voice.volume_db = db
 	add_child(voice)
 	return voice
@@ -157,4 +187,29 @@ func _impact(hz: float, grit: float, decay: float) -> PackedByteArray:
 		var body := sin(phase) + 0.43 * sin(2.41 * phase)
 		var hit := low + 0.56 * body * exp(-25.0 * t)
 		pcm.encode_s16(i * 2, int(17500.0 * hit * minf(t * 600.0, 1.0) * exp(-decay * t)))
+	return pcm
+
+
+# A short crack followed by a low rolling tail with scattered transients.
+func _crumble(timber: bool) -> PackedByteArray:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 187 if timber else 443
+	var pcm := PackedByteArray()
+	var samples := int(RATE * (.53 if timber else 1.12))
+	pcm.resize(2 * samples)
+	var low := 0.0
+	var mid := 0.0
+	var tick := 0.0
+	for i in samples:
+		var t := float(i) / RATE
+		var noise := rng.randf_range(-1., 1.)
+		low += .059 * (noise - low)
+		mid += .46 * (noise - mid)
+		tick *= .975
+		if rng.randf() < .003:
+			tick = rng.randf_range(.15, .55)
+		var snap := (mid - low) * (exp(-38.0 * t) + tick)
+		var tail := low * 3.2 if not timber else .2 * sin(TAU * t * (308. - 164. * t))
+		var envelope := exp((-9.0 if timber else -4.7) * t) * minf(1., t * 850.)
+		pcm.encode_s16(i * 2, roundi(clampf((snap + tail) * envelope, -.98, .98) * 29500.))
 	return pcm

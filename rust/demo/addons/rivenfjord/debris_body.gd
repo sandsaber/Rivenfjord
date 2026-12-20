@@ -45,6 +45,7 @@ var _assembly_mask := 0
 var _assembly_pose := Transform3D.IDENTITY
 var _installing := {}
 var _detached_space := false
+var contact_heard := false
 var _model: Node3D
 
 
@@ -191,12 +192,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	var center := state.transform * center_of_mass
 	for i in state.get_contact_count():
 		var collider := state.get_contact_collider_object(i)
-		if not collider is StaticBody3D:
+		if not collider is StaticBody3D and (contact_heard or not pool):
 			continue
 		var point := state.get_contact_collider_position(i)
 		var velocity := _incoming + _spin.cross(point - center) - state.get_contact_collider_velocity_at_position(i)
 		var speed := -velocity.dot(state.get_contact_local_normal(i))
-		if speed > strongest:
+		if speed >= 3.5 and not contact_heard and pool:
+			pool.observe_contact(self, point, state.get_contact_local_normal(i), speed)
+		if collider is StaticBody3D and speed > strongest:
 			var candidate = get_parent().contact_target(self, collider, speed)
 			if candidate:
 				strongest = speed

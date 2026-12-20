@@ -206,6 +206,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var speed := -velocity.dot(normal)
 		if speed <= 0.75:
 			continue
+		if speed >= 3.5 and not member.contact_heard:
+			_pool.observe_contact(member, point, normal, speed)
 		# The solver has already applied this collision's impulse. A normal
 		# impact can part connections if its delivered energy can damage the
 		# contacted material. Support and sliding contacts have no such work.

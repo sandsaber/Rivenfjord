@@ -279,8 +279,15 @@ func _stroke(actor, op: int, center: Vector3, radius: float) -> void:
 
 
 func _published() -> void:
+	if DisplayServer.get_name() != "headless":
+		RenderingServer.frame_post_draw.connect(_drawn.bind(_request_us), CONNECT_ONE_SHOT)
 	_changed_us = Time.get_ticks_usec()
 	_sent_frame = Engine.get_process_frames()
+
+
+func _drawn(request: int) -> void:
+	if not _done and request > 0:
+		_observe("edit_to_first_draw", Time.get_ticks_usec() - request)
 
 
 func _check_stroke(now: int) -> void:
@@ -312,6 +319,10 @@ func _check_stroke(now: int) -> void:
 		return
 	_last_count = count
 	var stats: Dictionary = actor.stats()
+	for key in ["field", "last_tile", "collision"]:
+		var stamp: int = stats.get(key + "_at_us", 0)
+		if stamp >= _request_us:
+			_observe("edit_to_" + key, stamp - _request_us)
 	_observe("edit_to_publish", _changed_us - _request_us)
 	_observe("mesh_dispatch_wait", stats.mesh_wait_us)
 	_observe("mesh_execution", stats.mesh_us - stats.mesh_wait_us)

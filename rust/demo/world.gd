@@ -154,6 +154,8 @@ func _ready() -> void:
 	add_child(jetty)
 	jetty.setup()
 	add_child(fortress)
+	fortress.feedback = fortress.Feedback.new()
+	fortress.feedback.sound.connect(audio.fracture)
 	fortress.changed.connect(_mark_dirty)
 	fortress.failed.connect(_district_error)
 	hud.sculptor = sculptor
@@ -356,7 +358,7 @@ func impact(contact: Dictionary, radius: float) -> bool:
 		hud.notify("Increase the impact radius" if fortress.debris.available_count() else "No room for more debris", 1.0)
 		return false
 	_mark_dirty()
-	audio.strike(false, false)
+	audio.fracture(point, part.substrate(), clampf(sqrt(mass * 50.0 / 60000.0), .15, 1.0), false)
 	return true
 
 

@@ -31,6 +31,7 @@ static func _dust_mesh() -> QuadMesh:
 	var mesh := QuadMesh.new()
 	var mat := StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo = true
 	var fade := GradientTexture2D.new()
@@ -50,39 +51,50 @@ static var _dust: QuadMesh
 static var _chips: Dictionary[int, BoxMesh] = {}
 
 
-static func burst(parent: Node3D, at: Vector3, id: int, radius: float, count: int, dust: bool) -> void:
+static func burst(parent: Node3D, at: Vector3, id: int, radius: float, count: int, dust: bool,
+		axis: Vector3 = Vector3.UP, strength: float = 0.0) -> void:
 	var emitter := CPUParticles3D.new()
 	emitter.emitting = false
 	emitter.one_shot = true
 	emitter.explosiveness = 0.92
 	emitter.amount = count
-	emitter.lifetime = 0.78 if dust else 0.54
-	emitter.spread = 104.0
-	emitter.direction = Vector3.UP
+	emitter.lifetime = (0.78 + strength * 1.12) if dust else (0.54 + strength * .44)
+	# All emitters are stationary. Set the transform before entering the
+	# tree so the first particle batch starts on the fracture plane.
+	emitter.local_coords = true
+	emitter.position = parent.to_local(at)
+	emitter.spread = lerpf(104.0, 68.0, strength)
+	emitter.direction = (parent.global_basis.inverse() * axis).normalized() if not axis.is_zero_approx() else Vector3.UP
 	emitter.gravity = Vector3.DOWN * (0.6 if dust else 9.81)
-	emitter.initial_velocity_min = 0.6
-	emitter.initial_velocity_max = 1.8 if dust else 4.0
+	emitter.initial_velocity_min = 0.6 + strength * 1.4
+	emitter.initial_velocity_max = (1.8 + strength * 3.2) if dust else (4.0 + strength * 3.0)
 	emitter.scale_amount_min = radius * (0.36 if dust else 0.025)
-	emitter.scale_amount_max = radius * (0.85 if dust else 0.13)
+	emitter.scale_amount_max = radius * (0.85 + strength * 1.1 if dust else 0.13)
+	if strength > 0:
+		emitter.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		emitter.emission_sphere_radius = radius * .55
 	emitter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if dust:
 		if not _dust:
 			_dust = _dust_mesh()
 		emitter.mesh = _dust
 		emitter.color_ramp = Gradient.new()
-		emitter.color_ramp.colors = PackedColorArray([TINT[id], Color(TINT[id], 0)])
+		var tint: Color = TINT[id].lightened(.28 * strength)
+		emitter.color_ramp.colors = PackedColorArray([tint, Color(tint, 0)])
 	else:
 		if id not in _chips:
 			var chip := BoxMesh.new()
-			chip.size = Vector3(1.0, 0.64, 0.44)
+			chip.size = Vector3(1.8, .26, .17) if id in [2, 7] else Vector3(1.0, 0.64, 0.44)
 			chip.material = finish(id)
 			_chips[id] = chip
 		emitter.mesh = _chips[id]
+		emitter.particle_flag_rotate_y = true
+		emitter.angle_min = -180.0
+		emitter.angle_max = 180.0
 		emitter.angular_velocity_min = -360.0
 		emitter.angular_velocity_max = 360.0
 	emitter.finished.connect(emitter.queue_free)
 	parent.add_child(emitter)
-	emitter.global_position = at
 	emitter.emitting = true
 
 

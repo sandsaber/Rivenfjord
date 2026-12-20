@@ -30,6 +30,14 @@ func _init() -> void:
 	_courses("cedar", 16, 1)
 	_courses("copper", 12, 9)
 	_rubble()
+	# Triplanar coordinates stay in the shared model frame on a cropped
+	# fragment. A long vertical grain and coarse aggregate distinguish the
+	# exposed cores from the courses on the authored exterior.
+	_tint("brick_core", Color("ba7151"), "rubble")
+	_tint("concrete_core", Color("ada9a0"), "rubble")
+	_tint("wood_core", Color("dfa369"), "rubble")
+	paint.wood_core.uv1_scale = Vector3(.92, .075, .92)
+	paint.wood_core.normal_scale = .34
 	_tint("pale", Color("ffe6be"), "granite")
 	_tint("render", Color("b3aba1"))
 	_tint("pine", Color("e3b682"), "cedar")

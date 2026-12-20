@@ -34,6 +34,15 @@ func charred_wood() -> Material:
 	return _finish.paint["charred"]
 
 
+func cut_finish(id: int) -> Material:
+	match id:
+		1: return stone_core()
+		2: return _finish.paint.wood_core
+		3: return _finish.paint.brick_core
+		4: return _finish.paint.concrete_core
+	return null
+
+
 func stone_core() -> Material:
 	return _finish.paint["rubble"]
 

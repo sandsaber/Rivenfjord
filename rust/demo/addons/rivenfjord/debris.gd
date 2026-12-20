@@ -9,6 +9,7 @@ const Assembly = preload("res://addons/rivenfjord/debris_assembly.gd")
 signal failed(reason: String)
 signal retired(source_id: String, reason: String)
 signal body_changed(source_id: String)
+signal hard_contact(point: Vector3, normal: Vector3, material: int, energy: float)
 signal secondary_hit(source_id: String, target_id: String, generation: int)
 
 @export_range(1, 1024) var max_bodies := 64
@@ -105,6 +106,7 @@ var _priority_turns := 0
 var _staged := 0
 ## Opt in before spawning. Other projects retain the direct mesh children.
 var interpolate_visuals := false
+var _contact_cue := {}
 var _active: Array[Body] = []
 var _assemblies: Array[Assembly] = []
 var _breaking := {}
@@ -667,6 +669,7 @@ func _evict() -> bool:
 
 
 func clear() -> void:
+	_contact_cue.clear()
 	discard_groups()
 	_priority_turns = 0
 	_contacts.clear()
@@ -717,6 +720,7 @@ func _take_body(job: Dictionary) -> Body:
 	else:
 		body = _idle.pop_back()
 	body.source_id = job.source_id
+	body.contact_heard = false
 	body.remaining = job.remaining
 	body.paint = job.paint
 	body.palette = job.palette
@@ -942,7 +946,23 @@ func _dispatch_contact() -> void:
 		_contact_slots = 0
 
 
+# Never emit into the scene tree from the solver callback. Coalesce
+# manifold reports and use the strongest new collision this display frame.
+func observe_contact(body: Body, point: Vector3, normal: Vector3, speed: float) -> void:
+	if speed < 3.5 or body.contact_heard or not hard_contact.has_connections():
+		return
+	body.contact_heard = true
+	var energy := .5 * body.mass * speed * speed
+	if energy > float(_contact_cue.get("energy", 0.0)):
+		_contact_cue = {"energy": energy, "point": point, "normal": normal,
+			"material": substrates.get(body.source_id, body.paint)}
+
+
 func _process(delta: float) -> void:
+	if not _contact_cue.is_empty():
+		var cue := _contact_cue
+		_contact_cue = {}
+		hard_contact.emit(cue.point, cue.normal, cue.material, cue.energy)
 	_dispatch_contact()
 	# A handler of `retired` may retire, clear or add bodies inside this
 	# pass. Walk a copy from the newest, and skip what left since.

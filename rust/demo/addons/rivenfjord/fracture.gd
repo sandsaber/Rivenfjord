@@ -298,7 +298,7 @@ func material_for(slot: int) -> Material:
 		return _slots[slot] if slot < _slots.size() else null
 	if slot == -1 and interior_material:
 		return interior_material
-	var id := material_id if slot == -1 else -slot - 1
+	var id := substrate() if slot == -1 else -slot - 1
 	if id < 1 or id > 7:
 		return null
 	if id <= build_materials.size() and build_materials[id - 1]:
@@ -681,13 +681,14 @@ func _step(collect_only := false) -> bool:
 	for request in _pending:
 		restoring = false
 		var count: int = volume.callv("edit", request)
+		_stats.field_at_us = Time.get_ticks_usec()
 		if count < 0:
 			return _abort(volume.error_message())
 		if count > 0:
 			_redraw = true
 			_eager = true
 			if request[0] == 0 and _bursts.size() < max_emitters:
-				_bursts.append([to_global(request[2]), request[5], request[3].x])
+				_bursts.append([to_global(request[2]), substrate(), request[3].x, Vector3.UP, 0.0])
 	_pending.clear()
 	if _redraw:
 		if not _visible_grid:
@@ -931,6 +932,8 @@ func _reopen() -> bool:
 func install_publication() -> void:
 	_committing = true
 	_tiles.publish()
+	if _tiles.collision_left() == 0:
+		_stats.collision_at_us = Time.get_ticks_usec()
 	_ground_input = null
 	_release_once = false
 	_count_publication(false)
@@ -948,7 +951,9 @@ func install_publication() -> void:
 	_release_generation = 0
 	_notification_pool = _publisher if _impact.has("point") and last_generation > 0 else null
 	if _impact.has("point"):
-		_bursts.append([_impact.point, _impact.material, _impact.radius])
+		var normal: Vector3 = _impact.end.direction_to(_impact.point)
+		var strength := clampf(sqrt(_impact.energy_j / 60000.0), .15, 1.0) if is_finite(_impact.energy_j) else .5
+		_bursts.append([_impact.point, _impact.material, _impact.radius, normal, strength])
 	_impact.clear()
 	if not _batch and _with_pool and not _notification_parts.is_empty():
 		# Preserve the queue's eviction policy for ordinary brush cuts.
@@ -996,6 +1001,7 @@ func _build_colliders() -> bool:
 	_taken_us += elapsed
 	_stats.collider_us += elapsed
 	if _tiles.collision_left() == 0:
+		_stats.collision_at_us = start + elapsed
 		_phase = Phase.READY
 		_eager = false
 		process_priority = 0
@@ -1185,7 +1191,10 @@ func _apply_tiles() -> bool:
 		_enter_frame()
 		_taken_us += elapsed
 	_stats.apply_us += elapsed
-	return volume.tiles_left() == 0
+	var complete: bool = volume.tiles_left() == 0
+	if complete and taken:
+		_stats.last_tile_at_us = start + elapsed
+	return complete
 
 
 func _emit_effects() -> void:
@@ -1200,6 +1209,6 @@ func _emit_effects() -> void:
 				break
 			var count := dust_count if dust else chip_count
 			if count > 0:
-				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust)
+				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust, burst[3], burst[4])
 	_bursts.clear()
 	_stats.effects_us = Time.get_ticks_usec() - start
