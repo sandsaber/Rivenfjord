@@ -410,7 +410,10 @@ scene graph it takes the one node no other names as the root, as upstream
 does, and refuses a file whose only root node has id −1 as upstream does:
 the id is upstream's mark of no root. Where two nodes are named by none,
 the file is refused whatever their ids; upstream's answer there depends on
-the order of its map. Both `res://` and `user://` paths work. With a
+the order of its map. Every scene-graph node keeps the attributes the file
+gives it, an `nSHP` node its own next to the per-model ones, though the
+loader itself surfaces only the model and the palette, as upstream does.
+Both `res://` and `user://` paths work. With a
 palette, the default color channel holds indices for
 [VoxelMesherCubes](meshers.md#voxelmeshercubes).
 

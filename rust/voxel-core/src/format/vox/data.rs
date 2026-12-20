@@ -63,13 +63,6 @@ pub struct NodeCommon {
     pub attributes: HashMap<String, String>,
 }
 
-impl NodeCommon {
-    /// Filched from every chunk handler: read node id + attributes.
-    pub(crate) fn take_attributes(&mut self, attrs: HashMap<String, String>) {
-        self.attributes = attrs;
-    }
-}
-
 /// `nTRN` node. Ported from `magica::TransformNode`.
 #[derive(Debug, Clone, Default)]
 pub struct TransformNode {

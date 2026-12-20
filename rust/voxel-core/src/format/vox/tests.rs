@@ -606,6 +606,82 @@ fn parse_full_scene_graph() {
 }
 
 #[test]
+fn node_attributes_are_kept_as_the_file_gives_them() {
+    // A transform that carries `_name`, `_hidden` and one attribute the
+    // parser has no field for, then a shape that carries its own attributes
+    // and per-model ones, over the model below.
+    let mut size = Vec::new();
+    for axis in [1, 1, 1] {
+        size.extend_from_slice(&u32_le(axis));
+    }
+    let mut ntrn = Vec::new();
+    ntrn.extend_from_slice(&u32_le(1)); // node id
+    ntrn.extend_from_slice(&dict_payload(&[
+        ("_name", "turn"),
+        ("_hidden", "1"),
+        ("_tilt", "42"),
+    ])); // attributes
+    ntrn.extend_from_slice(&u32_le(2)); // child_node_id
+    ntrn.extend_from_slice(&i32_le(-1)); // reserved
+    ntrn.extend_from_slice(&u32_le(u32::MAX)); // layer_id: none
+    ntrn.extend_from_slice(&u32_le(1)); // frame_count
+    ntrn.extend_from_slice(&dict_payload(&[("_t", "0 0 0"), ("_r", "0")]));
+
+    let mut nshp = Vec::new();
+    nshp.extend_from_slice(&u32_le(2)); // node id
+    nshp.extend_from_slice(&dict_payload(&[("comment", "kept")])); // attributes
+    nshp.extend_from_slice(&u32_le(1)); // model_count
+    nshp.extend_from_slice(&u32_le(0)); // model_id
+    nshp.extend_from_slice(&dict_payload(&[("_f", "3")])); // model_attributes
+
+    let bytes = vox_file(&[
+        (b"SIZE", size),
+        (b"XYZI", u32_le(0).to_vec()),
+        (b"nTRN", ntrn),
+        (b"nSHP", nshp),
+    ]);
+    let data = parse(&bytes).expect("scene graph should parse");
+
+    // The transform reads its name and hidden flag, and keeps every
+    // attribute in its map: upstream reads them with `find`, which leaves
+    // them in. (The attributes it has no field for were already kept; the
+    // parser took `_name` and `_hidden` out of the map, which it no longer
+    // does.)
+    match data.node(1).unwrap() {
+        Node::Transform(t) => {
+            assert_eq!(t.name, "turn");
+            assert!(t.hidden);
+            assert_eq!(
+                t.common.attributes.get("_name").map(String::as_str),
+                Some("turn")
+            );
+            assert_eq!(
+                t.common.attributes.get("_hidden").map(String::as_str),
+                Some("1")
+            );
+            assert_eq!(
+                t.common.attributes.get("_tilt").map(String::as_str),
+                Some("42")
+            );
+        }
+        other => panic!("expected Transform, got {other:?}"),
+    }
+
+    // The shape keeps its own attributes, which the parser replaced with an
+    // empty map, and the per-model ones it always kept.
+    match data.node(2).unwrap() {
+        Node::Shape(s) => {
+            assert_eq!(
+                s.common.attributes.get("comment").map(String::as_str),
+                Some("kept")
+            );
+            assert_eq!(s.model_attributes.get("_f").map(String::as_str), Some("3"));
+        }
+        other => panic!("expected Shape, got {other:?}"),
+    }
+}
+
+#[test]
 fn parse_unknown_chunk_is_skipped() {
     // An unknown chunk must be skipped by seeking past its payload.
     let mut size = Vec::new();

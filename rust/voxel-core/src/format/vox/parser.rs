@@ -372,12 +372,15 @@ pub fn parse_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Data> {
             // Trailing reserved u32 (matches `f.get_32()` discard).
             let _ = r.u32()?;
         } else if &chunk_id == b"nTRN" {
-            let mut common = parse_node_common_header(&mut r, &data.scene_graph, limits)?;
+            // Upstream reads `_name`/`_hidden` out of the map with `find`,
+            // which leaves every attribute in it: the node keeps what the
+            // file gave it.
+            let common = parse_node_common_header(&mut r, &data.scene_graph, limits)?;
             let mut node = TransformNode::default();
-            if let Some(name) = common.attributes.remove("_name") {
-                node.name = name;
+            if let Some(name) = common.attributes.get("_name") {
+                node.name = name.clone();
             }
-            node.hidden = match common.attributes.remove("_hidden") {
+            node.hidden = match common.attributes.get("_hidden") {
                 Some(v) => v == "1",
                 None => false,
             };
@@ -448,7 +451,7 @@ pub fn parse_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Data> {
                 }),
             );
         } else if &chunk_id == b"nSHP" {
-            let mut common = parse_node_common_header(&mut r, &data.scene_graph, limits)?;
+            let common = parse_node_common_header(&mut r, &data.scene_graph, limits)?;
             let model_count = r.u32()?;
             if model_count != 1 {
                 return Err(VoxError::InvalidData(format!(
@@ -461,8 +464,9 @@ pub fn parse_with_limits(bytes: &[u8], limits: DecodeLimits) -> Result<Data> {
                     "nSHP model_id out of range: {model_id}"
                 )));
             }
+            // The node's own attributes stay from the common header, next to
+            // the per-model ones, as upstream stores both.
             let model_attributes = parse_dictionary(&mut r, limits)?;
-            common.take_attributes(Default::default()); // common keeps its own attrs
             scene_node_count += 1;
             limits
                 .check_vox_nodes(scene_node_count)
