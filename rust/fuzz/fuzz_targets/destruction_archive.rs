@@ -1,10 +1,11 @@
-//! Exercise both on-disk RVT1/RVD1 envelopes and checksum-valid mutated bodies.
+//! Exercise on-disk RVT1/RVD1/RVD2 envelopes and checksum-valid mutated bodies.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use std::sync::{Arc, LazyLock};
 use voxel_core::destruction::{
-    archive::delta_mode,
+    archive::delta_mode_with_catalogue,
+    catalogue::Catalogue,
     source::SourceMesh,
     volume::{Blueprint, Mode, Volume},
 };
@@ -13,6 +14,11 @@ use voxel_core_fuzz::{box_template, envelope};
 const LIMIT: usize = 64 * 1024;
 static BOX: LazyLock<(Arc<SourceMesh>, Arc<Blueprint>)> = LazyLock::new(box_template);
 static SOURCE: LazyLock<Volume> = LazyLock::new(|| BOX.1.instance(Mode::Smooth));
+
+static EXTENDED: LazyLock<Volume> = LazyLock::new(|| {
+    BOX.1
+        .instance_with_catalogue(Mode::Smooth, Catalogue::coast().unwrap())
+});
 
 fn check_template(data: &[u8]) {
     let (mesh, template) = &*BOX;
@@ -25,10 +31,15 @@ fn check_template(data: &[u8]) {
 }
 
 fn check_delta(data: &[u8]) {
-    let source = delta_mode(data, false);
-    let fragment = delta_mode(data, true);
+    let base = if data.starts_with(b"RVD2") {
+        &*EXTENDED
+    } else {
+        &*SOURCE
+    };
+    let source = delta_mode_with_catalogue(data, false, base.catalogue());
+    let fragment = delta_mode_with_catalogue(data, true, base.catalogue());
     assert!(source.is_err() || fragment.is_err());
-    if let Ok(part) = SOURCE.fork_delta(data) {
+    if let Ok(part) = base.fork_delta(data) {
         // World preflight excludes empty fragments even if the grid can be restored.
         if part.is_fragment() {
             assert!(source.is_err());
@@ -41,7 +52,7 @@ fn check_delta(data: &[u8]) {
         }
         // A noncanonical input can contain redundant baseline samples.
         let encoded = part.delta();
-        let restored = SOURCE.fork_delta(&encoded).unwrap();
+        let restored = base.fork_delta(&encoded).unwrap();
         assert_eq!(restored.is_fragment(), part.is_fragment());
         assert_eq!(restored.mode(), part.mode());
         assert_eq!(restored.origin(), part.origin());
@@ -57,6 +68,11 @@ fuzz_target!(|data: &[u8]| {
     }
     match data {
         [b'T', body @ ..] => check_template(&envelope(b"RVT1", body)),
+        [b'E', body @ ..] => {
+            let mut raw = EXTENDED.catalogue().manifest().to_vec();
+            raw.extend(body);
+            check_delta(&envelope(b"RVD2", &raw));
+        }
         [b'D', body @ ..] => check_delta(&envelope(b"RVD1", body)),
         _ => {
             // Bound the allocation requested by the LZ4 size prefix as well.

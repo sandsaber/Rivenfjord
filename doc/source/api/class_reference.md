@@ -70,6 +70,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
 - `matches_source() -> bool`
+- `material_at(point: Vector3, substrate: int) -> int`
 - `material_density_scale(material: int) -> float`
 - `measure_contact(other: RivenVolume, transform: Transform3D, other_transform: Transform3D, materials: Vector2i, area: AABB, pitch: float)`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`

@@ -46,7 +46,7 @@ signal fragments_ready(parts: Array)
 @export_range(1, 65536) var min_samples := 8
 
 ## Zero follows material_id. Pin a substrate when material_id is a brush selection.
-@export_enum("From finish:0", "Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6")
+@export_enum("From finish:0", "Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6", "Charred wood:7")
 var structural_material := 0
 ## Optional live terrain for foundation contact. Keep a weak reference so
 ## a detached actor cannot extend the terrain lifetime.
@@ -58,9 +58,9 @@ var ground: WeakRef
 @export var debris_source_id := ""
 
 @export_group("Finish")
-@export_enum("Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6") var material_id := 1
+@export_enum("Stone:1", "Wood:2", "Brick:3", "Concrete:4", "Metal:5", "Glass:6", "Charred wood:7") var material_id := 1
 @export var interior_material: Material
-## Optional overrides in the order Stone, Wood, Brick, Concrete, Metal, Glass.
+## Optional overrides in the order Stone, Wood, Brick, Concrete, Metal, Glass, Charred wood.
 @export var build_materials: Array[Material]
 
 ## What the actors publishing in one frame aim to spend together on it. Each
@@ -240,6 +240,7 @@ func setup(source: MeshInstance3D, saved: Dictionary = {}) -> bool:
 			or not source.mesh or is_ancestor_of(source) or layer < 0 or layer > 0xffffffff:
 		return _error("Expected a live static source outside the actor and a valid layer")
 	if not ClassDB.class_exists("RivenVolume") or not ClassDB.class_has_method("RivenVolume", "rebuild_overload") \
+			or not ClassDB.class_has_method("RivenVolume", "material_at") \
 			or not ClassDB.class_has_method("RivenVolume", "poll_wait") \
 			or (coordinated and not ClassDB.class_has_method("RivenVolume", "stage_publication")):
 		return _error("Install matching RivenVolume and Rivenfjord add-on versions")
@@ -295,7 +296,7 @@ func material_for(slot: int) -> Material:
 	if slot == -1 and interior_material:
 		return interior_material
 	var id := material_id if slot == -1 else -slot - 1
-	if id < 1 or id > 6:
+	if id < 1 or id > 7:
 		return null
 	if id <= build_materials.size() and build_materials[id - 1]:
 		return build_materials[id - 1]
@@ -417,20 +418,21 @@ func sculpt(world_hit: Vector3, normal: Vector3, radius: float, add: bool) -> bo
 	return stroke(1 if add else 0, world_hit + (offset if add else -offset), Vector3.ONE * radius)
 
 
-## Operations: cut, build, restore. Shapes: sphere, box, capsule, mesh stamp.
+## Operations: cut, build, restore, heat, water. Shapes: sphere, box, capsule, mesh stamp.
 ## Box half-extents and stamp scales follow the actor axes.
 func stroke(operation: int, world_point: Vector3, extent: Vector3, shape: int = 0,
 		world_end: Vector3 = Vector3.ZERO, stamp: Mesh = null) -> bool:
-	if not _impact.is_empty() or not _tiles or operation not in [0, 1, 2] or shape not in [0, 1, 2, 3] \
+	if not _impact.is_empty() or not _tiles or operation not in [0, 1, 2, 3, 4] or shape not in [0, 1, 2, 3] \
 			or not world_point.is_finite() or not world_end.is_finite() or not extent.is_finite() \
 			or extent.x <= 0 or (shape in [1, 3] and (extent.y <= 0 or extent.z <= 0)) \
-			or (shape == 3 and not stamp) or material_id < 1 or material_id > 6:
+			or (shape == 3 and not stamp) or material_id < 1 or material_id > 7:
 		return false
 	if _phase == Phase.COLD and activation == Activation.MANUAL:
 		return _error("Manual activation requires prepare() before editing")
 	if _pending.size() >= MAX_STROKES:
 		return _error("Stroke queue is full")
-	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material_id, stamp])
+	var material := substrate() if operation in [3, 4] else material_id
+	_pending.append([operation, shape, to_local(world_point), extent, to_local(world_end), material, stamp])
 	if held():
 		return _reopen()
 	if _phase == Phase.COLD:
@@ -464,8 +466,11 @@ func collide(point: Vector3, inward: Vector3, mass_kg: float, closing_speed: flo
 	if not _tiles or is_busy() or not inward.is_normalized() or piece_limit < 1 \
 			or generation < 0 or generation > 4 or not is_instance_valid(debris_pool):
 		return false
+	var material := substrate()
+	if volume and volume.is_ready():
+		material = volume.material_at(to_local(point + inward * volume.actual_pitch() * 0.25), material)
 	var hit: Dictionary = ClassDB.class_call_static("RivenVolume", "impact_response",
-		substrate(), mass_kg, closing_speed, radius_limit)
+		material, mass_kg, closing_speed, radius_limit)
 	if hit.is_empty():
 		return false
 	var pieces := mini(hit.pieces, mini(piece_limit, debris_pool.available_count(self)))
@@ -501,7 +506,7 @@ func _strike(world_point: Vector3, world_end: Vector3, radius: float, pieces: in
 		momentum: Vector3, generation: int, energy_j: float = INF) -> bool:
 	if not _tiles or is_busy() or not is_instance_valid(debris_pool) or not debris_pool.is_inside_tree() \
 			or debris_pool.available_count(self) == 0 or pieces < 1 or pieces > 16 \
-			or material_id < 1 or material_id > 6 or substrate() < 1 or substrate() > 6 \
+			or material_id < 1 or material_id > 7 or substrate() < 1 or substrate() > 7 \
 			or not world_point.is_finite() or not world_end.is_finite() or not momentum.is_finite() \
 			or not is_finite(momentum.length()) or not is_finite(radius) or radius <= 0.0:
 		return false

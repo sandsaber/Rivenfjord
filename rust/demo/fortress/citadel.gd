@@ -30,6 +30,10 @@ func setup(field: VoxelGeneratorFjord, legacy_layout := false) -> void:
 	_hall()
 
 
+func charred_wood() -> Material:
+	return _finish.paint["charred"]
+
+
 func stone_core() -> Material:
 	return _finish.paint["rubble"]
 

@@ -1,6 +1,6 @@
 //! Compound box colliders for editable rigid bodies. Box limits affect only
 //! contact resolution. Mass properties always use the full occupied field.
-use super::damage::{Material, MaterialMass};
+use super::damage::MaterialMass;
 use super::field::Field;
 use super::support::{analyze_occupancy, SupportConfig};
 use super::volume::{index, position, Volume, MAX_AXIS};
@@ -332,7 +332,7 @@ impl Volume {
         let mass_kg = self.solid_count() as f32
             * self.base.pitch.powi(3)
             * density
-            * Material::density_scale(substrate)?;
+            * self.catalogue.density_scale(substrate)?;
         let inertia = props.inertia * mass_kg;
         if !mass_kg.is_finite()
             || mass_kg <= 0.0

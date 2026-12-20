@@ -207,7 +207,7 @@ func _palette(materials: Callable) -> Dictionary:
 	if materials.is_valid():
 		var actor := materials.get_object()
 		var count: int = actor.material_count() if actor and actor.has_method("material_count") else 1
-		for i in range(-7, count):
+		for i in range(-8, count):
 			result[i] = materials.call(i)
 	return result
 
@@ -221,7 +221,7 @@ func spawn(parts: Array, pose: Transform3D, materials: Callable, layer: int = 8,
 	var actor := materials.get_object() if materials.is_valid() else null
 	var paint := 1
 	if actor and "material_id" in actor:
-		paint = clampi(actor.material_id, 1, 6)
+		paint = clampi(actor.material_id, 1, 7)
 	for part in parts:
 		if not part is Object or not is_instance_valid(part) or not part.is_class("RivenVolume") \
 				or not part.is_ready():
@@ -248,7 +248,7 @@ func stage(parts: Array, actor: Node3D, source_id: String, strikes: int, generat
 			return null
 		batch.jobs.append({"volume": part, "pose": actor.global_transform, "palette": colors, "authored": authored,
 			"layer": actor.layer, "source_id": source_id, "remaining": maxf(0.0, lifetime),
-			"paint": clampi(actor.material_id, 1, 6), "impact_hull": batch.jobs.size() < strikes,
+			"paint": clampi(actor.material_id, 1, 7), "impact_hull": batch.jobs.size() < strikes,
 			"generation": generation})
 	_staged += parts.size()
 	_batches.append(batch)
@@ -809,7 +809,7 @@ func _enable(body: Body, job: Dictionary) -> void:
 
 
 ## Contact is the result of PhysicsDirectSpaceState3D.intersect_ray().
-func sculpt(contact: Dictionary, radius: float, add: bool) -> bool:
+func sculpt(contact: Dictionary, radius: float, add: bool, material := 0) -> bool:
 	if not contact.get("collider") is Object or not owns(contact.collider) \
 			or not is_finite(radius) or radius <= 0.0:
 		return false
@@ -827,7 +827,8 @@ func sculpt(contact: Dictionary, radius: float, add: bool) -> bool:
 		return false
 	var offset: float = branch.actual_pitch() * (0.5 if add else -0.5)
 	var local := body.to_local(point + normal * offset)
-	var changed: int = branch.edit(int(add), 0, local, Vector3.ONE * radius, Vector3.ZERO, body.paint, null)
+	var paint: int = material if add and material else body.paint
+	var changed: int = branch.edit(int(add), 0, local, Vector3.ONE * radius, Vector3.ZERO, paint, null)
 	if changed <= 0:
 		return false
 	var slots := clampi(max_fragments, 0, available_count())

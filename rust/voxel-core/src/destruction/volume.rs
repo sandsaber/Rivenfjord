@@ -1,5 +1,6 @@
 //! An immutable source field shared by instances, with copy-on-write edits.
 //! Distances use 1/256 of a cell so smooth and cube meshing share one grid.
+use super::catalogue::{Catalogue, ElementState};
 use super::field::Field;
 use super::ground::GroundContact;
 use super::source::{SourceMesh, SHEET_THICKNESS};
@@ -18,7 +19,15 @@ pub const MAX_SAMPLES: usize = 1 << 22;
 pub const TILE: i32 = 16;
 pub const MAX_AXIS: i32 = 512;
 pub const GUARD: i32 = 2;
+/// The original RVD1 palette. Extended IDs require a manifest.
 pub const MAX_MATERIAL: u8 = 6;
+pub(super) const MAX_ELEMENTS: usize = 65536;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exposure {
+    Heat,
+    Water,
+}
 pub(super) const AIR: i16 = i16::MAX;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +148,7 @@ pub struct Blueprint {
     pub(super) padding: i32,
     pub(super) samples: Arc<Vec<i16>>,
     pub(super) solids: usize,
+    pub(super) sections: std::sync::OnceLock<Vec<usize>>,
     pub(super) identity: u64,
 }
 
@@ -272,6 +282,7 @@ impl BakePlan {
             padding,
             samples: Arc::new(samples),
             solids,
+            sections: Default::default(),
             identity,
         })
     }
@@ -307,7 +318,17 @@ impl Blueprint {
         self.samples.len()
     }
     pub fn instance(self: &Arc<Self>, mode: Mode) -> Volume {
+        self.instance_with_catalogue(mode, Catalogue::legacy())
+    }
+
+    pub fn instance_with_catalogue(
+        self: &Arc<Self>,
+        mode: Mode,
+        catalogue: Arc<Catalogue>,
+    ) -> Volume {
         Volume {
+            catalogue,
+            elements: Default::default(),
             base: self.clone(),
             offset: Vector3i::zero(),
             size: self.size,
@@ -324,6 +345,8 @@ impl Blueprint {
 /// another stroke. Only modified pages detach on the first write.
 #[derive(Clone, Debug)]
 pub struct Volume {
+    pub(super) catalogue: Arc<Catalogue>,
+    pub(super) elements: imbl::OrdMap<usize, ElementState>,
     pub(super) base: Arc<Blueprint>,
     pub(super) offset: Vector3i,
     pub(super) size: Vector3i,
@@ -335,6 +358,28 @@ pub struct Volume {
 }
 
 impl Volume {
+    pub fn catalogue(&self) -> &Catalogue {
+        &self.catalogue
+    }
+
+    pub fn element_count(&self) -> usize {
+        self.elements.len()
+    }
+
+    pub fn element_at(&self, cell: Vector3i) -> Option<ElementState> {
+        self.signed_sample(cell)?;
+        self.elements.get(&index(cell, self.size)).copied()
+    }
+
+    /// The nearest contributing solid determines the response at a painted seam.
+    pub fn material_at(&self, point: Vector3f, substrate: u8) -> Option<u8> {
+        if !finite(point) {
+            return None;
+        }
+        self.catalogue.key(substrate)?;
+        Some(super::contact::material_at(self, point, substrate))
+    }
+
     pub fn blueprint(&self) -> &Arc<Blueprint> {
         &self.base
     }
@@ -457,13 +502,90 @@ impl Volume {
             }
         }
     }
+    /// One local pulse, applied in stable grid order. The list is bounded
+    /// before writing so an oversized request cannot leave a partial edit.
+    pub fn expose(
+        &mut self,
+        center: Vector3f,
+        shape: Brush<'_>,
+        substrate: u8,
+        pulse: Exposure,
+    ) -> Result<usize, &'static str> {
+        self.catalogue.key(substrate).ok_or("invalid substrate")?;
+        let (min, max) = shape.bounds(center)?;
+        let pitch = self.base.pitch;
+        let origin = self.origin();
+        let lo = floor_to_int((min - origin) / pitch).max(Vector3i::zero());
+        let hi = ceil_to_int((max - origin) / pitch).min(self.size - Vector3i::splat(1));
+        if (0..3).any(|axis| lo[axis] > hi[axis]) {
+            return Ok(0);
+        }
+        let mut updates = Vec::new();
+        let mut total = self.elements.len();
+        for p in Box3i::from_min_max(lo, hi + Vector3i::splat(1)).iter_cells_zxy() {
+            let i = index(p, self.size);
+            if self.field[i] >= 0 {
+                continue;
+            }
+            let ink = self.field.paint(i);
+            let material = if ink == 0 { substrate } else { ink };
+            let Some((threshold, output)) = self.catalogue.rule(material) else {
+                continue;
+            };
+            if shape.distance(origin + float(p) * pitch, center, pitch) > 0.0 {
+                continue;
+            }
+            let old = self.elements.get(&i).copied().unwrap_or_default();
+            let mut next = if old.material == material {
+                old
+            } else {
+                ElementState {
+                    material,
+                    ..Default::default()
+                }
+            };
+            let convert = next.pulse(pulse == Exposure::Water, threshold);
+            if !convert && next == old {
+                continue;
+            }
+            if updates.len() >= MAX_ELEMENTS {
+                return Err("element brush exceeds the active sample limit");
+            }
+            total += usize::from(next != ElementState::default());
+            total -= usize::from(old != ElementState::default());
+            updates.push((i, if convert { output } else { ink }, next));
+        }
+        if total > MAX_ELEMENTS {
+            return Err("element state budget exceeded");
+        }
+        let changed = updates.len();
+        if changed > 0 {
+            let mut writer = self.field.writer();
+            for (i, ink, next) in updates {
+                let (sdf, previous) = writer.read(i);
+                if previous != ink {
+                    writer.set(i, sdf, ink);
+                }
+                if next == ElementState::default() {
+                    self.elements.remove(&i);
+                } else {
+                    self.elements.insert(i, next);
+                }
+            }
+            drop(writer);
+            self.mark(Box3i::from_min_max(lo, hi + Vector3i::splat(1)));
+            self.revision += 1;
+        }
+        Ok(changed)
+    }
+
     pub fn edit(
         &mut self,
         center: Vector3f,
         shape: Brush<'_>,
         op: Operation,
     ) -> Result<usize, &'static str> {
-        if matches!(op,Operation::Build(m) if !(1..=MAX_MATERIAL).contains(&m)) {
+        if matches!(op,Operation::Build(m) if self.catalogue.key(m).is_none()) {
             return Err("invalid construction material");
         }
         let (min, max) = shape.bounds(center)?;
@@ -499,7 +621,10 @@ impl Volume {
                 Operation::Restore if d <= 0.0 => (writes.baseline(i), 0),
                 _ => continue,
             };
-            if old == new && old_paint == paint {
+            let cleared = (new >= 0 || matches!(op, Operation::Restore))
+                && !self.elements.is_empty()
+                && self.elements.remove(&i).is_some();
+            if !cleared && old == new && old_paint == paint {
                 continue;
             }
             writes.set(i, new, paint);
@@ -623,6 +748,7 @@ impl Volume {
             for &i in indices {
                 membership[i as usize] = 1;
             }
+            let mut elements = imbl::OrdMap::new();
             let mut child_samples = field.writer();
             let mut parent = self.field.writer();
             for (j, p) in area.iter_cells_zxy().enumerate() {
@@ -631,6 +757,11 @@ impl Volume {
                 if membership[i] != 0 {
                     membership[i] = 0;
                     child_samples.set(j, d, ink);
+                    if !self.elements.is_empty() {
+                        if let Some(state) = self.elements.remove(&i) {
+                            elements.insert(j, state);
+                        }
+                    }
                     // Negating both endpoints across a new shared edge
                     // keeps the smooth zero crossing on the same point in
                     // either mesh. No air gap or displacement at handoff.
@@ -643,6 +774,8 @@ impl Volume {
             drop(child_samples);
             self.mark(bounds);
             let mut child = Volume {
+                catalogue: self.catalogue.clone(),
+                elements,
                 base: self.base.clone(),
                 offset: self.offset + area.position,
                 size: area.size,

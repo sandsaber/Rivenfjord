@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "materials": [{
+    "id": 7,
+    "key": "coast:charred_wood",
+    "physics": {
+      "density_kg_m3": 380,
+      "capacity_pa": 160000,
+      "onset_j": 90,
+      "work_j_m3": 28000,
+      "penetration": 1.8,
+      "pieces_per_m": 4
+    }
+  }],
+  "reactions": [
+    {"input": "core:wood", "heat_threshold": 2, "output": "coast:charred_wood"}
+  ]
+}

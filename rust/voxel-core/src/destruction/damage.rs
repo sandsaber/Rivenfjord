@@ -4,21 +4,22 @@ use super::support::{MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES};
 use super::volume::{position, Volume, MAX_MATERIAL};
 use crate::math::Vector3f;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Material {
-    onset_j: f32,
-    work_j_m3: f32,
-    penetration: f32,
-    pieces_per_m: f32,
+    pub(super) onset_j: f32,
+    pub(super) work_j_m3: f32,
+    pub(super) penetration: f32,
+    pub(super) pieces_per_m: f32,
     pub capacity_pa: f32,
-    density_kg_m3: u32,
+    pub(super) density_kg_m3: u32,
 }
 
-const REFERENCE_DENSITY: u32 = 1600;
+pub(super) const REFERENCE_DENSITY: u32 = 1600;
 
 // Gameplay calibration, including relative mass. The IDs are shared with the
 // persisted construction paint. Index zero in this table corresponds to ID 1.
-static MATERIALS: [Material; MAX_MATERIAL as usize] = [
+pub(super) static MATERIALS: [Material; MAX_MATERIAL as usize] = [
     Material {
         // stone
         onset_j: 1400.,
@@ -126,7 +127,7 @@ impl Volume {
     /// Mass in kg at a reference density of one kg/m³. Cache this when a
     /// static structure changes, so a load update only scales cached values.
     pub fn relative_mass(&self, substrate: i32) -> Option<f32> {
-        let scale = Material::density_scale(substrate)?;
+        let scale = self.catalogue.density_scale(substrate)?;
         if self.solid_count() == 0 {
             return Some(0.0);
         }
@@ -146,15 +147,10 @@ impl Volume {
         substrate: i32,
         base_density: f32,
     ) -> Option<MaterialMass> {
-        let original = Material::from_id(substrate)?;
+        let original = self.catalogue.material(substrate)?;
         if !base_density.is_finite() || base_density <= 0.0 || self.solid_count() == 0 {
             return None;
         }
-        let mut densities = [u64::from(original.density_kg_m3); MAX_MATERIAL as usize + 1];
-        for (entry, material) in densities[1..].iter_mut().zip(&MATERIALS) {
-            *entry = u64::from(material.density_kg_m3);
-        }
-
         // Integer moments in grid coordinates match the uniform-mass moments
         // exactly. Even at MAX_SAMPLES and MAX_AXIS the sums fit in u64.
         let mut weight = 0u64;
@@ -164,7 +160,15 @@ impl Volume {
             if distance >= 0 {
                 continue;
             }
-            let density = *densities.get(self.field.paint(i) as usize)?;
+            let id = self.field.paint(i);
+            let density = u64::from(
+                if id == 0 {
+                    original
+                } else {
+                    self.catalogue.material(i32::from(id))?
+                }
+                .density_kg_m3,
+            );
             let point = position(i, self.size);
             weight += density;
             for axis in 0..3 {

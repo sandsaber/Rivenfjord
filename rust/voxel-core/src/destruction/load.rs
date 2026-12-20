@@ -41,13 +41,45 @@ impl Volume {
         min_samples: usize,
         ground: Option<&super::ground::GroundContact>,
     ) -> Result<Vec<Volume>, &'static str> {
+        let section = self.weakest_section(density, capacity_pa, carried_kg)?;
+        self.crush_section(section, min_samples, ground)
+    }
+
+    /// Density is the substrate density, already scaled by the host.
+    pub fn material_load_ratio(
+        &self,
+        substrate: i32,
+        density: f32,
+        carried_kg: f32,
+    ) -> Result<f32, &'static str> {
+        self.material_section(substrate, density, carried_kg)
+            .map(|s| s.0)
+    }
+
+    pub fn crush_material_with_ground(
+        &mut self,
+        substrate: i32,
+        density: f32,
+        carried_kg: f32,
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+    ) -> Result<Vec<Volume>, &'static str> {
+        let section = self.material_section(substrate, density, carried_kg)?;
+        self.crush_section(section, min_samples, ground)
+    }
+
+    fn crush_section(
+        &mut self,
+        (ratio, y): (f32, i32),
+        min_samples: usize,
+        ground: Option<&super::ground::GroundContact>,
+    ) -> Result<Vec<Volume>, &'static str> {
         if let Some(ground) = ground {
             ground.check(self)?;
         }
         if min_samples == 0 {
             return Err("invalid fragment size");
         }
-        let (ratio, y) = self.weakest_section(density, capacity_pa, carried_kg)?;
         if ratio <= 1.0 {
             return Ok(Vec::new());
         }
@@ -60,6 +92,105 @@ impl Volume {
             .map(|i| i as u32)
             .collect();
         self.split_samples(hit, 3, min_samples)
+    }
+
+    fn material_section(
+        &self,
+        substrate: i32,
+        density: f32,
+        carried_kg: f32,
+    ) -> Result<(f32, i32), &'static str> {
+        let original = self
+            .catalogue
+            .material(substrate)
+            .ok_or("invalid substrate")?;
+        if !self.has_paint() && self.elements.is_empty() {
+            return self.weakest_section(density, original.capacity_pa, carried_kg);
+        }
+        if !density.is_finite() || density <= 0.0 || !carried_kg.is_finite() || carried_kg < 0.0 {
+            return Err("invalid section load");
+        }
+        if self.fragment || self.solid_count() == 0 {
+            return Ok((0., 0));
+        }
+        // A blueprint shares its section counts across forks. Visit only
+        // edited pages and the sparse thermal state after the first query.
+        struct Section {
+            remaining: usize,
+            original: usize,
+            capacity: f64,
+            density: f64,
+            weakened: bool,
+        }
+        let height = self.size.y as usize;
+        let counts = self.base.sections.get_or_init(|| {
+            let mut counts = vec![0; height];
+            for (i, &sample) in self.base.samples.iter().enumerate() {
+                counts[i % height] += usize::from(sample < 0);
+            }
+            counts
+        });
+        let mut sections: Vec<_> = counts
+            .iter()
+            .map(|&n| Section {
+                remaining: n,
+                original: n,
+                capacity: n as f64 * f64::from(original.capacity_pa),
+                density: n as f64 * f64::from(original.density_kg_m3),
+                weakened: false,
+            })
+            .collect();
+        let pitch = f64::from(self.base.pitch);
+        let area = pitch * pitch;
+        self.field.visit_changes(|i, value, ink| {
+            let section = &mut sections[i % height];
+            if self.base.samples[i] < 0 {
+                section.remaining -= 1;
+                section.density -= f64::from(original.density_kg_m3);
+                section.capacity -= f64::from(original.capacity_pa);
+            }
+            if value < 0 {
+                // Both construction and archive validation check every override.
+                let material = self.catalogue.material(i32::from(ink)).unwrap_or(original);
+                section.remaining += 1;
+                section.density += f64::from(material.density_kg_m3);
+                section.capacity += f64::from(material.capacity_pa);
+                section.weakened |= material.capacity_pa < original.capacity_pa;
+            }
+        });
+        for (&i, state) in &self.elements {
+            if state.damage == 0 {
+                continue;
+            }
+            let ink = self.field.paint(i);
+            let id = if ink == 0 { substrate as u8 } else { ink };
+            if state.material != id {
+                continue;
+            }
+            if let Some((threshold, _)) = self.catalogue.rule(id) {
+                let profile = self
+                    .catalogue
+                    .material(i32::from(id))
+                    .ok_or("unknown damaged material")?;
+                let row = &mut sections[i % self.size.y as usize];
+                row.weakened = true;
+                row.capacity -= f64::from(profile.capacity_pa) * 0.5 * f64::from(state.damage)
+                    / f64::from(threshold);
+            }
+        }
+        let scale = area * pitch * f64::from(density) / f64::from(original.density_kg_m3);
+        let mut above = f64::from(carried_kg);
+        let mut peak = (0.0_f64, 0);
+        for (y, section) in sections.iter().enumerate().rev() {
+            if section.remaining > 0 && (section.remaining < section.original || section.weakened) {
+                let ratio = 9.81 * above / (area * section.capacity);
+                if ratio > peak.0 {
+                    peak = (ratio, y as i32);
+                }
+            }
+            above += scale * section.density;
+        }
+        Ok((peak.0.min(f64::from(f32::MAX)) as f32, peak.1))
     }
 
     fn weakest_section(

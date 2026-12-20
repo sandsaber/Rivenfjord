@@ -143,6 +143,7 @@ line; to measure it, use the
 | 5 / 6 / 7 / 8 / 9 | Fortress overlook / bridge / hall / north wall / harbour |
 | V / B | Switch Smooth and Cubes / cycle sphere, box, capsule and mesh stamp |
 | C / R | Cycle build materials / toggle restoration with the left button |
+| T / Y | Heat / wet a fixed wooden part of the fortress |
 | L / M | Toggle lamp / mute |
 | H / F3 | Hide the interface / show live statistics |
 | F5 | Save |
@@ -178,6 +179,14 @@ Press **V** to switch between Smooth and Cubes.
 Press **R** and left-click an edge to restore the original material within
 your brush. Right-click adds the selected material. These controls apply
 to the fortress. The terrain and the original cabin retain their own tools.
+
+Press **7** and fly up to a cedar panel beside the entrance to the hall.
+Press **T** twice at the same spot. The surface darkens, loses mass and
+supports less weight. Try **Y** first on a fresh patch. The first heat
+pulse dries it, so it takes three pulses to char. Let each edit finish
+before the next. Water cools wood and leaves existing damage in place.
+Use **R** and left-click to repair it. **C** also selects charred wood
+for construction. See the [material guide](../docs/MATERIALS.md).
 
 Press **6** and fly below the bridge. Cut across both piers beneath the
 central span to break its load paths. Try a second cut on the falling pieces.

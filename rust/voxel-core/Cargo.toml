@@ -52,10 +52,11 @@ wide = "0.7.33"
 # `zstd` crate bundles a C library, which is why it lives behind a feature.
 zstd = { version = "0.13", optional = true, default-features = false }
 
-[dev-dependencies]
-# Used for parity tests against C++ reference outputs
+# Data-only destruction packs and parity fixtures.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
 # Criterion is used only by benches; declared here so `cargo bench` resolves it.
 criterion = "0.5"
 

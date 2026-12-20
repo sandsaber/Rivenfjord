@@ -106,7 +106,7 @@ static func valid_record(entry: Variant) -> bool:
 			or not _numbers([entry.get("remaining"), entry.get("paint")], 2):
 		return false
 	return valid_pose(_pose(entry.pose)) and _v(entry.linear).is_finite() and _v(entry.angular).is_finite() \
-		and entry.remaining >= 0 and entry.paint >= 1 and entry.paint <= 6 and entry.paint == int(entry.paint)
+		and entry.remaining >= 0 and entry.paint >= 1 and entry.paint <= 7 and entry.paint == int(entry.paint)
 
 
 static func decode(entry: Variant, resolver: Callable) -> Dictionary:

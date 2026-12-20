@@ -13,8 +13,9 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use voxel_core::destruction::{
     archive::fingerprint,
+    catalogue::Catalogue,
     contact::{contact_patches, ContactGeometry, ContactPose, ContactSolid},
-    damage::{carried_masses, Material as DamageMaterial},
+    damage::carried_masses,
     debris::BodyShape,
     ground::{GroundContact, GroundRevision},
     publication::{PendingTiles, TileBacklog},
@@ -23,7 +24,7 @@ use voxel_core::destruction::{
     support::{
         joint_components, support_graph, SupportConfig, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
     },
-    volume::{BakePlan, Blueprint, Brush, Mode, Operation, Volume},
+    volume::{BakePlan, Blueprint, Brush, Exposure, Mode, Operation, Volume},
 };
 use voxel_core::math::{
     conv::{ceil_to_int, floor_to_int},
@@ -48,7 +49,7 @@ enum Impact {
     },
     Overload {
         density: f32,
-        capacity_pa: f32,
+        material: i32,
         carried_kg: f32,
     },
 }
@@ -390,11 +391,11 @@ impl RivenVolumeGD {
                     )?,
                     Impact::Overload {
                         density,
-                        capacity_pa,
+                        material,
                         carried_kg,
-                    } => volume.crush_overload_with_ground(
+                    } => volume.crush_material_with_ground(
+                        material,
                         density,
-                        capacity_pa,
                         carried_kg,
                         min_samples as usize,
                         ground.as_ref(),
@@ -548,7 +549,7 @@ impl RivenVolumeGD {
                 Ok(Output {
                     prepared: true,
                     cache_hit: hit,
-                    ..Output::new(base.instance(Mode::Smooth))
+                    ..Output::new(base.instance_with_catalogue(Mode::Smooth, Catalogue::coast()?))
                 })
             },
         )
@@ -615,9 +616,13 @@ impl RivenVolumeGD {
         if self.pending.is_some() || self.current.is_some() {
             return self.fail("volume changed after GPU planning");
         }
-        self.publish(plan.finish(Some(values.as_slice())).map(|b| Output {
-            prepared: true,
-            ..Output::new(Arc::new(b).instance(Mode::Smooth))
+        self.publish(plan.finish(Some(values.as_slice())).and_then(|b| {
+            Ok(Output {
+                prepared: true,
+                ..Output::new(
+                    Arc::new(b).instance_with_catalogue(Mode::Smooth, Catalogue::coast()?),
+                )
+            })
         }))
     }
 
@@ -642,7 +647,7 @@ impl RivenVolumeGD {
             let base = Arc::new(Blueprint::load_prepared(source, hash, &data)?);
             Ok(Output {
                 prepared: true,
-                ..Output::new(base.instance(Mode::Smooth))
+                ..Output::new(base.instance_with_catalogue(Mode::Smooth, Catalogue::coast()?))
             })
         })
     }
@@ -742,7 +747,7 @@ impl RivenVolumeGD {
                 Ok(Output {
                     prepared: true,
                     cache_hit: hit,
-                    ..Output::new(base.instance(Mode::Smooth))
+                    ..Output::new(base.instance_with_catalogue(Mode::Smooth, Catalogue::coast()?))
                 })
             });
         accepted.then_some(field)
@@ -912,6 +917,7 @@ impl RivenVolumeGD {
             let s = v.size();
             out.set("size", Vector3i::new(s.x, s.y, s.z));
             out.set("dirty", v.dirty_count() as i64);
+            out.set("element_samples", v.element_count() as i64);
             out.set("fragment", v.is_fragment());
         }
         out
@@ -933,12 +939,6 @@ impl RivenVolumeGD {
             if !self.is_ready() {
                 return Err("volume unavailable");
             }
-            let op = match operation {
-                0 => Operation::Cut,
-                1 => Operation::Build(u8::try_from(material).map_err(|_| "invalid material")?),
-                2 => Operation::Restore,
-                _ => return Err("invalid brush operation"),
-            };
             let mesh;
             // A sheet of a stamp takes the thickness of the field it edits.
             let pitch = self
@@ -962,11 +962,25 @@ impl RivenVolumeGD {
                 }
                 _ => return Err("invalid brush shape"),
             };
-            self.current
-                .as_mut()
-                .ok_or("missing field")?
-                .volume
-                .edit(core(center), brush, op)
+            let volume = &mut self.current.as_mut().ok_or("missing field")?.volume;
+            let id = || u8::try_from(material).map_err(|_| "invalid material");
+            let center = core(center);
+            match operation {
+                0 => volume.edit(center, brush, Operation::Cut),
+                1 => volume.edit(center, brush, Operation::Build(id()?)),
+                2 => volume.edit(center, brush, Operation::Restore),
+                3 | 4 => volume.expose(
+                    center,
+                    brush,
+                    id()?,
+                    if operation == 3 {
+                        Exposure::Heat
+                    } else {
+                        Exposure::Water
+                    },
+                ),
+                _ => Err("invalid brush operation"),
+            }
         })();
         match result {
             Ok(n) => {
@@ -1139,13 +1153,17 @@ impl RivenVolumeGD {
         min_samples: i32,
         anchors: VarArray,
     ) -> bool {
-        let Some(profile) = DamageMaterial::from_id(material) else {
+        if Catalogue::coast()
+            .ok()
+            .and_then(|table| table.material(material))
+            .is_none()
+        {
             self.staged_publication = None;
             return self.fail("invalid structural material");
         };
         let request = Impact::Overload {
             density,
-            capacity_pa: profile.capacity_pa,
+            material,
             carried_kg,
         };
         self.rebuild_field(
@@ -1198,6 +1216,13 @@ impl RivenVolumeGD {
     }
 
     #[func]
+    fn material_at(&self, point: Vector3, substrate: i32) -> i32 {
+        self.volume()
+            .and_then(|v| v.material_at(core(point), u8::try_from(substrate).ok()?))
+            .map_or(0, i32::from)
+    }
+
+    #[func]
     fn impact_response(
         material: i32,
         mass_kg: f32,
@@ -1205,7 +1230,9 @@ impl RivenVolumeGD {
         limit_m: f32,
     ) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if let Some(hit) = DamageMaterial::from_id(material)
+        if let Some(hit) = Catalogue::coast()
+            .ok()
+            .and_then(|table| table.material(material))
             .and_then(|profile| profile.response(mass_kg, closing_m_s, limit_m))
         {
             out.set("energy_j", hit.energy_j);
@@ -1220,10 +1247,9 @@ impl RivenVolumeGD {
     #[func]
     fn load_ratio(&self, material: i32, density: f32, carried_kg: f32) -> f32 {
         self.volume()
-            .zip(DamageMaterial::from_id(material))
-            .and_then(|(volume, profile)| {
+            .and_then(|volume| {
                 volume
-                    .load_ratio(density, profile.capacity_pa, carried_kg)
+                    .material_load_ratio(material, density, carried_kg)
                     .ok()
             })
             .unwrap_or(-1.)
@@ -1280,7 +1306,10 @@ impl RivenVolumeGD {
 
     #[func]
     fn material_density_scale(material: i32) -> f32 {
-        DamageMaterial::density_scale(material).unwrap_or(1.0)
+        Catalogue::coast()
+            .ok()
+            .and_then(|table| table.density_scale(material))
+            .unwrap_or(1.0)
     }
 
     #[func]
@@ -1381,8 +1410,15 @@ impl RivenVolumeGD {
     /// invalid data or the wrong record kind. Restoration also checks identity.
     #[func]
     fn delta_mode(bytes: PackedByteArray, fragment: bool) -> i32 {
-        voxel_core::destruction::archive::delta_mode(bytes.as_slice(), fragment)
-            .map_or(-1, |mode| i32::from(mode == Mode::Cubes))
+        let Ok(table) = Catalogue::coast() else {
+            return -1;
+        };
+        voxel_core::destruction::archive::delta_mode_with_catalogue(
+            bytes.as_slice(),
+            fragment,
+            &table,
+        )
+        .map_or(-1, |mode| i32::from(mode == Mode::Cubes))
     }
     #[func]
     fn prepared_data(&self) -> PackedByteArray {

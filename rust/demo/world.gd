@@ -18,6 +18,8 @@ const VIEWS := [
 const NAMES := ["Pine Bay","Forest Cabin","North Reach","Azure Grotto","Mountain Pass",
 	"North Fortress", "Stone Bridge", "Great Hall", "North Wall", "Harbour"]
 const IMPACT := -2
+const HEAT := -3
+const WATER := -4
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 const Quality := preload("res://quality.gd")
@@ -197,6 +199,8 @@ func _input(event: InputEvent) -> void:
 				hud.language.text(sculptor.brush_name()), hud.language.text(sculptor.material_name())])
 			return
 		match event.physical_keycode:
+			KEY_T: action = HEAT
+			KEY_Y: action = WATER
 			KEY_SPACE: jump = true
 			KEY_F:
 				explorer.flying = not explorer.flying
@@ -286,6 +290,8 @@ func _physics_process(delta: float) -> void:
 	if cooldown <= 0.0 and action != 0:
 		if hit.is_empty():
 			hud.notify("Move closer",.75)
+		elif action in [HEAT, WATER]:
+			expose_wood(hit, current_radius(), action == WATER)
 		elif action == IMPACT:
 			impact(hit, current_radius())
 		else:
@@ -302,6 +308,27 @@ func current_radius() -> float:
 
 func on_cabin(contact: Dictionary) -> bool:
 	return not contact.is_empty() and is_instance_valid(contact.collider) and contact.collider.collision_layer == 2
+
+
+func expose_wood(contact: Dictionary, radius: float, water: bool) -> bool:
+	if exiting or pending_exit or not fortress.can_edit():
+		return false
+	var part := fortress.owner_of(contact.get("collider"))
+	if not part or part.is_busy():
+		hud.notify("Aim at fixed wooden parts", 1.0)
+		return false
+	var point: Vector3 = contact.position - contact.normal * part.pitch * .25
+	var material := part.substrate()
+	if part.volume and part.volume.is_ready():
+		material = part.volume.material_at(part.to_local(point), material)
+	if material != 2:
+		hud.notify("Aim at fixed wooden parts", 1.0)
+		return false
+	if not part.stroke(4 if water else 3, point, Vector3.ONE * radius):
+		return false
+	_mark_dirty()
+	hud.notify("Water applied" if water else "Heat applied", .9)
+	return true
 
 
 func impact(contact: Dictionary, radius: float) -> bool:
@@ -341,7 +368,7 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 		if not fortress.can_edit():
 			return false
 		if fortress.debris.owns(contact.collider):
-			if not fortress.debris.sculpt(contact, radius, add):
+			if not fortress.debris.sculpt(contact, radius, add, sculptor.material_id):
 				return false
 		else:
 			var part := fortress.owner_of(contact.collider)

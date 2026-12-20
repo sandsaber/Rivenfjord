@@ -4,7 +4,7 @@ extends RefCounted
 
 const TINT := [
 	Color.WHITE, Color("968d7e"), Color("c48853"), Color("b76242"),
-	Color("afa996"), Color("73818b"), Color("b6e4ec")
+	Color("afa996"), Color("73818b"), Color("b6e4ec"), Color("382a27")
 ]
 static var _finishes: Dictionary[int, StandardMaterial3D] = {}
 

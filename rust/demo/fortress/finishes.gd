@@ -34,6 +34,8 @@ func _init() -> void:
 	_tint("render", Color("b3aba1"))
 	_tint("pine", Color("e3b682"), "cedar")
 	_tint("tar", Color("734345"), "cedar")
+	_tint("charred", Color("473c3b"), "cedar")
+	paint.charred.roughness = 1.0
 	_tint("iron", INK)
 	_tint("window", Color("fed880"))
 	paint.window.emission_enabled = true

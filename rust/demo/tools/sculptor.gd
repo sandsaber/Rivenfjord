@@ -4,7 +4,7 @@ extends RefCounted
 
 const MODES := ["Smooth", "Cubes"]
 const BRUSHES := ["Sphere", "Cube", "Capsule", "Crystal"]
-const MATERIALS := ["Stone", "Wood", "Brick", "Concrete", "Metal", "Glass"]
+const MATERIALS := ["Stone", "Wood", "Brick", "Concrete", "Metal", "Glass", "Charred wood"]
 
 var mode := 0
 var material_id := 1

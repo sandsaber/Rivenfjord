@@ -1,0 +1,161 @@
+{
+  "base": "fab2b7e2",
+  "protocol": "See MATERIALS.md. Each row gives the p50 of 25 synchronous full rebuilds in ms after one warm-up. Counts are detached pieces, solid samples and vertices.",
+  "counts": {
+    "Capital1": [
+      1,
+      560,
+      4956
+    ],
+    "GlassL0": [
+      1,
+      108,
+      1680
+    ],
+    "HallRear": [
+      1,
+      1056,
+      10872
+    ],
+    "NorthFoot1": [
+      1,
+      28560,
+      50568
+    ],
+    "NorthWall1": [
+      1,
+      4920,
+      19992
+    ],
+    "Pier1": [
+      1,
+      7200,
+      19128
+    ],
+    "Pier2": [
+      1,
+      10400,
+      24888
+    ],
+    "Raven": [
+      1,
+      10112,
+      28200
+    ],
+    "RavenBase": [
+      1,
+      41712,
+      61800
+    ],
+    "Span1": [
+      1,
+      5664,
+      20772
+    ],
+    "WestStair": [
+      1,
+      1512,
+      14310
+    ]
+  },
+  "models": {
+    "1": {
+      "Capital1": 0.196,
+      "GlassL0": 0.081,
+      "HallRear": 0.474,
+      "NorthFoot1": 1.335,
+      "NorthWall1": 1.357,
+      "Pier1": 0.799,
+      "Pier2": 0.963,
+      "Raven": 1.191,
+      "RavenBase": 1.613,
+      "Span1": 0.991,
+      "WestStair": 0.92
+    },
+    "2": {
+      "Capital1": 0.194,
+      "GlassL0": 0.081,
+      "HallRear": 0.48,
+      "NorthFoot1": 1.309,
+      "NorthWall1": 1.351,
+      "Pier1": 0.771,
+      "Pier2": 1.015,
+      "Raven": 1.195,
+      "RavenBase": 1.61,
+      "Span1": 0.987,
+      "WestStair": 0.957
+    },
+    "3": {
+      "Capital1": 0.194,
+      "GlassL0": 0.08,
+      "HallRear": 0.483,
+      "NorthFoot1": 1.335,
+      "NorthWall1": 1.356,
+      "Pier1": 0.746,
+      "Pier2": 0.996,
+      "Raven": 1.196,
+      "RavenBase": 1.602,
+      "Span1": 0.987,
+      "WestStair": 0.909
+    },
+    "4": {
+      "Capital1": 0.197,
+      "GlassL0": 0.081,
+      "HallRear": 0.479,
+      "NorthFoot1": 1.305,
+      "NorthWall1": 1.363,
+      "Pier1": 0.792,
+      "Pier2": 0.986,
+      "Raven": 1.192,
+      "RavenBase": 1.602,
+      "Span1": 0.979,
+      "WestStair": 0.915
+    },
+    "surfaceElementA": {
+      "Capital1": 0.811,
+      "GlassL0": 0.333,
+      "HallRear": 1.996,
+      "NorthFoot1": 11.104,
+      "NorthWall1": 6.095,
+      "Pier1": 6.044,
+      "Pier2": 7.288,
+      "Raven": 7.034,
+      "RavenBase": 13.197,
+      "Span1": 6.881,
+      "WestStair": 4.52
+    },
+    "surfaceNewA": {
+      "Capital1": 0.812,
+      "GlassL0": 0.327,
+      "HallRear": 1.962,
+      "NorthFoot1": 10.427,
+      "NorthWall1": 6.055,
+      "Pier1": 4.882,
+      "Pier2": 7.232,
+      "Raven": 6.865,
+      "RavenBase": 11.939,
+      "Span1": 6.021,
+      "WestStair": 4.407
+    }
+  },
+  "motion": {
+    "elemGateJ": {
+      "passed": 30,
+      "viewer_departures": 3,
+      "cut_ledgers": 90,
+      "max_skew_ticks": 0,
+      "max_first": 0.083672,
+      "max_unexplained_up": 0.066896,
+      "max_rise": 0.203835
+    },
+    "elemGateG": {
+      "passed": 30,
+      "viewer_departures": 3,
+      "cut_ledgers": 90,
+      "max_skew_ticks": 0,
+      "max_first": 0.033451,
+      "max_unexplained_up": 0.011948,
+      "max_rise": 0.210108
+    }
+  }
+}

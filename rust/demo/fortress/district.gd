@@ -141,6 +141,8 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	if source.get_meta("foundation", false):
 		part.ground = _terrain
 	part.structural_material = part.material_id
+	part.build_materials.resize(7)
+	part.build_materials[6] = citadel.charred_wood()
 	if part.material_id == 1:
 		part.interior_material = citadel.stone_core()
 	part.min_samples = 12
@@ -161,7 +163,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 
 
 ## Every material a publication of the district draws: the outside of each
-## piece, the core under the stone and the six finishes. Their shaders are
+## piece, the core under the stone and the seven finishes. Their shaders are
 ## compiled while the game loads, not in the frame of the first cut.
 func publication_materials() -> Array:
 	var materials: Array = []
@@ -174,7 +176,8 @@ func publication_materials() -> Array:
 		for surface in source.mesh.get_surface_count():
 			add.call(source.get_active_material(surface))
 	add.call(citadel.stone_core())
-	for id in range(1, 7):
+	add.call(citadel.charred_wood())
+	for id in range(1, 8):
 		add.call(Actor.Effects.finish(id))
 	return materials
 

@@ -6,7 +6,7 @@ signal command(action: String)
 const Sculptor = preload("res://tools/sculptor.gd")
 const FINISHES := [
 	Color("ada89c"), Color("d2925f"), Color("d4775c"),
-	Color("c0bfaf"), Color("869aaa"), Color("a6e3ec")
+	Color("c0bfaf"), Color("869aaa"), Color("a6e3ec"), Color("65443a")
 ]
 const DESTINATIONS := ["Start", "Cabin", "Bay", "Grotto", "Peak", "Overlook", "Bridge", "Hall", "Wall", "Harbour"]
 const PAPER := Color("fff7de")
@@ -191,7 +191,8 @@ func _guide(c: Vector2) -> void:
 	_shortcut(o+Vector2(265,434),"B","Brush shape")
 	_shortcut(o+Vector2(456,434),"C","Material")
 	_shortcut(o+Vector2(621,434),"R","Repair")
-	_text(o+Vector2(44,491),"Middle-click to knock a piece out of the wall.",18,SUB)
+	_text(o+Vector2(44,491),"Middle-click to knock a piece out of the wall.",18,SUB,null,false,407)
+	_text(o+Vector2(470,491),"T Heat wood  /  Y Wet wood",17,MINT,bold,false,278)
 	_text(o+Vector2(44,516),"In repair mode, left-click to restore the original shape.",18,SUB,null,false,704)
 	_text(o+Vector2(44,546),"FAST TRAVEL",15,AMBER,spaced)
 	for i in DESTINATIONS.size():

@@ -42,6 +42,7 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),
             (["--script", "res://tools/impact_check.gd"], "IMPACT PASS"),
             (["--script", "res://tools/damage_check.gd"], "DAMAGE PASS"),
+            (["--script", "res://tools/elements_check.gd"], "ELEMENTS PASS"),
             (["--fixed-fps", "60", "--script", "res://tools/contact_graph_check.gd"], "CONTACT_GRAPH_FAILURES 0"),
             (["--fixed-fps", "60", "--script", "res://tools/assembly_check.gd"], "ASSEMBLY PASS"),
             (["--fixed-fps", "60", "--script", "res://tools/handoff_check.gd"], "HANDOFF PASS"),

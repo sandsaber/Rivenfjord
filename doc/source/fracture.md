@@ -495,12 +495,32 @@ and supply optional replacements in the zero-based `build_materials` array.
 | Concrete | 4 | 3 | -5 |
 | Metal | 5 | 4 | -6 |
 | Glass | 6 | 5 | -7 |
+| Charred wood | 7 | 6 | -8 |
 
 Slot `-1` is the cut finish. Nonnegative slots identify original surfaces.
 `material_for(slot)` resolves either kind. The presets control appearance.
 The [debris pool](physics_collision.md#rigid-debris) can map source IDs to
 substrates for material-dependent mass. Use `dust_count`, `chip_count`,
 `max_emitters` and `effect_budget_us` to limit cosmetic impact particles.
+
+### Heat, water and repair
+
+Pin `structural_material` to the substrate when the brush changes.
+For example, set it to `2` for a timber panel. Call
+`actor.stroke(3, world_point, Vector3.ONE * radius)` to heat solid wood
+or use operation `4` to wet it. Wait until the actor and its district
+are idle before the next stroke. Two consecutive heat pulses convert
+dry wood to charred wood. Moisture absorbs one pulse. Water removes heat
+and preserves existing damage. Restoration clears both. Stone and other
+nonreactive materials ignore these pulses.
+
+The low-level `RivenVolume.edit` uses its material argument as the
+substrate for operations 3 and 4. A construction override takes
+precedence. `material_at(local_point, substrate)` resolves the material
+at a hit. `stats().element_samples` counts stored element states.
+The add-on reads old `RVD1` deltas and writes `RVD2` with the material
+manifest. Older binaries cannot restore these new deltas. Keep an
+original save if you need to roll back. The `RVT1` template is unchanged.
 
 ## Detach unsupported sections
 

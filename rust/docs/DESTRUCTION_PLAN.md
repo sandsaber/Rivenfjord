@@ -17,9 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stage 2.1 optimization stops at this checkpoint.** The A16 frame and
-first movement targets remain unmet. Keep these as regression measurements
-and move on to the stage 3 material catalogue. Resume tuning for a
+**The stage 3 material and element foundation is playable.** See the
+[catalogue, compatibility rules and tests](MATERIALS.md). The first
+scenario covers heating, wetting, charring and repairing timber. The
+next gameplay checkpoint is stage 4. Stage 2.1 tuning has stopped.
+The A16 frame and first movement targets remain unmet. Resume tuning for a
 reproducible gameplay problem or a measured regression. See the [source projection
 and frame measurements](SURFACE.md), [moving edit and
 surface profile](REINSTALL.md), [simultaneous
@@ -81,7 +83,9 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-Start with stable material IDs and the stage 3 catalogue. Keep
+Start with the stage 4 beam and arch fixtures. Use the existing sparse
+damage and mixed-material section loads before adding new simulation
+passes. Keep
 [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
 independent of the client solver. The current server example still
 delegates rigid simulation to the host.
@@ -265,7 +269,10 @@ on both sides. Check full-screen Metal and physical Android separately.
 
 ### 3. Material catalogue and sparse element state
 
-Can begin with 0. Integrate with 1–2 and the load solver before tuning damage.
+The [implementation](MATERIALS.md) uses local edit events. It has no
+continuous reaction loop. Defer neighbour propagation and seeded
+randomness until a concrete reaction needs them. Preserve the following
+constraints for future extensions.
 
 - Preserve numeric IDs of stone, wood, brick, concrete, metal and glass.
   Separate physical substrate, visible finish and per-voxel construction

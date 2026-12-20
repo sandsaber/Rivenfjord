@@ -57,6 +57,14 @@ struct Sample {
 }
 
 impl ContactSolid<'_> {
+    fn valid_material(&self) -> bool {
+        match self.geometry {
+            ContactGeometry::Source(_) => super::catalogue::Catalogue::coast()
+                .is_ok_and(|table| table.key(self.substrate).is_some()),
+            ContactGeometry::Voxels(v) => v.catalogue().key(self.substrate).is_some(),
+        }
+    }
+
     fn sample(self, world: Vector3f) -> Sample {
         let point = self.pose.local(world);
         match self.geometry {
@@ -75,6 +83,10 @@ fn finite(p: Vector3f) -> bool {
 
 /// Trilinear SDF reconstruction, keeping the substrate of the closest
 /// contributing negative corner (paint on positive samples carries no load).
+pub(super) fn material_at(volume: &Volume, point: Vector3f, substrate: u8) -> u8 {
+    sample_volume(volume, point, substrate).material
+}
+
 fn sample_volume(volume: &Volume, point: Vector3f, substrate: u8) -> Sample {
     let pitch = volume.blueprint().pitch();
     let p = (point - volume.origin()) / pitch;
@@ -314,8 +326,8 @@ pub fn contact_patches(
         || !finite(hi)
         || !pitch.is_finite()
         || !(0.001..=100.0).contains(&pitch)
-        || !(1..=super::volume::MAX_MATERIAL).contains(&first.substrate)
-        || !(1..=super::volume::MAX_MATERIAL).contains(&second.substrate)
+        || !first.valid_material()
+        || !second.valid_material()
         || (0..3).any(|axis| hi[axis] < lo[axis])
     {
         return Err("invalid contact sampling frame");
