@@ -17,12 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 20 December 2026
 
-**Stages 1a and 1b have local regression coverage on both backends.**
-Commit `07e903b0` contains the fixed-step motion probe, live excavation
-test, collision envelope tests and capture driver. See the [stage 1 results](CASTLE_CONTACT.md)
-for measured limits. The next work is stage 2. Run the six-cut and
-cascade cases first. Their delayed upward motion is still intermittent.
-Keep the existing thresholds and the 64-body limit.
+**The stage 2 desktop motion and ownership checks passed on both
+backends.** See the [stage 2 measurements](CASTLE_HANDOFF.md) for
+the Android result and remaining risks. The [stage 1 report](CASTLE_CONTACT.md)
+retains the independent baseline. Keep the 64-member pool limit and the
+original movement gates.
 
 | Revision | What changed | Consequence for this plan |
 | --- | --- | --- |
@@ -73,18 +72,20 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-1. Preserve the stage 1 material ledger. For each delayed rise, record the
-   supporting patch, first impact, linear and angular energy and the
-   relative activation tick of adjacent bodies.
-2. Stage the contact-connected assembly together. Exercise a repair or
-   excavation between preparation and activation and deny an entire batch
-   when a required destination disappears.
-3. Prove bounded recovery with a full pool and retry the 900-tick group
-   fixtures on both backends. Leave the existing thresholds in force.
-4. Repeat viewer departure during live movement and test interrupted
-   destruction saves separately from terrain shutdown recovery. The six
-   material presets are initial mass data. Stable pack IDs and reactions
-   remain stage 3 work.
+1. Prioritize visible response and sustained simulation on the Galaxy A16.
+   Preserve the three-second window with active debris. Separate time in
+   physics, tile installation, Godot uploads and rendering. Repeat all
+   motion checks for any change to shape budgets or solver settings.
+2. Stage independent components earlier where they share no supporting
+   contacts. A quick response to the first brush must preserve atomic
+   handoff of the entire affected group, including stale-result checks.
+3. Investigate smaller joint failures. Currently a sufficiently strong
+   impact or an edit separates every member of that assembly. Retain the
+   surviving bonds and compare material and momentum after another edit.
+4. Proceed with stable material IDs and the stage 3 catalogue. Keep
+   [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
+   independent of the client solver. The current server example still
+   delegates rigid simulation to the host.
 
 ## Architecture and invariants
 
@@ -438,6 +439,10 @@ checks individually.
 ```sh
 cargo test --locked -p voxel-core --test destruction_envelope -- --nocapture
 cargo build --locked --release -p voxel-gdext
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/contact_graph_check.gd
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/assembly_check.gd
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/handoff_check.gd -- --workers=1
+bash demo/start.sh --headless --fixed-fps 60 --script res://tools/handoff_check.gd -- --workers=4
 bash demo/start.sh --headless --fixed-fps 60 --script res://tools/ground_contact_check.gd
 bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --footing
 bash demo/start.sh --headless --fixed-fps 60 --script res://tools/castle_motion_check.gd -- --long --single

@@ -177,6 +177,25 @@ of their own and refuses to average them with uncapped ones. Without a cap
 the same publication takes a few frames of about a millisecond each and
 hides. The legacy route takes no cap: the harness refuses the combination.
 
+### Motion window for collapse and debris
+
+The driver measures at least three seconds after the first body appears,
+including during drain. It used to permit an immediate reset after a
+slow publication. Compare builds with the same observation window and
+report how many waves ran. A fixed amount of time can cover a different
+number of cuts on different devices.
+
+- `timings_ms.first_release` runs from the first cut request to the first
+  observed moving-body publication. Before coordinated activation this
+  could represent just one of the ten inputs.
+- `timings_ms.active_debris_frame` contains frame intervals while the
+  district has active bodies. It includes bodies that have gone to sleep.
+- `collapse_to_idle` tracks completion of the edit pipeline. Rigid bodies
+  may still be falling after the queue empties.
+- `fortress.handoff.max_swap_us` times the collider swap and bookkeeping.
+  Later notifications, the physics step and rendering are excluded.
+  Keep the end-to-end frame timings beside it.
+
 ## Android
 
 `scripts/benchmark-android.py` runs the workloads on an arm64 device. It

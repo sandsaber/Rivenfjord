@@ -574,6 +574,26 @@ state during the wait and rolls back after a ten-second timeout. The
 worker receives an immutable bounded field. The owner checks revisions
 and the actual Godot collision shapes.
 
+### Release a connected structure
+
+The demo district sets `actor.coordinated` on its managed actors. Leave
+this flag off for an independently scheduled actor. The district holds
+the previous colliders while workers prepare the edited fields, checks
+the remaining contacts, and reserves every participating fragment. A
+repair invalidates the plan. A full pool can reject a proposed cut while
+the original stays in the scene. The district emits a failure reason in
+that case. An incomplete save returns an empty dictionary.
+
+The pool can represent several touching sections with one rigid body.
+`pool.members()` lists individual volumes, including those in a compound.
+`pool.physical_body(member)` identifies the body that owns its active
+collision. Use `pool.member_velocity(member)` for the velocity at the
+member's centre. `pool.member_at_contact(hit)` resolves the shape index
+from a ray hit. Pass the original hit to `pool.sculpt()`. Several members
+can belong to one physical body, and each counts against the pool limit.
+An edit or a sufficiently energetic impact can release the group's members.
+They inherit the linear and angular motion of the assembly.
+
 ## Save a wall and its falling pieces
 
 The following standalone script cuts through a wall horizontally. It waits

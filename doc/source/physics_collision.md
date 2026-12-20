@@ -87,8 +87,12 @@ collision detection. For a closed convex piece that still matches its
 source, the pool can use the original hull. Edited and concave sections
 use voxel compounds. A small clearance on exposed faces keeps shared
 box planes aligned. The contact geometry can differ from the visible
-surface. Only Godot Physics receives a custom shape solver bias. The
-demo project includes separate solver and sweep settings for Jolt.
+surface. An eligible subtractive fragment can also retract exposed
+box faces against the original convex planes. Building or painting
+material bypasses that fit. Only Godot Physics receives a custom shape
+solver bias and an extra sweep of an occupied fragment centre against
+the terrain layer. The demo project includes separate solver and sweep
+settings for Jolt.
 
 Static surfaces use triangle collision. A freshly struck chip can use one
 convex shape with a small inset to help the fractured edges slide apart.
