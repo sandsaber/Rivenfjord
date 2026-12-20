@@ -618,25 +618,28 @@ exit with an immediate return; the failure itself was never run in Godot,
 because the smoke driver stops on the `shutdown failed` of the log. It runs
 now, as the driver's 21st check. The scene `shutdown_failure.tscn` gives a
 terrain a `VoxelStreamRegionFiles` over a directory the driver has made
-read-only (`VOXEL_R9_SAVE_DIR`, created before the check and taken back
-after it; under root the driver says so and skips the check, for a mode bit
+read-only (`VOXEL_R9_SAVE_DIR`, made before the check and removed after
+it; under root the driver says so and skips the check, for a mode bit
 refuses a root process nothing), edits a block of it, and takes the node
-out of its tree. The flush of the exit cannot make its file:
+out of its tree. The flush of the exit cannot make its file, with the
+driver's temporary directory in place of `<save dir>`:
 
 ```
 ERROR: VoxelTerrain shutdown failed: 1 terrain block saves remain unsaved
 ERROR: VoxelTerrain shutdown retained save: block=(0, 0, 0) lod=0 revision=2 generation=1 retries=8 cause=stream I/O error: region <save dir>: open <save dir>/world.lock: Permission denied (os error 13)
 ```
 
-and the driver allows the line for this check alone. Nothing is written.
-The core the failure keeps refuses its updates until a shutdown attempt
-succeeds (`VoxelTerrain.process` answers
-`terrain shutdown persistence retry is pending`), and the block it could
-not write stays in its save journal, not as resident data. The scene makes
-the directory writable again, puts the node back and takes it out once
-more: the same core flushes what it held, and the region file it wrote
-carries the edit, which the scene reads back through a stream of its own.
-The process exits 0, and no other check stops refusing the line.
+The driver asks for the first line in this check alone, and fails on it in
+every other. Nothing is written, and the block is no longer resident data
+of the core the failure keeps, as the scene sees through `has_data_block`:
+it stays in the save journal. Put back in its tree, the node gets no
+update until a shutdown attempt succeeds: `VoxelTerrain.process` answers
+`terrain shutdown persistence retry is pending`, a line the driver asks
+for too. The scene makes the directory writable again, puts the node back
+and takes it out once more: the same core flushes what it held, and the
+region file it wrote carries the edit, a value the voxel did not hold,
+which the scene reads back through a stream of its own. The process
+exits 0, and no other check stops refusing the line.
 
 ```sh
 ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks

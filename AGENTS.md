@@ -172,11 +172,14 @@ builds with the feature and runs all twenty-one. A check fails on the failures
 the scene reports, and on what only its log shows: a Rust panic, a GDScript
 error (it aborts the function it is in, so the assertions after it never
 run), a terrain that could not shut down, or instances left behind at exit.
-The shutdown-failure check alone allows the `shutdown failed` line of the
-log, which its scene makes on purpose: a terrain leaves its tree while its
-stream cannot write, and the scene holds the recovery (the release gate's
-R9). Under root it says so and skips, for a read-only mode bit refuses a
-root process nothing.
+The shutdown-failure check alone asks for the `shutdown failed` line of the
+log, which its scene makes on purpose, and for the line of the update a
+terrain refuses after it; every other check fails on the first. A terrain
+leaves its tree while its stream cannot write, and the scene holds the
+recovery (the release gate's R9). Under root the driver says so and skips
+the check, for a read-only mode bit refuses a root process nothing, and
+ends by naming the checks it skipped. An interrupt at the terminal stops
+the check that runs.
 
 It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),

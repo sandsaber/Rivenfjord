@@ -3,14 +3,15 @@ extends Node3D
 ## the terrain is a `VoxelStreamRegionFiles` over a directory the driver has
 ## made read-only (`VOXEL_R9_SAVE_DIR`), an edit gives the flush something to
 ## write, and the node leaves its tree: the shutdown reports its failure in
-## the log (the driver allows the `shutdown failed` line for this check
-## alone) and nothing is written. The core the failure keeps refuses its
-## updates until a shutdown attempt succeeds, and the block it could not
-## write stays in its save journal, not as resident data. With the directory
-## made writable again and the node put back and taken out once more, the
-## same core flushes what it held, and the region file it wrote carries the
-## edit. The scene quits either way: nothing hangs, and a Rust panic or a
-## GDScript error fails the check on its own.
+## the log (the driver asks for the `shutdown failed` line in this check
+## alone, and refuses it in every other) and nothing is written. The core
+## the failure keeps refuses its updates until a shutdown attempt succeeds,
+## and the block it could not write stays in its save journal, not as
+## resident data. With the directory made writable again and the node put
+## back and taken out once more, the same core flushes what it held, and
+## the region file it wrote carries the edit. The scene quits either way:
+## nothing hangs, and a Rust panic or a GDScript error fails the check on
+## its own.
 ## Exits with code 0 on success, 1 on any failure.
 
 const WAIT_TIMEOUT_MSEC := 20_000
@@ -125,26 +126,39 @@ func _run(save_dir: String) -> void:
 		get_tree().quit(1)
 		return
 	# The edit is an obligation to save, so the flush of the shutdown has
-	# something to write.
-	tool.set_voxel(Vector3i(8, 8, 8), 1)
+	# something to write. Its value is another than the one the voxel holds,
+	# so the read-back below tells the saved edit from what the generator
+	# gives.
+	var edited := Vector3i(8, 8, 8)
+	var before: int = tool.get_voxel(edited)
+	var value: int = 1 if before != 1 else 2
+	_ok(value != before, "the edit changes the voxel, from %d to %d" % [before, value])
+	tool.set_voxel(edited, value)
 	await settle(SETTLE_FRAMES)
 	_ok(count_files(save_dir) == 0, "nothing is written while the terrain runs")
 
 	# The terrain leaves its tree: the flush cannot write, and the failure
-	# is reported. The driver allows the line for this check alone; the
-	# assertions below hold what the check is of. The core the failure
-	# retains is one whose updates are refused until a shutdown attempt
-	# succeeds, and the block it could not write is held by its save
-	# journal, not as resident data.
+	# is reported. The driver asks for that line of the log in this check
+	# alone, and refuses it in every other; the assertions below hold what
+	# the check is of. The core the failure retains is one whose updates are
+	# refused until a shutdown attempt succeeds (the driver asks for that
+	# line of the log too, below), and the block it could not write left the
+	# resident data for the save journal.
 	remove_child(terrain)
 	_ok(
 		not terrain.is_inside_tree(),
 		"the terrain left its tree, and its shutdown could not flush"
 	)
 	_ok(count_files(save_dir) == 0, "the refused flush wrote nothing")
+	_ok(
+		not terrain.has_data_block(Vector3i.ZERO),
+		"the block the flush could not write is not resident data of the core the failure keeps"
+	)
 
 	# The directory takes writes again, and the same terrain, put back and
-	# taken out once more, flushes what it held.
+	# taken out once more, flushes what it held. While the node is back in
+	# its tree with the core the failure kept, every update of it is refused,
+	# which the log says.
 	_ok(
 		OS.execute("chmod", ["u+w", save_dir]) == 0,
 		"the save directory is made writable again"
@@ -164,8 +178,8 @@ func _run(save_dir: String) -> void:
 	var found := int(readback.load_voxel_block(buffer, Vector3i.ZERO, 0))
 	_ok(
 		found == int(ClassDB.class_get_integer_constant("VoxelStream", "RESULT_BLOCK_FOUND"))
-			and int(buffer.get_voxel(8, 8, 8, 0)) == 1,
-		"the region file the retry wrote holds the edit the failed flush held"
+			and int(buffer.get_voxel(edited.x, edited.y, edited.z, 0)) == value,
+		"the region file the retry wrote holds the edit the failed flush held, %d" % value
 	)
 	terrain.queue_free()
 	await settle(SETTLE_FRAMES)

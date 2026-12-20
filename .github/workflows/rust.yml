@@ -142,9 +142,9 @@ jobs:
           test -s "$api/api_dump.json" -a -s "$api/class_dump.json"
           python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "$api/api_dump.json"
 
-      - name: Run Godot smoke tests (20 checks)
+      - name: Run Godot smoke tests (21 checks)
         # A plain build leaves out the two script classes; the driver skips
-        # their check. `--script-callbacks` builds with them and runs all 20.
+        # their check. `--script-callbacks` builds with them and runs all 21.
         run: |
           ./voxel-gdext/smoke_test/run_smoke_test.sh --release
           ./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks --zstd
