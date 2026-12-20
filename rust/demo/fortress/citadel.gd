@@ -30,6 +30,48 @@ func setup(field: VoxelGeneratorFjord, legacy_layout := false) -> void:
 	_hall()
 
 
+# Append after the original castle. Names are persistent source IDs.
+# The same actor, graph and body resolver own both the yard and its debris.
+func timber_yard() -> void:
+	var supports := []
+	for side in [-1, 1]:
+		var id := "YardPostW" if side < 0 else "YardPostE"
+		var post := _foot(id, Vector3(16 + side * 2.5, 15, -12), .9, 1.15, "pine")
+		supports.append(id)
+		_trim.begin(post)
+		var top := post.get_aabb().end.y
+		for h in [top - .26, top - .53]:
+			_trim.beam(UP * h, UP * (h + .11), .96, 1.21, Finish.INK)
+		_trim.end()
+	var beam := _block("YardLintel", Vector3(16, 15.43, -12), Vector3(7, .86, 1.2), "cedar", supports)
+	_trim.begin(beam)
+	for x in [-2.5, 2.5]:
+		_trim.beam(Vector3(x, -.44, 0), Vector3(x, .44, 0), .22, 1.24, Finish.INK)
+	_trim.end()
+	_block("YardCap", Vector3(16, 16.06, -12), Vector3(7.5, .4, 1.55), "copper", ["YardLintel"])
+	for index in 3:
+		var x := 11.0 + index * 1.85
+		var z := -9.0
+		var name_id := "YardCargo%d" % index
+		var crate := _foot(name_id, Vector3(x, 13.25, z), 1.72, 1.75, "cedar")
+		_trim.begin(crate)
+		var lid := crate.get_aabb().end.y
+		for h in [lid - .15, lid - 1.35]:
+			_trim.beam(UP * h, UP * (h + .10), 1.78, 1.81, Finish.TAR)
+		for face in [-.89, .89]:
+			_trim.beam(Vector3(-.78, lid - 1.22, face), Vector3(.78, lid - .15, face), .075, .13, Finish.PINE)
+		_trim.end()
+		var drum := _part("YardBarrel%d" % index, _solids.drum(.66, .66, 1.55), Vector3(x, 14.025, z),
+			"pine", [name_id])
+		_trim.begin(drum)
+		for h in [-.61, .52]:
+			for i in 12:
+				var p := Vector3.RIGHT.rotated(UP, TAU * (i - .5) / 12)
+				var q := Vector3.RIGHT.rotated(UP, TAU * (i + .5) / 12)
+				_trim.beam(p * .705 + UP * h, q * .705 + UP * h, .055, .105, Finish.INK)
+		_trim.end()
+
+
 func charred_wood() -> Material:
 	return _finish.paint["charred"]
 

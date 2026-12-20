@@ -25,6 +25,8 @@ var _rng := RandomNumberGenerator.new()
 var _cells: Dictionary[Vector3i, Node3D] = {}
 var _cuts := {}
 var _last := Vector2.INF
+var _pick_meshes: Array[TriangleMesh] = []
+var _falling := 0
 var _jobs: Array[Vector3i] = []
 
 # Only one partially populated cell at a time. Yield between small batches.
@@ -66,6 +68,8 @@ func setup(generator: Resource, seed_value: int, share: float) -> void:
 	_noise.frequency = 0.044
 	_noise.fractal_octaves = 2
 	_meshes = preload("res://flora/botany.gd").new().build(share)
+	for kind in [SPRUCE, BIRCH, ROCK]:
+		_pick_meshes.append(_meshes[kind].generate_triangle_mesh())
 	for layer in 2:
 		_rows[layer] = maxi(1, roundi(ROWS[layer] * share))
 		_range[layer] = RANGE[layer] * share
@@ -295,3 +299,90 @@ func _remove_roots(cell: Node3D, cut: Vector4) -> void:
 	var center := Vector3(cut.x, cut.y, cut.z) - cell.position
 	for node: Batch in cell.get_children():
 		node.remove_roots(center, cut.w * cut.w)
+
+
+## Query only the coarse cells crossed by the short tool ray. The hit on
+## solid geometry clips this segment before it enters the foliage query.
+func pick(start: Vector3, end: Vector3) -> Dictionary:
+	var result := {}
+	var ray := end - start
+	if ray.is_zero_approx() or ray.length_squared() > 27.0 * 27.0:
+		return result
+	var near := start.min(end) - Vector3.ONE * 4
+	var far := start.max(end) + Vector3.ONE * 4
+	for z in range(floori(near.z / SIZE[0]), floori(far.z / SIZE[0]) + 1):
+		for x in range(floori(near.x / SIZE[0]), floori(far.x / SIZE[0]) + 1):
+			var cell := _cells.get(Vector3i(x, 0, z)) as Node3D
+			if not cell:
+				continue
+			for batch: Batch in cell.get_children():
+				var bounds := _meshes[batch.kind].get_aabb()
+				for pose: Transform3D in batch.poses:
+					var root_pose := cell.global_transform * pose
+					if (root_pose * bounds).intersects_segment(start, end) == null:
+						continue
+					var inverse := root_pose.affine_inverse()
+					var hit := _pick_meshes[batch.kind].intersect_segment(inverse * start, inverse * end)
+					if hit.is_empty():
+						continue
+					end = root_pose * hit.position
+					result = {"collider": batch, "root_pose": root_pose, "cell_pose": pose, "position": end,
+						"normal": (inverse.basis.transposed() * hit.normal).normalized()}
+	return result
+
+
+func owns(node: Variant) -> bool:
+	return is_instance_valid(node) and node is Batch and node.kind <= ROCK and is_ancestor_of(node)
+
+
+## The root location survives MultiMesh slot compaction. Only the clearing
+## persists. A felled crown is short-lived scenery, outside the body ledger.
+func harvest(hit: Dictionary, direction: Vector3) -> bool:
+	if not owns(hit.get("collider")) or not hit.get("root_pose") is Transform3D:
+		return false
+	var batch: Batch = hit.collider
+	var pose: Transform3D = hit.root_pose
+	var cell := batch.get_parent() as Node3D
+	if cell.is_queued_for_deletion() or not batch.poses.has(hit.get("cell_pose")) \
+			or not (cell.global_transform * hit.cell_pose).is_equal_approx(pose):
+		return false
+	var kind := batch.kind
+	invalidate(pose.origin, .05)
+	if kind != ROCK and _falling < 8:
+		_fell(kind, pose, direction)
+	return true
+
+
+func _fell(kind: int, pose: Transform3D, direction: Vector3) -> void:
+	var trunk := RigidBody3D.new()
+	trunk.collision_layer = 0
+	trunk.collision_mask = 1
+	var height := pose.basis.y.length() * (7.0 if kind == BIRCH else 8.0)
+	var up := Vector3.UP * (height * .5 + .18)
+	var shape := CapsuleShape3D.new()
+	shape.radius = .21
+	shape.height = height
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	trunk.add_child(collision)
+	var crown := MeshInstance3D.new()
+	crown.mesh = _meshes[kind]
+	var bark := StandardMaterial3D.new()
+	bark.vertex_color_use_as_albedo = true
+	bark.vertex_color_is_srgb = true
+	bark.cull_mode = BaseMaterial3D.CULL_DISABLED
+	crown.material_override = bark
+	crown.transform = Transform3D(pose.basis, -up)
+	trunk.add_child(crown)
+	trunk.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
+	add_child(trunk)
+	trunk.global_position = pose.origin + up
+	trunk.reset_physics_interpolation()
+	var away := direction.slide(Vector3.UP).normalized()
+	if away.is_zero_approx():
+		away = Vector3.RIGHT
+	trunk.angular_velocity = Vector3.UP.cross(away) * .62
+	trunk.linear_velocity = away * height * .31
+	_falling += 1
+	trunk.tree_exited.connect(func(): _falling -= 1, CONNECT_ONE_SHOT)
+	get_tree().create_timer(7.0).timeout.connect(trunk.queue_free)

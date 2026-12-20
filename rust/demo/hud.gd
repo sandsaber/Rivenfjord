@@ -33,6 +33,7 @@ var radius := 0.0
 var sculptor: Sculptor
 var fortress_target := false
 var impact_target := false
+var target_hint := ""
 var debris_count := 0
 var working := false
 var pos := Vector3.ZERO
@@ -187,6 +188,7 @@ func _guide(c: Vector2) -> void:
 		_text(o+Vector2(46,y),rows[i][0],18,MINT,bold,false,258)
 		_text(o+Vector2(314,y),rows[i][1],19,PAPER,null,false,435)
 	_text(o+Vector2(44,415),"FORTRESS TOOLS",15,AMBER,spaced)
+	_shortcut(o+Vector2(466,393),"P","Timber yard")
 	_shortcut(o+Vector2(44,434),"V","Smooth / Cubes")
 	_shortcut(o+Vector2(265,434),"B","Brush shape")
 	_shortcut(o+Vector2(456,434),"C","Material")
@@ -234,22 +236,29 @@ func _fortress_bar(c: Vector2) -> void:
 	var p := Vector2(c.x-446,size.y-123)
 	_panel(Rect2(p,Vector2(892,82)),INK,17,MINT if sculptor.restore else Color("f9e3b448"))
 	_mouse(p+Vector2(30,23),MOUSE_BUTTON_LEFT)
-	_text(p+Vector2(52,30),"Restore" if sculptor.restore else "Remove",18,MINT if sculptor.restore else PAPER,bold,false,149)
+	_text(p+Vector2(52,30),"Restore" if sculptor.restore and impact_target else "Remove",18,MINT if sculptor.restore else PAPER,bold,false,149)
 	_mouse(p+Vector2(30,59),MOUSE_BUTTON_RIGHT)
 	_text(p+Vector2(52,66),"Add",18,PAPER,bold)
 	draw_line(p+Vector2(206,14),p+Vector2(206,68),Color("597277"))
+	_mouse(p+Vector2(514,24),MOUSE_BUTTON_MIDDLE)
+	_text(p+Vector2(534,30),"Impact",16,MINT,bold)
+	_text(p+Vector2(503,64),"%.2f %s" % [radius, language.text("m")],18,AMBER,bold)
+	_shortcut(p+Vector2(606,12),"C","Material")
+	draw_circle(p+Vector2(617,57),9,FINISHES[sculptor.material_id-1],true,-1,true)
+	_text(p+Vector2(637,64),sculptor.material_name(),19,PAPER,bold,false,119)
+	if not impact_target:
+		_text(p+Vector2(230,30),"Debris",18,MINT,bold)
+		_text(p+Vector2(230,64),"Sphere",18,PAPER,bold)
+	else:
+		_static_tools(p)
+
+
+func _static_tools(p: Vector2) -> void:
 	_shortcut(p+Vector2(230,12),"V","Mesh")
 	_text(p+Vector2(230,64),sculptor.mode_name(),20,PAPER,bold)
 	_shortcut(p+Vector2(359,12),"B","Brush")
 	_brush_icon(p+Vector2(371,57))
 	_text(p+Vector2(394,64),sculptor.brush_name(),19,PAPER,bold,false,102)
-	if impact_target:
-		_mouse(p+Vector2(514,24),MOUSE_BUTTON_MIDDLE)
-		_text(p+Vector2(534,30),"Impact",16,MINT,bold)
-	_text(p+Vector2(503,64),"%.2f %s" % [radius, language.text("m")],18,AMBER,bold)
-	_shortcut(p+Vector2(606,12),"C","Material")
-	draw_circle(p+Vector2(617,57),9,FINISHES[sculptor.material_id-1],true,-1,true)
-	_text(p+Vector2(637,64),sculptor.material_name(),19,PAPER,bold,false,119)
 	_shortcut(p+Vector2(766,12),"R","Mode",sculptor.restore)
 	_text(p+Vector2(766,64),"Repair" if sculptor.restore else "Edit",19,MINT if sculptor.restore else PAPER,bold)
 
@@ -315,6 +324,12 @@ func _draw() -> void:
 		draw_circle(c,3,PAPER)
 		if fortress_target and sculptor:
 			_fortress_bar(c)
+		elif not target_hint.is_empty():
+			var centre := Vector2(c.x, size.y - 73)
+			_panel(Rect2(centre - Vector2(188, 31), Vector2(376, 62)), INK, 17)
+			if target_hint in ["Fell tree", "Break rock"]:
+				_mouse(centre - Vector2(141, 0), MOUSE_BUTTON_LEFT)
+			_text(centre + Vector2(0, 7), target_hint, 20, MINT, bold, true, 250)
 		else:
 			var bar := Vector2(c.x-301,size.y-105)
 			_panel(Rect2(bar,Vector2(602,64)),INK,17,Color("f9e3b448"))

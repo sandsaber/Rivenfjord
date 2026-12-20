@@ -17,6 +17,7 @@ const VIEWS := [
 ]
 const NAMES := ["Pine Bay","Forest Cabin","North Reach","Azure Grotto","Mountain Pass",
 	"North Fortress", "Stone Bridge", "Great Hall", "North Wall", "Harbour"]
+enum Target { NONE, GROUND, CABIN, STRUCTURE, FRAGMENT, PLANT, FIXED }
 const IMPACT := -2
 const HEAT := -3
 const WATER := -4
@@ -153,6 +154,7 @@ func _ready() -> void:
 	coast.vapor.emitting = cabin.chimney_intact()
 	add_child(jetty)
 	jetty.setup()
+	fortress.include_yard = true
 	add_child(fortress)
 	fortress.feedback = fortress.Feedback.new()
 	fortress.feedback.sound.connect(audio.fracture)
@@ -166,6 +168,8 @@ func _ready() -> void:
 			fortress.publication_materials())
 	add_child(flora)
 	flora.setup(field,SEED,Quality.FLORA[profile])
+	flora.invalidate(Vector3(15, 11, -11), 5.2)
+	flora.invalidate(Vector3(19, 10, -5), 3.2)
 	for row in archive.cuts:
 		flora.invalidate(Vector3(row[0],row[1],row[2]),row[3])
 	add_child(brush)
@@ -206,6 +210,7 @@ func _input(event: InputEvent) -> void:
 				hud.language.text(sculptor.brush_name()), hud.language.text(sculptor.material_name())])
 			return
 		match event.physical_keycode:
+			KEY_P: visit_yard()
 			KEY_T: action = HEAT
 			KEY_Y: action = WATER
 			KEY_SPACE: jump = true
@@ -282,7 +287,7 @@ func _physics_process(delta: float) -> void:
 	if not playing or hud.menu or exiting or pending_exit:
 		return
 	if not demo_mode.is_empty():
-		hit = explorer.aim()
+		hit = aim()
 		return
 	if not explorer.flying:
 		if explorer.walk(delta,jump):
@@ -290,7 +295,7 @@ func _physics_process(delta: float) -> void:
 		if explorer.position.y < -100:
 			travel(0)
 	jump = false
-	hit = explorer.aim()
+	hit = aim()
 	cooldown -= delta
 	if action == 0 and cooldown <= 0.0:
 		action = held
@@ -307,14 +312,53 @@ func _physics_process(delta: float) -> void:
 		action = 0
 
 
+func visit_yard() -> void:
+	explorer.place(Vector3(19, 15.4, -5), Vector3(14.7, 13.4, -9.0))
+	hit = {}
+	held = 0
+	action = 0
+	_mark_dirty()
+	hud.notify("Timber yard", 1.25)
+
+
+func aim() -> Dictionary:
+	var solid := explorer.aim()
+	var eye := explorer.camera.global_position
+	var end: Vector3 = solid.get("position", eye - explorer.camera.global_basis.z * 26.0)
+	var tree := flora.pick(eye, end)
+	return solid if tree.is_empty() else tree
+
+
+# A collision layer only narrows the ray. The actual owner decides which
+# field is editable. Unknown geometry occludes the ground behind it.
+func target(contact: Dictionary) -> Target:
+	var node = contact.get("collider")
+	if not is_instance_valid(node) or not node is Node or not node.is_inside_tree() or node.is_queued_for_deletion():
+		return Target.NONE
+	if node == cabin._body:
+		return Target.CABIN
+	if node == terrain or terrain.is_ancestor_of(node):
+		return Target.GROUND
+	if fortress.debris.owns(node):
+		return Target.FRAGMENT if fortress.debris.member_at_contact(contact) else Target.FIXED
+	if fortress.owner_of(node):
+		return Target.STRUCTURE
+	if flora.owns(node):
+		return Target.PLANT
+	return Target.FIXED
+
+
 func current_radius() -> float:
-	if fortress.owns(hit.get("collider")):
-		return [0.35, 0.6, 0.9, 1.3, 1.8, 2.5][radius_index]
-	return WOOD_RADII[radius_index] if on_cabin(hit) else GROUND_RADII[radius_index]
+	match target(hit):
+		Target.STRUCTURE, Target.FRAGMENT:
+			return [0.35, 0.6, 0.9, 1.3, 1.8, 2.5][radius_index]
+		Target.CABIN: return WOOD_RADII[radius_index]
+		Target.PLANT: return .3
+	return GROUND_RADII[radius_index]
 
 
 func on_cabin(contact: Dictionary) -> bool:
-	return not contact.is_empty() and is_instance_valid(contact.collider) and contact.collider.collision_layer == 2
+	return target(contact) == Target.CABIN
 
 
 func expose_wood(contact: Dictionary, radius: float, water: bool) -> bool:
@@ -339,42 +383,63 @@ func expose_wood(contact: Dictionary, radius: float, water: bool) -> bool:
 
 
 func impact(contact: Dictionary, radius: float) -> bool:
-	if exiting or pending_exit or not fortress.can_edit():
+	if exiting or pending_exit or not is_finite(radius) or radius <= 0.0:
 		return false
-	var part := fortress.owner_of(contact.get("collider"))
-	if not part:
-		hud.notify("Aim at a fortress wall to strike it", 1.0)
-		return false
-	if part.is_busy():
+	var kind := target(contact)
+	if kind in [Target.GROUND, Target.CABIN, Target.PLANT]:
+		return sculpt(contact, false, radius)
+	if not kind in [Target.STRUCTURE, Target.FRAGMENT] or not fortress.can_edit():
 		return false
 	var point: Vector3 = contact.position
 	var inward: Vector3 = -contact.normal
-	# Scale the virtual striking mass with the requested brush volume.
 	var mass := 2100.0 * radius * radius * radius
-	var previous_mode := part.mode
-	part.mode = sculptor.mode
-	if not part.collide(point, inward, mass, 10.0, radius, 6):
-		part.mode = previous_mode
-		hud.notify("Increase the impact radius" if fortress.debris.available_count() else "No room for more debris", 1.0)
-		return false
+	var material := 1
+	if kind == Target.FRAGMENT:
+		var body := fortress.debris.member_at_contact(contact)
+		material = fortress.debris.substrates.get(body.source_id, body.paint)
+		if not fortress.debris.strike(contact, radius, mass, 10.0):
+			hud.notify("No room for more debris" if not fortress.debris.available_count() else "Increase the impact radius", 1.0)
+			return false
+	else:
+		var part := fortress.owner_of(contact.collider)
+		if part.is_busy():
+			return false
+		material = part.substrate()
+		var previous_mode := part.mode
+		part.mode = sculptor.mode
+		if not part.collide(point, inward, mass, 10.0, radius, 6):
+			part.mode = previous_mode
+			hud.notify("Increase the impact radius" if fortress.debris.available_count() else "No room for more debris", 1.0)
+			return false
 	_mark_dirty()
-	audio.fracture(point, part.substrate(), clampf(sqrt(mass * 50.0 / 60000.0), .15, 1.0), false)
+	audio.fracture(point, material, clampf(sqrt(mass * 50.0 / 60000.0), .15, 1.0), false)
 	return true
 
 
 func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
-	if contact.is_empty() or not is_instance_valid(contact.collider) or exiting or pending_exit:
+	var kind := target(contact)
+	if kind in [Target.NONE, Target.FIXED] or exiting or pending_exit or not is_finite(radius) or radius <= 0.0:
 		return false
-	var wood := on_cabin(contact)
+	var wood := kind == Target.CABIN
+	if kind == Target.PLANT:
+		var timber: bool = contact.collider.kind != flora.ROCK
+		if add or not flora.harvest(contact, -explorer.camera.global_basis.z):
+			return false
+		var root: Vector3 = contact.root_pose.origin
+		archive.cuts.append([root.x, root.y, root.z, .05])
+		_mark_dirty()
+		audio.strike(timber, false)
+		brush.burst(contact.position, timber)
+		return true
 	var pos: Vector3 = contact.position
 	var normal: Vector3 = contact.normal
 	if add and pos.distance_to(explorer.camera.global_position) < radius + .6:
 		hud.notify("Step back from the surface")
 		return false
-	if fortress.owns(contact.collider):
+	if kind in [Target.STRUCTURE, Target.FRAGMENT]:
 		if not fortress.can_edit():
 			return false
-		if fortress.debris.owns(contact.collider):
+		if kind == Target.FRAGMENT:
 			if not fortress.debris.sculpt(contact, radius, add, sculptor.material_id):
 				return false
 		else:
@@ -568,9 +633,17 @@ func _process(delta: float) -> void:
 	hud.pos = eye
 	hud.yaw = explorer.rotation.y
 	hud.radius = current_radius()
-	hud.wood = on_cabin(hit)
-	hud.fortress_target = fortress.owns(hit.get("collider"))
-	hud.impact_target = hud.fortress_target and hit.get("collider") is StaticBody3D
+	var kind := target(hit)
+	hud.wood = kind == Target.CABIN
+	hud.fortress_target = kind in [Target.STRUCTURE, Target.FRAGMENT]
+	hud.impact_target = kind == Target.STRUCTURE
+	hud.target_hint = ""
+	if kind == Target.PLANT:
+		hud.target_hint = "Break rock" if hit.collider.kind == flora.ROCK else "Fell tree"
+	elif kind == Target.FIXED:
+		hud.target_hint = "Fixed scenery"
+	elif kind == Target.NONE:
+		hud.target_hint = "Aim at a surface"
 	# The sign of work shows after a few frames: the colliders of a stroke
 	# are built in one or two of them.
 	_busy_frames = _busy_frames + 1 if fortress.is_busy() else 0
@@ -587,7 +660,7 @@ func _process(delta: float) -> void:
 		hud.place = "North Reach"
 	else:
 		hud.place = "Forest Cabin" if eye.distance_to(Vector3(0,14,0)) < 12 else "Pine Bay"
-	brush.point({} if hud.hud_hidden or hud.menu else hit,hud.radius)
+	brush.point({} if hud.hud_hidden or hud.menu or kind in [Target.NONE, Target.FIXED] else hit, hud.radius)
 	if hud.metrics and now - last_stats >= 250:
 		last_stats = now
 		var renders := get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE,Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)

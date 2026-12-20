@@ -90,4 +90,4 @@ func cast(origin: Vector3, direction: Vector3, distance := 26.0, mask := 11) -> 
 
 
 func aim() -> Dictionary:
-	return cast(camera.global_position, -camera.global_basis.z)
+	return cast(camera.global_position, -camera.global_basis.z, 26.0, 15)

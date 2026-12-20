@@ -32,6 +32,7 @@ var remaining: float
 var paint: int
 var palette: Dictionary
 var pending
+var pending_strike := -1
 var reserved := 0
 var _tiles: Dictionary[Vector3i, MeshInstance3D] = {}
 var _spares: Array[MeshInstance3D] = []
@@ -262,6 +263,7 @@ func retire() -> void:
 	_encoded = ""
 	source_id = ""
 	pending = null
+	pending_strike = -1
 	reserved = 0
 
 

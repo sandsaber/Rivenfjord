@@ -20,6 +20,7 @@ signal failed(reason: String)
 
 ## Reference captures can isolate a fixed set of contacts.
 var cascading := true
+var include_yard := false
 var debris := Debris.new()
 var feedback: Feedback
 var citadel := Citadel.new()
@@ -106,6 +107,8 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	if not saved.is_empty() and saved.get("layout", 1) in [1, 1.0]:
 		_layout = 1
 	citadel.setup(generator, _layout == 1)
+	if include_yard:
+		citadel.timber_yard()
 	for child in citadel.get_children():
 		if child.has_meta("destructible"):
 			var id := String(child.name)
@@ -121,7 +124,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 		add_child(feedback)
 		debris.hard_contact.connect(feedback.landing)
 	debris.failed.connect(_failure)
-	debris.body_changed.connect(_dress)
+	debris.body_changed.connect(_body_changed)
 	debris.retired.connect(func(_id: String, _reason: String): changed.emit())
 	if not restore(saved):
 		_saved = saved.duplicate(true)
@@ -343,6 +346,12 @@ func _published(id: String) -> void:
 	changed.emit()
 
 
+func _body_changed(id: String) -> void:
+	_dress(id)
+	if not _restoring:
+		changed.emit()
+
+
 func _dress(id: String) -> void:
 	if _restoring or not _actors.has(id) or not actor(id).volume:
 		return
@@ -369,7 +378,9 @@ func actor(id: String) -> Actor:
 
 func owner_of(body: Variant) -> Actor:
 	if is_instance_valid(body) and body is StaticBody3D and body.get_parent() is Actor:
-		return body.get_parent()
+		var part := body.get_parent() as Actor
+		if actor(part.debris_source_id) == part:
+			return part
 	return null
 
 

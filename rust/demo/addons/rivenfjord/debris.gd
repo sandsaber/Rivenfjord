@@ -852,11 +852,50 @@ func sculpt(contact: Dictionary, radius: float, add: bool, material := 0) -> boo
 	return true
 
 
+## A hit follows the struck material through worker latency. The current
+## body keeps its pose, collider and volume until all children are ready.
+func strike(contact: Dictionary, radius: float, mass: float, speed: float) -> bool:
+	var member := member_at_contact(contact)
+	if not member or not contact.get("position") is Vector3 or not contact.get("normal") is Vector3:
+		return false
+	var point := member.to_local(contact.position)
+	var inward: Vector3 = member.global_basis.inverse() * -contact.normal
+	return _strike_member(member, point, inward, radius, mass, speed, member.generation)
+
+
+func _strike_member(body: Body, point: Vector3, inward: Vector3, radius: float,
+		mass: float, speed: float, generation: int) -> bool:
+	var slots := mini(4, available_count())
+	if not owns(body) or body.pending or slots < 1 or not point.is_finite() or not inward.is_normalized():
+		return false
+	var substrate: int = substrates.get(body.source_id, body.paint)
+	var material: int = body.volume.material_at(point + inward * body.volume.actual_pitch() * .25, substrate)
+	var hit := RivenVolume.impact_response(material, mass, speed, radius)
+	if hit.is_empty():
+		return false
+	var pieces := mini(slots, mini(3, hit.pieces))
+	var branch = body.volume.fork_edit()
+	if not branch or not branch.stage_publication(false, shape_budget, substrates.get(body.source_id, 0),
+			density, 0.08 if structural_bias > 0.0 else 0.0):
+		return false
+	if not branch.rebuild_impact(point, point + inward * hit.depth, hit.radius, pieces, threaded,
+			64, slots - pieces, min_samples, [], maxi(1, body.source_id.hash()), substrate):
+		return false
+	body.pending = branch
+	body.pending_strike = generation
+	body.reserved = slots
+	_reserved += slots
+	_editing += 1
+	return true
+
+
 func _poll_edit(body: Body) -> void:
 	var field = body.pending
 	var status: int = field.poll()
 	if status == 0:
 		return
+	var generation := body.pending_strike
+	body.pending_strike = -1
 	body.pending = null
 	_editing -= 1
 	_reserved -= body.reserved
@@ -864,6 +903,31 @@ func _poll_edit(body: Body) -> void:
 	if status < 0:
 		failed.emit(field.error_message())
 		return
+	var children: Array = field.take_fragments()
+	var prepared: Array[Body] = []
+	if generation >= 0:
+		if children.is_empty():
+			return
+		var ledger: int = field.solid_count()
+		for child in children:
+			ledger += child.solid_count()
+		if ledger != body.volume.solid_count() or children.size() > available_count():
+			failed.emit("Moving strike lost material or its reservation")
+			return
+		# Prepare every replacement while the original is still intact.
+		# None can collide or become visible until the complete set exists.
+		var direct: int = field.stats().impact_pieces
+		for child in children:
+			var chip := _install({"volume": child, "pose": body.global_transform,
+				"source_id": body.source_id, "palette": body.palette, "paint": body.paint,
+				"remaining": body.remaining, "impact_hull": prepared.size() < direct})
+			if not chip:
+				for staged in prepared:
+					staged.retire()
+					_idle.append(staged)
+				failed.emit("Moving strike installation failed")
+				return
+			prepared.append(chip)
 	if is_instance_valid(body.assembly):
 		var host: Assembly = body.assembly
 		var struck: Dictionary = _breaking.get(host, {})
@@ -872,15 +936,27 @@ func _poll_edit(body: Body) -> void:
 	var old_center := body.center_of_mass
 	var linear := body.linear_velocity
 	var angular := body.angular_velocity
-	for child in field.take_fragments():
-		_queue({"volume": child, "pose": body.global_transform,
+	if generation >= 0:
+		body.generation = maxi(body.generation, generation)
+	var index := 0
+	for child in children:
+		var job := {"volume": child, "pose": body.global_transform,
 			"palette": body.palette, "layer": body.collision_layer,
 			"source_id": body.source_id, "remaining": body.remaining, "paint": body.paint,
 			"linear": linear, "angular": angular, "center": old_center,
-			"generation": body.generation, "spent": body.spent})
+			"generation": body.generation, "spent": body.spent}
+		if generation >= 0:
+			# Bounded to four, already meshed in the worker. No secondary
+			# impulse is injected into the inherited rigid velocity field.
+			_enable(prepared[index], job)
+		else:
+			_queue(job)
+		index += 1
 	var samples: int = field.solid_count()
 	if samples == 0:
+		var source := body.source_id
 		_retire(body, "destroyed")
+		body_changed.emit(source)
 		return
 	body.install(field, samples, shape_budget, density, _shapes, false,
 		substrates.get(body.source_id, 0), structural_bias)
