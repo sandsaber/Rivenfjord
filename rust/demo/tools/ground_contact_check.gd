@@ -1,6 +1,7 @@
 extends "res://tools/castle_motion_check.gd"
 ## Live edits with a delayed terrain collider. Run with --fixed-fps 60.
 const FOOT := "NorthFoot1"
+const Archive = preload("res://archive.gd")
 var _publications := 0
 
 
@@ -91,7 +92,7 @@ func _check_live_edit() -> void:
 	var saved := district.snapshot()
 	var before := actor.solid_count()
 	var count := district.debris.active_count()
-	_check(not saved.is_empty() and saved.get("layout") == 2, "save contact layout")
+	_check(not saved.is_empty() and saved.get("layout") == 3 and Archive.new()._valid_district(saved), "save contact layout")
 	_check(district.restore(saved), "restore cut")
 	if not await _wait_ready():
 		_check(false, "restore did not drain")
@@ -157,10 +158,62 @@ func _legacy_restore() -> void:
 			saved = district.snapshot()
 			_check(saved.get("layout") == 1 and saved.objects.has("RavenBase"), "legacy layout not persisted")
 			saved.erase("layout")
+			_check(Archive.new()._valid_district(saved), "unversioned layout rejected by archive")
 			district.queue_free()
 			await process_frame
 		else:
 			_check(base.snapshot().get("delta") == saved.objects.RavenBase.delta, "legacy delta changed")
+
+
+func _layout_two_restore() -> void:
+	district.queue_free()
+	await process_frame
+	var saved := {"version": 1, "layout": 2, "objects": {}, "bodies": []}
+	var archive := Archive.new()
+	var expected := 0
+	for pass_index in 2:
+		district = District.new()
+		district.cascading = false
+		district.failed.connect(func(reason: String): _check(false, reason))
+		root.add_child(district)
+		_check(archive._valid_district(saved), "layout 2 rejected by archive")
+		district.setup(_field, saved, terrain)
+		if not await _wait_ready():
+			_check(false, "layout 2 did not restore")
+			return
+		var shaft := district.actor("Raven")
+		if pass_index == 0:
+			_check(shaft.prepare(), "prepare layout 2 shaft")
+			if not await _wait_ready() or shaft.solid_count() <= 0:
+				_check(false, "layout 2 shaft did not prepare")
+				return
+			# The old drum is filled even at its axis. Query an independent
+			# copy so the test leaves the actual shaft intact until the edit.
+			var probe = shaft.volume.fork_edit()
+			var at := shaft.source_mesh.get_aabb().get_center()
+			_check(probe.edit(0, 0, at, Vector3.ONE * .75, Vector3.ZERO, 1, null) > 0 \
+				and probe.solid_count() < shaft.solid_count(), "layout 2 shaft lost its solid core")
+			var intact := shaft.solid_count()
+			_check(shaft.stroke(0, shaft.to_global(at + Vector3.RIGHT * 3.25), Vector3.ONE * .75), "layout 2 shaft cut")
+			if not await _wait_ready():
+				_check(false, "layout 2 shaft cut did not settle")
+				return
+			expected = shaft.solid_count()
+			_check(expected > 0 and expected < intact, "layout 2 shaft cut did not remove material")
+			saved = JSON.parse_string(JSON.stringify(district.snapshot()))
+			if saved.get("layout") != 2 or not saved.get("objects", {}).has("Raven"):
+				_check(false, "layout 2 shaft damage was not persisted")
+				return
+			for unsupported in [4, 2.5, "2", true, null]:
+				var invalid := saved.duplicate(true)
+				invalid.layout = unsupported
+				_check(not archive._valid_district(invalid) and not district.restore(invalid), "unsupported layout accepted")
+			district.queue_free()
+			await process_frame
+		else:
+			_check(shaft.solid_count() == expected and shaft.snapshot().get("delta") == saved.objects.Raven.delta,
+				"layout 2 shaft delta changed")
+			_check(district.snapshot().get("layout") == 2, "layout 2 changed after restoring damage")
 
 
 func _check_approach() -> void:
@@ -197,6 +250,7 @@ func _run() -> void:
 		await _check_live_edit()
 		await _buried_tower()
 		await _legacy_restore()
+		await _layout_two_restore()
 	else:
 		_check(false, "terrain failed to load")
 	for error in _errors:

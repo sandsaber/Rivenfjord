@@ -15,6 +15,11 @@ a loose fragment. Aim at the posts with a 1.3 m brush. Ignite both with
 **G** and put one out with **Y**. Cut the last support with the left
 button.
 
+Walk through the open cabin door or visit the [five furnished towers](shattered-coast.md).
+To keep a previous
+world and try the new rooms, run `bash rust/demo/start.sh -- --interiors`
+from the repository root. This save persists across launches.
+
 ## Language
 
 The demo opens in English on first launch. Press **Esc** or **F1** to

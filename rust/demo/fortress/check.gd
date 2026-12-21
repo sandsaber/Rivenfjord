@@ -65,6 +65,7 @@ func _run() -> void:
 		await _walk(home)
 		_player.position = Vector3(-63, 29, -63.25)
 		await _walk([Vector3(-51.5, 34, -63.25), Vector3(-51.5, 34, -66), Vector3(-44, 34, -66)])
+		await _walk_towers()
 		step.pressed = false
 		Input.parse_input_event(step)
 	print("CITADEL ", "FAIL" if _failed else "PASS", " ", _fort.get_child_count(), " solids")
@@ -267,3 +268,25 @@ func _walk(points: Array) -> void:
 			await physics_frame
 			if i == 899:
 				_check(false, "blocked at %s on approach to %s" % [_player.position, destination])
+
+
+func _walk_towers() -> void:
+	for id in ["Raven", "Watch", "Crown", "Salt", "Beacon"]:
+		var wall := _fort.get_node(id) as MeshInstance3D
+		var forward := Vector3.RIGHT if id in ["Watch", "Crown"] else Vector3(1, 0, 1).normalized()
+		var route := [forward * 4.55, forward * 2.45, Vector3(1.86, 0, -.15),
+			Vector3(-1.82, 3.015, -.15), Vector3(-1.82, 3.015, -1.2), Vector3(1.89, 6.03, -1.2)]
+		for i in route.size():
+			route[i] = wall.to_global(route[i])
+		if id == "Crown":
+			# Stay on foot from the top of Watch, around the stairwell
+			# and across the west wall to the elevated north entrance.
+			await _walk([Vector3(-66, 34.03, -53.6), Vector3(-68, 34.03, -51.75)])
+		else:
+			_player.position = route[0] + Vector3.UP * .93
+			_player.velocity = Vector3.ZERO
+		await _walk(route)
+		if _failed:
+			print("Blocked in ", id, " local ", wall.to_local(_player.position))
+			return
+		print("Walked ", id, " to ", _player.position)

@@ -31,8 +31,8 @@ var _terrain: WeakRef
 var _warm_index := 0
 var _warming: Array[RivenVolume] = []
 var _warmed := 0
-# Layout 1 keeps the original meshes so existing volume deltas still match.
-var _layout := 2
+# Layouts 1 and 2 retain their original meshes so existing volume deltas still match.
+var _layout := Structure.CURRENT_LAYOUT
 # Bounded lookahead for a player who stays near a structure. Actual
 # ground requests and moving pieces keep their own residency guarantees.
 var _nearby: Array[String] = []
@@ -107,9 +107,10 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	debris.activation_budget_us = 2600
 	add_child(fire)
 	add_child(citadel)
-	if not saved.is_empty() and saved.get("layout", 1) in [1, 1.0]:
-		_layout = 1
-	citadel.setup(generator, _layout == 1)
+	var layout := Structure.layout_of(saved)
+	if layout > 0:
+		_layout = layout
+	citadel.setup(generator, _layout)
 	if include_yard:
 		citadel.timber_yard()
 	for child in citadel.get_children():
@@ -921,7 +922,7 @@ func restore(saved: Dictionary) -> bool:
 		return false
 	var objects = saved.get("objects", {})
 	var bodies = saved.get("bodies", [])
-	if not saved.is_empty() and (saved.get("version") != 1 or saved.get("layout", 1) != _layout \
+	if not saved.is_empty() and (saved.get("version") != 1 or Structure.layout_of(saved) != _layout \
 			or not objects is Dictionary \
 			or not bodies is Array or bodies.size() > debris.max_bodies or not Debris.State.valid_groups(bodies)):
 		return false

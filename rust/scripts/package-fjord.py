@@ -55,6 +55,8 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/import_check.gd", "--",
               str(ROOT / "voxel-gdext/tests/fixtures/panel.glb")], "IMPORT PASS"),
             (["--fixed-fps", "60", "--script", "res://fortress/check.gd"], "CITADEL PASS"),
+            (["--fixed-fps", "60", "--script", "res://tools/cabin_interior_check.gd"], "CABIN INTERIOR PASS"),
+            (["--fixed-fps", "60", "--script", "res://tools/tower_interior_check.gd"], "TOWER INTERIORS PASS"),
             (["--script", "res://tools/checkpoint_check.gd"], "CHECKPOINT PASS"),
             (["--script", "res://tools/checkpoint_check.gd", "--", "--short-write"], "CHECKPOINT PASS"),
             (["--script", "res://tools/coverage_check.gd"], "COVERAGE PASS"),

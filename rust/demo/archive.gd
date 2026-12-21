@@ -35,7 +35,10 @@ func _numbers(values: Variant, n: int, limit: float) -> bool:
 
 
 func _valid_district(district: Variant) -> bool:
-	if not district is Dictionary or not Structure.valid_pattern(district) or district.get("version") != 1 or district.get("layout", 1) not in [1, 2, 1.0, 2.0] \
+	if not district is Dictionary:
+		return false
+	if not Structure.valid_pattern(district) or district.get("version") != 1 \
+			or Structure.layout_of(district) < 1 \
 			or not district.get("objects") is Dictionary or not district.get("bodies") is Array \
 			or district.get("generation", 0) not in [0, 1, 2, 3, 4, 0.0, 1.0, 2.0, 3.0, 4.0] \
 			or district.bodies.size() > 64:
@@ -81,6 +84,9 @@ func _valid(state: Variant, seed_value: int) -> bool:
 	if not _numbers(state.get("pose"),5,8200) or not state.get("muted") is bool:
 		return false
 	if not state.get("cabin") is Dictionary or not state.cabin.get("cells") is Array:
+		return false
+	var cabin_layout = state.cabin.get("layout", 1)
+	if typeof(cabin_layout) not in [TYPE_INT, TYPE_FLOAT] or cabin_layout not in [1, 2, 1., 2.]:
 		return false
 	for cell in state.cabin.cells:
 		if not _numbers(cell,4,255):

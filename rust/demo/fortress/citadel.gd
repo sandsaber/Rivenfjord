@@ -18,10 +18,12 @@ var _solids := Solids.new()
 var _finish := Finish.new()
 var _trim := Joinery.new(_finish)
 var _legacy_layout := false
+var _hollow := true
 
 
-func setup(field: VoxelGeneratorFjord, legacy_layout := false) -> void:
-	_legacy_layout = legacy_layout
+func setup(field: VoxelGeneratorFjord, layout := preload("structure.gd").CURRENT_LAYOUT) -> void:
+	_legacy_layout = layout == 1
+	_hollow = layout >= 3
 	_field = field
 	_bridge()
 	_gallery()
@@ -467,39 +469,67 @@ func _merlons(wall: String, p: Vector3, width: float, yaw: float) -> void:
 
 
 func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void:
-	var center := Vector3(x, COURT, z)
+	# The rock at Crown reaches 32 m. Enter from the west wall walk.
+	var raised := _hollow and label == "Crown"
+	var center := Vector3(x, WALK if raised else COURT, z)
+	if raised:
+		loft = 4.
 	var bottom := _bed(x, z, 7, 7)
 	var base := label + "Base"
+	if _hollow and not raised:
+		# Bed tall coastal piers against the actual polygon, not the
+		# unoccupied seaward corners of the square around it.
+		bottom = INF
+		for i in 12:
+			var edge := X.rotated(UP, TAU * (i + .5) / 12) * (TOWER_RADIUS / cos(PI / 12))
+			bottom = minf(bottom, _field.height_at(x + edge.x, z + edge.z))
+		bottom = floorf(bottom * 2.) * .5
 	var rise := COURT - bottom
-	var plinth := _part(base, _solids.drum(3.75 if _legacy_layout else TOWER_RADIUS, TOWER_RADIUS, rise), center - UP * rise * .5, "granite", [])
+	var plinth := _part(base, _solids.drum(3.75 if _legacy_layout else TOWER_RADIUS, TOWER_RADIUS, rise), Vector3(x, COURT - rise * .5, z), "granite", [])
 	var outward := {"Beacon": 1, "Raven": 5, "Crown": 8, "Watch": 6, "Salt": 11}
 	var face: int = outward[label]
 	_trim.begin(plinth)
 	_trim.belt(UP * (rise * .5 - .27), 3.52, Color("c9ac87"))
 	if rise > 9:
 		_trim.belt(UP * (rise * .5 - 7), 3.52 + 1.75 / rise, Color("796862"))
-		for i in [-2, 0, 2]:
-			var radial := X.rotated(UP, TAU * (face + i) / 12)
-			_trim.shutter(radial * (3.53 + 1.55 / rise) + UP * (rise * .5 - 5.26), radial)
-	_trim.end()
-	var drum := _part(label, _solids.drum(3.5, 3.5, 5), center + UP * 2.5, "granite", [base])
-	_trim.begin(drum)
-	for i in 12:
-		var radial := X.rotated(UP, TAU * i / 12)
-		var foot := radial * 3.55 + UP * 1.8
-		_trim.beam(foot + UP * .33, foot + radial * .44 + UP * .67, .37, .43, Color("ab917b"))
-		var offset := posmod(i - face + 6, 12) - 6
-		if offset == 0:
-			_trim.standard(radial * 3.5 + UP * 1.95, radial)
-		elif absi(offset) in [1, 3] and label != "Watch":
-			_trim.shutter(radial * 3.5, radial)
+		if _hollow:
+			var outward_axis := X.rotated(UP, TAU * face / 12)
+			_trim.standard(outward_axis * TOWER_RADIUS + UP * (rise * .5 - .72), outward_axis)
+		else:
+			for i in [-2, 0, 2]:
+				var radial := X.rotated(UP, TAU * (face + i) / 12)
+				_trim.shutter(radial * (3.53 + 1.55 / rise) + UP * (rise * .5 - 5.26), radial)
 	_trim.end()
 	var rim := label + "Gallery"
-	# Raise the lip just above the wall walk where the corbels overlap it.
-	_part(rim, _solids.drum(3.63 if _legacy_layout else TOWER_RADIUS, 4.05 if _legacy_layout else TOWER_RADIUS, 1.03), center + UP * 5.515, "pale", [label])
-	var walk := Vector3(x, WALK + .03, z)
+	var yaw: float = {"Raven": 0., "Beacon": -SIDE, "Crown": SIDE, "Salt": PI, "Watch": 0.}[label]
+	if _hollow:
+		if raised:
+			# Keep the buried footing separate from the masonry above the court.
+			_part("CrownPedestal", _solids.drum(TOWER_RADIUS, TOWER_RADIUS, WALK - COURT),
+				center - UP * (WALK - COURT) * .5, "granite", [base])
+			base = "CrownPedestal"
+		_tower_room(label, center, yaw, base)
+	else:
+		var drum := _part(label, _solids.drum(3.5, 3.5, 5), center + UP * 2.5, "granite", [base])
+		_trim.begin(drum)
+		for i in 12:
+			var radial := X.rotated(UP, TAU * i / 12)
+			var foot := radial * 3.55 + UP * 1.8
+			_trim.beam(foot + UP * .33, foot + radial * .44 + UP * .67, .37, .43, Color("ab917b"))
+			var offset := posmod(i - face + 6, 12) - 6
+			if offset == 0:
+				_trim.standard(radial * 3.5 + UP * 1.95, radial)
+			elif absi(offset) in [1, 3] and label != "Watch":
+				_trim.shutter(radial * 3.5, radial)
+		_trim.end()
+		# Raise the lip just above the wall walk where the corbels overlap it.
+		_part(rim, _solids.drum(3.63 if _legacy_layout else TOWER_RADIUS, 4.05 if _legacy_layout else TOWER_RADIUS, 1.03), center + UP * 5.515, "pale", [label])
+	var walk := center + UP * 6.03
 	if loft == 0:
-		_battlement(rim, walk, x > -55)
+		if _hollow:
+			_parapet(rim, walk, x > -55)
+		else:
+			_battlement(rim, walk, x > -55)
 		return
 
 	var spring := walk
@@ -507,7 +537,10 @@ func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void
 	if loft > 4:
 		var belfry := label + "Belfry"
 		var height := loft - 4
-		_part(belfry, _solids.drum(3.1, 3.1, height, 8), walk + UP * height * .5, "brick", rests)
+		if _hollow:
+			_part(belfry, _solids.tower_wall(3.1, height, 8, 15), walk, "brick", rests, yaw)
+		else:
+			_part(belfry, _solids.drum(3.1, 3.1, height, 8), walk + UP * height * .5, "brick", rests)
 		spring.y += height
 		rests = [belfry]
 	var posts := []
@@ -526,8 +559,12 @@ func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void
 		_trim.end()
 	var eave := label + "Eaves"
 	var cap := spring + UP * 4
-	var skirt := _part(eave, _solids.drum(4.55, 3.26, 1.5, 8), cap + UP * .75, "copper", posts)
+	var eaves := _solids.roof_shell(4.55, 3.26, 1.5, true) if _hollow else _solids.drum(4.55, 3.26, 1.5, 8)
+	var skirt := _part(eave, eaves, cap + UP * .75, "copper", posts)
 	_trim.begin(skirt)
+	if _hollow:
+		for axis in [X, Z]:
+			_trim.beam(axis * -2.54 - UP * .6, axis * 2.54 - UP * .6, .24, .3, Finish.TAR)
 	_trim.beam(-UP * .75, -UP * 1.38, .11, .11, Finish.INK)
 	_trim.lantern(-UP * 1.96)
 	for i in 8:
@@ -536,13 +573,73 @@ func _tower(label: String, x: float, z: float, loft: float, roof: float) -> void
 		var edge := radial * 4.56 - UP * .75
 		_trim.beam(edge - side * 1.89, edge + side * 1.89, .22, .25, Finish.PINE)
 	_trim.end()
-	var spire := _part(label + "Spire", _solids.drum(3.43, .23, roof, 8),
+	var tiles := _solids.roof_shell(3.43, .23, roof, false) if _hollow else _solids.drum(3.43, .23, roof, 8)
+	var spire := _part(label + "Spire", tiles,
 		cap + UP * (1.5 + roof * .5), "copper", [eave])
 	_trim.begin(spire)
 	for i in 8:
 		var rib := X.rotated(UP, PI * (i + .5) / 4)
+		if _hollow:
+			_trim.beam(rib * 2.83 - UP * roof * .5, rib * .38 + UP * roof * .26, .18, .2, Finish.PINE)
 		_trim.beam(rib * 3.71 - UP * roof * .5, rib * .25 + UP * roof * .5, .15, .16, Finish.INK)
 	_trim.banner(UP * roof * .5, -.43)
+	_trim.end()
+
+
+# Three corner doors face the court. Watch opens east, Crown north.
+# Quarter turns preserve the footprint.
+func _tower_room(label: String, center: Vector3, yaw: float, base: String) -> void:
+	var door := 0 if label in ["Watch", "Crown"] else 3
+	var wall := _part(label, _solids.tower_wall(TOWER_RADIUS, 5.53, 12, door),
+		center, "granite", [base], yaw)
+	_trim.begin(wall)
+	var normal := X.rotated(UP, -door * PI / 12.)
+	var side := UP.cross(normal)
+	var head := normal * 3.53 + UP * 2.85
+	_trim.beam(head - side * 1.21, head + side * 1.21, .46, .26, Finish.IVORY)
+	for sign_x: int in [-1, 1]:
+		var post := head + side * (1.04 * sign_x)
+		_trim.beam(post - UP * 2.85, post, .27, .27, Finish.IVORY)
+		_trim.beam(post - UP * .48, post - UP * .31, .33, .33, Finish.BRASS)
+	for i in 12:
+		var radial := X.rotated(UP, TAU * i / 12)
+		var p := radial * 3.55 + UP * 4.65
+		_trim.beam(p, p + radial * .44 + UP * .69, .37, .43, Color("ab917b"))
+		for y: float in [2.91, 5.34]:
+			var end := radial.cross(UP) * .75
+			_trim.beam(radial * 2.72 + UP * y - end, radial * 2.72 + UP * y + end, .16, .21, Finish.TAR)
+	# Window reveals, capstones and timber sills. Match the open courses.
+	for slot: int in [5, 12, 19]:
+		var outward := X.rotated(UP, -(door + slot) * PI / 12.)
+		var edge := UP.cross(outward)
+		for y: float in [1., 3.5]:
+			var sill := outward * 2.74 + UP * (y - .045)
+			_trim.beam(sill - edge * .85, sill + edge * .85, .4, .10, Finish.PINE)
+			var lintel := outward * 3.51 + UP * (2.34 if y == 1. else 4.59)
+			_trim.beam(lintel - edge * 1.03, lintel + edge * 1.03, .32, .16, Color("d2b999"))
+	_trim.shelves(label)
+	_trim.beam(Vector3(0, 3.84, 2.77), Vector3(0, 3.84, 2.15), .14, .14, Finish.INK)
+	_trim.lantern(Vector3(0, 3.26, 2.15))
+	_trim.end()
+	var rim := label + "Gallery"
+	_part(rim, _solids.gallery(TOWER_RADIUS), center + UP * 5.53, "pine", [label], yaw)
+	_furnish_tower(label, center, yaw, base)
+	var stairs := _part(label + "Stairs", _solids.tower_stairs(), center, "oak", [rim, base], yaw)
+	_trim.begin(stairs)
+	for flight in 2:
+		var z := -.15 if flight == 0 else -1.2
+		var a := Vector3(1.5, .05, z) if flight == 0 else Vector3(-1.4, 3.015, z)
+		var b := Vector3(-1.4, 3.015, z) if flight == 0 else Vector3(1.5, 6.03, z)
+		var rail := Z * (.43 if flight == 0 else -.43)
+		_trim.beam(a + rail + UP * .88, b + rail + UP * .88, .085, .11, Finish.TAR)
+		for post in 5:
+			var p := a.lerp(b, post * .25) + rail
+			_trim.beam(p, p + UP * .88, .085, .085, Finish.PINE)
+			_trim.beam(p + UP * .84, p + UP * .96, .105, .105, Finish.BRASS)
+		for i in 16:
+			var step := a.lerp(b, (i + .5) / 16.)
+			_trim.beam(step - Z * .47, step + Z * .47, .19, .16,
+				Finish.PINE if i % 3 else Color("d58b54"))
 	_trim.end()
 
 
@@ -656,16 +753,66 @@ func _hall() -> void:
 		_trim.beam(horn, horn + Vector3(0, .56, -side * .14), .16, .21, Finish.TAR)
 	_trim.end()
 
-	var fireplace := _block("Hearth", slab + Vector3(0, 1.4, 2.56), Vector3(3.2, 2.8, 1.38),
-		"brick", ["Court1_1"])
-	_trim.begin(fireplace)
-	_trim.beam(Vector3(-1, -.59, -.7), Vector3(1, -.59, -.7), .04, 1.56, Finish.INK)
-	_trim.beam(Vector3(-1.83, .4, -.79), Vector3(1.83, .4, -.79), .49, .25, Finish.PINE)
-	_trim.lantern(Vector3(0, -.9, -1))
-	_trim.end()
+	if _hollow:
+		_hall_interior(slab)
+	else:
+		var fireplace := _block("Hearth", slab + Vector3(0, 1.4, 2.56), Vector3(3.2, 2.8, 1.38),
+			"brick", ["Court1_1"])
+		_trim.begin(fireplace)
+		_trim.beam(Vector3(-1, -.59, -.7), Vector3(1, -.59, -.7), .04, 1.56, Finish.INK)
+		_trim.beam(Vector3(-1.83, .4, -.79), Vector3(1.83, .4, -.79), .49, .25, Finish.PINE)
+		_trim.lantern(Vector3(0, -.9, -1))
+		_trim.end()
 	for side: int in [-1, 1]:
-		_block("Bench%d" % side, slab + X * side * 3.43 + UP * .31, Vector3(.72, .62, 4),
-			"pine", [feet[side + 1], "Court1_1"])
+		if _hollow:
+			_table("Feast%d" % side, slab + X * side * 2.17 - Z * .4, 3.8, 1.14, ["Court1_1"], -side * SIDE)
+			var bench := _part("Bench%d" % side, _solids.table(3.92, .63, .49, .21),
+				slab + X * side * 3.28 - Z * .4, "tar", [feet[side + 1], "Court1_1"], SIDE)
+			_trim.begin(bench)
+			for seat: float in [-1.22, 0., 1.22]:
+				_trim.beam(Vector3(seat - .52, .53, 0), Vector3(seat + .52, .53, 0), .62, .09, Color("26626c"))
+			_trim.end()
+		else:
+			_block("Bench%d" % side, slab + X * side * 3.43 + UP * .31, Vector3(.72, .62, 4),
+				"pine", [feet[side + 1], "Court1_1"])
+
+
+func _hall_interior(slab: Vector3) -> void:
+	var profile := PackedVector2Array([Vector2(-1.6, 0), Vector2(-1, 0), Vector2(-1, 1.04),
+		Vector2(-.73, 1.47), Vector2(.73, 1.47), Vector2(1, 1.04), Vector2(1, 0),
+		Vector2(1.6, 0), Vector2(1.6, 2.2), Vector2(.82, 3.2), Vector2(-.82, 3.2), Vector2(-1.6, 2.2)])
+	var fireplace := _part("Hearth", _solids.extrude(profile, 1.12), slab + Z * 2.5, "brick", ["Court1_1"])
+	_trim.begin(fireplace)
+	_trim.beam(Vector3(-1, .74, .55), Vector3(1, .74, .55), .08, 1.48, Finish.INK)
+	_trim.beam(Vector3(-1.76, 1.67, -.64), Vector3(1.76, 1.67, -.64), .43, .22, Finish.TAR)
+	for i in 4:
+		var log_at := Vector3(0, .12 + .14 * (i % 2), -.41 + .18 * i)
+		_trim.beam(log_at - X * .77, log_at + X * .77, .2, .2, Finish.TAR)
+	for x: float in [-1.23, 1.23]:
+		_trim.vessel(Vector3(x, 1.78, -.64), [Vector2(.16, 0), Vector2(.21, .29),
+			Vector2(.12, .43), Vector2(.15, .48), Vector2(.12, .48)], Color("315e61"))
+	_trim.end()
+	var fire := preload("combustion.gd").flames(.69)
+	fire.position = Vector3(0, .42, -.14)
+	fire.set_meta("pin", Vector3(-1.12, .16, 0))
+	fire.local_coords = true
+	fireplace.add_child(fire)
+	_block("Flue", slab + Vector3(0, 5.85, 2.5), Vector3(1.36, 5.3, .92), "brick", ["Hearth"])
+	for z: int in [-2, 1]:
+		var tie := _block("Tie%d" % z, slab + Vector3(0, 4.2, z), Vector3(10.3, .4, .4),
+			"tar", ["LintelL", "LintelR"])
+		_trim.begin(tie)
+		for side: int in [-1, 1]:
+			_trim.beam(X * (4.72 * side), Vector3(2.36 * side, 2.28, 0), .32, .3, Finish.PINE)
+			_trim.beam(X * (3.44 * side) - UP * .24, X * (3.44 * side) + UP * .24, .24, .46, Finish.BRASS)
+		_trim.beam(Vector3(0, .18, 0), Vector3(0, 3.18, 0), .27, .32, Finish.TAR)
+		_trim.beam(Vector3(0, -.2, 0), Vector3(0, -.6, 0), .08, .08, Finish.INK)
+		_trim.lantern(Vector3(0, -1.13, 0))
+		_trim.end()
+	var court := get_node("Court1_1") as MeshInstance3D
+	_trim.begin(court)
+	_trim.runner(slab - Z * .83 - court.position)
+	_trim.end()
 
 
 func _roof_half(label: String, origin: Vector3, side: int, low: Vector2, high: Vector2, rests: Array) -> void:
@@ -681,4 +828,72 @@ func _roof_half(label: String, origin: Vector3, side: int, low: Vector2, high: V
 		_trim.beam(start + Z * z, -start + Z * z, .29, .57, Finish.PINE)
 		_trim.beam(start + Z * z + UP * .24, -start + Z * z + UP * .24, .33, .11, Finish.IVORY)
 	_trim.beam(start - Z * 4.6, start + Z * 4.6, .19, .39, Finish.INK)
+	_trim.end()
+
+
+func _furnish_tower(label: String, center: Vector3, yaw: float, base: String) -> void:
+	var axis := Basis(UP, yaw)
+	var place := center + axis * Vector3(-.44, 0, 2.06)
+	if label in ["Watch", "Crown", "Beacon"]:
+		_table(label + "Desk", place, 2.04, .81, [base], yaw)
+		var seat := _part(label + "Seat", _solids.table(.54, .52, .48, .16),
+			place + axis * Vector3(.26, 0, -.77), "tar", [base], yaw)
+		_trim.begin(seat)
+		_trim.beam(Vector3(-.26, .51, 0), Vector3(.26, .51, 0), .5, .08, Color("427071"))
+		for x: float in [-.21, .21]:
+			_trim.beam(Vector3(x, .41, -.23), Vector3(x, .99, -.23), .085, .085, Finish.TAR)
+		_trim.beam(Vector3(-.27, .88, -.23), Vector3(.27, .88, -.23), .08, .18, Finish.PINE)
+		_trim.end()
+	else:
+		var cot := _part(label + "Bunk", _solids.table(2.06, .84, .43, .22), place, "tar", [base], yaw)
+		_trim.begin(cot)
+		_trim.blankets(UP * .51)
+		for x: float in [-.98, .98]:
+			_trim.beam(Vector3(x, .36, 0), Vector3(x, .81, 0), .1, .84, Finish.PINE)
+		_trim.end()
+	var chest := _block(label + "Chest", center + axis * Vector3(-.18, .35, -2.13),
+		Vector3(1.5, .7, .75), "cedar", [base], yaw)
+	_trim.begin(chest)
+	_trim.chest_bands()
+	_trim.end()
+
+
+func _table(id: String, foot: Vector3, width: float, depth: float, rests: Array, yaw: float) -> void:
+	var r := width * .5
+	var table := _part(id, _solids.table(width, depth, .87, .24), foot, "oak", rests, yaw)
+	_trim.begin(table)
+	for x: float in [-r + .12, r - .12]:
+		for z: float in [-depth * .5 + .12, depth * .5 - .12]:
+			_trim.beam(Vector3(x, .08, z), Vector3(x, .14, z), .26, .26, Finish.TAR)
+	if id.begins_with("Feast"):
+		_trim.beam(Vector3(-r, .88, 0), Vector3(r, .88, 0), .27, .02, Finish.RED)
+		for seat: float in [-1.22, 0., 1.22]:
+			_trim.place_setting(Vector3(seat, .89, .33))
+		_trim.bouquet(Vector3(.64, .89, -.03))
+		_trim.vessel(Vector3(-.68, .89, -.05), [Vector2(.12, 0), Vector2(.17, .23),
+			Vector2(.09, .36), Vector2(.1, .4), Vector2(.075, .4)], Finish.TAR)
+	else:
+		_trim.writing_set()
+		_trim.bouquet(Vector3(-.79, .87, .13))
+	_trim.end()
+
+
+func _parapet(rim: String, walk: Vector3, east: bool) -> void:
+	# A continuous knee wall leaves the pool room for the furnishings.
+	var start := 0 if east else 5
+	var last := 5 if east else 7
+	var profile := PackedVector2Array()
+	for i in range(start, last + 2):
+		var angle := TAU * (i - .5) / 12
+		var point := Vector2(cos(angle), sin(angle)) / cos(PI / 12)
+		profile.append(point * TOWER_RADIUS)
+		profile.insert(0, point * (TOWER_RADIUS - .73))
+	var part := _part(rim + "Guard", _solids.extrude(profile, .8, true), walk + UP * .4, "granite", [rim])
+	_trim.begin(part)
+	for i in range(start, last + 1):
+		var p := X.rotated(UP, TAU * i / 12) * (TOWER_RADIUS - .365)
+		_trim.beam(p + UP * .4, p + UP * 1.32, .78, .78, Color("b9a792"))
+		_trim.beam(p + UP * 1.32, p + UP * 1.44, .9, .9, Finish.INK)
+		if i == (4 if east else 6):
+			_trim.banner(p + UP * 1.44, -.43)
 	_trim.end()

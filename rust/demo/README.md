@@ -95,8 +95,11 @@ To identify the running implementation, look for `GodotPhysicsDirectSpaceState3D
 `JoltPhysicsDirectSpaceState3D` in the coverage or motion report. The
 [castle checks](../docs/DESTRUCTION_PLAN.md#measure-the-castle) cover
 ground contacts, support cuts and a reproducible recording. New worlds
-use fitted courtyard corners and tower guards. A save without a layout
-tag retains the original meshes so the saved damage fields still match.
+use hollow towers and furnished rooms. Existing saves keep their original
+meshes so the saved damage fields still match. Run `bash start.sh -- --interiors`
+from this directory to use a separate persistent save. Visit the cabin
+through its open porch door. From the great hall (**7**), cross the court
+to Watch and climb the stairs. Follow the west wall to Crown.
 
 ## Run from source on macOS
 
@@ -200,7 +203,7 @@ See the [material guide](https://github.com/sandsaber/Rivenfjord/blob/master/rus
 
 Press **6** and fly below the bridge. Cut across both piers beneath the
 central span to break its load paths. Try a second cut on the falling pieces.
-The bridge, stairways, towers, hall and harbour use 175 named structural
+The bridge, stairways, towers, hall and harbour use 189 named structural
 parts. Decorative trim and flags follow their owner. Detached pieces have
 a finite lifetime and a separate collision budget.
 

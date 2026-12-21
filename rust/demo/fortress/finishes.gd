@@ -13,7 +13,7 @@ const RED := Color("d7432b")
 
 const TYPES := {
 	"granite": "stone", "pale": "stone", "brick": "brick", "render": "concrete",
-	"cedar": "wood", "pine": "wood", "tar": "wood", "copper": "metal",
+	"cedar": "wood", "oak": "wood", "pine": "wood", "tar": "wood", "copper": "metal",
 	"iron": "metal", "window": "glass"
 }
 
@@ -40,6 +40,7 @@ func _init() -> void:
 	paint.wood_core.normal_scale = .34
 	_tint("pale", Color("ffe6be"), "granite")
 	_tint("render", Color("b3aba1"))
+	_courses("oak", 18, 1)
 	_tint("pine", Color("e3b682"), "cedar")
 	_tint("tar", Color("734345"), "cedar")
 	_tint("charred", Color("473c3b"), "cedar")
@@ -114,6 +115,8 @@ func _courses(label: String, rows: int, columns: int) -> void:
 			match label:
 				"granite":
 					color = Color("8c929a").lerp(Color("c3af98"), _rng.randf())
+				"oak":
+					color = Color("6b412c").lerp(Color("ac7343"), _rng.randf())
 				"cedar":
 					color = Color("ab3924").lerp(Color("e35726"), _rng.randf())
 				"brick":

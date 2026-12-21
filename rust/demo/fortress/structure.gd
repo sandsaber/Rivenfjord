@@ -3,6 +3,7 @@ extends RefCounted
 ## contact patches carry load. Cold neighbours need no baked volume.
 
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
+const CURRENT_LAYOUT := 3
 const CONTACT_PITCH := 0.25
 const CONTACT_MARGIN := 0.28
 # A gravity load path can cross a small bearing. After cutting through
@@ -39,6 +40,17 @@ var _sources := {}
 var _footprint := {}
 var _states := {}
 var _preview: Preview
+
+
+# JSON decodes numbers as floats. A missing tag in an existing district
+# identifies the first layout, while an empty record starts a fresh world.
+static func layout_of(saved: Dictionary) -> int:
+	if saved.is_empty():
+		return CURRENT_LAYOUT
+	var layout = saved.get("layout", 1)
+	if typeof(layout) in [TYPE_INT, TYPE_FLOAT] and layout >= 1 and layout <= CURRENT_LAYOUT and layout == int(layout):
+		return int(layout)
+	return -1
 
 
 static func valid_pattern(saved: Dictionary) -> bool:

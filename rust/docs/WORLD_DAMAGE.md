@@ -12,11 +12,9 @@ Stage 6 · [Plan](DESTRUCTION_PLAN.md)
 | 11.3 s | Left-click the surviving post with a 1.8 m brush | The lintel and cap lose support. Gravity carries them down. |
 | 14.2 s | Left- and right-click the ground | Dig into the signed distance field and fill the hole. |
 
-The playable world adds ten named pieces beside the cabin to the 175
-fortress pieces. Both areas share one district, support graph and pool.
-The tower shafts are filled stone drums. To build accessible floors,
-author hollow walls and openings, revise the layout ID and remeasure
-mass, support areas, collision and old-save recovery.
+This recording used the 175-piece fortress and ten yard pieces in
+layout 2. That version had solid tower shafts. [Stage 6.1](INTERIORS.md)
+adds hollow towers, furnished rooms and a separate save layout.
 
 ## Ownership and limits
 

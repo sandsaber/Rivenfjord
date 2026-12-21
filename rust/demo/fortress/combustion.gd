@@ -115,6 +115,13 @@ func advance(district) -> void:
 
 
 func _show_fire(id: String, at: Vector3, radius: float) -> void:
+	var fire := flames(radius)
+	add_child(fire)
+	fire.global_position = at
+	_visuals[id] = fire
+
+
+static func flames(radius: float) -> CPUParticles3D:
 	var fire := CPUParticles3D.new()
 	fire.amount = 48
 	fire.lifetime = .68
@@ -150,11 +157,9 @@ func _show_fire(id: String, at: Vector3, radius: float) -> void:
 	mesh.material = mat
 	fire.mesh = mesh
 	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(fire)
-	fire.global_position = at
 	var light := OmniLight3D.new()
 	light.light_color = Color("ff9226")
 	light.light_energy = 2.1
 	light.omni_range = radius * 2.5
 	fire.add_child(light)
-	_visuals[id] = fire
+	return fire

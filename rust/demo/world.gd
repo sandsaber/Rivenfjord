@@ -86,7 +86,7 @@ func _ready() -> void:
 	for mode in ["--stress", "--capture", "--verify-write", "--verify-read", "--coast-bench"]:
 		if args.has(mode):
 			demo_mode = mode
-	var directory := "fjord-v1"
+	var directory := "fjord-interiors" if args.has("--interiors") else "fjord-v1"
 	if has_meta("test_controls"):
 		# Independent test processes can reuse a PID, especially in containers.
 		directory = "test-controls-%s-%s" % [OS.get_process_id(), int(Time.get_unix_time_from_system() * 1000000.0)]

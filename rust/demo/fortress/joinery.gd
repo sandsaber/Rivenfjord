@@ -196,3 +196,116 @@ func shutter(p: Vector3, radial: Vector3) -> void:
 		var hinge := p + UP * h + radial * .119
 		beam(hinge - lateral * .23, hinge + lateral * .23, .072, .084, Finish.BRASS)
 	_pin(first, p)
+
+
+# Small fittings share the parent's material split and attachment pins.
+func writing_set() -> void:
+	beam(Vector3(-.43, .888, -.03), Vector3(.28, .888, -.03), .45, .023, Finish.IVORY)
+	for i in 4:
+		var p := Vector3(-.34, .902, i * .065 - .14)
+		beam(p, p + X * (.46 if i < 3 else .22), .012, .008, Finish.TAR)
+	for i in 5:
+		var p := Vector3(.46 + i * .085, .87, .16)
+		beam(p, p + UP * (.30 + .04 * (i % 3)), .075, .26,
+			[Finish.INK, Finish.RED, Finish.TAR, Color("26626c"), Finish.RED][i])
+		beam(p + UP * .07, p + UP * .09, .08, .27, Finish.BRASS)
+	beam(Vector3(-.54, .87, -.22), Vector3(-.54, 1.03, -.22), .15, .15, Finish.INK)
+	beam(Vector3(-.54, 1.03, -.22), Vector3(-.67, 1.37, -.17), .04, .07, Finish.IVORY)
+
+
+func chest_bands() -> void:
+	for x: float in [-.56, .56]:
+		beam(Vector3(x, -.36, 0), Vector3(x, .36, 0), .12, .78, Finish.INK)
+		for y: float in [-.25, .26]:
+			beam(Vector3(x, y, .38), Vector3(x, y, .4), .045, .045, Finish.BRASS)
+	beam(Vector3(-.77, .12, 0), Vector3(.77, .12, 0), .76, .045, Finish.TAR)
+	beam(Vector3(0, -.06, .39), Vector3(0, .2, .39), .17, .05, Finish.BRASS)
+	beam(Vector3(0, .03, .42), Vector3(0, .1, .42), .04, .02, Finish.INK)
+
+
+func place_setting(at: Vector3) -> void:
+	beam(at - X * .17, at + X * .17, .34, .03, Finish.IVORY)
+	beam(at - X * .1 + UP * .04, at + X * .1 + UP * .04, .17, .07, Finish.BRASS)
+	var mug := at + Vector3(.22, 0, -.22)
+	beam(mug, mug + UP * .19, .14, .14, Color("196469"))
+	beam(mug + UP * .17, mug + UP * .19, .16, .16, Finish.BRASS)
+
+
+# Turned pottery and tableware share the timber's draw call. A fastening
+# point at the foot keeps each arrangement together after a fracture.
+func vessel(at: Vector3, profile: Array, glaze: Color) -> void:
+	var first := _points.size()
+	for i in 12:
+		var a := X.rotated(UP, -TAU * i / 12)
+		var b := X.rotated(UP, -TAU * (i + 1) / 12)
+		for j in range(1, profile.size()):
+			var low: Vector2 = profile[j - 1]
+			var high: Vector2 = profile[j]
+			var p := at + UP * low.y
+			var q := at + UP * high.y
+			_quad(p + a * low.x, p + b * low.x, q + b * high.x, q + a * high.x,
+				Finish.BRASS if j == profile.size() - 2 else glaze)
+	_pin(first, at)
+
+
+func bouquet(at: Vector3) -> void:
+	var first := _points.size()
+	vessel(at, [Vector2(.095, 0), Vector2(.105, .04), Vector2(.15, .16),
+		Vector2(.14, .22), Vector2(.065, .31), Vector2(.08, .35), Vector2(.045, .35)], Color("197b80"))
+	for i in 13:
+		var dir := X.rotated(UP, i * 2.4)
+		var length := .22 + .18 * sin(i * 3.7)
+		var bud := at + dir * length + UP * (.86 - .62 * length + .09 * cos(i * 1.8))
+		var root := at + UP * .32
+		beam(root, bud, .014, .014, Color("3c6b38"))
+		var leaf := root.lerp(bud, .36)
+		beam(leaf, leaf + dir * .13 + UP * .085, .06, .018, Color("699747"))
+		var flower: Color = [Color("ff7b5f"), Color("fff7de"), Color("f1ac35"), Color("b595db")][i % 4]
+		var normal := (dir + UP * .55).normalized()
+		for j in 5:
+			var petal := dir.cross(UP).rotated(normal, TAU * j / 5)
+			beam(bud, bud + petal * .067 + normal * .018, .046, .025, flower)
+		beam(bud, bud + normal * .035, .043, .043, Finish.BRASS)
+	_pin(first, at)
+
+
+func blankets(at: Vector3) -> void:
+	beam(at - X * .93, at + X * .93, .78, .16, Finish.IVORY)
+	beam(at - X * .91 + UP * .12, at + X * .43 + UP * .12, .83, .11, Color("205768"))
+	for x: float in [-.82, -.72, .29, .38]:
+		beam(at + X * x - Z * .42 + UP * .18, at + X * x + Z * .42 + UP * .18, .045, .02, Color("dbad61"))
+	beam(at + X * .51 + UP * .16, at + X * .89 + UP * .16, .63, .18, Color("f4d8ac"))
+
+
+func runner(p: Vector3) -> void:
+	var top := p + UP * .014
+	beam(top - Z * 2.22, top + Z * 2.22, 1.95, .022, Color("8c2930"))
+	for x: float in [-.89, -.78, .78, .89]:
+		var center := top + UP * .014 + X * x
+		beam(center - Z * 2.18, center + Z * 2.18, .042, .01, Finish.BRASS)
+	for i in range(-2, 3):
+		var mid := top + UP * .014 + Z * (.81 * i)
+		for j in 4:
+			beam(mid + X.rotated(UP, j * PI * .5) * .36,
+				mid + X.rotated(UP, (j+1) * PI * .5) * .36, .059, .01, Finish.IVORY)
+		beam(mid - X * .12, mid + X * .12, .22, .014, Finish.BRASS)
+
+
+func shelves(room: String) -> void:
+	# Two bays on the west-facing inner facet, above the seat or bed.
+	var radial := Vector3(-.5, 0, .8660254) if room in ["Watch", "Crown"] else Z
+	var side := UP.cross(radial)
+	for row in 2:
+		var mid := radial * 2.58 + UP * (1.69 + row * .54)
+		beam(mid - side * .65, mid + side * .65, .38, .08, Finish.TAR)
+		for end: float in [-.53, .53]:
+			var p := mid + side * end
+			beam(p + radial * .16 - UP * .29, p - radial * .13, .07, .07, Finish.PINE)
+		for i in 6:
+			var p := mid + side * (i * .104 - .49) + UP * .04
+			var h := .23 + .035 * posmod(i * 7 + row + room.length(), 5)
+			var binding: Color = [Finish.RED, Color("275756"), Finish.TAR, Finish.INK][(i + row) % 4]
+			beam(p, p + UP * h, .09, .12, binding)
+			beam(p + UP * .045, p + UP * .066, .096, .126, Finish.BRASS)
+		vessel(mid + side * .32 + UP * .04, [Vector2(.095, 0), Vector2(.14, .14),
+			Vector2(.07, .23), Vector2(.08, .27), Vector2(.055, .27)], Finish.IVORY if row else Color("246272"))

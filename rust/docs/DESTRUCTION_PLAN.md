@@ -15,7 +15,11 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Handoff · 20 December 2026
+### Handoff · 21 December 2026
+
+**Stage 6.1 opens and furnishes all five towers, the hall and the cabin.**
+See the [walk, collision checks and recording](INTERIORS.md). Use a new
+world for stage 7. Older district layouts retain solid tower shafts.
 
 **Stage 6 connects world damage, timber fires and persistent terrain edits.**
 See the [interaction recording, coverage and limits](WORLD_DAMAGE.md).
@@ -80,6 +84,7 @@ cannot complete.
 | 4 | Loads and failure paths | Stable groups and material identities. Validate beam, arch and tower fixtures. |
 | 5 | Presentation and responsiveness | Stable physics and a baseline visual trace. Keep a separate render gate. |
 | 6 | Cross-system damage | Working single-object and group ledgers. Verify a chain through multiple owners. |
+| 6.1 | Furnished, walkable interiors | Check all five stairs, damaged furniture and openings on reload, and the original motion gates. |
 | 7 | Voxel and scheduler performance | Profile each stage. A replacement must match the reference output and improve a measured budget. |
 | 7a | Standalone server physics with Rapier 3D | Stable group ownership and material mass from stages 2–3. Qualify against the same fixtures as Jolt before multiplayer integration. |
 | 8 | Persistent multiplayer and release | Versioning starts with the first new state. Rehearse recovery on every schema change. |

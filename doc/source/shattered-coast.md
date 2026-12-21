@@ -3,14 +3,24 @@
 ![The towers and sea gate above the fjord](images/shattered/panorama.webp)
 
 Walk from a cave to the upper court, cut through a wall and take a pier out
-of the bridge. The 175 structural pieces start as ordinary meshes. The first
+of the bridge. The 189 structural pieces start as ordinary meshes. The first
 edit turns the target into a voxel field. The rest of the fortress can keep
 its original geometry. The yard near the cabin adds ten separate
 pieces. Press **P** to visit.
 
-The stone towers have solid twelve-sided shafts. The shutters decorate
-the outside. A shaft, gallery, posts and roof each have their own
-support relationships. There is open space between the upper posts.
+All five towers have 75 cm stone walls, open windows and a timber stair
+to the gallery. Enter Raven, Beacon, Salt and Watch from the court.
+Crown stands over a rock outcrop. Climb Watch and follow the west wall
+to the doorway above the rock. Raven and Salt have bunks. The other
+three have desks and chairs. The heavy plinths remain solid.
+
+In the great hall, aim at a table leg or cut the brick arch around the
+hearth. The tables, benches, hearth and flue have their own fields.
+Flowers, plates and books follow the pieces they rest on. Existing
+saves retain their previous geometry. Launch with `-- --interiors` to
+explore a separate save.
+
+![Flowers, ink and a writing desk beside the window in Watch](images/shattered/writing-desk.jpg)
 
 ## Find the fortress
 
@@ -231,8 +241,8 @@ the usual limit of 64.
 The actor prepares the changed tiles and rigid bodies together. Each
 direct hit logs its sample count before the fracture and checks the sum
 of the remaining field and the bodies visible at handoff. Dust and small
-cosmetic chips are separate. Both recordings produced the same four
-direct transfers.
+cosmetic chips are separate. Both recordings used the older solid towers and produced the same four
+direct transfers. New worlds use different amounts of stone.
 
 | Hit | Before | Still attached | Transferred | Bodies at handoff |
 | --- | ---: | ---: | ---: | ---: |
