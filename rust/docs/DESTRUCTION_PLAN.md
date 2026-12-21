@@ -17,6 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 7 reduces the wait for ground collision during aimed cuts.**
+The [latency trials and comparison video](MOTION_LATENCY.md) separate
+the first cut from repeats and a steady aim from turning at the cut.
+The immediate-turn route and the A16 remain open for further work.
+
 **Stage 6.1 opens and furnishes all five towers, the hall and the cabin.**
 See the [walk, collision checks and recording](INTERIORS.md). Use a new
 world for stage 7. Older district layouts retain solid tower shafts.
@@ -91,13 +96,11 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For stage 7, profile the latency from an edit to first movement while
-the player keeps moving. Measure the cold and repeated cases separately.
-Retain the world damage, moving edit, beam, arch, repair and seeded tower
-checks. Start with one measured bottleneck and keep the voxel reference
-path for comparison.
-Keep [Rapier for standalone servers](#7a-standalone-server-physics-with-rapier-3d)
-independent of the client solver. The current server example still
+For [stage 7a](#7a-standalone-server-physics-with-rapier-3d), start with
+the engine-independent body description and an opt-in fixed-step server
+pilot. Keep the demo solver independent. Retain the moving cut probe,
+world damage, moving edit, beam, arch, repair and seeded tower checks.
+The current server example still
 delegates rigid simulation to the host.
 
 ### Deferred mobile investigations
@@ -397,7 +400,10 @@ stable identities and pending transformations.
 
 ### 7. Voxel architecture and performance
 
-Profile throughout. Ship changes independently after measurements.
+The [first measured pass](MOTION_LATENCY.md) uses the current pick to
+request ground collision before an aimed cut. It keeps the original
+voxel path. The following experiments remain candidates for measured
+bottlenecks. Ship changes independently after measurements.
 
 | Candidate | Experiment | Required evidence |
 | --- | --- | --- |

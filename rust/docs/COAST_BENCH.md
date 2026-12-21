@@ -233,6 +233,14 @@ array reports p50, p95, p99, p99.9 and maximum. With 24 observations the
 last three coincide. Use the rendered `debris` and `debris5` workloads
 separately for end-to-end effects on play.
 
+### First motion during flight
+
+The [moving cut probe](MOTION_LATENCY.md) follows RavenBase for 60 frames
+before and after each cut. Run it at a 60 FPS cap with a display, then
+append `-- --snap` to turn to the footing only at the cut. Compare cold
+and repeated releases, rendered movement, the frame tails and the saved
+deltas separately.
+
 ### Motion window for collapse and debris
 
 The `physics_windows.by_steps` entries group measured frame intervals

@@ -621,7 +621,7 @@ func _process(delta: float) -> void:
 		explorer.move_flight(minf(delta,.05))
 	var eye := explorer.camera.global_position
 	viewer.position = eye
-	fortress.stream(eye)
+	fortress.stream(eye, hit.get("collider") if playing and not hud.menu else null)
 	flora.advance(eye)
 	atmosphere.follow(eye)
 	var cave := smoothstep(2.0,10.0,field.height_at(eye.x,eye.z)-eye.y)

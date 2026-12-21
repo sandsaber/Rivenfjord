@@ -141,6 +141,7 @@ var _rollback
 # while the worker is running or while hidden tiles wait for publication.
 var _ground_input
 var _ground_faces := 0
+var _ground_frame := -1
 var _ground_deadline := 0
 var _ground_transform := Transform3D.IDENTITY
 var _visible_grid := false
@@ -702,6 +703,7 @@ func _step(collect_only := false) -> bool:
 			if not _ground_input:
 				return _abort(volume.error_message())
 			_ground_faces = faces
+			_ground_frame = Engine.get_process_frames()
 			_ground_deadline = Time.get_ticks_msec() + 10000
 			_phase = Phase.GROUND
 			return _sample_ground()
@@ -1151,6 +1153,11 @@ func _job_wait_us() -> int:
 	var left := _stroke_left_us() - apply_budget_us
 	if _phase == Phase.PREPARING:
 		return left
+	# A resident foundation can begin meshing in the input frame.
+	# Avoid stacking a mesh wait on top of the bake and SDF capture.
+	# A later frame that waited for terrain still has its normal slice.
+	if coordinated and _ground_input and _ground_frame == Engine.get_process_frames():
+		return 0
 	var known: int = _stats.mesh_us
 	return mini(known * 2 + 1000 if known > 0 else left, left)
 

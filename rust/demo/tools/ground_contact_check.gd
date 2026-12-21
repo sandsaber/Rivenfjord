@@ -216,6 +216,37 @@ func _layout_two_restore() -> void:
 			_check(district.snapshot().get("layout") == 2, "layout 2 changed after restoring damage")
 
 
+func _check_aim() -> void:
+	var base := district.actor("RavenBase")
+	var origin := base.global_position
+	var collider := base._tiles._original
+	district.stream(origin + Vector3.FORWARD * 20., collider)
+	var due := district._aim_since + district.AIM_DELAY_MS
+	district._track_ground(due - 1)
+	_check(district._collision_viewers.is_empty(), "passing aim pinned a footing")
+	district.stream(origin + Vector3.FORWARD * 18., collider)
+	district._track_ground(due)
+	_check(district._collision_viewers.size() == 1, "moving aim failed to pin one footing")
+	for viewer in district._collision_viewers.values():
+		_check(viewer.requires_collisions and not viewer.requires_visuals, "aim requested rendering")
+	_check(base._phase == base.Phase.COLD and district.snapshot().objects.is_empty(),
+		"aim started a bake or changed a save")
+	# Compete with the existing mobile lookahead, then release the aim.
+	district._nearby.assign(["Pier1", "Pier2", "SaltBase"])
+	district._track_ground(due)
+	_check(district._collision_viewers.size() <= 3, "aim exceeded the optional viewer budget")
+	district._nearby.clear()
+	district.stream(origin, district.actor("Raven")._tiles._original)
+	district._track_ground(due)
+	_check(district._collision_viewers.is_empty(), "aiming above a footing retained its viewer")
+	district.stream(origin, collider)
+	district.stream(origin)
+	district._track_ground(due + 500)
+	_check(district._collision_viewers.is_empty(), "a missed pick retained the aim")
+	await process_frame
+	_check(await _wait_ready(), "terrain stalled after moving aim")
+
+
 func _check_approach() -> void:
 	var eye := district.actor(FOOT).global_position
 	for step in 10:
@@ -246,6 +277,7 @@ func _check_approach() -> void:
 func _run() -> void:
 	_setup(false)
 	if await _wait_ready():
+		await _check_aim()
 		await _check_approach()
 		await _check_live_edit()
 		await _buried_tower()

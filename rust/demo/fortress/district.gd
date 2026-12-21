@@ -15,6 +15,8 @@ const MAX_JOBS := 10
 const PITCH := 0.25
 const MARGIN := 2
 const WARM_JOBS := 4
+const AIM_DELAY_MS := 100
+const MAX_LOOKAHEAD := 3
 
 signal changed
 signal failed(reason: String)
@@ -36,6 +38,8 @@ var _layout := Structure.CURRENT_LAYOUT
 # Bounded lookahead for a player who stays near a structure. Actual
 # ground requests and moving pieces keep their own residency guarantees.
 var _nearby: Array[String] = []
+var _aim_id := ""
+var _aim_since := 0
 var _approach := Vector3.INF
 var _approach_at := -1
 var _collision_viewers: Dictionary[Vector3i, VoxelViewer] = {}
@@ -207,8 +211,10 @@ func publication_materials() -> Array:
 
 # Keep collision residency independent of the camera. Share a small set
 # of collision-only viewers across the district, including sleeping bodies.
-func _track_ground() -> void:
-	if not _terrain or (_nearby.is_empty() and _pending.is_empty() and debris.active_count() == 0 and _collision_viewers.is_empty()):
+func _track_ground(now := Time.get_ticks_msec()) -> void:
+	var aimed := not _aim_id.is_empty() and now - _aim_since >= AIM_DELAY_MS
+	if not _terrain or (not aimed and _nearby.is_empty() and _pending.is_empty() \
+			and debris.active_count() == 0 and _collision_viewers.is_empty()):
 		return
 	var terrain := _terrain.get_ref() as VoxelLodTerrain
 	if not terrain:
@@ -216,7 +222,12 @@ func _track_ground() -> void:
 	var local := terrain.global_transform.affine_inverse()
 	var needed := {}
 	if _resident:
-		for id: String in _pending.keys() + _nearby:
+		var demand := _pending.keys() + _nearby
+		if aimed and _aim_id not in demand:
+			if _nearby.size() >= MAX_LOOKAHEAD:
+				demand.pop_back()
+			demand.append(_aim_id)
+		for id: String in demand:
 			var part := actor(id)
 			if is_instance_valid(part) and part.ground:
 				# Keep the entire footing and its SDF halo inside the finest LOD.
@@ -950,6 +961,7 @@ func restore(saved: Dictionary) -> bool:
 	_loading_error = false
 	citadel.visible = true
 	_graph.clear()
+	_aim_id = ""
 	_overloads.clear()
 	_ratios.clear()
 	_waiting_slots = 0
@@ -1031,11 +1043,19 @@ func _approach_ground(eye: Vector3, now: int) -> void:
 		if distance <= 52.0 * 52.0 and not _graph.is_gone(id):
 			candidates.append([distance, id])
 	candidates.sort_custom(func(a, b): return a[0] < b[0])
-	for i in mini(3, candidates.size()):
+	for i in mini(MAX_LOOKAHEAD, candidates.size()):
 		_nearby.append(candidates[i][1])
 
 
-func stream(eye: Vector3) -> void:
+# A moving player can hold a target steady. Use the existing pick to
+# request collision for that footing without preparing an edit or caching
+# a ground stamp. A cut still captures and validates its own terrain.
+func stream(eye: Vector3, aimed_collider: Variant = null) -> void:
+	var aimed := owner_of(aimed_collider) if aimed_collider and _terrain and can_edit() else null
+	var id := aimed.debris_source_id if aimed and aimed.ground else ""
+	if id != _aim_id:
+		_aim_id = id
+		_aim_since = Time.get_ticks_msec()
 	if _terrain and OS.has_feature("android"):
 		_approach_ground(eye, Time.get_ticks_msec())
 	if is_busy() or _loading_error:

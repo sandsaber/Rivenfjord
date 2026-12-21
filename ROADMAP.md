@@ -58,8 +58,9 @@ arch support, repair and asymmetric tower cuts. [Moving fragments](rust/docs/PRE
 now share a display pose with their trim and signal overload before failure.
 [World damage](rust/docs/WORLD_DAMAGE.md) now connects terrain, timber and
 moving fragments. [Stage 6.1](rust/docs/INTERIORS.md) opens the five towers
-and furnishes the cabin and hall. The next checkpoint measures the delay
-between a cut on the move and the first visible motion.
+and furnishes the cabin and hall. [Stage 7](rust/docs/MOTION_LATENCY.md)
+measures first motion during flight and requests terrain collision early
+for a foundation under sustained aim. Stage 7a is next.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

@@ -141,6 +141,12 @@ without measuring device frame rate.
 | --- | --- |
 | ![The intact curtain and bridge](images/shattered/intact.webp) | ![The towers and span drop away from the curtain](images/shattered/fallen.webp) |
 
+Keep the same foundation under the reticle as you fly. After 100 ms the
+district requests the ground collision it will need if you cut. Turning
+to a foundation at the instant of the cut gives it no advance warning.
+The [desktop measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/MOTION_LATENCY.md)
+include both approaches.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the
