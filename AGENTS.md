@@ -26,6 +26,7 @@ A single Cargo workspace at `rust/`:
 |---|---|---|
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
+| [`voxel-rapier`](rust/voxel-rapier/) | Opt-in 60 Hz rigid server and fixed-LOD terrain adapter. | No. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
 | [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive); the three parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
@@ -407,7 +408,9 @@ when collision demand changes.
 ## Known deferred / out-of-scope features
 
 Terrain GPU generation, detail normal maps, SQLite, the upstream multipass
-callbacks and a separate Rapier backend remain deferred. The optional
+callbacks and networked rigid replication remain deferred. The
+[standalone Rapier pilot](rust/docs/SERVER_PHYSICS.md) is a separate
+workspace package outside the default build. The optional
 [compute baker](rust/docs/COMPUTE_PROBE.md) prepares small object templates.
 Rigid debris uses the project's Godot physics backend. The default core
 build remains pure Rust. The optional Zstandard feature links a native

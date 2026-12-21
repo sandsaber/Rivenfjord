@@ -147,6 +147,13 @@ to a foundation at the instant of the cut gives it no advance warning.
 The [desktop measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/MOTION_LATENCY.md)
 include both approaches.
 
+Jolt and the Rapier 3D server receive the same 60 released parts in 25 rigid bodies. Each camera
+replays the same ten-support cut from the beginning. Watch the roof of
+Salt tower, the writing desk in Watch and the north wall landing.
+This isolates motion after release. The playable demo keeps Jolt.
+The [server report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SERVER_PHYSICS.md)
+includes desktop and Galaxy A16 measurements.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

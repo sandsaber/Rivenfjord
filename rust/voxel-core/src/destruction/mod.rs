@@ -11,6 +11,7 @@ pub mod load;
 pub mod mesh;
 mod parallel;
 pub mod publication;
+pub mod rigid;
 pub mod service;
 pub mod source;
 pub mod stress;

@@ -17,6 +17,7 @@
 # Usage:
 #   ./android-build.sh                      # voxel-gdext release .so, aarch64 (device)
 #   ./android-build.sh --target x86_64-linux-android   # .so for emulator
+#   ./android-build.sh --server           # standalone Rapier replay executable
 #   ./android-build.sh --core               # voxel-core staticlib (.a) only
 #   ./android-build.sh --core --so          # voxel-core cdylib (.so)
 #   ./android-build.sh --debug
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --a)         OUT_TYPE=staticlib; CRATE=core; shift;;
         --core)      CRATE=core; shift;;
         --gdext)     CRATE=gdext; shift;;
+        --server)    BINARY=server; shift;;
         --test)      BINARY=test; NAME="$2"; shift 2;;
         --bench)     BINARY=bench; NAME="$2"; shift 2;;
         --target)    TARGET="$2"; shift 2;;
@@ -135,6 +137,16 @@ case "$PROFILE" in
 esac
 
 OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
+
+if [[ "$BINARY" == "server" ]]; then
+    cargo build --locked $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-rapier --features parallel --example rigid_server
+    OUT="$OUTPUT_DIR/examples/rigid_server"
+    if [[ "$STRIP" == "1" ]]; then
+        "$NDK_BIN/llvm-strip" "$OUT"
+    fi
+    echo "produced: $OUT"
+    exit 0
+fi
 
 # --- a test or a benchmark of voxel-core, as a binary for a device ---------------
 # Built and not run: a device has no Cargo. The golden data of a test is not on a

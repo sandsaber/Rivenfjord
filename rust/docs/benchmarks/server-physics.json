@@ -1,0 +1,1308 @@
+{
+  "ticks": 360,
+  "hz": 60,
+  "latency_ms": [
+    "p50",
+    "p95",
+    "p99",
+    "max"
+  ],
+  "desktop": [
+    {
+      "scene": "single",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 185.0,
+      "input_sha256": "2793498d616bb4d58f32611241b1f440952d311dbfc9a60915f5000b4beccfa6",
+      "bodies": 4,
+      "members": 12,
+      "shapes": 573,
+      "samples": 42916,
+      "kg": 1469437.5,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00344,
+      "rise_m": 0.0,
+      "fall_m": 0.57253,
+      "asleep": 4,
+      "step_ms": [
+        0.004,
+        0.116,
+        0.165,
+        0.265
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "single",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 18.2,
+      "input_sha256": "2793498d616bb4d58f32611241b1f440952d311dbfc9a60915f5000b4beccfa6",
+      "bodies": 4,
+      "members": 12,
+      "shapes": 573,
+      "samples": 42916,
+      "kg": 1469437.5,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00217,
+      "rise_m": 0.0,
+      "fall_m": 1.10659,
+      "asleep": 0,
+      "step_ms": [
+        0.1705,
+        0.302,
+        0.3704,
+        0.4239
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "bridge",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 189.7,
+      "input_sha256": "3b24b6b782f2f5f268415645e054f2c803141be4d0a813cbd918346b66c65d18",
+      "bodies": 3,
+      "members": 7,
+      "shapes": 432,
+      "samples": 19396,
+      "kg": 484900.0,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.03348,
+      "rise_m": 0.04636,
+      "fall_m": 0.06739,
+      "asleep": 3,
+      "step_ms": [
+        0.003,
+        0.106,
+        1.141,
+        3.669
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "bridge",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 25.1,
+      "input_sha256": "3b24b6b782f2f5f268415645e054f2c803141be4d0a813cbd918346b66c65d18",
+      "bodies": 3,
+      "members": 7,
+      "shapes": 432,
+      "samples": 19396,
+      "kg": 484900.0,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00219,
+      "rise_m": 0.06364,
+      "fall_m": 0.10262,
+      "asleep": 3,
+      "step_ms": [
+        0.0113,
+        0.9386,
+        1.6499,
+        2.6321
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "six",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 234.0,
+      "input_sha256": "aee7dfbb95eddd3ff8a85541e759f4f3138a3430d67eb3e1eee6001f17fa6eee",
+      "bodies": 15,
+      "members": 36,
+      "shapes": 1150,
+      "samples": 165420,
+      "kg": 4501978.906,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.03396,
+      "rise_m": 0.0693,
+      "fall_m": 5.26,
+      "asleep": 15,
+      "step_ms": [
+        0.106,
+        1.134,
+        2.25,
+        6.463
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "six",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 40.5,
+      "input_sha256": "aee7dfbb95eddd3ff8a85541e759f4f3138a3430d67eb3e1eee6001f17fa6eee",
+      "bodies": 15,
+      "members": 36,
+      "shapes": 1150,
+      "samples": 165420,
+      "kg": 4501978.906,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00229,
+      "rise_m": 0.10581,
+      "fall_m": 5.36671,
+      "asleep": 5,
+      "step_ms": [
+        0.538,
+        1.9025,
+        3.0898,
+        4.8661
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "ten",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 282.0,
+      "input_sha256": "629e535c21cbb15a70dc55447e0e6e55f028693ad99b29aacb0c09c97740fb7d",
+      "bodies": 25,
+      "members": 60,
+      "shapes": 1903,
+      "samples": 231424,
+      "kg": 6560918.75,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.04372,
+      "rise_m": 0.21322,
+      "fall_m": 5.26,
+      "asleep": 16,
+      "step_ms": [
+        0.944,
+        2.102,
+        4.087,
+        11.749
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "ten",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 55.4,
+      "input_sha256": "629e535c21cbb15a70dc55447e0e6e55f028693ad99b29aacb0c09c97740fb7d",
+      "bodies": 25,
+      "members": 60,
+      "shapes": 1903,
+      "samples": 231424,
+      "kg": 6560918.75,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00353,
+      "rise_m": 0.23007,
+      "fall_m": 5.36671,
+      "asleep": 16,
+      "step_ms": [
+        1.1153,
+        3.4567,
+        5.8051,
+        8.8938
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "drop",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 129.2,
+      "input_sha256": "d571dc8315138d8937857f7096882d19354752e961caeaa273cb6cfd9ca9c172",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 4.50001,
+      "asleep": 1,
+      "step_ms": [
+        0.003,
+        0.022,
+        0.033,
+        0.081
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "drop",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 3.9,
+      "input_sha256": "d571dc8315138d8937857f7096882d19354752e961caeaa273cb6cfd9ca9c172",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 4.57734,
+      "asleep": 1,
+      "step_ms": [
+        0.0003,
+        0.0029,
+        0.0057,
+        0.0813
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pile",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 138.0,
+      "input_sha256": "3a28452aa999a246fb52b07ac047b32deed4d27231c74c0fa75ccba605d25f5b",
+      "bodies": 8,
+      "members": 8,
+      "shapes": 9,
+      "samples": 8,
+      "kg": 480,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 0.32609,
+      "asleep": 8,
+      "step_ms": [
+        0.003,
+        0.024,
+        0.047,
+        0.104
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pile",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 4.7,
+      "input_sha256": "3a28452aa999a246fb52b07ac047b32deed4d27231c74c0fa75ccba605d25f5b",
+      "bodies": 8,
+      "members": 8,
+      "shapes": 9,
+      "samples": 8,
+      "kg": 480,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 0.3548,
+      "asleep": 8,
+      "step_ms": [
+        0.0005,
+        0.0048,
+        0.0112,
+        0.0921
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "strike",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 130.3,
+      "input_sha256": "aff44dc71a93dbe8648aebe299f7412b9999e38567a27dd75300b2a517caaccc",
+      "bodies": 2,
+      "members": 2,
+      "shapes": 3,
+      "samples": 2,
+      "kg": 120,
+      "momentum": [
+        720,
+        0,
+        0
+      ],
+      "first_m": 0.19962,
+      "rise_m": 0.0,
+      "fall_m": 0.10218,
+      "asleep": 2,
+      "step_ms": [
+        0.003,
+        0.03,
+        0.04,
+        0.102
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "strike",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 4.1,
+      "input_sha256": "aff44dc71a93dbe8648aebe299f7412b9999e38567a27dd75300b2a517caaccc",
+      "bodies": 2,
+      "members": 2,
+      "shapes": 3,
+      "samples": 2,
+      "kg": 120,
+      "momentum": [
+        720,
+        0,
+        0
+      ],
+      "first_m": 0.20001,
+      "rise_m": 0.0,
+      "fall_m": 0.10007,
+      "asleep": 2,
+      "step_ms": [
+        0.0003,
+        0.0058,
+        0.0124,
+        0.0939
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "excavate",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 128.9,
+      "input_sha256": "4d8e9573c5315b9d060cd39823a4d243d165ec59cc18b3b5109914550762495d",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 3.57053,
+      "asleep": 1,
+      "step_ms": [
+        0.004,
+        0.027,
+        0.034,
+        0.091
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "excavate",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 3.9,
+      "input_sha256": "4d8e9573c5315b9d060cd39823a4d243d165ec59cc18b3b5109914550762495d",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 3.53088,
+      "asleep": 1,
+      "step_ms": [
+        0.001,
+        0.003,
+        0.0062,
+        0.0912
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pool",
+      "engine": "jolt",
+      "workers": 1,
+      "peak_mib": 195.8,
+      "input_sha256": "bda794609bc62bcad871db19fa731a6eb3cbb225570f3aae8ecd618038517bd1",
+      "bodies": 64,
+      "members": 64,
+      "shapes": 65,
+      "samples": 64,
+      "kg": 3840,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 4.50001,
+      "asleep": 64,
+      "step_ms": [
+        0.004,
+        0.052,
+        0.096,
+        0.118
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pool",
+      "engine": "rapier",
+      "workers": 1,
+      "peak_mib": 13.5,
+      "input_sha256": "bda794609bc62bcad871db19fa731a6eb3cbb225570f3aae8ecd618038517bd1",
+      "bodies": 64,
+      "members": 64,
+      "shapes": 65,
+      "samples": 64,
+      "kg": 3840,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 4.57734,
+      "asleep": 64,
+      "step_ms": [
+        0.0037,
+        0.0371,
+        0.0445,
+        0.1247
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "single",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 186.2,
+      "input_sha256": "2793498d616bb4d58f32611241b1f440952d311dbfc9a60915f5000b4beccfa6",
+      "bodies": 4,
+      "members": 12,
+      "shapes": 573,
+      "samples": 42916,
+      "kg": 1469437.5,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00344,
+      "rise_m": 0.0,
+      "fall_m": 0.57253,
+      "asleep": 4,
+      "step_ms": [
+        0.003,
+        0.141,
+        0.19,
+        0.267
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "single",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 18.2,
+      "input_sha256": "2793498d616bb4d58f32611241b1f440952d311dbfc9a60915f5000b4beccfa6",
+      "bodies": 4,
+      "members": 12,
+      "shapes": 573,
+      "samples": 42916,
+      "kg": 1469437.5,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00217,
+      "rise_m": 0.0,
+      "fall_m": 1.10659,
+      "asleep": 0,
+      "step_ms": [
+        0.1512,
+        0.287,
+        0.3445,
+        0.4195
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "bridge",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 190.7,
+      "input_sha256": "3b24b6b782f2f5f268415645e054f2c803141be4d0a813cbd918346b66c65d18",
+      "bodies": 3,
+      "members": 7,
+      "shapes": 432,
+      "samples": 19396,
+      "kg": 484900.0,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.03348,
+      "rise_m": 0.04636,
+      "fall_m": 0.06739,
+      "asleep": 3,
+      "step_ms": [
+        0.003,
+        0.12,
+        0.698,
+        2.227
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "bridge",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 25.4,
+      "input_sha256": "3b24b6b782f2f5f268415645e054f2c803141be4d0a813cbd918346b66c65d18",
+      "bodies": 3,
+      "members": 7,
+      "shapes": 432,
+      "samples": 19396,
+      "kg": 484900.0,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00219,
+      "rise_m": 0.06364,
+      "fall_m": 0.10262,
+      "asleep": 3,
+      "step_ms": [
+        0.0111,
+        0.6764,
+        1.0894,
+        1.9263
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "six",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 235.7,
+      "input_sha256": "aee7dfbb95eddd3ff8a85541e759f4f3138a3430d67eb3e1eee6001f17fa6eee",
+      "bodies": 15,
+      "members": 36,
+      "shapes": 1150,
+      "samples": 165420,
+      "kg": 4501978.906,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.03396,
+      "rise_m": 0.0693,
+      "fall_m": 5.26,
+      "asleep": 15,
+      "step_ms": [
+        0.116,
+        0.639,
+        1.013,
+        2.646
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "six",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 41.1,
+      "input_sha256": "aee7dfbb95eddd3ff8a85541e759f4f3138a3430d67eb3e1eee6001f17fa6eee",
+      "bodies": 15,
+      "members": 36,
+      "shapes": 1150,
+      "samples": 165420,
+      "kg": 4501978.906,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00229,
+      "rise_m": 0.10581,
+      "fall_m": 5.36671,
+      "asleep": 5,
+      "step_ms": [
+        0.4143,
+        1.0392,
+        1.8138,
+        3.1547
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "ten",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 286.4,
+      "input_sha256": "629e535c21cbb15a70dc55447e0e6e55f028693ad99b29aacb0c09c97740fb7d",
+      "bodies": 25,
+      "members": 60,
+      "shapes": 1903,
+      "samples": 231424,
+      "kg": 6560918.75,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.04372,
+      "rise_m": 0.21322,
+      "fall_m": 5.26,
+      "asleep": 16,
+      "step_ms": [
+        0.765,
+        1.245,
+        1.348,
+        3.771
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "ten",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 56.1,
+      "input_sha256": "629e535c21cbb15a70dc55447e0e6e55f028693ad99b29aacb0c09c97740fb7d",
+      "bodies": 25,
+      "members": 60,
+      "shapes": 1903,
+      "samples": 231424,
+      "kg": 6560918.75,
+      "momentum": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "first_m": 0.00353,
+      "rise_m": 0.23007,
+      "fall_m": 5.36671,
+      "asleep": 16,
+      "step_ms": [
+        0.7651,
+        1.8736,
+        3.352,
+        5.7173
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "drop",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 129.2,
+      "input_sha256": "d571dc8315138d8937857f7096882d19354752e961caeaa273cb6cfd9ca9c172",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 4.50001,
+      "asleep": 1,
+      "step_ms": [
+        0.003,
+        0.069,
+        0.098,
+        0.138
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "drop",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 4.0,
+      "input_sha256": "d571dc8315138d8937857f7096882d19354752e961caeaa273cb6cfd9ca9c172",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 4.57734,
+      "asleep": 1,
+      "step_ms": [
+        0.0003,
+        0.0067,
+        0.0146,
+        0.1074
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pile",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 138.2,
+      "input_sha256": "3a28452aa999a246fb52b07ac047b32deed4d27231c74c0fa75ccba605d25f5b",
+      "bodies": 8,
+      "members": 8,
+      "shapes": 9,
+      "samples": 8,
+      "kg": 480,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 0.32609,
+      "asleep": 8,
+      "step_ms": [
+        0.003,
+        0.08,
+        0.108,
+        0.166
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pile",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 4.7,
+      "input_sha256": "3a28452aa999a246fb52b07ac047b32deed4d27231c74c0fa75ccba605d25f5b",
+      "bodies": 8,
+      "members": 8,
+      "shapes": 9,
+      "samples": 8,
+      "kg": 480,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 0.3548,
+      "asleep": 8,
+      "step_ms": [
+        0.0005,
+        0.0049,
+        0.0127,
+        0.1109
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "strike",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 130.4,
+      "input_sha256": "aff44dc71a93dbe8648aebe299f7412b9999e38567a27dd75300b2a517caaccc",
+      "bodies": 2,
+      "members": 2,
+      "shapes": 3,
+      "samples": 2,
+      "kg": 120,
+      "momentum": [
+        720,
+        0,
+        0
+      ],
+      "first_m": 0.19962,
+      "rise_m": 0.0,
+      "fall_m": 0.10218,
+      "asleep": 2,
+      "step_ms": [
+        0.003,
+        0.07,
+        0.091,
+        0.138
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "strike",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 4.2,
+      "input_sha256": "aff44dc71a93dbe8648aebe299f7412b9999e38567a27dd75300b2a517caaccc",
+      "bodies": 2,
+      "members": 2,
+      "shapes": 3,
+      "samples": 2,
+      "kg": 120,
+      "momentum": [
+        720,
+        0,
+        0
+      ],
+      "first_m": 0.20001,
+      "rise_m": 0.0,
+      "fall_m": 0.10007,
+      "asleep": 2,
+      "step_ms": [
+        0.0003,
+        0.007,
+        0.024,
+        0.1083
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "excavate",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 129.2,
+      "input_sha256": "4d8e9573c5315b9d060cd39823a4d243d165ec59cc18b3b5109914550762495d",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 3.57053,
+      "asleep": 1,
+      "step_ms": [
+        0.004,
+        0.065,
+        0.087,
+        0.138
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "excavate",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 4.0,
+      "input_sha256": "4d8e9573c5315b9d060cd39823a4d243d165ec59cc18b3b5109914550762495d",
+      "bodies": 1,
+      "members": 1,
+      "shapes": 2,
+      "samples": 1,
+      "kg": 60,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 3.53088,
+      "asleep": 1,
+      "step_ms": [
+        0.0013,
+        0.0065,
+        0.018,
+        0.1001
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pool",
+      "engine": "jolt",
+      "workers": 4,
+      "peak_mib": 195.6,
+      "input_sha256": "bda794609bc62bcad871db19fa731a6eb3cbb225570f3aae8ecd618038517bd1",
+      "bodies": 64,
+      "members": 64,
+      "shapes": 65,
+      "samples": 64,
+      "kg": 3840,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.00272,
+      "rise_m": 0.0,
+      "fall_m": 4.50001,
+      "asleep": 64,
+      "step_ms": [
+        0.004,
+        0.102,
+        0.124,
+        0.172
+      ],
+      "over_budget": 0
+    },
+    {
+      "scene": "pool",
+      "engine": "rapier",
+      "workers": 4,
+      "peak_mib": 13.6,
+      "input_sha256": "bda794609bc62bcad871db19fa731a6eb3cbb225570f3aae8ecd618038517bd1",
+      "bodies": 64,
+      "members": 64,
+      "shapes": 65,
+      "samples": 64,
+      "kg": 3840,
+      "momentum": [
+        0,
+        0,
+        0
+      ],
+      "first_m": 0.0017,
+      "rise_m": 0.0,
+      "fall_m": 4.57734,
+      "asleep": 64,
+      "step_ms": [
+        0.0037,
+        0.0376,
+        0.0486,
+        0.1363
+      ],
+      "over_budget": 0
+    }
+  ],
+  "a16": {
+    "jolt_process_peak_kib": {
+      "1": 316496,
+      "4": 318324
+    },
+    "results": [
+      {
+        "scene": "single",
+        "workers": 1,
+        "engine": "jolt",
+        "interval_ms": [
+          10.949,
+          12.67,
+          15.197,
+          38.645
+        ],
+        "asleep": 0,
+        "first_m": 0.00344,
+        "rise_m": 0.0,
+        "fall_m": 1.12906
+      },
+      {
+        "scene": "single",
+        "workers": 1,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          3.7344,
+          11.0155,
+          13.091,
+          14.3522
+        ],
+        "over_budget": 0,
+        "peak_kib": 14204,
+        "asleep": 0,
+        "rise_m": 0.0
+      },
+      {
+        "scene": "bridge",
+        "workers": 1,
+        "engine": "jolt",
+        "interval_ms": [
+          10.952,
+          12.676,
+          14.0,
+          17.283
+        ],
+        "asleep": 3,
+        "first_m": 0.03351,
+        "rise_m": 0.04318,
+        "fall_m": 0.10129
+      },
+      {
+        "scene": "bridge",
+        "workers": 1,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          0.1217,
+          11.2593,
+          17.5026,
+          38.5695
+        ],
+        "over_budget": 5,
+        "peak_kib": 22840,
+        "asleep": 3,
+        "rise_m": 0.06364
+      },
+      {
+        "scene": "six",
+        "workers": 1,
+        "engine": "jolt",
+        "interval_ms": [
+          10.777,
+          13.044,
+          14.347,
+          19.668
+        ],
+        "asleep": 5,
+        "first_m": 0.03342,
+        "rise_m": 0.06668,
+        "fall_m": 5.26
+      },
+      {
+        "scene": "six",
+        "workers": 1,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          28.8045,
+          44.5393,
+          55.2405,
+          70.2577
+        ],
+        "over_budget": 333,
+        "peak_kib": 37864,
+        "asleep": 5,
+        "rise_m": 0.10581
+      },
+      {
+        "scene": "ten",
+        "workers": 1,
+        "engine": "jolt",
+        "interval_ms": [
+          10.848,
+          12.664,
+          13.988,
+          33.928
+        ],
+        "asleep": 16,
+        "first_m": 0.04277,
+        "rise_m": 0.21055,
+        "fall_m": 7.66903
+      },
+      {
+        "scene": "ten",
+        "workers": 1,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          22.9105,
+          43.739,
+          54.1219,
+          94.715
+        ],
+        "over_budget": 331,
+        "peak_kib": 56972,
+        "asleep": 16,
+        "rise_m": 0.23007
+      },
+      {
+        "scene": "single",
+        "workers": 4,
+        "engine": "jolt",
+        "interval_ms": [
+          10.992,
+          12.654,
+          15.842,
+          24.402
+        ],
+        "asleep": 0,
+        "first_m": 0.00344,
+        "rise_m": 0.0,
+        "fall_m": 1.12906
+      },
+      {
+        "scene": "single",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          2.8744,
+          9.3687,
+          11.2292,
+          15.8994
+        ],
+        "over_budget": 0,
+        "peak_kib": 14332,
+        "asleep": 0,
+        "rise_m": 0.0
+      },
+      {
+        "scene": "bridge",
+        "workers": 4,
+        "engine": "jolt",
+        "interval_ms": [
+          10.914,
+          13.178,
+          16.215,
+          17.108
+        ],
+        "asleep": 3,
+        "first_m": 0.03351,
+        "rise_m": 0.04318,
+        "fall_m": 0.10129
+      },
+      {
+        "scene": "bridge",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          0.0889,
+          8.1087,
+          14.3747,
+          25.7763
+        ],
+        "over_budget": 2,
+        "peak_kib": 23232,
+        "asleep": 3,
+        "rise_m": 0.06364
+      },
+      {
+        "scene": "six",
+        "workers": 4,
+        "engine": "jolt",
+        "interval_ms": [
+          10.725,
+          13.019,
+          17.855,
+          22.713
+        ],
+        "asleep": 5,
+        "first_m": 0.03342,
+        "rise_m": 0.06668,
+        "fall_m": 5.26
+      },
+      {
+        "scene": "six",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          5.0143,
+          10.7428,
+          20.1299,
+          30.9697
+        ],
+        "over_budget": 5,
+        "peak_kib": 37664,
+        "asleep": 5,
+        "rise_m": 0.10581
+      },
+      {
+        "scene": "six",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": true,
+        "step_ms": [
+          14.2074,
+          22.2123,
+          23.9424,
+          56.9843
+        ],
+        "over_budget": 135,
+        "peak_kib": 37912,
+        "asleep": 5,
+        "rise_m": 0.10581
+      },
+      {
+        "scene": "ten",
+        "workers": 4,
+        "engine": "jolt",
+        "interval_ms": [
+          10.745,
+          13.489,
+          16.808,
+          23.421
+        ],
+        "asleep": 16,
+        "first_m": 0.04277,
+        "rise_m": 0.21055,
+        "fall_m": 7.66903
+      },
+      {
+        "scene": "ten",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": false,
+        "step_ms": [
+          8.1265,
+          17.6008,
+          42.7796,
+          75.5988
+        ],
+        "over_budget": 20,
+        "peak_kib": 57004,
+        "asleep": 16,
+        "rise_m": 0.23007
+      },
+      {
+        "scene": "ten",
+        "workers": 4,
+        "engine": "rapier",
+        "repeat": true,
+        "step_ms": [
+          10.3703,
+          18.6836,
+          29.1161,
+          77.5003
+        ],
+        "over_budget": 35,
+        "peak_kib": 57284,
+        "asleep": 16,
+        "rise_m": 0.23007
+      }
+    ]
+  }
+}

@@ -13,10 +13,10 @@ finite end-to-end check with two simulated peers in the same process.
 It opens no listening socket. Use a fresh world directory because the
 example edits the world it opens.
 
-The [server physics roadmap](DESTRUCTION_PLAN.md#7a-standalone-server-physics-with-rapier-3d)
-plans an optional Rapier 3D adapter for authoritative rigid bodies.
-Today the host supplies the solver. Jolt is the default in the separate
-Godot demo.
+For rigid simulation use the separate [Rapier 3D pilot](SERVER_PHYSICS.md).
+Run `cargo run --locked --release -p voxel-rapier --example rigid_server`
+from `rust/`. The two-peer terrain example below has no rigid transport.
+The playable Godot demo still uses Jolt.
 
 ## The example
 

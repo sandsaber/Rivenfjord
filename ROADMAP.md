@@ -14,7 +14,7 @@ C++ comparison.
 Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
 for priorities, acceptance criteria, current work and commands to resume
 on another machine. The demo uses Jolt Physics by default. Stage 7a
-plans a [Rapier 3D adapter for the standalone server](rust/docs/DESTRUCTION_PLAN.md#7a-standalone-server-physics-with-rapier-3d).
+adds an [optional Rapier 3D server pilot](rust/docs/SERVER_PHYSICS.md).
 The default voxel core stays independent of both physics engines.
 
 The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records earlier
@@ -184,7 +184,7 @@ live on both concrete libraries), `VoxelGeneratorMultipassCB`,
 `VoxelToolMultipassGenerator`, `VoxelInstanceGenerator`, `VoxelStreamSQLite`,
 `VoxelTerrainMultiplayerSynchronizer` and `ZN_ThreadedTask`.
 
-Terrain GPU generation and detail rendering, SQLite, multipass callbacks, Rapier,
+Terrain GPU generation and detail rendering, SQLite, multipass callbacks,
 older region containers and additional networking features require a separate
 scope decision. That includes sockets or RPCs, edit deltas, reconciliation
 and replication above LOD0. No release date is assigned to these items.

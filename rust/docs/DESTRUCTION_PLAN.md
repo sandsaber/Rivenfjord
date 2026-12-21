@@ -17,6 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 7a has a standalone physics pilot.** See the [run instructions,
+limits and measurements](SERVER_PHYSICS.md).
+The 60 Hz server runs without Godot. Stage 8 still owns transport, late
+join and atomic recovery across terrain, objects and rigid motion.
+
 **Stage 7 reduces the wait for ground collision during aimed cuts.**
 The [latency trials and comparison video](MOTION_LATENCY.md) separate
 the first cut from repeats and a steady aim from turning at the cut.
@@ -96,12 +101,10 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For [stage 7a](#7a-standalone-server-physics-with-rapier-3d), start with
-the engine-independent body description and an opt-in fixed-step server
-pilot. Keep the demo solver independent. Retain the moving cut probe,
-world damage, moving edit, beam, arch, repair and seeded tower checks.
-The current server example still
-delegates rigid simulation to the host.
+For [stage 8](#8-persistence-networking-and-release), pair a rigid
+checkpoint with a terrain revision and a destruction generation. Save
+during a collapse, restore into a fresh server and join a second peer
+late. Retain the stage 7a comparison and the live district checks.
 
 ### Deferred mobile investigations
 
@@ -459,8 +462,9 @@ Exit with a reproducible Linux headless run without Godot, the original
 stage 2 motion and capacity checks, exactly one owner per sample through
 reconnect and restore, and a published CPU and memory comparison. Verify
 that a default core build still has no Godot or Rapier dependency. Decide
-the server tick and concurrency limits from those measurements. This is
-planned work. The current headless example performs no rigid-body step.
+the server tick and concurrency limits from those measurements.
+The [pilot](SERVER_PHYSICS.md) covers the standalone boundary, local restore
+and identical-input replay. Reconnect and production sizing remain open.
 
 ### 8. Persistence, networking and release
 

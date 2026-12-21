@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
+default-members = ["voxel-core", "voxel-gdext", "tsan"]
 members = [
+    "voxel-rapier",
     "voxel-core",
     "voxel-gdext",
     "tsan",
