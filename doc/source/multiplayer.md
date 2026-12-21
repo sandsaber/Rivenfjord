@@ -33,6 +33,12 @@ In this [editable mode](https://github.com/sandsaber/Rivenfjord/blob/master/rust
 each full snapshot includes the current assignment of all 60 parts.
 The fixed-roster mode above remains available.
 
+The interrupted delivery test uses a Mac, a Galaxy A16 and six additional local clients. One lost delta
+makes the client wait for a complete snapshot. After a socket break the
+editable client reconnects to the same epoch and restores the current
+ownership map. See the [stress report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_STRESS.md)
+for the fault schedule, timing limits and continuous runs.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server

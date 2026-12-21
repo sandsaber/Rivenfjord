@@ -169,7 +169,7 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, u32)> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-save save.rvj district.json port";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -187,6 +187,16 @@ fn main() -> Result<()> {
             }
             inventory(&s, &district)?;
             return live::serve(s, crc32c(&art), port, live::Mode::Fixed);
+        }
+        [cmd, scene, district, port, rounds] if cmd == "serve-soak" => {
+            let port = port.to_str().ok_or("invalid port")?.parse()?;
+            let rounds = rounds.to_str().ok_or("invalid rounds")?.parse()?;
+            if !(1..=300).contains(&rounds) {
+                return Err("expected 1 to 300 rounds".into());
+            }
+            let (s, district, crc) = load_fixture(Path::new(scene), Path::new(district))?;
+            inventory(&s, &district)?;
+            return live::serve(s, crc, port, live::Mode::Soak(rounds));
         }
         [cmd, scene, district, port]
             if cmd == "serve" || cmd == "serve-json" || cmd == "serve-edit" =>

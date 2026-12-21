@@ -1,4 +1,4 @@
-"""One recorded Mac and Android trial. Use an already installed test APK."""
+"""Run a recorded pair or an extended session with an installed Android client."""
 import argparse
 from contextlib import ExitStack
 from pathlib import Path
@@ -22,7 +22,7 @@ def wait_for(path, marker, seconds):
     raise RuntimeError(f"Missing {marker!r} in {path}")
 
 
-def trial(out, scene, device, codec, profile):
+def trial(out, scene, device, codec, profile, rounds):
     out.mkdir()
     with ExitStack() as stack:
         def spawn(name, *cmd):
@@ -36,24 +36,39 @@ def trial(out, scene, device, codec, profile):
             stack.callback(stop)
             return p
 
-        mode = "serve" if codec == "packed1" else "serve-json"
-        server = spawn("server", SERVER, mode, scene/"ready.json", scene/"restart.visual.json", "42824")
+        stress = codec == "packed2"
+        mode = {"packed1": "serve", "packed2": "serve-edit", "json": "serve-json"}[codec]
+        recording = rounds == 1
+        if not recording:
+            mode = "serve-soak"
+        server = spawn("server", SERVER, mode, scene/"ready.json", scene/"restart.visual.json", "42824",
+                       *([] if recording else [str(rounds)]))
         wait_for(out/"server.log", "LISTENING", 20)
-        recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out)
-        relay = spawn("proxy", sys.executable, TOOLS/"condition_link.py", out, "--profile", profile)
+        proxy = "stress_link.py" if stress else "condition_link.py"
+        relay = spawn("proxy", sys.executable, TOOLS/proxy, out, "--profile", profile,
+                      *(["--rounds", str(rounds)] if stress else []))
+        processes = [server, relay]
+        mac_args = ["--edit"] if stress else []
+        if recording:
+            processes.append(spawn("film", sys.executable, TOOLS/"record_live.py", out))
+            mac_args.append("--film-port=42823")
+            wait_for(out/"film.log", "Waiting for A16", 5)
         wait_for(out/"proxy.log", "ready", 5)
-        wait_for(out/"film.log", "Waiting for A16", 5)
         adb = ["adb", "-s", device]
         subprocess.run(adb+["shell", "am", "start", "-W", "-n", LAUNCHER], check=True, timeout=30)
-        mac = spawn("Mac", "godot", "--path", "demo", "--max-fps", "60", "--resolution", "1280x720",
+        processes.append(spawn("Mac", "godot", "--path", "demo", "--max-fps", "60", "--resolution", "1280x720",
                     "res://tools/castle_client.tscn", "--", "--visual="+str(scene/"restart.visual.json"),
-                    "--peer=Mac", "--film-port=42823")
+                    "--peer=Mac", *mac_args))
         wait_for(out/"server.log", "COLLAPSE", 95)
-        for process in (server, mac, relay, recorder):
-            if process.wait(timeout=30):
+        for process in processes:
+            if process.wait(timeout=30+13*rounds):
                 raise RuntimeError(f"Failed {process.args}")
         log = (out/"server.log").read_text()
-        if log.count(f"codec={codec} ") != 2 or "acks=522 " not in log:
+        if stress:
+            if log.count("SPLIT peer=") != 3*rounds or f"LIVE ticks={780*rounds} " not in log or any(
+                    f'name="{name}" tick={780*rounds} hash=' not in log for name in ("Mac", "A16")):
+                raise RuntimeError(f"Incomplete stress run in {out}")
+        elif log.count(f"codec={codec} ") != 2 or "acks=522 " not in log:
             raise RuntimeError(f"Check acknowledgements in {out}")
         print(out.name, log.splitlines()[-1], flush=True)
 
@@ -63,7 +78,12 @@ if __name__ == "__main__":
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", required=True, help="ADB serial of an unlocked test device")
-    parser.add_argument("--codec", choices=["json", "packed1"], required=True)
-    parser.add_argument("--profile", choices=["mobile", "clean"], default="mobile")
+    parser.add_argument("--codec", choices=["json", "packed1", "packed2"], required=True)
+    parser.add_argument("--profile", choices=["mobile", "clean", "storm"], default="mobile")
+    parser.add_argument("--rounds", type=int, default=1, metavar="N", choices=range(1, 301))
     args = parser.parse_args()
-    trial(args.out.resolve(), args.scene.resolve(), args.device, args.codec, args.profile)
+    if args.rounds > 1 and args.codec != "packed2":
+        parser.error("Repeated rounds require packed2")
+    if args.profile != "clean" and (args.profile == "storm") != (args.codec == "packed2"):
+        parser.error("Use clean or storm with packed2, clean or mobile otherwise")
+    trial(args.out.resolve(), args.scene.resolve(), args.device, args.codec, args.profile, args.rounds)

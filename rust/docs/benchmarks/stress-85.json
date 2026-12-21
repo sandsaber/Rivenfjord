@@ -1,0 +1,555 @@
+{
+  "percentiles": [
+    50,
+    95,
+    100
+  ],
+  "trials": [
+    {
+      "profile": "clean",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          11.8,
+          14.1,
+          17.2
+        ],
+        "age_ms": [
+          49.2,
+          51.3,
+          58.6
+        ],
+        "captures": 390,
+        "gaps": []
+      },
+      "A16": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          52.0,
+          97.6,
+          115.5
+        ],
+        "age_ms": [
+          136.7,
+          164.3,
+          173.5
+        ],
+        "captures": 156,
+        "gaps": []
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    },
+    {
+      "profile": "storm",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 234,
+        "joins": [
+          0,
+          351
+        ],
+        "frame_bytes": 380065,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          222.9,
+          436.3,
+          869.6
+        ],
+        "age_ms": [
+          189.8,
+          623.2,
+          889.4
+        ],
+        "captures": 384,
+        "gaps": [
+          [
+            90,
+            120
+          ],
+          [
+            294,
+            351
+          ]
+        ],
+        "recovery_ms": 975.4
+      },
+      "A16": {
+        "acks": 226,
+        "joins": [
+          0,
+          439
+        ],
+        "frame_bytes": 378951,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          287.1,
+          483.8,
+          950.1
+        ],
+        "age_ms": [
+          267.2,
+          799.9,
+          1116.1
+        ],
+        "captures": 155,
+        "gaps": [
+          [
+            132,
+            180
+          ],
+          [
+            375,
+            439
+          ]
+        ],
+        "recovery_ms": 1263.8
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    },
+    {
+      "profile": "storm",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 234,
+        "joins": [
+          0,
+          352
+        ],
+        "frame_bytes": 380065,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          229.2,
+          458.2,
+          866.0
+        ],
+        "age_ms": [
+          198.8,
+          631.8,
+          898.6
+        ],
+        "captures": 383,
+        "gaps": [
+          [
+            90,
+            120
+          ],
+          [
+            294,
+            352
+          ]
+        ],
+        "recovery_ms": 1033.0
+      },
+      "A16": {
+        "acks": 226,
+        "joins": [
+          0,
+          439
+        ],
+        "frame_bytes": 378951,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          289.3,
+          477.5,
+          977.3
+        ],
+        "age_ms": [
+          266.5,
+          795.8,
+          1065.2
+        ],
+        "captures": 156,
+        "gaps": [
+          [
+            132,
+            180
+          ],
+          [
+            375,
+            439
+          ]
+        ],
+        "recovery_ms": 1266.2
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    },
+    {
+      "profile": "clean",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          10.5,
+          27.2,
+          29.1
+        ],
+        "age_ms": [
+          72.0,
+          73.2,
+          78.5
+        ],
+        "captures": 391,
+        "gaps": []
+      },
+      "A16": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          54.0,
+          99.6,
+          132.9
+        ],
+        "age_ms": [
+          137.0,
+          165.5,
+          189.2
+        ],
+        "captures": 157,
+        "gaps": []
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    },
+    {
+      "profile": "clean",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          9.2,
+          12.2,
+          26.8
+        ],
+        "age_ms": [
+          65.9,
+          68.6,
+          73.9
+        ],
+        "captures": 391,
+        "gaps": []
+      },
+      "A16": {
+        "acks": 261,
+        "joins": [
+          0
+        ],
+        "frame_bytes": 386749,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          52.8,
+          99.5,
+          114.3
+        ],
+        "age_ms": [
+          135.7,
+          161.8,
+          168.0
+        ],
+        "captures": 158,
+        "gaps": []
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    },
+    {
+      "profile": "storm",
+      "reference_ticks": 261,
+      "splits": [
+        60,
+        216,
+        330
+      ],
+      "Mac": {
+        "acks": 234,
+        "joins": [
+          0,
+          351
+        ],
+        "frame_bytes": 380065,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          221.1,
+          441.3,
+          877.2
+        ],
+        "age_ms": [
+          178.1,
+          626.8,
+          892.9
+        ],
+        "captures": 384,
+        "gaps": [
+          [
+            90,
+            120
+          ],
+          [
+            294,
+            351
+          ]
+        ],
+        "recovery_ms": 979.4
+      },
+      "A16": {
+        "acks": 225,
+        "joins": [
+          0,
+          441
+        ],
+        "frame_bytes": 378394,
+        "keyframes": 17,
+        "keyframe_bytes": 217378,
+        "ack_ms": [
+          284.1,
+          481.7,
+          929.9
+        ],
+        "age_ms": [
+          261.8,
+          788.8,
+          1063.4
+        ],
+        "captures": 158,
+        "gaps": [
+          [
+            132,
+            180
+          ],
+          [
+            375,
+            441
+          ]
+        ],
+        "recovery_ms": 1250.0
+      },
+      "hash_stream": "6871f065c9cde30221ca8a33d8bc0f7eefadb4affde773e2e0ead66948dc7896",
+      "final_crc32c": "c071509a"
+    }
+  ],
+  "devices": {
+    "rounds": 12,
+    "elapsed_ms": 156003.48,
+    "splits": 36,
+    "reference_ticks": 3121,
+    "final_crc32c": "375379de",
+    "Mac": {
+      "acks": 2810,
+      "reconnect_ticks": [
+        352,
+        1133,
+        1917,
+        2692,
+        3474,
+        4256,
+        5031,
+        5813,
+        6596,
+        7370,
+        8153,
+        8934
+      ],
+      "ack_ms": [
+        224.7,
+        470.5,
+        964.9
+      ]
+    },
+    "A16": {
+      "acks": 2739,
+      "reconnect_ticks": [
+        432,
+        1214,
+        1996,
+        2771,
+        3554,
+        4335,
+        5119,
+        5894,
+        6676,
+        7458,
+        8233,
+        9014
+      ],
+      "ack_ms": [
+        237.9,
+        486.5,
+        972.3
+      ]
+    }
+  },
+  "soak": {
+    "rounds": 47,
+    "ticks": 36660,
+    "elapsed_ms": 611001.68,
+    "splits": 141,
+    "joins": 55,
+    "acks": 72292,
+    "frames": {
+      "Wall": 12221,
+      "Gallery": 12221,
+      "Spire": 12221,
+      "Observer": 12221,
+      "Gap": 11798,
+      "Return": 11610,
+      "Silent": 12221,
+      "Stall": 0
+    },
+    "rejoin_count": 47,
+    "gap_recovery_ticks": [
+      27,
+      27,
+      27
+    ],
+    "percentiles": [
+      50,
+      95,
+      100
+    ],
+    "work_ms": [
+      0.5,
+      1.4,
+      9.3
+    ],
+    "completion_lag_ms": [
+      2.0,
+      3.4,
+      46.0
+    ],
+    "work_over_budget": 0,
+    "completion_over_budget": 2,
+    "slowest_completion_tick": 11418,
+    "late_ticks": [
+      11418,
+      11419
+    ],
+    "rss_kib": {
+      "samples": 305,
+      "window": 30,
+      "peak": 96960,
+      "after_warmup": 81728.0,
+      "final": 81872.0
+    },
+    "outputs": {
+      "Return": {
+        "bytes": 20496899,
+        "sent": 11610,
+        "superseded": 0,
+        "peak_bytes": 28804,
+        "expired": 0
+      },
+      "Wall": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13528,
+        "expired": 0
+      },
+      "Gallery": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13470,
+        "expired": 0
+      },
+      "Spire": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 0
+      },
+      "Observer": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 0
+      },
+      "Gap": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 296
+      },
+      "Silent": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 12093
+      },
+      "Stall": {
+        "bytes": 810044,
+        "sent": 506,
+        "superseded": 11714,
+        "peak_bytes": 13419,
+        "expired": 379
+      }
+    }
+  }
+}

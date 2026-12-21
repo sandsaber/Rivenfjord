@@ -68,8 +68,9 @@ connects two clients to one Jolt authority and supports joining during
 a restored collapse. [Stage 8.3](rust/docs/CASTLE_NETWORK.md) sends
 lossless deltas and measures traffic, receipt times and frame age on
 both devices. [Stage 8.4](rust/docs/CASTLE_EDITS.md) supports breaking
-compounds during flight and rejoining the changed world. Sustained
-network load remains untested.
+compounds during flight and rejoining the changed world.
+[Stage 8.5](rust/docs/CASTLE_STRESS.md) tests eight clients under
+sustained load, including real TCP disconnects on a controlled local link.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

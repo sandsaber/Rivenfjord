@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use voxel_core::destruction::rigid::{Key, Point, Quaternion, State};
+use voxel_core::destruction::rigid::{Body, Key, Point, Quaternion, State};
 use voxel_core::streams::region::checksum::crc32c;
 use voxel_jolt::{Result, Server, HZ};
 
@@ -16,7 +16,9 @@ use voxel_jolt::{Result, Server, HZ};
 mod packed;
 use packed::Snapshot;
 
-const END_TICK: u64 = 780;
+const ROUND_TICKS: u64 = 780;
+// A peer may consume frames indefinitely without acknowledging them.
+const MAX_RECEIPTS: usize = 128;
 const MAX_PEERS: usize = 8;
 const MAX_COMMAND: usize = 1024;
 const MAX_PENDING: usize = 256 * 1024;
@@ -99,6 +101,7 @@ struct Output {
     frame_bytes: usize,
     frames: usize,
     superseded: usize,
+    peak_bytes: usize,
 }
 
 impl Output {
@@ -107,6 +110,7 @@ impl Output {
             return false;
         }
         self.pending += bytes.len();
+        self.peak_bytes = self.peak_bytes.max(self.pending);
         self.messages.push_back(Message { bytes, tick });
         true
     }
@@ -179,6 +183,7 @@ struct Peer {
     editable: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
+    expired: usize,
 }
 
 impl Peer {
@@ -198,6 +203,7 @@ impl Peer {
             editable: false,
             previous: None,
             up_bytes: 0,
+            expired: 0,
         })
     }
 
@@ -233,6 +239,10 @@ impl Peer {
         let size = bytes.len();
         if !self.output.queue(bytes, Some(tick)) {
             return false;
+        }
+        if self.receipts.len() == MAX_RECEIPTS {
+            self.receipts.pop_first();
+            self.expired += 1;
         }
         self.receipts.insert(
             tick,
@@ -280,9 +290,9 @@ impl Peer {
 impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
-            println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={}",
+            println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
                 self.id, if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
-                self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded);
+                self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
 }
@@ -292,6 +302,20 @@ pub(super) enum Mode {
     Fixed,
     Json,
     Editable,
+    Soak(u64),
+}
+
+impl Mode {
+    fn editable(self) -> bool {
+        matches!(self, Self::Editable | Self::Soak(_))
+    }
+
+    fn end_tick(self) -> u64 {
+        match self {
+            Self::Soak(rounds) => rounds * ROUND_TICKS,
+            _ => ROUND_TICKS,
+        }
+    }
 }
 
 struct Cut {
@@ -359,6 +383,27 @@ impl Session {
         Ok(())
     }
 
+    // Retain the Jolt world, terrain, clients and clock across load cycles.
+    // Replace the entire district in one operation with fresh generations.
+    fn restart_district(&mut self, original: &[Body]) -> Result<()> {
+        let tick = self.server.tick();
+        let generation = u32::try_from(tick + 1)?;
+        let retired: Vec<_> = self.owners.iter().map(|o| o.key).collect();
+        let mut fresh = original.to_vec();
+        for body in &mut fresh {
+            body.activation_tick = tick;
+            body.key.generation = generation;
+            for member in &mut body.members {
+                member.key.generation = generation;
+            }
+        }
+        self.server.replace(&retired, fresh)?;
+        self.revision += 1;
+        self.owners = ownership(&self.server)?;
+        self.owners_crc = crc32c(&serde_json::to_vec(&self.owners)?);
+        Ok(())
+    }
+
     fn frame(&mut self, only: Option<u64>) -> Result<()> {
         let states = self.server.states()?;
         let tick = self.server.tick();
@@ -390,9 +435,9 @@ impl Session {
             let snapshot = Rc::new(Snapshot::from_states(
                 tick,
                 &states,
-                (self.mode == Mode::Editable).then_some((self.revision, self.owners_crc)),
+                (self.mode.editable()).then_some((self.revision, self.owners_crc)),
             )?);
-            let keyframe = tick.is_multiple_of(60) || tick == END_TICK;
+            let keyframe = tick.is_multiple_of(60) || tick == self.mode.end_tick();
             let mut packets: BTreeMap<Option<u64>, Rc<[u8]>> = BTreeMap::new();
             let mut drop = Vec::new();
             for p in self.peers.iter_mut().filter(|p| selected(p) && p.packed) {
@@ -429,7 +474,7 @@ impl Session {
             p.reject("invalid join");
             return Ok(());
         }
-        let editable = self.mode == Mode::Editable;
+        let editable = self.mode.editable();
         if editable != (codec.as_deref() == Some("packed2")) {
             p.reject("ownership updates require packed2 and serve-edit");
             self.peers.remove(index);
@@ -449,6 +494,9 @@ impl Session {
         if editable {
             welcome["codec"] = json!("packed2");
             welcome["revision"] = json!(self.revision);
+            if matches!(self.mode, Mode::Soak(_)) {
+                welcome["end_tick"] = json!(self.mode.end_tick());
+            }
         } else if p.packed {
             welcome["codec"] = json!("packed1");
         }
@@ -506,7 +554,7 @@ impl Session {
                 if p.fresh(seq) {
                     if !p.editable
                         || self.clock.is_none()
-                        || self.server.tick() >= END_TICK
+                        || self.server.tick() >= self.mode.end_tick()
                         || self.cuts.iter().any(|c| c.host == host)
                         || !self.owners.iter().any(|o| {
                             o.key == host
@@ -535,7 +583,7 @@ impl Session {
                 };
                 if p.fresh(seq) {
                     if self.clock.is_none()
-                        || self.server.tick() == END_TICK
+                        || self.server.tick() == self.mode.end_tick()
                         || p.editable
                         || self.pushed
                         || !self.owners.iter().any(|owner| owner.key == key)
@@ -619,7 +667,13 @@ fn ownership(server: &Server) -> Result<Vec<Owner>> {
 
 pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> Result<()> {
     let start_tick = server.tick();
-    if start_tick >= END_TICK {
+    let end_tick = mode.end_tick();
+    let original = if matches!(mode, Mode::Soak(_)) {
+        Some(server.snapshot_bodies()?)
+    } else {
+        None
+    };
+    if start_tick >= end_tick {
         return Err("castle session already ended".into());
     }
     let owners = ownership(&server)?;
@@ -675,7 +729,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
         let now = Instant::now();
         if let Some(clock) = session.clock {
             let tick = session.server.tick();
-            if tick < END_TICK {
+            if tick < end_tick {
                 let deadline =
                     clock + Duration::from_secs_f64((tick + 1 - start_tick) as f64 / HZ as f64);
                 if now >= deadline {
@@ -686,10 +740,41 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
                     }
                     session.apply_cuts()?;
                     session.server.step()?;
+                    if let Some(bodies) = &original {
+                        if session.server.tick() < end_tick
+                            && session.server.tick().is_multiple_of(ROUND_TICKS)
+                        {
+                            session.restart_district(bodies)?;
+                        }
+                    }
                     if session.server.tick().is_multiple_of(3) {
                         session.frame(None)?;
                     }
-                    if session.server.tick() == END_TICK {
+                    if original.is_some() {
+                        let done = Instant::now();
+                        println!(
+                            "STEP tick={} work_us={} late_us={}",
+                            tick + 1,
+                            done.duration_since(now).as_micros(),
+                            done.duration_since(deadline).as_micros()
+                        );
+                        if (tick + 1).is_multiple_of(ROUND_TICKS) {
+                            let peak = session
+                                .peers
+                                .iter()
+                                .map(|p| p.output.peak_bytes)
+                                .max()
+                                .unwrap_or(0);
+                            let outstanding = session
+                                .peers
+                                .iter()
+                                .map(|p| p.receipts.len())
+                                .max()
+                                .unwrap_or(0);
+                            println!("ROUND tick={} peers={} revision={} peak_bytes={peak} outstanding={outstanding}",tick+1,session.joined(),session.revision);
+                        }
+                    }
+                    if session.server.tick() == end_tick {
                         finished = Some(Instant::now());
                     }
                     continue;
@@ -697,7 +782,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
             } else if let Some(end) = finished {
                 if now.duration_since(end) >= FINAL_GRACE {
                     session.peers.clear();
-                    println!("LIVE ticks={END_TICK} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",
+                    println!("LIVE ticks={end_tick} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",
                         end.duration_since(clock).as_secs_f64() * 1000., session.joins,
                         session.acks, session.server.damage().count(), session.pushed);
                     return Ok(());

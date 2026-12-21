@@ -4,7 +4,8 @@ const Models = preload("res://tools/castle_models.gd")
 const World = preload("res://world.tscn")
 const Replica = preload("res://tools/castle_replica.gd")
 const MAX_MESSAGE := 131072
-const END := 780
+const ROUND_TICKS := 780
+var end_tick := ROUND_TICKS
 var world
 var nodes := {}
 var sources := {}
@@ -20,6 +21,10 @@ var auto_cut := false
 var editing := false
 var scheduled := []
 var reconnect_at := 0
+var retry_until := 0
+var last_snapshot := 0
+var waiting_keyframe := false
+var test_link := ""
 var rejoined := false
 var resume_epoch := -1
 var last_split := -100
@@ -119,9 +124,24 @@ func _stop(reason := "") -> void:
 	world.stop(0 if reason.is_empty() else 1)
 
 
+# Only resume a running editable session. Never replay a gameplay command.
+func _lost(reason: String, delay := 600) -> void:
+	var now := Time.get_ticks_msec()
+	if not editing or (replica.tick < 0 and not retry_until) or (retry_until and now >= retry_until):
+		_stop(reason)
+		return
+	if not retry_until:
+		resume_epoch = replica.epoch
+		retry_until = now + 4000
+		print("CASTLE LOST tick=", replica.tick, " reason=", reason)
+	link.disconnect_from_host()
+	reconnect_at = now + delay
+	overlay.queue_redraw()
+
+
 func _send(message: Dictionary) -> void:
 	if link.put_data((JSON.stringify(message) + "\n").to_utf8_buffer()) != OK:
-		_stop("write failed")
+		_lost("write failed")
 
 
 func _strike(source: String) -> void:
@@ -194,6 +214,12 @@ func _packet(line: String) -> void:
 			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or (resume_epoch >= 0 and replica.epoch != resume_epoch):
 				_stop("inconsistent ownership or art")
 				return
+			var limit := int(msg.get("end_tick", ROUND_TICKS))
+			if limit < ROUND_TICKS or limit > 300 * ROUND_TICKS or limit % ROUND_TICKS or (retry_until and limit != end_tick):
+				_stop("inconsistent session duration")
+				return
+			end_tick = limit
+			test_link = msg.get("test_link", "")
 			print("CASTLE JOIN id=", replica.peer, " epoch=", replica.epoch, " tick=", msg.tick)
 			if msg.running:
 				return # Wait for the current snapshot before displaying a late join.
@@ -212,9 +238,16 @@ func _packet(line: String) -> void:
 				window_bytes -= traffic.pop_front()[1]
 			var revision := replica.revision
 			if not replica.accept(msg, line):
+				waiting_keyframe = true
 				rejected += 1
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
+			waiting_keyframe = false
+			last_snapshot = Time.get_ticks_msec()
+			if retry_until:
+				retry_until = 0
+				rejoined = true
+				print("CASTLE RESUMED tick=", replica.tick)
 			if editing and (revision != replica.revision or replica.received == 1):
 				print("CASTLE MAP tick=", replica.tick, " revision=", replica.revision, " bodies=", replica.owners.size())
 				if revision != replica.revision:
@@ -225,7 +258,7 @@ func _packet(line: String) -> void:
 				clock = replica.tick
 				print("CASTLE START tick=", replica.tick)
 			_send({"type":"ack", "tick":replica.tick, "hash":msg.hash})
-			if replica.tick == END:
+			if replica.tick == end_tick and not reconnect_at:
 				finished = Time.get_ticks_msec()
 				print("CASTLE SYNC peer=", client_name, " tick=", replica.tick, " hash=", msg.hash, " frames=", replica.received)
 
@@ -237,7 +270,7 @@ func _network() -> void:
 	if link.get_status() == StreamPeerTCP.STATUS_CONNECTING:
 		return
 	if link.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		_stop("server disconnected")
+		_lost("server disconnected")
 		return
 	if not joined:
 		joined = true
@@ -248,15 +281,17 @@ func _network() -> void:
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
+		if reconnect_at or stopping:
+			return
 	var available := mini(link.get_available_bytes(), MAX_MESSAGE)
 	if available:
 		var result := link.get_data(available)
 		if result[0] != OK:
-			_stop("read failed")
+			_lost("read failed")
 			return
 		pending.append_array(result[1])
 		var at := 0
-		while not stopping:
+		while not stopping and not reconnect_at:
 			var end := pending.find(10, at)
 			if end == -1:
 				break
@@ -271,6 +306,10 @@ func _network() -> void:
 
 
 func _process(_delta: float) -> void:
+	var msec := Time.get_ticks_msec()
+	if retry_until and msec >= retry_until:
+		_stop("session recovery timed out")
+		return
 	if reconnect_at:
 		if Time.get_ticks_msec() < reconnect_at:
 			return
@@ -280,10 +319,13 @@ func _process(_delta: float) -> void:
 		joined = false
 		pending.clear()
 		if link.connect_to_host("127.0.0.1", port) != OK:
-			_stop("reconnect failed")
+			_lost("reconnect failed")
 			return
 	_network()
-	if stopping:
+	if stopping or reconnect_at:
+		return
+	if editing and not finished and not retry_until and last_snapshot and msec - last_snapshot > 2500:
+		_lost("snapshot timeout")
 		return
 	var now := Time.get_ticks_usec()
 	if replica.tick >= 0:
@@ -295,10 +337,7 @@ func _process(_delta: float) -> void:
 		if editing and not scheduled.is_empty() and replica.tick >= scheduled[0][0]:
 			_strike(scheduled.pop_front()[1])
 		if editing and not rejoined and replica.tick >= 528 and OS.get_cmdline_user_args().has("--rejoin"):
-			rejoined = true
-			resume_epoch = replica.epoch
-			link.disconnect_from_host()
-			reconnect_at = Time.get_ticks_msec() + 700
+			_lost("scheduled reconnect", 700)
 	elif auto_cut and (not editing or client_name == "A16") and replica.peers >= 2 and not sequence:
 		if not countdown:
 			countdown = Time.get_ticks_msec() + 3500
@@ -312,16 +351,17 @@ func _process(_delta: float) -> void:
 
 
 func _edit_view() -> void:
+	var phase := fmod(clock, ROUND_TICKS) if clock < end_tick else float(ROUND_TICKS)
 	var side := 1. if client_name == "A16" else -1.
-	var turn := smoothstep(128., 238., clock)
-	var drift := smoothstep(200., 465., clock)
-	var drop := smoothstep(300., 487., clock)
-	var wide := smoothstep(570., 780., clock)
-	var wall := Vector3(-44 + 3*smoothstep(50., 180., clock), 30, -60)
+	var turn := smoothstep(128., 238., phase)
+	var drift := smoothstep(200., 465., phase)
+	var drop := smoothstep(300., 487., phase)
+	var wide := smoothstep(570., 780., phase)
+	var wall := Vector3(-44 + 3*smoothstep(50., 180., phase), 30, -60)
 	var tower := Vector3(-41 + drift*26, 37 - drop*40, -44)
 	var focus := wall.lerp(tower, turn).lerp(Vector3(-32, 13, -47), wide)
 	var eye := Vector3(-21, 41 + side*4, -57 + side*10)
-	eye = eye.lerp(Vector3(-17 + side*9 + drift*21, 48 - drop*26, -11 + drift*8), turn)
+	eye = eye.lerp(Vector3(-17 + side*9 + drift*21, 48 - drop*19, -11 + drift*3), turn)
 	eye = eye.lerp(Vector3(38 + side*12, 56, 5 + side*14), wide)
 	world.explorer.camera.fov = 53 + turn*5 + drop*8
 	world.explorer.place(eye, focus)
@@ -349,6 +389,8 @@ func _draw() -> void:
 	var ink := Color("79ebd1") if replica.packed else Color("ffdb91")
 	if editing and client_name == "Mac":
 		ink = Color("ffdb91")
+	if test_link:
+		ink = Color("79ebd1") if test_link == "clean" else Color("ffbc7d")
 	var label := "Galaxy A16" if client_name == "A16" else client_name
 	var prompt := "Waiting for a second player"
 	if replica.peers >= 2:
@@ -357,8 +399,14 @@ func _draw() -> void:
 		prompt = "RX   %.1f KiB/s    ·    %.1f KiB total" % [window_bytes / 1024., snapshot_bytes / 1024.]
 		if editing:
 			prompt = "%d bodies   /   %d parts   /   REV %d" % [replica.owners.size(), nodes.size(), replica.revision]
+			if test_link:
+				prompt = "%d online   /   %d bodies   /   REV %d" % [replica.peers, replica.owners.size(), replica.revision]
 			if reconnect_at:
 				prompt = "Reconnecting to Jolt..."
+			elif waiting_keyframe:
+				prompt = "Missing update   /   waiting for sync"
+			elif test_link and not finished and Time.get_ticks_msec() - last_snapshot > 230:
+				prompt = "Link stalled   /   %d ms" % (Time.get_ticks_msec() - last_snapshot)
 			elif rejoined and replica.received < 24:
 				prompt = "Rejoined   /   %d bodies   /   REV %d" % [replica.owners.size(), replica.revision]
 			elif replica.tick - last_split < 45:
@@ -372,6 +420,8 @@ func _draw() -> void:
 		var codec := "DELTA" if replica.packed else "FULL JSON"
 		if editing:
 			codec = "JOLT"
+		if test_link:
+			codec = "STABLE" if test_link == "clean" else "UNSTABLE"
 		var text := "%s   /   %s" % [label, codec] if i == 0 else prompt
 		var right := "TICK  %03d" % roundi(clock) if i == 0 else "%05.2f s" % (clock/60.)
 		var font: Font = world.hud.bold

@@ -17,6 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 8.5 exercises eight peers across repeated collapses.**
+The [stress report and recordings](CASTLE_STRESS.md) cover a stalled
+reader, missing updates and automatic recovery after connection loss.
+
 **Stage 8.4 lets either client split moving compounds.**
 The [recorded run](CASTLE_EDITS.md) breaks a wall and a tower, then
 splits the detached upper tower again. A reconnect restores the new map.
@@ -124,12 +128,13 @@ cannot complete.
 | 8.2 | Multiplayer | Transfer a snapshot and subsequent revisions to a late joiner. |
 | 8.3 | Network performance and release | Test delay, reconciliation, bandwidth and sustained load. |
 | 8.4 | Changing rigid bodies | Split live compounds, hit a detached piece again and restore ownership on reconnect. |
+| 8.5 | Sustained load and interrupted links | Repeat edits at the eight-peer cap, lose updates and reconnect to the current world. |
 
 ### Next implementation checkpoint
 
-Measure sustained load across repeated [compound splits](CASTLE_EDITS.md)
-and reconnects. Track timing, memory, queue growth and keyframe traffic.
-Keep the [network comparison](CASTLE_NETWORK.md), [restart check](CASTLE_RESTART.md)
+Exercise interrupted saves after ownership changes. Verify that restoring
+the terrain, the district and the live rigid groups publishes one consistent
+generation. Keep the [eight-peer test](CASTLE_STRESS.md), [restart check](CASTLE_RESTART.md)
 and live district regressions.
 
 ### Deferred mobile investigations
@@ -517,14 +522,21 @@ General replication of edits that change body ownership is still open.
 
 The [controlled link](CASTLE_NETWORK.md) tests delay, jitter, traffic and
 frame age with a fixed roster. The loopback check covers a missed update
-and a slow peer reconnecting during the fall. Sustained load and WAN
-conditions remain unverified.
+and a slow peer reconnecting during the fall. Stage 8.5 extends this
+to repeated rounds.
 
 ### 8.4. Live compound edits
 
 The [editable session](CASTLE_EDITS.md) replicates changes to rigid groups.
 It can retire a host generation and assign existing parts to new bodies.
 Creating new voxel geometry during a networked cut remains open.
+
+### 8.5. Eight-peer load and recovery
+
+The [stress test](CASTLE_STRESS.md) advances the same server through
+repeated district replacements. The controlled relay exercises gaps,
+delayed delivery and TCP disconnects. Real WAN and cellular conditions
+remain unverified.
 
 ### 8. Persistence, networking and release
 

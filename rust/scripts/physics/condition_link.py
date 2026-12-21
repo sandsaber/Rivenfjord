@@ -16,7 +16,12 @@ def stamp():
     return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
 
 
-async def bridge(reader, writer, profile, route, trace):
+# Drop one complete application delta, block delivery for 800 ms, then
+# disconnect TCP. Stagger clients to keep one live view during each break.
+FAULTS = {"Mac": (93, 231, 312), "A16": (135, 255, 393)}
+
+
+async def bridge(reader, writer, profile, route, trace, name=None):
     queue = asyncio.Queue(128)
 
     async def enqueue():
@@ -26,14 +31,30 @@ async def bridge(reader, writer, profile, route, trace):
             now = stamp()
             packet = json.loads(raw)
             tick = packet.get("tick", 0)
+            if name and packet["type"] == "welcome":
+                packet["test_link"] = profile
+                raw = json.dumps(packet, separators=(",", ":")).encode()+b"\n"
             if packet["type"] in ("packed", "frame"):
                 trace.write(str(now).encode() + b" " + raw)
             due = now
-            if profile == "mobile":
+            if profile == "storm" and route == 0:
+                loss, stall, disconnect = FAULTS[name]
+                step = tick % 780
+                if step == loss:
+                    print("DROP", name, tick, flush=True)
+                    continue
+                if step == stall:
+                    print("STALL", name, tick, flush=True)
+                    last = now + 800_000_000
+                if step == disconnect:
+                    print("BREAK", name, tick, flush=True)
+                    break
+            if profile in ("mobile", "storm"):
                 # Phase the two directions differently. Preserve TCP ordering.
-                phase = (tick * 37 + route * 11) % (2 * JITTER_MS + 1)
+                delay, jitter = (85, 65) if profile == "storm" else (DELAY_MS, JITTER_MS)
+                phase = (tick * 37 + route * 11) % (2 * jitter + 1)
                 free = max(now, free) + len(raw) * 10**9 // RATE
-                due = max(last, free + (DELAY_MS + phase - JITTER_MS)*10**6)
+                due = max(last, free + (delay + phase - jitter)*10**6)
                 last = due
             await queue.put((due, raw))
         await queue.put(None)
@@ -46,7 +67,12 @@ async def bridge(reader, writer, profile, route, trace):
             writer.write(raw)
             await writer.drain()
 
-    await asyncio.gather(enqueue(), deliver())
+    tasks = [asyncio.create_task(coro) for coro in (enqueue(), deliver())]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
 
 
 async def main(folder, profile):
