@@ -39,6 +39,11 @@ editable client reconnects to the same epoch and restores the current
 ownership map. See the [stress report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_STRESS.md)
 for the fault schedule, timing limits and continuous runs.
 
+The server process dies at tick 312. Its replacement restores tick 300
+and the ownership of all 60 parts. Both clients reconnect and the Mac
+knocks the spire off the falling tower. See the [recovery guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_RECOVERY.md)
+for checkpoint validation, rollback and save pauses.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server

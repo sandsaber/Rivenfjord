@@ -178,6 +178,9 @@ gallery and the Mac knocks the spire off in midair.
 During a gap, clients keep the last accepted pose. Each device
 rejoins the running simulation after its connection closes.
 
+The process ID changes on both devices. The new server resumes at the
+last saved tick and accepts another hit on the detached tower.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

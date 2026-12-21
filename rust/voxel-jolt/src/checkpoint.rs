@@ -36,6 +36,11 @@ fn parent(path: &Path) -> &Path {
 }
 
 impl Server {
+    /// Fingerprint the ordered terrain revisions, origins and collision meshes.
+    pub fn terrain_crc(&self) -> Result<u32> {
+        Ok(crc32c(&serde_json::to_vec(&self.ground)?))
+    }
+
     /// Current poses in model space, with the original activation ticks.
     pub fn snapshot_bodies(&self) -> Result<Vec<Body>> {
         let mut bodies = Vec::new();
@@ -208,6 +213,84 @@ mod tests {
         bad[23] ^= 1;
         std::fs::write(&path, bad)?;
         assert!(Server::load(&path, 1).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_at_publication_boundary() -> Result<()> {
+        use std::{
+            env, fs, os::unix::process::ExitStatusExt, process::Command, thread, time::Duration,
+        };
+
+        const CHILD: &str = "RIVENFJORD_CHECKPOINT_CHILD";
+        if let Some(phase) = env::var_os(CHILD) {
+            let path = Path::new("world.rvj");
+            let mut server = Server::new(4, 1)?;
+            let key = Key {
+                id: 1,
+                generation: 1,
+            };
+            let mut body = Body::cuboid(key, 0, [0., 5., 0.], [0.5; 3], 200.);
+            let mut top = body.members[0].clone();
+            top.key.id = 2;
+            top.offset[1] = 1.;
+            body.members.push(top);
+            server.replace(&[], vec![body])?;
+            let mesh = vec![[0., 0., 0.], [0., 0., 2.], [2., 0., 0.]];
+            server.replace_terrain(7, 1, [0.; 3], mesh.clone())?;
+            server.step()?;
+            server.save(path, &json!({"revision":1,"parts":[[1,2]]}))?;
+            assert!(server.split_host(key, 2)?);
+            server.replace_terrain(7, 2, [0., -1., 0.], mesh)?;
+            server.step()?;
+            let district = json!({"revision":2,"parts":[[1],[2]]});
+            let _staged = if phase == "before" {
+                Some(server.checkpoint(&district)?.stage(path)?)
+            } else {
+                server.save(path, &district)?;
+                None
+            };
+            // Signal the parent only after file sync (before rename) or
+            // after directory sync (committed). No Rust destructors on kill.
+            fs::write("ready", b"")?;
+            thread::sleep(Duration::from_secs(15));
+            return Err("parent did not interrupt test process".into());
+        }
+        for (phase, version) in [("before", 1), ("after", 2)] {
+            let dir = tempfile::tempdir()?;
+            let mut child = Command::new(env::current_exe()?)
+                .args(["--exact", "checkpoint::tests::kill_at_publication_boundary"])
+                .current_dir(dir.path())
+                .env(CHILD, phase)
+                .spawn()?;
+            for _ in 0..500 {
+                if dir.path().join("ready").exists() || child.try_wait()?.is_some() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            child.kill()?;
+            assert_eq!(child.wait()?.signal(), Some(9));
+            assert!(dir.path().join("ready").exists());
+            let (loaded, district) = Server::load(&dir.path().join("world.rvj"), 1)?;
+            assert_eq!(loaded.terrain_revision(7), Some(version));
+            assert_eq!(loaded.tick(), version);
+            assert_eq!(district["revision"], version);
+            let bodies = loaded.snapshot_bodies()?;
+            assert_eq!(bodies.len(), version as usize);
+            let mut parts = Vec::new();
+            for body in bodies {
+                assert!(body
+                    .members
+                    .iter()
+                    .all(|m| u64::from(m.key.generation) == version));
+                parts.push(body.members.iter().map(|m| m.key.id).collect::<Vec<_>>());
+            }
+            parts.sort();
+            assert_eq!(district["parts"], json!(parts));
+            assert_eq!(parts.into_iter().flatten().collect::<Vec<_>>(), [1, 2]);
+        }
         Ok(())
     }
 

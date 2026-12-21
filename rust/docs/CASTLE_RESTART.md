@@ -1,6 +1,8 @@
 # Cold restart during a castle collapse · stage 8.1
 
 [Stage 8.2](LIVE_CASTLE.md) adds multiplayer and late join to this fixture.
+[Stage 8.6](CASTLE_RECOVERY.md) kills the server during live edits and
+reconnects both devices to a new process.
 
 Inspect the [recorded boundary checks](benchmarks/server-restart.json).
 The standalone server runs Jolt at 60 Hz. Godot exports the initial

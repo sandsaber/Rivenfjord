@@ -11,6 +11,8 @@ use voxel_jolt::{Damage, Result, Server, HZ};
 
 #[path = "castle_server/live.rs"]
 mod live;
+#[path = "castle_server/world.rs"]
+mod world;
 
 #[derive(Deserialize)]
 struct Ground {
@@ -140,10 +142,9 @@ fn shore(server: &mut Server) -> Result<()> {
     Err("Fjord did not settle before loading the castle".into())
 }
 
-fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, u32)> {
+fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, String)> {
     let scene: Scene = serde_json::from_slice(&std::fs::read(scene)?)?;
     let district_bytes = std::fs::read(district)?;
-    let district_crc = crc32c(&district_bytes);
     let district = serde_json::from_slice(&district_bytes)?;
     if scene.name != "restart" {
         return Err("export the restart fixture without cropped terrain".into());
@@ -163,13 +164,13 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, u32)> {
     if server.dropped_triangles() != skipped {
         return Err("unexpected lost district triangles".into());
     }
-    Ok((server, district, district_crc))
+    Ok((server, district, String::from_utf8(district_bytes)?))
 }
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -177,6 +178,34 @@ fn main() -> Result<()> {
             }
             let (s, district, _) = load_fixture(Path::new(scene), Path::new(district))?;
             (s, district, end, Some(save), output)
+        }
+        [cmd, scene, district, dir, port] if cmd == "serve-world" => {
+            let port = port.to_str().ok_or("invalid port")?.parse()?;
+            let (s, district, art) = load_fixture(Path::new(scene), Path::new(district))?;
+            inventory(&s, &district)?;
+            let store = world::World::create(Path::new(dir), &s, art)?;
+            return live::serve(
+                s,
+                store.visual_crc(),
+                port,
+                live::Mode::Editable,
+                Some(store),
+            );
+        }
+        [cmd, dir, port] if cmd == "recover-world" => {
+            let port = port.to_str().ok_or("invalid port")?.parse()?;
+            let (s, store) = world::World::recover(Path::new(dir))?;
+            return live::serve(
+                s,
+                store.visual_crc(),
+                port,
+                live::Mode::Editable,
+                Some(store),
+            );
+        }
+        [cmd, dir] if cmd == "inspect-world" => {
+            world::World::recover(Path::new(dir))?;
+            return Ok(());
         }
         [cmd, path, visual, port] if cmd == "serve-save" => {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
@@ -186,7 +215,7 @@ fn main() -> Result<()> {
                 return Err("expected a matching in-flight castle checkpoint".into());
             }
             inventory(&s, &district)?;
-            return live::serve(s, crc32c(&art), port, live::Mode::Fixed);
+            return live::serve(s, crc32c(&art), port, live::Mode::Fixed, None);
         }
         [cmd, scene, district, port, rounds] if cmd == "serve-soak" => {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
@@ -194,15 +223,21 @@ fn main() -> Result<()> {
             if !(1..=300).contains(&rounds) {
                 return Err("expected 1 to 300 rounds".into());
             }
-            let (s, district, crc) = load_fixture(Path::new(scene), Path::new(district))?;
+            let (s, district, art) = load_fixture(Path::new(scene), Path::new(district))?;
             inventory(&s, &district)?;
-            return live::serve(s, crc, port, live::Mode::Soak(rounds));
+            return live::serve(
+                s,
+                crc32c(art.as_bytes()),
+                port,
+                live::Mode::Soak(rounds),
+                None,
+            );
         }
         [cmd, scene, district, port]
             if cmd == "serve" || cmd == "serve-json" || cmd == "serve-edit" =>
         {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
-            let (s, district, crc) = load_fixture(Path::new(scene), Path::new(district))?;
+            let (s, district, art) = load_fixture(Path::new(scene), Path::new(district))?;
             inventory(&s, &district)?;
             let mode = if cmd == "serve-edit" {
                 live::Mode::Editable
@@ -211,7 +246,7 @@ fn main() -> Result<()> {
             } else {
                 live::Mode::Fixed
             };
-            return live::serve(s, crc, port, mode);
+            return live::serve(s, crc32c(art.as_bytes()), port, mode, None);
         }
         [cmd, path, end, output] if cmd == "resume" => {
             if path == output {

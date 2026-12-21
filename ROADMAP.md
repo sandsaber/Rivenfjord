@@ -71,6 +71,8 @@ both devices. [Stage 8.4](rust/docs/CASTLE_EDITS.md) supports breaking
 compounds during flight and rejoining the changed world.
 [Stage 8.5](rust/docs/CASTLE_STRESS.md) tests eight clients under
 sustained load, including real TCP disconnects on a controlled local link.
+[Stage 8.6](rust/docs/CASTLE_RECOVERY.md) restores the edited castle
+after a server crash and accepts new hits on the recovered groups.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

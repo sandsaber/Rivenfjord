@@ -1,0 +1,129 @@
+{
+  "frames": {
+    "Mac": 489,
+    "A16": 212
+  },
+  "samples": 505,
+  "receipts": {
+    "joined": {
+      "Mac": 0,
+      "A16": 0
+    },
+    "restore_tick": 300,
+    "world": {
+      "world": "1797893752277956",
+      "tick": "300",
+      "revision": "2",
+      "bodies": "27",
+      "terrain": "700",
+      "terrain_crc": "453877ea",
+      "visual_crc": "d0233546",
+      "layout": "0076c07f",
+      "state": "dd93e7b6",
+      "damage": "fbed5c83",
+      "strikes": "24"
+    },
+    "epochs": [
+      "1797893752329",
+      "1797893793447"
+    ],
+    "before": {
+      "shared": 104,
+      "last": {
+        "Mac": 312,
+        "A16": 309
+      }
+    },
+    "after": {
+      "shared": 161,
+      "last": {
+        "Mac": 780,
+        "A16": 780
+      }
+    },
+    "restored_crc32c": "6d587954",
+    "final_crc32c": "71808670",
+    "events": [
+      "JOIN peer=1 name=\"Mac\" tick=0",
+      "JOIN peer=2 name=\"A16\" tick=0",
+      "COMMIT tick=1 slot=0 write_ms=121.94",
+      "WORLD pid=53652 world=1797893752277956 tick=1 revision=0 bodies=25 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=1933251a state=b5e3a655 damage=764dbd76 strikes=0",
+      "SPLIT peer=1 tick=60 revision=1 host=127 generation=1 member=128",
+      "COMMIT tick=61 slot=1 write_ms=122.12",
+      "WORLD pid=53652 world=1797893752277956 tick=61 revision=1 bodies=26 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=a414e10c state=bcf889a6 damage=000d199d strikes=10",
+      "COMMIT tick=150 slot=0 write_ms=124.44",
+      "WORLD pid=53652 world=1797893752277956 tick=150 revision=1 bodies=26 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=a414e10c state=ca47d488 damage=feaa3fbb strikes=16",
+      "SPLIT peer=2 tick=217 revision=2 host=91 generation=1 member=92",
+      "COMMIT tick=218 slot=1 write_ms=121.79",
+      "WORLD pid=53652 world=1797893752277956 tick=218 revision=2 bodies=27 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=0076c07f state=9a4ffae4 damage=ebc99163 strikes=22",
+      "COMMIT tick=300 slot=0 write_ms=126.19",
+      "WORLD pid=53652 world=1797893752277956 tick=300 revision=2 bodies=27 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=0076c07f state=dd93e7b6 damage=fbed5c83 strikes=24",
+      "RESTORE tick=300 slot=0 load_ms=372.08",
+      "WORLD pid=53739 world=1797893752277956 tick=300 revision=2 bodies=27 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=0076c07f state=dd93e7b6 damage=fbed5c83 strikes=24",
+      "JOIN peer=1 name=\"A16\" tick=300",
+      "JOIN peer=2 name=\"Mac\" tick=300",
+      "SPLIT peer=2 tick=330 revision=3 host=154 generation=1 member=102",
+      "COMMIT tick=331 slot=1 write_ms=121.68",
+      "WORLD pid=53739 world=1797893752277956 tick=331 revision=3 bodies=28 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=64a94c36 state=edf576db damage=5e1da566 strikes=26",
+      "COMMIT tick=450 slot=0 write_ms=120.70",
+      "WORLD pid=53739 world=1797893752277956 tick=450 revision=3 bodies=28 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=64a94c36 state=1d402fdf damage=e3ecc824 strikes=35",
+      "COMMIT tick=600 slot=1 write_ms=121.59",
+      "WORLD pid=53739 world=1797893752277956 tick=600 revision=3 bodies=28 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=64a94c36 state=5b88262a damage=c67dbd1e strikes=61",
+      "COMMIT tick=750 slot=0 write_ms=123.00",
+      "WORLD pid=53739 world=1797893752277956 tick=750 revision=3 bodies=28 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=64a94c36 state=be92af60 damage=c67dbd1e strikes=61",
+      "COMMIT tick=780 slot=1 write_ms=120.60",
+      "WORLD pid=53739 world=1797893752277956 tick=780 revision=3 bodies=28 terrain=700 terrain_crc=453877ea visual_crc=d0233546 layout=64a94c36 state=13d6a911 damage=c67dbd1e strikes=61",
+      "LIVE ticks=780 elapsed_ms=8001.68 joins=2 acks=322 damage=20 pushed=false"
+    ],
+    "processes": {
+      "killed_pid": 53652,
+      "exit_code": -9,
+      "new_pid": 53739,
+      "listen_after_ms": 1245.8
+    }
+  },
+  "fps": 30,
+  "tick_gap": [
+    4,
+    8,
+    11
+  ],
+  "clients": {
+    "Mac": [
+      "CASTLE CONNECT Mac crc=3491968326 parts=60",
+      "CASTLE JOIN id=1 epoch=1797893752329 tick=0.0",
+      "CASTLE MAP tick=0 revision=0 bodies=25",
+      "CASTLE START tick=0",
+      "CASTLE STRIKE EastWall0 tick=60 host=127",
+      "CASTLE MAP tick=63 revision=1 bodies=26",
+      "CASTLE MAP tick=219 revision=2 bodies=27",
+      "CASTLE LOST tick=312 reason=server disconnected",
+      "CASTLE JOIN id=2 epoch=1797893793447 tick=300.0",
+      "CASTLE RESUMED tick=300",
+      "CASTLE MAP tick=300 revision=2 bodies=27",
+      "CASTLE START tick=300",
+      "CASTLE STRIKE SaltSpire tick=330 host=154",
+      "CASTLE MAP tick=333 revision=3 bodies=28",
+      "CASTLE SYNC peer=Mac tick=780 hash=71808670 frames=161",
+      "CASTLE END peer=Mac bytes=401409 rejected=0 frames=161 tick=780 reason="
+    ],
+    "A16": [
+      "CASTLE CONNECT A16 crc=3491968326 parts=60",
+      "CASTLE JOIN id=2 epoch=1797893752329 tick=0.0",
+      "CASTLE MAP tick=0 revision=0 bodies=25",
+      "CASTLE START tick=0",
+      "CASTLE MAP tick=63 revision=1 bodies=26",
+      "CASTLE STRIKE SaltGallery tick=216 host=91",
+      "CASTLE MAP tick=219 revision=2 bodies=27",
+      "CASTLE LOST tick=312 reason=server disconnected",
+      "CASTLE JOIN id=1 epoch=1797893793447 tick=300.0",
+      "CASTLE RESUMED tick=300",
+      "CASTLE MAP tick=300 revision=2 bodies=27",
+      "CASTLE START tick=300",
+      "CASTLE MAP tick=333 revision=3 bodies=28",
+      "CASTLE SYNC peer=A16 tick=780 hash=71808670 frames=161",
+      "CASTLE END peer=A16 bytes=401409 rejected=0 frames=161 tick=780 reason="
+    ]
+  },
+  "video_sha256": "7d5083e7f3edb7cddfeffc06870fdd8839800b8f6dd05e08aca167060b13b641"
+}

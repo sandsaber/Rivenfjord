@@ -15,7 +15,12 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Handoff · 21 December 2026
+### Handoff · 22 December 2026
+
+**Stage 8.6 recovers an edited castle after SIGKILL.**
+Both [live clients](CASTLE_RECOVERY.md) rejoined the new process and
+accepted the last durable tick. The next hit split the recovered tower.
+The synchronous checkpoint pauses simulation for about 120 ms.
 
 **Stage 8.5 exercises eight peers across repeated collapses.**
 The [stress report and recordings](CASTLE_STRESS.md) cover a stalled
@@ -129,13 +134,13 @@ cannot complete.
 | 8.3 | Network performance and release | Test delay, reconciliation, bandwidth and sustained load. |
 | 8.4 | Changing rigid bodies | Split live compounds, hit a detached piece again and restore ownership on reconnect. |
 | 8.5 | Sustained load and interrupted links | Repeat edits at the eight-peer cap, lose updates and reconnect to the current world. |
+| 8.6 | Edited world recovery | Kill the authority, load one complete generation, rejoin and split a restored group. |
 
 ### Next implementation checkpoint
 
-Exercise interrupted saves after ownership changes. Verify that restoring
-the terrain, the district and the live rigid groups publishes one consistent
-generation. Keep the [eight-peer test](CASTLE_STRESS.md), [restart check](CASTLE_RESTART.md)
-and live district regressions.
+Profile long frames and first visible motion on the A16. Measure server
+save pauses separately from client frame time. Keep the [eight-peer test](CASTLE_STRESS.md),
+[crash recovery](CASTLE_RECOVERY.md) and live district regressions.
 
 ### Deferred mobile investigations
 
@@ -537,6 +542,13 @@ The [stress test](CASTLE_STRESS.md) advances the same server through
 repeated district replacements. The controlled relay exercises gaps,
 delayed delivery and TCP disconnects. Real WAN and cellular conditions
 remain unverified.
+
+### 8.6. Recovery after live edits
+
+The [crash test](CASTLE_RECOVERY.md) covers two alternating generations
+of the bounded district. Process tests interrupt a save on either side
+of the rename. Unbounded streaming, in-flight work and sudden machine
+power loss remain open.
 
 ### 8. Persistence, networking and release
 

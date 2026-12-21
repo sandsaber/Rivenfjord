@@ -81,8 +81,9 @@ def receipts(folder):
     return dict(joined=joined, pairs=len(common), final_crc32c=verified["Mac"]["780"])
 
 
-def compose(folder, movie):
-    verified = receipts(folder)
+def compose(folder, movie, verified=None):
+    if verified is None:
+        verified = receipts(folder)
     rows = {}
     for name in PORTS:
         with (folder/name/"times.csv").open() as f:
@@ -92,7 +93,10 @@ def compose(folder, movie):
         first = verified["joined"][name]
         if not frames or not first <= frames[0][1] <= first + 6 or frames[-1][1] != 780:
             raise ValueError(f"{name} missing start or end")
-        if any(a[1] > b[1] for a, b in zip(frames, frames[1:])):
+        backwards = [(a[1], b[1]) for a, b in zip(frames, frames[1:]) if a[1] > b[1]]
+        # Only a verified cold restart may roll back to the committed tick.
+        if backwards and (len(backwards) != 1 or "restore_tick" not in verified
+                          or not verified["restore_tick"] <= backwards[0][1] <= verified["restore_tick"]+6):
             raise ValueError(f"{name} tick regression")
         rows[name] = frames
     start = rows["Mac"][0][0]

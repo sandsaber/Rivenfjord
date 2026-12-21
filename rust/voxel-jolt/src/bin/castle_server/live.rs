@@ -1,5 +1,6 @@
 //! A loopback-only live session. Jolt, command validation and socket pumping
 //! share one owner. Nonblocking I/O cannot hold up the physics clock.
+use super::world::World;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -26,7 +27,7 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LOBBY_TIMEOUT: Duration = Duration::from_secs(300);
 const FINAL_GRACE: Duration = Duration::from_secs(2);
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Member {
     id: u64,
     generation: u32,
@@ -34,8 +35,8 @@ struct Member {
     rotation: Quaternion,
 }
 
-#[derive(Serialize)]
-struct Owner {
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Owner {
     key: Key,
     position: Point,
     rotation: Quaternion,
@@ -70,6 +71,7 @@ enum Command {
         generation: u32,
     },
     Split {
+        epoch: Option<u64>,
         seq: u64,
         id: u64,
         generation: u32,
@@ -325,6 +327,9 @@ struct Cut {
 }
 
 struct Session {
+    world: Option<World>,
+    restored_at: u64,
+    waiting_since: Option<Instant>,
     server: Server,
     peers: Vec<Peer>,
     epoch: u64,
@@ -481,16 +486,26 @@ impl Session {
             return Ok(());
         }
         let id = p.id;
-        // A restored collapse continues when its first client arrives.
-        // A fresh world stays in the lobby until a player triggers a two-peer release.
-        if self.clock.is_none() && self.server.tick() > 0 {
-            self.clock = Some(Instant::now());
+        // A recovered world gives both peers a chance to see the same
+        // checkpoint. A lone client resumes after one second.
+        let restored = self.server.tick() > 0;
+        if self.clock.is_none() && restored {
+            if self.world.is_some() {
+                self.waiting_since.get_or_insert_with(Instant::now);
+            } else {
+                self.clock = Some(Instant::now());
+            }
         }
         p.editable = editable;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
-            "tick":self.server.tick(), "running":self.clock.is_some(), "visual_crc":self.visual_crc,
+            "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
             "owners":self.owners});
+        if let Some(world) = &self.world {
+            welcome["world"] = json!(world.id());
+            welcome["restored_at"] = json!(self.restored_at);
+            welcome["pid"] = json!(std::process::id());
+        }
         if editable {
             welcome["codec"] = json!("packed2");
             welcome["revision"] = json!(self.revision);
@@ -507,7 +522,7 @@ impl Session {
         println!("JOIN peer={id} name={name:?} tick={}", self.server.tick());
         p.name = Some(name);
         self.joins += 1;
-        if self.clock.is_some() {
+        if restored || self.clock.is_some() {
             self.frame(Some(id))?;
         } else {
             self.lobby()?;
@@ -529,7 +544,7 @@ impl Session {
             Command::Join { name, codec } => self.join(index, name, codec)?,
             Command::Collapse { seq } => {
                 if p.fresh(seq) {
-                    if joined < 2 || self.clock.is_some() {
+                    if joined < 2 || self.clock.is_some() || self.server.tick() != 0 {
                         p.reject("collapse requires two lobby peers and an unused session");
                     } else {
                         println!(
@@ -542,6 +557,7 @@ impl Session {
                 }
             }
             Command::Split {
+                epoch,
                 seq,
                 id: body,
                 generation,
@@ -551,7 +567,10 @@ impl Session {
                     id: body,
                     generation,
                 };
-                if p.fresh(seq) {
+                // An old process must not consume the new connection's sequence.
+                if self.world.is_some() && epoch != Some(self.epoch) {
+                    p.reject("split from another session");
+                } else if p.fresh(seq) {
                     if !p.editable
                         || self.clock.is_none()
                         || self.server.tick() >= self.mode.end_tick()
@@ -641,7 +660,7 @@ impl Session {
     }
 }
 
-fn ownership(server: &Server) -> Result<Vec<Owner>> {
+pub(super) fn ownership(server: &Server) -> Result<Vec<Owner>> {
     let mut owners: Vec<_> = server
         .snapshot_bodies()?
         .into_iter()
@@ -665,7 +684,24 @@ fn ownership(server: &Server) -> Result<Vec<Owner>> {
     Ok(owners)
 }
 
-pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> Result<()> {
+// The layout keeps the initial pose of the current revision, not the pose at
+// checkpoint time. The latter is supplied independently by the full frame.
+pub(super) fn matches_ownership(server: &Server, owners: &[Owner]) -> Result<bool> {
+    let current = ownership(server)?;
+    Ok(current.len() == owners.len()
+        && current
+            .iter()
+            .zip(owners)
+            .all(|(a, b)| a.key == b.key && a.members == b.members))
+}
+
+pub(super) fn serve(
+    server: Server,
+    visual_crc: u32,
+    port: u16,
+    mode: Mode,
+    world: Option<World>,
+) -> Result<()> {
     let start_tick = server.tick();
     let end_tick = mode.end_tick();
     let original = if matches!(mode, Mode::Soak(_)) {
@@ -673,10 +709,13 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
     } else {
         None
     };
-    if start_tick >= end_tick {
+    if start_tick > end_tick || (start_tick == end_tick && world.is_none()) {
         return Err("castle session already ended".into());
     }
-    let owners = ownership(&server)?;
+    let owners = match &world {
+        Some(store) => store.owners(),
+        None => ownership(&server)?,
+    };
     let owners_crc = crc32c(&serde_json::to_vec(&owners)?);
     let members = owners
         .iter()
@@ -691,12 +730,15 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
         owners.len()
     );
     let mut session = Session {
+        revision: world.as_ref().map_or(0, World::revision),
+        world,
+        restored_at: start_tick,
+        waiting_since: None,
         server,
         peers: Vec::new(),
         epoch,
         visual_crc,
         mode,
-        revision: 0,
         owners_crc,
         cuts: Vec::new(),
         owners,
@@ -707,6 +749,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
         acks: 0,
     };
     let mut next_id = 1;
+    let mut save_time = Duration::ZERO;
     let start = Instant::now();
     let mut next_lobby = start;
     let mut finished = None;
@@ -727,6 +770,15 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
         }
         session.poll()?;
         let now = Instant::now();
+        if let Some(wait) = session.waiting_since {
+            if session.joined() >= 2 || wait.elapsed() >= Duration::from_secs(1) {
+                session.waiting_since = None;
+                session.clock = Some(now);
+                if start_tick == end_tick {
+                    finished = Some(now);
+                }
+            }
+        }
         if let Some(clock) = session.clock {
             let tick = session.server.tick();
             if tick < end_tick {
@@ -738,8 +790,25 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
                             return Err("lost selected host".into());
                         }
                     }
+                    let changed = !session.cuts.is_empty();
                     session.apply_cuts()?;
                     session.server.step()?;
+                    if let Some(store) = &mut session.world {
+                        let completed = session.server.tick();
+                        if changed
+                            || completed == 1
+                            || completed.is_multiple_of(150)
+                            || completed == end_tick
+                        {
+                            // Persist a split before publishing its new generation.
+                            // Pause the simulation clock during synchronous I/O.
+                            let write = Instant::now();
+                            store.save(&session.server, session.revision, &session.owners)?;
+                            let pause = write.elapsed();
+                            save_time += pause;
+                            session.clock = Some(clock + pause);
+                        }
+                    }
                     if let Some(bodies) = &original {
                         if session.server.tick() < end_tick
                             && session.server.tick().is_multiple_of(ROUND_TICKS)
@@ -782,6 +851,13 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
             } else if let Some(end) = finished {
                 if now.duration_since(end) >= FINAL_GRACE {
                     session.peers.clear();
+                    if session.world.is_some() {
+                        println!(
+                            "TIMING wall_ms={:.2} save_ms={:.2}",
+                            (end.duration_since(clock) + save_time).as_secs_f64() * 1000.,
+                            save_time.as_secs_f64() * 1000.
+                        );
+                    }
                     println!("LIVE ticks={end_tick} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",
                         end.duration_since(clock).as_secs_f64() * 1000., session.joins,
                         session.acks, session.server.damage().count(), session.pushed);
@@ -792,7 +868,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> R
             if now.duration_since(start) >= LOBBY_TIMEOUT {
                 return Err("timed out waiting for collapse".into());
             }
-            if now >= next_lobby {
+            if now >= next_lobby && start_tick == 0 {
                 session.lobby()?;
                 next_lobby = now + Duration::from_millis(100);
             }

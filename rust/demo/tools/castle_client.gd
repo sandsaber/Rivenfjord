@@ -27,6 +27,9 @@ var waiting_keyframe := false
 var test_link := ""
 var rejoined := false
 var resume_epoch := -1
+var world_id := 0
+var server_pid := 0
+var restored_at := 0
 var last_split := -100
 var port := 42821
 var countdown := 0
@@ -152,7 +155,10 @@ func _strike(source: String) -> void:
 		for part in host.parts:
 			if part[0] == source:
 				sequence += 1
-				_send({"type":"split", "seq":sequence, "id":id, "generation":host.generation, "member":part[2]})
+				var request := {"type":"split", "seq":sequence, "id":id, "generation":host.generation, "member":part[2]}
+				if world_id:
+					request["epoch"] = replica.epoch
+				_send(request)
 				print("CASTLE STRIKE ", source, " tick=", replica.tick, " host=", id)
 				return
 
@@ -211,9 +217,24 @@ func _packet(line: String) -> void:
 		return
 	match msg.get("type"):
 		"welcome":
-			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or (resume_epoch >= 0 and replica.epoch != resume_epoch):
+			var identity := int(msg.get("world", 0))
+			var saved_tick := int(msg.get("restored_at", 0))
+			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing:
 				_stop("inconsistent ownership or art")
 				return
+			if resume_epoch >= 0:
+				if identity != world_id or (replica.epoch != resume_epoch and (not world_id or saved_tick <= 0 or saved_tick > msg.tick)):
+					_stop("wrong world or unrelated session")
+					return
+				if replica.epoch != resume_epoch:
+					# A cold restart may roll back to the last completed save.
+					# A fresh replica already discarded interpolation and deltas.
+					traffic.clear()
+					window_bytes = 0
+					last_split = -100
+			world_id = identity
+			restored_at = saved_tick
+			server_pid = int(msg.get("pid", 0))
 			var limit := int(msg.get("end_tick", ROUND_TICKS))
 			if limit < ROUND_TICKS or limit > 300 * ROUND_TICKS or limit % ROUND_TICKS or (retry_until and limit != end_tick):
 				_stop("inconsistent session duration")
@@ -411,6 +432,13 @@ func _draw() -> void:
 				prompt = "Rejoined   /   %d bodies   /   REV %d" % [replica.owners.size(), replica.revision]
 			elif replica.tick - last_split < 45:
 				prompt = "Split   /   %d bodies   /   REV %d" % [replica.owners.size(), replica.revision]
+	if world_id:
+		if retry_until:
+			prompt = "Server offline   /   reconnecting"
+			ink = Color("ff977c")
+		elif restored_at and replica.received < 36:
+			prompt = "Restored tick %d   /   %d bodies" % [restored_at, replica.owners.size()]
+			ink = Color("79ebd1")
 	for i in 2:
 		var y := (40 if i == 0 else 963) * scale
 		var panel := StyleBoxFlat.new()
@@ -422,6 +450,8 @@ func _draw() -> void:
 			codec = "JOLT"
 		if test_link:
 			codec = "STABLE" if test_link == "clean" else "UNSTABLE"
+		if server_pid:
+			codec = "PID %d" % server_pid
 		var text := "%s   /   %s" % [label, codec] if i == 0 else prompt
 		var right := "TICK  %03d" % roundi(clock) if i == 0 else "%05.2f s" % (clock/60.)
 		var font: Font = world.hud.bold
