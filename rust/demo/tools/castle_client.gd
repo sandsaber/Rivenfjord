@@ -24,6 +24,10 @@ var finished := 0
 var last_capture := 0
 var overlay := Control.new()
 var stopping := false
+var snapshot_bytes := 0
+var window_bytes := 0
+var traffic := []
+var rejected := 0
 
 
 func _option(key: String, fallback: String) -> String:
@@ -99,7 +103,7 @@ func _stop(reason := "") -> void:
 		RenderingServer.frame_post_draw.disconnect(_capture)
 	if not reason.is_empty():
 		push_error("CASTLE FAIL " + reason)
-	print("CASTLE END peer=", client_name, " frames=", replica.received, " tick=", replica.tick, " reason=", reason)
+	print("CASTLE END peer=", client_name, " bytes=", snapshot_bytes, " rejected=", rejected, " frames=", replica.received, " tick=", replica.tick, " reason=", reason)
 	link.disconnect_from_host()
 	capture.disconnect_from_host()
 	world.stop(0 if reason.is_empty() else 1)
@@ -147,8 +151,15 @@ func _packet(line: String) -> void:
 		"lobby":
 			if replica.epoch == msg.epoch and replica.tick < 0:
 				replica.peers = int(msg.peers)
-		"frame":
+		"frame", "packed":
+			var count := line.length() + 1
+			snapshot_bytes += count
+			window_bytes += count
+			traffic.append([int(msg.tick), count])
+			while traffic.size() > 1 and traffic[0][0] <= int(msg.tick) - 60:
+				window_bytes -= traffic.pop_front()[1]
 			if not replica.accept(msg, line):
+				rejected += 1
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
 			if replica.received == 1:
@@ -172,7 +183,10 @@ func _network() -> void:
 	if not joined:
 		joined = true
 		link.set_no_delay(true)
-		_send({"type":"join", "name":client_name})
+		var hello := {"type":"join", "name":client_name}
+		if not OS.get_cmdline_user_args().has("--legacy"):
+			hello["codec"] = "packed1"
+		_send(hello)
 	var available := mini(link.get_available_bytes(), MAX_MESSAGE)
 	if available:
 		var result := link.get_data(available)
@@ -234,20 +248,21 @@ func _draw() -> void:
 	var size := get_viewport().get_visible_rect().size
 	var scale := size.y / 1080.
 	var x := size.x * .5 - 440 * scale
-	var ink := Color("79ebd1") if client_name == "A16" else Color("ffdb91")
+	var ink := Color("79ebd1") if replica.packed else Color("ffdb91")
 	var label := "Galaxy A16" if client_name == "A16" else client_name
 	var prompt := "Waiting for a second player"
 	if replica.peers >= 2:
 		prompt = "Tap or press Space to cut" if not auto_cut else "Ready to cut ten supports"
 	if replica.tick >= 0:
-		prompt = "%d online   /   %d parts   /   %d damaged" % [replica.peers, nodes.size(), replica.damage]
+		prompt = "RX   %.1f KiB/s    ·    %.1f KiB total" % [window_bytes / 1024., snapshot_bytes / 1024.]
 	for i in 2:
 		var y := (40 if i == 0 else 963) * scale
 		var panel := StyleBoxFlat.new()
 		panel.bg_color = Color("0d222bf2")
 		panel.set_corner_radius_all(roundi(12*scale))
 		overlay.draw_style_box(panel, Rect2(x,y,880*scale,76*scale))
-		var text := "%s   /   JOLT   ·   P%d" % [label, replica.peer] if i == 0 else prompt
+		var codec := "DELTA" if replica.packed else "FULL JSON"
+		var text := "%s   /   %s" % [label, codec] if i == 0 else prompt
 		var right := "TICK  %03d" % roundi(clock) if i == 0 else "%05.2f s" % (clock/60.)
 		var font: Font = world.hud.bold
 		var pt := roundi((33 if i == 0 else 27)*scale)

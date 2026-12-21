@@ -1,6 +1,12 @@
 extends RefCounted
-## Full snapshots follow one immutable ownership map per connection.
+## One immutable ownership map per connection. The packed codec addresses
+## hosts in welcome order. Every record is slot, 13 little-endian floats
+## (position, xyzw, linear and angular velocity) and a sleep flag.
 ## Keep visual interpolation separate from the accepted server state.
+const STRIDE := 54
+var packed := false
+var _slots := []
+var _baseline := PackedByteArray()
 var epoch := -1
 var peer := -1
 var tick := -1
@@ -62,17 +68,23 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 			parts.append([source, offset])
 		initial[id] = pose
 		next[id] = {"generation":int(key.generation), "parts":parts}
-	if next.is_empty() or seen.size() != sources.size():
+	if next.is_empty() or next.size() > 256 or seen.size() != sources.size():
 		return false
 	epoch = int(message.epoch)
 	peer = int(message.peer)
 	owners = next
+	_slots = next.keys()
+	packed = message.get("codec", "json") == "packed1"
 	poses = initial
 	return true
 
 
 func accept(message: Dictionary, line: String) -> bool:
 	if epoch < 0 or message.get("epoch") != epoch or message.get("tick", -1) <= tick:
+		return false
+	if packed:
+		return _accept_packed(message)
+	if message.get("type") != "frame":
 		return false
 	# CRC the original state array. Re-encoding JSON would round floats.
 	var start := line.find('"states":[')
@@ -93,6 +105,53 @@ func accept(message: Dictionary, line: String) -> bool:
 		next[id] = pose
 	if next.size() != owners.size():
 		return false
+	_commit(message, next)
+	return true
+
+
+func _accept_packed(message: Dictionary) -> bool:
+	if message.get("type") != "packed" or not message.get("data") is String:
+		return false
+	var full: bool = message.get("base") == -1
+	if not full and (tick < 0 or message.get("base") != tick):
+		return false
+	var text: String = message.data
+	var size := STRIDE * _slots.size()
+	if text.length() > size * 4 / 3 or text.length() % 72 != 0:
+		return false
+	var data := Marshalls.base64_to_raw(text) if text else PackedByteArray()
+	if data.size() * 4 != text.length() * 3 or (full and data.size() != size):
+		return false
+	# Decode privately. A rejected packet cannot poison the next baseline.
+	var raw := data if full else _baseline.duplicate()
+	var next := {} if full else poses.duplicate()
+	var prior := -1
+	for at in range(0, data.size(), STRIDE):
+		var slot := int(data[at])
+		if slot <= prior or slot >= _slots.size() or data[at + STRIDE - 1] > 1:
+			return false
+		prior = slot
+		if not full:
+			var dst := slot * STRIDE
+			for i in STRIDE:
+				raw[dst + i] = data[at + i]
+		var p := Vector3(data.decode_float(at+1), data.decode_float(at+5), data.decode_float(at+9))
+		var q := Quaternion(data.decode_float(at+13), data.decode_float(at+17),
+			data.decode_float(at+21), data.decode_float(at+25))
+		if not p.is_finite() or not q.is_finite() or absf(q.length_squared() - 1.) > .001:
+			return false
+		for i in range(29, 53, 4):
+			if not is_finite(data.decode_float(at+i)):
+				return false
+		next[_slots[slot]] = Transform3D(Basis(q.normalized()), p)
+	if ("%08x" % checksum(raw)) != message.get("hash"):
+		return false
+	_baseline = raw
+	_commit(message, next)
+	return true
+
+
+func _commit(message: Dictionary, next: Dictionary) -> void:
 	tick = int(message.tick)
 	peers = int(message.peers)
 	damage = int(message.damage)
@@ -101,7 +160,6 @@ func accept(message: Dictionary, line: String) -> bool:
 	frames.append([tick, poses])
 	if frames.size() > 5:
 		frames.pop_front()
-	return true
 
 
 func present(nodes: Dictionary, clock: float) -> void:

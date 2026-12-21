@@ -169,7 +169,7 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, u32)> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-save save.rvj district.json port";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-json scene.json district.json port | serve-save save.rvj district.json port";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -186,13 +186,13 @@ fn main() -> Result<()> {
                 return Err("expected a matching in-flight castle checkpoint".into());
             }
             inventory(&s, &district)?;
-            return live::serve(s, crc32c(&art), port);
+            return live::serve(s, crc32c(&art), port, false);
         }
-        [cmd, scene, district, port] if cmd == "serve" => {
+        [cmd, scene, district, port] if cmd == "serve" || cmd == "serve-json" => {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
             let (s, district, crc) = load_fixture(Path::new(scene), Path::new(district))?;
             inventory(&s, &district)?;
-            return live::serve(s, crc, port);
+            return live::serve(s, crc, port, cmd == "serve-json");
         }
         [cmd, path, end, output] if cmd == "resume" => {
             if path == output {

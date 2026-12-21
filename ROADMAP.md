@@ -65,7 +65,9 @@ and furnishes the cabin and hall. [Stage 7](rust/docs/MOTION_LATENCY.md)
 measures first motion during flight and requests terrain collision early
 for a foundation under sustained aim. [Stage 8.2](rust/docs/LIVE_CASTLE.md)
 connects two clients to one Jolt authority and supports joining during
-a restored collapse. Stage 8.3 covers network performance and recovery.
+a restored collapse. [Stage 8.3](rust/docs/CASTLE_NETWORK.md) sends
+lossless deltas and measures traffic, receipt times and frame age on
+both devices. Sustained network load remains untested.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

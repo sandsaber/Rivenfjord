@@ -34,7 +34,7 @@ def receive(folder, name):
                 header = stream.read(8)
                 if not header:
                     break
-                stamp = time.monotonic_ns()
+                stamp = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
                 size, tick = struct.unpack("<Ii", header)
                 if not 0 < size <= 4_000_000 or not -1 <= tick <= 780:
                     raise ValueError(f"{name} invalid header")
@@ -78,7 +78,10 @@ def compose(folder, movie):
     for name in PORTS:
         with (folder/name/"times.csv").open() as f:
             frames = [tuple(map(int, row)) for row in csv.reader(f)]
-        if not frames or frames[0][1] != verified["joined"][name] or frames[-1][1] != 780:
+        # A draw can consume more than one update. Receipts above still
+        # require the join tick and every broadcast on both connections.
+        first = verified["joined"][name]
+        if not frames or not first <= frames[0][1] <= first + 6 or frames[-1][1] != 780:
             raise ValueError(f"{name} missing start or end")
         if any(a[1] > b[1] for a, b in zip(frames, frames[1:])):
             raise ValueError(f"{name} tick regression")

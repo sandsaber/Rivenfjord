@@ -16,10 +16,16 @@ A separate Rust server simulates Jolt at 60 Hz and publishes the current
 poses of 25 rigid bodies at 20 Hz. Clients request the cut and can request
 one push. The server validates both actions and chooses the impulse.
 
-The Mac renders in Godot. The A16 uses an offscreen Android viewer
+In these two tests the Mac renders in Godot. The A16 uses an offscreen Android viewer
 with four fixed backgrounds and live 3D geometry. The tests use
 USB port forwarding. The [run guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_CASTLE.md)
 covers the local TCP protocol, its limits and the verified inputs.
+
+Both Godot clients support full snapshots and lossless deltas. The server sends only
+changed bodies between full snapshots one second apart. Each peer checks
+the reconstructed state before accepting it. In this fixed scene the
+stream fell from 112.7 to 13.9 KiB/s per peer. The [network report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_NETWORK.md)
+covers the controlled link, timing and recovery.
 
 ## The rules
 

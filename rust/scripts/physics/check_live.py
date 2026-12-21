@@ -1,9 +1,11 @@
 """Loopback test for the live Jolt fixture, including an in-flight join."""
 import argparse
 import asyncio
+import base64
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 import time
@@ -27,6 +29,38 @@ def crc(data):
     return value ^ 0xffffffff
 
 
+RECORD = struct.Struct("<B13fB")
+
+
+def decode(line, msg, previous, count=25):
+    """Check each wire checksum and return the same float32 bytes for either codec."""
+    if msg["type"] == "frame":
+        raw = line[line.index(b"["):line.rindex(b"]")+1]
+        assert msg["hash"] == format(crc(raw), "08x")
+        assert len(msg["states"]) == count
+        return b"".join(RECORD.pack(i, *s["position"], *s["rotation"], *s["linear"],
+                                    *s["angular"], s["sleeping"])
+                        for i, s in enumerate(msg["states"]))
+    assert msg["type"] == "packed"
+    payload = base64.b64decode(msg["data"], validate=True)
+    if msg["base"] == -1:
+        assert len(payload) == count * RECORD.size
+        state = bytearray(len(payload))
+    else:
+        assert previous and msg["base"] == previous[0]
+        state = bytearray(previous[1])
+    last = -1
+    for start in range(0, len(payload), RECORD.size):
+        record = payload[start:start+RECORD.size]
+        slot = record[0]
+        assert len(record) == RECORD.size and last < slot < count
+        last = slot
+        dest = slot * RECORD.size
+        state[dest:dest+RECORD.size] = record
+    assert msg["hash"] == format(crc(state), "08x")
+    return bytes(state)
+
+
 def send(writer, **obj):
     writer.write(json.dumps(obj).encode() + b"\n")
 
@@ -40,7 +74,9 @@ async def exercise(port, visual_crc):
 
     async def client(name):
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        send(writer, type="join", name=name)
+        packed = name != "First"
+        send(writer, type="join", name=name, **({"codec": "packed1"} if packed else {}))
+        previous = None
         samples = ticks[name] = {}
         while line := await asyncio.wait_for(reader.readline(), timeout=20):
             msg = json.loads(line)
@@ -52,7 +88,8 @@ async def exercise(port, visual_crc):
                 assert all(len(m["offset"]) == 3 and len(m["rotation"]) == 4 for m in parts)
                 owners[name] = msg["epoch"], msg["owners"]
                 starts[name] = msg["tick"]
-                assert msg["running"] == (name == "Late")
+                assert msg["running"] == (name in ("Slow", "Late"))
+                assert (msg.get("codec") == "packed1") == packed
             elif msg["type"] == "lobby":
                 if name == "First" and msg["peers"] == 1 and not lobby.is_set():
                     send(writer, type="collapse", seq=1)
@@ -60,15 +97,22 @@ async def exercise(port, visual_crc):
                 if name == "Second" and msg["peers"] == 2:
                     send(writer, type="collapse", seq=1)
                     send(writer, type="collapse", seq=1)
-            elif msg["type"] == "frame":
+            elif msg["type"] in ("frame", "packed"):
+                assert (msg["type"] == "packed") == packed
                 assert msg["epoch"] == owners[name][0]
                 tick = msg["tick"]
-                assert [s["key"] for s in msg["states"]] == [o["key"] for o in owners[name][1]]
-                assert all(s["tick"] == tick for s in msg["states"])
-                raw = line[line.index(b"["):line.rindex(b"]")+1]
-                assert msg["hash"] == format(crc(raw), "08x")
+                if not packed:
+                    assert [s["key"] for s in msg["states"]] == [o["key"] for o in owners[name][1]]
+                    assert all(s["tick"] == tick for s in msg["states"])
+                elif not previous or tick % 60 == 0:
+                    assert msg["base"] == -1
+                elif name == "Late" and (tick == 153 or msg["base"] != previous[0]):
+                    # Simulate a lost application update. Wait for a full snapshot.
+                    continue
+                state = decode(line, msg, previous)
+                previous = tick, state
                 assert tick not in samples
-                samples[tick] = msg["hash"]
+                samples[tick] = state, msg["damage"]
                 send(writer, type="ack", tick=tick, hash=msg["hash"])
                 if name == "Second" and tick == 6:
                     send(writer, type="pose", position=[1, 2, 3])
@@ -93,19 +137,28 @@ async def exercise(port, visual_crc):
     second = asyncio.create_task(client("Second"))
     await asyncio.wait_for(running.wait(), 15)
     late = asyncio.create_task(client("Late"))
-    _, slow = await asyncio.open_connection("127.0.0.1", port)
-    send(slow, type="join", name="Slow")
+    reader, slow = await asyncio.open_connection("127.0.0.1", port)
+    send(slow, type="join", name="Slow", codec="packed1")
     await slow.drain()
-    await asyncio.gather(first, second, late)
+    welcome = json.loads(await asyncio.wait_for(reader.readline(), 3))
+    assert welcome["codec"] == "packed1"
+    # Stop consuming updates, then reconnect without the old baseline.
+    await asyncio.sleep(1.2)
     slow.close()
     await slow.wait_closed()
-    assert owners["First"] == owners["Second"] == owners["Late"]
+    await asyncio.gather(first, second, late, client("Slow"))
+    assert starts["Slow"] > welcome["tick"]
+    assert all(value == owners["First"] for value in owners.values())
     assert starts["First"] == starts["Second"] == 0 and starts["Late"] >= 120
     assert list(ticks["First"]) == list(range(0, 781, 3))
     assert ticks["First"] == ticks["Second"]
-    assert next(iter(ticks["Late"])) == starts["Late"] and 780 in ticks["Late"]
-    assert all(ticks["First"][t] == h for t, h in ticks["Late"].items() if t % 3 == 0)
-    print("Verified", {k: (len(v), min(v), max(v), v[max(v)]) for k, v in ticks.items()})
+    assert 150 in ticks["Late"] and 180 in ticks["Late"]
+    assert not any(153 <= t < 180 for t in ticks["Late"])
+    for name in ("Slow", "Late"):
+        samples = ticks[name]
+        assert next(iter(samples)) == starts[name] and 780 in samples
+        assert all(ticks["First"][t] == state for t, state in samples.items() if t % 3 == 0)
+    print("Verified", {k: (len(v), min(v), max(v)) for k, v in ticks.items()})
 
 
 def main():

@@ -168,6 +168,10 @@ In the second test the Mac resumes
 at tick 300 and the phone joins at tick 422. See [multiplayer](multiplayer.md#live-castle)
 for capture and transport details.
 
+One test sends complete JSON snapshots. The other sends only changed
+bodies between keyframes. Both tests use the Godot clients
+and the same simulated 1 Mbit/s link.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

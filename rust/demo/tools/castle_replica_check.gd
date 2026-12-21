@@ -24,6 +24,18 @@ func _submit(replica, epoch: int, tick: int, generation: int, corrupt := false, 
 	return replica.accept(JSON.parse_string(line), line)
 
 
+func _packed(replica, tick: int, base: int, y: float, slot := 0, corrupt := false, empty := false) -> bool:
+	var data := PackedByteArray()
+	data.resize(Replica.STRIDE)
+	data[0] = slot
+	data.encode_float(5, y)
+	data.encode_float(25, 1.)
+	var packet := {"type":"packed", "epoch":8, "tick":tick, "base":base, "peers":2, "damage":0,
+		"data":"" if empty else Marshalls.raw_to_base64(data),
+		"hash":"%08x" % (replica.checksum(data) ^ int(corrupt))}
+	return replica.accept(packet, "")
+
+
 func _initialize() -> void:
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
@@ -45,5 +57,19 @@ func _initialize() -> void:
 	_check(not _submit(replica,8,421,2), "out of order")
 	_check(replica.tick == 422 and replica.poses[1].origin.y == 422, "atomic rejection")
 	_check(_submit(replica,8,423,2) and replica.received == 2, "next frame")
+	replica = Replica.new()
+	message["codec"] = "packed1"
+	_check(replica.welcome(message,sources,17), "packed join")
+	_check(not _packed(replica,3,0,3.), "missing initial state")
+	_check(_packed(replica,60,-1,60.), "keyframe")
+	_check(not _packed(replica,60,60,0.), "duplicate packed tick")
+	_check(not _packed(replica,63,60,0.,1), "unknown slot")
+	_check(not _packed(replica,63,60,0.,0,true), "bad delta checksum")
+	_check(_packed(replica,63,60,60.,0,false,true), "empty delta after corruption")
+	_check(not _packed(replica,69,66,69.), "lost delta")
+	_check(not _packed(replica,120,-1,0.,0,false,true), "incomplete keyframe")
+	_check(replica.tick == 63 and replica.poses[1].origin.y == 60., "unchanged baseline")
+	_check(_packed(replica,120,-1,120.) and _packed(replica,123,120,123.), "resync")
+	_check(replica.poses[1].origin.y == 123. and replica.received == 4, "restored pose")
 	print("REPLICA ", "FAIL" if failed else "PASS")
 	quit(int(failed))

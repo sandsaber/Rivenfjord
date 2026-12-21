@@ -5,11 +5,16 @@ use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use voxel_core::destruction::rigid::{Key, Point, Quaternion, State};
 use voxel_core::streams::region::checksum::crc32c;
 use voxel_jolt::{Result, Server, HZ};
+
+#[path = "packed.rs"]
+mod packed;
+use packed::Snapshot;
 
 const END_TICK: u64 = 780;
 const MAX_PEERS: usize = 8;
@@ -50,7 +55,7 @@ struct Frame<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    Join { name: String },
+    Join { name: String, codec: Option<String> },
     Collapse { seq: u64 },
     Push { seq: u64, id: u64, generation: u32 },
     Ack { tick: u64, hash: String },
@@ -62,6 +67,87 @@ fn line(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+struct Message {
+    bytes: Rc<[u8]>,
+    tick: Option<u64>,
+}
+
+#[derive(Default)]
+struct Output {
+    messages: VecDeque<Message>,
+    pending: usize,
+    offset: usize,
+    down_bytes: usize,
+    frame_bytes: usize,
+    frames: usize,
+    superseded: usize,
+}
+
+impl Output {
+    fn queue(&mut self, bytes: Rc<[u8]>, tick: Option<u64>) -> bool {
+        if self.pending + bytes.len() > MAX_PENDING {
+            return false;
+        }
+        self.pending += bytes.len();
+        self.messages.push_back(Message { bytes, tick });
+        true
+    }
+
+    // Keep an incomplete line and every control message. A replacement
+    // must subsequently be a keyframe to break the discarded delta chain.
+    fn discard_unsent_frames(&mut self) -> Vec<u64> {
+        let mut first = true;
+        let mut removed = Vec::new();
+        self.messages.retain(|message| {
+            let partial = first && self.offset != 0;
+            first = false;
+            if let Some(tick) = message.tick.filter(|_| !partial) {
+                self.pending -= message.bytes.len();
+                removed.push(tick);
+                return false;
+            }
+            true
+        });
+        self.superseded += removed.len();
+        removed
+    }
+
+    fn flush(&mut self, writer: &mut impl Write) -> io::Result<Vec<u64>> {
+        let mut completed = Vec::new();
+        while let Some(front) = self.messages.front() {
+            match writer.write(&front.bytes[self.offset..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.pending -= n;
+                    self.offset += n;
+                    self.down_bytes += n;
+                    if front.tick.is_some() {
+                        self.frame_bytes += n;
+                    }
+                    if self.offset == front.bytes.len() {
+                        if let Some(tick) = front.tick {
+                            completed.push(tick);
+                            self.frames += 1;
+                        }
+                        self.offset = 0;
+                        self.messages.pop_front();
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(completed)
+    }
+}
+
+struct Receipt {
+    hash: String,
+    queued: Instant,
+    bytes: usize,
+    sent: bool,
+}
+
 struct Peer {
     stream: TcpStream,
     id: u64,
@@ -69,10 +155,11 @@ struct Peer {
     name: Option<String>,
     seq: u64,
     input: Vec<u8>,
-    output: VecDeque<Vec<u8>>,
-    pending: usize,
-    offset: usize,
-    receipts: BTreeMap<u64, String>,
+    output: Output,
+    receipts: BTreeMap<u64, Receipt>,
+    packed: bool,
+    previous: Option<Rc<Snapshot>>,
+    up_bytes: usize,
 }
 
 impl Peer {
@@ -86,10 +173,11 @@ impl Peer {
             name: None,
             seq: 0,
             input: Vec::new(),
-            output: VecDeque::new(),
-            pending: 0,
-            offset: 0,
+            output: Output::default(),
             receipts: BTreeMap::new(),
+            packed: false,
+            previous: None,
+            up_bytes: 0,
         })
     }
 
@@ -97,7 +185,10 @@ impl Peer {
         let mut buffer = [0; 4096];
         match self.stream.read(&mut buffer) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(n) => self.input.extend_from_slice(&buffer[..n]),
+            Ok(n) => {
+                self.up_bytes += n;
+                self.input.extend_from_slice(&buffer[..n]);
+            }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e),
         }
@@ -115,28 +206,38 @@ impl Peer {
     }
 
     fn queue(&mut self, bytes: &[u8]) -> bool {
-        if self.pending + bytes.len() > MAX_PENDING {
+        self.output.queue(Rc::from(bytes), None)
+    }
+
+    fn queue_frame(&mut self, bytes: Rc<[u8]>, tick: u64, hash: &str) -> bool {
+        let size = bytes.len();
+        if !self.output.queue(bytes, Some(tick)) {
             return false;
         }
-        self.pending += bytes.len();
-        self.output.push_back(bytes.to_vec());
+        self.receipts.insert(
+            tick,
+            Receipt {
+                hash: hash.to_owned(),
+                queued: Instant::now(),
+                bytes: size,
+                sent: false,
+            },
+        );
         true
     }
 
+    fn discard_unsent_frames(&mut self) -> bool {
+        let removed = self.output.discard_unsent_frames();
+        for tick in &removed {
+            self.receipts.remove(tick);
+        }
+        !removed.is_empty()
+    }
+
     fn flush(&mut self) -> io::Result<()> {
-        while let Some(front) = self.output.front() {
-            match self.stream.write(&front[self.offset..]) {
-                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(n) => {
-                    self.pending -= n;
-                    self.offset += n;
-                    if self.offset == front.len() {
-                        self.offset = 0;
-                        self.output.pop_front();
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e),
+        for tick in self.output.flush(&mut self.stream)? {
+            if let Some(receipt) = self.receipts.get_mut(&tick) {
+                receipt.sent = true;
             }
         }
         Ok(())
@@ -156,11 +257,22 @@ impl Peer {
     }
 }
 
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if let Some(name) = &self.name {
+            println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={}",
+                self.id, if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded);
+        }
+    }
+}
+
 struct Session {
     server: Server,
     peers: Vec<Peer>,
     epoch: u64,
     visual_crc: u32,
+    force_json: bool,
     owners: Vec<Owner>,
     clock: Option<Instant>,
     pushed: bool,
@@ -188,30 +300,56 @@ impl Session {
     fn frame(&mut self, only: Option<u64>) -> Result<()> {
         let states = self.server.states()?;
         let tick = self.server.tick();
-        let hash = format!("{:08x}", crc32c(&serde_json::to_vec(&states)?));
-        let bytes = line(&Frame {
-            kind: "frame",
-            epoch: self.epoch,
-            tick,
-            peers: self.joined(),
-            states: &states,
-            damage: self.server.damage().count(),
-            hash: &hash,
-        })?;
-        self.peers.retain_mut(|p| {
-            if p.name.is_none() || only.is_some_and(|id| id != p.id) {
-                return true;
+        let peers = self.joined();
+        let damage = self.server.damage().count();
+        let selected = |p: &Peer| p.name.is_some() && only.is_none_or(|id| id == p.id);
+        if self.peers.iter().any(|p| selected(p) && !p.packed) {
+            let hash = format!("{:08x}", crc32c(&serde_json::to_vec(&states)?));
+            let bytes: Rc<[u8]> = line(&Frame {
+                kind: "frame",
+                epoch: self.epoch,
+                tick,
+                peers,
+                states: &states,
+                damage,
+                hash: &hash,
+            })?
+            .into();
+            self.peers.retain_mut(|p| {
+                !selected(p) || p.packed || p.queue_frame(bytes.clone(), tick, &hash)
+            });
+        }
+        if self.peers.iter().any(|p| selected(p) && p.packed) {
+            if states.len() != self.owners.len()
+                || states.iter().zip(&self.owners).any(|(s, o)| s.key != o.key)
+            {
+                return Err("packed session ownership changed".into());
             }
-            if !p.queue(&bytes) {
-                return false;
+            let snapshot = Rc::new(Snapshot::from_states(tick, &states)?);
+            let keyframe = tick.is_multiple_of(60) || tick == END_TICK;
+            let mut packets: BTreeMap<Option<u64>, Rc<[u8]>> = BTreeMap::new();
+            let mut drop = Vec::new();
+            for p in self.peers.iter_mut().filter(|p| selected(p) && p.packed) {
+                let replaced = p.discard_unsent_frames();
+                let base = p.previous.as_deref().filter(|_| !keyframe && !replaced);
+                let bytes = match packets.entry(base.map(|s| s.tick)) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+                    std::collections::btree_map::Entry::Vacant(entry) => entry
+                        .insert(snapshot.packet(self.epoch, peers, damage, base)?.into())
+                        .clone(),
+                };
+                if p.queue_frame(bytes, tick, &snapshot.hash) {
+                    p.previous = Some(snapshot.clone());
+                } else {
+                    drop.push(p.id);
+                }
             }
-            p.receipts.insert(tick, hash.clone());
-            true
-        });
+            self.peers.retain(|p| !drop.contains(&p.id));
+        }
         Ok(())
     }
 
-    fn join(&mut self, index: usize, name: String) -> Result<()> {
+    fn join(&mut self, index: usize, name: String, codec: Option<String>) -> Result<()> {
         let p = &mut self.peers[index];
         if p.name.is_some()
             || name.trim().is_empty()
@@ -227,11 +365,14 @@ impl Session {
         if self.clock.is_none() && self.server.tick() > 0 {
             self.clock = Some(Instant::now());
         }
-        if !p.queue(&line(
-            &json!({"type":"welcome", "peer":id, "epoch":self.epoch,
+        p.packed = !self.force_json && codec.as_deref() == Some("packed1");
+        let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":self.clock.is_some(), "visual_crc":self.visual_crc,
-            "owners":self.owners}),
-        )?) {
+            "owners":self.owners});
+        if p.packed {
+            welcome["codec"] = json!("packed1");
+        }
+        if !p.queue(&line(&welcome)?) {
             self.peers.remove(index);
             return Ok(());
         }
@@ -257,7 +398,7 @@ impl Session {
             return Ok(());
         };
         match cmd {
-            Command::Join { name } => self.join(index, name)?,
+            Command::Join { name, codec } => self.join(index, name, codec)?,
             Command::Collapse { seq } => {
                 if p.fresh(seq) {
                     if joined < 2 || self.clock.is_some() {
@@ -298,13 +439,15 @@ impl Session {
                 }
             }
             Command::Ack { tick, hash } => {
-                if p.receipts.get(&tick).is_some_and(|sent| sent == &hash) {
-                    p.receipts.remove(&tick);
+                if let Some(receipt) = p.receipts.get(&tick).filter(|r| r.sent && r.hash == hash) {
                     self.acks += 1;
                     println!(
-                        "ACK peer={id} name={:?} tick={tick} hash={hash}",
-                        p.name.as_deref().unwrap_or("")
+                        "ACK peer={id} name={:?} tick={tick} hash={hash} elapsed_us={} bytes={}",
+                        p.name.as_deref().unwrap_or(""),
+                        receipt.queued.elapsed().as_micros(),
+                        receipt.bytes
                     );
+                    p.receipts.remove(&tick);
                 } else {
                     p.reject("unknown, duplicate or mismatched receipt");
                 }
@@ -338,7 +481,7 @@ impl Session {
     }
 }
 
-pub(super) fn serve(server: Server, visual_crc: u32, port: u16) -> Result<()> {
+pub(super) fn serve(server: Server, visual_crc: u32, port: u16, force_json: bool) -> Result<()> {
     let start_tick = server.tick();
     if start_tick >= END_TICK {
         return Err("castle session already ended".into());
@@ -380,6 +523,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16) -> Result<()> {
         peers: Vec::new(),
         epoch,
         visual_crc,
+        force_json,
         owners,
         clock: None,
         pushed: false,
@@ -430,6 +574,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16) -> Result<()> {
                 }
             } else if let Some(end) = finished {
                 if now.duration_since(end) >= FINAL_GRACE {
+                    session.peers.clear();
                     println!("LIVE ticks={END_TICK} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",
                         end.duration_since(clock).as_secs_f64() * 1000., session.joins,
                         session.acks, session.server.damage().count(), session.pushed);
@@ -453,6 +598,56 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
+    struct QuotaWriter {
+        sent: Vec<u8>,
+        allowance: usize,
+    }
+
+    impl Write for QuotaWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.allowance == 0 {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let len = self.allowance.min(bytes.len());
+            self.sent.extend_from_slice(&bytes[..len]);
+            self.allowance -= len;
+            Ok(len)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn packed_backpressure_preserves_partial_lines_and_controls() -> Result<()> {
+        let mut output = Output::default();
+        assert!(output.queue(Rc::from(&b"welcome\n"[..]), None));
+        assert!(output.queue(Rc::from(&b"frame0\n"[..]), Some(0)));
+        assert!(output.queue(Rc::from(&b"delta3\n"[..]), Some(3)));
+        assert!(output.queue(Rc::from(&b"control\n"[..]), None));
+        assert!(output.queue(Rc::from(&b"delta6\n"[..]), Some(6)));
+        let mut wire = QuotaWriter {
+            allowance: 10,
+            ..Default::default()
+        };
+        assert!(output.flush(&mut wire)?.is_empty());
+        assert_eq!(wire.sent, b"welcome\nfr");
+        assert_eq!(output.discard_unsent_frames(), [3, 6]);
+        assert_eq!(output.superseded, 2);
+        assert!(output.queue(Rc::from(&b"full9\n"[..]), Some(9)));
+        wire.allowance = 100;
+        assert_eq!(output.flush(&mut wire)?, [0, 9]);
+        assert_eq!(wire.sent, b"welcome\nframe0\ncontrol\nfull9\n");
+        assert_eq!(output.pending, 0);
+        assert_eq!(output.offset, 0);
+        assert_eq!(output.down_bytes, wire.sent.len());
+        assert_eq!(output.frame_bytes, 13);
+        assert_eq!(output.frames, 2);
+        Ok(())
+    }
+
     #[test]
     fn commands_do_not_accept_poses_or_client_impulses() {
         for invalid in [
@@ -463,6 +658,13 @@ mod tests {
             assert!(serde_json::from_str::<Command>(invalid).is_err());
         }
         assert!(serde_json::from_str::<Command>(r#"{"type":"collapse","seq":1}"#).is_ok());
+        assert!(matches!(
+            serde_json::from_str::<Command>(r#"{"type":"join","name":"Mac"}"#),
+            Ok(Command::Join { codec: None, .. })
+        ));
+        assert!(
+            matches!(serde_json::from_str::<Command>(r#"{"type":"join","name":"Mac","codec":"packed1"}"#), Ok(Command::Join { codec: Some(codec), .. }) if codec == "packed1")
+        );
     }
 
     #[test]

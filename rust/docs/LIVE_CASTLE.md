@@ -118,7 +118,9 @@ variables as [the Android runner](COAST_BENCH.md#android).
 `python3 scripts/physics/android_client.py "$out/restart.visual.json" "$out/live.apk"`
 exports the separate package `org.rivenfjord.castle.live82`. It connects on
 42821. Add `--auto-cut` for the automatic trigger and `--record` for the
-viewport stream on 42822. The foreground APK remains unverified on A16.
+viewport stream on 42822. [Stage 8.3](CASTLE_NETWORK.md)
+verified the foreground APK on A16. The current client requests packed
+updates. Use `--legacy` to reproduce this page's full JSON wire format.
 
 For the offscreen run, use JDK 21, Android SDK 36, build tools 35.0.0,
 FFmpeg and an authorized device selected by `ANDROID_SERIAL`. Set
@@ -137,7 +139,7 @@ mkdir "$out/session"
 python3 scripts/physics/record_live.py "$out/session" &
 "$server" serve "$out/ready.json" "$out/restart.visual.json" 42821 > "$out/session/server.log" &
 godot --path demo --resolution 1280x720 --max-fps 60 res://tools/castle_client.tscn \
-    -- --visual="$out/restart.visual.json" --peer=Mac --film-port=42823 &
+    -- --visual="$out/restart.visual.json" --peer=Mac --legacy --film-port=42823 &
 adb shell "cd $dir && chmod 444 live.jar && CLASSPATH=$dir/live.jar app_process /system/bin Castle scene.bin"
 wait
 python3 scripts/physics/record_live.py "$out/session" --encode "$out/castle.mp4"

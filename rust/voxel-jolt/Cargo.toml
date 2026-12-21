@@ -15,6 +15,7 @@ glam = "0.33"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
+base64 = "0.22.1"
 
 [patch.crates-io]
 fastnoise-lite = { path = "../vendor/fastnoise-lite" }

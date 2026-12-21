@@ -17,6 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 8.3 reduces snapshot traffic by 87.7% for this castle.**
+The [twelve trials and video](CASTLE_NETWORK.md) use the foreground
+Godot client on both devices. A missing delta recovers on a full snapshot.
+
 **Stage 8.2 connects a Mac and Galaxy A16 to one live Jolt server.**
 The [session and recordings](LIVE_CASTLE.md) include a second run from
 the stage 8.1 checkpoint. The phone joined while Salt was falling.
@@ -117,10 +121,9 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For stage 8.3, measure delay and bandwidth with controlled jitter,
-track the age of the last displayed snapshot and test recovery after a
-slow peer reconnects. Keep the [live comparison](LIVE_CASTLE.md), the
-[restart check](CASTLE_RESTART.md) and live district regressions.
+Next, test sustained load and ownership changes during edits. Keep the
+[network comparison](CASTLE_NETWORK.md), [restart check](CASTLE_RESTART.md)
+and live district regressions.
 
 ### Deferred mobile investigations
 
@@ -502,6 +505,13 @@ The [local server and client checks](LIVE_CASTLE.md) cover a fixed
 castle scene with a validated release and push, 20 Hz snapshots and
 late join.
 General replication of edits that change body ownership is still open.
+
+### 8.3. Network performance
+
+The [controlled link](CASTLE_NETWORK.md) tests delay, jitter, traffic and
+frame age with a fixed roster. The loopback check covers a missed update
+and a slow peer reconnecting during the fall. Sustained load and WAN
+conditions remain unverified.
 
 ### 8. Persistence, networking and release
 
