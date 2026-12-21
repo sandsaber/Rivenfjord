@@ -1,10 +1,10 @@
-//! Lossless snapshots in immutable owner-slot order. Each little-endian
+//! Lossless snapshots in slot order for one ownership revision. Each little-endian
 //! record includes its slot so deltas can carry any subset of the hosts.
-use super::line;
+use super::{line, Owner};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use voxel_core::destruction::rigid::State;
-use voxel_core::streams::region::checksum::crc32c;
+use voxel_core::streams::region::checksum::Crc32c;
 use voxel_jolt::Result;
 
 const RECORD_LEN: usize = 54;
@@ -12,6 +12,7 @@ type Record = [u8; RECORD_LEN];
 
 pub(super) struct Snapshot {
     pub tick: u64,
+    pub revision: Option<u32>,
     pub hash: String,
     records: Vec<Record>,
 }
@@ -27,10 +28,15 @@ struct PackedFrame<'a> {
     damage: usize,
     hash: &'a str,
     data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<u32>,
+    // Always last. The receiver checks the exact JSON array without rounding floats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owners: Option<&'a [Owner]>,
 }
 
 impl Snapshot {
-    pub fn from_states(tick: u64, states: &[State]) -> Result<Self> {
+    pub fn from_states(tick: u64, states: &[State], layout: Option<(u32, u32)>) -> Result<Self> {
         let mut records = Vec::with_capacity(states.len());
         for (slot, state) in states.iter().enumerate() {
             let mut record = [0; RECORD_LEN];
@@ -48,9 +54,16 @@ impl Snapshot {
             record[53] = u8::from(state.sleeping);
             records.push(record);
         }
-        let hash = format!("{:08x}", crc32c(records.as_flattened()));
+        let mut checksum = Crc32c::new();
+        if let Some((revision, owners_crc)) = layout {
+            checksum.update(&revision.to_le_bytes());
+            checksum.update(&owners_crc.to_le_bytes());
+        }
+        checksum.update(records.as_flattened());
+        let hash = format!("{:08x}", checksum.finish());
         Ok(Self {
             tick,
+            revision: layout.map(|r| r.0),
             hash,
             records,
         })
@@ -62,7 +75,9 @@ impl Snapshot {
         peers: usize,
         damage: usize,
         base: Option<&Self>,
+        owners: &[Owner],
     ) -> Result<Vec<u8>> {
+        let base = base.filter(|old| old.revision == self.revision);
         let mut data = Vec::new();
         for (slot, record) in self.records.iter().enumerate() {
             if base.is_none_or(|old| old.records[slot] != *record) {
@@ -78,6 +93,8 @@ impl Snapshot {
             damage,
             hash: &self.hash,
             data: STANDARD.encode(data),
+            revision: self.revision,
+            owners: (self.revision.is_some() && base.is_none()).then_some(owners),
         })
     }
 }
@@ -87,6 +104,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use voxel_core::destruction::rigid::Key;
+    use voxel_core::streams::region::checksum::crc32c;
 
     fn state(id: u64) -> State {
         State {
@@ -107,10 +125,43 @@ mod tests {
     }
 
     #[test]
+    fn new_layout_replaces_the_base_and_binds_the_receipt() -> Result<()> {
+        let first = Snapshot::from_states(3, &[state(1)], Some((0, 7)))?;
+        let states = [state(1), state(2)];
+        let owners = states
+            .iter()
+            .map(|s| Owner {
+                key: s.key,
+                position: s.position,
+                rotation: s.rotation,
+                members: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        let crc = crc32c(&serde_json::to_vec(&owners)?);
+        let next = Snapshot::from_states(6, &states, Some((1, crc)))?;
+        let (header, bytes) = read(&next.packet(1, 2, 0, Some(&first), &owners)?)?;
+        assert_eq!(header["base"], -1);
+        assert_eq!(header["revision"], 1);
+        assert_eq!(header["owners"][1]["key"]["id"], 2);
+        assert_eq!(bytes.len(), 2 * RECORD_LEN);
+        let changed = Snapshot::from_states(6, &states, Some((1, crc ^ 1)))?;
+        assert_ne!(changed.hash, next.hash);
+        // Superseding a queued transition must also send the whole roster.
+        let later = Snapshot::from_states(9, &states, Some((1, crc)))?;
+        let (delta, data) = read(&later.packet(1, 2, 0, Some(&next), &owners)?)?;
+        assert_eq!(delta["base"], 6);
+        assert!(delta.get("owners").is_none() && data.is_empty());
+        let (fresh, data) = read(&later.packet(1, 2, 0, None, &owners)?)?;
+        assert_eq!(fresh["owners"], header["owners"]);
+        assert_eq!(bytes, data);
+        Ok(())
+    }
+
+    #[test]
     fn deltas_preserve_all_bits_and_keyframes_restore_missing_bases() -> Result<()> {
         let mut states = [state(10), state(20)];
-        let first = Snapshot::from_states(0, &states)?;
-        let (header, full) = read(&first.packet(1, 2, 0, None)?)?;
+        let first = Snapshot::from_states(0, &states, None)?;
+        let (header, full) = read(&first.packet(1, 2, 0, None, &[])?)?;
         assert_eq!(header["type"], "packed");
         assert_eq!(header["base"], -1);
         assert_eq!(header["hash"], format!("{:08x}", crc32c(&full)));
@@ -124,8 +175,8 @@ mod tests {
         states[1].tick = 3;
         states[1].position[2] = 0.0;
         states[1].sleeping = false;
-        let second = Snapshot::from_states(3, &states)?;
-        let (header, patch) = read(&second.packet(1, 2, 1, Some(&first))?)?;
+        let second = Snapshot::from_states(3, &states, None)?;
+        let (header, patch) = read(&second.packet(1, 2, 1, Some(&first), &[])?)?;
         assert_eq!(header["base"], 0);
         assert_eq!(patch.len(), RECORD_LEN);
         assert_eq!(patch[0], 1);
@@ -134,12 +185,12 @@ mod tests {
         let mut rebuilt = full.clone();
         rebuilt[RECORD_LEN..].copy_from_slice(&patch);
         assert_eq!(header["hash"], format!("{:08x}", crc32c(&rebuilt)));
-        let third = Snapshot::from_states(6, &states)?;
-        let (header, patch) = read(&third.packet(1, 2, 1, Some(&second))?)?;
+        let third = Snapshot::from_states(6, &states, None)?;
+        let (header, patch) = read(&third.packet(1, 2, 1, Some(&second), &[])?)?;
         assert_eq!(header["base"], 3);
         assert!(patch.is_empty());
-        let keyframe = Snapshot::from_states(60, &states)?;
-        let (header, full) = read(&keyframe.packet(1, 2, 1, None)?)?;
+        let keyframe = Snapshot::from_states(60, &states, None)?;
+        let (header, full) = read(&keyframe.packet(1, 2, 1, None, &[])?)?;
         assert_eq!(header["base"], -1);
         assert_eq!(full, rebuilt);
         Ok(())

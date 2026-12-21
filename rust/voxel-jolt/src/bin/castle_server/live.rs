@@ -55,10 +55,28 @@ struct Frame<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    Join { name: String, codec: Option<String> },
-    Collapse { seq: u64 },
-    Push { seq: u64, id: u64, generation: u32 },
-    Ack { tick: u64, hash: String },
+    Join {
+        name: String,
+        codec: Option<String>,
+    },
+    Collapse {
+        seq: u64,
+    },
+    Push {
+        seq: u64,
+        id: u64,
+        generation: u32,
+    },
+    Split {
+        seq: u64,
+        id: u64,
+        generation: u32,
+        member: u64,
+    },
+    Ack {
+        tick: u64,
+        hash: String,
+    },
 }
 
 fn line(value: &impl Serialize) -> Result<Vec<u8>> {
@@ -158,6 +176,7 @@ struct Peer {
     output: Output,
     receipts: BTreeMap<u64, Receipt>,
     packed: bool,
+    editable: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
 }
@@ -176,6 +195,7 @@ impl Peer {
             output: Output::default(),
             receipts: BTreeMap::new(),
             packed: false,
+            editable: false,
             previous: None,
             up_bytes: 0,
         })
@@ -261,10 +281,23 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={}",
-                self.id, if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded);
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Fixed,
+    Json,
+    Editable,
+}
+
+struct Cut {
+    peer: u64,
+    host: Key,
+    member: u64,
 }
 
 struct Session {
@@ -272,7 +305,10 @@ struct Session {
     peers: Vec<Peer>,
     epoch: u64,
     visual_crc: u32,
-    force_json: bool,
+    mode: Mode,
+    revision: u32,
+    owners_crc: u32,
+    cuts: Vec<Cut>,
     owners: Vec<Owner>,
     clock: Option<Instant>,
     pushed: bool,
@@ -294,6 +330,32 @@ impl Session {
     fn lobby(&mut self) -> Result<()> {
         self.broadcast(&line(&json!({"type":"lobby", "epoch":self.epoch,
             "peers":self.joined(), "tick":0}))?);
+        Ok(())
+    }
+
+    // Commands accepted between ticks refer to the same immutable ownership map.
+    // Apply each host at most once before the next physics step.
+    fn apply_cuts(&mut self) -> Result<()> {
+        if self.cuts.is_empty() {
+            return Ok(());
+        }
+        for cut in self.cuts.drain(..) {
+            if !self.server.split_host(cut.host, cut.member)? {
+                return Err("validated split lost its host".into());
+            }
+            self.revision += 1;
+            println!(
+                "SPLIT peer={} tick={} revision={} host={} generation={} member={}",
+                cut.peer,
+                self.server.tick(),
+                self.revision,
+                cut.host.id,
+                cut.host.generation,
+                cut.member
+            );
+        }
+        self.owners = ownership(&self.server)?;
+        self.owners_crc = crc32c(&serde_json::to_vec(&self.owners)?);
         Ok(())
     }
 
@@ -325,7 +387,11 @@ impl Session {
             {
                 return Err("packed session ownership changed".into());
             }
-            let snapshot = Rc::new(Snapshot::from_states(tick, &states)?);
+            let snapshot = Rc::new(Snapshot::from_states(
+                tick,
+                &states,
+                (self.mode == Mode::Editable).then_some((self.revision, self.owners_crc)),
+            )?);
             let keyframe = tick.is_multiple_of(60) || tick == END_TICK;
             let mut packets: BTreeMap<Option<u64>, Rc<[u8]>> = BTreeMap::new();
             let mut drop = Vec::new();
@@ -335,7 +401,11 @@ impl Session {
                 let bytes = match packets.entry(base.map(|s| s.tick)) {
                     std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
                     std::collections::btree_map::Entry::Vacant(entry) => entry
-                        .insert(snapshot.packet(self.epoch, peers, damage, base)?.into())
+                        .insert(
+                            snapshot
+                                .packet(self.epoch, peers, damage, base, &self.owners)?
+                                .into(),
+                        )
                         .clone(),
                 };
                 if p.queue_frame(bytes, tick, &snapshot.hash) {
@@ -359,17 +429,27 @@ impl Session {
             p.reject("invalid join");
             return Ok(());
         }
+        let editable = self.mode == Mode::Editable;
+        if editable != (codec.as_deref() == Some("packed2")) {
+            p.reject("ownership updates require packed2 and serve-edit");
+            self.peers.remove(index);
+            return Ok(());
+        }
         let id = p.id;
         // A restored collapse continues when its first client arrives.
         // A fresh world stays in the lobby until a player triggers a two-peer release.
         if self.clock.is_none() && self.server.tick() > 0 {
             self.clock = Some(Instant::now());
         }
-        p.packed = !self.force_json && codec.as_deref() == Some("packed1");
+        p.editable = editable;
+        p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":self.clock.is_some(), "visual_crc":self.visual_crc,
             "owners":self.owners});
-        if p.packed {
+        if editable {
+            welcome["codec"] = json!("packed2");
+            welcome["revision"] = json!(self.revision);
+        } else if p.packed {
             welcome["codec"] = json!("packed1");
         }
         if !p.queue(&line(&welcome)?) {
@@ -413,6 +493,37 @@ impl Session {
                     }
                 }
             }
+            Command::Split {
+                seq,
+                id: body,
+                generation,
+                member,
+            } => {
+                let host = Key {
+                    id: body,
+                    generation,
+                };
+                if p.fresh(seq) {
+                    if !p.editable
+                        || self.clock.is_none()
+                        || self.server.tick() >= END_TICK
+                        || self.cuts.iter().any(|c| c.host == host)
+                        || !self.owners.iter().any(|o| {
+                            o.key == host
+                                && o.members.len() > 1
+                                && o.members.iter().any(|m| m.id == member)
+                        })
+                    {
+                        p.reject("split requires a live compound and current member");
+                    } else {
+                        self.cuts.push(Cut {
+                            peer: id,
+                            host,
+                            member,
+                        });
+                    }
+                }
+            }
             Command::Push {
                 seq,
                 id: body,
@@ -425,6 +536,7 @@ impl Session {
                 if p.fresh(seq) {
                     if self.clock.is_none()
                         || self.server.tick() == END_TICK
+                        || p.editable
                         || self.pushed
                         || !self.owners.iter().any(|owner| owner.key == key)
                     {
@@ -481,11 +593,7 @@ impl Session {
     }
 }
 
-pub(super) fn serve(server: Server, visual_crc: u32, port: u16, force_json: bool) -> Result<()> {
-    let start_tick = server.tick();
-    if start_tick >= END_TICK {
-        return Err("castle session already ended".into());
-    }
+fn ownership(server: &Server) -> Result<Vec<Owner>> {
     let mut owners: Vec<_> = server
         .snapshot_bodies()?
         .into_iter()
@@ -506,6 +614,16 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, force_json: bool
         })
         .collect();
     owners.sort_by_key(|owner| owner.key);
+    Ok(owners)
+}
+
+pub(super) fn serve(server: Server, visual_crc: u32, port: u16, mode: Mode) -> Result<()> {
+    let start_tick = server.tick();
+    if start_tick >= END_TICK {
+        return Err("castle session already ended".into());
+    }
+    let owners = ownership(&server)?;
+    let owners_crc = crc32c(&serde_json::to_vec(&owners)?);
     let members = owners
         .iter()
         .map(|owner| owner.members.len())
@@ -523,7 +641,10 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, force_json: bool
         peers: Vec::new(),
         epoch,
         visual_crc,
-        force_json,
+        mode,
+        revision: 0,
+        owners_crc,
+        cuts: Vec::new(),
         owners,
         clock: None,
         pushed: false,
@@ -563,6 +684,7 @@ pub(super) fn serve(server: Server, visual_crc: u32, port: u16, force_json: bool
                             return Err("lost selected host".into());
                         }
                     }
+                    session.apply_cuts()?;
                     session.server.step()?;
                     if session.server.tick().is_multiple_of(3) {
                         session.frame(None)?;

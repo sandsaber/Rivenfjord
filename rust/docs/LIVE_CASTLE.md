@@ -71,8 +71,9 @@ queue. There is no authentication or encryption. Keep this test local.
 
 This is a fixed castle session with two gameplay commands. The server
 loads the prepared post-cut geometry before the release. Ownership stays
-fixed during the fall. General player movement, arbitrary edits, ongoing
-ownership changes, WAN transport, prediction and load qualification
+fixed during the fall. [Stage 8.4](CASTLE_EDITS.md) adds a separate mode for
+changing ownership within a fixed set of parts. General player movement,
+arbitrary voxel edits, WAN transport, prediction and load qualification
 remain open. The existing LOD0 terrain replicator is independent.
 
 ## Reproduce from rust/

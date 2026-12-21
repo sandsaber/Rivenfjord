@@ -27,6 +27,12 @@ the reconstructed state before accepting it. In this fixed scene the
 stream fell from 112.7 to 13.9 KiB/s per peer. The [network report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_NETWORK.md)
 covers the controlled link, timing and recovery.
 
+The server replaces each compound with two rigid bodies. The Mac hits
+the detached spire assembly again and reconnects during the same session.
+In this [editable mode](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_EDITS.md)
+each full snapshot includes the current assignment of all 60 parts.
+The fixed-roster mode above remains available.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server

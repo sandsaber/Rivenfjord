@@ -1,0 +1,69 @@
+{
+  "frames": {
+    "Mac": 426,
+    "A16": 175
+  },
+  "samples": 406,
+  "receipts": {
+    "joined": {
+      "Mac": 0,
+      "A16": 0
+    },
+    "pairs": 247,
+    "final_crc32c": "150651f6"
+  },
+  "fps": 30,
+  "tick_gap": [
+    6,
+    11,
+    38
+  ],
+  "session": [
+    "LISTENING port=42821 epoch=1797884649676 owners=25 members=60",
+    "JOIN peer=1 name=\"Mac\" tick=0",
+    "JOIN peer=2 name=\"A16\" tick=0",
+    "COLLAPSE peer=2 name=\"A16\" seq=1",
+    "SPLIT peer=1 tick=60 revision=1 host=127 generation=1 member=128",
+    "SPLIT peer=2 tick=220 revision=2 host=91 generation=1 member=92",
+    "SPLIT peer=1 tick=330 revision=3 host=154 generation=1 member=102",
+    "LEAVE peer=1",
+    "PEER peer=1 name=\"Mac\" codec=packed2 down_bytes=328960 up_bytes=7921 frame_bytes=297858 frames=177 superseded=0",
+    "JOIN peer=3 name=\"Mac\" tick=571",
+    "LEAVE peer=3",
+    "PEER peer=3 name=\"Mac\" codec=packed2 down_bytes=102721 up_bytes=3171 frame_bytes=87677 frames=71 superseded=0",
+    "LEAVE peer=2",
+    "PEER peer=2 name=\"A16\" codec=packed2 down_bytes=405120 up_bytes=11581 frame_bytes=389968 frames=261 superseded=0",
+    "LIVE ticks=780 elapsed_ms=13001.38 joins=3 acks=509 damage=21 pushed=false"
+  ],
+  "clients": {
+    "Mac": [
+      "CASTLE CONNECT Mac crc=3491968326 parts=60",
+      "CASTLE JOIN id=1 epoch=1797884649676 tick=0.0",
+      "CASTLE MAP tick=0 revision=0 bodies=25",
+      "CASTLE START tick=0",
+      "CASTLE STRIKE EastWall0 tick=60 host=127",
+      "CASTLE MAP tick=63 revision=1 bodies=26",
+      "CASTLE MAP tick=222 revision=2 bodies=27",
+      "CASTLE STRIKE SaltSpire tick=330 host=154",
+      "CASTLE MAP tick=333 revision=3 bodies=28",
+      "CASTLE JOIN id=3 epoch=1797884649676 tick=571.0",
+      "CASTLE MAP tick=571 revision=3 bodies=28",
+      "CASTLE START tick=571",
+      "CASTLE SYNC peer=Mac tick=780 hash=150651f6 frames=71",
+      "CASTLE END peer=Mac bytes=385535 rejected=0 frames=71 tick=780 reason="
+    ],
+    "A16": [
+      "CASTLE CONNECT A16 crc=3491968326 parts=60",
+      "CASTLE JOIN id=2 epoch=1797884649676 tick=0.0",
+      "CASTLE MAP tick=0 revision=0 bodies=25",
+      "CASTLE START tick=0",
+      "CASTLE MAP tick=63 revision=1 bodies=26",
+      "CASTLE STRIKE SaltGallery tick=219 host=91",
+      "CASTLE MAP tick=222 revision=2 bodies=27",
+      "CASTLE MAP tick=333 revision=3 bodies=28",
+      "CASTLE SYNC peer=A16 tick=780 hash=150651f6 frames=261",
+      "CASTLE END peer=A16 bytes=389968 rejected=0 frames=261 tick=780 reason="
+    ]
+  },
+  "video_sha256": "a8957bcfcd1402b14a28a6f47fae04ddba7cfb3d18b79c7f14596874742c9083"
+}

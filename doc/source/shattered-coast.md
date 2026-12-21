@@ -172,6 +172,9 @@ One test sends complete JSON snapshots. The other sends only changed
 bodies between keyframes. Both tests use the Godot clients
 and the same simulated 1 Mbit/s link.
 
+The Mac removes part of the east wall. The A16 splits the tower at the
+gallery and the Mac knocks the spire off in midair.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

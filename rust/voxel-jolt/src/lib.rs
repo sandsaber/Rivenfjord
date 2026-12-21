@@ -2,6 +2,7 @@
 //! stay in the server. Inputs use metres, kilograms and xyzw quaternions.
 #![forbid(unsafe_code)]
 mod checkpoint;
+mod fracture;
 mod impacts;
 pub mod terrain;
 use glam::{Quat, Vec3};
@@ -9,7 +10,7 @@ pub use impacts::Damage;
 use oxijolt::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use voxel_core::destruction::rigid::{Body, Key, Point, Shape as Geometry, State};
+use voxel_core::destruction::rigid::{Body, Key, Member, Point, Shape as Geometry, State};
 
 pub const HZ: u32 = 60;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -45,14 +46,9 @@ pub struct Server {
     dropped_triangles: usize,
 }
 
-fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
-    // The pilot has the two collision classes used by the castle. Refuse
-    // other masks instead of silently turning their collisions back on.
-    if body.layer != 8 || body.mask != u32::MAX {
-        return Err("unsupported collision filter".into());
-    }
+fn cook_compound(members: &[Member]) -> Result<(Shape, usize)> {
     let mut parts = Vec::new();
-    for (index, member) in body.members.iter().enumerate() {
+    for (index, member) in members.iter().enumerate() {
         if member.shapes.is_empty() || member.samples == 0 || member.material == 0 {
             return Err("missing member geometry or material".into());
         }
@@ -84,7 +80,16 @@ fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
             user_data: *id,
         })
         .collect();
-    let compound = Shape::new_compound(&children)?;
+    Ok((Shape::new_compound(&children)?, parts.len()))
+}
+
+fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
+    // The pilot has the two collision classes used by the castle. Refuse
+    // other masks instead of silently turning their collisions back on.
+    if body.layer != 8 || body.mask != u32::MAX {
+        return Err("unsupported collision filter".into());
+    }
+    let (compound, count) = cook_compound(&body.members)?;
     // Jolt normally derives the centre from the collision envelope. Match
     // the occupied voxel field even on inset or asymmetric compounds.
     let generated: Point = compound.center_of_mass().into();
@@ -105,7 +110,7 @@ fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
             MotionQuality::Discrete
         })
         .user_data(body.key.id);
-    Ok((shape, compound, settings, parts.len()))
+    Ok((shape, compound, settings, count))
 }
 
 impl Server {

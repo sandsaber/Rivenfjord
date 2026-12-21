@@ -28,7 +28,6 @@ def receive(folder, name):
             client.settimeout(60)
             print(f"Capturing {name}", flush=True)
             index = 0
-            started = False
             total = 0
             while index < 6000:
                 header = stream.read(8)
@@ -41,9 +40,10 @@ def receive(folder, name):
                 jpeg = stream.read(size)
                 if len(jpeg) != size or jpeg[:2] != b"\xff\xd8":
                     raise ValueError(f"{name} incomplete JPEG")
-                if tick < 0 and not started:
+                # A welcome can arrive a draw before the first full pose,
+                # including on a second connection during the recording.
+                if tick < 0:
                     continue
-                started = True
                 total += size
                 if total > 2_000_000_000:
                     raise ValueError("capture limit exceeded")
@@ -57,13 +57,22 @@ def receipts(folder):
     log = (folder/"server.log").read_text()
     verified, joined = {}, {}
     for name in PORTS:
-        first = int(re.search(r'JOIN peer=\d+ name="' + name + r'" tick=(\d+)', log)[1])
-        joined[name] = first
-        pairs = re.findall(r'ACK peer=\d+ name="' + name + r'" tick=(\d+) hash=([0-9a-f]{8})', log)
-        expected = [first, *range((first//3+1)*3, 781, 3)]
-        if [int(t) for t, _ in pairs] != expected:
-            raise ValueError(f"{name} incomplete receipt stream")
-        verified[name] = dict(pairs)
+        visits = re.findall(r'JOIN peer=(\d+) name="' + name + r'" tick=(\d+)', log)
+        if not visits:
+            raise ValueError(f"{name} missing join")
+        joined[name] = int(visits[0][1])
+        verified[name] = {}
+        last = -1
+        for i, (peer, start) in enumerate(visits):
+            first = int(start)
+            pairs = re.findall(rf'ACK peer={peer} name="{name}" tick=(\d+) hash=([0-9a-f]{{8}})', log)
+            if not pairs or first <= last:
+                raise ValueError(f"{name} invalid rejoin")
+            last = int(pairs[-1][0])
+            expected = [first, *range((first//3+1)*3, last+1, 3)]
+            if [int(t) for t, _ in pairs] != expected or (i == len(visits)-1 and last != 780):
+                raise ValueError(f"{name} incomplete receipt stream")
+            verified[name].update(pairs)
     common = verified["Mac"].keys() & verified["A16"].keys()
     if any(verified["Mac"][t] != verified["A16"][t] for t in common):
         raise ValueError("state checksum mismatch")

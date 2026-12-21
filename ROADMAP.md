@@ -67,7 +67,9 @@ for a foundation under sustained aim. [Stage 8.2](rust/docs/LIVE_CASTLE.md)
 connects two clients to one Jolt authority and supports joining during
 a restored collapse. [Stage 8.3](rust/docs/CASTLE_NETWORK.md) sends
 lossless deltas and measures traffic, receipt times and frame age on
-both devices. Sustained network load remains untested.
+both devices. [Stage 8.4](rust/docs/CASTLE_EDITS.md) supports breaking
+compounds during flight and rejoining the changed world. Sustained
+network load remains untested.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

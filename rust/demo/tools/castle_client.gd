@@ -17,6 +17,13 @@ var joined := false
 var sequence := 0
 var client_name := "Mac"
 var auto_cut := false
+var editing := false
+var scheduled := []
+var reconnect_at := 0
+var rejoined := false
+var resume_epoch := -1
+var last_split := -100
+var port := 42821
 var countdown := 0
 var clock := 0.
 var previous := 0
@@ -45,6 +52,9 @@ func _ready() -> void:
 func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
+	editing = OS.get_cmdline_user_args().has("--edit")
+	if editing and auto_cut:
+		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
 	var art := FileAccess.get_file_as_bytes(_option("--visual", "res://restart.visual.json"))
 	var district = JSON.parse_string(art.get_string_from_utf8())
 	if not district is Dictionary:
@@ -79,7 +89,7 @@ func _start() -> void:
 	overlay.draw.connect(_draw)
 	for node in nodes.values():
 		node.visible = false
-	var port := int(_option("--port", "42821"))
+	port = int(_option("--port", "42821"))
 	var film := int(_option("--film-port", "0"))
 	if film > 0:
 		if capture.connect_to_host("127.0.0.1", film) != OK:
@@ -114,13 +124,51 @@ func _send(message: Dictionary) -> void:
 		_stop("write failed")
 
 
-func _command() -> void:
-	if replica.peer < 0 or replica.peers < 2 or finished or stopping:
+func _strike(source: String) -> void:
+	for id in replica.owners:
+		var host: Dictionary = replica.owners[id]
+		if host.parts.size() < 2:
+			continue
+		for part in host.parts:
+			if part[0] == source:
+				sequence += 1
+				_send({"type":"split", "seq":sequence, "id":id, "generation":host.generation, "member":part[2]})
+				print("CASTLE STRIKE ", source, " tick=", replica.tick, " host=", id)
+				return
+
+
+func _pick(screen: Vector2) -> String:
+	# Local physics is disabled. Pick the nearest visible mesh tile in
+	# model space and send only its identity to the authority.
+	var camera: Camera3D = world.explorer.camera
+	var origin := camera.project_ray_origin(screen)
+	var ray := camera.project_ray_normal(screen)
+	var nearest := INF
+	var name_hit := ""
+	for source in nodes:
+		for tile in nodes[source].get_children():
+			if not tile is MeshInstance3D or not tile.visible:
+				continue
+			var inv: Transform3D = tile.global_transform.affine_inverse()
+			var hit = tile.get_aabb().intersects_ray(inv * origin, inv.basis * ray)
+			if hit != null:
+				var distance := origin.distance_squared_to(tile.to_global(hit))
+				if distance < nearest:
+					nearest = distance
+					name_hit = source
+	return name_hit
+
+
+func _command(screen := Vector2(-1,-1)) -> void:
+	if replica.peer < 0 or replica.peers < 2 or finished or stopping or reconnect_at:
 		return
-	sequence += 1
 	if replica.tick < 0:
+		sequence += 1
 		_send({"type":"collapse", "seq":sequence})
+	elif editing:
+		_strike(_pick(screen if screen.x >= 0 else get_viewport().get_mouse_position()))
 	else:
+		sequence += 1
 		_send({"type":"push", "seq":sequence, "id":91, "generation":replica.owners[91].generation})
 
 
@@ -131,7 +179,9 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_ESCAPE and is_instance_valid(world):
 			_stop()
 	elif event is InputEventScreenTouch and event.pressed:
-		_command()
+		_command(event.position)
+	elif editing and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.device != InputEvent.DEVICE_ID_EMULATION:
+		_command(event.position)
 
 
 func _packet(line: String) -> void:
@@ -141,10 +191,12 @@ func _packet(line: String) -> void:
 		return
 	match msg.get("type"):
 		"welcome":
-			if not replica.welcome(msg, sources, visual_crc):
+			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or (resume_epoch >= 0 and replica.epoch != resume_epoch):
 				_stop("inconsistent ownership or art")
 				return
 			print("CASTLE JOIN id=", replica.peer, " epoch=", replica.epoch, " tick=", msg.tick)
+			if msg.running:
+				return # Wait for the current snapshot before displaying a late join.
 			replica.present(nodes, 0)
 			for node in nodes.values():
 				node.visible = true
@@ -158,11 +210,18 @@ func _packet(line: String) -> void:
 			traffic.append([int(msg.tick), count])
 			while traffic.size() > 1 and traffic[0][0] <= int(msg.tick) - 60:
 				window_bytes -= traffic.pop_front()[1]
+			var revision := replica.revision
 			if not replica.accept(msg, line):
 				rejected += 1
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
+			if editing and (revision != replica.revision or replica.received == 1):
+				print("CASTLE MAP tick=", replica.tick, " revision=", replica.revision, " bodies=", replica.owners.size())
+				if revision != replica.revision:
+					last_split = replica.tick
 			if replica.received == 1:
+				for node in nodes.values():
+					node.visible = true
 				clock = replica.tick
 				print("CASTLE START tick=", replica.tick)
 			_send({"type":"ack", "tick":replica.tick, "hash":msg.hash})
@@ -184,7 +243,9 @@ func _network() -> void:
 		joined = true
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
-		if not OS.get_cmdline_user_args().has("--legacy"):
+		if editing:
+			hello["codec"] = "packed2"
+		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
 	var available := mini(link.get_available_bytes(), MAX_MESSAGE)
@@ -210,6 +271,17 @@ func _network() -> void:
 
 
 func _process(_delta: float) -> void:
+	if reconnect_at:
+		if Time.get_ticks_msec() < reconnect_at:
+			return
+		reconnect_at = 0
+		replica = Replica.new()
+		link = StreamPeerTCP.new()
+		joined = false
+		pending.clear()
+		if link.connect_to_host("127.0.0.1", port) != OK:
+			_stop("reconnect failed")
+			return
 	_network()
 	if stopping:
 		return
@@ -220,7 +292,14 @@ func _process(_delta: float) -> void:
 		var target := float(replica.tick)
 		clock = clampf(clock + (now - previous) * .00006, maxf(clock, target - 3.), target)
 		replica.present(nodes, clock)
-	elif auto_cut and replica.peers >= 2 and not sequence:
+		if editing and not scheduled.is_empty() and replica.tick >= scheduled[0][0]:
+			_strike(scheduled.pop_front()[1])
+		if editing and not rejoined and replica.tick >= 528 and OS.get_cmdline_user_args().has("--rejoin"):
+			rejoined = true
+			resume_epoch = replica.epoch
+			link.disconnect_from_host()
+			reconnect_at = Time.get_ticks_msec() + 700
+	elif auto_cut and (not editing or client_name == "A16") and replica.peers >= 2 and not sequence:
 		if not countdown:
 			countdown = Time.get_ticks_msec() + 3500
 		elif Time.get_ticks_msec() >= countdown:
@@ -232,7 +311,26 @@ func _process(_delta: float) -> void:
 		_stop()
 
 
+func _edit_view() -> void:
+	var side := 1. if client_name == "A16" else -1.
+	var turn := smoothstep(128., 238., clock)
+	var drift := smoothstep(200., 465., clock)
+	var drop := smoothstep(300., 487., clock)
+	var wide := smoothstep(570., 780., clock)
+	var wall := Vector3(-44 + 3*smoothstep(50., 180., clock), 30, -60)
+	var tower := Vector3(-41 + drift*26, 37 - drop*40, -44)
+	var focus := wall.lerp(tower, turn).lerp(Vector3(-32, 13, -47), wide)
+	var eye := Vector3(-21, 41 + side*4, -57 + side*10)
+	eye = eye.lerp(Vector3(-17 + side*9 + drift*21, 48 - drop*26, -11 + drift*8), turn)
+	eye = eye.lerp(Vector3(38 + side*12, 56, 5 + side*14), wide)
+	world.explorer.camera.fov = 53 + turn*5 + drop*8
+	world.explorer.place(eye, focus)
+
+
 func _view() -> void:
+	if editing:
+		_edit_view()
+		return
 	var t := smoothstep(0., 370., clock)
 	var turn := smoothstep(340., 590., clock)
 	var landing := smoothstep(440., 640., clock)
@@ -249,12 +347,22 @@ func _draw() -> void:
 	var scale := size.y / 1080.
 	var x := size.x * .5 - 440 * scale
 	var ink := Color("79ebd1") if replica.packed else Color("ffdb91")
+	if editing and client_name == "Mac":
+		ink = Color("ffdb91")
 	var label := "Galaxy A16" if client_name == "A16" else client_name
 	var prompt := "Waiting for a second player"
 	if replica.peers >= 2:
 		prompt = "Tap or press Space to cut" if not auto_cut else "Ready to cut ten supports"
 	if replica.tick >= 0:
 		prompt = "RX   %.1f KiB/s    ·    %.1f KiB total" % [window_bytes / 1024., snapshot_bytes / 1024.]
+		if editing:
+			prompt = "%d bodies   /   %d parts   /   REV %d" % [replica.owners.size(), nodes.size(), replica.revision]
+			if reconnect_at:
+				prompt = "Reconnecting to Jolt..."
+			elif rejoined and replica.received < 24:
+				prompt = "Rejoined   /   %d bodies   /   REV %d" % [replica.owners.size(), replica.revision]
+			elif replica.tick - last_split < 45:
+				prompt = "Split   /   %d bodies   /   REV %d" % [replica.owners.size(), replica.revision]
 	for i in 2:
 		var y := (40 if i == 0 else 963) * scale
 		var panel := StyleBoxFlat.new()
@@ -262,6 +370,8 @@ func _draw() -> void:
 		panel.set_corner_radius_all(roundi(12*scale))
 		overlay.draw_style_box(panel, Rect2(x,y,880*scale,76*scale))
 		var codec := "DELTA" if replica.packed else "FULL JSON"
+		if editing:
+			codec = "JOLT"
 		var text := "%s   /   %s" % [label, codec] if i == 0 else prompt
 		var right := "TICK  %03d" % roundi(clock) if i == 0 else "%05.2f s" % (clock/60.)
 		var font: Font = world.hud.bold

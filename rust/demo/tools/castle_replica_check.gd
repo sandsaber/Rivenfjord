@@ -36,7 +36,66 @@ func _packed(replica, tick: int, base: int, y: float, slot := 0, corrupt := fals
 	return replica.accept(packet, "")
 
 
+func _edit_frame(replica, tick: int, revision: int, table: Array, corrupt := false) -> bool:
+	var data := PackedByteArray()
+	data.resize(Replica.STRIDE * table.size())
+	for slot in table.size():
+		var at: int = slot * Replica.STRIDE
+		data[at] = slot
+		data.encode_float(at + 1, 10. * (slot + 1))
+		data.encode_float(at + 25, 1.)
+	var prefix := PackedByteArray()
+	prefix.resize(8)
+	prefix.encode_u32(0, revision)
+	prefix.encode_u32(4, replica.checksum(JSON.stringify(table).to_utf8_buffer()))
+	var packet := {"type":"packed", "epoch":8, "tick":tick, "base":-1, "peers":2, "damage":0,
+		"revision":revision, "data":Marshalls.raw_to_base64(data),
+		"hash":"%08x" % (replica.checksum(prefix + data) ^ int(corrupt))}
+	var line := JSON.stringify(packet).trim_suffix("}") + ',"owners":' + JSON.stringify(table) + "}"
+	return replica.accept(JSON.parse_string(line), line)
+
+
+func _edits() -> void:
+	var replica := Replica.new()
+	var a := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
+	var b := {"id":6, "generation":1, "offset":[0,3,0], "rotation":ROTATION}
+	var parent := {"key":{"id":1, "generation":1}, "position":[0,0,0], "rotation":ROTATION, "members":[a,b]}
+	var message := {"type":"welcome", "peer":1, "epoch":8, "owners":[parent], "visual_crc":17,
+		"codec":"packed2", "revision":0}
+	_check(replica.welcome(message,{"5":"Wall","6":"Roof"},17), "editable welcome")
+	_check(_edit_frame(replica,0,0,[parent]), "editable initial frame")
+	var left := parent.duplicate(true)
+	var right := parent.duplicate(true)
+	left.key.generation = 2
+	left.members = [a.duplicate()]
+	left.members[0].generation = 2
+	right.key.id = 7
+	right.members = [b.duplicate()]
+	right.members[0].generation = 2
+	_check(not _edit_frame(replica,3,1,[left]), "missing member")
+	_check(not _edit_frame(replica,3,1,[parent,right]), "duplicate member")
+	_check(not _edit_frame(replica,3,1,[left,right],true), "corrupted split")
+	_check(not _packed(replica,6,3,6.), "delta from skipped split")
+	_check(replica.tick == 0 and replica.owners.size() == 1 and replica.revision == 0, "atomic layout rejection")
+	_check(_edit_frame(replica,60,1,[left,right]), "recover changed slots from periodic keyframe")
+	_check(not _edit_frame(replica,63,0,[parent]), "stale layout at newer tick")
+	_check(not _edit_frame(replica,63,1,[right,left]), "slot swap without revision")
+	_check(replica.frames.size() == 1 and replica.owners[1].generation == 2, "discard stale interpolation")
+	var nodes := {"Wall":Node3D.new(), "Roof":Node3D.new()}
+	for node in nodes.values():
+		root.add_child(node)
+	replica.present(nodes, 0)
+	_check(nodes.Wall.global_position == Vector3(12,0,0) and nodes.Roof.global_position == Vector3(20,3,0), "independent poses at lagging clock")
+	for node in nodes.values():
+		node.free()
+
+
 func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	_edits()
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
 	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}

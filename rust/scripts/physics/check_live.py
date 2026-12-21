@@ -32,7 +32,7 @@ def crc(data):
 RECORD = struct.Struct("<B13fB")
 
 
-def decode(line, msg, previous, count=25):
+def decode(line, msg, previous, count=25, prefix=b""):
     """Check each wire checksum and return the same float32 bytes for either codec."""
     if msg["type"] == "frame":
         raw = line[line.index(b"["):line.rindex(b"]")+1]
@@ -57,7 +57,7 @@ def decode(line, msg, previous, count=25):
         last = slot
         dest = slot * RECORD.size
         state[dest:dest+RECORD.size] = record
-    assert msg["hash"] == format(crc(state), "08x")
+    assert msg["hash"] == format(crc(prefix + state), "08x")
     return bytes(state)
 
 
@@ -161,12 +161,9 @@ async def exercise(port, visual_crc):
     print("Verified", {k: (len(v), min(v), max(v)) for k, v in ticks.items()})
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", type=Path)
-    scene = parser.parse_args().fixture
+def run_session(scene, mode, check, expected):
     district = scene/"restart.visual.json"
-    args = [SERVER, "serve", scene/"ready.json", district, "0"]
+    args = [SERVER, mode, scene/"ready.json", district, "0"]
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)/"live.log"
         with path.open("w") as log, subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT) as proc:
@@ -181,16 +178,25 @@ def main():
                     time.sleep(.1)
                 else:
                     raise TimeoutError("listen")
-                asyncio.run(exercise(int(match[1]), crc(district.read_bytes())))
+                asyncio.run(check(int(match[1]), expected))
                 assert proc.wait(timeout=10) == 0
                 logs = path.read_text()
-                assert logs.count("COLLAPSE peer=") == logs.count("PUSH peer=") == 1
-                assert logs.count("REJECT peer=") >= 7
-                assert "LIVE ticks=780 " in logs and "pushed=true" in logs
+                assert "LIVE ticks=780 " in logs
                 print(logs.splitlines()[-1])
+                return logs
             finally:
                 if proc.poll() is None:
                     proc.terminate()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    scene = parser.parse_args().fixture
+    district = scene/"restart.visual.json"
+    logs = run_session(scene, "serve", exercise, crc(district.read_bytes()))
+    assert logs.count("COLLAPSE peer=") == logs.count("PUSH peer=") == 1
+    assert logs.count("REJECT peer=") >= 7 and "pushed=true" in logs
 
 
 if __name__ == "__main__":

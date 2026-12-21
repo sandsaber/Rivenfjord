@@ -1,10 +1,14 @@
 extends RefCounted
-## One immutable ownership map per connection. The packed codec addresses
-## hosts in welcome order. Every record is slot, 13 little-endian floats
+## One immutable map per ownership revision. Packed records address
+## hosts in server order. Every record is slot, 13 little-endian floats
 ## (position, xyzw, linear and angular velocity) and a sleep flag.
 ## Keep visual interpolation separate from the accepted server state.
 const STRIDE := 54
 var packed := false
+var editable := false
+var revision := -1
+var _sources := {}
+var _layout_prefix := PackedByteArray()
 var _slots := []
 var _baseline := PackedByteArray()
 var epoch := -1
@@ -46,36 +50,49 @@ func _pose(data: Dictionary, field: String) -> Variant:
 	return Transform3D(Basis(rotation.normalized()), position)
 
 
-func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
-	if epoch != -1 or message.get("visual_crc") != crc or not message.get("owners") is Array:
-		return false
+func _layout(table: Array, sources: Dictionary) -> Dictionary:
 	var next := {}
 	var initial := {}
 	var seen := {}
-	for host in message.owners:
+	for host in table:
 		var key: Dictionary = host.key
 		var id := int(key.id)
 		var pose = _pose(host, "position")
 		if next.has(id) or key.generation < 1 or pose == null or host.members.is_empty():
-			return false
+			return {}
 		var parts := []
 		for part in host.members:
 			var source = sources.get(str(int(part.id)))
 			var offset = _pose(part, "offset")
 			if source == null or seen.has(source) or part.generation < 1 or offset == null:
-				return false
+				return {}
 			seen[source] = true
-			parts.append([source, offset])
+			parts.append([source, offset, int(part.id), int(part.generation)])
 		initial[id] = pose
 		next[id] = {"generation":int(key.generation), "parts":parts}
 	if next.is_empty() or next.size() > 256 or seen.size() != sources.size():
+		return {}
+	return {"owners":next, "poses":initial}
+
+
+func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
+	if epoch != -1 or message.get("visual_crc") != crc or not message.get("owners") is Array:
 		return false
+	var layout := _layout(message.owners, sources)
+	if layout.is_empty():
+		return false
+	editable = message.get("codec") == "packed2"
+	if editable:
+		revision = int(message.get("revision", -1))
+		if revision < 0:
+			return false
+		_sources = sources
 	epoch = int(message.epoch)
 	peer = int(message.peer)
-	owners = next
-	_slots = next.keys()
-	packed = message.get("codec", "json") == "packed1"
-	poses = initial
+	owners = layout.owners
+	_slots = owners.keys()
+	packed = editable or message.get("codec") == "packed1"
+	poses = layout.poses
 	return true
 
 
@@ -83,7 +100,7 @@ func accept(message: Dictionary, line: String) -> bool:
 	if epoch < 0 or message.get("epoch") != epoch or message.get("tick", -1) <= tick:
 		return false
 	if packed:
-		return _accept_packed(message)
+		return _accept_packed(message, line)
 	if message.get("type") != "frame":
 		return false
 	# CRC the original state array. Re-encoding JSON would round floats.
@@ -109,14 +126,45 @@ func accept(message: Dictionary, line: String) -> bool:
 	return true
 
 
-func _accept_packed(message: Dictionary) -> bool:
+func _accept_packed(message: Dictionary, line: String) -> bool:
 	if message.get("type") != "packed" or not message.get("data") is String:
 		return false
 	var full: bool = message.get("base") == -1
 	if not full and (tick < 0 or message.get("base") != tick):
 		return false
+	var slots := _slots
+	var layout := {}
+	var prefix := _layout_prefix
+	var version := int(message.get("revision", -1))
+	if editable:
+		if version < revision or (not full and (version != revision or message.has("owners"))):
+			return false
+		if full:
+			if not message.get("owners") is Array:
+				return false
+			# Owners are the last field. Check the original bytes, including
+			# local transforms, before swapping either poses or the slot map.
+			var start := line.find('"owners":[')
+			var end := line.rfind("]")
+			if start < 0 or end < start:
+				return false
+			var table := line.substr(start + 9, end - start - 8).to_utf8_buffer()
+			prefix = PackedByteArray()
+			prefix.resize(8)
+			prefix.encode_u32(0, version)
+			prefix.encode_u32(4, checksum(table))
+			if version == revision and tick >= 0:
+				if prefix != _layout_prefix:
+					return false
+			else:
+				layout = _layout(message.owners, _sources)
+				if layout.is_empty():
+					return false
+				slots = layout.owners.keys()
+	elif message.has("revision") or message.has("owners"):
+		return false
 	var text: String = message.data
-	var size := STRIDE * _slots.size()
+	var size := STRIDE * slots.size()
 	if text.length() > size * 4 / 3 or text.length() % 72 != 0:
 		return false
 	var data := Marshalls.base64_to_raw(text) if text else PackedByteArray()
@@ -128,7 +176,7 @@ func _accept_packed(message: Dictionary) -> bool:
 	var prior := -1
 	for at in range(0, data.size(), STRIDE):
 		var slot := int(data[at])
-		if slot <= prior or slot >= _slots.size() or data[at + STRIDE - 1] > 1:
+		if slot <= prior or slot >= slots.size() or data[at + STRIDE - 1] > 1:
 			return false
 		prior = slot
 		if not full:
@@ -143,9 +191,15 @@ func _accept_packed(message: Dictionary) -> bool:
 		for i in range(29, 53, 4):
 			if not is_finite(data.decode_float(at+i)):
 				return false
-		next[_slots[slot]] = Transform3D(Basis(q.normalized()), p)
-	if ("%08x" % checksum(raw)) != message.get("hash"):
+		next[slots[slot]] = Transform3D(Basis(q.normalized()), p)
+	if ("%08x" % checksum(prefix + raw if editable else raw)) != message.get("hash"):
 		return false
+	if not layout.is_empty():
+		frames.clear()
+		owners = layout.owners
+		_slots = slots
+		revision = version
+		_layout_prefix = prefix
 	_baseline = raw
 	_commit(message, next)
 	return true
