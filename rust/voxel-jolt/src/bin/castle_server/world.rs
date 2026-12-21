@@ -1,16 +1,21 @@
-//! Two complete local generations. Only the two published names are loadable.
+//! Two complete local generations. Each published compact slot has its own
+//! immutable terrain and art. Only the two published slot names are loadable.
 //! The client art describes source geometry. Jolt owns live group membership.
 use super::{inventory, live, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use voxel_core::destruction::rigid::State;
 use voxel_core::streams::region::checksum::crc32c;
-use voxel_jolt::Result;
+use voxel_jolt::{Checkpoint, Damage, Result, StaticCheckpoint};
 
 const SLOTS: [&str; 2] = ["a.rvj", "b.rvj"];
+const BASELINES: [&str; 2] = ["a.static.rvj", "b.static.rvj"];
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata {
     format: u32,
@@ -20,7 +25,8 @@ struct Metadata {
     initial_hosts: usize,
     visual_crc: u32,
     terrain_crc: u32,
-    // Preserve the exact bytes that clients use to identify their art.
+    // Legacy slots embed the exact art bytes. Compact slots keep them
+    // in the immutable baseline and leave this field empty.
     visual: String,
     owners: Vec<live::Owner>,
 }
@@ -29,6 +35,123 @@ pub(super) struct World {
     directory: PathBuf,
     next: usize,
     data: Metadata,
+    baseline_ready: [bool; 2],
+    rejected: [bool; 2],
+    terrain_epoch: u64,
+    writer: Option<Writer>,
+}
+
+struct Save {
+    path: PathBuf,
+    slot: usize,
+    checkpoint: Checkpoint,
+    data: Metadata,
+    states: Vec<State>,
+    damage: Vec<Damage>,
+    terrain_count: usize,
+}
+
+impl Save {
+    fn write(self) -> Result<()> {
+        let started = Instant::now();
+        // Compute the audit from the captured tick, while the owner steps
+        // subsequent frames. Log a commit only after the directory sync.
+        self.checkpoint
+            .publish(&self.path, serde_json::to_value(&self.data)?)?;
+        println!(
+            "COMMIT tick={} slot={} write_ms={:.2}",
+            self.data.tick,
+            self.slot,
+            started.elapsed().as_secs_f64() * 1000.
+        );
+        audit(&self.data, self.terrain_count, &self.states, &self.damage)
+    }
+}
+
+struct Writer {
+    send: Option<SyncSender<Save>>,
+    complete: Receiver<std::result::Result<(), String>>,
+    thread: Option<JoinHandle<()>>,
+    pending: bool,
+}
+
+impl Writer {
+    fn start() -> Result<Self> {
+        let (send, receive) = mpsc::sync_channel::<Save>(1);
+        let (done, complete) = mpsc::sync_channel(1);
+        let thread = thread::Builder::new()
+            .name("castle-save".into())
+            .spawn(move || {
+                while let Ok(save) = receive.recv() {
+                    let result = save.write().map_err(|error| error.to_string());
+                    let failed = result.is_err();
+                    if done.send(result).is_err() || failed {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            send: Some(send),
+            complete,
+            thread: Some(thread),
+            pending: false,
+        })
+    }
+
+    fn poll(&mut self) -> Result<()> {
+        if self.pending {
+            match self.complete.try_recv() {
+                Ok(result) => {
+                    self.pending = false;
+                    result?;
+                }
+                Err(TryRecvError::Empty) => (),
+                Err(TryRecvError::Disconnected) => return Err("castle writer stopped".into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn wait(&mut self) -> Result<()> {
+        if self.pending {
+            self.pending = false;
+            self.complete.recv()??;
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, save: Save) -> Result<()> {
+        if self.pending {
+            return Err("castle writer already has a pending checkpoint".into());
+        }
+        self.send
+            .as_ref()
+            .ok_or("castle writer closed")?
+            .send(save)
+            .map_err(|_| "castle writer stopped")?;
+        self.pending = true;
+        Ok(())
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.send.take();
+        if let Some(thread) = self.thread.take() {
+            // At most one outstanding save, so its completion always fits.
+            let _ = thread.join();
+        }
+    }
+}
+
+fn audit(data: &Metadata, terrain_count: usize, states: &[State], damage: &[Damage]) -> Result<()> {
+    let state = crc32c(&serde_json::to_vec(states)?);
+    let damage_crc = crc32c(&serde_json::to_vec(damage)?);
+    let layout = crc32c(&serde_json::to_vec(&data.owners)?);
+    println!("WORLD pid={} world={} tick={} revision={} bodies={} terrain={} terrain_crc={:08x} visual_crc={:08x} layout={layout:08x} state={state:08x} damage={damage_crc:08x} strikes={}",
+        std::process::id(), data.world, data.tick, data.revision, data.owners.len(),
+        terrain_count, data.terrain_crc, data.visual_crc, damage.iter().map(|d| d.strikes).sum::<u64>());
+    Ok(())
 }
 
 impl World {
@@ -51,6 +174,10 @@ impl World {
             directory: directory.to_owned(),
             next: 0,
             data,
+            baseline_ready: [false; 2],
+            rejected: [false; 2],
+            terrain_epoch: server.terrain_epoch(),
+            writer: None,
         })
     }
 
@@ -67,41 +194,120 @@ impl World {
         self.data.owners.clone()
     }
 
-    pub fn save(&mut self, server: &Server, revision: u32, owners: &[live::Owner]) -> Result<()> {
-        let started = Instant::now();
-        self.data.tick = server.tick();
-        self.data.revision = revision;
-        self.data.owners = owners.to_vec();
-        // Live castle edits replace groups only. A changed ground revision
-        // must never be published with stale district metadata.
-        self.data.terrain_crc = server.terrain_crc()?;
-        let path = self.directory.join(SLOTS[self.next]);
-        server.save(&path, &serde_json::to_value(&self.data)?)?;
-        self.next ^= 1;
-        println!(
-            "COMMIT tick={} slot={} write_ms={:.2}",
-            server.tick(),
-            self.next ^ 1,
-            started.elapsed().as_secs_f64() * 1000.
-        );
-        self.audit(server)
-    }
-
-    fn audit(&self, server: &Server) -> Result<()> {
-        let state = crc32c(&serde_json::to_vec(&server.states()?)?);
-        let damage = crc32c(&serde_json::to_vec(&server.damage().collect::<Vec<_>>())?);
-        let layout = crc32c(&serde_json::to_vec(&self.data.owners)?);
-        println!("WORLD pid={} world={} tick={} revision={} bodies={} terrain={} terrain_crc={:08x} visual_crc={:08x} layout={layout:08x} state={state:08x} damage={damage:08x} strikes={}",
-            std::process::id(), self.id(), server.tick(), self.revision(), self.data.owners.len(),
-            server.terrain_count(), self.data.terrain_crc, self.visual_crc(), server.damage().map(|d| d.strikes).sum::<u64>());
+    pub fn prepare(&mut self, server: &Server) -> Result<()> {
+        if self.writer.is_some() || server.terrain_epoch() != self.terrain_epoch {
+            return Err("castle baseline no longer matches the world".into());
+        }
+        if self.baseline_ready.iter().any(|ready| !ready) {
+            let baseline = StaticCheckpoint::capture(server, std::mem::take(&mut self.data.visual));
+            for (i, ready) in self.baseline_ready.iter_mut().enumerate() {
+                if !*ready {
+                    // A valid dynamic file paired with bad terrain must not
+                    // reappear as a newer generation when we repair that
+                    // terrain and crash before committing the next tick.
+                    let slot = self.directory.join(SLOTS[i]);
+                    if self.rejected[i] && slot.is_file() {
+                        let backup = tempfile::Builder::new()
+                            .prefix("rejected-")
+                            .tempdir_in(&self.directory)?
+                            .keep();
+                        std::fs::rename(slot, backup.join(SLOTS[i]))?;
+                        #[cfg(unix)]
+                        std::fs::File::open(&self.directory)?.sync_all()?;
+                    }
+                    baseline.write(&self.directory.join(BASELINES[i]))?;
+                    *ready = true;
+                }
+            }
+        } else {
+            self.data.visual.clear();
+        }
+        self.data.format = 2;
+        self.writer = Some(Writer::start()?);
         Ok(())
     }
 
-    fn read(path: &Path) -> Result<(Server, Metadata)> {
-        let (server, value) = Server::load(path, 4)?;
-        let data: Metadata = serde_json::from_value(value)?;
-        if data.format != 1
-            || data.world == 0
+    pub fn poll(&mut self) -> Result<()> {
+        self.writer
+            .as_mut()
+            .ok_or("castle writer not started")?
+            .poll()
+    }
+
+    /// Periodic snapshots may lag one write. Ownership changes and the end
+    /// tick are barriers: the new state cannot be published before commit.
+    pub fn save(
+        &mut self,
+        server: &Server,
+        revision: u32,
+        owners: &[live::Owner],
+        required: bool,
+    ) -> Result<Duration> {
+        let started = Instant::now();
+        if server.terrain_epoch() != self.terrain_epoch {
+            return Err("castle terrain changed after static snapshot".into());
+        }
+        let writer = self.writer.as_mut().ok_or("castle writer not started")?;
+        writer.poll()?;
+        let mut wait_time = Duration::ZERO;
+        if writer.pending {
+            if !required {
+                println!("SAVE_SKIP tick={} reason=writer_busy", server.tick());
+                return Ok(Duration::ZERO);
+            }
+            let wait = Instant::now();
+            writer.wait()?;
+            wait_time += wait.elapsed();
+        }
+        self.data.tick = server.tick();
+        self.data.revision = revision;
+        self.data.owners = owners.to_vec();
+        writer.submit(Save {
+            path: self.directory.join(SLOTS[self.next]),
+            slot: self.next,
+            checkpoint: server.capture_dynamic()?,
+            data: self.data.clone(),
+            states: server.states()?,
+            damage: server.damage().cloned().collect(),
+            terrain_count: server.terrain_count(),
+        })?;
+        self.next ^= 1;
+        if required {
+            let wait = Instant::now();
+            writer.wait()?;
+            wait_time += wait.elapsed();
+        }
+        println!(
+            "SAVE tick={} main_ms={:.2} wait_ms={:.2} required={}",
+            server.tick(),
+            started.elapsed().as_secs_f64() * 1000.,
+            wait_time.as_secs_f64() * 1000.,
+            u8::from(required)
+        );
+        Ok(wait_time)
+    }
+
+    pub fn finish(&mut self) -> Result<()> {
+        if let Some(mut writer) = self.writer.take() {
+            writer.wait()?;
+        }
+        Ok(())
+    }
+
+    fn read(directory: &Path, slot: usize) -> Result<(Server, Metadata)> {
+        let checkpoint = Checkpoint::read(&directory.join(SLOTS[slot]))?;
+        let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
+        let server = match data.format {
+            1 => checkpoint.restore(4)?.0,
+            2 if data.visual.is_empty() => {
+                let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
+                let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
+                data.visual = art;
+                server
+            }
+            _ => return Err("unknown castle generation format".into()),
+        };
+        if data.world == 0
             || data.tick != server.tick()
             || data.visual_crc != crc32c(data.visual.as_bytes())
             || data.terrain_crc != server.terrain_crc()?
@@ -118,22 +324,27 @@ impl World {
     pub fn recover(directory: &Path) -> Result<(Server, Self)> {
         let start = Instant::now();
         let mut selected: Option<(Server, Metadata, usize)> = None;
+        let mut baseline_ready = [false; 2];
+        let mut rejected = [false; 2];
         for (i, slot) in SLOTS.iter().enumerate() {
             let path = directory.join(slot);
             if !path.try_exists()? {
                 continue;
             }
-            let (server, data) = match Self::read(&path) {
+            let (server, data) = match Self::read(directory, i) {
                 Ok(pair) => pair,
                 Err(e) => {
+                    rejected[i] = true;
                     eprintln!("INVALID slot={i} reason={e}");
                     continue;
                 }
             };
+            baseline_ready[i] = data.format == 2;
             if let Some((_, prior, _)) = &selected {
                 if prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
+                    || prior.terrain_crc != data.terrain_crc
                     || prior.tick == data.tick
                 {
                     return Err("conflicting castle checkpoints".into());
@@ -149,13 +360,131 @@ impl World {
             directory: directory.to_owned(),
             next: i ^ 1,
             data,
+            baseline_ready,
+            rejected,
+            terrain_epoch: server.terrain_epoch(),
+            writer: None,
         };
         println!(
             "RESTORE tick={} slot={i} load_ms={:.2}",
             server.tick(),
             start.elapsed().as_secs_f64() * 1000.
         );
-        world.audit(&server)?;
+        audit(
+            &world.data,
+            server.terrain_count(),
+            &server.states()?,
+            &server.damage().cloned().collect::<Vec<_>>(),
+        )?;
         Ok((server, world))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use voxel_core::destruction::rigid::{Body, Key};
+
+    fn fixture() -> Result<(Server, String)> {
+        let mut server = Server::new(4, 1)?;
+        server.replace(
+            &[],
+            vec![Body::cuboid(
+                Key {
+                    id: 1,
+                    generation: 1,
+                },
+                0,
+                [0., 3., 0.],
+                [1.; 3],
+                100.,
+            )],
+        )?;
+        server.replace_terrain(
+            7,
+            1,
+            [0.; 3],
+            vec![[0., 0., 0.], [0., 0., 2.], [2., 0., 0.]],
+        )?;
+        let visual = json!({
+            "sources":{"1":"piece"},
+            "save":{"bodies":[{"source_id":"piece","delta":""}],"objects":{"piece":{"delta":""}}}
+        });
+        Ok((server, visual.to_string()))
+    }
+
+    #[test]
+    fn compact_slots_migrate_and_fall_back_independently() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let directory = dir.path().join("world");
+        let (mut server, visual) = fixture()?;
+        let mut legacy = World::create(&directory, &server, visual)?;
+        server.step()?;
+        legacy.data.tick = server.tick();
+        server.save(
+            &directory.join(SLOTS[0]),
+            &serde_json::to_value(&legacy.data)?,
+        )?;
+
+        let (mut server, mut world) = World::recover(&directory)?;
+        assert_eq!(server.tick(), 1);
+        assert_eq!(world.baseline_ready, [false; 2]);
+        world.prepare(&server)?;
+        let owners = world.owners();
+        server.step()?;
+        world.save(&server, 0, &owners, false)?;
+        server.step()?;
+        world.save(&server, 0, &owners, true)?;
+        world.finish()?;
+        assert!(Server::load(&directory.join(SLOTS[0]), 1).is_err());
+        let (current, _) = World::recover(&directory)?;
+        assert_eq!(current.tick(), 3);
+        assert_eq!(current.terrain_crc()?, server.terrain_crc()?);
+        assert_eq!(
+            serde_json::to_vec(&current.states()?)?,
+            serde_json::to_vec(&server.states()?)?
+        );
+
+        // Only the matching checkpoint becomes invalid when the cached
+        // geometry of one slot is corrupted.
+        std::fs::write(directory.join(BASELINES[0]), b"damaged")?;
+        let (mut fallback, mut world) = World::recover(&directory)?;
+        assert_eq!(fallback.tick(), 2);
+        assert_eq!(world.baseline_ready, [false, true]);
+        world.prepare(&fallback)?;
+        // Another process opening the directory at this exact boundary
+        // must see the selected fallback, even after the static repair.
+        assert_eq!(World::recover(&directory)?.0.tick(), 2);
+        fallback.step()?;
+        world.save(&fallback, 0, &owners, true)?;
+        world.finish()?;
+        assert_eq!(World::recover(&directory)?.0.tick(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_changed_terrain_and_surfaces_write_failure() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut server, visual) = fixture()?;
+        let directory = dir.path().join("world");
+        let mut world = World::create(&directory, &server, visual)?;
+        world.prepare(&server)?;
+        let owners = world.owners();
+        server.step()?;
+        world.save(&server, 0, &owners, true)?;
+        server.step()?;
+        // Simulate a destination that cannot be atomically replaced.
+        std::fs::create_dir(directory.join(SLOTS[1]))?;
+        world.save(&server, 0, &owners, false)?;
+        assert!(world.finish().is_err());
+        assert_eq!(World::recover(&directory)?.0.tick(), 1);
+
+        let (mut server, mut world) = World::recover(&directory)?;
+        world.prepare(&server)?;
+        assert!(server.remove_terrain(7));
+        assert!(world.save(&server, 0, &owners, true).is_err());
+        world.finish()?;
+        Ok(())
     }
 }

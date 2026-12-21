@@ -12,11 +12,14 @@ use voxel_core::destruction::{catalogue::Catalogue, rigid::Body};
 use voxel_core::streams::region::checksum::crc32c;
 
 const MAGIC: &[u8; 8] = b"RVJOLT01";
+const STATIC_MAGIC: &[u8; 8] = b"RVJSTAT1";
 const MAX_BYTES: u64 = 256 << 20;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Checkpoint {
+pub struct Checkpoint {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    compact: bool,
     hz: u32,
     tick: u64,
     capacity: usize,
@@ -27,6 +30,32 @@ struct Checkpoint {
     materials: u32,
     impacts: Ledger,
     district: Value,
+}
+
+/// The immutable geometry and exact art bytes shared by the ticks of
+/// a live castle slot. Each slot has its own durable copy.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaticCheckpoint {
+    ground: BTreeMap<u64, Ground>,
+    visual: String,
+}
+
+impl StaticCheckpoint {
+    pub fn capture(server: &Server, visual: String) -> Self {
+        Self {
+            ground: server.ground.clone(),
+            visual,
+        }
+    }
+
+    pub fn write(&self, path: &Path) -> Result<()> {
+        publish(stage(self, STATIC_MAGIC, path)?, path)
+    }
+
+    pub fn read(path: &Path) -> Result<Self> {
+        read(path, STATIC_MAGIC)
+    }
 }
 
 fn parent(path: &Path) -> &Path {
@@ -58,21 +87,37 @@ impl Server {
         Ok(bodies.into_iter().map(|(_, b)| b).collect())
     }
 
+    /// Changes on terrain replacement or retirement, independent of body motion.
+    pub fn terrain_epoch(&self) -> u64 {
+        self.terrain_epoch
+    }
+
     fn checkpoint(&self, district: &Value) -> Result<Checkpoint> {
+        let mut checkpoint = self.capture_dynamic()?;
+        checkpoint.compact = false;
+        checkpoint.ground = self.ground.clone();
+        checkpoint.district = district.clone();
+        Ok(checkpoint)
+    }
+
+    /// Copy the portable dynamic state on the physics owner. No native world
+    /// handle or immutable terrain mesh needs to cross to the writer.
+    pub fn capture_dynamic(&self) -> Result<Checkpoint> {
         if self.faulted {
             return Err("cannot save a failed physics step".into());
         }
         Ok(Checkpoint {
+            compact: true,
             tick: self.tick,
             hz: HZ,
             capacity: self.capacity,
             bodies: self.snapshot_bodies()?,
             generations: self.generations.clone(),
             members: self.members.clone(),
-            ground: self.ground.clone(),
+            ground: BTreeMap::new(),
             materials: crc32c(Catalogue::coast()?.manifest()),
             impacts: self.impacts.clone(),
-            district: district.clone(),
+            district: Value::Null,
         })
     }
 
@@ -80,48 +125,87 @@ impl Server {
     /// any source deltas and stream metadata) in one atomic publication.
     /// The caller owns the single writer for this path.
     pub fn save(&self, path: &Path, district: &Value) -> Result<()> {
-        let staged = self.checkpoint(district)?.stage(path)?;
-        staged.persist(path)?;
-        // A failure here means the rename happened but its durability is unknown.
-        #[cfg(unix)]
-        File::open(parent(path))?.sync_all()?;
-        Ok(())
+        publish(self.checkpoint(district)?.stage(path)?, path)
     }
 
     /// Build privately. No caller-visible server is modified on failure.
     pub fn load(path: &Path, threads: u32) -> Result<(Self, Value)> {
-        let mut file = File::open(path)?;
-        let mut header = [0; 12];
-        file.read_exact(&mut header)?;
-        if &header[..8] != MAGIC {
-            return Err("unknown Jolt checkpoint version".into());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES || header[8..] != crc32c(&bytes).to_le_bytes() {
-            return Err("oversized or damaged Jolt checkpoint".into());
-        }
-        let checkpoint: Checkpoint = serde_json::from_slice(&bytes)?;
-        checkpoint.restore(threads)
+        Checkpoint::read(path)?.restore(threads)
     }
 }
 
+fn read<T: serde::de::DeserializeOwned>(path: &Path, magic: &[u8; 8]) -> Result<T> {
+    let mut file = File::open(path)?;
+    let mut header = [0; 12];
+    file.read_exact(&mut header)?;
+    if &header[..8] != magic {
+        return Err("unknown Jolt checkpoint version".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES || header[8..] != crc32c(&bytes).to_le_bytes() {
+        return Err("oversized or damaged Jolt checkpoint".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn stage(value: &impl Serialize, magic: &[u8; 8], path: &Path) -> Result<NamedTempFile> {
+    let bytes = serde_json::to_vec(value)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("checkpoint exceeds size limit".into());
+    }
+    let mut temp = NamedTempFile::new_in(parent(path))?;
+    temp.write_all(magic)?;
+    temp.write_all(&crc32c(&bytes).to_le_bytes())?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+fn publish(staged: NamedTempFile, path: &Path) -> Result<()> {
+    staged.persist(path)?;
+    // A failure here means the rename happened but its durability is unknown.
+    #[cfg(unix)]
+    File::open(parent(path))?.sync_all()?;
+    Ok(())
+}
+
 impl Checkpoint {
-    fn stage(&self, path: &Path) -> Result<NamedTempFile> {
-        let bytes = serde_json::to_vec(self)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("checkpoint exceeds size limit".into());
-        }
-        let mut temp = NamedTempFile::new_in(parent(path))?;
-        temp.write_all(MAGIC)?;
-        temp.write_all(&crc32c(&bytes).to_le_bytes())?;
-        temp.write_all(&bytes)?;
-        temp.as_file().sync_all()?;
-        Ok(temp)
+    pub fn read(path: &Path) -> Result<Self> {
+        read(path, MAGIC)
     }
 
-    fn restore(mut self, threads: u32) -> Result<(Server, Value)> {
-        if self.hz != HZ
+    pub fn district(&self) -> &Value {
+        &self.district
+    }
+
+    pub fn publish(mut self, path: &Path, district: Value) -> Result<()> {
+        self.district = district;
+        publish(self.stage(path)?, path)
+    }
+
+    fn stage(&self, path: &Path) -> Result<NamedTempFile> {
+        stage(self, MAGIC, path)
+    }
+
+    /// Restore a compact checkpoint using the matching immutable slot data.
+    pub fn restore_with_static(
+        mut self,
+        threads: u32,
+        baseline: StaticCheckpoint,
+    ) -> Result<(Server, Value, String)> {
+        if !self.compact || !self.ground.is_empty() {
+            return Err("compact checkpoint contains terrain".into());
+        }
+        self.compact = false;
+        self.ground = baseline.ground;
+        let (server, district) = self.restore(threads)?;
+        Ok((server, district, baseline.visual))
+    }
+
+    pub fn restore(mut self, threads: u32) -> Result<(Server, Value)> {
+        if self.compact
+            || self.hz != HZ
             || self.tick == u64::MAX
             || self.materials != crc32c(Catalogue::coast()?.manifest())
         {

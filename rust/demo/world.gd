@@ -120,7 +120,7 @@ func _ready() -> void:
 	hud.command.connect(_command)
 	hud.profile = profile
 	add_child(atmosphere)
-	atmosphere.setup()
+	atmosphere.setup(OS.has_feature("android") and profile != "high" and not args.has("--reference-shadows"))
 	atmosphere.add_cave_lights()
 	add_child(explorer)
 	explorer.place(HOME,TARGET)

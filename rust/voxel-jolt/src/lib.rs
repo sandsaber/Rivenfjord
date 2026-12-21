@@ -5,6 +5,7 @@ mod checkpoint;
 mod fracture;
 mod impacts;
 pub mod terrain;
+pub use checkpoint::{Checkpoint, StaticCheckpoint};
 use glam::{Quat, Vec3};
 pub use impacts::Damage;
 use oxijolt::prelude::*;
@@ -41,6 +42,7 @@ pub struct Server {
     generations: BTreeMap<u64, u32>,
     members: BTreeMap<u64, u32>,
     ground: BTreeMap<u64, Ground>,
+    terrain_epoch: u64,
     impacts: impacts::Ledger,
     faulted: bool,
     dropped_triangles: usize,
@@ -133,6 +135,7 @@ impl Server {
             generations: BTreeMap::new(),
             members: BTreeMap::new(),
             ground: BTreeMap::new(),
+            terrain_epoch: 0,
             impacts: Default::default(),
             faulted: false,
             dropped_triangles: 0,
@@ -259,6 +262,7 @@ impl Server {
             self.dropped_triangles += dropped.count();
             Some(handle)
         };
+        self.terrain_epoch += 1;
         if let Some(old) = self.ground.insert(
             id,
             Ground {
@@ -295,6 +299,7 @@ impl Server {
             }
         }
         self.ground.remove(&id);
+        self.terrain_epoch += 1;
         self.impacts.unload(id);
         true
     }

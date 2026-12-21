@@ -4,6 +4,10 @@ Inspect the [server events and client receipts](benchmarks/crash-86.json).
 The Mac is on the left and the Galaxy A16 on the right. Each view shows
 the server process ID, the simulation tick and the current body count.
 
+This page describes the synchronous 8.6 format. [Stage 8.7](FRAMES_AND_SAVES.md)
+reads these saves, stores static data separately for each slot and moves
+periodic writes off the simulation thread. Preserve the entire directory.
+
 ## Recorded run on 22 December 2026
 
 A standalone Jolt server on the Mac accepted a wall hit from the Mac

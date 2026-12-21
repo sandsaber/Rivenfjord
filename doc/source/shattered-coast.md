@@ -181,6 +181,10 @@ rejoins the running simulation after its connection closes.
 The process ID changes on both devices. The new server resumes at the
 last saved tick and accepts another hit on the detached tower.
 
+On Galaxy A16 the share of frames over 25 ms fell from 28% to 12.2%
+in the networked collapse. The mobile presets reduce directional shadow
+range and water geometry.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

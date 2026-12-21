@@ -73,6 +73,8 @@ compounds during flight and rejoining the changed world.
 sustained load, including real TCP disconnects on a controlled local link.
 [Stage 8.6](rust/docs/CASTLE_RECOVERY.md) restores the edited castle
 after a server crash and accepts new hits on the recovered groups.
+[Stage 8.7](rust/docs/FRAMES_AND_SAVES.md) measures mobile rendering and
+moves dynamic checkpoints to a background writer.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

@@ -1,5 +1,7 @@
 extends Node
 ## Opt-in two-player castle fixture. The app supplies art and input only.
+const Frames = preload("res://tools/castle_frames.gd")
+var probe: Frames
 const Models = preload("res://tools/castle_models.gd")
 const World = preload("res://world.tscn")
 const Replica = preload("res://tools/castle_replica.gd")
@@ -61,8 +63,15 @@ func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
 	editing = OS.get_cmdline_user_args().has("--edit")
+	var variant := _option("--frame-probe", "")
+	if variant:
+		probe = Frames.new()
+		probe.variant = variant
+		RenderingServer.frame_post_draw.connect(_measure)
 	if editing and auto_cut:
 		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
+		if probe:
+			scheduled = [] if client_name == "A16" else [[60, "EastWall0"], [216, "SaltGallery"], [330, "SaltSpire"]]
 	var art := FileAccess.get_file_as_bytes(_option("--visual", "res://restart.visual.json"))
 	var district = JSON.parse_string(art.get_string_from_utf8())
 	if not district is Dictionary:
@@ -74,6 +83,8 @@ func _start() -> void:
 	world = World.instantiate()
 	world.set_meta("test_controls", true)
 	world.args = PackedStringArray(["--profile=low" if OS.has_feature("android") else "--profile=high"])
+	if probe and probe.variant != "after":
+		world.args.append("--reference-shadows")
 	add_child(world)
 	world.demo_mode = "capture"
 	_view()
@@ -117,6 +128,8 @@ func _stop(reason := "") -> void:
 		return
 	stopping = true
 	set_process(false)
+	if RenderingServer.frame_post_draw.is_connected(_measure):
+		RenderingServer.frame_post_draw.disconnect(_measure)
 	if RenderingServer.frame_post_draw.is_connected(_capture):
 		RenderingServer.frame_post_draw.disconnect(_capture)
 	if not reason.is_empty():
@@ -263,6 +276,8 @@ func _packet(line: String) -> void:
 				rejected += 1
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
+			if probe:
+				probe.snapshot()
 			waiting_keyframe = false
 			last_snapshot = Time.get_ticks_msec()
 			if retry_until:
@@ -362,6 +377,10 @@ func _process(_delta: float) -> void:
 	elif auto_cut and (not editing or client_name == "A16") and replica.peers >= 2 and not sequence:
 		if not countdown:
 			countdown = Time.get_ticks_msec() + 3500
+			if probe and probe.variant == "scan":
+				countdown = Time.get_ticks_msec() + 90000
+				await probe.scan(world)
+				countdown = Time.get_ticks_msec() + 1000
 		elif Time.get_ticks_msec() >= countdown:
 			_command()
 	previous = now
@@ -439,6 +458,9 @@ func _draw() -> void:
 		elif restored_at and replica.received < 36:
 			prompt = "Restored tick %d   /   %d bodies" % [restored_at, replica.owners.size()]
 			ink = Color("79ebd1")
+	if probe and replica.tick >= 0:
+		ink = Color("ffce88") if probe.variant == "before" else Color("79ebd1")
+		prompt = "%d bodies   /   Max gap %.0f ms" % [replica.owners.size(), probe.max_gap]
 	for i in 2:
 		var y := (40 if i == 0 else 963) * scale
 		var panel := StyleBoxFlat.new()
@@ -452,12 +474,18 @@ func _draw() -> void:
 			codec = "STABLE" if test_link == "clean" else "UNSTABLE"
 		if server_pid:
 			codec = "PID %d" % server_pid
+		if probe:
+			codec = probe.variant.to_upper()
 		var text := "%s   /   %s" % [label, codec] if i == 0 else prompt
 		var right := "TICK  %03d" % roundi(clock) if i == 0 else "%05.2f s" % (clock/60.)
 		var font: Font = world.hud.bold
 		var pt := roundi((33 if i == 0 else 27)*scale)
 		overlay.draw_string(font, Vector2(x+25*scale,y+49*scale), text, HORIZONTAL_ALIGNMENT_LEFT, -1, pt, ink if i == 0 else Color.WHITE)
 		overlay.draw_string(font, Vector2(x+630*scale,y+49*scale), right, HORIZONTAL_ALIGNMENT_RIGHT, 224*scale, pt, Color.WHITE if i == 0 else ink)
+
+
+func _measure() -> void:
+	probe.draw(get_viewport(), replica.tick, end_tick)
 
 
 func _capture() -> void:

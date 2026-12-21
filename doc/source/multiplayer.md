@@ -44,6 +44,11 @@ and the ownership of all 60 parts. Both clients reconnect and the Mac
 knocks the spire off the falling tower. See the [recovery guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_RECOVERY.md)
 for checkpoint validation, rollback and save pauses.
 
+The server saves the immutable terrain and art once per slot, then a
+background thread writes dynamic checkpoints. It waits for the writer
+before publishing a split. The [frame report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/FRAMES_AND_SAVES.md)
+separates video capture overhead from measurements on both devices.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server

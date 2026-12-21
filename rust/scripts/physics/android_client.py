@@ -23,6 +23,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
     parser.add_argument("--auto-cut", action="store_true")
+    parser.add_argument("--frame-probe", choices=["before", "after", "scan"])
     parser.add_argument("--edit", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
@@ -51,6 +52,8 @@ def main():
         preset.write_text(config)
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
         extra = ["--peer=A16"]
+        if args.frame_probe:
+            extra.append("--frame-probe="+args.frame_probe)
         if args.edit:
             extra.append("--edit")
         if args.auto_cut:

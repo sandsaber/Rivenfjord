@@ -17,10 +17,15 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 22 December 2026
 
+**Stage 8.7 reduces Android frame drops and moves saves to a worker.**
+The [paired measurements](FRAMES_AND_SAVES.md) show 39.4 to 45.7 FPS
+on the A16 and 1,276 to 50 ms of server save work per collapse on the
+simulation thread. Long mobile frames and the 60 FPS target remain open.
+
 **Stage 8.6 recovers an edited castle after SIGKILL.**
 Both [live clients](CASTLE_RECOVERY.md) rejoined the new process and
 accepted the last durable tick. The next hit split the recovered tower.
-The synchronous checkpoint pauses simulation for about 120 ms.
+The original synchronous checkpoint paused simulation for about 120 ms.
 
 **Stage 8.5 exercises eight peers across repeated collapses.**
 The [stress report and recordings](CASTLE_STRESS.md) cover a stalled
@@ -135,11 +140,13 @@ cannot complete.
 | 8.4 | Changing rigid bodies | Split live compounds, hit a detached piece again and restore ownership on reconnect. |
 | 8.5 | Sustained load and interrupted links | Repeat edits at the eight-peer cap, lose updates and reconnect to the current world. |
 | 8.6 | Edited world recovery | Kill the authority, load one complete generation, rejoin and split a restored group. |
+| 8.7 | A16 rendering and background saves | Compare real frame intervals and save costs, retain crash recovery and validate the previous format. |
 
 ### Next implementation checkpoint
 
-Profile long frames and first visible motion on the A16. Measure server
-save pauses separately from client frame time. Keep the [eight-peer test](CASTLE_STRESS.md),
+Run the release matrix below. Track the remaining A16 p99 intervals and
+local first motion separately from network playback. Retain the
+[frame comparison](FRAMES_AND_SAVES.md), [eight-peer test](CASTLE_STRESS.md),
 [crash recovery](CASTLE_RECOVERY.md) and live district regressions.
 
 ### Deferred mobile investigations
@@ -549,6 +556,12 @@ The [crash test](CASTLE_RECOVERY.md) covers two alternating generations
 of the bounded district. Process tests interrupt a save on either side
 of the rename. Unbounded streaming, in-flight work and sudden machine
 power loss remain open.
+
+### 8.7. Mobile frames and save pauses
+
+The [A16 comparison](FRAMES_AND_SAVES.md) measures the server-driven
+castle, including the changing ownership map. Periodic saves return after
+copying dynamic state. Changes of ownership wait for the writer to commit.
 
 ### 8. Persistence, networking and release
 

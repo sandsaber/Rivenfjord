@@ -6,7 +6,7 @@ var terrain_material := ShaderMaterial.new()
 var lamp := OmniLight3D.new()
 
 
-func setup() -> void:
+func setup(mobile := false) -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = 975
 	noise.frequency = 0.021
@@ -47,9 +47,14 @@ func setup() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.light_energy = 1.60
 	sun.light_color = Color("ffecd2")
+	# Keep directional shadows on the nearby masonry. A single smaller
+	# map avoids the second cascade and limits distant casters on mobile.
+	if mobile:
+		RenderingServer.directional_shadow_atlas_set_size(1024, true)
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_HARD)
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 100
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 42 if mobile else 100
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if mobile else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = .28
 	sun.shadow_bias = .055
 	sun.shadow_normal_bias = 1.0
@@ -58,9 +63,12 @@ func setup() -> void:
 	terrain_material.shader = preload("res://art/land.gdshader")
 	terrain_material.set_shader_parameter("grain", grain)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(1024, 1024)
-	plane.subdivide_depth = 180
-	plane.subdivide_width = 180
+	# 384 m minus the 32 m snap still reaches beyond the 342 m fog.
+	# Keep the ripple shader, spend fewer vertices on distant water.
+	var extent := 768 if mobile else 1024
+	plane.size = Vector2(extent, extent)
+	plane.subdivide_depth = 96 if mobile else 180
+	plane.subdivide_width = plane.subdivide_depth
 	var tide := ShaderMaterial.new()
 	tide.shader = preload("res://art/tide.gdshader")
 	tide.set_shader_parameter("grain", grain)

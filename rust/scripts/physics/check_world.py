@@ -28,8 +28,8 @@ def wait_log(process, path, pattern, seconds=15):
 
 
 @contextmanager
-def serve(path, *args, port=0):
-    with path.open("x") as log, subprocess.Popen([SERVER, *args, str(port)], cwd=path.parent,
+def serve(path, *args, port=0, executable=SERVER):
+    with path.open("x") as log, subprocess.Popen([executable, *args, str(port)], cwd=path.parent,
             stdout=log, stderr=subprocess.STDOUT) as proc:
         try:
             ready = wait_log(proc, path, r"LISTENING port=(\d+) epoch=(\d+)")

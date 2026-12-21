@@ -75,7 +75,7 @@ def trial(folder):
     return dict(profile=profile, codec=codec, pairs=verified["pairs"], **peers), hashes.pop(), frames
 
 
-def movie(pair, output):
+def movie(pair, output, card=None):
     # Align sessions at tick-zero ingress. Use the latest actual JPEG received
     # at each wall-clock sample. A slow viewport keeps its previous image.
     panels = [(folder, name, frames[name]) for folder, frames in pair for name in PORTS]
@@ -95,6 +95,10 @@ def movie(pair, output):
     filters.append("[v0][v1][v2][v3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0,"
                    "drawbox=x=958:y=0:w=4:h=ih:c=0x102529:t=fill,"
                    "drawbox=x=0:y=718:w=iw:h=4:c=0x102529:t=fill[v]")
+    if card:
+        inputs.extend(["-i", card])
+        filters[-1] = filters[-1].removesuffix("[v]") + "[views]"
+        filters.append("[views][4:v]vstack=inputs=2[v]")
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-n", *inputs,
                     "-filter_complex", ";".join(filters), "-map", "[v]", "-r", "30",
                     "-frames:v", str(length), "-c:v", "libx264", "-threads", "6",

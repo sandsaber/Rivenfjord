@@ -700,7 +700,7 @@ pub(super) fn serve(
     visual_crc: u32,
     port: u16,
     mode: Mode,
-    world: Option<World>,
+    mut world: Option<World>,
 ) -> Result<()> {
     let start_tick = server.tick();
     let end_tick = mode.end_tick();
@@ -722,6 +722,9 @@ pub(super) fn serve(
         .map(|owner| owner.members.len())
         .sum::<usize>();
     let epoch = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    if let Some(store) = &mut world {
+        store.prepare(&server)?;
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
     println!(
@@ -750,10 +753,14 @@ pub(super) fn serve(
     };
     let mut next_id = 1;
     let mut save_time = Duration::ZERO;
+    let mut save_pauses = Duration::ZERO;
     let start = Instant::now();
     let mut next_lobby = start;
     let mut finished = None;
     loop {
+        if let Some(store) = &mut session.world {
+            store.poll()?;
+        }
         for _ in 0..MAX_PEERS {
             match listener.accept() {
                 Ok((stream, _)) => {
@@ -800,12 +807,18 @@ pub(super) fn serve(
                             || completed.is_multiple_of(150)
                             || completed == end_tick
                         {
-                            // Persist a split before publishing its new generation.
-                            // Pause the simulation clock during synchronous I/O.
+                            // The periodic writer owns its immutable snapshot.
+                            // Ownership and final-state publications wait for a commit.
+                            let required = changed || completed == 1 || completed == end_tick;
                             let write = Instant::now();
-                            store.save(&session.server, session.revision, &session.owners)?;
-                            let pause = write.elapsed();
-                            save_time += pause;
+                            let pause = store.save(
+                                &session.server,
+                                session.revision,
+                                &session.owners,
+                                required,
+                            )?;
+                            save_time += write.elapsed();
+                            save_pauses += pause;
                             session.clock = Some(clock + pause);
                         }
                     }
@@ -819,7 +832,7 @@ pub(super) fn serve(
                     if session.server.tick().is_multiple_of(3) {
                         session.frame(None)?;
                     }
-                    if original.is_some() {
+                    if original.is_some() || session.world.is_some() {
                         let done = Instant::now();
                         println!(
                             "STEP tick={} work_us={} late_us={}",
@@ -827,7 +840,7 @@ pub(super) fn serve(
                             done.duration_since(now).as_micros(),
                             done.duration_since(deadline).as_micros()
                         );
-                        if (tick + 1).is_multiple_of(ROUND_TICKS) {
+                        if original.is_some() && (tick + 1).is_multiple_of(ROUND_TICKS) {
                             let peak = session
                                 .peers
                                 .iter()
@@ -851,10 +864,11 @@ pub(super) fn serve(
             } else if let Some(end) = finished {
                 if now.duration_since(end) >= FINAL_GRACE {
                     session.peers.clear();
-                    if session.world.is_some() {
+                    if let Some(store) = &mut session.world {
+                        store.finish()?;
                         println!(
                             "TIMING wall_ms={:.2} save_ms={:.2}",
-                            (end.duration_since(clock) + save_time).as_secs_f64() * 1000.,
+                            (end.duration_since(clock) + save_pauses).as_secs_f64() * 1000.,
                             save_time.as_secs_f64() * 1000.
                         );
                     }
