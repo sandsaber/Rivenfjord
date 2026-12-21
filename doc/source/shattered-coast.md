@@ -154,6 +154,10 @@ This isolates motion after release. The playable demo keeps Jolt.
 The [server report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SERVER_PHYSICS.md)
 includes desktop and Galaxy A16 measurements.
 
+Standalone Jolt and Rapier run without Godot on Mac and Galaxy A16.
+The [native measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/NATIVE_PHYSICS.md)
+include serial runs and the number of steps over budget.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

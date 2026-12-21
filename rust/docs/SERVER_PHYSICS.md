@@ -1,5 +1,9 @@
 # Standalone rigid physics · stage 7a
 
+For the later comparison of **two native servers** on macOS and Android,
+see [stage 7b](NATIVE_PHYSICS.md). This page records the Godot-hosted
+Jolt baseline.
+
 Inspect the [measurements and input hashes](benchmarks/server-physics.json).
 The playable demo keeps Jolt. Use the optional Rust server when Godot is
 absent. Keep 60 Hz and start with four workers for one busy district on

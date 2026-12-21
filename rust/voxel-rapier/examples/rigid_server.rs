@@ -1,86 +1,42 @@
 //! Run a solver-independent scene without Godot. With no arguments this
 //! exercises a contact, a live excavation and a generation change.
-use serde::{Deserialize, Serialize};
-use std::time::Instant;
-use voxel_rapier::{Body, Key, Point, Server, State, HZ};
+#[path = "../../scripts/physics/replay.rs"]
+mod replay;
+use replay::{Backend, Ground, Result};
+use voxel_rapier::{Body, Key, Server, State, HZ};
 
-#[derive(Deserialize)]
-struct Ground {
-    id: u64,
-    tick: u64,
-    revision: u64,
-    origin: Point,
-    faces: Vec<Point>,
+struct Replay {
+    server: Server,
+    motion_only: bool,
 }
 
-#[derive(Deserialize)]
-struct Scene {
-    name: String,
-    steps: u64,
-    bodies: Vec<Body>,
-    terrain: Vec<Ground>,
-}
-
-#[derive(Serialize)]
-struct Trace {
-    engine: String,
-    hz: u32,
-    times_us: Vec<f64>,
-    frames: Vec<Vec<State>>,
-    contacts: usize,
-    colliders: usize,
-}
-
-fn replay(scene: Scene) -> Result<Trace, String> {
-    let mut server = Server::new(64);
-    server.replace(&[], scene.bodies)?;
-    let mut terrain = scene.terrain.into_iter().peekable();
-    let mut trace = Trace {
-        engine: format!("Rapier {}", rapier3d::VERSION),
-        hz: HZ,
-        times_us: Vec::new(),
-        frames: vec![server.states()],
-        contacts: 0,
-        colliders: 0,
-    };
-    for tick in 0..scene.steps {
-        while let Some(mesh) = terrain.next_if(|m| m.tick == tick) {
-            server.replace_terrain(mesh.id, mesh.revision, mesh.origin, mesh.faces)?;
-        }
-        let start = Instant::now();
-        let hits = server.step();
-        trace.times_us.push(start.elapsed().as_secs_f64() * 1e6);
-        trace.contacts += hits.len();
-        let states = server.states();
-        if states.iter().any(|s| {
-            s.position
-                .iter()
-                .chain(&s.rotation)
-                .chain(&s.angular)
-                .chain(&s.linear)
-                .any(|x| !x.is_finite())
-        }) {
-            return Err("non-finite solver state".into());
-        }
-        trace.frames.push(states);
+impl Backend for Replay {
+    fn install(&mut self, bodies: Vec<Body>) -> Result<()> {
+        self.server.replace(&[], bodies)?;
+        Ok(())
     }
-    if terrain.next().is_some() {
-        return Err("unordered or late terrain change".into());
+    fn terrain(&mut self, m: Ground) -> Result<()> {
+        self.server
+            .replace_terrain(m.id, m.revision, m.origin, m.faces)?;
+        Ok(())
     }
-    trace.colliders = server.collider_count();
-    println!(
-        "{} {} ticks={} bodies={} colliders={} contacts={}",
-        trace.engine,
-        scene.name,
-        server.tick(),
-        trace.frames[0].len(),
-        trace.colliders,
-        trace.contacts
-    );
-    Ok(trace)
+    fn advance(&mut self) -> Result<Option<usize>> {
+        if self.motion_only {
+            self.server.step_motion();
+            Ok(None)
+        } else {
+            Ok(Some(self.server.step().len()))
+        }
+    }
+    fn sample(&self) -> Result<Vec<State>> {
+        Ok(self.server.states())
+    }
+    fn counts(&self) -> (usize, usize) {
+        (self.server.collider_count(), 0)
+    }
 }
 
-fn demo() -> Result<(), String> {
+fn demo() -> std::result::Result<(), String> {
     let mut server = Server::new(64);
     let floor = vec![
         [-5., 0., -5.],
@@ -143,16 +99,44 @@ fn demo() -> Result<(), String> {
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => demo()?,
-        [input, output] => {
-            let scene = serde_json::from_slice(&std::fs::read(input)?)?;
-            let trace = replay(scene)?;
-            std::fs::write(output, serde_json::to_vec(&trace)?)?;
+        [input, output] | [input, output, _] => {
+            let motion_only = args.len() == 3;
+            let threads = if motion_only {
+                let n: u32 = args[2].to_str().ok_or("invalid threads")?.parse()?;
+                if n == 0 || (!cfg!(feature = "parallel") && n != 1) {
+                    return Err("invalid concurrency or missing parallel feature".into());
+                }
+                // The binary has not started the Rayon pool yet.
+                std::env::set_var("RAYON_NUM_THREADS", n.to_string());
+                n
+            } else if cfg!(feature = "parallel") {
+                std::env::var("RAYON_NUM_THREADS")
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_default()
+            } else {
+                1
+            };
+            let replay = Replay {
+                server: Server::new(64),
+                motion_only,
+            };
+            replay::replay(
+                replay,
+                format!("Rapier {}", rapier3d::VERSION),
+                HZ,
+                threads,
+                input,
+                output,
+            )?;
         }
-        _ => return Err("usage: rigid_server [scene.json trace.json]".into()),
+        _ => {
+            return Err("usage: rigid_server [scene.json trace.json [motion-only-threads]]".into())
+        }
     }
     Ok(())
 }

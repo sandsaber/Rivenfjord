@@ -1,5 +1,8 @@
 # Shattered Coast measurements
 
+For fixed-step standalone servers see the [native physics comparison](../NATIVE_PHYSICS.md),
+[shared fixtures](native-physics/fixtures.tar.xz) and [results](native-physics/results.json).
+
 The [reproduction guide](../COAST_BENCH.md) describes the workloads, validity
 checks and timers. Measurements use the real renderer and wall-clock
 intervals, uncapped or at the frame cap of a workload. A fixed simulation

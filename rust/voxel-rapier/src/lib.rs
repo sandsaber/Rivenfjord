@@ -359,6 +359,14 @@ impl Server {
         Ok(server)
     }
 
+    /// Motion-only playback for hosts that never consume gameplay hits.
+    /// Switching back to hit reporting starts fresh contact episodes.
+    pub fn step_motion(&mut self) {
+        self.world.step();
+        self.tick += 1;
+        self.touching.clear();
+    }
+
     /// Take one fixed step. Capture pre-solve point velocities (including
     /// spin) before impulses change them. Fold all manifold and shape
     /// reports for an unordered pair of owners into one physical hit.

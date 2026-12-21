@@ -17,6 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 7b compares both standalone adapters.** The [native runs](NATIVE_PHYSICS.md)
+used shared snapshots on Mac and Galaxy A16. Keep authoritative poses
+for stage 8. Jolt gave different trajectories on the two devices.
+
 **Stage 7a has a standalone physics pilot.** See the [run instructions,
 limits and measurements](SERVER_PHYSICS.md).
 The 60 Hz server runs without Godot. Stage 8 still owns transport, late
@@ -97,6 +101,7 @@ cannot complete.
 | 6.1 | Furnished, walkable interiors | Check all five stairs, damaged furniture and openings on reload, and the original motion gates. |
 | 7 | Voxel and scheduler performance | Profile each stage. A replacement must match the reference output and improve a measured budget. |
 | 7a | Standalone server physics with Rapier 3D | Stable group ownership and material mass from stages 2–3. Qualify against the same fixtures as Jolt before multiplayer integration. |
+| 7b | Standalone Jolt through Rust | Compare both native adapters on macOS and Android without a Godot host. |
 | 8 | Persistent multiplayer and release | Versioning starts with the first new state. Rehearse recovery on every schema change. |
 
 ### Next implementation checkpoint
@@ -104,7 +109,7 @@ cannot complete.
 For [stage 8](#8-persistence-networking-and-release), pair a rigid
 checkpoint with a terrain revision and a destruction generation. Save
 during a collapse, restore into a fresh server and join a second peer
-late. Retain the stage 7a comparison and the live district checks.
+late. Retain the stage 7a and 7b comparisons and the live district checks.
 
 ### Deferred mobile investigations
 
@@ -465,6 +470,14 @@ that a default core build still has no Godot or Rapier dependency. Decide
 the server tick and concurrency limits from those measurements.
 The [pilot](SERVER_PHYSICS.md) covers the standalone boundary, local restore
 and identical-input replay. Reconnect and production sizing remain open.
+
+### 7b. Standalone Jolt through Rust
+
+The [native adapter and replay](NATIVE_PHYSICS.md) cover the shared
+body description, staged replacement and terrain revisions. The
+comparison uses
+four-thread traces. Before enabling network play, connect server hits
+to damage and restore the ownership ledger alongside terrain and poses.
 
 ### 8. Persistence, networking and release
 

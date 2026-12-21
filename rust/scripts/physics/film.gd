@@ -8,6 +8,8 @@ var overlay := Control.new()
 var solver := ""
 var shot := ""
 var tick := 0
+var device := ""
+var elapsed := 0.0
 
 
 func _initialize() -> void:
@@ -23,9 +25,13 @@ func _draw() -> void:
 	panel.bg_color = Color("0d222bf2")
 	panel.set_corner_radius_all(roundi(10 * scale))
 	var name := "JOLT   /   GODOT" if solver == "jolt" else "RAPIER 3D   /   SERVER"
+	if device:
+		name = ("JOLT" if solver == "jolt" else "RAPIER 3D") + "   /   " + device + "   ·   4 threads"
 	var left := size.x * .5 - 440 * scale
 	for i in 2:
 		var line := name if i == 0 else "%s     /     %4.2f s" % [shot, tick / 60.]
+		if device and i == 1:
+			line += "     ·     360 steps in %.1f ms" % elapsed
 		var at := Vector2(left, (36 if i == 0 else 978) * scale)
 		var pt := roundi((31 if i == 0 else 26) * scale)
 		var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, pt).x
@@ -39,15 +45,21 @@ func _pose(p: Array, q: Array) -> Transform3D:
 
 func _view(i: int) -> void:
 	var camera: Camera3D = world.explorer.camera
-	if i < 360:
+	if device == "Galaxy A16" and i < 360:
+		tick = i
+		shot = "Salt tower"
+		camera.fov = 55
+		var t := smoothstep(0., 360., i)
+		world.explorer.place(Vector3(-20 + 6*t, 57 - 9*t, -73 + 3*t), Vector3(-44 + 12*t*t, 39 - 2*t, -44))
+	elif i < 360:
 		tick = i
 		shot = "Salt tower"
 		camera.fov = 56
 		var t := smoothstep(0., 360., i)
-		world.explorer.place(Vector3(-29 + 4*t, 49 - 5*t, -3 - 3*t), Vector3(-45 + 17*t*t, 39 - 4*t, -44))
+		world.explorer.place(Vector3(-29 + 4*t, 49 - 5*t, -3 - 3*t), Vector3(-45 + (17*t if device else 17*t*t), 39 - 4*t, -44))
 	elif i < 540:
 		tick = i - 360
-		shot = "Watch tower  ·  Inside"
+		shot = "Watch tower" if device else "Watch tower  ·  Inside"
 		camera.fov = 76
 		world.explorer.place(Vector3(-66.45, 29.66, -53.88), Vector3(-68.74, 28.95, -52.38))
 	else:
@@ -66,8 +78,20 @@ func _run() -> void:
 	solver = args[1]
 	var path := args[0].path_join("ten")
 	var visual: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + ".visual.json"))
-	var scene: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + ".json"))
+	var native := args.size() >= 4 and args[3] != "preview"
+	var scene_path := args[0].path_join("inputs/ten") if native else path
+	var scene: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(scene_path + ".json"))
 	var trace: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + "-" + solver + "-4.json"))
+	var mobile: Dictionary
+	if native:
+		mobile = JSON.parse_string(FileAccess.get_file_as_string(args[3].path_join("ten-" + solver + "-4.json")))
+		for run in [trace, mobile]:
+			if not run.engine.to_lower().begins_with(solver) or run.threads != 4 or run.frames.size() != 361 or run.times_us.size() != 360:
+				push_error("Expected a complete native trace")
+				quit(2)
+				return
+		device = "Mac M5 Pro"
+		elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
 	world = World.instantiate()
 	world.set_meta("test_controls", true)
 	world.args = PackedStringArray(["--profile=high"])
@@ -123,9 +147,14 @@ func _run() -> void:
 			var node = nodes[visual.sources[str(int(member.key.id))]]
 			parts.append([node, _pose(member.offset, member.rotation)])
 		models[int(host.key.id)] = parts
-	var stride := 30 if args.size() == 4 else 1
-	for i in range(0, 720, stride):
-		_view(i)
+	var stride := 30 if args.has("preview") else 1
+	var count := 1080 if native else 720
+	for i in range(0, count, stride):
+		if native and i == 360:
+			device = "Galaxy A16"
+			trace = mobile
+			elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
+		_view(i - 360 if native and i >= 360 else i)
 		for state in trace.frames[tick]:
 			var pose := _pose(state.position, state.rotation)
 			for pair in models[int(state.key.id)]:
@@ -133,7 +162,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		var frame := root.get_texture().get_image()
 		if i == 0:
-			print("CAPTURE frames=720 size=", frame.get_size(), " first_draw=", Engine.get_frames_drawn())
+			print("CAPTURE frames=", count, " size=", frame.get_size(), " first_draw=", Engine.get_frames_drawn())
 		if frame.save_jpg(args[2].path_join("%04d.jpg" % i), .96) != OK:
 			world.stop(1)
 			return
