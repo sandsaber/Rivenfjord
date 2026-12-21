@@ -17,6 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 8.2 connects a Mac and Galaxy A16 to one live Jolt server.**
+The [session and recordings](LIVE_CASTLE.md) include a second run from
+the stage 8.1 checkpoint. The phone joined while Salt was falling.
+
 **Stage 8.1 resumes a castle collapse in a fresh Jolt server.**
 The [restart test](CASTLE_RESTART.md) covers atomic replacement, member
 damage and a continuous handoff. The later path diverges from a run
@@ -113,8 +117,9 @@ cannot complete.
 
 ### Next implementation checkpoint
 
-For stage 8.2, join a second peer after the checkpoint, transmit ownership
-before poses and reject late events from retired generations. Keep the
+For stage 8.3, measure delay and bandwidth with controlled jitter,
+track the age of the last displayed snapshot and test recovery after a
+slow peer reconnects. Keep the [live comparison](LIVE_CASTLE.md), the
 [restart check](CASTLE_RESTART.md) and live district regressions.
 
 ### Deferred mobile investigations
@@ -490,6 +495,13 @@ four-thread traces.
 The native server restores the bounded collision world and the district
 together. Persisting a live, unbounded paging world and in-flight work
 remains open.
+
+### 8.2. Authoritative multiplayer
+
+The [local server and client checks](LIVE_CASTLE.md) cover a fixed
+castle scene with a validated release and push, 20 Hz snapshots and
+late join.
+General replication of edits that change body ownership is still open.
 
 ### 8. Persistence, networking and release
 

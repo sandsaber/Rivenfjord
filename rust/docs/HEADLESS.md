@@ -21,6 +21,10 @@ Run `cargo run --locked --release -p voxel-rapier --example rigid_server`
 from `rust/`. The two-peer terrain example below has no rigid transport.
 The playable Godot demo still uses Jolt.
 
+For two real TCP clients use the [live castle server](LIVE_CASTLE.md).
+It accepts player requests and publishes authoritative body states,
+including a snapshot for a peer joining after a restart.
+
 ## The example
 
 ```sh

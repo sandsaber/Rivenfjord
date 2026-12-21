@@ -1,0 +1,49 @@
+extends SceneTree
+## Exercise stale, corrupt and incomplete messages without starting a renderer.
+const Replica = preload("res://tools/castle_replica.gd")
+const ROTATION = [0, 0, 0, 1]
+var failed := false
+
+
+func _check(value: bool, label: String) -> void:
+	if not value:
+		printerr("REPLICA FAIL ", label)
+		failed = true
+
+
+func _submit(replica, epoch: int, tick: int, generation: int, corrupt := false, twice := false) -> bool:
+	var state := {"key":{"id":1, "generation":generation}, "tick":tick, "position":[0, tick, 0], "rotation":ROTATION}
+	var states := [state]
+	if twice:
+		states.append(state)
+	var bytes := JSON.stringify(states).to_utf8_buffer()
+	var crc: int = replica.checksum(bytes)
+	var packet := {"type":"frame", "states":states, "hash":"%08x" % (crc ^ int(corrupt)),
+		"epoch":epoch, "tick":tick, "peers":2, "damage":0}
+	var line := JSON.stringify(packet)
+	return replica.accept(JSON.parse_string(line), line)
+
+
+func _initialize() -> void:
+	var replica := Replica.new()
+	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
+	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}
+	var message := {"type":"welcome", "peer":1, "epoch":8, "owners":[owner], "visual_crc":17}
+	var sources := {"5":"Salt"}
+	_check(replica.checksum("123456789".to_utf8_buffer()) == 0xe3069283, "CRC-32C")
+	_check(not _submit(replica,8,90,2), "pose before ownership")
+	_check(not replica.welcome(message,sources,18), "wrong art")
+	_check(not replica.welcome(message,{"5":"Salt", "6":"Gate"},17), "lost owner")
+	_check(replica.welcome(message,sources,17), "join")
+	_check(not replica.welcome(message,sources,17), "duplicate join")
+	_check(_submit(replica,8,422,2), "current late snapshot")
+	_check(not _submit(replica,7,423,2), "stale session")
+	_check(not _submit(replica,8,423,1), "retired generation")
+	_check(not _submit(replica,8,423,2,true), "corruption")
+	_check(not _submit(replica,8,423,2,false,true), "duplicate body")
+	_check(not _submit(replica,8,422,2), "duplicate tick")
+	_check(not _submit(replica,8,421,2), "out of order")
+	_check(replica.tick == 422 and replica.poses[1].origin.y == 422, "atomic rejection")
+	_check(_submit(replica,8,423,2) and replica.received == 2, "next frame")
+	print("REPLICA ", "FAIL" if failed else "PASS")
+	quit(int(failed))

@@ -409,7 +409,10 @@ when collision demand changes.
 ## Known deferred / out-of-scope features
 
 Terrain GPU generation, detail normal maps, SQLite, the upstream multipass
-callbacks and networked rigid replication remain deferred. The
+callbacks and general-purpose networked rigid replication remain deferred.
+The [live castle](rust/docs/LIVE_CASTLE.md) uses a local Jolt authority
+with fixed ownership. Test it with `python3 scripts/physics/check_live.py`
+and an extracted fixture directory from `rust/`. The
 [standalone Rapier pilot](rust/docs/SERVER_PHYSICS.md) is a separate
 workspace package outside the default build. The [native Jolt comparison](rust/docs/NATIVE_PHYSICS.md)
 uses a separate workspace. Run `cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml`

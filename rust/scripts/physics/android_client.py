@@ -1,0 +1,66 @@
+"""Export an isolated live client using the demo's Android build tooling."""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import zipfile
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+bench = runpy.run_path(str(SCRIPTS/"benchmark-android.py"))
+ROOT = bench["ROOT"]
+PACKAGE = "org.rivenfjord.castle.live82"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("visual", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
+    parser.add_argument("--auto-cut", action="store_true")
+    parser.add_argument("--record", action="store_true")
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error("Choose a new APK path")
+    setup = SimpleNamespace(
+        demo=ROOT/"demo", package=PACKAGE, template=None, godot=args.godot,
+        library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
+        keystore=Path(os.environ.get("RV_ANDROID_KEYSTORE", Path.home()/".android/debug.keystore")),
+        keystore_alias=os.environ.get("RV_ANDROID_KEYSTORE_ALIAS", "androiddebugkey"),
+        password=os.environ.get("RV_ANDROID_KEYSTORE_PASSWORD", "android"))
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        demo, _ = bench["materialize"](setup, folder)
+        shutil.copyfile(args.visual, demo/"restart.visual.json")
+        project = demo/"project.godot"
+        config = project.read_text().replace("res://world.tscn", "res://tools/castle_client.tscn")
+        config = config.replace('stretch/mode="canvas_items"', 'stretch/mode="viewport"')
+        config = config.replace("viewport_width=1920", "viewport_width=1280")
+        config = config.replace("viewport_height=1080", "viewport_height=720")
+        project.write_text(config)
+        preset = demo/"export_presets.cfg"
+        config = bench["setting"](preset.read_text(), "permissions/internet", "true")
+        config = bench["setting"](config, "package/name", "Rivenfjord Live")
+        config = bench["setting"](config, "include_filter", "i18n/OFL.txt,restart.visual.json", "preset.0")
+        preset.write_text(config)
+        subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
+        extra = ["--peer=A16"]
+        if args.auto_cut:
+            extra.append("--auto-cut")
+        if args.record:
+            extra.append("--film-port=42822")
+        bench["export"](setup, demo, folder/"export.log", extra)
+        with zipfile.ZipFile(folder/"rivenfjord.apk") as apk:
+            if apk.read("assets/restart.visual.json") != args.visual.read_bytes():
+                raise RuntimeError("District changed during export")
+        shutil.copyfile(folder/"rivenfjord.apk", args.output)
+        print("Exported", PACKAGE, args.output)
+
+
+if __name__ == "__main__":
+    main()

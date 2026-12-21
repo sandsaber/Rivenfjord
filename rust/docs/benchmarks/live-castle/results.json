@@ -1,0 +1,60 @@
+{
+  "ready.json": "7a9b765dab8bcc57ae9e7fb4499fbb49344b92fd0ce6ac07568ebebe6f58dbd6",
+  "restart.visual.json": "bd08803be9e8165da42f1b1b3f5bc47de0550bf25fe74ec3c4c210a625656d81",
+  "live": {
+    "frames": {
+      "Mac": 425,
+      "A16": 261
+    },
+    "samples": 385,
+    "receipts": {
+      "joined": {
+        "Mac": 0,
+        "A16": 0
+      },
+      "pairs": 261,
+      "final_crc32c": "79a44d40"
+    },
+    "fps": 30,
+    "tick_gap": [
+      1,
+      6,
+      10
+    ],
+    "session": "LISTENING port=42821 epoch=1797878453003 owners=25 members=60",
+    "server": "LIVE ticks=780 elapsed_ms=13001.58 joins=2 acks=522 damage=17 pushed=false",
+    "gpu": "GPU Mali-G68 800x900",
+    "clients": {
+      "Mac": 261,
+      "A16": 261
+    }
+  },
+  "late": {
+    "frames": {
+      "Mac": 276,
+      "A16": 121
+    },
+    "samples": 176,
+    "receipts": {
+      "joined": {
+        "Mac": 300,
+        "A16": 422
+      },
+      "pairs": 120,
+      "final_crc32c": "2aad3fb5"
+    },
+    "fps": 30,
+    "tick_gap": [
+      1,
+      3,
+      7
+    ],
+    "session": "LISTENING port=42821 epoch=1797878584273 owners=25 members=60",
+    "server": "LIVE ticks=780 elapsed_ms=8000.81 joins=2 acks=282 damage=18 pushed=false",
+    "gpu": "GPU Mali-G68 800x900",
+    "clients": {
+      "Mac": 161,
+      "A16": 121
+    }
+  }
+}

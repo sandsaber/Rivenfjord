@@ -103,3 +103,25 @@ fn filtering_retains_only_whole_triangles_and_rejects_bad_input() -> Result<()> 
     assert!(filter_mesh(&mut faces).is_err());
     Ok(())
 }
+
+#[test]
+fn host_push_validates_generation_and_bounds_the_velocity_change() -> Result<()> {
+    let mut server = Server::new(1, 1)?;
+    let body = cube(1);
+    let key = body.key;
+    server.replace(&[], vec![body])?;
+    assert!(!server.push_host(Key {
+        id: 2,
+        generation: 1
+    })?);
+    assert!(!server.push_host(Key {
+        id: 1,
+        generation: 2
+    })?);
+    assert_eq!(server.states()?[0].linear, [0.; 3]);
+    assert!(server.push_host(key)?);
+    let linear = server.states()?[0].linear;
+    assert!((linear[0] - 0.75).abs() < 0.001);
+    assert_eq!(linear[1..], [0., 0.]);
+    Ok(())
+}

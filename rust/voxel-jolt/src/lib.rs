@@ -338,6 +338,21 @@ impl Server {
             })
             .collect()
     }
+
+    /// Apply a server-chosen horizontal impulse to a current host. The mass
+    /// scaling limits the velocity change to 0.75 m/s regardless of host size.
+    pub fn push_host(&mut self, key: Key) -> Result<bool> {
+        let Some(active) = self.bodies.get(&key.id) else {
+            return Ok(false);
+        };
+        if active.spec.key != key || self.faulted {
+            return Ok(false);
+        }
+        self.world
+            .body_mut(active.handle)?
+            .add_impulse([active.spec.mass * 0.75, 0., 0.].into())?;
+        Ok(true)
+    }
 }
 
 fn cook_mesh(faces: &[Point]) -> Result<(Shape, oxijolt::DroppedTriangles)> {

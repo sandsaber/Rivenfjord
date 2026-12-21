@@ -63,7 +63,9 @@ now share a display pose with their trim and signal overload before failure.
 moving fragments. [Stage 6.1](rust/docs/INTERIORS.md) opens the five towers
 and furnishes the cabin and hall. [Stage 7](rust/docs/MOTION_LATENCY.md)
 measures first motion during flight and requests terrain collision early
-for a foundation under sustained aim. Stage 8.2 covers multiplayer and late join.
+for a foundation under sustained aim. [Stage 8.2](rust/docs/LIVE_CASTLE.md)
+connects two clients to one Jolt authority and supports joining during
+a restored collapse. Stage 8.3 covers network performance and recovery.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

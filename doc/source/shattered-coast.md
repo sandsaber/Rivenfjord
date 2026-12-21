@@ -163,6 +163,11 @@ change while the clock holds at tick 300 for two seconds. The new server
 continues from the saved poses and velocities. The [recovery report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_RESTART.md)
 compares the next step and later landings with an uninterrupted run.
 
+The phone requests the release. Both clients follow the same Jolt server.
+In the second test the Mac resumes
+at tick 300 and the phone joins at tick 422. See [multiplayer](multiplayer.md#live-castle)
+for capture and transport details.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

@@ -1,0 +1,500 @@
+//! A loopback-only live session. Jolt, command validation and socket pumping
+//! share one owner. Nonblocking I/O cannot hold up the physics clock.
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use voxel_core::destruction::rigid::{Key, Point, Quaternion, State};
+use voxel_core::streams::region::checksum::crc32c;
+use voxel_jolt::{Result, Server, HZ};
+
+const END_TICK: u64 = 780;
+const MAX_PEERS: usize = 8;
+const MAX_COMMAND: usize = 1024;
+const MAX_PENDING: usize = 256 * 1024;
+const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+const LOBBY_TIMEOUT: Duration = Duration::from_secs(300);
+const FINAL_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Serialize)]
+struct Member {
+    id: u64,
+    generation: u32,
+    offset: Point,
+    rotation: Quaternion,
+}
+
+#[derive(Serialize)]
+struct Owner {
+    key: Key,
+    position: Point,
+    rotation: Quaternion,
+    members: Vec<Member>,
+}
+
+#[derive(Serialize)]
+struct Frame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    epoch: u64,
+    tick: u64,
+    peers: usize,
+    states: &'a [State],
+    damage: usize,
+    hash: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Join { name: String },
+    Collapse { seq: u64 },
+    Push { seq: u64, id: u64, generation: u32 },
+    Ack { tick: u64, hash: String },
+}
+
+fn line(value: &impl Serialize) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+struct Peer {
+    stream: TcpStream,
+    id: u64,
+    connected: Instant,
+    name: Option<String>,
+    seq: u64,
+    input: Vec<u8>,
+    output: VecDeque<Vec<u8>>,
+    pending: usize,
+    offset: usize,
+    receipts: BTreeMap<u64, String>,
+}
+
+impl Peer {
+    fn new(stream: TcpStream, id: u64) -> io::Result<Self> {
+        stream.set_nonblocking(true)?;
+        stream.set_nodelay(true)?;
+        Ok(Self {
+            stream,
+            id,
+            connected: Instant::now(),
+            name: None,
+            seq: 0,
+            input: Vec::new(),
+            output: VecDeque::new(),
+            pending: 0,
+            offset: 0,
+            receipts: BTreeMap::new(),
+        })
+    }
+
+    fn receive(&mut self) -> io::Result<Vec<Vec<u8>>> {
+        let mut buffer = [0; 4096];
+        match self.stream.read(&mut buffer) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => self.input.extend_from_slice(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
+        let mut commands = Vec::new();
+        while let Some(end) = self.input.iter().position(|&b| b == b'\n') {
+            if end > MAX_COMMAND {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            commands.push(self.input.drain(..=end).collect());
+        }
+        if self.input.len() > MAX_COMMAND {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(commands)
+    }
+
+    fn queue(&mut self, bytes: &[u8]) -> bool {
+        if self.pending + bytes.len() > MAX_PENDING {
+            return false;
+        }
+        self.pending += bytes.len();
+        self.output.push_back(bytes.to_vec());
+        true
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        while let Some(front) = self.output.front() {
+            match self.stream.write(&front[self.offset..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    self.pending -= n;
+                    self.offset += n;
+                    if self.offset == front.len() {
+                        self.offset = 0;
+                        self.output.pop_front();
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    fn reject(&self, reason: &str) {
+        println!("REJECT peer={} reason={reason}", self.id);
+    }
+
+    fn fresh(&mut self, seq: u64) -> bool {
+        if self.name.is_none() || seq <= self.seq {
+            self.reject("unjoined or stale sequence");
+            return false;
+        }
+        self.seq = seq;
+        true
+    }
+}
+
+struct Session {
+    server: Server,
+    peers: Vec<Peer>,
+    epoch: u64,
+    visual_crc: u32,
+    owners: Vec<Owner>,
+    clock: Option<Instant>,
+    pushed: bool,
+    pending_push: Option<Key>,
+    joins: u64,
+    acks: u64,
+}
+
+impl Session {
+    fn joined(&self) -> usize {
+        self.peers.iter().filter(|p| p.name.is_some()).count()
+    }
+
+    fn broadcast(&mut self, bytes: &[u8]) {
+        self.peers
+            .retain_mut(|p| p.name.is_none() || p.queue(bytes));
+    }
+
+    fn lobby(&mut self) -> Result<()> {
+        self.broadcast(&line(&json!({"type":"lobby", "epoch":self.epoch,
+            "peers":self.joined(), "tick":0}))?);
+        Ok(())
+    }
+
+    fn frame(&mut self, only: Option<u64>) -> Result<()> {
+        let states = self.server.states()?;
+        let tick = self.server.tick();
+        let hash = format!("{:08x}", crc32c(&serde_json::to_vec(&states)?));
+        let bytes = line(&Frame {
+            kind: "frame",
+            epoch: self.epoch,
+            tick,
+            peers: self.joined(),
+            states: &states,
+            damage: self.server.damage().count(),
+            hash: &hash,
+        })?;
+        self.peers.retain_mut(|p| {
+            if p.name.is_none() || only.is_some_and(|id| id != p.id) {
+                return true;
+            }
+            if !p.queue(&bytes) {
+                return false;
+            }
+            p.receipts.insert(tick, hash.clone());
+            true
+        });
+        Ok(())
+    }
+
+    fn join(&mut self, index: usize, name: String) -> Result<()> {
+        let p = &mut self.peers[index];
+        if p.name.is_some()
+            || name.trim().is_empty()
+            || name.len() > 32
+            || name.chars().any(|c| c.is_control())
+        {
+            p.reject("invalid join");
+            return Ok(());
+        }
+        let id = p.id;
+        // A restored collapse continues when its first client arrives.
+        // A fresh world stays in the lobby until a player triggers a two-peer release.
+        if self.clock.is_none() && self.server.tick() > 0 {
+            self.clock = Some(Instant::now());
+        }
+        if !p.queue(&line(
+            &json!({"type":"welcome", "peer":id, "epoch":self.epoch,
+            "tick":self.server.tick(), "running":self.clock.is_some(), "visual_crc":self.visual_crc,
+            "owners":self.owners}),
+        )?) {
+            self.peers.remove(index);
+            return Ok(());
+        }
+        println!("JOIN peer={id} name={name:?} tick={}", self.server.tick());
+        p.name = Some(name);
+        self.joins += 1;
+        if self.clock.is_some() {
+            self.frame(Some(id))?;
+        } else {
+            self.lobby()?;
+        }
+        Ok(())
+    }
+
+    fn command(&mut self, id: u64, bytes: &[u8]) -> Result<()> {
+        let Some(index) = self.peers.iter().position(|p| p.id == id) else {
+            return Ok(());
+        };
+        let joined = self.joined();
+        let p = &mut self.peers[index];
+        let Ok(cmd) = serde_json::from_slice::<Command>(bytes) else {
+            p.reject("malformed command");
+            return Ok(());
+        };
+        match cmd {
+            Command::Join { name } => self.join(index, name)?,
+            Command::Collapse { seq } => {
+                if p.fresh(seq) {
+                    if joined < 2 || self.clock.is_some() {
+                        p.reject("collapse requires two lobby peers and an unused session");
+                    } else {
+                        println!(
+                            "COLLAPSE peer={id} name={:?} seq={seq}",
+                            p.name.as_deref().unwrap_or("")
+                        );
+                        self.clock = Some(Instant::now());
+                        self.frame(None)?;
+                    }
+                }
+            }
+            Command::Push {
+                seq,
+                id: body,
+                generation,
+            } => {
+                let key = Key {
+                    id: body,
+                    generation,
+                };
+                if p.fresh(seq) {
+                    if self.clock.is_none()
+                        || self.server.tick() == END_TICK
+                        || self.pushed
+                        || !self.owners.iter().any(|owner| owner.key == key)
+                    {
+                        p.reject(
+                            "push requires an unused command and current host in a running session",
+                        );
+                    } else {
+                        self.pushed = true;
+                        self.pending_push = Some(key);
+                        println!("PUSH peer={id} name={:?} seq={seq} id={body} generation={generation} tick={}", p.name.as_deref().unwrap_or(""), self.server.tick());
+                    }
+                }
+            }
+            Command::Ack { tick, hash } => {
+                if p.receipts.get(&tick).is_some_and(|sent| sent == &hash) {
+                    p.receipts.remove(&tick);
+                    self.acks += 1;
+                    println!(
+                        "ACK peer={id} name={:?} tick={tick} hash={hash}",
+                        p.name.as_deref().unwrap_or("")
+                    );
+                } else {
+                    p.reject("unknown, duplicate or mismatched receipt");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<()> {
+        let mut commands = Vec::new();
+        self.peers.retain_mut(|p| {
+            if p.name.is_none() && p.connected.elapsed() > JOIN_TIMEOUT {
+                return false;
+            }
+            match p.receive() {
+                Ok(lines) => {
+                    commands.extend(lines.into_iter().map(|line| (p.id, line)));
+                    true
+                }
+                Err(_) => {
+                    println!("LEAVE peer={}", p.id);
+                    false
+                }
+            }
+        });
+        for (id, command) in commands {
+            self.command(id, &command)?;
+        }
+        self.peers.retain_mut(|p| p.flush().is_ok());
+        Ok(())
+    }
+}
+
+pub(super) fn serve(server: Server, visual_crc: u32, port: u16) -> Result<()> {
+    let start_tick = server.tick();
+    if start_tick >= END_TICK {
+        return Err("castle session already ended".into());
+    }
+    let mut owners: Vec<_> = server
+        .snapshot_bodies()?
+        .into_iter()
+        .map(|body| Owner {
+            key: body.key,
+            position: body.position,
+            rotation: body.rotation,
+            members: body
+                .members
+                .into_iter()
+                .map(|m| Member {
+                    id: m.key.id,
+                    generation: m.key.generation,
+                    offset: m.offset,
+                    rotation: m.rotation,
+                })
+                .collect(),
+        })
+        .collect();
+    owners.sort_by_key(|owner| owner.key);
+    let members = owners
+        .iter()
+        .map(|owner| owner.members.len())
+        .sum::<usize>();
+    let epoch = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    println!(
+        "LISTENING port={} epoch={epoch} owners={} members={members}",
+        listener.local_addr()?.port(),
+        owners.len()
+    );
+    let mut session = Session {
+        server,
+        peers: Vec::new(),
+        epoch,
+        visual_crc,
+        owners,
+        clock: None,
+        pushed: false,
+        pending_push: None,
+        joins: 0,
+        acks: 0,
+    };
+    let mut next_id = 1;
+    let start = Instant::now();
+    let mut next_lobby = start;
+    let mut finished = None;
+    loop {
+        for _ in 0..MAX_PEERS {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if session.peers.len() < MAX_PEERS {
+                        if let Ok(peer) = Peer::new(stream, next_id) {
+                            session.peers.push(peer);
+                            next_id += 1;
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        session.poll()?;
+        let now = Instant::now();
+        if let Some(clock) = session.clock {
+            let tick = session.server.tick();
+            if tick < END_TICK {
+                let deadline =
+                    clock + Duration::from_secs_f64((tick + 1 - start_tick) as f64 / HZ as f64);
+                if now >= deadline {
+                    if let Some(key) = session.pending_push.take() {
+                        if !session.server.push_host(key)? {
+                            return Err("lost selected host".into());
+                        }
+                    }
+                    session.server.step()?;
+                    if session.server.tick().is_multiple_of(3) {
+                        session.frame(None)?;
+                    }
+                    if session.server.tick() == END_TICK {
+                        finished = Some(Instant::now());
+                    }
+                    continue;
+                }
+            } else if let Some(end) = finished {
+                if now.duration_since(end) >= FINAL_GRACE {
+                    println!("LIVE ticks={END_TICK} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",
+                        end.duration_since(clock).as_secs_f64() * 1000., session.joins,
+                        session.acks, session.server.damage().count(), session.pushed);
+                    return Ok(());
+                }
+            }
+        } else {
+            if now.duration_since(start) >= LOBBY_TIMEOUT {
+                return Err("timed out waiting for collapse".into());
+            }
+            if now >= next_lobby {
+                session.lobby()?;
+                next_lobby = now + Duration::from_millis(100);
+            }
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_do_not_accept_poses_or_client_impulses() {
+        for invalid in [
+            r#"{"type":"pose","position":[0,0,0]}"#,
+            r#"{"type":"push","seq":2,"id":1,"generation":1,"impulse":[100,0,0]}"#,
+            r#"{"type":"collapse","seq":-1}"#,
+        ] {
+            assert!(serde_json::from_str::<Command>(invalid).is_err());
+        }
+        assert!(serde_json::from_str::<Command>(r#"{"type":"collapse","seq":1}"#).is_ok());
+    }
+
+    #[test]
+    fn frame_hash_covers_the_exact_states_bytes() -> Result<()> {
+        let states = [State {
+            key: Key {
+                id: 1,
+                generation: 1,
+            },
+            tick: 3,
+            position: [1.234567, -0.02, 0.],
+            rotation: [0., 0., 0., 1.],
+            linear: [0.; 3],
+            angular: [0.; 3],
+            sleeping: true,
+        }];
+        let hash = format!("{:08x}", crc32c(&serde_json::to_vec(&states)?));
+        let wire = String::from_utf8(line(&Frame {
+            kind: "frame",
+            epoch: 1,
+            tick: 3,
+            peers: 2,
+            states: &states,
+            damage: 0,
+            hash: &hash,
+        })?)?;
+        let start = wire.find('[').ok_or("missing states")?;
+        let end = wire.rfind(']').ok_or("missing states")? + 1;
+        assert_eq!(
+            hash,
+            format!("{:08x}", crc32c(&wire.as_bytes()[start..end]))
+        );
+        Ok(())
+    }
+}

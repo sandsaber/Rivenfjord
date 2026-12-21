@@ -9,6 +9,18 @@ A [standalone Rust host](setup/standalone.md) can use `ReplicationServer`
 and `ReplicationClient` directly. They handle block snapshots. The example
 uses two in-process recipients. A networked game supplies the transport.
 
+## Live castle
+
+Mac and Galaxy A16 can join before the collapse or after a restart.
+A separate Rust server simulates Jolt at 60 Hz and publishes the current
+poses of 25 rigid bodies at 20 Hz. Clients request the cut and can request
+one push. The server validates both actions and chooses the impulse.
+
+The Mac renders in Godot. The A16 uses an offscreen Android viewer
+with four fixed backgrounds and live 3D geometry. The tests use
+USB port forwarding. The [run guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_CASTLE.md)
+covers the local TCP protocol, its limits and the verified inputs.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server

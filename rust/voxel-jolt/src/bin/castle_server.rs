@@ -9,6 +9,9 @@ use voxel_core::destruction::rigid::{Body, Key, Point, State};
 use voxel_core::streams::region::checksum::crc32c;
 use voxel_jolt::{Damage, Result, Server, HZ};
 
+#[path = "castle_server/live.rs"]
+mod live;
+
 #[derive(Deserialize)]
 struct Ground {
     id: u64,
@@ -137,36 +140,59 @@ fn shore(server: &mut Server) -> Result<()> {
     Err("Fjord did not settle before loading the castle".into())
 }
 
+fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, u32)> {
+    let scene: Scene = serde_json::from_slice(&std::fs::read(scene)?)?;
+    let district_bytes = std::fs::read(district)?;
+    let district_crc = crc32c(&district_bytes);
+    let district = serde_json::from_slice(&district_bytes)?;
+    if scene.name != "restart" {
+        return Err("export the restart fixture without cropped terrain".into());
+    }
+    let mut server = Server::new(64, 4)?;
+    server.enable_damage();
+    server.replace(&[], scene.bodies)?;
+    shore(&mut server)?;
+    let skipped = server.dropped_triangles();
+    // The upper half of the ID space belongs to the fixed district.
+    for g in scene.terrain {
+        if g.tick != 0 || g.id >= (1 << 63) {
+            return Err("expected a static castle snapshot".into());
+        }
+        server.replace_terrain(g.id | (1 << 63), g.revision, g.origin, g.faces)?;
+    }
+    if server.dropped_triangles() != skipped {
+        return Err("unexpected lost district triangles".into());
+    }
+    Ok((server, district, district_crc))
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-save save.rvj district.json port";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
                 return Err("save and trace paths must differ".into());
             }
-            let scene: Scene = serde_json::from_slice(&std::fs::read(scene)?)?;
-            let district: Value = serde_json::from_slice(&std::fs::read(district)?)?;
-            if scene.name != "restart" {
-                return Err("export the restart fixture without cropped terrain".into());
-            }
-            let mut s = Server::new(64, 4)?;
-            s.enable_damage();
-            s.replace(&[], scene.bodies)?;
-            shore(&mut s)?;
-            let skipped = s.dropped_triangles();
-            // The upper half of the ID space belongs to the fixed district.
-            for g in scene.terrain {
-                if g.tick != 0 || g.id >= (1 << 63) {
-                    return Err("expected a static castle snapshot".into());
-                }
-                s.replace_terrain(g.id | (1 << 63), g.revision, g.origin, g.faces)?;
-            }
-            if s.dropped_triangles() != skipped {
-                return Err("unexpected lost district triangles".into());
-            }
+            let (s, district, _) = load_fixture(Path::new(scene), Path::new(district))?;
             (s, district, end, Some(save), output)
+        }
+        [cmd, path, visual, port] if cmd == "serve-save" => {
+            let port = port.to_str().ok_or("invalid port")?.parse()?;
+            let (s, district) = Server::load(Path::new(path), 4)?;
+            let art = std::fs::read(visual)?;
+            if s.tick() == 0 || serde_json::from_slice::<Value>(&art)? != district {
+                return Err("expected a matching in-flight castle checkpoint".into());
+            }
+            inventory(&s, &district)?;
+            return live::serve(s, crc32c(&art), port);
+        }
+        [cmd, scene, district, port] if cmd == "serve" => {
+            let port = port.to_str().ok_or("invalid port")?.parse()?;
+            let (s, district, crc) = load_fixture(Path::new(scene), Path::new(district))?;
+            inventory(&s, &district)?;
+            return live::serve(s, crc, port);
         }
         [cmd, path, end, output] if cmd == "resume" => {
             if path == output {

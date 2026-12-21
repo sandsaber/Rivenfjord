@@ -1,5 +1,7 @@
 # Cold restart during a castle collapse · stage 8.1
 
+[Stage 8.2](LIVE_CASTLE.md) adds multiplayer and late join to this fixture.
+
 Inspect the [recorded boundary checks](benchmarks/server-restart.json).
 The standalone server runs Jolt at 60 Hz. Godot exports the initial
 district and later renders the recorded poses. Neither server process
