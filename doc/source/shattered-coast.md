@@ -158,6 +158,11 @@ Standalone Jolt and Rapier run without Godot on Mac and Galaxy A16.
 The [native measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/NATIVE_PHYSICS.md)
 include serial runs and the number of steps over budget.
 
+At five seconds the first process saves and exits. Watch the process ID
+change while the clock holds at tick 300 for two seconds. The new server
+continues from the saved poses and velocities. The [recovery report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_RESTART.md)
+compares the next step and later landings with an uninterrupted run.
+
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the

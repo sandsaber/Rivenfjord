@@ -92,6 +92,22 @@ func _run() -> void:
 				return
 		device = "Mac M5 Pro"
 		elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
+	if not await _setup_district(visual, scene):
+		return
+	var stride := 30 if args.has("preview") else 1
+	var count := 1080 if native else 720
+	for i in range(0, count, stride):
+		if native and i == 360:
+			device = "Galaxy A16"
+			trace = mobile
+			elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
+		_view(i - 360 if native and i >= 360 else i)
+		if not await _render(trace.frames[tick], args[2], i, count):
+			return
+	world.stop(0)
+
+
+func _setup_district(visual: Dictionary, scene: Dictionary) -> bool:
 	world = World.instantiate()
 	world.set_meta("test_controls", true)
 	world.args = PackedStringArray(["--profile=high"])
@@ -115,7 +131,7 @@ func _run() -> void:
 	if not fort.restore(visual.save):
 		push_error("Restore rejected")
 		world.stop(1)
-		return
+		return false
 	while fort.is_busy() and Time.get_ticks_msec() < deadline:
 		await process_frame
 	fort.process_mode = Node.PROCESS_MODE_DISABLED
@@ -135,36 +151,32 @@ func _run() -> void:
 		if not model.get_child_count() or nodes.has(body.source_id):
 			push_error("Invalid visual " + body.source_id)
 			world.stop(1)
-			return
+			return false
 		nodes[body.source_id] = model
 	if nodes.size() != visual.sources.size() or fort.is_busy():
 		push_error("Incomplete scenery %d of %d" % [nodes.size(), visual.sources.size()])
 		world.stop(1)
-		return
+		return false
 	for host in scene.bodies:
 		var parts := []
 		for member in host.members:
 			var node = nodes[visual.sources[str(int(member.key.id))]]
 			parts.append([node, _pose(member.offset, member.rotation)])
 		models[int(host.key.id)] = parts
-	var stride := 30 if args.has("preview") else 1
-	var count := 1080 if native else 720
-	for i in range(0, count, stride):
-		if native and i == 360:
-			device = "Galaxy A16"
-			trace = mobile
-			elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
-		_view(i - 360 if native and i >= 360 else i)
-		for state in trace.frames[tick]:
-			var pose := _pose(state.position, state.rotation)
-			for pair in models[int(state.key.id)]:
-				pair[0].global_transform = pose * pair[1]
-		await RenderingServer.frame_post_draw
-		var frame := root.get_texture().get_image()
-		if i == 0:
-			print("CAPTURE frames=", count, " size=", frame.get_size(), " first_draw=", Engine.get_frames_drawn())
-		if frame.save_jpg(args[2].path_join("%04d.jpg" % i), .96) != OK:
-			world.stop(1)
-			return
-		await process_frame
-	world.stop(0)
+	return true
+
+
+func _render(states: Array, folder: String, i: int, count: int) -> bool:
+	for state in states:
+		var pose := _pose(state.position, state.rotation)
+		for pair in models[int(state.key.id)]:
+			pair[0].global_transform = pose * pair[1]
+	await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	if i == 0:
+		print("CAPTURE frames=", count, " size=", frame.get_size(), " first_draw=", Engine.get_frames_drawn())
+	if frame.save_jpg(folder.path_join("%04d.jpg" % i), .96) != OK:
+		world.stop(1)
+		return false
+	await process_frame
+	return true

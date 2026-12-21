@@ -94,7 +94,7 @@ func _run() -> void:
 	if args.size() != 2 or not args[0].is_absolute_path():
 		quit(2)
 		return
-	var cases := {"bridge":["Pier1","Pier2"], "single":["RavenBase"], "six":SUPPORTS, "ten":Bench.SUPPORTS}
+	var cases := {"bridge":["Pier1","Pier2"], "single":["RavenBase"], "six":SUPPORTS, "ten":Bench.SUPPORTS, "restart":Bench.SUPPORTS}
 	var name := args[1]
 	if not cases.has(name):
 		quit(2)
@@ -108,7 +108,9 @@ func _run() -> void:
 		_check(district.break_support(id), "Cut rejected: " + id)
 	_check(await _wait_ready(), "Handoff failed")
 	var statics := []
-	_static_faces(terrain, statics)
+	# The restart server generates its own wider Fjord collision grid.
+	if name != "restart":
+		_static_faces(terrain, statics)
 	_static_faces(district, statics)
 	var saved := district.snapshot()
 	_check(not saved.is_empty() and not hosts.is_empty() and not statics.is_empty(), "Incomplete scene")

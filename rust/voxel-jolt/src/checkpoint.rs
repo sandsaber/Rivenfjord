@@ -1,0 +1,231 @@
+//! A cold checkpoint records durable game identities, never native handles
+//! or the live-world-only Oxijolt rollback buffer.
+use super::{impacts::Ledger, Ground, Result, Server, HZ};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use tempfile::NamedTempFile;
+use voxel_core::destruction::{catalogue::Catalogue, rigid::Body};
+use voxel_core::streams::region::checksum::crc32c;
+
+const MAGIC: &[u8; 8] = b"RVJOLT01";
+const MAX_BYTES: u64 = 256 << 20;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    hz: u32,
+    tick: u64,
+    capacity: usize,
+    bodies: Vec<Body>,
+    generations: BTreeMap<u64, u32>,
+    members: BTreeMap<u64, u32>,
+    ground: BTreeMap<u64, Ground>,
+    materials: u32,
+    impacts: Ledger,
+    district: Value,
+}
+
+fn parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+impl Server {
+    /// Current poses in model space, with the original activation ticks.
+    pub fn snapshot_bodies(&self) -> Result<Vec<Body>> {
+        let mut bodies = Vec::new();
+        for (a, state) in self.bodies.values().zip(self.states()?) {
+            let mut body = a.spec.clone();
+            body.position = state.position;
+            body.rotation = state.rotation;
+            body.linear = state.linear;
+            body.angular = state.angular;
+            body.sleeping = state.sleeping;
+            bodies.push((a.handle.index(), body));
+        }
+        // Preserve relative insertion order without persisting native IDs.
+        bodies.sort_unstable_by_key(|(index, _)| *index);
+        Ok(bodies.into_iter().map(|(_, b)| b).collect())
+    }
+
+    fn checkpoint(&self, district: &Value) -> Result<Checkpoint> {
+        if self.faulted {
+            return Err("cannot save a failed physics step".into());
+        }
+        Ok(Checkpoint {
+            tick: self.tick,
+            hz: HZ,
+            capacity: self.capacity,
+            bodies: self.snapshot_bodies()?,
+            generations: self.generations.clone(),
+            members: self.members.clone(),
+            ground: self.ground.clone(),
+            materials: crc32c(Catalogue::coast()?.manifest()),
+            impacts: self.impacts.clone(),
+            district: district.clone(),
+        })
+    }
+
+    /// Save a completed tick and the caller's matching district (including
+    /// any source deltas and stream metadata) in one atomic publication.
+    /// The caller owns the single writer for this path.
+    pub fn save(&self, path: &Path, district: &Value) -> Result<()> {
+        let staged = self.checkpoint(district)?.stage(path)?;
+        staged.persist(path)?;
+        // A failure here means the rename happened but its durability is unknown.
+        #[cfg(unix)]
+        File::open(parent(path))?.sync_all()?;
+        Ok(())
+    }
+
+    /// Build privately. No caller-visible server is modified on failure.
+    pub fn load(path: &Path, threads: u32) -> Result<(Self, Value)> {
+        let mut file = File::open(path)?;
+        let mut header = [0; 12];
+        file.read_exact(&mut header)?;
+        if &header[..8] != MAGIC {
+            return Err("unknown Jolt checkpoint version".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES || header[8..] != crc32c(&bytes).to_le_bytes() {
+            return Err("oversized or damaged Jolt checkpoint".into());
+        }
+        let checkpoint: Checkpoint = serde_json::from_slice(&bytes)?;
+        checkpoint.restore(threads)
+    }
+}
+
+impl Checkpoint {
+    fn stage(&self, path: &Path) -> Result<NamedTempFile> {
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err("checkpoint exceeds size limit".into());
+        }
+        let mut temp = NamedTempFile::new_in(parent(path))?;
+        temp.write_all(MAGIC)?;
+        temp.write_all(&crc32c(&bytes).to_le_bytes())?;
+        temp.write_all(&bytes)?;
+        temp.as_file().sync_all()?;
+        Ok(temp)
+    }
+
+    fn restore(mut self, threads: u32) -> Result<(Server, Value)> {
+        if self.hz != HZ
+            || self.tick == u64::MAX
+            || self.materials != crc32c(Catalogue::coast()?.manifest())
+        {
+            return Err("incompatible clock or materials".into());
+        }
+        let mut world = Server::new(self.capacity, threads)?;
+        world.tick = self.tick;
+        let mut births = Vec::new();
+        for b in &mut self.bodies {
+            if b.activation_tick > self.tick
+                || self.generations.get(&b.key.id) != Some(&b.key.generation)
+                || b.members
+                    .iter()
+                    .any(|m| self.members.get(&m.key.id) != Some(&m.key.generation))
+            {
+                return Err("inconsistent ownership ledger".into());
+            }
+            births.push((b.key.id, b.activation_tick));
+            b.activation_tick = self.tick;
+        }
+        world.replace(&[], self.bodies)?;
+        for (id, birth) in births {
+            world
+                .bodies
+                .get_mut(&id)
+                .ok_or("lost restored body")?
+                .spec
+                .activation_tick = birth;
+        }
+        world.generations = self.generations;
+        world.members = self.members;
+        for (id, g) in self.ground {
+            world.replace_terrain(id, g.revision, g.origin, g.faces)?;
+        }
+        self.impacts.validate(&world)?;
+        if self.impacts.enabled {
+            world.enable_damage();
+        }
+        world.impacts = self.impacts;
+        Ok((world, self.district))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use voxel_core::destruction::rigid::Key;
+
+    #[test]
+    fn interrupted_publication_preserves_exactly_one_generation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("world.rvj");
+        let mut server = Server::new(2, 1)?;
+        let old = Key {
+            id: 1,
+            generation: 1,
+        };
+        server.replace(&[], vec![Body::cuboid(old, 0, [0., 3., 0.], [1.; 3], 100.)])?;
+        server.save(&path, &json!({"generation":1}))?;
+        let children = [1, 2].map(|id| {
+            Body::cuboid(
+                Key { id, generation: 2 },
+                0,
+                [id as f32, 3., 0.],
+                [0.5; 3],
+                50.,
+            )
+        });
+        server.replace(&[old], children.to_vec())?;
+        let next = json!({"generation":2});
+        // Interrupt after writing the new generation, before the one rename.
+        let staged = server.checkpoint(&next)?.stage(&path)?;
+        staged.as_file().set_len(16)?;
+        assert!(Server::load(staged.path(), 1).is_err());
+        let (original, district) = Server::load(&path, 1)?;
+        assert_eq!(district["generation"], 1);
+        assert_eq!(original.states()?.len(), 1);
+        assert_eq!(original.states()?[0].key, old);
+        server.save(&path, &next)?;
+        let (mut current, district) = Server::load(&path, 1)?;
+        assert_eq!(district, next);
+        assert_eq!(
+            current.states()?.iter().map(|s| s.key).collect::<Vec<_>>(),
+            children.map(|b| b.key)
+        );
+        assert!(current.replace(&[old], vec![]).is_err());
+        let mut bad = std::fs::read(&path)?;
+        bad[23] ^= 1;
+        std::fs::write(&path, bad)?;
+        assert!(Server::load(&path, 1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_generation_or_duplicate_member_does_not_restore() -> Result<()> {
+        let mut s = Server::new(2, 1)?;
+        let key = Key {
+            id: 1,
+            generation: 1,
+        };
+        s.replace(&[], vec![Body::cuboid(key, 0, [0., 3., 0.], [1.; 3], 100.)])?;
+        let mut saved = s.checkpoint(&Value::Null)?;
+        saved.members.clear();
+        assert!(saved.restore(1).is_err());
+        let mut saved = s.checkpoint(&Value::Null)?;
+        let duplicate = saved.bodies[0].members[0].clone();
+        saved.bodies[0].members.push(duplicate);
+        assert!(saved.restore(1).is_err());
+        Ok(())
+    }
+}

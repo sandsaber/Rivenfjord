@@ -13,9 +13,10 @@ finite end-to-end check with two simulated peers in the same process.
 It opens no listening socket. Use a fresh world directory because the
 example edits the world it opens.
 
-For rigid simulation choose the [Rapier 3D pilot](SERVER_PHYSICS.md) or
-the [standalone Jolt adapter](NATIVE_PHYSICS.md). Both can replay the
-same castle snapshots without a Godot installation.
+The [standalone Jolt server](CASTLE_RESTART.md) supports damage, terrain
+collision updates and cold restart during a collapse. The [Rapier 3D pilot](SERVER_PHYSICS.md)
+remains available for pure Rust builds. Both run the
+[standalone comparison](NATIVE_PHYSICS.md) without Godot.
 Run `cargo run --locked --release -p voxel-rapier --example rigid_server`
 from `rust/`. The two-peer terrain example below has no rigid transport.
 The playable Godot demo still uses Jolt.

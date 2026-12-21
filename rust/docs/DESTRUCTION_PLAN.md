@@ -17,6 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 21 December 2026
 
+**Stage 8.1 resumes a castle collapse in a fresh Jolt server.**
+The [restart test](CASTLE_RESTART.md) covers atomic replacement, member
+damage and a continuous handoff. The later path diverges from a run
+without interruption. Use the server as the authority for stage 8.2.
+
 **Stage 7b compares both standalone adapters.** The [native runs](NATIVE_PHYSICS.md)
 used shared snapshots on Mac and Galaxy A16. Keep authoritative poses
 for stage 8. Jolt gave different trajectories on the two devices.
@@ -102,14 +107,15 @@ cannot complete.
 | 7 | Voxel and scheduler performance | Profile each stage. A replacement must match the reference output and improve a measured budget. |
 | 7a | Standalone server physics with Rapier 3D | Stable group ownership and material mass from stages 2–3. Qualify against the same fixtures as Jolt before multiplayer integration. |
 | 7b | Standalone Jolt through Rust | Compare both native adapters on macOS and Android without a Godot host. |
-| 8 | Persistent multiplayer and release | Versioning starts with the first new state. Rehearse recovery on every schema change. |
+| 8.1 | Jolt and cold restart | Save at tick 300. Verify ownership and first motion on a new process. |
+| 8.2 | Multiplayer | Transfer a snapshot and subsequent revisions to a late joiner. |
+| 8.3 | Network performance and release | Test delay, reconciliation, bandwidth and sustained load. |
 
 ### Next implementation checkpoint
 
-For [stage 8](#8-persistence-networking-and-release), pair a rigid
-checkpoint with a terrain revision and a destruction generation. Save
-during a collapse, restore into a fresh server and join a second peer
-late. Retain the stage 7a and 7b comparisons and the live district checks.
+For stage 8.2, join a second peer after the checkpoint, transmit ownership
+before poses and reject late events from retired generations. Keep the
+[restart check](CASTLE_RESTART.md) and live district regressions.
 
 ### Deferred mobile investigations
 
@@ -476,8 +482,14 @@ and identical-input replay. Reconnect and production sizing remain open.
 The [native adapter and replay](NATIVE_PHYSICS.md) cover the shared
 body description, staged replacement and terrain revisions. The
 comparison uses
-four-thread traces. Before enabling network play, connect server hits
-to damage and restore the ownership ledger alongside terrain and poses.
+four-thread traces.
+
+### 8.1. Jolt server physics and saves
+
+[Recorded handoff](CASTLE_RESTART.md).
+The native server restores the bounded collision world and the district
+together. Persisting a live, unbounded paging world and in-flight work
+remains open.
 
 ### 8. Persistence, networking and release
 

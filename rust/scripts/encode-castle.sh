@@ -11,6 +11,7 @@ start=$(sed -n 's/^CAPTURE .*first_draw=\([0-9][0-9]*\).*/\1/p' "$log")
 crf=16
 case "$count" in
     720) duration=12; fade=11.6 ;;
+    900) duration=15; fade=14.6; crf=20 ;;
     1080) duration=18; fade=17.6 ;;
     2520) duration=42; fade=41.6; crf=23 ;;
     *) echo "Unsupported recording length" >&2; exit 1 ;;

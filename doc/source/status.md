@@ -38,7 +38,7 @@ lists each remaining exception and the scope of milestones R1–R9.
 | Mesh and storage grids | Both nodes can change mesh size between 16³ and 32³ at runtime, retaining dirty voxels, active saves and persistent instance layers. | Storage and saves use 16³ data blocks. Larger meshes can reduce draw calls and raise the cost of remeshing an edit. |
 | [Smooth and colored meshes](meshers.md) | Transvoxel supports regular and transition cells, Mixel4, Single S4 and optional simplification. Cubes supports simple and greedy meshing with palette colors. | C++ sphere fixtures exercise untextured regular cells. Atlas mode for cubes remains deferred. |
 | [Blocky terrain](meshers.md) | Model and type libraries bake cube, mesh, empty and fluid models. The mesher handles tiles, ambient occlusion, rotations, cutouts, tint and shadow occluders. | Assign the mesher and library before the terrain enters the tree. |
-| [Physics and queries](physics_collision.md) | Godot collision shapes, world-space voxel raycasts, a sliding box mover with steps and blocky A* pathfinding are available. | The [standalone Jolt and Rapier pilots](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/NATIVE_PHYSICS.md) run separately. The demo uses Jolt by default. |
+| [Physics and queries](physics_collision.md) | Godot collision shapes, world-space voxel raycasts, a sliding box mover with steps and blocky A* pathfinding are available. | The [standalone Jolt server](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/CASTLE_RESTART.md) restores bounded rigid worlds. Multiplayer replication remains open. The demo uses Jolt by default. |
 
 ### Generation, editing and persistence
 

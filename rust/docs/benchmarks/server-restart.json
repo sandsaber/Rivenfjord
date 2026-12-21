@@ -1,0 +1,28 @@
+{
+  "first_pid": 35044,
+  "second_pid": 35046,
+  "tick": 300,
+  "bodies": 25,
+  "members": 60,
+  "samples": 231424,
+  "damage_records": 12,
+  "terrain": 700,
+  "colliders": 2302,
+  "errors": {
+    "position": 0.0,
+    "rotation": 0.0,
+    "linear": 0.0,
+    "angular": 0.0
+  },
+  "first_step_error_m": 1.2884098726733701e-05,
+  "first_step_error_m_s": 0.0009374811527966058,
+  "final_control_offset_m": {
+    "Salt": 2.320290458792245,
+    "SaltChest": 10.284860111457471
+  },
+  "speed_m_s": 3.5864555749540004,
+  "fall_m": 43.460178,
+  "save_ms": 69.276125,
+  "load_ms": 135.280292,
+  "bytes": 29369941
+}

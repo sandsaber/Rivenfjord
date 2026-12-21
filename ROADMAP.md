@@ -15,7 +15,9 @@ Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
 for priorities, acceptance criteria, current work and commands to resume
 on another machine. The demo uses Jolt Physics by default. The server has
 [Rapier](rust/docs/SERVER_PHYSICS.md) and [native Jolt](rust/docs/NATIVE_PHYSICS.md)
-pilots with a shared replay harness.
+pilots with a shared replay harness. Jolt is the selected server backend.
+The [cold restart](rust/docs/CASTLE_RESTART.md) resumes a live collapse
+in a new process.
 The default voxel core stays independent of both physics engines.
 
 The [14 December checkpoint](rust/docs/COAST_CHECKPOINT.md) records earlier
@@ -61,7 +63,7 @@ now share a display pose with their trim and signal overload before failure.
 moving fragments. [Stage 6.1](rust/docs/INTERIORS.md) opens the five towers
 and furnishes the cabin and hall. [Stage 7](rust/docs/MOTION_LATENCY.md)
 measures first motion during flight and requests terrain collision early
-for a foundation under sustained aim. Stage 8 covers recovery and multiplayer.
+for a foundation under sustained aim. Stage 8.2 covers multiplayer and late join.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

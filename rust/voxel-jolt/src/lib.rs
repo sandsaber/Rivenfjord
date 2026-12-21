@@ -1,8 +1,13 @@
 //! Optional native Jolt adapter for trusted rigid snapshots. Jolt handles
 //! stay in the server. Inputs use metres, kilograms and xyzw quaternions.
 #![forbid(unsafe_code)]
+mod checkpoint;
+mod impacts;
+pub mod terrain;
 use glam::{Quat, Vec3};
+pub use impacts::Damage;
 use oxijolt::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use voxel_core::destruction::rigid::{Body, Key, Point, Shape as Geometry, State};
 
@@ -11,9 +16,20 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Active {
     handle: BodyId,
-    key: Key,
-    members: Vec<Key>,
+    spec: Body,
+    // The centre-of-mass decorator hides compound child IDs. Keep the
+    // undecorated shape for mapping contacts to persistent members.
+    compound: Shape,
     shapes: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Ground {
+    revision: u64,
+    origin: Point,
+    faces: Vec<Point>,
+    #[serde(skip)]
+    handle: Option<BodyId>,
 }
 
 pub struct Server {
@@ -23,11 +39,13 @@ pub struct Server {
     bodies: BTreeMap<u64, Active>,
     generations: BTreeMap<u64, u32>,
     members: BTreeMap<u64, u32>,
-    ground: BTreeMap<u64, (u64, Option<BodyId>)>,
+    ground: BTreeMap<u64, Ground>,
+    impacts: impacts::Ledger,
+    faulted: bool,
     dropped_triangles: usize,
 }
 
-fn prepare(body: &Body) -> Result<(Shape, BodySettings, usize)> {
+fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
     // The pilot has the two collision classes used by the castle. Refuse
     // other masks instead of silently turning their collisions back on.
     if body.layer != 8 || body.mask != u32::MAX {
@@ -66,12 +84,12 @@ fn prepare(body: &Body) -> Result<(Shape, BodySettings, usize)> {
             user_data: *id,
         })
         .collect();
-    let shape = Shape::new_compound(&children)?;
+    let compound = Shape::new_compound(&children)?;
     // Jolt normally derives the centre from the collision envelope. Match
     // the occupied voxel field even on inset or asymmetric compounds.
-    let generated: Point = shape.center_of_mass().into();
+    let generated: Point = compound.center_of_mass().into();
     let delta = Vec3::from_array(body.center) - Vec3::from_array(generated);
-    let shape = Shape::new_offset_center_of_mass(&shape, delta.to_array().into())?;
+    let shape = Shape::new_offset_center_of_mass(&compound, delta.to_array().into())?;
     let settings = BodySettings::new_dynamic()
         .position(body.position.into())
         .rotation(body.rotation.into())
@@ -87,7 +105,7 @@ fn prepare(body: &Body) -> Result<(Shape, BodySettings, usize)> {
             MotionQuality::Discrete
         })
         .user_data(body.key.id);
-    Ok((shape, settings, parts.len()))
+    Ok((shape, compound, settings, parts.len()))
 }
 
 impl Server {
@@ -110,6 +128,8 @@ impl Server {
             generations: BTreeMap::new(),
             members: BTreeMap::new(),
             ground: BTreeMap::new(),
+            impacts: Default::default(),
+            faulted: false,
             dropped_triangles: 0,
         })
     }
@@ -125,7 +145,7 @@ impl Server {
         let mut retired = Vec::new();
         for key in remove {
             let old = self.bodies.get(&key.id).ok_or("missing body")?;
-            if !removed.insert(key.id) || old.key != *key {
+            if !removed.insert(key.id) || old.spec.key != *key {
                 return Err("stale removal".into());
             }
             retired.push(old.handle);
@@ -133,12 +153,12 @@ impl Server {
         let retained = self
             .bodies
             .values()
-            .filter(|a| !removed.contains(&a.key.id));
+            .filter(|a| !removed.contains(&a.spec.key.id));
         let mut ids = HashSet::new();
         let mut members = HashSet::new();
         for a in retained {
-            ids.insert(a.key.id);
-            members.extend(a.members.iter().map(|k| k.id));
+            ids.insert(a.spec.key.id);
+            members.extend(a.spec.members.iter().map(|m| m.key.id));
         }
         let mut prepared = Vec::new();
         for body in add {
@@ -166,7 +186,7 @@ impl Server {
             prepared.push((prepare(&body)?, body));
         }
         let mut staged: Vec<(Active, Activation)> = Vec::new();
-        for ((shape, settings, shapes), body) in prepared {
+        for ((shape, compound, settings, shapes), body) in prepared {
             let handle = match self.world.create_body_detached(&shape, &settings) {
                 Ok(h) => h,
                 Err(err) => {
@@ -176,15 +196,16 @@ impl Server {
                     return Err(err.into());
                 }
             };
+            let sleeping = body.sleeping;
             let active = Active {
                 handle,
-                key: body.key,
+                spec: body,
+                compound,
                 shapes,
-                members: body.members.iter().map(|m| m.key).collect(),
             };
             staged.push((
                 active,
-                if body.sleeping {
+                if sleeping {
                     Activation::DontActivate
                 } else {
                     Activation::Activate
@@ -193,15 +214,20 @@ impl Server {
         }
         self.world.remove_bodies(&retired)?;
         for key in remove {
-            self.bodies.remove(&key.id);
+            if let Some(old) = self.bodies.remove(&key.id) {
+                for member in old.spec.members {
+                    self.impacts.retire(member.key);
+                }
+            }
         }
         for (a, activation) in staged {
             self.world.add_body(a.handle, activation)?;
-            self.generations.insert(a.key.id, a.key.generation);
-            for k in &a.members {
-                self.members.insert(k.id, k.generation);
+            self.generations
+                .insert(a.spec.key.id, a.spec.key.generation);
+            for m in &a.spec.members {
+                self.members.insert(m.key.id, m.key.generation);
             }
-            self.bodies.insert(a.key.id, a);
+            self.bodies.insert(a.spec.key.id, a);
         }
         Ok(())
     }
@@ -214,7 +240,7 @@ impl Server {
         origin: Point,
         faces: Vec<Point>,
     ) -> Result<()> {
-        if self.ground.get(&id).is_some_and(|(r, _)| *r >= revision) {
+        if self.ground.get(&id).is_some_and(|g| g.revision >= revision) {
             return Err("obsolete terrain revision".into());
         }
         let next = if faces.is_empty() {
@@ -228,10 +254,44 @@ impl Server {
             self.dropped_triangles += dropped.count();
             Some(handle)
         };
-        if let Some((_, Some(old))) = self.ground.insert(id, (revision, next)) {
-            self.world.remove_body(old)?;
+        if let Some(old) = self.ground.insert(
+            id,
+            Ground {
+                revision,
+                origin,
+                faces,
+                handle: next,
+            },
+        ) {
+            if let Some(handle) = old.handle {
+                self.world.remove_body(handle)?;
+            }
+            self.impacts.unload(id);
         }
         Ok(())
+    }
+
+    pub fn terrain_count(&self) -> usize {
+        self.ground.values().filter(|g| g.handle.is_some()).count()
+    }
+
+    pub fn terrain_revision(&self, id: u64) -> Option<u64> {
+        let g = self.ground.get(&id)?;
+        g.handle.map(|_| g.revision)
+    }
+
+    pub fn remove_terrain(&mut self, id: u64) -> bool {
+        let Some(g) = self.ground.get(&id) else {
+            return false;
+        };
+        if let Some(handle) = g.handle {
+            if self.world.remove_body(handle).is_err() {
+                return false;
+            }
+        }
+        self.ground.remove(&id);
+        self.impacts.unload(id);
+        true
     }
 
     pub fn dropped_triangles(&self) -> usize {
@@ -240,19 +300,24 @@ impl Server {
 
     pub fn collider_count(&self) -> usize {
         self.bodies.values().map(|b| b.shapes).sum::<usize>()
-            + self
-                .ground
-                .values()
-                .filter(|(_, handle)| handle.is_some())
-                .count()
+            + self.ground.values().filter(|g| g.handle.is_some()).count()
     }
 
     pub fn step(&mut self) -> Result<()> {
+        if self.faulted {
+            return Err("failed step, reload the last checkpoint".into());
+        }
+        let prior = self.impacts.enabled.then(|| self.states()).transpose()?;
+        self.faulted = true;
         let report = self.world.step(1. / HZ as f32)?;
         self.tick += 1;
         if !report.is_complete() {
             return Err(format!("incomplete step {}: {report:?}", self.tick).into());
         }
+        if let Some(states) = prior {
+            self.collect_impacts(&states)?;
+        }
+        self.faulted = false;
         Ok(())
     }
 
@@ -262,7 +327,7 @@ impl Server {
             .map(|a| {
                 let body = self.world.body(a.handle)?;
                 Ok(State {
-                    key: a.key,
+                    key: a.spec.key,
                     tick: self.tick,
                     position: body.position().into(),
                     rotation: body.rotation().into(),

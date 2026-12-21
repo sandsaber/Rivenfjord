@@ -80,9 +80,9 @@ validates generations and member capacity, installs counter-clockwise
 terrain revisions, handles sleep and linear CCD, and samples tick-stamped
 poses and velocities. It rejects unsupported collision masks and incomplete
 solver steps. It currently accepts the castle's layer 8 with all bits
-enabled. The host supplies static meshes. Gameplay hit extraction, direct
-terrain streaming, checkpoint restore and networking are outside this Jolt
-pilot.
+enabled. The host supplies static meshes. The later [stage 8.1 server](CASTLE_RESTART.md) adds contact damage,
+terrain synchronization and save recovery. The comparison still runs
+with gameplay callbacks disabled.
 
 Jolt runs 24 velocity iterations like the demo and one position iteration
 to reduce the initial correction. Two position iterations moved Watch's
