@@ -7,6 +7,9 @@ pane stayed dry. The second admitted 25.115341 m³ in 260 simulation steps.
 
 [Inspect the eight traces](benchmarks/sluice-96/traces.zip).
 
+[Stage 10](LIVE_FLOOD.md) uses this model in a separate multiplayer
+scene where the castle server controls the opening and both basins.
+
 ## Excavation
 
 The [boulder actor](../demo/addons/rivenfjord/boulder.gd) tracks an

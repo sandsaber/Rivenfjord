@@ -22,6 +22,12 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 10 connects castle damage to a flooded cellar.**
+The [playable session](LIVE_FLOOD.md) keeps the east wall, glass opening,
+basin volumes and guided crate on one Jolt server. The Mac and Galaxy A16
+agreed on all 261 snapshots. A separate check restored the flow after
+a crash. Only the east wall can break this seal.
+
 **Stage 9.6 tests a boulder, a glass pane and a flooded cellar.**
 The [paired trials](SLUICE.md) kept the rock attached through partial
 excavation, opened two holes at different heights and restored a live
@@ -208,6 +214,7 @@ cannot complete.
 | 9.4 | Deferred cuts | Reverse preparation order, change a target owner and restart during a save. Compare the fragment records on Mac and A16. |
 | 9.5 | Shared template storage | Count unique source buffers, verify a second hit leaves the first snapshot intact and reload the first breach on both devices. |
 | 9.6 | Rock, glass and water | Check partial excavation, loss of the last anchor, an above-water breach and a submerged breach. Reload during flow and compare both devices. |
+| 10 | [Playable castle and cellar](LIVE_FLOOD.md) | Break the east joint from either device, compare both clients and recover the flow after a crash. |
 
 ### Staged adoption from other engines
 
@@ -224,13 +231,13 @@ needs a baseline, a counterexample and a decision before becoming a default.
 | 9.3 · measured | Voxel bond capacity and VoxelPhase contact work | Compare [contact work and first failure](LANDING_JOINTS.md) for timber and masonry. Check the effect of one weak joint at fixed mass and speed. |
 | 9.4 · measured | DVE resumable work and local hit coordinates, Maul3D journal validation | Check [motion, stale ownership and recovery](DEFERRED_CUTS.md). Track p99 publication cost separately from queue latency. |
 | 9.5 · measured | Cubiquity shared subtrees and surface instances | Compare [dense arrays and shared blocks](TOWER_STORAGE.md) after both impacts and reload. Keep the existing chip budget. |
-| 9.6 · measured | VoxelPhase rock separation, glass and water | Compare [terrain contact, shard ownership and water balance](SLUICE.md) through reload. Keep the two-basin model local until the server owns it. |
+| 9.6 · measured | VoxelPhase rock separation, glass and water | Compare [terrain contact, shard ownership and water balance](SLUICE.md) through reload. Stage 10 moves the two basins into the castle server. |
 
 ### Next implementation checkpoint
 
-Before enabling these interactions in multiplayer, give the server
-ownership of gate geometry and basin volumes. Check a late join and a
-restart during flow against the same material and water balances.
+Before adding more seals, test changes to an existing opening and two
+openings at different heights. Keep the single east wall as the control
+for late joins and recovery.
 
 Before extending the gallery to other structures, derive the bearings from
 live contact patches and check a moving load, a repaired span and an

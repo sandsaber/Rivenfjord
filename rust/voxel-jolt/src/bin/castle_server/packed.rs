@@ -14,6 +14,7 @@ pub(super) struct Snapshot {
     pub tick: u64,
     pub revision: Option<u32>,
     pub hash: String,
+    pub cellar: Option<Vec<u8>>,
     records: Vec<Record>,
 }
 
@@ -30,13 +31,25 @@ struct PackedFrame<'a> {
     data: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cellar: Option<String>,
     // Always last. The receiver checks the exact JSON array without rounding floats.
     #[serde(skip_serializing_if = "Option::is_none")]
     owners: Option<&'a [Owner]>,
 }
 
 impl Snapshot {
+    #[cfg(test)]
     pub fn from_states(tick: u64, states: &[State], layout: Option<(u32, u32)>) -> Result<Self> {
+        Self::with_cellar(tick, states, layout, None)
+    }
+
+    pub fn with_cellar(
+        tick: u64,
+        states: &[State],
+        layout: Option<(u32, u32)>,
+        cellar: Option<Vec<u8>>,
+    ) -> Result<Self> {
         let mut records = Vec::with_capacity(states.len());
         for (slot, state) in states.iter().enumerate() {
             let mut record = [0; RECORD_LEN];
@@ -59,6 +72,9 @@ impl Snapshot {
             checksum.update(&revision.to_le_bytes());
             checksum.update(&owners_crc.to_le_bytes());
         }
+        if let Some(bytes) = &cellar {
+            checksum.update(bytes);
+        }
         checksum.update(records.as_flattened());
         let hash = format!("{:08x}", checksum.finish());
         Ok(Self {
@@ -66,6 +82,7 @@ impl Snapshot {
             revision: layout.map(|r| r.0),
             hash,
             records,
+            cellar,
         })
     }
 
@@ -93,6 +110,14 @@ impl Snapshot {
             damage,
             hash: &self.hash,
             data: STANDARD.encode(data),
+            // Gate geometry only changes with the ownership revision.
+            cellar: self.cellar.as_ref().map(|bytes| {
+                STANDARD.encode(if base.is_none() {
+                    bytes
+                } else {
+                    &bytes[..super::super::cellar::HEADER]
+                })
+            }),
             revision: self.revision,
             owners: (self.revision.is_some() && base.is_none()).then_some(owners),
         })

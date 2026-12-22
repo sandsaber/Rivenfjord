@@ -21,6 +21,11 @@ var sequence := 0
 var client_name := "Mac"
 var auto_cut := false
 var editing := false
+const Cellar = preload("res://tools/cellar_view.gd")
+var cellar: Cellar
+var flood_mode := false
+var inside := false
+var last_water := -1
 var scheduled := []
 var reconnect_at := 0
 var retry_until := 0
@@ -62,7 +67,8 @@ func _ready() -> void:
 func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
-	editing = OS.get_cmdline_user_args().has("--edit")
+	flood_mode = OS.get_cmdline_user_args().has("--flood")
+	editing = flood_mode or OS.get_cmdline_user_args().has("--edit")
 	var variant := _option("--frame-probe", "")
 	if variant:
 		probe = Frames.new()
@@ -72,6 +78,8 @@ func _start() -> void:
 		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
 		if probe:
 			scheduled = [] if client_name == "A16" else [[60, "EastWall0"], [216, "SaltGallery"], [330, "SaltSpire"]]
+		if flood_mode:
+			scheduled = [[105,"SaltGallery"]] if client_name == "A16" else [[210,"SaltSpire"],[414,"EastWall0"]]
 	var art := FileAccess.get_file_as_bytes(_option("--visual", "res://restart.visual.json"))
 	var district = JSON.parse_string(art.get_string_from_utf8())
 	if not district is Dictionary:
@@ -102,6 +110,14 @@ func _start() -> void:
 		return
 	# All moving models below are detached from local rigid bodies.
 	PhysicsServer3D.set_active(false)
+	if flood_mode:
+		cellar = Cellar.new()
+		cellar.position = Vector3(-39.2,14.,-61.5)
+		cellar.rotation.y = PI*.5
+		world.add_child(cellar)
+		cellar.build(world.fortress.citadel,true)
+		cellar.present(PackedByteArray())
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(overlay)
@@ -204,6 +220,19 @@ func _command(screen := Vector2(-1,-1)) -> void:
 	if replica.tick < 0:
 		sequence += 1
 		_send({"type":"collapse", "seq":sequence})
+	elif flood_mode and not auto_cut:
+		var size := get_viewport().get_visible_rect().size
+		if screen.x < 0:
+			_strike("EastWall0" if inside else "SaltGallery")
+		elif screen.y >= size.y*.865:
+			match int(screen.x*3./size.x):
+				0: _strike("SaltGallery")
+				1: _strike("EastWall0")
+				2: inside = not inside
+		elif inside:
+			_strike("EastWall0")
+		else:
+			_strike(_pick(screen))
 	elif editing:
 		_strike(_pick(screen if screen.x >= 0 else get_viewport().get_mouse_position()))
 	else:
@@ -215,6 +244,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_SPACE:
 			_command()
+		elif flood_mode and not auto_cut and event.keycode == KEY_TAB:
+			inside = not inside
 		elif event.keycode == KEY_ESCAPE and is_instance_valid(world):
 			_stop()
 	elif event is InputEventScreenTouch and event.pressed:
@@ -232,7 +263,7 @@ func _packet(line: String) -> void:
 		"welcome":
 			var identity := int(msg.get("world", 0))
 			var saved_tick := int(msg.get("restored_at", 0))
-			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing:
+			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode:
 				_stop("inconsistent ownership or art")
 				return
 			if resume_epoch >= 0:
@@ -276,6 +307,12 @@ func _packet(line: String) -> void:
 				rejected += 1
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
+			if flood_mode:
+				cellar.present(replica.cellar)
+				var ml := replica.cellar.decode_u32(12)
+				if replica.tick % 60 == 0 or (last_water == 0 and ml > 0) or last_water < 0:
+					print("CASTLE WATER tick=",replica.tick," ml=",ml," opened=",replica.cellar.decode_u32(4)," hash=",msg.hash)
+				last_water = ml
 			if probe:
 				probe.snapshot()
 			waiting_keyframe = false
@@ -313,7 +350,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed2"
+			hello["codec"] = "packed3" if flood_mode else "packed2"
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -407,7 +444,27 @@ func _edit_view() -> void:
 	world.explorer.place(eye, focus)
 
 
+func _flood_view() -> void:
+	var turn := smoothstep(70.,275.,clock) if auto_cut else 0.
+	var move := smoothstep(292.,397.,clock) if auto_cut else float(inside)
+	# Pull clear of the falling spire, then look back towards the east footing.
+	var eye := Vector3(-16,49,-8).lerp(Vector3(13,46,-22),turn)
+	var focus := Vector3(-45,35,-47).lerp(Vector3(-31,29,-45),turn)
+	if cellar:
+		var pan := smoothstep(420.,760.,clock)
+		var room_eye := cellar.to_global(Vector3(2.2-3.6*pan,3.55,11.8))
+		eye = eye.lerp(room_eye,move)
+		focus = focus.lerp(cellar.to_global(Vector3(0,1.93,0)),move)
+	# Cut away the cliff stair between the camera and the cellar facade.
+	world.explorer.camera.near = lerpf(.06,8.,smoothstep(.48,.92,move))
+	world.explorer.camera.fov = lerpf(52.,30.,move)
+	world.explorer.place(eye,focus)
+
+
 func _view() -> void:
+	if flood_mode:
+		_flood_view()
+		return
 	if editing:
 		_edit_view()
 		return
@@ -422,7 +479,34 @@ func _view() -> void:
 	world.explorer.place(eye, focus)
 
 
+func _draw_flood() -> void:
+	var size := get_viewport().get_visible_rect().size
+	var k := size.y/720.
+	var ink := Color("78eee2")
+	var font: Font = world.hud.bold
+	var ml := 0 if replica.cellar.is_empty() else replica.cellar.decode_u32(12)
+	var text := "%s    /    JOLT    %03d" % [client_name,maxi(replica.tick,0)]
+	var state := "East wall intact" if not ml else "Cellar    %.2f m     /     %.2f m³" % [ml/24e6,ml/1e6]
+	if replica.tick < 0:
+		state = "Waiting for a second player" if replica.peers < 2 else ("Ready" if auto_cut else "Tap or press Space to start")
+	if reconnect_at or waiting_keyframe or retry_until:
+		state = "Waiting for server state"
+	overlay.draw_rect(Rect2(0,0,size.x,49*k),Color("0a1c26ed"))
+	overlay.draw_string(font,Vector2(24,33)*k,text,HORIZONTAL_ALIGNMENT_LEFT,-1,22*k,ink)
+	overlay.draw_string(font,Vector2(size.x-590*k,33*k),state,HORIZONTAL_ALIGNMENT_RIGHT,566*k,22*k,Color.WHITE)
+	if not auto_cut and replica.tick >= 0:
+		var width := size.x/3.
+		for i in 3:
+			var action = ["Hit Salt tower","Breach east wall" if not ml else "Wall breached",
+				"View castle" if inside else "View cellar"][i]
+			overlay.draw_rect(Rect2(i*width,size.y*.865,width-2,size.y*.135), Color("102935ed"))
+			overlay.draw_string(font,Vector2(i*width,size.y*.945),action,HORIZONTAL_ALIGNMENT_CENTER,width,25*k,ink)
+
+
 func _draw() -> void:
+	if flood_mode:
+		_draw_flood()
+		return
 	var size := get_viewport().get_visible_rect().size
 	var scale := size.y / 1080.
 	var x := size.x * .5 - 440 * scale
@@ -497,6 +581,6 @@ func _capture() -> void:
 	var frame := get_viewport().get_texture().get_image()
 	var jpeg := frame.save_jpg_to_buffer(.91)
 	capture.put_u32(jpeg.size())
-	capture.put_32(roundi(clock) if replica.tick >= 0 else -1)
+	capture.put_32(replica.tick if flood_mode else (roundi(clock) if replica.tick >= 0 else -1))
 	if capture.put_data(jpeg) != OK:
 		_stop("capture disconnected")

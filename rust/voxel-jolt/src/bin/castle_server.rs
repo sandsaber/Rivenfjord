@@ -9,6 +9,8 @@ use voxel_core::destruction::rigid::{Body, Key, Point, State};
 use voxel_core::streams::region::checksum::crc32c;
 use voxel_jolt::{Damage, Result, Server, HZ};
 
+#[path = "castle_server/cellar.rs"]
+mod cellar;
 #[path = "castle_server/live.rs"]
 mod live;
 #[path = "castle_server/world.rs"]
@@ -170,7 +172,7 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, String)
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | play-flood scene.json district.json directory port | serve-flood scene.json district.json directory port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -179,11 +181,20 @@ fn main() -> Result<()> {
             let (s, district, _) = load_fixture(Path::new(scene), Path::new(district))?;
             (s, district, end, Some(save), output)
         }
-        [cmd, scene, district, dir, port] if cmd == "serve-world" => {
+        [cmd, scene, district, dir, port]
+            if cmd == "serve-world" || cmd == "serve-flood" || cmd == "play-flood" =>
+        {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
-            let (s, district, art) = load_fixture(Path::new(scene), Path::new(district))?;
+            let (mut s, district, art) = load_fixture(Path::new(scene), Path::new(district))?;
             inventory(&s, &district)?;
-            let store = world::World::create(Path::new(dir), &s, art)?;
+            if cmd != "serve-world" {
+                cellar::check_sources(&district)?;
+                cellar::foundation(&mut s)?;
+            }
+            let mut store = world::World::create(Path::new(dir), &s, art)?;
+            if cmd != "serve-world" {
+                store.enable_cellar(cmd == "play-flood")?;
+            }
             return live::serve(
                 s,
                 store.visual_crc(),

@@ -25,12 +25,14 @@ def main():
     parser.add_argument("--auto-cut", action="store_true")
     parser.add_argument("--frame-probe", choices=["before", "after", "scan"])
     parser.add_argument("--edit", action="store_true")
+    parser.add_argument("--flood", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new APK path")
+    package = "org.rivenfjord.castle.flood10" if args.flood else PACKAGE
     setup = SimpleNamespace(
-        demo=ROOT/"demo", package=PACKAGE, template=None, godot=args.godot,
+        demo=ROOT/"demo", package=package, template=None, godot=args.godot,
         library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
         keystore=Path(os.environ.get("RV_ANDROID_KEYSTORE", Path.home()/".android/debug.keystore")),
         keystore_alias=os.environ.get("RV_ANDROID_KEYSTORE_ALIAS", "androiddebugkey"),
@@ -54,6 +56,8 @@ def main():
         extra = ["--peer=A16"]
         if args.frame_probe:
             extra.append("--frame-probe="+args.frame_probe)
+        if args.flood:
+            extra.append("--flood")
         if args.edit:
             extra.append("--edit")
         if args.auto_cut:
@@ -65,7 +69,7 @@ def main():
             if apk.read("assets/restart.visual.json") != args.visual.read_bytes():
                 raise RuntimeError("District changed during export")
         shutil.copyfile(folder/"rivenfjord.apk", args.output)
-        print("Exported", PACKAGE, args.output)
+        print("Exported", package, args.output)
 
 
 if __name__ == "__main__":

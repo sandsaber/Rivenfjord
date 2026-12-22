@@ -1,6 +1,7 @@
 //! Two complete local generations. Each published compact slot has its own
 //! immutable terrain and art. Only the two published slot names are loadable.
 //! The client art describes source geometry. Jolt owns live group membership.
+use super::cellar::{Flood, Panel};
 use super::{inventory, live, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,12 +30,15 @@ struct Metadata {
     // in the immutable baseline and leave this field empty.
     visual: String,
     owners: Vec<live::Owner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    flood: Option<Flood>,
 }
 
 pub(super) struct World {
     directory: PathBuf,
     next: usize,
     data: Metadata,
+    panel: Option<Panel>,
     baseline_ready: [bool; 2],
     rejected: [bool; 2],
     terrain_epoch: u64,
@@ -167,18 +171,48 @@ impl World {
             terrain_crc: server.terrain_crc()?,
             visual,
             owners,
+            flood: None,
         };
         // Creation must never take over a previous session.
         std::fs::create_dir(directory)?;
         Ok(Self {
             directory: directory.to_owned(),
             next: 0,
+            panel: None,
             data,
             baseline_ready: [false; 2],
             rejected: [false; 2],
             terrain_epoch: server.terrain_epoch(),
             writer: None,
         })
+    }
+
+    pub fn enable_cellar(&mut self, play: bool) -> Result<()> {
+        let panel = Panel::new()?;
+        let flood = Flood::new(&panel, play);
+        flood.validate(0, &self.data.owners, &panel)?;
+        self.panel = Some(panel);
+        self.data.flood = Some(flood);
+        Ok(())
+    }
+
+    pub fn interactive(&self) -> bool {
+        self.data.flood.as_ref().is_some_and(|f| f.play)
+    }
+
+    pub fn has_cellar(&self) -> bool {
+        self.data.flood.is_some()
+    }
+
+    pub fn advance(&mut self, tick: u64, owners: &[live::Owner]) -> Result<()> {
+        if let (Some(flood), Some(panel)) = (&mut self.data.flood, &self.panel) {
+            flood.step(tick, live::east_open(owners)?, panel)?;
+        }
+        Ok(())
+    }
+
+    pub fn cellar(&self, tick: u64) -> Option<Vec<u8>> {
+        Some(self.data.flood.as_ref()?.wire(tick, self.panel.as_ref()?))
     }
 
     pub fn id(&self) -> u64 {
@@ -222,7 +256,7 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = 2;
+        self.data.format = if self.has_cellar() { 3 } else { 2 };
         self.writer = Some(Writer::start()?);
         Ok(())
     }
@@ -299,7 +333,7 @@ impl World {
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2 if data.visual.is_empty() => {
+            2 | 3 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -307,7 +341,8 @@ impl World {
             }
             _ => return Err("unknown castle generation format".into()),
         };
-        if data.world == 0
+        if (data.format == 3) != data.flood.is_some()
+            || data.world == 0
             || data.tick != server.tick()
             || data.visual_crc != crc32c(data.visual.as_bytes())
             || data.terrain_crc != server.terrain_crc()?
@@ -318,6 +353,10 @@ impl World {
         }
         let district: Value = serde_json::from_str(&data.visual)?;
         inventory(&server, &district)?;
+        if let Some(flood) = &data.flood {
+            super::cellar::check_sources(&district)?;
+            flood.validate(data.tick, &data.owners, &Panel::new()?)?;
+        }
         Ok((server, data))
     }
 
@@ -339,9 +378,10 @@ impl World {
                     continue;
                 }
             };
-            baseline_ready[i] = data.format == 2;
+            baseline_ready[i] = data.format >= 2;
             if let Some((_, prior, _)) = &selected {
-                if prior.world != data.world
+                if prior.flood.as_ref().map(|f| f.play) != data.flood.as_ref().map(|f| f.play)
+                    || prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
                     || prior.terrain_crc != data.terrain_crc
@@ -359,6 +399,7 @@ impl World {
         let world = Self {
             directory: directory.to_owned(),
             next: i ^ 1,
+            panel: data.flood.as_ref().map(|_| Panel::new()).transpose()?,
             data,
             baseline_ready,
             rejected,

@@ -96,6 +96,8 @@ in the five castle towers. Retained voxel buffers fell by 59.6% after
 two impacts with the first wall snapshot still live.
 [Stage 9.6](rust/docs/SLUICE.md) releases a rock when the last terrain
 contact disappears and floods a cellar through broken glass.
+[Stage 10](rust/docs/LIVE_FLOOD.md) ties the breach to the east wall on
+one Jolt server. Mac and Galaxy A16 clients matched on all 261 updates.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

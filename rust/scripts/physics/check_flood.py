@@ -1,0 +1,109 @@
+"""Exercise late join, stale hits, and recovery while water is flowing."""
+import argparse
+import base64
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import socket
+import struct
+import tempfile
+
+from check_edits import owner
+from check_live import crc, decode
+from check_world import crash, send, serve, wait_log
+
+HEADER = struct.Struct("<7I")
+
+
+class Client:
+    def __init__(self, stack, port, name):
+        self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
+        self.stream = stack.enter_context(self.socket.makefile("rb"))
+        send(self.socket, type="join", name=name, codec="packed3")
+        self.welcome = json.loads(self.stream.readline())
+        assert self.welcome["codec"] == "packed3"
+        self.last = None
+        self.mask = b""
+
+    def read(self):
+        while True:
+            line = self.stream.readline()
+            msg = json.loads(line)
+            if msg["type"] != "lobby":
+                break
+        assert msg["epoch"] == self.welcome["epoch"]
+        water = base64.b64decode(msg["cellar"], validate=True)
+        if msg["base"] == -1:
+            self.owners = msg["owners"]
+            raw = line[line.index(b'"owners":')+9:line.rindex(b"]")+1]
+            self.prefix = struct.pack("<II", msg["revision"], crc(raw))
+            self.mask = water[HEADER.size:]
+        else:
+            assert len(water) == HEADER.size
+            water += self.mask
+        tick, opened, tank, room, flow, height, shape = HEADER.unpack_from(water)
+        assert tick == msg["tick"] and room + tank == 81_600_000 and flow <= room
+        assert opened <= tick and height >= 560_000 and shape == crc(self.mask)
+        assert len(self.mask) == (476 if opened else 0)
+        assert bool(opened) == (owner(self.owners, 127) != owner(self.owners, 128))
+        state = decode(line, msg, self.last, len(self.owners), self.prefix+water)
+        self.last = tick, state
+        send(self.socket, type="ack", tick=tick, hash=msg["hash"])
+        return tick, msg["hash"], water
+
+    def split(self, seq, member, epoch=None):
+        send(self.socket, type="split", seq=seq, epoch=epoch or self.welcome["epoch"],
+             member=member, **owner(self.owners,member)["key"])
+
+
+def check(scene, root):
+    world = root/"world"
+    samples = {}
+    log = root/"first.log"
+    with serve(log, "serve-flood", scene/"ready.json", scene/"restart.visual.json", world) as (proc, port, epoch):
+        with ExitStack() as stack:
+            old = stack.enter_context(socket.create_connection(("127.0.0.1",port),timeout=5))
+            send(old,type="join",name="Old",codec="packed2")
+            assert old.recv(1) == b""
+            a, b = [Client(stack,port,name) for name in ("One","Two")]
+            send(b.socket, type="collapse", seq=1)
+            for tick in range(0,181,3):
+                t, digest, water = a.read()
+                assert b.read() == (t,digest,water) and t == tick
+                samples[tick] = water
+                if tick == 6:
+                    send(a.socket, type="split", seq=1, epoch=epoch, id=127, generation=1, member=128, ml=1)
+                    a.split(2, 128, epoch+1)
+                    a.split(3, 92)
+                if tick == 45:
+                    assert HEADER.unpack_from(water)[1] == 0
+                    a.split(4,128)
+                    a.split(4,128)
+                if tick == 90:
+                    assert HEADER.unpack_from(water)[3] > 0
+                    late = Client(stack,port,"Late")
+                    joined, _, joined_water = late.read()
+                    assert joined == late.welcome["tick"] and joined >= 90
+                    assert HEADER.unpack_from(joined_water)[1] == HEADER.unpack_from(water)[1]
+                    late.stream.close()
+                    late.socket.close()
+            wait_log(proc,log,"COMMIT tick=150 ")
+            crash(proc)
+    assert log.read_text().count("SPLIT peer=") == 2 and log.read_text().count("REJECT peer=") >= 4
+    with serve(root/"recover.log", "recover-world", world) as (proc,port,new_epoch):
+        assert epoch != new_epoch
+        with ExitStack() as stack:
+            a,b = [Client(stack,port,name) for name in ("One","Two")]
+            assert a.welcome["restored_at"] == b.welcome["restored_at"] == 150
+            for tick in range(150,181,3):
+                t,digest,water = a.read()
+                assert b.read() == (t,digest,water) and t == tick and water == samples[tick]
+    print("FLOOD PASS  late join",joined,"  recovery 150..180  ml",HEADER.unpack_from(water)[3])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture",type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as root:
+        check(args.fixture.resolve(),Path(root))

@@ -183,6 +183,7 @@ struct Peer {
     receipts: BTreeMap<u64, Receipt>,
     packed: bool,
     editable: bool,
+    flood: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -203,6 +204,7 @@ impl Peer {
             receipts: BTreeMap::new(),
             packed: false,
             editable: false,
+            flood: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -293,7 +295,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -305,16 +307,18 @@ pub(super) enum Mode {
     Json,
     Editable,
     Soak(u64),
+    Play,
 }
 
 impl Mode {
     fn editable(self) -> bool {
-        matches!(self, Self::Editable | Self::Soak(_))
+        matches!(self, Self::Editable | Self::Soak(_) | Self::Play)
     }
 
     fn end_tick(self) -> u64 {
         match self {
             Self::Soak(rounds) => rounds * ROUND_TICKS,
+            Self::Play => 30 * ROUND_TICKS,
             _ => ROUND_TICKS,
         }
     }
@@ -437,11 +441,24 @@ impl Session {
             {
                 return Err("packed session ownership changed".into());
             }
-            let snapshot = Rc::new(Snapshot::from_states(
+            let cellar = self.world.as_ref().and_then(|store| store.cellar(tick));
+            let snapshot = Rc::new(Snapshot::with_cellar(
                 tick,
                 &states,
                 (self.mode.editable()).then_some((self.revision, self.owners_crc)),
+                cellar,
             )?);
+            if only.is_none() {
+                if let Some(data) = &snapshot.cellar {
+                    use base64::{engine::general_purpose::STANDARD, Engine as _};
+                    println!(
+                        "FLOOD tick={tick} revision={} hash={} header={}",
+                        self.revision,
+                        snapshot.hash,
+                        STANDARD.encode(&data[..super::cellar::HEADER])
+                    );
+                }
+            }
             let keyframe = tick.is_multiple_of(60) || tick == self.mode.end_tick();
             let mut packets: BTreeMap<Option<u64>, Rc<[u8]>> = BTreeMap::new();
             let mut drop = Vec::new();
@@ -480,8 +497,12 @@ impl Session {
             return Ok(());
         }
         let editable = self.mode.editable();
-        if editable != (codec.as_deref() == Some("packed2")) {
-            p.reject("ownership updates require packed2 and serve-edit");
+        let flood = self.world.as_ref().is_some_and(World::has_cellar);
+        let expected = if flood { "packed3" } else { "packed2" };
+        if (editable && codec.as_deref() != Some(expected))
+            || (!editable && matches!(codec.as_deref(), Some("packed2" | "packed3")))
+        {
+            p.reject("incompatible castle codec");
             self.peers.remove(index);
             return Ok(());
         }
@@ -497,6 +518,7 @@ impl Session {
             }
         }
         p.editable = editable;
+        p.flood = flood;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
@@ -507,9 +529,9 @@ impl Session {
             welcome["pid"] = json!(std::process::id());
         }
         if editable {
-            welcome["codec"] = json!("packed2");
+            welcome["codec"] = json!(expected);
             welcome["revision"] = json!(self.revision);
-            if matches!(self.mode, Mode::Soak(_)) {
+            if matches!(self.mode, Mode::Soak(_) | Mode::Play) {
                 welcome["end_tick"] = json!(self.mode.end_tick());
             }
         } else if p.packed {
@@ -660,6 +682,16 @@ impl Session {
     }
 }
 
+pub(super) fn east_open(owners: &[Owner]) -> Result<bool> {
+    let owner = |id| {
+        owners
+            .iter()
+            .position(|o| o.members.iter().any(|m| m.id == id))
+            .ok_or("missing gate member")
+    };
+    Ok(owner(127)? != owner(128)?)
+}
+
 pub(super) fn ownership(server: &Server) -> Result<Vec<Owner>> {
     let mut owners: Vec<_> = server
         .snapshot_bodies()?
@@ -702,6 +734,11 @@ pub(super) fn serve(
     mode: Mode,
     mut world: Option<World>,
 ) -> Result<()> {
+    let mode = if world.as_ref().is_some_and(World::interactive) {
+        Mode::Play
+    } else {
+        mode
+    };
     let start_tick = server.tick();
     let end_tick = mode.end_tick();
     let original = if matches!(mode, Mode::Soak(_)) {
@@ -802,6 +839,7 @@ pub(super) fn serve(
                     session.server.step()?;
                     if let Some(store) = &mut session.world {
                         let completed = session.server.tick();
+                        store.advance(completed, &session.owners)?;
                         if changed
                             || completed == 1
                             || completed.is_multiple_of(150)

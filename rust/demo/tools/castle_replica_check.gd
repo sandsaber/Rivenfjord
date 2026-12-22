@@ -90,12 +90,62 @@ func _edits() -> void:
 		node.free()
 
 
+func _flood() -> void:
+	var replica := Replica.new()
+	var table := []
+	var data := PackedByteArray()
+	data.resize(Replica.STRIDE * 2)
+	for slot in 2:
+		var part := {"id":127+slot, "generation":1, "offset":[0,0,0], "rotation":ROTATION}
+		table.append({"key":{"id":slot+1, "generation":1}, "position":[0,0,0], "rotation":ROTATION, "members":[part]})
+		data[slot * Replica.STRIDE] = slot
+		data.encode_float(slot * Replica.STRIDE + 25, 1.)
+	var welcome := {"type":"welcome", "peer":1, "epoch":8, "owners":table, "visual_crc":17,
+		"codec":"packed3", "revision":1}
+	_check(replica.welcome(welcome,{"127":"EastFoot0","128":"EastWall0"},17), "flood join")
+	var prefix := PackedByteArray()
+	prefix.resize(8)
+	prefix.encode_u32(0, 1)
+	prefix.encode_u32(4, replica.checksum(JSON.stringify(table).to_utf8_buffer()))
+	var water := PackedByteArray()
+	water.resize(Replica.CELLAR_HEADER + Replica.PANE_BYTES)
+	water[Replica.CELLAR_HEADER] = 1
+	water.encode_u32(24, replica.checksum(water.slice(Replica.CELLAR_HEADER)))
+	water.encode_u32(0, 3)
+	water.encode_u32(4, 2)
+	water.encode_u32(8, Replica.TOTAL_ML-1000)
+	water.encode_u32(12, 1000)
+	water.encode_u32(16, 500)
+	water.encode_u32(20, 560000)
+	var packet := {"type":"packed", "epoch":8, "tick":3, "base":-1, "peers":2, "damage":0,
+		"revision":1, "data":Marshalls.raw_to_base64(data), "cellar":Marshalls.raw_to_base64(water),
+		"hash":"%08x" % replica.checksum(prefix + water + data)}
+	var line := JSON.stringify(packet).trim_suffix("}") + ',"owners":' + JSON.stringify(table) + "}"
+	_check(replica.accept(JSON.parse_string(line), line), "wet keyframe")
+	water.encode_u32(0, 6)
+	water.encode_u32(8, Replica.TOTAL_ML-2500)
+	water.encode_u32(12, 2500)
+	packet.tick = 6
+	packet.base = 3
+	packet.data = ""
+	packet.hash = "%08x" % replica.checksum(prefix + water + data)
+	var damaged := water.slice(0, Replica.CELLAR_HEADER)
+	damaged.encode_u32(8, Replica.TOTAL_ML-2501)
+	damaged.encode_u32(12, 2501)
+	packet.cellar = Marshalls.raw_to_base64(damaged)
+	_check(not replica.accept(packet, ""), "balanced water corruption")
+	_check(replica.tick == 3 and replica.cellar.decode_u32(12) == 1000, "atomic water rejection")
+	packet.cellar = Marshalls.raw_to_base64(water.slice(0, Replica.CELLAR_HEADER))
+	_check(replica.accept(packet, "") and replica.cellar == water, "reuse intact pane mask")
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
 
 func _run() -> void:
 	_edits()
+	_flood()
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
 	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}

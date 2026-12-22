@@ -151,6 +151,13 @@ directory to excavate a stone across a terrain block boundary. Append
 `-- --cellar` to break a window above and below the waterline and reload
 while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
+## Play the castle and cellar
+
+[Start the two-player scene](../docs/LIVE_FLOOD.md#play-from-rust)
+with a local Jolt server. Tap a tower section or breach the east wall,
+then switch to the cellar to watch it fill. The default demo still runs
+offline.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

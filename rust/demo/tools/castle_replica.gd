@@ -4,6 +4,11 @@ extends RefCounted
 ## (position, xyzw, linear and angular velocity) and a sleep flag.
 ## Keep visual interpolation separate from the accepted server state.
 const STRIDE := 54
+const CELLAR_HEADER := 28
+const PANE_BYTES := 476
+const TOTAL_ML := 81600000
+var flood_mode := false
+var cellar := PackedByteArray()
 var packed := false
 var editable := false
 var revision := -1
@@ -81,7 +86,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	editable = message.get("codec") == "packed2"
+	flood_mode = message.get("codec") == "packed3"
+	editable = flood_mode or message.get("codec") == "packed2"
 	if editable:
 		revision = int(message.get("revision", -1))
 		if revision < 0:
@@ -192,8 +198,16 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 			if not is_finite(data.decode_float(at+i)):
 				return false
 		next[slots[slot]] = Transform3D(Basis(q.normalized()), p)
-	if ("%08x" % checksum(prefix + raw if editable else raw)) != message.get("hash"):
+	var water := PackedByteArray()
+	if flood_mode:
+		water = _water(message, full, layout.get("owners", owners))
+		if water.is_empty():
+			return false
+	elif message.has("cellar"):
 		return false
+	if ("%08x" % checksum(prefix + water + raw if editable else raw)) != message.get("hash"):
+		return false
+	cellar = water
 	if not layout.is_empty():
 		frames.clear()
 		owners = layout.owners
@@ -203,6 +217,45 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 	_baseline = raw
 	_commit(message, next)
 	return true
+
+
+# Deltas reuse the mask only within a single ownership revision. Validate
+# the whole candidate before committing either water or rigid transforms.
+func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArray:
+	var invalid := PackedByteArray()
+	var text = message.get("cellar")
+	if not text is String or text.length() > 672:
+		return invalid
+	var bytes := Marshalls.base64_to_raw(text)
+	if not full and cellar.size() > CELLAR_HEADER:
+		bytes.append_array(cellar.slice(CELLAR_HEADER))
+	if bytes.size() < CELLAR_HEADER or bytes.decode_u32(0) != message.tick:
+		return invalid
+	var opened := bytes.decode_u32(4)
+	var amount := bytes.decode_u32(12)
+	var lift := bytes.decode_u32(20)
+	if opened > message.tick or bytes.decode_u32(8)+amount != TOTAL_ML or lift < 560000 or lift > 4000000:
+		return invalid
+	if not cellar.is_empty() and (amount < cellar.decode_u32(12) or \
+			(cellar.decode_u32(4) and opened != cellar.decode_u32(4))):
+		return invalid
+	if full:
+		var wall := -1
+		var footing := -1
+		for id in table:
+			for part in table[id].parts:
+				if part[0] == "EastWall0":
+					wall = id
+				if part[0] == "EastFoot0":
+					footing = id
+		if wall < 0 or footing < 0 or (wall != footing) != (opened > 0):
+			return invalid
+	if opened == 0:
+		if bytes.size() != CELLAR_HEADER or amount or bytes.decode_u32(16) or bytes.decode_u32(24) or lift != 560000:
+			return invalid
+	elif bytes.size() != CELLAR_HEADER+PANE_BYTES or not amount or checksum(bytes.slice(CELLAR_HEADER)) != bytes.decode_u32(24):
+		return invalid
+	return bytes
 
 
 func _commit(message: Dictionary, next: Dictionary) -> void:

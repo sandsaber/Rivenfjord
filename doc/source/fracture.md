@@ -424,6 +424,11 @@ call `gate.restore(state)` before advancing again.
 
 See the [model limits](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SLUICE.md).
 
+In the two-player castle the server
+opens the pane when the east wall separates from its footing. It advances
+both basins and sends the water level and crate motion to both clients.
+See the [play instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_FLOOD.md).
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to
