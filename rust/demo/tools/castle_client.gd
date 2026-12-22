@@ -23,6 +23,7 @@ var auto_cut := false
 var editing := false
 const Cellar = preload("res://tools/cellar_view.gd")
 var cellar: Cellar
+var multi := false
 var flood_mode := false
 var inside := false
 var last_water := -1
@@ -67,7 +68,8 @@ func _ready() -> void:
 func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
-	flood_mode = OS.get_cmdline_user_args().has("--flood")
+	multi = OS.get_cmdline_user_args().has("--breaches")
+	flood_mode = multi or OS.get_cmdline_user_args().has("--flood")
 	editing = flood_mode or OS.get_cmdline_user_args().has("--edit")
 	var variant := _option("--frame-probe", "")
 	if variant:
@@ -78,7 +80,9 @@ func _start() -> void:
 		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
 		if probe:
 			scheduled = [] if client_name == "A16" else [[60, "EastWall0"], [216, "SaltGallery"], [330, "SaltSpire"]]
-		if flood_mode:
+		if multi:
+			scheduled = [[84,"SaltGallery"],[366,"Middle"]] if client_name == "A16" else [[264,"Upper"],[474,"EastWall0"]]
+		elif flood_mode:
 			scheduled = [[105,"SaltGallery"]] if client_name == "A16" else [[210,"SaltSpire"],[414,"EastWall0"]]
 	var art := FileAccess.get_file_as_bytes(_option("--visual", "res://restart.visual.json"))
 	var district = JSON.parse_string(art.get_string_from_utf8())
@@ -115,7 +119,7 @@ func _start() -> void:
 		cellar.position = Vector3(-39.2,14.,-61.5)
 		cellar.rotation.y = PI*.5
 		world.add_child(cellar)
-		cellar.build(world.fortress.citadel,true)
+		cellar.build(world.fortress.citadel,true,multi)
 		cellar.present(PackedByteArray())
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
@@ -177,6 +181,13 @@ func _send(message: Dictionary) -> void:
 
 
 func _strike(source: String) -> void:
+	if multi and source in ["Upper","Middle"]:
+		var target := int(source == "Middle")
+		if replica.cellar.is_empty() or replica.cellar.decode_u32(28+4*target):
+			return
+		sequence += 1
+		_send({"type":"pierce", "seq":sequence, "epoch":replica.epoch, "target":target})
+		return
 	for id in replica.owners:
 		var host: Dictionary = replica.owners[id]
 		if host.parts.size() < 2:
@@ -225,12 +236,27 @@ func _command(screen := Vector2(-1,-1)) -> void:
 		if screen.x < 0:
 			_strike("EastWall0" if inside else "SaltGallery")
 		elif screen.y >= size.y*.865:
+			if inside and multi:
+				match int(screen.x*4./size.x):
+					0: _strike("Upper")
+					1: _strike("Middle")
+					2: _strike("EastWall0")
+					3: inside = false
+				return
 			match int(screen.x*3./size.x):
 				0: _strike("SaltGallery")
 				1: _strike("EastWall0")
 				2: inside = not inside
 		elif inside:
-			_strike("EastWall0")
+			if multi:
+				var camera: Camera3D = world.explorer.camera
+				var ray_from := cellar.to_local(camera.project_ray_origin(screen))
+				var ray_dir := cellar.global_basis.inverse()*camera.project_ray_normal(screen)
+				var hit = Plane(Vector3.BACK,0.).intersects_ray(ray_from,ray_dir)
+				if hit != null and absf(hit.x) < 2.125 and hit.y >= .3 and hit.y <= 3.8:
+					_strike("Upper" if hit.y > 2.24 else ("Middle" if hit.y > 1.45 else "EastWall0"))
+			else:
+				_strike("EastWall0")
 		else:
 			_strike(_pick(screen))
 	elif editing:
@@ -263,7 +289,7 @@ func _packet(line: String) -> void:
 		"welcome":
 			var identity := int(msg.get("world", 0))
 			var saved_tick := int(msg.get("restored_at", 0))
-			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode:
+			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi:
 				_stop("inconsistent ownership or art")
 				return
 			if resume_epoch >= 0:
@@ -350,7 +376,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed3" if flood_mode else "packed2"
+			hello["codec"] = "packed4" if multi else ("packed3" if flood_mode else "packed2")
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -445,8 +471,11 @@ func _edit_view() -> void:
 
 
 func _flood_view() -> void:
-	var turn := smoothstep(70.,275.,clock) if auto_cut else 0.
-	var move := smoothstep(292.,397.,clock) if auto_cut else float(inside)
+	var turn := smoothstep(50.,165.,clock) if multi else smoothstep(70.,275.,clock)
+	var move := smoothstep(167.,249.,clock) if multi else smoothstep(292.,397.,clock)
+	if not auto_cut:
+		turn = 0.
+		move = float(inside)
 	# Pull clear of the falling spire, then look back towards the east footing.
 	var eye := Vector3(-16,49,-8).lerp(Vector3(13,46,-22),turn)
 	var focus := Vector3(-45,35,-47).lerp(Vector3(-31,29,-45),turn)
@@ -495,10 +524,16 @@ func _draw_flood() -> void:
 	overlay.draw_string(font,Vector2(24,33)*k,text,HORIZONTAL_ALIGNMENT_LEFT,-1,22*k,ink)
 	overlay.draw_string(font,Vector2(size.x-590*k,33*k),state,HORIZONTAL_ALIGNMENT_RIGHT,566*k,22*k,Color.WHITE)
 	if not auto_cut and replica.tick >= 0:
-		var width := size.x/3.
-		for i in 3:
-			var action = ["Hit Salt tower","Breach east wall" if not ml else "Wall breached",
-				"View castle" if inside else "View cellar"][i]
+		var lower := replica.cellar.decode_u32(4) > 0
+		var actions := ["Hit Salt tower","Wall breached" if lower else "Breach east wall",
+			"View castle" if inside else "View cellar"]
+		if multi and inside:
+			actions = ["Upper open" if replica.cellar.decode_u32(28) else "Hit upper",
+				"Middle open" if replica.cellar.decode_u32(32) else "Hit middle",
+				"Lower open" if lower else "Break wall", "View castle"]
+		var width := size.x/actions.size()
+		for i in actions.size():
+			var action = actions[i]
 			overlay.draw_rect(Rect2(i*width,size.y*.865,width-2,size.y*.135), Color("102935ed"))
 			overlay.draw_string(font,Vector2(i*width,size.y*.945),action,HORIZONTAL_ALIGNMENT_CENTER,width,25*k,ink)
 

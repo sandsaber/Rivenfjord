@@ -94,7 +94,13 @@ impl Snapshot {
         base: Option<&Self>,
         owners: &[Owner],
     ) -> Result<Vec<u8>> {
-        let base = base.filter(|old| old.revision == self.revision);
+        // An independent pane hit can change the mask without a body split.
+        fn mask(s: &Snapshot) -> Option<&[u8]> {
+            s.cellar
+                .as_ref()
+                .map(|b| &b[super::super::cellar::header_len(b)..])
+        }
+        let base = base.filter(|old| old.revision == self.revision && mask(old) == mask(self));
         let mut data = Vec::new();
         for (slot, record) in self.records.iter().enumerate() {
             if base.is_none_or(|old| old.records[slot] != *record) {
@@ -110,12 +116,11 @@ impl Snapshot {
             damage,
             hash: &self.hash,
             data: STANDARD.encode(data),
-            // Gate geometry only changes with the ownership revision.
             cellar: self.cellar.as_ref().map(|bytes| {
                 STANDARD.encode(if base.is_none() {
                     bytes
                 } else {
-                    &bytes[..super::super::cellar::HEADER]
+                    &bytes[..super::super::cellar::header_len(bytes)]
                 })
             }),
             revision: self.revision,

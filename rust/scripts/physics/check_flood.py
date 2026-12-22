@@ -16,12 +16,14 @@ HEADER = struct.Struct("<7I")
 
 
 class Client:
-    def __init__(self, stack, port, name):
+    def __init__(self, stack, port, name, multi=False):
+        codec = "packed4" if multi else "packed3"
+        self.size = 36 if multi else HEADER.size
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))
-        send(self.socket, type="join", name=name, codec="packed3")
+        send(self.socket, type="join", name=name, codec=codec)
         self.welcome = json.loads(self.stream.readline())
-        assert self.welcome["codec"] == "packed3"
+        assert self.welcome["codec"] == codec
         self.last = None
         self.mask = b""
 
@@ -37,14 +39,16 @@ class Client:
             self.owners = msg["owners"]
             raw = line[line.index(b'"owners":')+9:line.rindex(b"]")+1]
             self.prefix = struct.pack("<II", msg["revision"], crc(raw))
-            self.mask = water[HEADER.size:]
+            self.mask = water[self.size:]
         else:
-            assert len(water) == HEADER.size
+            assert len(water) == self.size
             water += self.mask
         tick, opened, tank, room, flow, height, shape = HEADER.unpack_from(water)
         assert tick == msg["tick"] and room + tank == 81_600_000 and flow <= room
         assert opened <= tick and height >= 560_000 and shape == crc(self.mask)
-        assert len(self.mask) == (476 if opened else 0)
+        times = struct.unpack_from("<2I", water, 28) if self.size == 36 else ()
+        assert all(t <= tick for t in times)
+        assert len(self.mask) == (476 if opened or any(times) else 0)
         assert bool(opened) == (owner(self.owners, 127) != owner(self.owners, 128))
         state = decode(line, msg, self.last, len(self.owners), self.prefix+water)
         self.last = tick, state
@@ -56,16 +60,17 @@ class Client:
              member=member, **owner(self.owners,member)["key"])
 
 
-def check(scene, root):
+def check(scene, root, multi=False):
+    mode = "serve-breaches" if multi else "serve-flood"
     world = root/"world"
     samples = {}
     log = root/"first.log"
-    with serve(log, "serve-flood", scene/"ready.json", scene/"restart.visual.json", world) as (proc, port, epoch):
+    with serve(log, mode, scene/"ready.json", scene/"restart.visual.json", world) as (proc, port, epoch):
         with ExitStack() as stack:
             old = stack.enter_context(socket.create_connection(("127.0.0.1",port),timeout=5))
-            send(old,type="join",name="Old",codec="packed2")
+            send(old,type="join",name="Old",codec="packed3" if multi else "packed2")
             assert old.recv(1) == b""
-            a, b = [Client(stack,port,name) for name in ("One","Two")]
+            a, b = [Client(stack,port,name,multi) for name in ("One","Two")]
             send(b.socket, type="collapse", seq=1)
             for tick in range(0,181,3):
                 t, digest, water = a.read()
@@ -75,35 +80,50 @@ def check(scene, root):
                     send(a.socket, type="split", seq=1, epoch=epoch, id=127, generation=1, member=128, ml=1)
                     a.split(2, 128, epoch+1)
                     a.split(3, 92)
+                if multi and tick == 12:
+                    for seq, target, key in [(2,0,epoch+1),(2,0,epoch),(3,0,epoch),(4,2,epoch)]:
+                        send(b.socket,type="pierce",seq=seq,target=target,epoch=key)
+                if multi and tick == 30:
+                    assert HEADER.unpack_from(water)[3] > 0
+                    assert struct.unpack_from("<2I",water,28)[1] == 0
+                    send(b.socket,type="pierce",seq=5,target=1,epoch=epoch)
                 if tick == 45:
+                    if multi:
+                        upper, middle = struct.unpack_from("<2I",water,28)
+                        assert 12 < upper < middle <= 45 and HEADER.unpack_from(water)[3] > HEADER.unpack_from(samples[30])[3]
                     assert HEADER.unpack_from(water)[1] == 0
                     a.split(4,128)
                     a.split(4,128)
                 if tick == 90:
                     assert HEADER.unpack_from(water)[3] > 0
-                    late = Client(stack,port,"Late")
+                    late = Client(stack,port,"Late",multi)
                     joined, _, joined_water = late.read()
                     assert joined == late.welcome["tick"] and joined >= 90
                     assert HEADER.unpack_from(joined_water)[1] == HEADER.unpack_from(water)[1]
+                    if multi:
+                        assert joined_water[28:] == water[28:] and water[36:] != samples[45][36:]
                     late.stream.close()
                     late.socket.close()
             wait_log(proc,log,"COMMIT tick=150 ")
             crash(proc)
     assert log.read_text().count("SPLIT peer=") == 2 and log.read_text().count("REJECT peer=") >= 4
+    if multi:
+        assert log.read_text().count("PIERCE peer=") == 2 and log.read_text().count("REJECT peer=") >= 7
     with serve(root/"recover.log", "recover-world", world) as (proc,port,new_epoch):
         assert epoch != new_epoch
         with ExitStack() as stack:
-            a,b = [Client(stack,port,name) for name in ("One","Two")]
+            a,b = [Client(stack,port,name,multi) for name in ("One","Two")]
             assert a.welcome["restored_at"] == b.welcome["restored_at"] == 150
             for tick in range(150,181,3):
                 t,digest,water = a.read()
                 assert b.read() == (t,digest,water) and t == tick and water == samples[tick]
-    print("FLOOD PASS  late join",joined,"  recovery 150..180  ml",HEADER.unpack_from(water)[3])
+    print(mode,"PASS  late join",joined,"  recovery 150..180  ml",HEADER.unpack_from(water)[3])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture",type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as root:
-        check(args.fixture.resolve(),Path(root))
+    for multi in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            check(args.fixture.resolve(),Path(root),multi)

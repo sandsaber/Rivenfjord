@@ -25,12 +25,14 @@ def main():
     parser.add_argument("--auto-cut", action="store_true")
     parser.add_argument("--frame-probe", choices=["before", "after", "scan"])
     parser.add_argument("--edit", action="store_true")
-    parser.add_argument("--flood", action="store_true")
+    water = parser.add_mutually_exclusive_group()
+    water.add_argument("--flood", action="store_true")
+    water.add_argument("--breaches", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new APK path")
-    package = "org.rivenfjord.castle.flood10" if args.flood else PACKAGE
+    package = "org.rivenfjord.castle.flood10" if args.flood or args.breaches else PACKAGE
     setup = SimpleNamespace(
         demo=ROOT/"demo", package=package, template=None, godot=args.godot,
         library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
@@ -56,6 +58,8 @@ def main():
         extra = ["--peer=A16"]
         if args.frame_probe:
             extra.append("--frame-probe="+args.frame_probe)
+        if args.breaches:
+            extra.append("--breaches")
         if args.flood:
             extra.append("--flood")
         if args.edit:

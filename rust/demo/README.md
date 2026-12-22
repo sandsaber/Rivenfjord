@@ -153,6 +153,10 @@ while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
 ## Play the castle and cellar
 
+[Try the three-breach scene](../docs/LIVE_BREACHES.md#play-and-reproduce-from-rust)
+to open the upper and middle targets independently. Breaking the east
+wall opens the lowest one.
+
 [Start the two-player scene](../docs/LIVE_FLOOD.md#play-from-rust)
 with a local Jolt server. Tap a tower section or breach the east wall,
 then switch to the cellar to watch it fill. The default demo still runs

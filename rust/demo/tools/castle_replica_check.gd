@@ -139,6 +139,39 @@ func _flood() -> void:
 	_check(replica.accept(packet, "") and replica.cellar == water, "reuse intact pane mask")
 
 
+func _breaches() -> void:
+	var replica := Replica.new()
+	replica.multi = true
+	var table := {1:{"parts":[["EastWall0"],["EastFoot0"]]}}
+	var water := PackedByteArray()
+	water.resize(36+Replica.PANE_BYTES)
+	water[36] = 1
+	water.encode_u32(0, 3)
+	water.encode_u32(8, Replica.TOTAL_ML-1000)
+	water.encode_u32(12, 1000)
+	water.encode_u32(20, 560000)
+	water.encode_u32(24, replica.checksum(water.slice(36)))
+	water.encode_u32(28, 2)
+	var packet := {"tick":3, "cellar":Marshalls.raw_to_base64(water)}
+	_check(replica._water(packet,true,table) == water, "upper hit without wall split")
+	replica.cellar = water.duplicate()
+	replica.tick = 3
+	packet.tick = 6
+	water.encode_u32(0, 6)
+	water.encode_u32(32, 5)
+	packet.cellar = Marshalls.raw_to_base64(water.slice(0,36))
+	_check(replica._water(packet,false,table).is_empty(), "new hole in a delta")
+	packet.cellar = Marshalls.raw_to_base64(water)
+	_check(replica._water(packet,true,table).is_empty(), "middle hit with stale mask")
+	water[40] = 1
+	water.encode_u32(24, replica.checksum(water.slice(36)))
+	packet.cellar = Marshalls.raw_to_base64(water)
+	_check(replica._water(packet,true,table) == water, "independent middle hit")
+	water.encode_u32(28, 0)
+	packet.cellar = Marshalls.raw_to_base64(water)
+	_check(replica._water(packet,true,table).is_empty(), "lost upper hit")
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -146,6 +179,7 @@ func _initialize() -> void:
 func _run() -> void:
 	_edits()
 	_flood()
+	_breaches()
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
 	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}

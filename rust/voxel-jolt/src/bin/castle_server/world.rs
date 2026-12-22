@@ -187,8 +187,8 @@ impl World {
         })
     }
 
-    pub fn enable_cellar(&mut self, play: bool) -> Result<()> {
-        let panel = Panel::new()?;
+    pub fn enable_cellar(&mut self, play: bool, multi: bool) -> Result<()> {
+        let panel = Panel::new(multi)?;
         let flood = Flood::new(&panel, play);
         flood.validate(0, &self.data.owners, &panel)?;
         self.panel = Some(panel);
@@ -204,8 +204,19 @@ impl World {
         self.data.flood.is_some()
     }
 
-    pub fn advance(&mut self, tick: u64, owners: &[live::Owner]) -> Result<()> {
+    pub fn strikes(&self) -> Option<[u64; 2]> {
+        self.data.flood.as_ref()?.strikes
+    }
+
+    pub fn advance(&mut self, tick: u64, owners: &[live::Owner], hits: [bool; 2]) -> Result<()> {
         if let (Some(flood), Some(panel)) = (&mut self.data.flood, &self.panel) {
+            if let Some(times) = &mut flood.strikes {
+                for (time, hit) in times.iter_mut().zip(hits) {
+                    if hit {
+                        *time = tick;
+                    }
+                }
+            }
             flood.step(tick, live::east_open(owners)?, panel)?;
         }
         Ok(())
@@ -256,7 +267,13 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = if self.has_cellar() { 3 } else { 2 };
+        self.data.format = if self.strikes().is_some() {
+            4
+        } else if self.has_cellar() {
+            3
+        } else {
+            2
+        };
         self.writer = Some(Writer::start()?);
         Ok(())
     }
@@ -333,7 +350,7 @@ impl World {
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2 | 3 if data.visual.is_empty() => {
+            2..=4 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -341,7 +358,8 @@ impl World {
             }
             _ => return Err("unknown castle generation format".into()),
         };
-        if (data.format == 3) != data.flood.is_some()
+        if (data.format >= 3) != data.flood.is_some()
+            || (data.format == 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
             || data.world == 0
             || data.tick != server.tick()
             || data.visual_crc != crc32c(data.visual.as_bytes())
@@ -355,7 +373,7 @@ impl World {
         inventory(&server, &district)?;
         if let Some(flood) = &data.flood {
             super::cellar::check_sources(&district)?;
-            flood.validate(data.tick, &data.owners, &Panel::new()?)?;
+            flood.validate(data.tick, &data.owners, &Panel::new(data.format == 4)?)?;
         }
         Ok((server, data))
     }
@@ -380,7 +398,8 @@ impl World {
             };
             baseline_ready[i] = data.format >= 2;
             if let Some((_, prior, _)) = &selected {
-                if prior.flood.as_ref().map(|f| f.play) != data.flood.as_ref().map(|f| f.play)
+                if prior.flood.as_ref().map(|f| (f.play, f.strikes.is_some()))
+                    != data.flood.as_ref().map(|f| (f.play, f.strikes.is_some()))
                     || prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
@@ -399,7 +418,11 @@ impl World {
         let world = Self {
             directory: directory.to_owned(),
             next: i ^ 1,
-            panel: data.flood.as_ref().map(|_| Panel::new()).transpose()?,
+            panel: data
+                .flood
+                .as_ref()
+                .map(|_| Panel::new(data.format == 4))
+                .transpose()?,
             data,
             baseline_ready,
             rejected,

@@ -12,7 +12,10 @@ var tank: MeshInstance3D
 var stream: MeshInstance3D
 var foam: CPUParticles3D
 var _intact: Mesh
-var _opened := false
+var _jets := 0
+var _mask := PackedByteArray()
+var _holes: Array[Rect2] = []
+var _sprays: Array[CPUParticles3D] = []
 
 
 func _box(parent: Node3D, at: Vector3, size: Vector3, finish: String) -> MeshInstance3D:
@@ -33,7 +36,7 @@ func _shape(parent: CollisionObject3D, size: Vector3, at := Vector3.ZERO) -> voi
 	parent.add_child(shape)
 
 
-func build(art, live := false) -> void:
+func build(art, live := false, multi := false) -> void:
 	castle = art
 	var room := StaticBody3D.new()
 	add_child(room)
@@ -69,7 +72,7 @@ func build(art, live := false) -> void:
 	for x in [-3.6,-1.8,0.,1.8,3.6]:
 		_box(room,Vector3(x,4.5,1.8),Vector3(.28,.35,3.8),"tar")
 	_box(room,Vector3(0,1.35,-4.1),Vector3(8.4,2.7,.3),"granite")
-	for x in [-3.1,-2.62,-3.58]:
+	for x in ([-3.23,-3.68] if multi else [-3.1,-2.62,-3.58]):
 		_box(room,Vector3(x,.45,1.85+cos(x*12.)*.4),Vector3(.42,.9,.42),"cedar")
 	for i in 12:
 		var w := .32 if i%2 == 0 else .19
@@ -89,7 +92,7 @@ func build(art, live := false) -> void:
 	_intact = source.mesh
 	cargo.freeze = live
 	cargo.mass = 425.
-	cargo.position = Vector3(-1.77,.57,1.92)
+	cargo.position = Vector3(-2.31 if multi else -1.77,.57,1.92)
 	cargo.lock_rotation = true
 	cargo.axis_lock_linear_x = true
 	cargo.axis_lock_linear_z = true
@@ -109,15 +112,47 @@ func present(state: PackedByteArray) -> void:
 	if state.is_empty():
 		show_water(Vector2(2.55,0),0,0)
 		return
-	var open := state.decode_u32(4) != 0
-	if _opened != open:
-		_opened = open
-		source.mesh = _cut_mesh(state.slice(28)) if open else _intact
-		if open and state.decode_u32(0)-state.decode_u32(4) < 12:
+	var multi := state.size() == 36 or state.size() == 512
+	var mask := state.slice(36 if multi else 28)
+	if _mask != mask:
+		_mask = mask
+		source.mesh = _cut_mesh(mask) if not mask.is_empty() else _intact
+		if multi:
+			_update_holes(state)
+		elif not mask.is_empty() and state.decode_u32(0)-state.decode_u32(4) < 12:
 			preload("res://addons/rivenfjord/fracture_effects.gd").burst(self,LOW,6,.85,30,false,Vector3.BACK,.5)
 	cargo.position.y = state.decode_u32(20)/1e6
 	var levels := Vector2(state.decode_u32(8)/32e6,state.decode_u32(12)/24e6)
 	show_water(levels,state.decode_u32(16),state.decode_u32(0))
+
+
+# The three targets occupy disjoint column bands. Measure each broken
+# rim only when the server replaces the mask, including on a late join.
+func _update_holes(state: PackedByteArray) -> void:
+	var holes: Array[Rect2] = [Rect2(),Rect2(),Rect2()]
+	for bit in _mask.size()*8:
+		if _mask[bit>>3] & (1<<(bit&7)):
+			var col := bit%68
+			var index := 0 if col < 23 else (1 if col < 45 else 2)
+			var cell := Rect2((col-34)*.0625,.3+floori(bit/68.)*.0625,.0625,.0625)
+			holes[index] = holes[index].merge(cell) if holes[index].has_area() else cell
+	for i in 3:
+		if not holes[i].has_area() or (_holes.size() and _holes[i].has_area()):
+			continue
+		var age := state.decode_u32(0)-state.decode_u32([28,32,4][i])
+		if age < 12:
+			var c := holes[i].get_center()
+			preload("res://addons/rivenfjord/fracture_effects.gd").burst(self,Vector3(c.x,c.y,.1),6,.55,22,false,Vector3.BACK,.45)
+	_holes = holes
+	if _sprays.is_empty():
+		basin.material_override = tank.material_override.duplicate()
+		_sprays.append(foam)
+		for i in 2:
+			var spray := foam.duplicate() as CPUParticles3D
+			add_child(spray)
+			_sprays.append(spray)
+		for spray in _sprays:
+			spray.amount = 65
 
 
 # Merge contiguous solid samples in each row into a single rectangle.
@@ -190,6 +225,9 @@ func show_water(levels: Vector2, flow: int, tick: int) -> void:
 	basin.scale = Vector3(8.,maxf(.001,levels.y),3.)
 	basin.position = Vector3(0,levels.y*.5,1.6)
 	tank.material_override.set_shader_parameter("clock",tick/60.)
+	if not _holes.is_empty():
+		_show_jets(levels,flow,tick)
+		return
 	stream.visible = flow > 0
 	foam.emitting = stream.visible
 	if not stream.visible:
@@ -219,3 +257,64 @@ func show_water(levels: Vector2, flow: int, tick: int) -> void:
 				mesh.surface_add_vertex(Vector3(LOW.x+radius*cos(phase),
 					y+h*sin(phase)-4.905*time*time*v*v,.12+speed*time*v))
 	mesh.surface_end()
+
+# Only the part between the free surfaces produces an airborne jet.
+# Submerged rows still contribute to the server's basin transfer.
+func _show_jets(levels: Vector2, flow: int, tick: int) -> void:
+	var mesh := stream.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	stream.material_override.set_shader_parameter("clock",tick/60.)
+	var active := false
+	var jets := 0
+	# Decorative spreading in the first few centimetres. The server
+	# remains the only source of water depth and crate displacement.
+	var spread := minf(8.,sqrt(levels.y)*43.)
+	basin.material_override.set_shader_parameter("clock",tick/60.)
+	basin.material_override.set_shader_parameter("spread",spread)
+	for i in 3:
+		var hole := _holes[i]
+		var lo := maxf(levels.y,hole.position.y)
+		var hi := minf(levels.x,hole.end.y)
+		var spray := _sprays[i]
+		var impact := Vector3.ZERO
+		if flow > 0 and hi-lo > .002:
+			jets |= 1<<i
+			if not active:
+				mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				active = true
+			var center := hole.get_center()
+			var y := (lo+hi)*.5
+			var speed := sqrt(19.62*(levels.x-y))
+			var travel := sqrt(2.*(y-levels.y)/9.81)
+			var half := hole.size*.5
+			var radius := half.x*sqrt(maxf(0.,1.-pow((y-center.y)/half.y,2.)))*.83
+			var depth := (hi-lo)*.43
+			var reach := speed*travel
+			spray.position = Vector3(center.x,levels.y,.12+reach)
+			spray.emission_box_extents = Vector3(radius*.75,.04,.12)
+			var power := clampf(radius*depth*speed*3.,0.,1.)
+			spray.initial_velocity_max = 1.+1.8*power
+			impact = Vector3(spray.global_position.x,spray.global_position.z,power)
+			_draw_jet(mesh,Vector3(center.x,y,.12),radius,depth,reach,y-levels.y,tick)
+		spray.emitting = impact.z > .02
+		basin.material_override.set_shader_parameter("impact"+str(i),impact)
+	if jets != _jets:
+		_jets = jets
+		print("CASTLE JETS tick=",tick," mask=",jets)
+	stream.visible = active
+	if active:
+		mesh.surface_end()
+
+
+func _draw_jet(mesh: ImmediateMesh, at: Vector3, width: float, height: float, reach: float, fall: float, tick: int) -> void:
+	for j in 8:
+		for i in 10:
+			for corner in [Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.RIGHT,Vector2.ONE,Vector2.DOWN]:
+				var u: float = (i+corner.x)/10.
+				var v: float = (j+corner.y)/8.
+				var phase := u*TAU
+				var scale_at_v := (1.-.29*v)*(1.+.08*sin(phase*5.+v*9.-tick*.2))
+				mesh.surface_set_uv(Vector2(u,v))
+				mesh.surface_set_normal(Vector3(cos(phase),sin(phase),.1).normalized())
+				mesh.surface_add_vertex(at+Vector3(width*scale_at_v*cos(phase),
+					height*scale_at_v*sin(phase)-fall*v*v,reach*v))

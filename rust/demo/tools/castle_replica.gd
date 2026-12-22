@@ -7,6 +7,7 @@ const STRIDE := 54
 const CELLAR_HEADER := 28
 const PANE_BYTES := 476
 const TOTAL_ML := 81600000
+var multi := false
 var flood_mode := false
 var cellar := PackedByteArray()
 var packed := false
@@ -86,7 +87,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	flood_mode = message.get("codec") == "packed3"
+	multi = message.get("codec") == "packed4"
+	flood_mode = multi or message.get("codec") == "packed3"
 	editable = flood_mode or message.get("codec") == "packed2"
 	if editable:
 		revision = int(message.get("revision", -1))
@@ -219,26 +221,37 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 	return true
 
 
-# Deltas reuse the mask only within a single ownership revision. Validate
+# Each glass hit requires a keyframe even if no body changed. Validate
 # the whole candidate before committing either water or rigid transforms.
 func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArray:
 	var invalid := PackedByteArray()
 	var text = message.get("cellar")
-	if not text is String or text.length() > 672:
+	var header := 36 if multi else CELLAR_HEADER
+	if not text is String or text.length() > 684:
 		return invalid
 	var bytes := Marshalls.base64_to_raw(text)
-	if not full and cellar.size() > CELLAR_HEADER:
-		bytes.append_array(cellar.slice(CELLAR_HEADER))
-	if bytes.size() < CELLAR_HEADER or bytes.decode_u32(0) != message.tick:
+	if not full and (bytes.size() != header or cellar.is_empty()):
+		return invalid
+	if not full and cellar.size() > header:
+		bytes.append_array(cellar.slice(header))
+	if bytes.size() < header or bytes.decode_u32(0) != message.tick:
 		return invalid
 	var opened := bytes.decode_u32(4)
 	var amount := bytes.decode_u32(12)
 	var lift := bytes.decode_u32(20)
 	if opened > message.tick or bytes.decode_u32(8)+amount != TOTAL_ML or lift < 560000 or lift > 4000000:
 		return invalid
-	if not cellar.is_empty() and (amount < cellar.decode_u32(12) or \
-			(cellar.decode_u32(4) and opened != cellar.decode_u32(4))):
+	if bytes.decode_u32(16) > amount or (not cellar.is_empty() and amount < cellar.decode_u32(12)):
 		return invalid
+	var breached := false
+	var changed := false
+	for offset in ([4,28,32] if multi else [4]):
+		var hit := bytes.decode_u32(offset)
+		var prior := 0 if cellar.is_empty() else cellar.decode_u32(offset)
+		if hit > message.tick or (hit != prior and (prior != 0 or not full or hit <= tick)):
+			return invalid
+		changed = changed or prior != hit
+		breached = breached or hit != 0
 	if full:
 		var wall := -1
 		var footing := -1
@@ -250,10 +263,14 @@ func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArr
 					footing = id
 		if wall < 0 or footing < 0 or (wall != footing) != (opened > 0):
 			return invalid
-	if opened == 0:
-		if bytes.size() != CELLAR_HEADER or amount or bytes.decode_u32(16) or bytes.decode_u32(24) or lift != 560000:
+	if multi and full and not cellar.is_empty():
+		var same_shape := bytes.decode_u32(24) == cellar.decode_u32(24)
+		if same_shape == changed:
 			return invalid
-	elif bytes.size() != CELLAR_HEADER+PANE_BYTES or not amount or checksum(bytes.slice(CELLAR_HEADER)) != bytes.decode_u32(24):
+	if not breached:
+		if bytes.size() != header or amount or bytes.decode_u32(16) or bytes.decode_u32(24) or lift != 560000:
+			return invalid
+	elif bytes.size() != header+PANE_BYTES or not amount or checksum(bytes.slice(header)) != bytes.decode_u32(24):
 		return invalid
 	return bytes
 

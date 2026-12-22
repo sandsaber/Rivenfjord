@@ -77,6 +77,11 @@ enum Command {
         generation: u32,
         member: u64,
     },
+    Pierce {
+        epoch: u64,
+        seq: u64,
+        target: usize,
+    },
     Ack {
         tick: u64,
         hash: String,
@@ -184,6 +189,7 @@ struct Peer {
     packed: bool,
     editable: bool,
     flood: bool,
+    multi: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -205,6 +211,7 @@ impl Peer {
             packed: false,
             editable: false,
             flood: false,
+            multi: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -295,7 +302,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -342,6 +349,7 @@ struct Session {
     revision: u32,
     owners_crc: u32,
     cuts: Vec<Cut>,
+    hits: [bool; 2],
     owners: Vec<Owner>,
     clock: Option<Instant>,
     pushed: bool,
@@ -455,7 +463,7 @@ impl Session {
                         "FLOOD tick={tick} revision={} hash={} header={}",
                         self.revision,
                         snapshot.hash,
-                        STANDARD.encode(&data[..super::cellar::HEADER])
+                        STANDARD.encode(&data[..super::cellar::header_len(data)])
                     );
                 }
             }
@@ -498,9 +506,16 @@ impl Session {
         }
         let editable = self.mode.editable();
         let flood = self.world.as_ref().is_some_and(World::has_cellar);
-        let expected = if flood { "packed3" } else { "packed2" };
+        let multi = self.world.as_ref().and_then(World::strikes).is_some();
+        let expected = if multi {
+            "packed4"
+        } else if flood {
+            "packed3"
+        } else {
+            "packed2"
+        };
         if (editable && codec.as_deref() != Some(expected))
-            || (!editable && matches!(codec.as_deref(), Some("packed2" | "packed3")))
+            || (!editable && matches!(codec.as_deref(), Some("packed2" | "packed3" | "packed4")))
         {
             p.reject("incompatible castle codec");
             self.peers.remove(index);
@@ -519,6 +534,7 @@ impl Session {
         }
         p.editable = editable;
         p.flood = flood;
+        p.multi = multi;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
@@ -636,6 +652,27 @@ impl Session {
                         self.pushed = true;
                         self.pending_push = Some(key);
                         println!("PUSH peer={id} name={:?} seq={seq} id={body} generation={generation} tick={}", p.name.as_deref().unwrap_or(""), self.server.tick());
+                    }
+                }
+            }
+            Command::Pierce { epoch, seq, target } => {
+                if epoch != self.epoch {
+                    p.reject("glass hit from another session");
+                } else if p.fresh(seq) {
+                    let times = self.world.as_ref().and_then(World::strikes);
+                    if !p.multi
+                        || self.clock.is_none()
+                        || self.server.tick() >= self.mode.end_tick()
+                        || times.as_ref().and_then(|t| t.get(target)) != Some(&0)
+                        || self.hits[target]
+                    {
+                        p.reject("glass hit requires an intact target");
+                    } else {
+                        self.hits[target] = true;
+                        println!(
+                            "PIERCE peer={id} tick={} target={target}",
+                            self.server.tick()
+                        );
                     }
                 }
             }
@@ -781,6 +818,7 @@ pub(super) fn serve(
         mode,
         owners_crc,
         cuts: Vec::new(),
+        hits: [false; 2],
         owners,
         clock: None,
         pushed: false,
@@ -834,12 +872,16 @@ pub(super) fn serve(
                             return Err("lost selected host".into());
                         }
                     }
-                    let changed = !session.cuts.is_empty();
+                    let changed = !session.cuts.is_empty() || session.hits.contains(&true);
                     session.apply_cuts()?;
                     session.server.step()?;
                     if let Some(store) = &mut session.world {
                         let completed = session.server.tick();
-                        store.advance(completed, &session.owners)?;
+                        store.advance(
+                            completed,
+                            &session.owners,
+                            std::mem::take(&mut session.hits),
+                        )?;
                         if changed
                             || completed == 1
                             || completed.is_multiple_of(150)

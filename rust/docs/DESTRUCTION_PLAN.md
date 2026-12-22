@@ -22,6 +22,11 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 10.1 adds three openings at different heights.**
+The [paired recording](LIVE_BREACHES.md) shows both clients switching
+from one jet to two, then three, then two as the reservoir drains.
+The server commits independent pane hits even when no body splits.
+
 **Stage 10 connects castle damage to a flooded cellar.**
 The [playable session](LIVE_FLOOD.md) keeps the east wall, glass opening,
 basin volumes and guided crate on one Jolt server. The Mac and Galaxy A16
@@ -215,6 +220,7 @@ cannot complete.
 | 9.5 | Shared template storage | Count unique source buffers, verify a second hit leaves the first snapshot intact and reload the first breach on both devices. |
 | 9.6 | Rock, glass and water | Check partial excavation, loss of the last anchor, an above-water breach and a submerged breach. Reload during flow and compare both devices. |
 | 10 | [Playable castle and cellar](LIVE_FLOOD.md) | Break the east joint from either device, compare both clients and recover the flow after a crash. |
+| 10.1 | [Three cellar breaches](LIVE_BREACHES.md) | Compare all three jets as water falls below the upper opening. Check independent glass hits through a late join and restart. |
 
 ### Staged adoption from other engines
 
@@ -235,9 +241,9 @@ needs a baseline, a counterexample and a decision before becoming a default.
 
 ### Next implementation checkpoint
 
-Before adding more seals, test changes to an existing opening and two
-openings at different heights. Keep the single east wall as the control
-for late joins and recovery.
+The three targets each break once. Before supporting repeat hits on the
+same opening, check overlapping cuts against the union of through cells.
+Keep the single east wall as the control for late joins and recovery.
 
 Before extending the gallery to other structures, derive the bearings from
 live contact patches and check a moving load, a repaired span and an

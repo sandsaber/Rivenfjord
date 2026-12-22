@@ -98,6 +98,8 @@ two impacts with the first wall snapshot still live.
 contact disappears and floods a cellar through broken glass.
 [Stage 10](rust/docs/LIVE_FLOOD.md) ties the breach to the east wall on
 one Jolt server. Mac and Galaxy A16 clients matched on all 261 updates.
+[Stage 10.1](rust/docs/LIVE_BREACHES.md) adds three breaches at different
+heights. Both clients saw the upper jet stop as the reservoir drained.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

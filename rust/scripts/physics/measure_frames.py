@@ -14,7 +14,7 @@ from record_live import receipts
 
 def measure(scene, out, device, server, variant, record):
     out.mkdir()
-    flood = variant == "flood"
+    flood = variant in ("flood", "breaches")
     package = "org.rivenfjord.castle.flood10" if flood else APK
     launcher = package + "/com.godot.game.GodotAppLauncher" if flood else LAUNCHER
     art = scene/"restart.visual.json"
@@ -33,13 +33,13 @@ def measure(scene, out, device, server, variant, record):
         if record:
             recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out)
             wait_for(out/"film.log", "Waiting for A16", 5)
-        with serve(out/"server.log", "serve-flood" if flood else "serve-world", scene/"ready.json", art, out/"world",
+        with serve(out/"server.log", "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
                    port=42821, executable=server) as (proc, _, epoch):
             adb = ["adb", "-s", device]
             subprocess.run(adb+["shell","am","start","-W","-n",launcher], check=True, timeout=30)
             mac = spawn("Mac", "godot", "--path", "demo", "--resolution", "1280x720",
                         "--max-fps", "60", "res://tools/castle_client.tscn", "--", "--visual="+str(art),
-                        "--peer=Mac", "--edit", "--auto-cut", "--flood" if flood else "--frame-probe="+variant,
+                        "--peer=Mac", "--edit", "--auto-cut", "--"+variant if flood else "--frame-probe="+variant,
                         *(["--film-port=42823"] if record else []))
             wait_for(out/"server.log", 'name="A16"', 110)
             pid = subprocess.check_output(adb+["shell","pidof",package], text=True).strip()
@@ -76,7 +76,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)
-    parser.add_argument("--variant", choices=["before", "after", "scan", "flood"], required=True)
+    parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches"], required=True)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record)

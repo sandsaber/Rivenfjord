@@ -21,22 +21,42 @@ def audit(folder):
     log = (folder/"server.log").read_text()
     require(verified["pairs"] == 261 and "acks=522 " in log and "REJECT" not in log, "incomplete session")
     headers = {}
+    multi = "codec=packed4" in log
     pattern = r"FLOOD tick=(\d+) revision=(\d+) hash=(\w+) header=(\S+)"
     for t, version, digest, text in re.findall(pattern,log):
-        tick, opened, tank, ml, rate, crate, shape = struct.unpack("<7I",base64.b64decode(text,validate=True))
+        tick, opened, tank, ml, rate, crate, shape, *hits = struct.unpack("<9I" if multi else "<7I",base64.b64decode(text,validate=True))
         require(tick == int(t) and tick not in headers and tank+ml == 81600000, "invalid water balance")
-        require(bool(opened) == bool(shape) == bool(ml) and opened <= tick and rate <= ml, "invalid breach")
+        require(bool(opened or any(hits)) == bool(shape) == bool(ml) and opened <= tick and rate <= ml, "invalid breach")
         headers[tick] = dict(revision=int(version),crc=digest,opened=opened,ml=ml,crate_um=crate)
+        if multi:
+            headers[tick].update(upper=hits[0],middle=hits[1],flow_ml=rate,mask=shape)
     require(list(headers) == list(range(0,781,3)), "missing header")
     orders = [(int(t),int(member),int(peer)) for peer,t,member in
               re.findall(r"SPLIT peer=(\d+) tick=(\d+) .*?member=(\d+)",log)]
     peers = {int(i): name for i,name in re.findall(r'JOIN peer=(\d+) name="(Mac|A16)"',log)}
-    require([(member,peers[peer]) for t,member,peer in orders] ==
-            [(92,"A16"),(102,"Mac"),(128,"Mac")], "wrong inputs")
+    expected = [(92,"A16"),(128,"Mac")] if multi else [(92,"A16"),(102,"Mac"),(128,"Mac")]
+    require([(member,peers[peer]) for t,member,peer in orders] == expected, "wrong inputs")
+    if multi:
+        hits = [(int(t)+1,int(target),peers[int(peer)]) for peer,t,target in
+                re.findall(r"PIERCE peer=(\d+) tick=(\d+) target=(\d+)",log)]
+        require([(target,name) for _,target,name in hits] == [(0,"Mac"),(1,"A16")], "wrong glass hits")
+        require(hits[0][0] < hits[1][0] < orders[-1][0], "wrong breach order")
+        require(len({row["mask"] for row in headers.values()}) == 4, "missing aperture change")
+        def jets(name):
+            client = (folder/f"{name}.log").read_text()
+            require("rejected=0" in client and "SCRIPT ERROR" not in client, "client error")
+            return [(int(t),int(mask)) for t,mask in re.findall(r"CASTLE JETS tick=(\d+) mask=(\d+)",client)]
+        events = jets("Mac")
+        require(events == jets("A16") and [m for _,m in events] == [1,3,7,6], "jets out of sync")
+        verified["jets"] = [list(pair) for pair in events]
     opening = orders[-1][0]+1
     for t,row in headers.items():
         require(row["opened"] == (opening if t >= opening else 0) and
                 row["revision"] == sum(t > cut for cut,_,_ in orders), "water detached from split")
+        if multi:
+            for field,(hit,_,_) in zip(("upper","middle"),hits):
+                require(row[field] == (hit if t >= hit else 0), "water detached from pane hit")
+            row["jets"] = next((mask for start,mask in reversed(events) if t >= start),0)
         require(t == 0 or row["ml"] >= headers[t-3]["ml"], "backwards transfer")
     captures = {}
     for name in NAMES:
@@ -64,6 +84,7 @@ def compose(folder, movie):
     from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 
     verified, headers, captures = audit(folder)
+    multi = "jets" in verified
     frames = list(timeline(captures))
     gaps = sorted(abs(a[1]-b[1]) for a,b in frames)
     summary = dict(verified, captures={k:len(v) for k,v in captures.items()},
@@ -82,9 +103,13 @@ def compose(folder, movie):
             info = headers[t]
             event = ["A16 starts the collapse","A16 breaks the tower joint","Mac detaches the spire",
                      "Mac breaches the east wall"][info["revision"]]
-            if t > 520:
+            if multi:
+                event = {0: event, 1: "Mac breaks the glass near the waterline", 3: "A16 opens a second breach",
+                         7: "Mac breaks the wall and opens the third breach", 6: "The upper opening runs dry"}[info["jets"]]
+            elif t > 520:
                 event = "Water lifts the cellar crate"
-            label(draw,(40,40),"RIVENFJORD    /    10     +     LIVE MULTIPLAYER",23,TEAL,True)
+            stage = "10.1" if multi else "10"
+            label(draw,(40,40),f"RIVENFJORD    /    {stage}     +     LIVE MULTIPLAYER",23,TEAL,True)
             label(draw,(40,99),event,47,WHITE,True)
             label(draw,(1880,41),"One Jolt server    /    60 Hz",26,GREY,anchor="rm")
             label(draw,(1880,99),f"CAPTURE GAP    {abs(pair[0][1]-pair[1][1])} ticks",30,WHITE,True,"rm")
@@ -101,6 +126,8 @@ def compose(folder, movie):
                                 box=((w-h*16/9)/2,h*.07,(w+h*16/9)/2,h)),(x,208))
                 stats = [("BODIES",str(25+state["revision"])),("CELLAR",f'{state["ml"]/1e6:.2f} m³'),
                          ("STATE CRC",state["crc"])]
+                if multi:
+                    stats[0] = ("INFLOW",f'{state["flow_ml"] * 60 / 1e6:.2f} m³/s')
                 for n,(tag,value) in enumerate(stats):
                     label(draw,(x+302*n,737),tag,22,GREY,True)
                     label(draw,(x+302*n,798),value,39,tint,True)

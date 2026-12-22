@@ -429,6 +429,11 @@ opens the pane when the east wall separates from its footing. It advances
 both basins and sends the water level and crate motion to both clients.
 See the [play instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_FLOOD.md).
 
+In the three-breach test,
+the upper jet stops as the reservoir drains. The two lower openings
+continue to fill the cellar. The [multiplayer guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_BREACHES.md)
+covers the controls, pressure model and recovery checks.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

@@ -8,6 +8,9 @@ on one body. Separating them broke the cellar seal. A hit on the tower
 alone left the cellar dry. Both cameras can switch between the exterior
 and the cellar without changing worlds.
 
+For three independent targets and a falling waterline, see
+[stage 10.1](LIVE_BREACHES.md).
+
 ## Recorded session
 
 The recording uses scripted inputs through the same command path as
