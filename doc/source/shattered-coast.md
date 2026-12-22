@@ -271,6 +271,12 @@ directory to include preparation after the foundation cuts.
 
 ## Record the rockfall
 
+Each column runs the same five stones. The labels track which object
+struck which target. Compare the original queue, ranked strikes and
+ranked strikes with selected chip collisions disabled.
+The [contact report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SECONDARY_CONTACTS.md)
+also covers the controlled pair test.
+
 Append `--split-debris` alongside `--cascade` to limit direct impacts
 to five editable pieces each. The four hits displace the same amount of
 material in both modes. Watch how different pieces hit nearby walls.

@@ -61,6 +61,7 @@ def receive(conn, args):
     conn.settimeout(100)
     schedule = [255, *args.offsets] if args.offsets else [args.delay]
     flags = int(args.film) | (2 if args.split_debris else 0)
+    flags |= (4 if args.control_contacts else 0) | (8 if args.filter_chips else 0)
     conn.sendall(bytes([args.workers, args.control, flags, *schedule]))
     expected = 0
     with conn.makefile("rb") as stream:
@@ -126,6 +127,9 @@ def run(args):
                 raise RuntimeError("Unexpected input offsets")
             if report.get("split_debris", False) != args.split_debris:
                 raise RuntimeError("Unexpected debris mode")
+            if (report.get("control_contacts", False), report.get("filter_chips", False)) != (
+                    args.control_contacts, args.filter_chips):
+                raise RuntimeError("Unexpected contact policy")
             result = analyze(report)
             if proc:
                 code = proc.wait(timeout=20)
@@ -155,6 +159,8 @@ if __name__ == "__main__":
     parser.add_argument("--film", action="store_true")
     parser.add_argument("--control", action="store_true")
     parser.add_argument("--split-debris", action="store_true", help="Limit direct impact bodies and emit local chips.")
+    parser.add_argument("--control-contacts", action="store_true", help="Rank wall contacts and spend accepted hits.")
+    parser.add_argument("--filter-chips", action="store_true", help="Skip collisions within small source-matched chips.")
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--offsets", type=int, nargs=4, choices=range(1, 61), default=[], metavar="N",
                           help="Target lags for the four direct hits. Secondary hits stay asynchronous.")

@@ -20,6 +20,7 @@ var _events := []
 var _hits := []
 var _poses := []
 var _passive := []
+var _probe := {}
 
 
 func configure(tree: SceneTree) -> bool:
@@ -50,13 +51,23 @@ func configure(tree: SceneTree) -> bool:
 	args = PackedStringArray(["--profile=low", "--threads=%d" % workers])
 	if _split:
 		args.append("--split-debris")
+	if flags & 4:
+		args.append("--control-contacts")
+	if flags & 8:
+		args.append("--filter-chips")
 	print("AUDIT ", workers, " workers, control=",control," film=",_film)
 	await _passive_pair(tree)
-	return true
+	var filtered := (flags & 8) != 0
+	_probe = await preload("res://tools/chip_probe.gd").run(tree, filtered)
+	print("CHIP PAIRS ", _probe)
+	return not _probe.is_empty() and _probe.hull and _probe.clean and _probe.picked == 6 \
+		and _probe.crossed == [filtered, false, false] and _probe.exceptions == int(filtered)
 
 
 func begin(district, first: int) -> void:
 	district.publication_clock = district.PublicationClock.new(_delay, first)
+	district.debris.contact_log = district.debris.ContactLog.new()
+	district.debris.contact_log.origin = first
 
 
 func _kinetic(body: RigidBody3D, velocity: Vector3, spin: Vector3) -> Vector2:
@@ -191,7 +202,10 @@ func capture(frame: int, viewport: Viewport) -> void:
 
 func finish(world, end: int, drained: int, travel: float, invalid: bool, max_travel: float) -> void:
 	var clock = world.fortress.publication_clock
-	var report := {"split_debris":_district.split_debris, "direct":_direct, "hosts":_hosts,
+	var pool = _district.debris
+	var report := {"control_contacts":pool.control_contacts, "filter_chips":pool.filter_chips,
+		"pair_probe":_probe, "contact_log":pool.contact_log.report(), "chip_pairs":pool.stats().chip_pairs,
+		"split_debris":_district.split_debris, "direct":_direct, "hosts":_hosts,
 		"secondary_hits":_district.debris.stats().secondary_hits, "delay":_delay, "offsets":_offsets, "publications":clock.history,
 		"peak_catch_up_us":clock.peak_us, "timeouts":clock.timeouts, "max_travel":max_travel, "control":control, "workers":RivenVolume.worker_stats().threads,
 		"revision":VoxelEngine.get_version_git_hash(), "platform":OS.get_name(),

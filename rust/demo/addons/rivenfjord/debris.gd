@@ -100,6 +100,13 @@ func density_for(source_id: String) -> float:
 	return density * float(ClassDB.class_call_static("RivenVolume", "material_density_scale", material))
 
 
+## Configure before activating bodies. Reapply the same options on restore.
+@export var control_contacts := false
+@export var filter_chips := false
+const ContactLog = preload("res://addons/rivenfjord/contact_log.gd")
+var contact_log: ContactLog
+var _chips := {}
+var _chip_pairs := 0
 var _pending_hit := {}
 var _contact_slots := 0
 var _contacts := {}
@@ -203,7 +210,7 @@ func stats() -> Dictionary:
 	var asleep := 0
 	for body in _active:
 		asleep += int(physical_body(body).sleeping)
-	return {"active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
+	return {"chip_pairs": _chip_pairs, "active": _active.size(), "sleeping": asleep, "idle": _idle.size(),
 		"assemblies": _assemblies.size(),
 		"splits": _splits, "retained_groups": _retained_groups, "max_split_us": _max_split_us,
 		"contacts": _contacts.size() + _collisions.size(), "secondary_hits": _secondary_hits,
@@ -618,6 +625,7 @@ func _queue(job: Dictionary) -> void:
 
 
 func _retire(body: Body, reason: String) -> void:
+	_remove_chip(body)
 	if is_instance_valid(body.assembly):
 		_separate(body.assembly)
 	var id := body.source_id
@@ -639,6 +647,7 @@ func _retire(body: Body, reason: String) -> void:
 func forget(body: Body) -> void:
 	if _closing:
 		return
+	_remove_chip(body)
 	_idle.erase(body)
 	for batch in _batches.duplicate():
 		if not batch.cancelled and (body in batch.bodies or body == batch.installing):
@@ -679,6 +688,12 @@ func clear() -> void:
 	_contact_cue.clear()
 	discard_groups()
 	_priority_turns = 0
+	for hit: Dictionary in _contacts.values():
+		_record("actor", "cancelled", hit)
+	for hit: Dictionary in _collisions.values():
+		_record("pair", "cancelled", hit)
+	if not _pending_hit.is_empty():
+		_record("actor", "cancelled", _pending_hit)
 	_contacts.clear()
 	_collisions.clear()
 	_contact_slots = 0
@@ -727,6 +742,7 @@ func _take_body(job: Dictionary) -> Body:
 		add_child(body)
 	else:
 		body = _idle.pop_back()
+	body.lease += 1
 	body.source_id = job.source_id
 	body.contact_heard = false
 	body.remaining = job.remaining
@@ -818,6 +834,37 @@ func _advance_batch(batch: Batch, deadline: int) -> bool:
 	return false
 
 
+# Only independent, convex impact pieces from the same named source.
+# The two limits cover both dense stone and low-density timber.
+func _register_chip(body: Body) -> void:
+	if not (filter_chips or contact_log) or not body._hull or body.source_id.is_empty() or body.mass > 800.0:
+		return
+	var pitch: float = body.volume.actual_pitch()
+	if body.volume.solid_count() * pitch * pitch * pitch > 0.5:
+		return
+	var peers: Array[Body] = []
+	for other: Body in _chips:
+		if other.source_id != body.source_id:
+			continue
+		if filter_chips:
+			body.add_collision_exception_with(other)
+			other.add_collision_exception_with(body)
+			_chips[other].append(body)
+			peers.append(other)
+		_chip_pairs += 1
+	_chips[body] = peers
+
+
+func _remove_chip(body: Body) -> void:
+	if not _chips.has(body):
+		return
+	for other: Body in _chips[body]:
+		other.remove_collision_exception_with(body)
+		body.remove_collision_exception_with(other)
+		_chips[other].erase(body)
+	_chips.erase(body)
+
+
 func _enable(body: Body, job: Dictionary) -> void:
 	body.collision_layer = job.layer
 	body.collision_mask = collision_mask
@@ -827,6 +874,7 @@ func _enable(body: Body, job: Dictionary) -> void:
 		job.get("center", body.center_of_mass), job.get("sleeping", false))
 	body.arm(job.get("generation", 0), job.get("spent", false), chain_depth)
 	body.reset_visual()
+	_register_chip(body)
 	_active.append(body)
 
 
@@ -976,6 +1024,7 @@ func _poll_edit(body: Body) -> void:
 		_retire(body, "destroyed")
 		body_changed.emit(source)
 		return
+	_remove_chip(body)
 	body.install(field, samples, shape_budget, density, _shapes, false,
 		substrates.get(body.source_id, 0), structural_bias)
 	body.set_motion(linear, angular, old_center, false)
@@ -1007,14 +1056,21 @@ func queue_collision(body: Body, collider: Object, shape: int, point: Vector3,
 	var a := host.get_instance_id()
 	var b := collider.get_instance_id()
 	var key := [Engine.get_physics_frames(), mini(a, b), maxi(a, b)]
-	if _collisions.has(key):
-		if _collisions[key].energy >= energy:
-			return
-	elif _collisions.size() >= 8:
-		return
-	_collisions[key] = {"body":body, "host":host, "volume":body.volume, "collider":collider,
+	var hit := {"body":body, "host":host, "lease":body.lease, "volume":body.volume, "collider":collider,
+		"source":body.source_id, "destination":member.source_id if member else "surface",
+		"generation":body.generation + 1,
 		"target":member, "other":member.volume if member else null, "point":point,
 		"normal":normal, "mass":mass * .25, "speed":speed, "energy":energy}
+	_record("pair", "candidate", hit)
+	if _collisions.has(key):
+		if _collisions[key].energy >= energy:
+			_record("pair", "weaker", hit)
+			return
+		_record("pair", "replaced", _collisions[key])
+	elif _collisions.size() >= 8:
+		_record("pair", "full", hit)
+		return
+	_collisions[key] = hit
 
 
 func _dispatch_collision() -> void:
@@ -1023,25 +1079,40 @@ func _dispatch_collision() -> void:
 	var key: Array = _collisions.keys()[0]
 	var hit: Dictionary = _collisions[key]
 	_collisions.erase(key)
-	if not surface_hit.is_valid() or not is_instance_valid(hit.collider) or not is_instance_valid(hit.body):
+	if not surface_hit.is_valid() or not is_instance_valid(hit.collider) or not _same_piece(hit):
+		_record("pair", "stale", hit)
 		return
 	var body: Body = hit.body
-	if not owns(body) or body.pending or body.spent or body.generation >= chain_depth \
-			or body.volume != hit.volume or physical_body(body) != hit.host:
+	if body.pending or body.spent or body.generation >= chain_depth or physical_body(body) != hit.host:
+		_record("pair", "stale", hit)
 		return
 	var accepted := false
 	if hit.other:
 		if not is_instance_valid(hit.target) or not owns(hit.target) or hit.target.volume != hit.other \
 				or physical_body(hit.target) != hit.collider:
+			_record("pair", "stale", hit)
 			return
 		accepted = _strike_member(hit.target, hit.point, -hit.normal, secondary_radius,
 			hit.mass, hit.speed, body.generation + 1)
 	else:
 		accepted = surface_hit.call({"collider":hit.collider, "position":hit.point, "normal":hit.normal}, hit.energy)
+	_record("pair", "accepted" if accepted else "refused", hit)
 	if accepted:
-		body.spent = true
+		if _same_piece(hit):
+			body.spent = true
+			if control_contacts:
+				body.max_contacts_reported = 0
 		_secondary_hits += 1
-		body_changed.emit(body.source_id)
+		body_changed.emit(hit.source)
+
+
+# Break equal-speed ties before collapsing a body's manifold to one wall.
+func prefer_contact(target: Node, point: Vector3, previous: Node, old_point: Vector3) -> bool:
+	if not control_contacts:
+		return false
+	if target.debris_source_id != previous.debris_source_id:
+		return target.debris_source_id < previous.debris_source_id
+	return point < old_point
 
 
 func contact_target(body: Body, collider: StaticBody3D, speed: float) -> Node:
@@ -1050,21 +1121,80 @@ func contact_target(body: Body, collider: StaticBody3D, speed: float) -> Node:
 			or target.debris_pool != self or target.debris_source_id == body.source_id \
 			or body.generation >= chain_depth or body.pending or body.spent or not owns(body):
 		return null
+	if control_contacts:
+		for queued: Dictionary in _contacts.values():
+			if queued.body == body and queued.lease == body.lease:
+				return null
 	var response: Dictionary = ClassDB.class_call_static("RivenVolume", "impact_response",
 		target.substrate(), body.mass * 0.25, speed, secondary_radius)
 	return null if response.is_empty() else target
 
 
-# Retain only the strongest normal impact per target. A spent piece cannot
-# keep damaging a resting surface, even after a save or a secondary split.
+# A contact is ranked by its normal energy proxy, then stable scene data.
+# Runtime IDs identify the target in memory but never decide a tie.
+static func _stronger(a: Dictionary, b: Dictionary) -> bool:
+	if a.energy != b.energy:
+		return a.energy > b.energy
+	if a.destination != b.destination:
+		return a.destination < b.destination
+	if a.source != b.source:
+		return a.source < b.source
+	if a.generation != b.generation:
+		return a.generation < b.generation
+	if a.point != b.point:
+		return a.point < b.point
+	if a.inward != b.inward:
+		return a.inward < b.inward
+	if a.mass != b.mass:
+		return a.mass > b.mass
+	return a.center < b.center
+
+
+func _ranked_target(strongest: bool) -> int:
+	var chosen: int = _contacts.keys()[0]
+	for id: int in _contacts:
+		var a: Dictionary = _contacts[id]
+		var b: Dictionary = _contacts[chosen]
+		var prefer := _stronger(a, b) if strongest else _stronger(b, a)
+		if prefer:
+			chosen = id
+	return chosen
+
+
+func _same_piece(hit: Dictionary) -> bool:
+	return is_instance_valid(hit.body) and owns(hit.body) and hit.body.lease == hit.lease \
+		and hit.body.volume == hit.volume
+
+
+func _record(kind: String, result: String, hit: Dictionary) -> void:
+	if contact_log:
+		contact_log.record(kind, result, hit)
+
+
+# The legacy path spends its strike on admission. Under contact control
+# the body remains armed until the selected actor accepts the cut.
 func queue_contact(body: Body, target: Node, point: Vector3, inward: Vector3, speed: float) -> bool:
 	var id := target.get_instance_id()
-	var energy := body.mass * speed * speed
-	if not _contacts.has(id) and _contacts.size() >= 8:
-		return false
-	if not _contacts.has(id) or _contacts[id].energy < energy:
-		_contacts[id] = {"id": id, "energy": energy, "point": point, "inward": inward, "speed": speed,
-			"mass": body.mass, "source": body.source_id, "generation": body.generation + 1}
+	var hit := {"id":id, "destination":target.debris_source_id, "body":body, "volume":body.volume,
+		"lease":body.lease, "center":body.center_of_mass, "energy":body.mass * speed * speed,
+		"point":point, "inward":inward, "speed":speed, "mass":body.mass,
+		"source":body.source_id, "generation":body.generation + 1}
+	_record("actor", "candidate", hit)
+	if _contacts.has(id):
+		var previous: Dictionary = _contacts[id]
+		var wins: bool = _stronger(hit, previous) if control_contacts else hit.energy > previous.energy
+		if not wins:
+			_record("actor", "weaker", hit)
+			return not control_contacts
+		_record("actor", "replaced", previous)
+	elif _contacts.size() >= 8:
+		var worst := _ranked_target(false) if control_contacts else -1
+		if not control_contacts or not _stronger(hit, _contacts[worst]):
+			_record("actor", "full", hit)
+			return false
+		_record("actor", "evicted", _contacts[worst])
+		_contacts.erase(worst)
+	_contacts[id] = hit
 	return true
 
 
@@ -1074,6 +1204,7 @@ func contact_published(target: Node) -> void:
 	var hit := _pending_hit
 	_contact_slots = 0
 	_pending_hit = {}
+	_record("actor", "published", hit)
 	_secondary_hits += 1
 	secondary_hit.emit(hit.source, target.debris_source_id, hit.generation)
 
@@ -1083,23 +1214,39 @@ func _dispatch_contact() -> void:
 		var previous = instance_from_id(_pending_hit.id)
 		if is_instance_valid(previous) and previous.is_busy():
 			return
+		_record("actor", "aborted", _pending_hit)
 		_pending_hit = {}
 		_contact_slots = 0
 	if _contacts.is_empty():
 		return
-	var id: int = _contacts.keys()[0]
+	var id: int = _ranked_target(true) if control_contacts else _contacts.keys()[0]
 	var hit: Dictionary = _contacts[id]
 	_contacts.erase(id)
+	# A joint can break between the solver and dispatch. The point on a
+	# static wall is still in world space even if the source changed host.
+	if control_contacts and (not _same_piece(hit) or hit.body.pending or hit.body.spent or hit.body.generation + 1 != hit.generation):
+		_record("actor", "stale", hit)
+		return
 	var target = instance_from_id(id)
 	if not is_instance_valid(target) or not target.is_inside_tree() or target.debris_pool != self \
-			or target.is_busy() or hit.generation > chain_depth or available_count() < 3 + target.max_fragments:
+			or hit.generation > chain_depth:
+		_record("actor", "invalid", hit)
 		return
-	# Serialize the asynchronous gap before the target reserves its batch.
+	if target.is_busy():
+		_record("actor", "busy", hit)
+		return
+	if available_count() < 3 + target.max_fragments:
+		_record("actor", "capacity", hit)
+		return
 	_pending_hit = hit
 	_contact_slots = 3 + target.max_fragments
 	if not target.collide(hit.point, hit.inward, hit.mass * 0.25, hit.speed, secondary_radius, 3, hit.generation):
+		_record("actor", "refused", hit)
 		_pending_hit = {}
 		_contact_slots = 0
+	elif control_contacts and _same_piece(hit):
+		hit.body.spent = true
+		hit.body.max_contacts_reported = 0
 
 
 # Never emit into the scene tree from the solver callback. Coalesce

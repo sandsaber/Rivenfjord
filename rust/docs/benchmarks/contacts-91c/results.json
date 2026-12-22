@@ -1,0 +1,345 @@
+{
+  "revision": "3d2299f6830928141f85160c61e11c903aff6cfe",
+  "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+  "cuts": [
+    [
+      "NorthWall1",
+      926,
+      5144,
+      [
+        "NorthWall1"
+      ],
+      [
+        [
+          "NorthWall1",
+          928,
+          1
+        ]
+      ]
+    ],
+    [
+      "Beacon",
+      2898,
+      1858,
+      [
+        "Beacon"
+      ],
+      [
+        [
+          "Beacon",
+          2902,
+          1
+        ]
+      ]
+    ],
+    [
+      "NorthFoot0",
+      9618,
+      15502,
+      [
+        "NorthFoot0"
+      ],
+      [
+        [
+          "NorthFoot0",
+          9794,
+          1
+        ]
+      ]
+    ],
+    [
+      "Raven",
+      4266,
+      50,
+      [
+        "Raven",
+        "RavenGallery",
+        "RavenStave0",
+        "RavenStave1",
+        "RavenStave2",
+        "RavenStave3",
+        "RavenEaves",
+        "RavenSpire"
+      ],
+      [
+        [
+          "Raven",
+          4710,
+          2
+        ],
+        [
+          "RavenGallery",
+          1152,
+          1
+        ],
+        [
+          "RavenStave0",
+          144,
+          1
+        ],
+        [
+          "RavenStave1",
+          144,
+          1
+        ],
+        [
+          "RavenStave2",
+          144,
+          1
+        ],
+        [
+          "RavenStave3",
+          144,
+          1
+        ],
+        [
+          "RavenEaves",
+          3444,
+          1
+        ],
+        [
+          "RavenSpire",
+          3568,
+          1
+        ]
+      ]
+    ]
+  ],
+  "trials": {
+    "A16-base": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 62,
+      "secondary_hits": 8,
+      "spire_m": 4.3108434677124,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 6,
+        "actor_published": 5,
+        "pair_candidate": 8,
+        "pair_accepted": 3,
+        "actor_replaced": 1,
+        "pair_replaced": 4,
+        "pair_weaker": 1
+      },
+      "eligible_pairs": 5,
+      "filtered_pairs": 0
+    },
+    "A16-filter": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 59,
+      "secondary_hits": 7,
+      "spire_m": 4.15247058868408,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 6,
+        "actor_published": 6,
+        "pair_candidate": 1,
+        "pair_accepted": 1
+      },
+      "eligible_pairs": 5,
+      "filtered_pairs": 5
+    },
+    "A16-rank": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 54,
+      "secondary_hits": 5,
+      "spire_m": 3.55583333969116,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 3,
+        "pair_candidate": 4,
+        "pair_accepted": 2,
+        "actor_aborted": 1,
+        "pair_replaced": 1,
+        "pair_weaker": 1
+      },
+      "eligible_pairs": 4,
+      "filtered_pairs": 0
+    },
+    "Mac-base": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 55,
+      "secondary_hits": 7,
+      "spire_m": 0.565388679504395,
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 8,
+        "actor_published": 7,
+        "actor_replaced": 1
+      },
+      "eligible_pairs": 4,
+      "filtered_pairs": 0
+    },
+    "Mac-filter": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 51,
+      "secondary_hits": 4,
+      "spire_m": 2.63612794876099,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 4,
+        "pair_candidate": 12,
+        "pair_weaker": 11,
+        "pair_stale": 1
+      },
+      "eligible_pairs": 4,
+      "filtered_pairs": 4
+    },
+    "Mac-rank": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 50,
+      "secondary_hits": 4,
+      "spire_m": 2.40058422088623,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 3,
+        "pair_candidate": 7,
+        "pair_replaced": 3,
+        "pair_weaker": 2,
+        "actor_replaced": 1,
+        "pair_stale": 1,
+        "pair_accepted": 1
+      },
+      "eligible_pairs": 1,
+      "filtered_pairs": 0
+    },
+    "repeat-A16-base": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 56,
+      "secondary_hits": 6,
+      "spire_m": 3.53934669494629,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 4,
+        "pair_candidate": 3,
+        "pair_accepted": 2,
+        "pair_replaced": 1
+      },
+      "eligible_pairs": 1,
+      "filtered_pairs": 0
+    },
+    "repeat-A16-filter": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 53,
+      "secondary_hits": 5,
+      "spire_m": 3.21060109138489,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 4,
+        "pair_candidate": 2,
+        "pair_replaced": 1,
+        "pair_accepted": 1
+      },
+      "eligible_pairs": 7,
+      "filtered_pairs": 7
+    },
+    "repeat-A16-rank": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 57,
+      "secondary_hits": 7,
+      "spire_m": 3.09930109977722,
+      "failures": [],
+      "late": [
+        {
+          "tick": 317,
+          "missed_by": 5,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ]
+        }
+      ],
+      "outcomes": {
+        "actor_candidate": 7,
+        "actor_published": 6,
+        "actor_replaced": 1,
+        "pair_candidate": 2,
+        "pair_replaced": 1,
+        "pair_accepted": 1
+      },
+      "eligible_pairs": 5,
+      "filtered_pairs": 0
+    },
+    "repeat-Mac-base": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 49,
+      "secondary_hits": 4,
+      "spire_m": 0.988840639591217,
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 3,
+        "actor_published": 3,
+        "pair_candidate": 1,
+        "pair_accepted": 1
+      },
+      "eligible_pairs": 5,
+      "filtered_pairs": 0
+    },
+    "repeat-Mac-filter": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 50,
+      "secondary_hits": 5,
+      "spire_m": 0.61802613735199,
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 5,
+        "actor_published": 5
+      },
+      "eligible_pairs": 1,
+      "filtered_pairs": 1
+    },
+    "repeat-Mac-rank": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 50,
+      "secondary_hits": 4,
+      "spire_m": 2.89278721809387,
+      "failures": [],
+      "late": [],
+      "outcomes": {
+        "actor_candidate": 4,
+        "actor_published": 4
+      },
+      "eligible_pairs": 3,
+      "filtered_pairs": 0
+    }
+  }
+}

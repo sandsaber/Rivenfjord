@@ -265,7 +265,7 @@ moving fragments for contact with another static actor in that pool.
 It ignores the source, tangential motion, closing speeds at or below
 0.75 m/s and contacts below the target's energy threshold.
 
-One qualifying contact spends the body's chance to transfer damage.
+By default a qualifying contact spends the body's chance on admission.
 A quarter of its normal kinetic energy is available for the next fracture,
 with up to three direct pieces and a default radius limit of 1.1 m.
 The pool keeps at most eight pending targets, retains the strongest
@@ -273,6 +273,19 @@ queued hit per target and submits one automatic fracture at a time.
 Busy targets and hits that cannot fit the body budget can be skipped.
 `secondary_hit(source_id, target_id, generation)` reports a published
 fracture on a fixed actor. Ordinary rigid-body contacts continue after the depth limit.
+
+Two optional debris pool settings apply to subsequent contacts.
+Configure them before adding or restoring any bodies.
+
+- `control_contacts` ranks up to eight static targets by the incoming
+  mass times squared normal speed. The source spends its strike when
+  the target accepts the cut. A replaced or rejected request no longer
+  consumes that strike. A later failed build still consumes it.
+- `filter_chips` lets two independent convex impact pieces pass through
+  each other when both have the same nonempty source ID, at most
+  0.5 m³ of solid material and at most 800 kg each. This also applies
+  to chips from separate hits on the same actor. Their ray layers stay
+  intact. The policy can change where rubble settles.
 
 The demo also sets the pool's `surface_hit` callable. This opts into
 secondary strikes on other moving members and heavy impacts on the

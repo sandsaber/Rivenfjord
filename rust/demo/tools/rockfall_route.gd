@@ -240,8 +240,10 @@ func _run() -> void:
 		world.fortress.debris.secondary_hit.connect(_chain)
 	world.set_meta("test_controls", true)
 	world.args = observer.args if observer else PackedStringArray()
-	if not observer and "--split-debris" in OS.get_cmdline_user_args():
-		world.args.append("--split-debris")
+	if not observer:
+		for option in ["--split-debris", "--control-contacts", "--filter-chips"]:
+			if option in OS.get_cmdline_user_args():
+				world.args.append(option)
 	add_child(world)
 	world.demo_mode = "capture"
 	# The larger movie pool is independent of the playable save budget.

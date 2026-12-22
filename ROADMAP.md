@@ -83,6 +83,8 @@ tracks contacts and measures energy in a passive control and the castle.
 publication ticks in the rockfall test. Secondary impacts still vary.
 [Stage 9.1b](rust/docs/SPLIT_DEBRIS.md) separates local chips from the
 physical pieces of a direct hit and compares both modes on Mac and A16.
+[Stage 9.1c](rust/docs/SECONDARY_CONTACTS.md) ranks secondary hits and
+checks which small fragments can pass through one another.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

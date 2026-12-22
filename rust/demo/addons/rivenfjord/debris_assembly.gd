@@ -228,11 +228,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			_pool.queue_collision(member, collider, state.get_contact_collider_shape(i), point, normal, speed)
 		if collider is StaticBody3D:
 			var target: Node = _pool.contact_target(member, collider, speed)
-			if target and (not contacts.has(member) or contacts[member].speed < speed):
+			if target and (not contacts.has(member) or contacts[member].speed < speed \
+					or (contacts[member].speed == speed and _pool.prefer_contact(target, point,
+						contacts[member].target, contacts[member].point))):
 				contacts[member] = {"target": target, "point": point, "inward": -normal, "speed": speed}
 	for member: Body in contacts:
 		var contact: Dictionary = contacts[member]
-		if _pool.queue_contact(member, contact.target, contact.point, contact.inward, contact.speed):
+		if _pool.queue_contact(member, contact.target, contact.point, contact.inward, contact.speed) and not _pool.control_contacts:
 			member.spent = true
 	_incoming = state.linear_velocity
 	_spin = state.angular_velocity

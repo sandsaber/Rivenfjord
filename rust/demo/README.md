@@ -107,6 +107,11 @@ five physical pieces per direct collision plus any structures that lose
 support. Extra chips disappear locally. Existing saved bodies keep their
 original shapes.
 
+For the [secondary contact experiment](../docs/SECONDARY_CONTACTS.md), add
+`--control-contacts` to rank strikes on the fortress. Add `--filter-chips`
+to suppress mutual collisions between small impact pieces of the same
+source. Use the same flags when reopening a save.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

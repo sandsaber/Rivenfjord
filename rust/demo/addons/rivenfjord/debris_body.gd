@@ -22,6 +22,7 @@ var _terrain_sweep: PhysicsRayQueryParameters3D
 var _last_center := Vector3.ZERO
 var _detail: Node3D
 var volume
+var lease := 0
 var generation := 0
 var spent := false
 var _incoming := Vector3.ZERO
@@ -203,9 +204,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if speed >= 6.0 and pool:
 			pool.queue_collision(self, collider, state.get_contact_collider_shape(i),
 				point, state.get_contact_local_normal(i), speed)
-		if collider is StaticBody3D and speed > strongest:
-			var candidate = get_parent().contact_target(self, collider, speed)
-			if candidate:
+		if collider is StaticBody3D and (speed > strongest or (target and speed == strongest and pool.control_contacts)):
+			var candidate = pool.contact_target(self, collider, speed)
+			if candidate and (speed > strongest or pool.prefer_contact(candidate, point, target,
+					state.get_contact_collider_position(index))):
 				strongest = speed
 				index = i
 				target = candidate
@@ -214,7 +216,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if index >= 0:
 		var point := state.get_contact_collider_position(index)
 		var inward := -state.get_contact_local_normal(index)
-		if get_parent().queue_contact(self, target, point, inward, strongest):
+		if pool.queue_contact(self, target, point, inward, strongest) and not pool.control_contacts:
 			spent = true
 			_disarm.call_deferred()
 

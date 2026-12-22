@@ -58,6 +58,8 @@ func _check_energy(parts: Array) -> void:
 func _run() -> void:
 	create_timer(35.0).timeout.connect(func(): quit(2))
 	pool.chain_depth = 1
+	pool.control_contacts = "--control-contacts" in OS.get_cmdline_user_args()
+	pool.filter_chips = "--filter-chips" in OS.get_cmdline_user_args()
 	pool.spawns_per_frame = 1
 	pool.secondary_hit.connect(_hit)
 	root.add_child(pool)
