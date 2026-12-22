@@ -23,6 +23,8 @@ var auto_cut := false
 var editing := false
 const Cellar = preload("res://tools/cellar_view.gd")
 var cellar: Cellar
+var drift := false
+var trio := false
 var multi := false
 var flood_mode := false
 var inside := false
@@ -68,7 +70,9 @@ func _ready() -> void:
 func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
-	multi = OS.get_cmdline_user_args().has("--breaches")
+	drift = OS.get_cmdline_user_args().has("--drift")
+	trio = drift and OS.get_cmdline_user_args().has("--trio")
+	multi = drift or OS.get_cmdline_user_args().has("--breaches")
 	flood_mode = multi or OS.get_cmdline_user_args().has("--flood")
 	editing = flood_mode or OS.get_cmdline_user_args().has("--edit")
 	var variant := _option("--frame-probe", "")
@@ -80,7 +84,12 @@ func _start() -> void:
 		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
 		if probe:
 			scheduled = [] if client_name == "A16" else [[60, "EastWall0"], [216, "SaltGallery"], [330, "SaltSpire"]]
-		if multi:
+		if drift:
+			match client_name:
+				"A16": scheduled = [[84,"SaltGallery"],[319,"Middle"]]
+				"S26": scheduled = [[438,"EastWall0"]]
+				_: scheduled = [[255,"Upper"]] if trio else [[255,"Upper"],[438,"EastWall0"]]
+		elif multi:
 			scheduled = [[84,"SaltGallery"],[366,"Middle"]] if client_name == "A16" else [[264,"Upper"],[474,"EastWall0"]]
 		elif flood_mode:
 			scheduled = [[105,"SaltGallery"]] if client_name == "A16" else [[210,"SaltSpire"],[414,"EastWall0"]]
@@ -95,7 +104,7 @@ func _start() -> void:
 	world = World.instantiate()
 	world.set_meta("test_controls", true)
 	world.args = PackedStringArray(["--profile=low" if OS.has_feature("android") else "--profile=high"])
-	if probe and probe.variant != "after":
+	if probe and probe.variant != "after" and not drift:
 		world.args.append("--reference-shadows")
 	add_child(world)
 	world.demo_mode = "capture"
@@ -119,7 +128,7 @@ func _start() -> void:
 		cellar.position = Vector3(-39.2,14.,-61.5)
 		cellar.rotation.y = PI*.5
 		world.add_child(cellar)
-		cellar.build(world.fortress.citadel,true,multi)
+		cellar.build(world.fortress.citadel,true,multi,drift)
 		cellar.present(PackedByteArray())
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
@@ -289,7 +298,7 @@ func _packet(line: String) -> void:
 		"welcome":
 			var identity := int(msg.get("world", 0))
 			var saved_tick := int(msg.get("restored_at", 0))
-			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi:
+			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi or replica.drift != drift:
 				_stop("inconsistent ownership or art")
 				return
 			if resume_epoch >= 0:
@@ -376,7 +385,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed4" if multi else ("packed3" if flood_mode else "packed2")
+			hello["codec"] = "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -437,7 +446,7 @@ func _process(_delta: float) -> void:
 			_strike(scheduled.pop_front()[1])
 		if editing and not rejoined and replica.tick >= 528 and OS.get_cmdline_user_args().has("--rejoin"):
 			_lost("scheduled reconnect", 700)
-	elif auto_cut and (not editing or client_name == "A16") and replica.peers >= 2 and not sequence:
+	elif auto_cut and (not editing or client_name == "A16") and replica.peers >= (3 if trio else 2) and not sequence:
 		if not countdown:
 			countdown = Time.get_ticks_msec() + 3500
 			if probe and probe.variant == "scan":
@@ -481,7 +490,7 @@ func _flood_view() -> void:
 	var focus := Vector3(-45,35,-47).lerp(Vector3(-31,29,-45),turn)
 	if cellar:
 		var pan := smoothstep(420.,760.,clock)
-		var room_eye := cellar.to_global(Vector3(2.2-3.6*pan,3.55,11.8))
+		var room_eye := cellar.to_global(Vector3(2.2-3.6*pan,3.55+(.6*pan if drift else 0.),11.8))
 		eye = eye.lerp(room_eye,move)
 		focus = focus.lerp(cellar.to_global(Vector3(0,1.93,0)),move)
 	# Cut away the cliff stair between the camera and the cellar facade.
@@ -515,7 +524,8 @@ func _draw_flood() -> void:
 	var font: Font = world.hud.bold
 	var ml := 0 if replica.cellar.is_empty() else replica.cellar.decode_u32(12)
 	var text := "%s    /    JOLT    %03d" % [client_name,maxi(replica.tick,0)]
-	var state := "East wall intact" if not ml else "Cellar    %.2f m     /     %.2f m³" % [ml/24e6,ml/1e6]
+	var displaced := replica.cellar.decode_u32(36) if drift and ml else 0
+	var state := "East wall intact" if not ml else "Cellar    %.2f m     /     %.2f m³" % [(ml+displaced)/24e6,ml/1e6]
 	if replica.tick < 0:
 		state = "Waiting for a second player" if replica.peers < 2 else ("Ready" if auto_cut else "Tap or press Space to start")
 	if reconnect_at or waiting_keyframe or retry_until:

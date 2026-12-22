@@ -434,6 +434,11 @@ the upper jet stops as the reservoir drains. The two lower openings
 continue to fill the cellar. The [multiplayer guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_BREACHES.md)
 covers the controls, pressure model and recovery checks.
 
+In the three-client test,
+the server drops a beam and two masonry blocks into the cellar. Floating
+cargo and sunken debris both raise the waterline. The [room physics guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_DRIFT.md)
+explains how the server estimates displacement and restores the room.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

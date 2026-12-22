@@ -172,6 +172,31 @@ func _breaches() -> void:
 	_check(replica._water(packet,true,table).is_empty(), "lost upper hit")
 
 
+func _drift() -> void:
+	var replica := Replica.new()
+	replica.multi = true
+	replica.drift = true
+	var table := {1:{"parts":[["EastWall0"],["EastFoot0"]]}}
+	var water := PackedByteArray()
+	water.resize(Replica.DRIFT_HEADER)
+	water.encode_u32(8, Replica.TOTAL_ML)
+	water.encode_u32(20,560000)
+	for at in range(40,water.size(),28):
+		water.encode_float(at+4,.56)
+		water.encode_float(at+8,1.)
+		water.encode_float(at+24,1.)
+	var packet := {"tick":0, "cellar":Marshalls.raw_to_base64(water)}
+	_check(replica._water(packet,true,table) == water, "dry cargo")
+	for offset in [40,44,68,204]:
+		var damaged := water.duplicate()
+		damaged.encode_float(offset,10.)
+		packet.cellar = Marshalls.raw_to_base64(damaged)
+		_check(replica._water(packet,true,table).is_empty(), "invalid cargo transform")
+	water.encode_u32(36,1)
+	packet.cellar = Marshalls.raw_to_base64(water)
+	_check(replica._water(packet,true,table).is_empty(), "dry displacement")
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -180,6 +205,7 @@ func _run() -> void:
 	_edits()
 	_flood()
 	_breaches()
+	_drift()
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
 	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}

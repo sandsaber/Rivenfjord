@@ -100,6 +100,8 @@ contact disappears and floods a cellar through broken glass.
 one Jolt server. Mac and Galaxy A16 clients matched on all 261 updates.
 [Stage 10.1](rust/docs/LIVE_BREACHES.md) adds three breaches at different
 heights. Both clients saw the upper jet stop as the reservoir drained.
+[Stage 10.2](rust/docs/LIVE_DRIFT.md) adds six Jolt bodies in the cellar.
+Timber floats, masonry sinks and the displaced volume raises the waterline.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

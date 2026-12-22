@@ -1,5 +1,6 @@
 //! Breakable seals below the east wall. Losing the wall-to-footing
 //! connection opens the authored breach. Only the server steps the basins.
+use super::drift::{Cargo, Room};
 use super::live::Owner;
 use serde::{Deserialize, Serialize};
 use voxel_core::destruction::{
@@ -158,6 +159,8 @@ pub(super) struct Flood {
     opened: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strikes: Option<[u64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo: Option<Cargo>,
     cellar_ml: i64,
     flow_ml: i64,
     crate_y: f64,
@@ -171,6 +174,7 @@ impl Flood {
             play,
             opened: 0,
             strikes: (panel.cuts.len() == 8).then_some([0; 2]),
+            cargo: None,
             cellar_ml: 0,
             flow_ml: 0,
             crate_y: 0.56,
@@ -186,7 +190,13 @@ impl Flood {
             | (usize::from(middle != 0) << 2)
     }
 
-    pub fn step(&mut self, tick: u64, broken: bool, panel: &Panel) -> Result<()> {
+    pub fn step(
+        &mut self,
+        tick: u64,
+        broken: bool,
+        panel: &Panel,
+        room: Option<&mut Room>,
+    ) -> Result<()> {
         if broken && self.opened == 0 {
             self.opened = tick;
         }
@@ -198,14 +208,27 @@ impl Flood {
             return Ok(());
         }
         let dt = 1. / f64::from(HZ);
+        // Debris displaces liquid without adding to the stored water volume.
+        let displaced = self.cargo.as_ref().map_or(0, |c| c.displaced_ml);
         self.flow_ml = transfer_ml(
             &cut.rows,
             [32., 24.],
-            [TOTAL - self.cellar_ml, self.cellar_ml],
+            [TOTAL - self.cellar_ml, self.cellar_ml + displaced],
             dt,
         )
-        .ok_or("invalid cellar volumes")?;
+        .ok_or("invalid cellar volumes")?
+        .max(0);
         self.cellar_ml += self.flow_ml;
+        if let Some(cargo) = &mut self.cargo {
+            room.ok_or("missing cellar solver")?.step(
+                cargo,
+                self.cellar_ml,
+                self.flow_ml,
+                broken,
+            )?;
+            self.crate_y = cargo.poses[0][1].into();
+            return Ok(());
+        }
         // A guided crate has one vertical degree of freedom. Integrate
         // displaced-water lift, vertical drag and the floor stop at 60 Hz.
         let depth = (self.cellar_ml as f64 / 24e6 - self.crate_y + 0.56).clamp(0., 1.12);
@@ -220,7 +243,7 @@ impl Flood {
         Ok(())
     }
 
-    pub fn validate(&self, tick: u64, owners: &[Owner], panel: &Panel) -> Result<()> {
+    pub fn validate(&self, tick: u64, owners: &[Owner], panel: &Panel) -> Result<Option<Room>> {
         if tick > if self.play { 23400 } else { 780 }
             || self.opened > tick
             || (self.opened != 0) != super::live::east_open(owners)?
@@ -228,6 +251,14 @@ impl Flood {
             return Err("east wall and cellar disagree".into());
         }
         let mut expected = Self::new(panel, self.play);
+        // Replay the small isolated room to recover contact caches and
+        // velocities. Never accept client poses or trust a saved transform.
+        let mut room = if self.cargo.is_some() {
+            expected.cargo = Some(Cargo::initial());
+            Some(Room::new()?)
+        } else {
+            None
+        };
         let strikes = self.strikes.unwrap_or_default();
         if strikes.iter().any(|&t| t > tick) {
             return Err("future glass hit".into());
@@ -240,12 +271,17 @@ impl Flood {
                     }
                 }
             }
-            expected.step(t, self.opened != 0 && t >= self.opened, panel)?;
+            expected.step(
+                t,
+                self.opened != 0 && t >= self.opened,
+                panel,
+                room.as_mut(),
+            )?;
         }
         if *self != expected {
             return Err("invalid cellar checkpoint".into());
         }
-        Ok(())
+        Ok(room)
     }
 
     pub fn wire(&self, tick: u64, panel: &Panel) -> Vec<u8> {
@@ -270,6 +306,9 @@ impl Flood {
             for t in times {
                 bytes.extend((t as u32).to_le_bytes());
             }
+        }
+        if let Some(cargo) = &self.cargo {
+            cargo.wire(&mut bytes);
         }
         if self.bits() != 0 {
             bytes.extend(&cut.mask);
@@ -308,7 +347,7 @@ mod tests {
         assert!(flood.validate(90, &broken, &panel).is_err());
         assert_eq!(flood.wire(90, &panel).len(), HEADER);
         for tick in 91..=350 {
-            flood.step(tick, true, &panel)?;
+            flood.step(tick, true, &panel, None)?;
         }
         flood.validate(350, &broken, &panel)?;
         assert_eq!(flood.cellar_ml, 25_115_341);
@@ -326,7 +365,7 @@ mod tests {
         let mut flood = Flood::new(&panel, true);
         flood.strikes = Some([1, 0]);
         for tick in 1..=15000 {
-            flood.step(tick, false, &panel)?;
+            flood.step(tick, false, &panel, None)?;
         }
         let upper = flood.cellar_ml;
         assert!(upper > 0 && upper < 15_000_000);
@@ -347,7 +386,7 @@ mod tests {
             Some(0)
         );
         flood.strikes = Some([1, 15001]);
-        flood.step(15001, false, &panel)?;
+        flood.step(15001, false, &panel, None)?;
         assert!(flood.cellar_ml > upper + 10_000);
         flood.validate(15001, &intact, &panel)?;
         flood.strikes = Some([1, 15002]);
@@ -360,7 +399,7 @@ mod tests {
         let panel = Panel::new(true)?;
         let mut flood = Flood::new(&panel, true);
         flood.strikes = Some([1, 1]);
-        flood.step(1, true, &panel)?;
+        flood.step(1, true, &panel, None)?;
         let mut sum = 0;
         for i in [1, 2, 4] {
             sum += transfer_ml(&panel.cuts[i].rows, [32., 24.], [TOTAL, 0], 1. / 60.).unwrap();
@@ -373,10 +412,35 @@ mod tests {
             );
         }
         for tick in 2..=2400 {
-            flood.step(tick, true, &panel)?;
+            flood.step(tick, true, &panel, None)?;
         }
         assert_eq!(flood.flow_ml, 0);
         assert!((flood.cellar_ml - 34_971_428).abs() <= 1);
+        Ok(())
+    }
+
+    #[test]
+    fn drifting_room_replays_the_whole_interactive_session() -> Result<()> {
+        let panel = Panel::new(true)?;
+        let broken = [group(127, &[127])?, group(153, &[128])?];
+        let mut flood = Flood::new(&panel, true);
+        let mut room = Room::new()?;
+        flood.cargo = Some(Cargo::initial());
+        // Wall first, then both glass hits on the same step.
+        for tick in 1..=23400 {
+            if tick == 120 {
+                flood.strikes = Some([120, 120]);
+            }
+            flood.step(tick, true, &panel, Some(&mut room))?;
+        }
+        let cargo = flood.cargo.as_ref().unwrap();
+        let depth = (flood.cellar_ml + cargo.displaced_ml) as f64 / 24e6;
+        let reservoir = (TOTAL - flood.cellar_ml) as f64 / 32e6;
+        assert!(cargo.displaced_ml > 0 && (depth - reservoir).abs() < 0.01);
+        let mut copy: Flood = serde_json::from_slice(&serde_json::to_vec(&flood)?)?;
+        assert!(copy.validate(23400, &broken, &panel)?.is_some());
+        copy.cargo.as_mut().unwrap().poses[4][1] += 0.25;
+        assert!(copy.validate(23400, &broken, &panel).is_err());
         Ok(())
     }
 
@@ -385,7 +449,7 @@ mod tests {
         let panel = Panel::new(false)?;
         let mut flood = Flood::new(&panel, true);
         for tick in 1..=23_400 {
-            flood.step(tick, true, &panel)?;
+            flood.step(tick, true, &panel, None)?;
         }
         assert_eq!(flood.flow_ml, 0);
         assert!((flood.cellar_ml - 34_971_428).abs() <= 1);

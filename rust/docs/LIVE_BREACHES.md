@@ -7,6 +7,9 @@ second hole lower down. The Mac then broke the joint between the east
 wall and its footing, opening the lowest hole. As the reservoir drained,
 the upper jet disappeared while the other two kept flowing.
 
+For free-moving objects and a waterline that responds to displacement,
+see [the three-client session](LIVE_DRIFT.md).
+
 ## Shared session · 22 December 2026
 
 One Jolt server on an M5 Pro ran at 60 Hz. Godot 4.8 on Metal and Godot

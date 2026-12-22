@@ -14,12 +14,12 @@ import time
 PORTS = {"Mac": 42823, "A16": 42822}
 
 
-def receive(folder, name):
+def receive(folder, name, port=None):
     out = folder/name
     out.mkdir()
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", PORTS[name]))
+        listener.bind(("127.0.0.1", port or PORTS[name]))
         listener.listen(1)
         listener.settimeout(240)
         print(f"Waiting for {name}", flush=True)
@@ -53,10 +53,10 @@ def receive(folder, name):
             print(f"Captured {name} frames={index}", flush=True)
 
 
-def receipts(folder):
+def receipts(folder, names=PORTS):
     log = (folder/"server.log").read_text()
     verified, joined = {}, {}
-    for name in PORTS:
+    for name in names:
         visits = re.findall(r'JOIN peer=(\d+) name="' + name + r'" tick=(\d+)', log)
         if not visits:
             raise ValueError(f"{name} missing join")
@@ -73,8 +73,8 @@ def receipts(folder):
             if [int(t) for t, _ in pairs] != expected or (i == len(visits)-1 and last != 780):
                 raise ValueError(f"{name} incomplete receipt stream")
             verified[name].update(pairs)
-    common = verified["Mac"].keys() & verified["A16"].keys()
-    if any(verified["Mac"][t] != verified["A16"][t] for t in common):
+    common = set.intersection(*(set(values) for values in verified.values()))
+    if any(len({values[t] for values in verified.values()}) != 1 for t in common):
         raise ValueError("state checksum mismatch")
     if log.count("COLLAPSE peer=") != int(joined["Mac"] == 0) or "LIVE ticks=780 " not in log:
         raise ValueError("incomplete server run")
@@ -147,13 +147,15 @@ def compose(folder, movie, verified=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--trio", action="store_true")
     parser.add_argument("--encode", type=Path)
     opts = parser.parse_args()
     if opts.encode:
         compose(opts.folder, opts.encode)
     else:
         opts.folder.mkdir(exist_ok=True)
-        with ThreadPoolExecutor(2) as pool:
-            jobs = [pool.submit(receive, opts.folder, p) for p in PORTS]
+        ports = {**PORTS, "S26":42824} if opts.trio else PORTS
+        with ThreadPoolExecutor(len(ports)) as pool:
+            jobs = [pool.submit(receive, opts.folder, name, port) for name,port in ports.items()]
             for job in jobs:
                 job.result()

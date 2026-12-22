@@ -28,11 +28,16 @@ def main():
     water = parser.add_mutually_exclusive_group()
     water.add_argument("--flood", action="store_true")
     water.add_argument("--breaches", action="store_true")
+    water.add_argument("--drift", action="store_true")
+    parser.add_argument("--trio", action="store_true")
+    parser.add_argument("--peer", choices=["A16","S26"],default="A16")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new APK path")
     package = "org.rivenfjord.castle.flood10" if args.flood or args.breaches else PACKAGE
+    if args.drift:
+        package = "org.rivenfjord.castle.drift102"
     setup = SimpleNamespace(
         demo=ROOT/"demo", package=package, template=None, godot=args.godot,
         library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
@@ -55,7 +60,13 @@ def main():
         config = bench["setting"](config, "include_filter", "i18n/OFL.txt,restart.visual.json", "preset.0")
         preset.write_text(config)
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
-        extra = ["--peer=A16"]
+        extra = ["--peer="+args.peer]
+        if args.drift:
+            extra.append("--drift")
+            if args.trio:
+                extra.append("--trio")
+            if not args.record:
+                extra.append("--frame-probe=drift")
         if args.frame_probe:
             extra.append("--frame-probe="+args.frame_probe)
         if args.breaches:
@@ -67,7 +78,7 @@ def main():
         if args.auto_cut:
             extra.append("--auto-cut")
         if args.record:
-            extra.append("--film-port=42822")
+            extra.append("--film-port=42824" if args.peer == "S26" else "--film-port=42822")
         bench["export"](setup, demo, folder/"export.log", extra)
         with zipfile.ZipFile(folder/"rivenfjord.apk") as apk:
             if apk.read("assets/restart.visual.json") != args.visual.read_bytes():

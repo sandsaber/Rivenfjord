@@ -1,4 +1,4 @@
-"""Measure both Godot clients against a specified castle server binary."""
+"""Measure two or three Godot clients against a specified castle server binary."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -12,10 +12,18 @@ from measure_link import APK, LAUNCHER, ROOT, SERVER, TOOLS, wait_for
 from record_live import receipts
 
 
-def measure(scene, out, device, server, variant, record):
+def measure(scene, out, device, server, variant, record, ultra=None):
     out.mkdir()
-    flood = variant in ("flood", "breaches")
+    phones = {"A16":device}
+    if ultra:
+        if variant != "drift" or ultra == device:
+            raise ValueError("Use two distinct devices in drift mode")
+        phones["S26"] = ultra
+    names = ["Mac",*phones]
+    flood = variant in ("flood","breaches","drift")
     package = "org.rivenfjord.castle.flood10" if flood else APK
+    if variant == "drift":
+        package = "org.rivenfjord.castle.drift102"
     launcher = package + "/com.godot.game.GodotAppLauncher" if flood else LAUNCHER
     art = scene/"restart.visual.json"
     with ExitStack() as stack:
@@ -31,42 +39,51 @@ def measure(scene, out, device, server, variant, record):
             return child
 
         if record:
-            recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out)
-            wait_for(out/"film.log", "Waiting for A16", 5)
+            recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out, *(["--trio"] if ultra else []))
+            for name in names:
+                wait_for(out/"film.log", "Waiting for "+name, 5)
         with serve(out/"server.log", "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
                    port=42821, executable=server) as (proc, _, epoch):
-            adb = ["adb", "-s", device]
-            subprocess.run(adb+["shell","am","start","-W","-n",launcher], check=True, timeout=30)
+            pids = {}
+            for name,serial in phones.items():
+                adb = ["adb","-s",serial]
+                subprocess.run(adb+["shell","am","start","-W","-n",launcher], check=True, timeout=30)
+                pid = subprocess.check_output(adb+["shell","pidof",package], text=True).strip()
+                assert pid.isdecimal()
+                pids[name] = pid
             mac = spawn("Mac", "godot", "--path", "demo", "--resolution", "1280x720",
                         "--max-fps", "60", "res://tools/castle_client.tscn", "--", "--visual="+str(art),
                         "--peer=Mac", "--edit", "--auto-cut", "--"+variant if flood else "--frame-probe="+variant,
+                        *(["--trio"] if ultra else []),
+                        *(["--frame-probe=drift"] if variant=="drift" and not record else []),
                         *(["--film-port=42823"] if record else []))
-            wait_for(out/"server.log", 'name="A16"', 110)
-            pid = subprocess.check_output(adb+["shell","pidof",package], text=True).strip()
-            assert pid.isdecimal()
+            for name in names:
+                wait_for(out/"server.log", f'name="{name}"', 140)
             wait_for(out/"server.log", "COLLAPSE", 45)
             for child in ([proc, mac, recorder] if record else [proc, mac]):
                 if child.wait(timeout=30):
                     raise RuntimeError(f"Failed {child.args}")
-            log = subprocess.check_output(adb+["logcat","--pid="+pid,"-d","-v","raw","-s","godot:V"],
-                                          text=True, errors="replace")
-            (out/"A16.log").write_text(log)
-    results = dict(record=record, receipts=receipts(out))
+            for name,serial in phones.items():
+                log = subprocess.check_output(["adb","-s",serial,"logcat","--pid="+pids[name],"-d","-v","raw","-s","godot:V"],
+                                              text=True, errors="replace")
+                (out/f"{name}.log").write_text(log)
+    results = dict(record=record, receipts=receipts(out,names))
     assert results["receipts"]["pairs"] == 261
-    for name in ("Mac", "A16"):
+    for name in names:
         log = (out/f"{name}.log").read_text()
         assert f"epoch={epoch}" in log and "rejected=0" in log
         if flood:
             readings = re.findall(r"CASTLE WATER tick=(\d+) ml=(\d+) opened=(\d+) hash=([0-9a-f]{8})",log)
             assert readings and int(readings[-1][0]) == 780 and int(readings[-1][1]) > 0
             results[name] = readings
-            continue
+            if record or variant != "drift":
+                continue
         row = json.loads(re.search(r"CASTLE PERF (.+)", log)[1])
         assert row["variant"] == variant and row["frames"] > 60
-        results[name] = row
+        results[name+"_perf" if flood else name] = row
         print(name, row)
     if flood:
-        assert results["Mac"] == results["A16"]
+        assert all(results["Mac"] == results[name] for name in phones)
     (out/"frames.json").write_text(json.dumps(results, indent=2)+"\n")
 
 
@@ -74,9 +91,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--ultra")
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)
-    parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches"], required=True)
+    parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra)

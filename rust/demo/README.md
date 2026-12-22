@@ -153,6 +153,9 @@ while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
 ## Play the castle and cellar
 
+[Try the floating cargo scene](../docs/LIVE_DRIFT.md#play-and-reproduce-from-rust).
+Break the east wall to drop a beam and two masonry blocks into the water.
+
 [Try the three-breach scene](../docs/LIVE_BREACHES.md#play-and-reproduce-from-rust)
 to open the upper and middle targets independently. Breaking the east
 wall opens the lowest one.

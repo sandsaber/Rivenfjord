@@ -7,6 +7,9 @@ const Citadel = preload("res://fortress/citadel.gd")
 var castle: Citadel
 var source: MeshInstance3D
 var cargo: RigidBody3D
+var _items: Array[Node3D] = []
+var _last_depth := 0.
+var _wet := 0
 var basin: MeshInstance3D
 var tank: MeshInstance3D
 var stream: MeshInstance3D
@@ -36,7 +39,7 @@ func _shape(parent: CollisionObject3D, size: Vector3, at := Vector3.ZERO) -> voi
 	parent.add_child(shape)
 
 
-func build(art, live := false, multi := false) -> void:
+func build(art, live := false, multi := false, drift := false) -> void:
 	castle = art
 	var room := StaticBody3D.new()
 	add_child(room)
@@ -72,7 +75,7 @@ func build(art, live := false, multi := false) -> void:
 	for x in [-3.6,-1.8,0.,1.8,3.6]:
 		_box(room,Vector3(x,4.5,1.8),Vector3(.28,.35,3.8),"tar")
 	_box(room,Vector3(0,1.35,-4.1),Vector3(8.4,2.7,.3),"granite")
-	for x in ([-3.23,-3.68] if multi else [-3.1,-2.62,-3.58]):
+	for x in ([] if drift else ([-3.23,-3.68] if multi else [-3.1,-2.62,-3.58])):
 		_box(room,Vector3(x,.45,1.85+cos(x*12.)*.4),Vector3(.42,.9,.42),"cedar")
 	for i in 12:
 		var w := .32 if i%2 == 0 else .19
@@ -105,15 +108,64 @@ func build(art, live := false, multi := false) -> void:
 		var slat := _box(cargo,Vector3(0,0,.57),Vector3(1.33,.105,.07),"pine")
 		slat.rotation.z = side*.79
 	_liquid()
+	if drift:
+		_build_cargo()
 
+
+func _build_cargo() -> void:
+	var chest := _box(self,Vector3.ZERO,Vector3(.88,.72,.76),"oak")
+	_box(chest,Vector3(0,.27,0),Vector3(.91,.18,.79),"pine")
+	for side in [-1,1]:
+		_box(chest,Vector3(.31*side,0,0),Vector3(.08,.75,.81),"iron")
+	_box(chest,Vector3(0,.12,.41),Vector3(.18,.22,.07),"copper")
+	var board := _box(self,Vector3.ZERO,Vector3(1.55,.16,.39),"pine")
+	var beam := _box(self,Vector3.ZERO,Vector3(1.52,.24,.34),"cedar")
+	for side in [-1,1]:
+		_box(beam,Vector3(.57*side,0,0),Vector3(.09,.26,.36),"iron")
+	_items = [cargo,chest,board,beam,
+		_box(self,Vector3.ZERO,Vector3(.55,.44,.48),"pale"),
+		_box(self,Vector3.ZERO,Vector3(.50,.36,.49),"brick")]
+	for item in _items:
+		item.visible = false
+	basin.material_override = tank.material_override.duplicate()
+	basin.material_override.set_shader_parameter("drift",true)
+
+
+func _place_cargo(state: PackedByteArray, level: float) -> void:
+	var wet := 0
+	for i in _items.size():
+		var at := 40+i*28
+		var p := Vector3(state.decode_float(at),state.decode_float(at+4),state.decode_float(at+8))
+		var q := Quaternion(state.decode_float(at+12),state.decode_float(at+16),state.decode_float(at+20),state.decode_float(at+24))
+		var item := _items[i]
+		var falling := item.visible and item.position.y > _last_depth and p.y <= level
+		item.transform = Transform3D(Basis(q.normalized()),p)
+		item.visible = i < 3 or state.decode_u32(4) != 0
+		if p.y <= level and item.visible:
+			wet |= 1<<i
+			if i >= 3 and falling and not (_wet & (1<<i)):
+				var splash := foam.duplicate() as CPUParticles3D
+				splash.one_shot = true
+				splash.emission_box_extents = Vector3(.23,.04,.18)
+				splash.amount = 42
+				splash.position = Vector3(p.x,level,p.z)
+				splash.finished.connect(splash.queue_free)
+				add_child(splash)
+				splash.restart()
+		if i < 4:
+			var at_surface := clampf(1.-absf(p.y-level)*2.,0.,1.) if item.visible else 0.
+			basin.material_override.set_shader_parameter("cargo"+str(i),Vector3(item.global_position.x,item.global_position.z,at_surface))
+	_last_depth = level
+	_wet = wet
 
 
 func present(state: PackedByteArray) -> void:
 	if state.is_empty():
 		show_water(Vector2(2.55,0),0,0)
 		return
-	var multi := state.size() == 36 or state.size() == 512
-	var mask := state.slice(36 if multi else 28)
+	var drift := not _items.is_empty()
+	var multi := drift or state.size() == 36 or state.size() == 512
+	var mask := state.slice(208 if drift else (36 if multi else 28))
 	if _mask != mask:
 		_mask = mask
 		source.mesh = _cut_mesh(mask) if not mask.is_empty() else _intact
@@ -121,8 +173,12 @@ func present(state: PackedByteArray) -> void:
 			_update_holes(state)
 		elif not mask.is_empty() and state.decode_u32(0)-state.decode_u32(4) < 12:
 			preload("res://addons/rivenfjord/fracture_effects.gd").burst(self,LOW,6,.85,30,false,Vector3.BACK,.5)
-	cargo.position.y = state.decode_u32(20)/1e6
 	var levels := Vector2(state.decode_u32(8)/32e6,state.decode_u32(12)/24e6)
+	if drift:
+		levels.y += state.decode_u32(36)/24e6
+		_place_cargo(state,levels.y)
+	else:
+		cargo.position.y = state.decode_u32(20)/1e6
 	show_water(levels,state.decode_u32(16),state.decode_u32(0))
 
 
@@ -145,7 +201,8 @@ func _update_holes(state: PackedByteArray) -> void:
 			preload("res://addons/rivenfjord/fracture_effects.gd").burst(self,Vector3(c.x,c.y,.1),6,.55,22,false,Vector3.BACK,.45)
 	_holes = holes
 	if _sprays.is_empty():
-		basin.material_override = tank.material_override.duplicate()
+		if _items.is_empty():
+			basin.material_override = tank.material_override.duplicate()
 		_sprays.append(foam)
 		for i in 2:
 			var spray := foam.duplicate() as CPUParticles3D

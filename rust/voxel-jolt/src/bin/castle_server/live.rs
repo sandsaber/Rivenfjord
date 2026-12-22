@@ -190,6 +190,7 @@ struct Peer {
     editable: bool,
     flood: bool,
     multi: bool,
+    drift: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -212,6 +213,7 @@ impl Peer {
             editable: false,
             flood: false,
             multi: false,
+            drift: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -302,7 +304,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -507,7 +509,10 @@ impl Session {
         let editable = self.mode.editable();
         let flood = self.world.as_ref().is_some_and(World::has_cellar);
         let multi = self.world.as_ref().and_then(World::strikes).is_some();
-        let expected = if multi {
+        let drift = self.world.as_ref().is_some_and(World::drift);
+        let expected = if drift {
+            "packed5"
+        } else if multi {
             "packed4"
         } else if flood {
             "packed3"
@@ -515,7 +520,11 @@ impl Session {
             "packed2"
         };
         if (editable && codec.as_deref() != Some(expected))
-            || (!editable && matches!(codec.as_deref(), Some("packed2" | "packed3" | "packed4")))
+            || (!editable
+                && matches!(
+                    codec.as_deref(),
+                    Some("packed2" | "packed3" | "packed4" | "packed5")
+                ))
         {
             p.reject("incompatible castle codec");
             self.peers.remove(index);
@@ -535,6 +544,7 @@ impl Session {
         p.editable = editable;
         p.flood = flood;
         p.multi = multi;
+        p.drift = drift;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,

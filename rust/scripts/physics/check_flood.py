@@ -16,9 +16,9 @@ HEADER = struct.Struct("<7I")
 
 
 class Client:
-    def __init__(self, stack, port, name, multi=False):
-        codec = "packed4" if multi else "packed3"
-        self.size = 36 if multi else HEADER.size
+    def __init__(self, stack, port, name, multi=False, drift=False):
+        codec = "packed5" if drift else ("packed4" if multi else "packed3")
+        self.size = 208 if drift else (36 if multi else HEADER.size)
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))
         send(self.socket, type="join", name=name, codec=codec)
@@ -45,8 +45,8 @@ class Client:
             water += self.mask
         tick, opened, tank, room, flow, height, shape = HEADER.unpack_from(water)
         assert tick == msg["tick"] and room + tank == 81_600_000 and flow <= room
-        assert opened <= tick and height >= 560_000 and shape == crc(self.mask)
-        times = struct.unpack_from("<2I", water, 28) if self.size == 36 else ()
+        assert opened <= tick and height >= (450_000 if self.size == 208 else 560_000) and shape == crc(self.mask)
+        times = struct.unpack_from("<2I", water, 28) if self.size >= 36 else ()
         assert all(t <= tick for t in times)
         assert len(self.mask) == (476 if opened or any(times) else 0)
         assert bool(opened) == (owner(self.owners, 127) != owner(self.owners, 128))
@@ -60,17 +60,19 @@ class Client:
              member=member, **owner(self.owners,member)["key"])
 
 
-def check(scene, root, multi=False):
+def check(scene, root, multi=False, drift=False):
     mode = "serve-breaches" if multi else "serve-flood"
+    if drift:
+        mode = "serve-drift"
     world = root/"world"
     samples = {}
     log = root/"first.log"
     with serve(log, mode, scene/"ready.json", scene/"restart.visual.json", world) as (proc, port, epoch):
         with ExitStack() as stack:
             old = stack.enter_context(socket.create_connection(("127.0.0.1",port),timeout=5))
-            send(old,type="join",name="Old",codec="packed3" if multi else "packed2")
+            send(old,type="join",name="Old",codec="packed4" if drift else ("packed3" if multi else "packed2"))
             assert old.recv(1) == b""
-            a, b = [Client(stack,port,name,multi) for name in ("One","Two")]
+            a, b = [Client(stack,port,name,multi,drift) for name in ("One","Two")]
             send(b.socket, type="collapse", seq=1)
             for tick in range(0,181,3):
                 t, digest, water = a.read()
@@ -96,12 +98,15 @@ def check(scene, root, multi=False):
                     a.split(4,128)
                 if tick == 90:
                     assert HEADER.unpack_from(water)[3] > 0
-                    late = Client(stack,port,"Late",multi)
+                    late = Client(stack,port,"Late",multi,drift)
                     joined, _, joined_water = late.read()
                     assert joined == late.welcome["tick"] and joined >= 90
                     assert HEADER.unpack_from(joined_water)[1] == HEADER.unpack_from(water)[1]
                     if multi:
-                        assert joined_water[28:] == water[28:] and water[36:] != samples[45][36:]
+                        assert joined_water[28:36] == water[28:36]
+                        assert joined_water[a.size:] == water[a.size:] != samples[45][a.size:]
+                        if drift:
+                            assert struct.unpack_from("<I",water,36)[0] > 0
                     late.stream.close()
                     late.socket.close()
             wait_log(proc,log,"COMMIT tick=150 ")
@@ -112,7 +117,7 @@ def check(scene, root, multi=False):
     with serve(root/"recover.log", "recover-world", world) as (proc,port,new_epoch):
         assert epoch != new_epoch
         with ExitStack() as stack:
-            a,b = [Client(stack,port,name,multi) for name in ("One","Two")]
+            a,b = [Client(stack,port,name,multi,drift) for name in ("One","Two")]
             assert a.welcome["restored_at"] == b.welcome["restored_at"] == 150
             for tick in range(150,181,3):
                 t,digest,water = a.read()
@@ -124,6 +129,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture",type=Path)
     args = parser.parse_args()
-    for multi in (False, True):
+    for multi,drift in ((False,False),(True,False),(True,True)):
         with tempfile.TemporaryDirectory() as root:
-            check(args.fixture.resolve(),Path(root),multi)
+            check(args.fixture.resolve(),Path(root),multi,drift)

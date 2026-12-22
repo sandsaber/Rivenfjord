@@ -2,6 +2,7 @@
 //! immutable terrain and art. Only the two published slot names are loadable.
 //! The client art describes source geometry. Jolt owns live group membership.
 use super::cellar::{Flood, Panel};
+use super::drift::{Cargo, Room};
 use super::{inventory, live, Server};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -39,6 +40,7 @@ pub(super) struct World {
     next: usize,
     data: Metadata,
     panel: Option<Panel>,
+    room: Option<Room>,
     baseline_ready: [bool; 2],
     rejected: [bool; 2],
     terrain_epoch: u64,
@@ -179,6 +181,7 @@ impl World {
             directory: directory.to_owned(),
             next: 0,
             panel: None,
+            room: None,
             data,
             baseline_ready: [false; 2],
             rejected: [false; 2],
@@ -187,10 +190,13 @@ impl World {
         })
     }
 
-    pub fn enable_cellar(&mut self, play: bool, multi: bool) -> Result<()> {
+    pub fn enable_cellar(&mut self, play: bool, multi: bool, drift: bool) -> Result<()> {
         let panel = Panel::new(multi)?;
-        let flood = Flood::new(&panel, play);
-        flood.validate(0, &self.data.owners, &panel)?;
+        let mut flood = Flood::new(&panel, play);
+        if drift {
+            flood.cargo = Some(Cargo::initial());
+        }
+        self.room = flood.validate(0, &self.data.owners, &panel)?;
         self.panel = Some(panel);
         self.data.flood = Some(flood);
         Ok(())
@@ -202,6 +208,10 @@ impl World {
 
     pub fn has_cellar(&self) -> bool {
         self.data.flood.is_some()
+    }
+
+    pub fn drift(&self) -> bool {
+        self.room.is_some()
     }
 
     pub fn strikes(&self) -> Option<[u64; 2]> {
@@ -217,7 +227,7 @@ impl World {
                     }
                 }
             }
-            flood.step(tick, live::east_open(owners)?, panel)?;
+            flood.step(tick, live::east_open(owners)?, panel, self.room.as_mut())?;
         }
         Ok(())
     }
@@ -267,7 +277,9 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = if self.strikes().is_some() {
+        self.data.format = if self.drift() {
+            5
+        } else if self.strikes().is_some() {
             4
         } else if self.has_cellar() {
             3
@@ -345,12 +357,12 @@ impl World {
         Ok(())
     }
 
-    fn read(directory: &Path, slot: usize) -> Result<(Server, Metadata)> {
+    fn read(directory: &Path, slot: usize) -> Result<(Server, Metadata, Option<Room>)> {
         let checkpoint = Checkpoint::read(&directory.join(SLOTS[slot]))?;
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2..=4 if data.visual.is_empty() => {
+            2..=5 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -359,7 +371,8 @@ impl World {
             _ => return Err("unknown castle generation format".into()),
         };
         if (data.format >= 3) != data.flood.is_some()
-            || (data.format == 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
+            || (data.format == 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
+            || (data.format >= 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
             || data.world == 0
             || data.tick != server.tick()
             || data.visual_crc != crc32c(data.visual.as_bytes())
@@ -371,16 +384,18 @@ impl World {
         }
         let district: Value = serde_json::from_str(&data.visual)?;
         inventory(&server, &district)?;
-        if let Some(flood) = &data.flood {
+        let room = if let Some(flood) = &data.flood {
             super::cellar::check_sources(&district)?;
-            flood.validate(data.tick, &data.owners, &Panel::new(data.format == 4)?)?;
-        }
-        Ok((server, data))
+            flood.validate(data.tick, &data.owners, &Panel::new(data.format >= 4)?)?
+        } else {
+            None
+        };
+        Ok((server, data, room))
     }
 
     pub fn recover(directory: &Path) -> Result<(Server, Self)> {
         let start = Instant::now();
-        let mut selected: Option<(Server, Metadata, usize)> = None;
+        let mut selected: Option<(Server, Metadata, usize, Option<Room>)> = None;
         let mut baseline_ready = [false; 2];
         let mut rejected = [false; 2];
         for (i, slot) in SLOTS.iter().enumerate() {
@@ -388,7 +403,7 @@ impl World {
             if !path.try_exists()? {
                 continue;
             }
-            let (server, data) = match Self::read(directory, i) {
+            let (server, data, room) = match Self::read(directory, i) {
                 Ok(pair) => pair,
                 Err(e) => {
                     rejected[i] = true;
@@ -397,9 +412,15 @@ impl World {
                 }
             };
             baseline_ready[i] = data.format >= 2;
-            if let Some((_, prior, _)) = &selected {
-                if prior.flood.as_ref().map(|f| (f.play, f.strikes.is_some()))
-                    != data.flood.as_ref().map(|f| (f.play, f.strikes.is_some()))
+            if let Some((_, prior, _, _)) = &selected {
+                if prior
+                    .flood
+                    .as_ref()
+                    .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
+                    != data
+                        .flood
+                        .as_ref()
+                        .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
                     || prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
@@ -412,16 +433,17 @@ impl World {
                     continue;
                 }
             }
-            selected = Some((server, data, i));
+            selected = Some((server, data, i, room));
         }
-        let (server, data, i) = selected.ok_or("no valid castle generation")?;
+        let (server, data, i, room) = selected.ok_or("no valid castle generation")?;
         let world = Self {
             directory: directory.to_owned(),
             next: i ^ 1,
+            room,
             panel: data
                 .flood
                 .as_ref()
-                .map(|_| Panel::new(data.format == 4))
+                .map(|_| Panel::new(data.format >= 4))
                 .transpose()?,
             data,
             baseline_ready,

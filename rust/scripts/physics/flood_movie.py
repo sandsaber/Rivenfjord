@@ -70,13 +70,13 @@ def audit(folder):
     return verified, headers, captures
 
 
-def timeline(captures):
+def timeline(captures, names=NAMES):
     stamps = {name:[r[0] for r in rows] for name,rows in captures.items()}
     start = max(values[0] for values in stamps.values())
     end = max(next(stamp for stamp,t,_ in rows if t == 780) for rows in captures.values())
     for i in range((end-start)*FPS//10**9+2):
         now = start+i*10**9//FPS
-        yield [captures[name][bisect.bisect_right(stamps[name],now)-1] for name in NAMES]
+        yield [captures[name][bisect.bisect_right(stamps[name],now)-1] for name in names]
 
 
 def compose(folder, movie):

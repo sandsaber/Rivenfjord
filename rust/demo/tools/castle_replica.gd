@@ -7,6 +7,8 @@ const STRIDE := 54
 const CELLAR_HEADER := 28
 const PANE_BYTES := 476
 const TOTAL_ML := 81600000
+const DRIFT_HEADER := 40 + 6*28
+var drift := false
 var multi := false
 var flood_mode := false
 var cellar := PackedByteArray()
@@ -87,7 +89,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	multi = message.get("codec") == "packed4"
+	drift = message.get("codec") == "packed5"
+	multi = drift or message.get("codec") == "packed4"
 	flood_mode = multi or message.get("codec") == "packed3"
 	editable = flood_mode or message.get("codec") == "packed2"
 	if editable:
@@ -226,8 +229,8 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArray:
 	var invalid := PackedByteArray()
 	var text = message.get("cellar")
-	var header := 36 if multi else CELLAR_HEADER
-	if not text is String or text.length() > 684:
+	var header := DRIFT_HEADER if drift else (36 if multi else CELLAR_HEADER)
+	if not text is String or text.length() > 912:
 		return invalid
 	var bytes := Marshalls.base64_to_raw(text)
 	if not full and (bytes.size() != header or cellar.is_empty()):
@@ -239,8 +242,19 @@ func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArr
 	var opened := bytes.decode_u32(4)
 	var amount := bytes.decode_u32(12)
 	var lift := bytes.decode_u32(20)
-	if opened > message.tick or bytes.decode_u32(8)+amount != TOTAL_ML or lift < 560000 or lift > 4000000:
+	if opened > message.tick or bytes.decode_u32(8)+amount != TOTAL_ML or (not drift and lift < 560000) or lift > 4000000:
 		return invalid
+	if drift:
+		var displaced := bytes.decode_u32(36)
+		if displaced > 2600000 or (not amount and displaced):
+			return invalid
+		for at in range(40,DRIFT_HEADER,28):
+			var pos := Vector3(bytes.decode_float(at),bytes.decode_float(at+4),bytes.decode_float(at+8))
+			var q := Quaternion(bytes.decode_float(at+12),bytes.decode_float(at+16),bytes.decode_float(at+20),bytes.decode_float(at+24))
+			if not pos.is_finite() or absf(pos.x)>4.1 or pos.y<0. or pos.y>4.6 or pos.z<0. or pos.z>3.25:
+				return invalid
+			if not q.is_finite() or absf(q.length_squared()-1.)>.001 or (at==40 and absi(roundi(pos.y*1e6)-lift)>1):
+				return invalid
 	if bytes.decode_u32(16) > amount or (not cellar.is_empty() and amount < cellar.decode_u32(12)):
 		return invalid
 	var breached := false

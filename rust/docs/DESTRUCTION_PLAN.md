@@ -22,6 +22,12 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 10.2 releases floating timber and sinking masonry.**
+The [three-client run](LIVE_DRIFT.md) matched on Mac, A16 and S26 Ultra.
+The six bodies displaced 1.020 m³ at the end of the recording. The
+separate run without video measured 41.0 FPS on A16 and 119.5 on S26 Ultra
+at the same mobile profile.
+
 **Stage 10.1 adds three openings at different heights.**
 The [paired recording](LIVE_BREACHES.md) shows both clients switching
 from one jet to two, then three, then two as the reservoir drains.
@@ -221,6 +227,7 @@ cannot complete.
 | 9.6 | Rock, glass and water | Check partial excavation, loss of the last anchor, an above-water breach and a submerged breach. Reload during flow and compare both devices. |
 | 10 | [Playable castle and cellar](LIVE_FLOOD.md) | Break the east joint from either device, compare both clients and recover the flow after a crash. |
 | 10.1 | [Three cellar breaches](LIVE_BREACHES.md) | Compare all three jets as water falls below the upper opening. Check independent glass hits through a late join and restart. |
+| 10.2 | [Floating debris](LIVE_DRIFT.md) | Check drift, sinking, displacement and recovery. Compare three clients in one session and measure rendering without capture. |
 
 ### Staged adoption from other engines
 

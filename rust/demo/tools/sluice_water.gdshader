@@ -4,6 +4,11 @@ render_mode cull_disabled, specular_schlick_ggx;
 uniform float clock;
 uniform bool jet;
 uniform float spread = -1.0;
+uniform bool drift;
+uniform vec3 cargo0;
+uniform vec3 cargo1;
+uniform vec3 cargo2;
+uniform vec3 cargo3;
 uniform vec3 impact0;
 uniform vec3 impact1;
 uniform vec3 impact2;
@@ -44,6 +49,9 @@ void fragment() {
         }
         if (face_y > 0.5) {
             float rings = wake(p, impact0) + wake(p, impact1) + wake(p, impact2);
+            if (drift) {
+                rings += .56*(wake(p,cargo0)+wake(p,cargo1)+wake(p,cargo2)+wake(p,cargo3));
+            }
             shine = min(1.0, shine + rings*(.62 + .18*a));
         } else {
             shine *= .22;
@@ -59,5 +67,5 @@ void fragment() {
     EMISSION = .20*ALBEDO;
     ROUGHNESS = .18;
     METALLIC = .14;
-    ALPHA = jet ? .76 : .82*wet;
+    ALPHA = jet ? .76 : (drift ? .64 : .82)*wet;
 }
