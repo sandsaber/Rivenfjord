@@ -2,6 +2,7 @@ extends RefCounted
 ## Opt-in timing at the end of real draws. Keep snapshots separate from
 ## draw intervals: a client can redraw one pose during a long server save.
 var variant := ""
+var city := false
 var intervals := PackedFloat64Array()
 var gaps := PackedFloat64Array()
 var draws := PackedInt32Array()
@@ -49,8 +50,8 @@ func draw(viewport: Viewport, tick: int, end: int) -> void:
 			slow[2] += int(ms > 50)
 		var phases := {}
 		if variant == "drift" and cellar_start > 0:
-			phases["castle"] = _phase(0,cellar_start)
-			phases["cellar"] = _phase(cellar_start,intervals.size())
+			phases["approach" if city else "castle"] = _phase(0,cellar_start)
+			phases["orbit" if city else "cellar"] = _phase(cellar_start,intervals.size())
 		var result := {"phases":phases,"variant":variant, "frames":intervals.size(), "start_ms":_ready_ms,
 			"elapsed_ms":roundi(elapsed), "fps":snappedf(intervals.size() * 1000. / elapsed, .1),
 			"frame_ms":_stats(intervals), "over":slow, "gap_ms":_stats(gaps),

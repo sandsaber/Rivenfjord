@@ -31,6 +31,7 @@ def main():
     water.add_argument("--drift", action="store_true")
     parser.add_argument("--profile",choices=["auto","low","medium","high"],default="auto")
     parser.add_argument("--reference-room",action="store_true",help="Keep drawing the exterior for the low-profile control")
+    parser.add_argument("--town",choices=["bare","full","auto"])
     parser.add_argument("--trio", action="store_true")
     parser.add_argument("--peer", choices=["A16","S26"],default="A16")
     parser.add_argument("--record", action="store_true")
@@ -38,6 +39,8 @@ def main():
     if args.output.exists():
         parser.error("Choose a new APK path")
     package = "org.rivenfjord.castle.flood10" if args.flood or args.breaches else PACKAGE
+    if args.town:
+        args.drift = True
     if args.drift:
         package = "org.rivenfjord.castle.drift102"
     setup = SimpleNamespace(
@@ -63,6 +66,8 @@ def main():
         preset.write_text(config)
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
         extra = ["--peer="+args.peer]
+        if args.town:
+            extra.append("--town="+args.town)
         if args.reference_room:
             extra.append("--reference-room")
         if args.profile != "auto":

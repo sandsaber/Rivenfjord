@@ -1,5 +1,9 @@
 extends Node
 ## Opt-in two-player castle fixture. The app supplies art and input only.
+const Town = preload("res://tools/harbour_town.gd")
+var town: Town
+var town_mode := ""
+var tour_position := -1.
 const Quality = preload("res://quality.gd")
 var cutaway: Node3D
 var room_only := false
@@ -75,7 +79,12 @@ func _ready() -> void:
 func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
-	drift = OS.get_cmdline_user_args().has("--drift")
+	town_mode = _option("--town","")
+	if not town_mode in ["","bare","full","auto"]:
+		push_error("invalid town mode")
+		get_tree().quit(2)
+		return
+	drift = not town_mode.is_empty() or OS.get_cmdline_user_args().has("--drift")
 	trio = drift and OS.get_cmdline_user_args().has("--trio")
 	multi = drift or OS.get_cmdline_user_args().has("--breaches")
 	flood_mode = multi or OS.get_cmdline_user_args().has("--flood")
@@ -84,6 +93,7 @@ func _start() -> void:
 	if variant:
 		probe = Frames.new()
 		probe.variant = variant
+		probe.city = not town_mode.is_empty()
 		RenderingServer.frame_post_draw.connect(_measure)
 	if editing and auto_cut:
 		scheduled = [[216, "SaltGallery"]] if client_name == "A16" else [[60, "EastWall0"], [330, "SaltSpire"]]
@@ -124,6 +134,15 @@ func _start() -> void:
 		world.args.append("--reference-shadows")
 	add_child(world)
 	world.demo_mode = "capture"
+	if town_mode in ["full","auto"]:
+		town = Town.new()
+		world.add_child(town)
+		var stats := town.build(world.field,town_mode=="auto",graphics=="low")
+		world.flora.lot_reserved = town.reserved
+		stats["mode"] = town_mode
+		print("CASTLE TOWN ",JSON.stringify(stats))
+	elif town_mode == "bare":
+		print('CASTLE TOWN {"mode":"bare","houses":0}')
 	exterior_far = world.explorer.camera.far
 	_view()
 	var deadline := Time.get_ticks_msec() + 90000
@@ -134,7 +153,7 @@ func _start() -> void:
 		return
 	world.hud.visible = false
 	world.hud.hud_hidden = true
-	nodes = await Models.restore(world, district, deadline)
+	nodes = await Models.restore(world, district, deadline, town_mode == "auto" and graphics == "low")
 	if nodes.is_empty():
 		_stop("model restore")
 		return
@@ -257,12 +276,15 @@ func _pick(screen: Vector2) -> String:
 			if not tile is MeshInstance3D or not tile.visible:
 				continue
 			var inv: Transform3D = tile.global_transform.affine_inverse()
-			var hit = tile.get_aabb().intersects_ray(inv * origin, inv.basis * ray)
-			if hit != null:
-				var distance := origin.distance_squared_to(tile.to_global(hit))
-				if distance < nearest:
-					nearest = distance
-					name_hit = source
+			var local_origin := inv*origin
+			var local_ray := inv.basis*ray
+			for bounds: AABB in tile.get_meta("pick_boxes",[tile.get_aabb()]):
+				var hit = bounds.intersects_ray(local_origin,local_ray)
+				if hit != null:
+					var distance := origin.distance_squared_to(tile.to_global(hit))
+					if distance < nearest:
+						nearest = distance
+						name_hit = source
 	return name_hit
 
 
@@ -308,6 +330,15 @@ func _command(screen := Vector2(-1,-1)) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# The top bar selects a viewpoint without rewinding the live simulation.
+	if town and not auto_cut and not inside and replica.tick >= 0:
+		if event is InputEventScreenDrag or (event is InputEventScreenTouch and event.pressed) \
+				or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) \
+				or (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			var size := get_viewport().get_visible_rect().size
+			if event.position.y <= size.y*.08:
+				tour_position = ROUND_TICKS*clampf(event.position.x/size.x,0.,1.)
+				return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_SPACE:
 			_command()
@@ -445,7 +476,11 @@ func _network() -> void:
 			_stop("unterminated packet")
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if town and not inside and not auto_cut and replica.tick >= 0:
+		var step := Input.get_axis("ui_left","ui_right")
+		if step:
+			tour_position = clampf((clock if tour_position < 0 else tour_position)+delta*step*150.,0.,ROUND_TICKS)
 	var msec := Time.get_ticks_msec()
 	if retry_until and msec >= retry_until:
 		_stop("session recovery timed out")
@@ -550,6 +585,15 @@ func _flood_view() -> void:
 
 
 func _view() -> void:
+	if not town_mode.is_empty():
+		if town:
+			town.visible = not inside
+		if not inside:
+			_room_visibility(false)
+			Town.view(world.explorer.camera,world.explorer,clock if tour_position < 0 else tour_position)
+			if town:
+				town.update_detail(world.explorer.camera.global_position)
+			return
 	if flood_mode:
 		_flood_view()
 		return
@@ -584,6 +628,10 @@ func _draw_flood() -> void:
 	overlay.draw_string(font,Vector2(24,33)*k,text,HORIZONTAL_ALIGNMENT_LEFT,-1,22*k,ink)
 	overlay.draw_string(font,Vector2(size.x-590*k,33*k),state,HORIZONTAL_ALIGNMENT_RIGHT,566*k,22*k,Color.WHITE)
 	if not auto_cut and replica.tick >= 0:
+		if town and not inside:
+			var progress := clampf((clock if tour_position < 0 else tour_position)/ROUND_TICKS,0.,1.)
+			overlay.draw_string(font,Vector2(0,32)*k,"Drag to explore",HORIZONTAL_ALIGNMENT_CENTER,size.x,22*k,ink)
+			overlay.draw_rect(Rect2(0,47*k,progress*size.x,3*k),ink)
 		var lower := replica.cellar.decode_u32(4) > 0
 		var actions := ["Hit Salt tower","Wall breached" if lower else "Breach east wall",
 			"View castle" if inside else "View cellar"]

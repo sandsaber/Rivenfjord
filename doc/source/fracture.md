@@ -445,6 +445,10 @@ Galaxy A16 drawing a shorter view inside the cellar. See the
 [frame measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_GRAPHICS.md)
 for the runs without capture.
 
+In the harbour town flyover, clients
+render the same 126 houses around the live castle. The [load test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_TOWN.md)
+measures the cost of the new scenery on the same camera route.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

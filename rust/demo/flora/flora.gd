@@ -14,6 +14,7 @@ const LANDMARKS := [
 	Vector3(-8.1, ROCK, 10.1), Vector3(12.1, ROCK, 10.2),
 ]
 
+var lot_reserved := Callable()
 var _field: Resource
 var _seed: int
 var _meshes: Array[ArrayMesh]
@@ -194,6 +195,8 @@ func _reserved(x: float, z: float, meadow: bool) -> bool:
 
 func _plant(x: float, z: float, landmark := -1) -> void:
 	var meadow := _tile.y == 1
+	if lot_reserved.is_valid() and lot_reserved.call(x,z):
+		return
 	if landmark < 0 and _reserved(x, z, meadow):
 		return
 	var y: float = _field.call("height_at", x, z)

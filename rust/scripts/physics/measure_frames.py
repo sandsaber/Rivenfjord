@@ -12,7 +12,9 @@ from measure_link import APK, LAUNCHER, ROOT, SERVER, TOOLS, wait_for
 from record_live import receipts
 
 
-def measure(scene, out, device, server, variant, record, ultra=None):
+def measure(scene, out, device, server, variant, record, ultra=None, town=None):
+    if town and variant != "drift":
+        raise ValueError("the town uses the drift server")
     out.mkdir()
     phones = {"A16":device}
     if ultra:
@@ -54,6 +56,7 @@ def measure(scene, out, device, server, variant, record, ultra=None):
             mac = spawn("Mac", "godot", "--path", "demo", "--resolution", "1280x720",
                         "--max-fps", "60", "res://tools/castle_client.tscn", "--", "--visual="+str(art),
                         "--peer=Mac", "--edit", "--auto-cut", "--"+variant if flood else "--frame-probe="+variant,
+                        *(["--town="+town] if town else []),
                         *(["--trio"] if ultra else []),
                         *(["--frame-probe=drift"] if variant=="drift" and not record else []),
                         *(["--film-port=42823"] if record else []))
@@ -72,6 +75,10 @@ def measure(scene, out, device, server, variant, record, ultra=None):
     for name in names:
         log = (out/f"{name}.log").read_text()
         assert f"epoch={epoch}" in log and "rejected=0" in log
+        if town:
+            city = json.loads(re.search(r"CASTLE TOWN (.+)",log)[1])
+            assert city["mode"] == town
+            results[name+"_town"] = city
         if flood:
             readings = re.findall(r"CASTLE WATER tick=(\d+) ml=(\d+) opened=(\d+) hash=([0-9a-f]{8})",log)
             assert readings and int(readings[-1][0]) == 780 and int(readings[-1][1]) > 0
@@ -82,6 +89,8 @@ def measure(scene, out, device, server, variant, record, ultra=None):
         assert row["variant"] == variant and row["frames"] > 60
         results[name+"_perf" if flood else name] = row
         print(name, row)
+    if town and town != "bare":
+        assert len({results[name+"_town"]["layout"] for name in names}) == 1
     if flood:
         assert all(results["Mac"] == results[name] for name in phones)
     (out/"frames.json").write_text(json.dumps(results, indent=2)+"\n")
@@ -91,10 +100,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--town",choices=["bare","full","auto"])
     parser.add_argument("--ultra")
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)
     parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town)

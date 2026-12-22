@@ -151,6 +151,14 @@ directory to excavate a stone across a terrain block boundary. Append
 `-- --cellar` to break a window above and below the waterline and reload
 while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
+## Explore the harbour town
+
+Use `--town=auto` with the [live castle server](../docs/LIVE_TOWN.md).
+After starting a manual game, drag the top bar or use the arrow keys
+to move the camera along the route. Tab switches to the cellar and back.
+The houses are scenery. Players can still hit the castle and flood the
+cellar.
+
 ## Play the castle and cellar
 
 [Compare the graphics profiles](../docs/LIVE_GRAPHICS.md) on the Mac,

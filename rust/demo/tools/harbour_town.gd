@@ -1,0 +1,254 @@
+extends Node3D
+## Static city around the live castle. Build the lots once, independently
+## of camera hardware, and keep the layout identical across detail levels.
+const Art = preload("res://tools/town_art.gd")
+const TYPES := 12
+const STEP := 9
+const ORIGIN := Vector2i(-133,-122)
+const UP := Vector3.UP
+var _lots := {}
+var _poses: Array[Transform3D] = []
+var _kinds := PackedInt32Array()
+var _groups: Array[MultiMesh] = []
+var _previous := Vector3.INF
+var _near := 0.
+var _material := StandardMaterial3D.new()
+var _street := Art.new()
+var _signature := PackedInt32Array()
+var markets := 0
+var towers := 0
+var _districts := {"ridge":0,"south":0,"quays":0,"west":0}
+
+
+func _cell(x: float, z: float) -> Vector2i:
+	return Vector2i(roundi((x-ORIGIN.x)/STEP),roundi((z-ORIGIN.y)/STEP))
+
+
+func reserved(x: float, z: float) -> bool:
+	return _lots.has(_cell(x,z)) or (x >= -27 and x < 21 and z >= -96 and z < -25) \
+		or (x >= -63 and x < -31 and z > -129 and z < -116) \
+		or (x >= -62 and x <= -49 and z >= -104 and z <= -80)
+
+
+func _building(pos: Vector3, yaw: float, kind: int, district: String) -> void:
+	_poses.append(Transform3D(Basis(UP,yaw),pos))
+	_kinds.append(kind)
+	_districts[district] += 1
+	_signature.append_array(PackedInt32Array([roundi(pos.x*100),roundi(pos.y*100),roundi(pos.z*100),roundi(yaw*100),kind]))
+
+
+func _terraces(field: VoxelGeneratorFjord) -> void:
+	for row in range(-1,18):
+		for col in range(-1,13):
+			var key := Vector2i(col,row)
+			var site := ORIGIN+key*STEP
+			var x := site.x
+			var z := site.y
+			# Leave the ramparts, bridge, gallery, cave and cabin clear.
+			if (x >= -61 and x <= -34 and z == -122) or (x >= -61 and x <= -48 and z >= -104 and z <= -77) \
+					or (x >= -78 and x <= -29 and z >= -77 and z <= -34) \
+					or (x >= -117 and x <= -74 and z >= -66 and z <= -32) \
+					or (x > -33 and z < -25) or (x > -18 and z > -26) \
+					or (absf(x+40)<8 and absf(z+25)<8):
+				continue
+			var low := INF
+			var high := -INF
+			for dx in [-3.6,0.,3.6]:
+				for dz in [-3.6,0.,3.6]:
+					var y := field.height_at(x+dx,z+dz)
+					low = minf(low,y)
+					high = maxf(high,y)
+			if high < 2. or high > 45. or high-low > 10.5 or low < -1.5:
+				continue
+			var seed_id := posmod(col*67+row*23+col*row*13,197)
+			if seed_id%18 == 3 and site != Vector2i(-97,-95):
+				continue
+			var top := ceilf(high*2.)*.5+.15
+			var base := floorf(low)-3.
+			var p := Vector3(x,top,z)
+			_lots[key] = p
+			_street.box(p-UP*((top-base)*.5),Vector3(8.96,top-base,8.96),Art.STONE.darkened(.13))
+			_street.box(p-UP*.09,Vector3(9.,.18,9.),Color("b69b7a"))
+			# Pale coping and buttresses break up the downhill retaining walls.
+			for side in [-1,1]:
+				for axis in [Vector3.RIGHT,Vector3.BACK]:
+					var normal: Vector3 = side*axis
+					var outside := p+normal*4.5
+					if field.height_at(outside.x,outside.z) < top-2.:
+						var height := top-base
+						if field.height_at(outside.x,outside.z) < top-4.:
+							_street.arcade(outside,normal)
+						for corner in [-1,1]:
+							var offset: Vector3 = normal.cross(UP)*(corner*3.84)
+							_street.box(outside+offset-UP*(height*.5),Vector3(.43,height,.43),Color("74696a"))
+						_street.box(outside-UP*.46,Vector3(8.9,.3,8.9)-normal.abs()*8.6,Art.LIME)
+			if site in [Vector2i(-124,-59),Vector2i(-61,4),Vector2i(-97,-95)]:
+				towers += 1
+				_street.belfry(p,false)
+			elif seed_id%13 == 2:
+				_market(p)
+			else:
+				var yaw := (col%2)*PI + (PI*.5 if x < -85 else 0.)
+				var district := "south" if z > -34 else ("ridge" if z < -68 else "west")
+				_building(p,yaw,seed_id%TYPES,district)
+	# Step the kerbs between neighbouring terrace heights.
+	for key in _lots:
+		var p: Vector3 = _lots[key]
+		for step in [Vector2i.RIGHT,Vector2i.DOWN]:
+			if not _lots.has(key+step):
+				continue
+			var other: Vector3 = _lots[key+step]
+			var rise := other.y-p.y
+			if absf(rise)<.25:
+				continue
+			var direction := Vector3(step.x,0,step.y)*signf(rise)
+			var landing := (other+p)*.5+UP*absf(rise)*.5
+			if absf(rise) > 1.8:
+				_street.box(landing+UP*.23,Vector3(8.,.46,8.)-direction.abs()*7.68,Art.LIME)
+			else:
+				for i in 4:
+					var height := absf(rise)*(i+1)*.2
+					_street.box(landing-direction*(1.125-.31*i)-UP*(absf(rise)-height*.5),
+						Vector3(1.7,height,1.7)-direction.abs()*1.38,Art.STONE)
+
+
+func _market(p: Vector3) -> void:
+	markets += 1
+	for side in [-1,1]:
+		var center := p+Vector3(2.35*side,0,0)
+		_street.box(center+UP*.51,Vector3(2.8,1.,3.5),Art.OAK)
+		for edge in [-1,1]:
+			_street.box(center+Vector3(0,1.32,1.64*edge),Vector3(.16,2.64,.16),Art.BEAM)
+		for i in 6:
+			_street.box(center+Vector3(0,2.5,i*.62-1.55),Vector3(3.2,.19,.63),
+				Art.LIME if i%2 else (Art.RED if side>0 else Art.COPPER))
+
+
+func _quay(x: float, z: float, width: float, length: float, height: float) -> void:
+	_street.box(Vector3(x,(height-4.)*.5,z),Vector3(width,height+4.,length),Art.STONE.darkened(.26))
+	_street.box(Vector3(x,height-.17,z),Vector3(width+.24,.34,length+.24),Art.LIME)
+	for side in [-1,1]:
+		for i in range(0,int(length),4):
+			_street.box(Vector3(x+side*width*.5,height*.5,z-length*.5+i+.65),Vector3(.4,height+1.,.4),Art.BEAM)
+
+
+func _harbour() -> void:
+	# Three long quays, a fish market and the lantern island flank a shipping lane.
+	for x in [-20.,-3.,14.]:
+		_quay(x,-54,11.,35.,2.15)
+		for i in 4:
+			var p := Vector3(x,2.15,-66.+8.*i)
+			if x == -3 and i == 2:
+				_market(p)
+			else:
+				_building(p,PI*.5 if x<0 else -PI*.5,(i*5+int(x)+24)%TYPES,"quays")
+		for i in 3:
+			_street.box(Vector3(x+4.,2.75,-66.+8.*i),Vector3(1.3,1.2,1.3),Art.OAK)
+	# Join the castle landing to the merchants and the southern road.
+	_street.box(Vector3(-21,1.56,-73.25),Vector3(2.6,.38,4.),Art.OAK)
+	for i in 5:
+		_street.box(Vector3(-21,1.67+i*.1,-73.7+i*.49),Vector3(2.6,.2,.51),Art.OAK)
+	_quay(-20.,-32.,11.,9.,2.15)
+	_market(Vector3(-20.,2.15,-32.))
+	_street.box(Vector3(-19.,2.88,-27.),Vector3(3.2,.36,9.),Art.OAK,Basis(Vector3.RIGHT,-.21))
+	# Crossings stop at the edge of each quay.
+	for x in [-11.5,5.5]:
+		for z in [-68.,-39.]:
+			_street.box(Vector3(x,1.92,z),Vector3(6.,.46,3.2),Art.OAK)
+			for side in [-1,1]:
+				_street.box(Vector3(x,2.59,z+1.5*side),Vector3(6.,.82,.15),Art.BEAM)
+	_quay(-11.,-86.,26.,12.,6.15)
+	for i in 3:
+		_building(Vector3(-19.+8*i,6.15,-86.),PI,(5*i+2)%TYPES,"quays")
+	_street.box(Vector3(-15.,4.,-76.5),Vector3(2.6,.36,9.54),Art.OAK,Basis(Vector3.RIGHT,.48))
+	for side in [-1,1]:
+		_street.box(Vector3(-15.+1.3*side,4.55,-76.5),Vector3(.16,.66,9.54),Art.BEAM,Basis(Vector3.RIGHT,.48))
+	_quay(-34.,-99.,9.,10.,2.)
+	towers += 1
+	_street.belfry(Vector3(-34,2,-99),true)
+	_quay(-55.,-92.,11.,22.,2.8)
+	_street.box(Vector3(-61.,2.28,-91.),Vector3(2.,.38,29.),Art.OAK)
+	_street.box(Vector3(-55.,2.56,-82.),Vector3(6.,.38,8.),Art.OAK)
+	_quay(-48.,-123.,27.,10.,3.2)
+	for i in 3:
+		_building(Vector3(-56.+i*8.,3.2,-123.),0.,9-i,"quays")
+	for i in 2:
+		_building(Vector3(-55.,2.8,-97.+9.*i),PI*.5,4+i,"quays")
+	for i in 4:
+		var x: float = [-41.,-49.,-30.,-11.][i]
+		_street.boat(Vector3(x,0.,[-102.,-112.,-86.,-109.][i]),.25+i*.61,Art.RED if i%2 else Art.COPPER)
+	for x in [-11.5,5.5]:
+		_street.boat(Vector3(x,0.,-58.),0.,Art.RED if x<0 else Art.COPPER)
+
+
+func _mesh(mesh: Mesh, pose: Transform3D) -> void:
+	var model := MeshInstance3D.new()
+	model.mesh = mesh
+	model.material_override = _material
+	model.transform = pose
+	add_child(model)
+
+
+func build(field: VoxelGeneratorFjord, optimized: bool, low: bool) -> Dictionary:
+	var start := Time.get_ticks_usec()
+	_material.vertex_color_use_as_albedo = true
+	_material.vertex_color_is_srgb = true
+	_material.roughness = .86
+	_terraces(field)
+	_harbour()
+	_mesh(_street.finish(),Transform3D.IDENTITY)
+	var models: Array[ArrayMesh] = []
+	for kind in TYPES:
+		models.append(Art.new().house(kind,true))
+	# A16 benefits from batching. High keeps individual meshes and
+	# frustum culling down to the last house, even on the opposite ridge.
+	if optimized and low:
+		_near = 43.
+		for i in TYPES*2:
+			var batch := MultiMesh.new()
+			batch.transform_format = MultiMesh.TRANSFORM_3D
+			batch.mesh = models[i] if i<TYPES else Art.new().house(i-TYPES,false)
+			batch.instance_count = _kinds.count(i%TYPES)
+			batch.visible_instance_count = 0
+			var node := MultiMeshInstance3D.new()
+			node.multimesh = batch
+			node.material_override = _material
+			if i >= TYPES:
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+			_groups.append(batch)
+		update_detail(Vector3.ZERO)
+	else:
+		for i in _poses.size():
+			_mesh(models[_kinds[i]],_poses[i])
+	return {"houses":_poses.size(), "districts":_districts, "plots":_lots.size(),
+		"markets":markets, "towers":towers, "boats":6,
+		"layout":hash(_signature), "groups":get_child_count(), "near":_near,
+		"build_ms":snappedf((Time.get_ticks_usec()-start)*.001,.1)}
+
+
+func update_detail(eye: Vector3) -> void:
+	if _groups.is_empty() or _previous.distance_squared_to(eye)<16.:
+		return
+	_previous = eye
+	var counts := PackedInt32Array()
+	counts.resize(_groups.size())
+	for i in _poses.size():
+		var pose := _poses[i]
+		var far := eye.distance_squared_to(pose.origin+UP*4.) > _near*_near
+		var index := _kinds[i]+(TYPES if far else 0)
+		_groups[index].set_instance_transform(counts[index],pose)
+		counts[index] += 1
+	for i in counts.size():
+		_groups[i].visible_instance_count = counts[i]
+
+
+static func view(camera: Camera3D, explorer, tick: float) -> void:
+	var t := clampf(tick/780.,0.,1.)
+	var angle := lerpf(-1.39,1.68,t)
+	var span := 102.-25.*sin(PI*t)
+	var eye := Vector3(-56.+cos(angle)*span,94.-66.*sin(PI*t),-55.+sin(angle)*span)
+	var focus := Vector3(-56.+15.*sin(PI*t),16.+1.*sin(PI*t),-56.)
+	camera.fov = 61.
+	camera.near = .15
+	explorer.place(eye,focus)

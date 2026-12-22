@@ -22,6 +22,13 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 10.4 adds a harbour town to the live castle.**
+The [city load test](LIVE_TOWN.md) compares the original castle, 126
+full-detail houses and the same houses with distance-based detail and
+instancing. The A16 also groups tile surfaces per moving castle member.
+The A16 reached 46.5 FPS with the town, up from 39.9 at full detail.
+The town is static scenery. Castle damage and flooding remain authoritative.
+
 **Stage 10.3 tunes the two Android clients.**
 In the [three-device comparison](LIVE_GRAPHICS.md) the A16 improved
 from 44.9 to 51.2 FPS. Its exterior view still drops below 60 FPS.
@@ -235,6 +242,7 @@ cannot complete.
 | 10.1 | [Three cellar breaches](LIVE_BREACHES.md) | Compare all three jets as water falls below the upper opening. Check independent glass hits through a late join and restart. |
 | 10.2 | [Floating debris](LIVE_DRIFT.md) | Check drift, sinking, displacement and recovery. Compare three clients in one session and measure rendering without capture. |
 | 10.3 | [Mobile graphics](LIVE_GRAPHICS.md) | Verify the S26 Ultra profile and A16 room culling. Compare frame intervals without capture and check the return to the exterior. |
+| 10.4 | [Harbour town](LIVE_TOWN.md) | Keep all building sites while reducing draw calls. Compare the same camera path with and without the town on three clients. |
 
 ### Staged adoption from other engines
 

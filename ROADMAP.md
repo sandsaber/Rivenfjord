@@ -104,6 +104,8 @@ heights. Both clients saw the upper jet stop as the reservoir drained.
 Timber floats, masonry sinks and the displaced volume raises the waterline.
 [Stage 10.3](rust/docs/LIVE_GRAPHICS.md) selects high quality on the tested
 Galaxy S26 Ultra and limits exterior rendering in the A16 cellar view.
+[Stage 10.4](rust/docs/LIVE_TOWN.md) surrounds the castle with four town
+districts and compares a shared flyover on all three devices.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.
