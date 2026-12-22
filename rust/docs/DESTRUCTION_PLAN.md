@@ -19,8 +19,13 @@ this page run from `rust/` unless stated otherwise.
 
 **Public release is on hold until the project owner explicitly resumes it.**
 The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
-record the next investigations. The original motion limits still apply.
+record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
+
+**Stage 9.1 measures replay divergence, contact impulses and energy.**
+The [recordings and traces](PHYSICS_REPLAY.md) distinguish native Jolt
+thread counts from voxel worker counts. Identical launches still produce
+different release times. Two spire endpoints fell short of one metre.
 
 **Stage 8.8 prepares the macOS packages and checks recovery on two devices.**
 The [release report](RELEASE_88.md) lists the tested binaries, remaining
@@ -151,8 +156,14 @@ cannot complete.
 | 8.6 | Edited world recovery | Kill the authority, load one complete generation, rejoin and split a restored group. |
 | 8.7 | A16 rendering and background saves | Compare real frame intervals and save costs, retain crash recovery and validate the previous format. |
 | 8.8 | Release rehearsal | Verify native archives, repeated collapses and recovery on the two live clients. |
+| 9.1 | Reproducibility and energy | Compare native states, contact records, release ticks and the spire trajectory against a four-shot control. |
 
 ### Next implementation checkpoint
+
+Isolate the first differing publication with a fixed input and an explicit
+per-group schedule in the diagnostic scene. Measure wait time before
+considering any change to the interactive path. Retain the five-shot
+endpoint and the Salt and Raven gallery limits.
 
 Finish the [open release checks](RELEASE_88.md). Track the remaining A16 p99 intervals and
 local first motion separately from network playback. Retain the

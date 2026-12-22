@@ -1,0 +1,1587 @@
+{
+  "native_revision": "c2e324678dbecd490fcbf7c0910a3211e96adfc9",
+  "runs": {
+    "repeat-1-1-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        102,
+        "NorthWall1"
+      ],
+      "releases_hash": "69b16395548a7b365606664e1b881c3a0aa35f556ae4e6093615c512f14fefea",
+      "spire_hash": "4d14896303779177e11e3e453edef4cffbe574eacc288e6a522aec38f853c374",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.001054541303932237,
+      "peak_m": 0.018262498119840168,
+      "peak_frame": 515,
+      "endpoint_m": null,
+      "spire_delta_j_391": -100.00874719023699,
+      "spire_peak_delta_j": 40546.07965882223
+    },
+    "repeat-1-1-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.9353485107422,
+          "normal_ns": 2989453.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "5f2a51ad1f8f0e2c64c7b84d5678f1b91c3358dfce850ffdd0788c3987a249bf",
+      "spire_hash": "c536ed7ea45767aaf655b32893bd410dca6908a85a3c1e1cab950927c310d3dc",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.49920933280718,
+      "peak_m": 2.4637479021342177,
+      "peak_frame": 486,
+      "endpoint_m": 2.3832643032074,
+      "spire_delta_j_391": 1958225.4194578787,
+      "spire_peak_delta_j": 2883055.4855170124
+    },
+    "repeat-1-4-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "e6b2f4e37222bef08448b78e8a259d0a6777bef38abee44a2b4ed5d4ee81d356",
+      "spire_hash": "144a2f3f952d613d70be6ed4ac6cfed25c84d7f7bdad4f2d7881d5594ddbb892",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.001463854972606421,
+      "peak_m": 0.0036154717815793445,
+      "peak_frame": 488,
+      "endpoint_m": null,
+      "spire_delta_j_391": -186.3677096669378,
+      "spire_peak_delta_j": 386.37948541498577
+    },
+    "repeat-1-4-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6093826293945,
+          "normal_ns": 2970914.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "804fe453aeddcc451b8dae97b653b036866749c322da1e4c485947b83f0ade27",
+      "spire_hash": "767f1941670ed600dd67032bc6ba170fa43b9e704f4b729b748c51dcf35acdb1",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4194060366015753,
+      "peak_m": 2.0731497071183784,
+      "peak_frame": 441,
+      "endpoint_m": 1.46628856658936,
+      "spire_delta_j_391": 1994922.6744944106,
+      "spire_peak_delta_j": 2788402.4523724103
+    },
+    "repeat-2-1-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "dc384e8003ef5e4183242bfde0de58b03c604b8b84bc3a1998e993dc5a4bc705",
+      "spire_hash": "3dcd81137b06e4e2c55ff53346a93c02dd9d7bd492664ab5ab6469cb0cc0bebb",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.000982030817219165,
+      "peak_m": 0.01310622063172887,
+      "peak_frame": 509,
+      "endpoint_m": null,
+      "spire_delta_j_391": -296.80282939725663,
+      "spire_peak_delta_j": 5142.698307049806
+    },
+    "repeat-2-1-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 39.398380279541,
+          "normal_ns": 3024513.25,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "91f1b997202bb568b8ba1e716158f0c531053b44503968acf173811e9a7c6474",
+      "spire_hash": "2f9b3ce8ab5c05bafc7743ef5197bc0e3988164c6a1fba7acfcab5bdc74b2553",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.1435422833613458,
+      "peak_m": 2.341005837103338,
+      "peak_frame": 504,
+      "endpoint_m": 2.33412766456604,
+      "spire_delta_j_391": 548338.883368734,
+      "spire_peak_delta_j": 2983516.9107124843
+    },
+    "repeat-2-4-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "16ec0b8b82ca2529b97cc6f7b7621077c8727d444da0328487ea32f0be066f18",
+      "spire_hash": "712949fe63c7c5327b67284aff04faa16b8571c95fc4a5a2218097aff7dc25b7",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.0005573245289255783,
+      "peak_m": 0.001109080178473513,
+      "peak_frame": 366,
+      "endpoint_m": null,
+      "spire_delta_j_391": 9.301931459733197,
+      "spire_peak_delta_j": 157.84805972301535
+    },
+    "repeat-2-4-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8657913208008,
+          "normal_ns": 2986812.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "5b1cd222e74ac50f2a00939b2a99fc617a9a25d7b1712f5228b63f6b0b497b1e",
+      "spire_hash": "fa72dcf5f31e74602ada5b9e7de475579daf057d6b63d0ead3cd7fe3c9ad7bd9",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3867385826163259,
+      "peak_m": 1.9337240396930642,
+      "peak_frame": 430,
+      "endpoint_m": 1.71476912498474,
+      "spire_delta_j_391": 1855160.9434436683,
+      "spire_peak_delta_j": 2843627.8497243994
+    },
+    "repeat-3-1-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "ace178ac28d1df539dfea86940dcbf0e2cf75c3d79e828c1147b44fe5976bb2a",
+      "spire_hash": "91da531998e289d0ccd56725924c1d7ff17ca2cad9e4d410b661511b5ef265fd",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.00516509587166506,
+      "peak_m": 0.02080035910216734,
+      "peak_frame": 515,
+      "endpoint_m": null,
+      "spire_delta_j_391": 1176.529674491776,
+      "spire_peak_delta_j": 56032.61194297271
+    },
+    "repeat-3-1-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.680477142334,
+          "normal_ns": 2976244.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "a2dc22fe7538b964a23f9a65c324784d6b50e38e9e9bbe8149824579d0ce1400",
+      "spire_hash": "28a73844dace593117b4aa3269e77959b9e3c6d9175b51e5546de4593817bf46",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3106993719230822,
+      "peak_m": 1.7761035455250798,
+      "peak_frame": 429,
+      "endpoint_m": 1.62332844734192,
+      "spire_delta_j_391": 1768945.4285210923,
+      "spire_peak_delta_j": 2803818.8761260547
+    },
+    "repeat-3-4-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "c48c6704e8833a5ef1c2d2d4245f2d05ec8d5f810487b83e22c34a84f6263359",
+      "spire_hash": "2b36ec6c535b9989e2129fd6f314bebca8a37590dba7190a0e98f320270922e5",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.0031403763973934986,
+      "peak_m": 0.026726107713684874,
+      "peak_frame": 515,
+      "endpoint_m": null,
+      "spire_delta_j_391": 6742.36654186204,
+      "spire_peak_delta_j": 67771.24885436492
+    },
+    "repeat-3-4-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7957878112793,
+          "normal_ns": 2983955.0,
+          "groups": 1
+        }
+      ],
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "40f6139b9ba474401f68bbe2c9dd1af5ff3f17a57633f6d7386a22462a1a1022",
+      "spire_hash": "f5caf41f2bbc1afbc88e640d4aaa610d574239e2cfc9678bd4556599c64fc654",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3105823972491126,
+      "peak_m": 1.7253396701678771,
+      "peak_frame": 424,
+      "endpoint_m": 0.388804823160172,
+      "spire_delta_j_391": 1810914.1286697388,
+      "spire_peak_delta_j": 2825279.5157546997
+    },
+    "Mac-1-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "7e66795cf8da45d3de04877650ae8b77fba2ac5813f795443b979e8166cc5966",
+      "spire_hash": "cbe5e0a713fcf84f7b6da1156fda3c07aaa351e7d8713b7cf48846147b69532f",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.0031255875161451197,
+      "peak_m": 0.019288944582516846,
+      "peak_frame": 515,
+      "endpoint_m": null,
+      "spire_delta_j_391": 8526.616311765596,
+      "spire_peak_delta_j": 48686.67883648979
+    },
+    "Mac-1-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.9811096191406,
+          "normal_ns": 2998274.25,
+          "groups": 1
+        }
+      ],
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "c24af5064620b94a18c33d61fa13c2270ec08c32e8f21cf90def0dcb279cc8a8",
+      "spire_hash": "629ca50ee17f5faa65a0af475d116a14387113ed3004141fbbac514ea7bd6f18",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4596436939303434,
+      "peak_m": 2.0965191741956337,
+      "peak_frame": 434,
+      "endpoint_m": 0.703798532485962,
+      "spire_delta_j_391": 2030886.2686702101,
+      "spire_peak_delta_j": 2923671.385499278
+    },
+    "Mac-4-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "07e2be5bbb4bd06ec087820b7a7891d330ee51f6a509cdd95fd4405d85237158",
+      "spire_hash": "09fde019fe7d14f76f48e1ebd9917946cd90ea13e93f4828a0f61e656d4e5bdd",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.007940565192039176,
+      "peak_m": 0.12645560423228516,
+      "peak_frame": 515,
+      "endpoint_m": null,
+      "spire_delta_j_391": 1348.2393515786093,
+      "spire_peak_delta_j": 197960.0484045655
+    },
+    "Mac-4-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7034339904785,
+          "normal_ns": 2970792.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "99b49e9e0572dbd50f5222ec348159476f87b2e6573c5407f8542b6bc8c07cc5",
+      "spire_hash": "77c9139b96fa05d230094eea9f579d122aeef2d5a0f2912deb15c2c293d873df",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3886143038095817,
+      "peak_m": 2.093363762946137,
+      "peak_frame": 455,
+      "endpoint_m": 1.98439800739288,
+      "spire_delta_j_391": 1970527.6870070784,
+      "spire_peak_delta_j": 2820837.0487049944
+    },
+    "A16-1-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "3aac2218b709ea799466d245e36079b5a4fbadffc094706d067e996b1c6a02d0",
+      "spire_hash": "6c23d301b7664695f11a72f7b7cae95d038c8f530fe9ffc48b01ff0c988e5c36",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.001556756408058493,
+      "peak_m": 0.0043119917817590675,
+      "peak_frame": 373,
+      "endpoint_m": null,
+      "spire_delta_j_391": 319.3139595985414,
+      "spire_peak_delta_j": 1490.1533748531983
+    },
+    "A16-1-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7258529663086,
+          "normal_ns": 2974179.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "cc9866b032d343c5bf1299af13cb10281e9b660ffcfc802f73c0568bb713e9d0",
+      "spire_hash": "e56ec760f495958262aea7ed38ca5c97d186a86fddc281c4464667f35394a5b5",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3001357302980237,
+      "peak_m": 3.1096379730900185,
+      "peak_frame": 515,
+      "endpoint_m": 3.18850088119507,
+      "spire_delta_j_391": 1848658.0572459733,
+      "spire_peak_delta_j": 2751020.2258558273
+    },
+    "A16-4-control": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": true,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "890bbb07dc46855fe263ec3489d7b67e68924fb2ad7d2b75db5c15c9896ff3b8",
+      "spire_hash": "d0baddea4df31d1b1adb4dcdf44ed1476f41360b857091213046d19bc7682a75",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 0.008759961196498326,
+      "peak_m": 0.018597066630004246,
+      "peak_frame": 442,
+      "endpoint_m": null,
+      "spire_delta_j_391": -4257.347990543098,
+      "spire_peak_delta_j": 14716.724716011711
+    },
+    "A16-4-hit": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8107299804688,
+          "normal_ns": 2984081.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        105,
+        "NorthWall1"
+      ],
+      "releases_hash": "bb86d493e015eaf54bd30d4fa1c6273fa936d860be2131324f4e4cd3514d0e7e",
+      "spire_hash": "3901758ca38cbf52b1e5ebd0d4e16fbc6eab021df7a7a85575ad46ae3205bed0",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3378154006488225,
+      "peak_m": 3.0593877540573957,
+      "peak_frame": 515,
+      "endpoint_m": 3.13124418258667,
+      "spire_delta_j_391": 1800892.2311325714,
+      "spire_peak_delta_j": 2815055.2600593567
+    }
+  },
+  "comparisons": {
+    "A16-1-control vs A16-4-control": {
+      "first_release_difference": 179,
+      "first_owner_difference": 305,
+      "first_cm_difference": 311,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "A16-1-hit vs A16-4-hit": {
+      "first_release_difference": 104,
+      "first_owner_difference": 320,
+      "first_cm_difference": 320,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "A16-1-control vs Mac-1-control": {
+      "first_release_difference": 175,
+      "first_owner_difference": 305,
+      "first_cm_difference": 305,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "A16-1-hit vs Mac-1-hit": {
+      "first_release_difference": 175,
+      "first_owner_difference": 320,
+      "first_cm_difference": 320,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "A16-4-control vs Mac-4-control": {
+      "first_release_difference": 175,
+      "first_owner_difference": 304,
+      "first_cm_difference": 304,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "Mac-1-control vs Mac-4-control": {
+      "first_release_difference": 180,
+      "first_owner_difference": null,
+      "first_cm_difference": 304,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "A16-4-hit vs Mac-4-hit": {
+      "first_release_difference": 104,
+      "first_owner_difference": 310,
+      "first_cm_difference": 310,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "Mac-1-hit vs Mac-4-hit": {
+      "first_release_difference": 180,
+      "first_owner_difference": null,
+      "first_cm_difference": 303,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-control vs repeat-1-4-control": {
+      "first_release_difference": 102,
+      "first_owner_difference": null,
+      "first_cm_difference": 306,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-hit vs repeat-1-4-hit": {
+      "first_release_difference": 174,
+      "first_owner_difference": 299,
+      "first_cm_difference": 301,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-control vs repeat-2-1-control": {
+      "first_release_difference": 102,
+      "first_owner_difference": 296,
+      "first_cm_difference": 301,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-hit vs repeat-2-1-hit": {
+      "first_release_difference": 103,
+      "first_owner_difference": 300,
+      "first_cm_difference": 303,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-control vs repeat-2-4-control": {
+      "first_release_difference": 102,
+      "first_owner_difference": null,
+      "first_cm_difference": 304,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-hit vs repeat-2-4-hit": {
+      "first_release_difference": 186,
+      "first_owner_difference": 299,
+      "first_cm_difference": 299,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-control vs repeat-3-1-control": {
+      "first_release_difference": 102,
+      "first_owner_difference": null,
+      "first_cm_difference": 301,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-hit vs repeat-3-1-hit": {
+      "first_release_difference": 184,
+      "first_owner_difference": 299,
+      "first_cm_difference": 299,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-control vs repeat-3-4-control": {
+      "first_release_difference": 102,
+      "first_owner_difference": 298,
+      "first_cm_difference": 298,
+      "passive_equal": true,
+      "first_four_equal": true
+    },
+    "repeat-1-1-hit vs repeat-3-4-hit": {
+      "first_release_difference": 174,
+      "first_owner_difference": 299,
+      "first_cm_difference": 301,
+      "passive_equal": true,
+      "first_four_equal": true
+    }
+  }
+}

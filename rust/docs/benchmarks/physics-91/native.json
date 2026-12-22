@@ -1,0 +1,117 @@
+{
+  "scene_sha256": "8ef975d9444ae41056d8acbaa959e31575b4ec99808b07b6ac44c10c43f7795a",
+  "steps": 360,
+  "bodies": 25,
+  "runs": {
+    "desktop-1-t1": {
+      "sha256": "fe6e8b50bc8c5c02ed1f2aa0358dc9022978181f0070a9e69ad76a52e0e86304",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -11166854.51338625,
+        "worst_gain_j_per_kg": 0.6426077502288579,
+        "worst_tick": 360
+      }
+    },
+    "desktop-2-t4": {
+      "sha256": "fe6e8b50bc8c5c02ed1f2aa0358dc9022978181f0070a9e69ad76a52e0e86304",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -11166854.51338625,
+        "worst_gain_j_per_kg": 0.6426077502288579,
+        "worst_tick": 360
+      }
+    },
+    "desktop-3-t4": {
+      "sha256": "fe6e8b50bc8c5c02ed1f2aa0358dc9022978181f0070a9e69ad76a52e0e86304",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -11166854.51338625,
+        "worst_gain_j_per_kg": 0.6426077502288579,
+        "worst_tick": 360
+      }
+    },
+    "desktop-4-t1": {
+      "sha256": "fe6e8b50bc8c5c02ed1f2aa0358dc9022978181f0070a9e69ad76a52e0e86304",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -11166854.51338625,
+        "worst_gain_j_per_kg": 0.6426077502288579,
+        "worst_tick": 360
+      }
+    },
+    "device-1-t1": {
+      "sha256": "b57a8a96237073732f18ece0a29f84c5c68a59e68c6cdd6f9a521c71ca05bce3",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -14826232.268224478,
+        "worst_gain_j_per_kg": 0.3313271405735766,
+        "worst_tick": 11
+      }
+    },
+    "device-2-t4": {
+      "sha256": "b57a8a96237073732f18ece0a29f84c5c68a59e68c6cdd6f9a521c71ca05bce3",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -14826232.268224478,
+        "worst_gain_j_per_kg": 0.3313271405735766,
+        "worst_tick": 11
+      }
+    },
+    "device-3-t4": {
+      "sha256": "b57a8a96237073732f18ece0a29f84c5c68a59e68c6cdd6f9a521c71ca05bce3",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -14826232.268224478,
+        "worst_gain_j_per_kg": 0.3313271405735766,
+        "worst_tick": 11
+      }
+    },
+    "device-4-t1": {
+      "sha256": "b57a8a96237073732f18ece0a29f84c5c68a59e68c6cdd6f9a521c71ca05bce3",
+      "first_difference": null,
+      "first_cm_difference": null,
+      "max_m": 0.0,
+      "energy": {
+        "mass_kg": 6560918.732499999,
+        "final_delta_j": -14826232.268224478,
+        "worst_gain_j_per_kg": 0.3313271405735766,
+        "worst_tick": 11
+      }
+    }
+  },
+  "comparisons": {
+    "desktop_to_device": {
+      "sha256": "b57a8a96237073732f18ece0a29f84c5c68a59e68c6cdd6f9a521c71ca05bce3",
+      "first_difference": [
+        1,
+        5
+      ],
+      "first_cm_difference": [
+        24,
+        69
+      ],
+      "max_m": 2.601305041177221
+    }
+  }
+}

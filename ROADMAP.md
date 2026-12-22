@@ -77,6 +77,8 @@ after a server crash and accepts new hits on the recovered groups.
 moves dynamic checkpoints to a background writer.
 [Stage 8.8](rust/docs/RELEASE_88.md) tests the macOS packages, repeats
 the eight-client session and records recovery with background saves.
+[Stage 9.1](rust/docs/PHYSICS_REPLAY.md) compares one and four workers,
+tracks contacts and measures energy in a passive control and the castle.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

@@ -417,10 +417,11 @@ def materialize(args, work):
                   "package": package_of(text)}
 
 
-def export(args, demo, log_path, extra):
+def export(args, demo, log_path, extra, *, engine_args=()):
     """The release APK of the preset, with the arguments `extra` baked in after `--`."""
     preset = demo / "export_presets.cfg"
-    preset.write_text(setting(preset.read_text(encoding="utf-8"), "command_line/extra_args", "-- " + " ".join(extra)),
+    arguments = " ".join([*engine_args, "--", *extra])
+    preset.write_text(setting(preset.read_text(encoding="utf-8"), "command_line/extra_args", arguments),
                       encoding="utf-8")
     command = [args.godot, "--headless", "--path", str(demo), "--export-release", PRESET,
                str(demo.parent / "rivenfjord.apk")]

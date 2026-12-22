@@ -271,6 +271,11 @@ directory to include preparation after the foundation cuts.
 
 ## Record the rockfall
 
+Each device simulates its own castle. Watch the spire with and without
+the fifth stone, then compare one and four voxel workers. The last graph
+uses a separate native Jolt replay. The [measurements and instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/PHYSICS_REPLAY.md)
+explain why the displacement at the end can miss a large excursion.
+
 The [capture script](https://github.com/sandsaber/Rivenfjord/blob/master/rust/scripts/capture-rockfall.gd)
 loads the playable world with a separate test save. It gives each stone
 an initial position and velocity. Jolt supplies the contact point and the
