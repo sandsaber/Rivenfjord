@@ -25,6 +25,8 @@ The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 **Stage 9.1a schedules the four direct hits in a diagnostic replay.**
 The [per-impact results](PUBLICATION_REPLAY.md) reproduce their commit
 ticks and membership. Later collisions and poses still vary.
+The [C++ engine study](CPP_ENGINE_STUDY.md) identifies three different
+secondary roots at tick 186 and proposes a test for the selection order.
 
 **Stage 9.1 measures replay divergence, contact impulses and energy.**
 The [recordings and traces](PHYSICS_REPLAY.md) distinguish native Jolt
