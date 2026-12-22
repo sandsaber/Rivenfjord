@@ -87,7 +87,12 @@ it before updating its child. A [checkpoint](https://github.com/DavidWilliams81/
 keeps the previous root. A separate [merge](https://github.com/DavidWilliams81/cubiquity/blob/cf5125c264c6bb58871b8276c475a6ad586eb243/src/library/storage.cpp#L208-L284)
 deduplicates subtrees, compacts storage and rewrites indices.
 
-**Defer until measured.** Profile retained bytes and copy time during a
+**Stage 9.5 result.** The [five-tower inventory](TOWER_STORAGE.md) found
+no identical 4 KiB pages after template reuse. Sharing exact blocks of
+eight distances within each template saved 1,086,024 bytes. The field
+keeps its existing copy-on-write pages and stable archive indices.
+
+**Original experiment.** Profile retained bytes and copy time during a
 save overlapping a tower cut. If copying dominates, prototype immutable
 pages on one repeated tower template with a private changed-page list per
 instance. Compare peak bytes, save time and edit latency. Check that the

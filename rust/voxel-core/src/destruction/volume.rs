@@ -3,6 +3,7 @@
 use super::catalogue::{Catalogue, ElementState};
 use super::field::Field;
 use super::ground::GroundContact;
+use super::samples::Samples;
 use super::source::{SourceMesh, SHEET_THICKNESS};
 use super::support::{
     analyze_occupancy_impl, analyze_occupancy_separate_macro_islands, SupportConfig, SupportError,
@@ -148,7 +149,7 @@ pub struct Blueprint {
     pub(super) size: Vector3i,
     pub(super) pitch: f32,
     pub(super) padding: i32,
-    pub(super) samples: Arc<Vec<i16>>,
+    pub(super) samples: Arc<Samples>,
     pub(super) solids: usize,
     pub(super) sections: std::sync::OnceLock<Vec<super::load::Moments>>,
     pub(super) identity: u64,
@@ -258,6 +259,14 @@ impl BakePlan {
     }
 
     pub fn finish(self, device: Option<&[f32]>) -> Result<Blueprint, &'static str> {
+        self.finish_with_storage(device, true)
+    }
+
+    pub(super) fn finish_with_storage(
+        self,
+        device: Option<&[f32]>,
+        compact: bool,
+    ) -> Result<Blueprint, &'static str> {
         if let Some(data) = device {
             if !self.fits_device() || data.len() != count(self.size)? {
                 return Err("unsupported device workload or field size");
@@ -282,7 +291,7 @@ impl BakePlan {
             size,
             pitch,
             padding,
-            samples: Arc::new(samples),
+            samples: Arc::new(Samples::new(samples, compact)),
             solids,
             sections: Default::default(),
             identity,

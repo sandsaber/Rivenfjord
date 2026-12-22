@@ -543,6 +543,7 @@ impl RivenVolumeGD {
     }
 
     #[func]
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &mut self,
         mesh: Option<Gd<Mesh>>,
@@ -551,6 +552,7 @@ impl RivenVolumeGD {
         margin: i32,
         adaptive: bool,
         threaded: bool,
+        #[opt(default = true)] compact: bool,
     ) -> bool {
         let Some(mesh) = mesh else {
             return self.fail("missing mesh");
@@ -564,7 +566,8 @@ impl RivenVolumeGD {
             threaded,
             std::mem::size_of_val(faces.as_slice()),
             move || {
-                let (base, hit) = cache.prepare(faces, pitch, margin, adaptive)?;
+                let (base, hit) =
+                    cache.prepare_with_storage(faces, pitch, margin, adaptive, compact)?;
                 Ok(Output {
                     prepared: true,
                     cache_hit: hit,
@@ -909,6 +912,35 @@ impl RivenVolumeGD {
         out.set("produced_mesh_bytes", mesh.published_bytes as i64);
         out.set("taken_mesh_bytes", mesh.taken_bytes as i64);
         out.set("discarded_mesh_bytes", mesh.discarded_bytes as i64);
+        out
+    }
+
+    /// Count shared template buffers and private edit pages once per allocation.
+    #[func]
+    fn field_storage(fields: VarArray) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let mut objects = Vec::new();
+        for field in fields.iter_shared() {
+            let Ok(object) = field.try_to::<Gd<Self>>() else {
+                return out;
+            };
+            objects.push(object);
+        }
+        let guards: Vec<_> = objects.iter().map(|object| object.bind()).collect();
+        if guards.iter().any(|field| !field.is_ready()) {
+            return out;
+        }
+        let stats = voxel_core::destruction::FieldStorage::measure(
+            guards.iter().filter_map(|field| field.volume()),
+        );
+        out.set("templates", stats.templates as i64);
+        out.set("logical_bytes", stats.logical_bytes as i64);
+        out.set("dense_bytes", stats.dense_bytes as i64);
+        out.set("index_bytes", stats.index_bytes as i64);
+        out.set("block_bytes", stats.block_bytes as i64);
+        out.set("table_bytes", stats.table_bytes as i64);
+        out.set("edit_bytes", stats.edit_bytes as i64);
+        out.set("pages", stats.pages as i64);
         out
     }
 

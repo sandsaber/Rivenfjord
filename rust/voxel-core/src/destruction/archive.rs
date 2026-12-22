@@ -178,7 +178,7 @@ impl Blueprint {
             pitch,
             padding,
             identity,
-            samples: Arc::new(samples),
+            samples: Arc::new(samples.into()),
             solids,
             sections: Default::default(),
         })

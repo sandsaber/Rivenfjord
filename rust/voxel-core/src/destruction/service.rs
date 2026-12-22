@@ -2,7 +2,7 @@
 //! cross the queue. Dropping the service drains workers before library unload.
 use super::archive::{fingerprint, secondary_uv_key};
 use super::source::{SourceMesh, SourceTriangle};
-use super::volume::Blueprint;
+use super::volume::{BakePlan, Blueprint};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -16,6 +16,7 @@ struct Key {
     pitch: u32,
     margin: i32,
     adaptive: bool,
+    compact: bool,
 }
 
 /// Validated input shared by structural contact and a later voxel bake.
@@ -129,6 +130,7 @@ impl Templates {
         adaptive: bool,
     ) -> Result<(Arc<Blueprint>, bool), &'static str> {
         let key = Key {
+            compact: true,
             hash: source.hash,
             secondary_uv: source.secondary_uv,
             pitch: pitch.to_bits(),
@@ -149,7 +151,20 @@ impl Templates {
         margin: i32,
         adaptive: bool,
     ) -> Result<(Arc<Blueprint>, bool), &'static str> {
+        self.prepare_with_storage(triangles, pitch, margin, adaptive, true)
+    }
+
+    /// Dense controls and compact instances must never share a cache entry.
+    pub fn prepare_with_storage(
+        &self,
+        triangles: Vec<SourceTriangle>,
+        pitch: f32,
+        margin: i32,
+        adaptive: bool,
+        compact: bool,
+    ) -> Result<(Arc<Blueprint>, bool), &'static str> {
         let key = Key {
+            compact,
             hash: fingerprint(&triangles),
             secondary_uv: secondary_uv_key(&triangles),
             pitch: pitch.to_bits(),
@@ -158,7 +173,9 @@ impl Templates {
         };
         self.get_or_bake(key, move || {
             let source = Arc::new(SourceMesh::new(triangles)?);
-            Blueprint::prepare(source, pitch, margin, adaptive, key.hash).map(Arc::new)
+            BakePlan::prepare(source, pitch, margin, adaptive, key.hash)?
+                .finish_with_storage(None, compact)
+                .map(Arc::new)
         })
     }
 
@@ -202,6 +219,7 @@ mod tests {
     use std::{sync::mpsc, thread};
 
     const KEY: Key = Key {
+        compact: true,
         hash: 1,
         secondary_uv: 0,
         pitch: 0.1f32.to_bits(),

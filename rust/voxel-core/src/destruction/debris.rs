@@ -701,7 +701,7 @@ mod tests {
         budget: usize,
     ) -> MassBoxes {
         let field = Field::from_source(
-            &Arc::new(sdf.to_vec()),
+            &Arc::new(sdf.to_vec().into()),
             sdf.iter().filter(|d| **d < 0).count(),
         );
         super::decompose(&field, size, origin, pitch, budget)
@@ -855,7 +855,10 @@ mod tests {
             .map(|&m| if m != 0 { -256 } else { 256 })
             .collect();
         let props = super::decompose(
-            &Field::from_source(&Arc::new(sdf), mask.iter().filter(|&m| *m != 0).count()),
+            &Field::from_source(
+                &Arc::new(sdf.into()),
+                mask.iter().filter(|&m| *m != 0).count(),
+            ),
             size,
             Vector3f::zero(),
             1.0,

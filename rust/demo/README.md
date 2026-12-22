@@ -137,6 +137,13 @@ The rings mark the hit points. Block B finishes preparation first, then A
 breaks before B. Append `-- --ordered` for the control. Only the
 [separate capture runner](../docs/DEFERRED_CUTS.md) stops the process.
 
+## Five-tower storage comparison
+
+Run `bash start.sh --fixed-fps 60 res://tools/tower_storage.tscn` from
+this directory. Append `-- --dense` for the control. Both runs keep
+all 55 tower parts resident, hit Raven twice and reload the first
+breach. See the [memory breakdown and recordings](../docs/TOWER_STORAGE.md).
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

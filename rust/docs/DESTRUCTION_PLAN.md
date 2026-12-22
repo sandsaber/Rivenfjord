@@ -22,6 +22,12 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 9.5 shares repeated distances inside each tower template.**
+The [five-tower test](TOWER_STORAGE.md) measured 61.2% less retained
+field data before editing and 59.6% less after two hits with the first
+wall snapshot still live. The template cache stays enabled in both
+modes. All four untouched towers retained their original samples.
+
 **Stage 9.4 recovers queued cuts on moving debris.**
 The [interruption test](DEFERRED_CUTS.md) stops Godot between writing
 and renaming a checkpoint. Only the second hit needs rebuilding. Both
@@ -194,6 +200,7 @@ cannot complete.
 | 9.2 | Internal load paths | Compare an intact gallery, a lost intermediate support and a lost final path under identical loads on Mac and A16. |
 | 9.3 | Dynamic joint strength | Compare light and hard impacts, move the weakest joint and verify the surviving connections after reload. |
 | 9.4 | Deferred cuts | Reverse preparation order, change a target owner and restart during a save. Compare the fragment records on Mac and A16. |
+| 9.5 | Shared template storage | Count unique source buffers, verify a second hit leaves the first snapshot intact and reload the first breach on both devices. |
 
 ### Staged adoption from other engines
 
@@ -209,14 +216,13 @@ needs a baseline, a counterexample and a decision before becoming a default.
 | 9.2 · measured | Voxel alternate load paths and leverage, combined with our surviving contact patches | Compare a gallery with multiple supports against a cantilever. Check load conservation, local weakness, loss of a route and recovery. Keep the existing vertical section calculation as a control. |
 | 9.3 · measured | Voxel bond capacity and VoxelPhase contact work | Compare [contact work and first failure](LANDING_JOINTS.md) for timber and masonry. Check the effect of one weak joint at fixed mass and speed. |
 | 9.4 · measured | DVE resumable work and local hit coordinates, Maul3D journal validation | Check [motion, stale ownership and recovery](DEFERRED_CUTS.md). Track p99 publication cost separately from queue latency. |
-| 9.5 · proposed | Cubiquity shared subtrees and surface instances | Measure duplicate page bytes across five towers first. Prototype sharing only if it saves memory after edits. Preserve old roots through reload and compare distant chip cost. |
+| 9.5 · measured | Cubiquity shared subtrees and surface instances | Compare [dense arrays and shared blocks](TOWER_STORAGE.md) after both impacts and reload. Keep the existing chip budget. |
 | 9.6 · proposed | VoxelPhase rock separation, glass and water | Start with one window and an excavated boulder. Verify material, collision and persistence before testing a flooded cellar. |
 
 ### Next implementation checkpoint
 
-For 9.5, count duplicate voxel pages in the five towers before choosing
-a shared representation. Check how a local cut affects the previous
-snapshot and the rest of the world.
+For 9.6, test one window and an excavated boulder. Check the surviving
+material, collision and ownership after reload before adding water.
 
 Before extending the gallery to other structures, derive the bearings from
 live contact patches and check a moving load, a repaired span and an

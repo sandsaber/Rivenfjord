@@ -1,7 +1,8 @@
 //! An editable field inherits distances from a template, or air for a crop.
 //! Snapshots share the page table and detach only pages touched by a write.
 //! Page boundaries follow the on-disk Z-X-Y order and are invisible to tiles.
-use super::volume::AIR;
+use super::samples::Samples;
+use super::volume::{Volume, AIR};
 use std::ops::Index;
 use std::sync::Arc;
 
@@ -24,14 +25,14 @@ impl Page {
 
 #[derive(Clone, Debug)]
 pub(super) struct Field {
-    source: Option<Arc<Vec<i16>>>,
+    source: Option<Arc<Samples>>,
     pages: Arc<[Option<Arc<Page>>]>,
     len: usize,
     solids: usize,
 }
 
 impl Field {
-    pub fn from_source(samples: &Arc<Vec<i16>>, solids: usize) -> Self {
+    pub fn from_source(samples: &Arc<Samples>, solids: usize) -> Self {
         Self {
             source: Some(samples.clone()),
             solids,
@@ -73,19 +74,15 @@ impl Field {
             .map_or(0, |p| p.paint(i % PAGE))
     }
 
-    fn original_page(source: &Option<Arc<Vec<i16>>>, len: usize, page: usize) -> &[i16] {
-        let start = page * PAGE;
-        let n = PAGE.min(len - start);
-        source
-            .as_ref()
-            .map_or(&EMPTY[..n], |s| &s[start..start + n])
-    }
-
     #[inline]
-    fn distances(&self, page: usize) -> &[i16] {
-        match self.pages.get(page).and_then(Option::as_ref) {
-            Some(data) => &data.sdf,
-            None => Self::original_page(&self.source, self.len, page),
+    fn span(&self, i: usize) -> &[i16] {
+        let n = (PAGE - i % PAGE).min(self.len - i);
+        match self.pages.get(i / PAGE).and_then(Option::as_ref) {
+            Some(data) => &data.sdf[i % PAGE..],
+            None => self.source.as_ref().map_or(&EMPTY[..n], |s| {
+                let row = s.span(i);
+                &row[..row.len().min(n)]
+            }),
         }
     }
 
@@ -93,7 +90,7 @@ impl Field {
     pub fn copy_row(&self, mut i: usize, mut dst: &mut [i16]) {
         assert!(i <= self.len && dst.len() <= self.len - i);
         while !dst.is_empty() {
-            let from = &self.distances(i / PAGE)[i % PAGE..];
+            let from = self.span(i);
             let n = dst.len().min(from.len());
             dst[..n].copy_from_slice(&from[..n]);
             dst = &mut dst[n..];
@@ -117,8 +114,8 @@ impl Field {
     pub fn visit_changes(&self, mut visit: impl FnMut(usize, i16, u8)) {
         for (page, entry) in self.pages.iter().enumerate() {
             let Some(data) = entry else { continue };
-            let original = Self::original_page(&self.source, self.len, page);
-            for (offset, (&d, &base)) in data.sdf.iter().zip(original).enumerate() {
+            for (offset, &d) in data.sdf.iter().enumerate() {
+                let base = self.baseline(page * PAGE + offset);
                 let ink = data.paint(offset);
                 if d != base || ink != 0 {
                     visit(page * PAGE + offset, d, ink);
@@ -128,15 +125,22 @@ impl Field {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &i16> {
-        (0..self.len.div_ceil(PAGE)).flat_map(|page| self.distances(page))
+        let mut i = 0;
+        std::iter::from_fn(move || {
+            if i == self.len {
+                return None;
+            }
+            let span = self.span(i);
+            i += span.len();
+            Some(span)
+        })
+        .flatten()
     }
 
     /// Connectivity and compound boxes still see every sample in the object.
     pub fn occupancy(&self) -> Vec<u8> {
         let mut mask = Vec::with_capacity(self.len);
-        for page in 0..self.len.div_ceil(PAGE) {
-            mask.extend(self.distances(page).iter().map(|&s| u8::from(s < 0)));
-        }
+        mask.extend(self.iter().map(|&s| u8::from(s < 0)));
         mask
     }
 }
@@ -190,7 +194,14 @@ impl Writer<'_> {
         match &mut Arc::make_mut(&mut field.pages)[page] {
             Some(data) => std::mem::take(Arc::make_mut(data)),
             None => Page {
-                sdf: Field::original_page(&field.source, field.len, page).into(),
+                sdf: {
+                    let start = page * PAGE;
+                    let mut data = vec![AIR; PAGE.min(field.len - start)];
+                    if field.source.is_some() {
+                        field.copy_row(start, &mut data);
+                    }
+                    data.into_boxed_slice()
+                },
                 ink: None,
                 changes: 0,
             },
@@ -233,7 +244,58 @@ impl Index<usize> for Field {
 
     #[inline]
     fn index(&self, i: usize) -> &i16 {
-        &self.distances(i / PAGE)[i % PAGE]
+        if let Some(Some(page)) = self.pages.get(i / PAGE) {
+            &page.sdf[i % PAGE]
+        } else {
+            self.source.as_ref().map_or(&AIR, |s| &s[i])
+        }
+    }
+}
+
+/// Heap payload retained by the given live volumes and their snapshots.
+/// Count allocations once even when many instances share a template or edit.
+#[derive(Default, Debug)]
+pub struct FieldStorage {
+    pub templates: usize,
+    pub logical_bytes: usize,
+    pub dense_bytes: usize,
+    pub index_bytes: usize,
+    pub block_bytes: usize,
+    pub table_bytes: usize,
+    pub edit_bytes: usize,
+    pub pages: usize,
+}
+
+impl FieldStorage {
+    pub fn measure<'a>(volumes: impl IntoIterator<Item = &'a Volume>) -> Self {
+        use std::collections::HashSet;
+        let mut sources = HashSet::new();
+        let mut tables = HashSet::new();
+        let mut pages = HashSet::new();
+        let mut result = Self::default();
+        for volume in volumes {
+            let samples = &volume.base.samples;
+            if sources.insert(Arc::as_ptr(samples)) {
+                let (dense, ids, blocks) = samples.bytes();
+                result.templates += 1;
+                result.logical_bytes += samples.len() * 2;
+                result.dense_bytes += dense;
+                result.index_bytes += ids;
+                result.block_bytes += blocks;
+            }
+            let table = &volume.field.pages;
+            if !table.is_empty() && tables.insert(table.as_ptr()) {
+                result.table_bytes += std::mem::size_of_val(&**table);
+                for page in table.iter().flatten() {
+                    if pages.insert(Arc::as_ptr(page)) {
+                        result.pages += 1;
+                        result.edit_bytes +=
+                            page.sdf.len() * 2 + page.ink.as_ref().map_or(0, |ink| ink.len());
+                    }
+                }
+            }
+        }
+        result
     }
 }
 
@@ -244,10 +306,10 @@ mod tests {
     #[test]
     fn copy_rows_across_mixed_and_short_pages_then_release_on_restore() {
         let n = 3 * PAGE + 3;
-        let base = Arc::new((0..n).map(|i| (i % 37) as i16 - 4).collect::<Vec<_>>());
-        let count = base.iter().filter(|d| **d < 0).count();
+        let mut expected = (0..n).map(|i| (i % 37) as i16 - 4).collect::<Vec<_>>();
+        let count = expected.iter().filter(|d| **d < 0).count();
+        let base = Arc::new(Samples::from(expected.clone()));
         let mut a = Field::from_source(&base, count);
-        let mut expected = (*base).clone();
         for i in [PAGE - 1, PAGE, 3 * PAGE + 2] {
             a.set(i, -20, 2);
             expected[i] = -20;
@@ -281,7 +343,7 @@ mod tests {
             let mut field = if pristine == AIR {
                 Field::air(len)
             } else {
-                Field::from_source(&Arc::new(vec![pristine; len]), len)
+                Field::from_source(&Arc::new(vec![pristine; len].into()), len)
             };
             let mut dense = vec![(pristine, 0); len];
             let mut seed = 731u32;

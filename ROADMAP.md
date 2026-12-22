@@ -91,6 +91,9 @@ timber gallery before and after the two props withdraw.
 a timber or masonry span lands on two posts.
 [Stage 9.4](rust/docs/DEFERRED_CUTS.md) resumes a pending hit on a
 moving block after a process stop during a save.
+[Stage 9.5](rust/docs/TOWER_STORAGE.md) shares repeated distance blocks
+in the five castle towers. Retained voxel buffers fell by 59.6% after
+two impacts with the first wall snapshot still live.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

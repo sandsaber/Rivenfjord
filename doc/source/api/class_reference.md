@@ -58,6 +58,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `delta_mode(bytes: PackedByteArray, fragment: bool) -> int`
 - `edit(operation: int, shape: int, center: Vector3, extent: Vector3, end: Vector3, material: int, stamp: Mesh) -> int`
 - `error_message() -> String`
+- `field_storage(fields: Array) -> Dictionary`
 - `finish_gpu(values: PackedFloat32Array) -> bool`
 - `fork_delta(bytes: PackedByteArray) -> RivenVolume`
 - `fork_edit() -> RivenVolume`
@@ -80,7 +81,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
 - `poll_wait(timeout_us: int) -> int`
-- `prepare(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool, threaded: bool) -> bool`
+- `prepare(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool, threaded: bool, compact: bool) -> bool`
 - `prepared_data() -> PackedByteArray`
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, substrate: int) -> bool`

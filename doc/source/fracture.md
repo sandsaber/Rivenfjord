@@ -492,14 +492,27 @@ can disappear. Each axis uses `ceil(span / pitch) + 2 * (3 + margin)`
 samples, including padding. `margin` reserves 0–32 extra cells on each
 side for construction. Edits are clipped to the allocated field.
 
-The source grid is dense, with a maximum of 512 samples per axis and 4,194,304
+The source grid permits up to 512 samples per axis and 4,194,304
 in total. With `adaptive` enabled, preparation can increase the pitch for
 the entire object to fit the budget. Disable it to reject oversized grids.
 If preserving the requested detail matters, split a large building into
 smaller closed objects. Identical meshes with matching baked scale, pitch,
-margin and adaptive setting can share a cached source field. Concurrent
+margin, adaptive setting and storage mode can share a cached source field. Concurrent
 requests for the same cold template share the first bake. Each instance
 keeps its own changes. A failed bake leaves the key available for a retry.
+
+Within a template the engine stores identical blocks of eight distances
+once when the indices and blocks together save at least 12.5%. Small
+fields stay dense. For a control run, pass `false` as the optional final
+`compact` argument to `RivenVolume.prepare()`. Archive formats and
+sample coordinates stay the same.
+
+`RivenVolume.field_storage(fields)` counts the retained buffers of ready
+volumes and snapshots once per allocation. Sum `dense_bytes`,
+`block_bytes`, `index_bytes`, `table_bytes` and `edit_bytes`.
+`logical_bytes` gives the size of the unique source arrays before
+compaction. The totals exclude meshes, physics, allocator overhead and
+temporary work.
 
 An intact copy shares the source distances. Local edits allocate pages
 of up to 2,048 distances, with extra storage for painted samples. Snapshots
