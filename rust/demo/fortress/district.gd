@@ -23,6 +23,9 @@ signal failed(reason: String)
 
 ## Reference captures can isolate a fixed set of contacts.
 var cascading := true
+# The rockfall replay installs a clock after initial streaming has settled.
+const PublicationClock = preload("publication_clock.gd")
+var publication_clock: PublicationClock
 var include_yard := false
 var debris := Debris.new()
 var feedback: Feedback
@@ -262,6 +265,8 @@ func _exit_tree() -> void:
 
 
 func _invalidate_plan() -> void:
+	if publication_clock:
+		publication_clock.invalidate()
 	_graph.discard_preview()
 	for batch in _promoted:
 		batch.priority = false
@@ -304,6 +309,8 @@ func _schedule(id: String) -> void:
 			_invalidate_plan()
 	if not _pending.has(id):
 		_pending[id] = true
+		if publication_clock:
+			publication_clock.accept(id)
 		_times[id] = Time.get_ticks_usec()
 		_stats.peak_queued = maxi(_stats.peak_queued, _pending.size() + _falling.size())
 
@@ -550,14 +557,13 @@ func _reject(reason: String) -> void:
 func _prepare_groups() -> void:
 	if _groups_ready:
 		return
-	if _groups.is_empty():
-		_groups_ready = true
-		return
-	var status := debris.prepare_groups(_batches.values(), _groups)
+	var status := 1 if _groups.is_empty() else debris.prepare_groups(_batches.values(), _groups)
 	if status < 0:
 		_reject("A reserved member was lost before activation")
 	else:
 		_groups_ready = status == 1
+		if _groups_ready and publication_clock:
+			publication_clock.prepared()
 
 
 func _select_inputs() -> bool:
@@ -568,6 +574,9 @@ func _select_inputs() -> bool:
 	# Only the first component in a burst can pass a ready edit. Then
 	# return to input order, including for continuously arriving strokes.
 	var prefer_release := _burst_frame >= 0 and _in_flight.is_empty() and sets.size() > 1
+	var scheduled := publication_clock and publication_clock.delay > 0
+	if scheduled:
+		prefer_release = false
 	var choice := {}
 	var least_tiles := 0
 	var detaching := false
@@ -590,6 +599,9 @@ func _select_inputs() -> bool:
 				releases = releases or part.reservation() != null
 				tiles += part.volume.tiles_left()
 		if not ready:
+			# In a replay, a faster worker cannot pass an earlier request.
+			if scheduled:
+				return false
 			continue
 		if choice.is_empty():
 			choice = group
@@ -721,6 +733,8 @@ func _plan_handoff() -> void:
 func _commit_handoff() -> void:
 	if _ready_ids.is_empty() or not _groups_ready:
 		return
+	if publication_clock and publication_clock.now() < publication_clock.due(_root_edits.keys()):
+		return
 	for id in _ready_ids:
 		var part := actor(id)
 		if not is_instance_valid(part) or not part.is_inside_tree():
@@ -755,6 +769,8 @@ func _commit_handoff() -> void:
 		_batch_stats.largest_group = maxi(_batch_stats.largest_group, group.size())
 	_batch_stats.max_skew = maxi(_batch_stats.max_skew, Engine.get_physics_frames() - tick)
 	_batch_stats.max_queue_ticks = maxi(_batch_stats.max_queue_ticks, tick - _started_tick)
+	if publication_clock:
+		publication_clock.committed(_root_edits.keys(), participants)
 	_batch_stats.last_members = participants
 	_batch_stats.max_swap_us = maxi(_batch_stats.max_swap_us, Time.get_ticks_usec() - start)
 	_forget_plan()
@@ -901,6 +917,30 @@ func _process(_delta: float) -> void:
 	_batch_stats.max_track_us = maxi(_batch_stats.max_track_us, Time.get_ticks_usec() - started)
 	if _resident and is_busy():
 		_pump()
+		if publication_clock and publication_clock.scheduled() and not _restoring:
+			_catch_up()
+
+
+# Only the fixed-step diagnostic can spend extra wall time. Advance hidden
+# geometry, never physics, lifetime, contact dispatch or the final swap.
+func _catch_up() -> void:
+	if _groups_ready or _pending.is_empty() or _capacity_frames > 0:
+		return
+	var roots := _root_edits.keys() if _planned else [_pending.keys()[0]]
+	var target := publication_clock.due(roots)
+	if target < 0 or publication_clock.now() + 1 < target:
+		return
+	var start := Time.get_ticks_usec()
+	var deadline := start + PublicationClock.EXTRA_BUDGET_US
+	while not _groups_ready and not _pending.is_empty() and not _capacity_frames and Time.get_ticks_usec() < deadline:
+		debris.advance_reservations(deadline)
+		if Time.get_ticks_usec() >= deadline:
+			break
+		_pump()
+		if not _groups_ready:
+			OS.delay_usec(100)
+	var end := Time.get_ticks_usec()
+	publication_clock.charge(end - start, not _groups_ready and end >= deadline)
 
 
 func snapshot() -> Dictionary:

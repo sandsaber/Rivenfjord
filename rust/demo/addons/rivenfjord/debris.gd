@@ -758,6 +758,14 @@ func _next_batch() -> Batch:
 	return ordinary
 
 
+## A replay may give a staged batch extra preparation time before the
+## next physics step. Never dispatch contacts or activate live bodies here.
+func advance_reservations(deadline: int) -> void:
+	var batch := _next_batch()
+	if batch:
+		_advance_batch(batch, deadline)
+
+
 ## A batch's current body is not in bodies until its archive, uploads,
 ## contact geometry and physics space are all prepared.
 func _advance_batch(batch: Batch, deadline: int) -> bool:

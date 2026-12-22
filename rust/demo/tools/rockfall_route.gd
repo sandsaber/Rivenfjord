@@ -272,6 +272,8 @@ func _run() -> void:
 			world.stop(1)
 			return
 	var first := Engine.get_physics_frames()
+	if observer:
+		observer.begin(world.fortress, first)
 	print("ROCKFALL BEGIN ", world.get_world_3d().direct_space_state.get_class())
 	for i in FRAMES:
 		frame = i

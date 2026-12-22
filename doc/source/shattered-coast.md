@@ -271,6 +271,11 @@ directory to include preparation after the foundation cuts.
 
 ## Record the rockfall
 
+The scheduled rows hold the original colliders until the selected tick.
+The four direct swaps line up when each impact gets its own target.
+Secondary damage can still differ. The [timing report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/PUBLICATION_REPLAY.md)
+covers the cost and missed deadlines.
+
 Each device simulates its own castle. Watch the spire with and without
 the fifth stone, then compare one and four voxel workers. The last graph
 uses a separate native Jolt replay. The [measurements and instructions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/PHYSICS_REPLAY.md)

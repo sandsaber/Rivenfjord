@@ -1,0 +1,7226 @@
+{
+  "revision": "4a8b718d0b1f7addbcc9045454e455969c67872e",
+  "runs": {
+    "A16-0-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6048774719238,
+          "normal_ns": 2965674.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "275cd90dd7507216c414e0eb2695f7aca0d6e87875a2da8531589a8b4873d10a",
+      "spire_hash": "ec691d2e5d6a1a7ad060745c333e6e1bf90b0bd911e0784def0abeda32ebf536",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3469497450598298,
+      "peak_m": 2.9043282369849908,
+      "peak_frame": 515,
+      "endpoint_m": 2.96938753128052,
+      "spire_delta_j_391": 1781713.425854512,
+      "spire_peak_delta_j": 2821789.2758226395,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 105,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 180,
+          "commit": 181,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 264,
+          "commit": 265,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 300,
+          "commit": 301,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 11,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "a433375bc051d958022a3e2eafcf6390056288480b978d549220a80ee5de3ea5"
+    },
+    "A16-0-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7213821411133,
+          "normal_ns": 2974831.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 1,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        104,
+        "NorthWall1"
+      ],
+      "releases_hash": "52558acc4696b78e3245e432248474a12177fd52bf47dbd16596631b22e2e5d8",
+      "spire_hash": "f27c4d5941f3076fa2271afaf6fb1cd298c77a2e85eac57a05e5e4cbd94844a5",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4168534548208582,
+      "peak_m": 4.111089154505707,
+      "peak_frame": 515,
+      "endpoint_m": 4.25635623931885,
+      "spire_delta_j_391": 2017924.8269441803,
+      "spire_peak_delta_j": 2832648.3137301547,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 105,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 181,
+          "commit": 182,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 267,
+          "commit": 268,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 304,
+          "commit": 305,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "71d8c020f7b548eb1daf711329785cd168a7ba0c1d12b915e042be620ef8ba3e"
+    },
+    "A16-12-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7076110839844,
+          "normal_ns": 2972769.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        111,
+        "NorthWall1"
+      ],
+      "releases_hash": "970ce6d4470a52c1562ca2cb0f662f2a695c3fc801b11e7fe471b994235e16ea",
+      "spire_hash": "3cc80ea69d51a4bd9c4f4cc09b272039bfe423735940eec2db11dc8a5b2b6b64",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.48619207579292,
+      "peak_m": 3.801804418093464,
+      "peak_frame": 515,
+      "endpoint_m": 3.85910725593567,
+      "spire_delta_j_391": 2093238.1492067664,
+      "spire_peak_delta_j": 2826153.8026757026,
+      "delay": 12,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 112,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 112,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 181,
+          "commit": 183,
+          "members": [
+            "Beacon"
+          ],
+          "target": 183,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 252,
+          "commit": 253,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 251,
+          "catch_up_us": 20652,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 299,
+          "commit": 302,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 302,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 11,
+      "late": [
+        {
+          "tick": 253,
+          "missed_by": 2,
+          "members": [
+            "NorthFoot0"
+          ]
+        },
+        {
+          "tick": 268,
+          "missed_by": 2,
+          "members": [
+            "NorthFoot1"
+          ]
+        },
+        {
+          "tick": 329,
+          "missed_by": 2,
+          "members": [
+            "RavenBase"
+          ]
+        }
+      ],
+      "extra_us": 65944,
+      "peak_extra_us": 10788,
+      "timeouts": 6,
+      "group_hash": "2e76f2c6f406d64187de84f9015dc5e876c766a9c69d3f42700f182d6fd36998"
+    },
+    "A16-12-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6071815490723,
+          "normal_ns": 2964269.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        111,
+        "NorthWall1"
+      ],
+      "releases_hash": "19ade1af6422b221072dfbec9ed3772db5528709be4ebc351cf531aa6c8a8c1b",
+      "spire_hash": "12de670c81505d0569b6b58b3654e6f8daadb7ab5cd2df514da8e1caef7dec14",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.310343084887673,
+      "peak_m": 3.3459923038266157,
+      "peak_frame": 515,
+      "endpoint_m": 3.42598438262939,
+      "spire_delta_j_391": 1789568.9897002534,
+      "spire_peak_delta_j": 2818082.577327643,
+      "delay": 12,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 105,
+          "commit": 112,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 112,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 181,
+          "commit": 183,
+          "members": [
+            "Beacon"
+          ],
+          "target": 183,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 253,
+          "commit": 254,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 251,
+          "catch_up_us": 44836,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 300,
+          "commit": 302,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 302,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 11,
+      "late": [
+        {
+          "tick": 254,
+          "missed_by": 3,
+          "members": [
+            "NorthFoot0"
+          ]
+        },
+        {
+          "tick": 269,
+          "missed_by": 2,
+          "members": [
+            "NorthFoot1"
+          ]
+        },
+        {
+          "tick": 329,
+          "missed_by": 2,
+          "members": [
+            "RavenBase"
+          ]
+        }
+      ],
+      "extra_us": 90074,
+      "peak_extra_us": 27514,
+      "timeouts": 7,
+      "group_hash": "2b573fdc443419b7edd33f70f63ff1eab973b7f2696bb429e1137f3a2de3fbca"
+    },
+    "A16-24-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7625198364258,
+          "normal_ns": 2977090.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "c0923c568969dbe5a2857674fd045178a07f9aad58121ba19cf8b8edb6cbb25f",
+      "spire_hash": "d75c89d5844f7358dc12c13564c64734392eb6246413f8f6a77b4c1f7da00e6e",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4114276422945982,
+      "peak_m": 2.071708584134913,
+      "peak_frame": 515,
+      "endpoint_m": 2.12102890014648,
+      "spire_delta_j_391": 1918025.381868149,
+      "spire_peak_delta_j": 2769217.2016276033,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 181,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 262,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 3924,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 316,
+          "commit": 317,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 315,
+          "catch_up_us": 28177,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 11,
+      "late": [
+        {
+          "tick": 317,
+          "missed_by": 2,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ]
+        }
+      ],
+      "extra_us": 45761,
+      "peak_extra_us": 10168,
+      "timeouts": 2,
+      "group_hash": "38abb85683b87eb7250e6b343cde8e1cf7656f524f788c02b86df70436638b4a"
+    },
+    "A16-24-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.818229675293,
+          "normal_ns": 2981037.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "c0923c568969dbe5a2857674fd045178a07f9aad58121ba19cf8b8edb6cbb25f",
+      "spire_hash": "399ffc97485d5c8aabc9962d921e71895f704375c2f34f54f0d2345e678f20d8",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3480881506452829,
+      "peak_m": 2.557635609877502,
+      "peak_frame": 515,
+      "endpoint_m": 2.6239972114563,
+      "spire_delta_j_391": 1930167.1070539276,
+      "spire_peak_delta_j": 2798059.041177728,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 181,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 262,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 6392,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 316,
+          "commit": 317,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 315,
+          "catch_up_us": 38008,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [
+        {
+          "tick": 317,
+          "missed_by": 2,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ]
+        },
+        {
+          "tick": 491,
+          "missed_by": 1,
+          "members": [
+            "BeaconBase"
+          ]
+        }
+      ],
+      "extra_us": 70994,
+      "peak_extra_us": 17464,
+      "timeouts": 3,
+      "group_hash": "f82995ae1ec44e494dd16f84283e43abb16f359729023f4c796445c204189d16"
+    },
+    "A16-plan-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.5575408935547,
+          "normal_ns": 2963784.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "a658aaba20ac8fc7c36802990f37ff7b97545ba524732afa8afbc08e6b5b8142",
+      "spire_hash": "4903bed4e3bb96039537c6b6a6f71fbb6768cd9c2983f07e08046007178c8cc0",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3731371106479342,
+      "peak_m": 3.6042811495672398,
+      "peak_frame": 515,
+      "endpoint_m": 3.67846703529358,
+      "spire_delta_j_391": 1913958.6269510041,
+      "spire_peak_delta_j": 2768573.497266684,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 180,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 267,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 302,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "698b7c27339c31e917f77c8b882477f1363a5f2d53779e1cce071d34be6c524a"
+    },
+    "A16-plan-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7020263671875,
+          "normal_ns": 2973209.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "Android",
+      "godot": "4.7.1-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "742d1a5a7a692572c89416182babd59860d970103dba961350edface5909c722",
+      "spire_hash": "cb5d3b6d829807cbea20884d63b24d8e3cc61d57408c45d74475dd060bb8e726",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3255217414359461,
+      "peak_m": 4.553005366185449,
+      "peak_frame": 515,
+      "endpoint_m": 4.6431040763855,
+      "spire_delta_j_391": 1888038.7123869995,
+      "spire_peak_delta_j": 2780812.4572066194,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 180,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 267,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 308,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "5ef685e8e892eeae7aa5ba396b14f2edfbfe222e0bbcb26d521e58f48974aa12"
+    },
+    "Mac-0-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.815544128418,
+          "normal_ns": 2979519.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        102,
+        "NorthWall1"
+      ],
+      "releases_hash": "401e1e3bd2ed51476dd475b382a2e8d26b79be03361a3cf182232f20ed36bc4b",
+      "spire_hash": "7834d2ebfa0b3fe3640b25445d341114cc7407d4cd7acb65f0e2874e10262312",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.40138206322952,
+      "peak_m": 2.64420944661273,
+      "peak_frame": 515,
+      "endpoint_m": 2.65752053260803,
+      "spire_delta_j_391": 1859102.072073933,
+      "spire_peak_delta_j": 2851358.16731533,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 103,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 176,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 250,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 296,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "7820e23cf82a06cad747df5d64bf36d9dfe15d4953713597716e4202cd224add"
+    },
+    "Mac-0-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6695442199707,
+          "normal_ns": 2976045.0,
+          "groups": 1
+        }
+      ],
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        102,
+        "NorthWall1"
+      ],
+      "releases_hash": "d3b120026c47b4cab63d3580b7b222640d47317834e27ee73d901df9cc1c34e5",
+      "spire_hash": "e5d59f981c2c343fe0d5d633890447d20b98e9951002409a22864cd5d1e2a38c",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3864794986737818,
+      "peak_m": 1.9072018873183196,
+      "peak_frame": 429,
+      "endpoint_m": 0.392765134572983,
+      "spire_delta_j_391": 1984416.9000114114,
+      "spire_peak_delta_j": 2794588.0633071573,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 103,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 176,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 250,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 296,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 14,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "651512e0b90d73d490853777e8ae21e20ab9b68089b49acb6392e802d6035411"
+    },
+    "Mac-12-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8921432495117,
+          "normal_ns": 2987554.25,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        111,
+        "NorthWall1"
+      ],
+      "releases_hash": "dea28ffe7759d8235fa893bb762830f690ce136a406e93e1a640931e4936efe4",
+      "spire_hash": "27ea42e9173aa3e0a792427ed2fc3719f5b25892d67243addc523fde8976e615",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4316875047137005,
+      "peak_m": 3.0360395204730546,
+      "peak_frame": 515,
+      "endpoint_m": 3.09061074256897,
+      "spire_delta_j_391": 2010126.8720923325,
+      "spire_peak_delta_j": 2833968.2747297715,
+      "delay": 12,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 112,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 112,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 183,
+          "members": [
+            "Beacon"
+          ],
+          "target": 183,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 251,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 251,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 302,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 302,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 865,
+      "peak_extra_us": 865,
+      "timeouts": 0,
+      "group_hash": "fe7e31fc05cc77a6ed81a4615e0caf1abce350f6d9b4c7b4cbb18a24787ef4dd"
+    },
+    "Mac-12-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.5999755859375,
+          "normal_ns": 2968412.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        111,
+        "NorthWall1"
+      ],
+      "releases_hash": "7af6c24093e7ba0b521e8fb164f1aa1e1387dfe62357f4a3717938505c586c89",
+      "spire_hash": "22e260f59c2243b10f5494c956c1fe501ea5357ca204b9a713d93915318d2400",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3932957000486625,
+      "peak_m": 3.036844139320061,
+      "peak_frame": 515,
+      "endpoint_m": 3.09585237503052,
+      "spire_delta_j_391": 1894115.7983737418,
+      "spire_peak_delta_j": 2802365.4425692344,
+      "delay": 12,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 112,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 112,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 183,
+          "members": [
+            "Beacon"
+          ],
+          "target": 183,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 251,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 251,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 302,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 302,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 14,
+      "late": [],
+      "extra_us": 927,
+      "peak_extra_us": 927,
+      "timeouts": 0,
+      "group_hash": "60e1117ab28642cd590efc4dadc12e45bbb90e5bdc6b7e4946dfe0037713c5fa"
+    },
+    "Mac-24-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7204360961914,
+          "normal_ns": 2978659.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "cd5a42f7d4e3813163154911c4228a43d18d3f20e066802d9bd0df6730dd1417",
+      "spire_hash": "a29ef0f9e4eed0cb937a1fb09ead29159064b47465f42df89a6bee7fa35ba9ea",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3100254054500513,
+      "peak_m": 1.8700687174796928,
+      "peak_frame": 442,
+      "endpoint_m": 1.49404013156891,
+      "spire_delta_j_391": 1730313.8533571158,
+      "spire_peak_delta_j": 2823722.9119544458,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 244,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 313,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 4790,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 15,
+      "late": [],
+      "extra_us": 4790,
+      "peak_extra_us": 4790,
+      "timeouts": 0,
+      "group_hash": "cdaf97fa9e80bb086c3cd1260c08a49636a9008efe9941c2f185a520583f867d"
+    },
+    "Mac-24-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6112823486328,
+          "normal_ns": 2968006.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "ce510d2ee528cc636391583853decf5781cc1d3fb97b2203b208a9f5ad90113e",
+      "spire_hash": "964340bfe64daf8235a82089f2b08fbe742fb1ff6f05be77e319dabaf2d1cd59",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.335384085417453,
+      "peak_m": 2.073362864993444,
+      "peak_frame": 456,
+      "endpoint_m": 2.03463673591614,
+      "spire_delta_j_391": 1880589.5085526581,
+      "spire_peak_delta_j": 2771892.0044709104,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 313,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 6559,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 6559,
+      "peak_extra_us": 6559,
+      "timeouts": 0,
+      "group_hash": "b973714ffe92d15183f23f5fc604587eb80e25188f852d6aeb998c13b7090d6e"
+    },
+    "Mac-plan-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.6236877441406,
+          "normal_ns": 2966617.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "84ea4c750e3d0171635543c227eb54c2a92a7d024d0aa00531793988966bf1bf",
+      "spire_hash": "22918287c816f8751f0150e1118c1b5e09f928966026250144527c977eb7de06",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.403426572800103,
+      "peak_m": 4.540296301065765,
+      "peak_frame": 515,
+      "endpoint_m": 4.62299251556396,
+      "spire_delta_j_391": 1890886.8508969208,
+      "spire_peak_delta_j": 2825576.3302174895,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "9488bc61617c95568d7f65b4412a7ba32e8dc286e75751e8547220b4fabcd402"
+    },
+    "Mac-plan-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7574043273926,
+          "normal_ns": 2979550.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": true,
+      "recorded": true,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "bb4faf2c108ba4fd6256e94e840cb0a8fd0b98360ab20d915bfbd3419496dd14",
+      "spire_hash": "a50eab641015a6ce222ea40483e308efadb6ef18e53a93e61e739ad98955900b",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3333211966655167,
+      "peak_m": 1.929551722421958,
+      "peak_frame": 446,
+      "endpoint_m": 1.28378057479858,
+      "spire_delta_j_391": 1772594.8291813722,
+      "spire_peak_delta_j": 2833276.866866788,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 249,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "59c7822b91c5f9ece80c727bb155b2ed213a2d68466a06a3e61324ba684d3f00"
+    },
+    "check-0-a-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7528076171875,
+          "normal_ns": 2978887.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "7e3f55ca7c17c14efaa7ec63bf4c084d0c3d1ef3df5203d799ec00288faddd37",
+      "spire_hash": "54f7db13d89001a02e148053228ca6e5847b14aa6a545bc80180fde48cba692b",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.398830346360606,
+      "peak_m": 2.101365569739879,
+      "peak_frame": 515,
+      "endpoint_m": 2.14996528625488,
+      "spire_delta_j_391": 1920199.32338073,
+      "spire_peak_delta_j": 2840408.825825716,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 176,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 248,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 296,
+          "commit": 297,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 15,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "70e99ae261711d9ce5b6daca06a44d82d49c57df7a966b41d76c12b07e5dfbfe"
+    },
+    "check-0-a-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 39.018928527832,
+          "normal_ns": 2997259.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "6e9bc6288d6bb278c6a2d1dd16cb4009c7bf7a94918477db0954db9c5e1fb8fb",
+      "spire_hash": "96d6d534ff95beaaed3285c3d21dcb7cd2320f4f7cf092bb53016a0f774f4bb0",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.365567430332814,
+      "peak_m": 2.683519325769102,
+      "peak_frame": 515,
+      "endpoint_m": 2.74162793159485,
+      "spire_delta_j_391": 1783344.0708200468,
+      "spire_peak_delta_j": 2867073.0266532684,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 174,
+          "commit": 175,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 249,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 297,
+          "commit": 298,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "5f741fc8b994276a4b983f6991a86bc300c29955fc1f32e0963c5a49db08fde0"
+    },
+    "check-0-b-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8835487365723,
+          "normal_ns": 2986364.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "98b42714062d7516a0c3ff646d34af3c0df58bec33b09cb8434de8e06c871f31",
+      "spire_hash": "bde86a59e6326e8e8c4eea053568a92fd60717c118affb07aee4097ea9a22c61",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3921783485237806,
+      "peak_m": 2.7225322464898047,
+      "peak_frame": 515,
+      "endpoint_m": 2.7452404499054,
+      "spire_delta_j_391": 1917691.418967916,
+      "spire_peak_delta_j": 2848851.4411235284,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 177,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 249,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 296,
+          "commit": 297,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 14,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "f26f2beeb9b703a2c3d184b34d9a01afbd700de5d529170679d841f3d812537e"
+    },
+    "check-0-b-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7755279541016,
+          "normal_ns": 2976906.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "6ed80686fcb4f2b0402d46cb07f5a2c0f54826d00e6c36791c833b99f5d35bd4",
+      "spire_hash": "a1adfdf2a24601157dba5b9fc0bb13aadde8c00b6bc2cdb688e69d7af85b8a06",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.405031600232691,
+      "peak_m": 2.485232162066567,
+      "peak_frame": 515,
+      "endpoint_m": 2.53364205360413,
+      "spire_delta_j_391": 1865385.2705871214,
+      "spire_peak_delta_j": 2830952.829737796,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 174,
+          "commit": 175,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 249,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 297,
+          "commit": 298,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "2817f0c6a95c36ff709a83c571e83a3a4c345159aa58da510fab4c9cefcfaa83"
+    },
+    "check-0-c-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.7601585388184,
+          "normal_ns": 2877910.5,
+          "groups": 1
+        }
+      ],
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 2,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "b8e0774b246d64c991d116786f4adf9d51e4d929adaed7cad0018143707ecc94",
+      "spire_hash": "b5171013ffecae2e6561fd9def3b56008c1116d4e3063c621e9d610214509052",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3499728107803186,
+      "peak_m": 2.1271656494014928,
+      "peak_frame": 439,
+      "endpoint_m": 0.826340794563293,
+      "spire_delta_j_391": 2009418.7118903915,
+      "spire_peak_delta_j": 3097926.3901282637,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 176,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 248,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 298,
+          "commit": 299,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 18,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "f82cdb77975f4eb6bfc1cd28ef170a2ce073287b41b8563993d4abe8f941fd51"
+    },
+    "check-0-c-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.5993461608887,
+          "normal_ns": 2958671.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        103,
+        "NorthWall1"
+      ],
+      "releases_hash": "b3afd44b1d3c99fed524989ffd571a0902569501b762b80771c33820b4425fe5",
+      "spire_hash": "83530cc0a1fc9913b7ccbc07485d620139e3a636c13786a4cc72719da3677f44",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.685664383947458,
+      "peak_m": 10.773238976921434,
+      "peak_frame": 515,
+      "endpoint_m": 10.9014415740967,
+      "spire_delta_j_391": 1685688.2737103149,
+      "spire_peak_delta_j": 2757224.7645932524,
+      "delay": 0,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 104,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 177,
+          "members": [
+            "Beacon"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 249,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 300,
+          "commit": 301,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": null,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 16,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "f529db291017d12a4c4669a7f6835abbeb0d4b7d2daabb1ffb9376e1c0a2f818"
+    },
+    "check-24-a-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7397804260254,
+          "normal_ns": 2980567.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "16078e1048fd0c0c4a07aff7d6e2007f7e9127f60e76ed4beef93e9225558080",
+      "spire_hash": "ea8aa4b2a2f13b9ae3f68889b1601a9e570e7bf7f577a7644ffcffd7d4029c00",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3351725010536282,
+      "peak_m": 1.975243412966053,
+      "peak_frame": 515,
+      "endpoint_m": 2.03261518478394,
+      "spire_delta_j_391": 1726523.972865973,
+      "spire_peak_delta_j": 2855460.2574996096,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 314,
+          "commit": 315,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 315,
+          "catch_up_us": 9392,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 10293,
+      "peak_extra_us": 9392,
+      "timeouts": 0,
+      "group_hash": "6b261f7207e815376c7eef84d3fb97e7ba746ca31786de33a7bc859b98c6614f"
+    },
+    "check-24-a-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8738861083984,
+          "normal_ns": 2986977.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 1,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "a0efa0573ee33cba93361c57640118e9948ebe9c12f6678999b95b4331177ae2",
+      "spire_hash": "3b17b73db84c24d3a31599b0b9bfbfa7175788066d70e2d0d28d3300d1269dca",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3477220187570451,
+      "peak_m": 2.5698766639403483,
+      "peak_frame": 515,
+      "endpoint_m": 2.68506407737732,
+      "spire_delta_j_391": 1769470.7206495483,
+      "spire_peak_delta_j": 2898546.50361629,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 15,
+      "late": [],
+      "extra_us": 887,
+      "peak_extra_us": 887,
+      "timeouts": 0,
+      "group_hash": "73e83cc77ce1b8905cff58e1ac830b3b3db3d6df9001f6441db3b2be23a1a4c1"
+    },
+    "check-24-b-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.5825881958008,
+          "normal_ns": 2962147.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "12bf167fb9539a0c922a54964155f5bd4fd163d673de39bdeaf119a2ec9d74ca",
+      "spire_hash": "bfd386632f9d67e10f3995a25b4aba45525a76989150b33de73e116f580b3120",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3302710587091486,
+      "peak_m": 1.9733499813339355,
+      "peak_frame": 448,
+      "endpoint_m": 1.34956014156342,
+      "spire_delta_j_391": 1759194.7368545958,
+      "spire_peak_delta_j": 2722641.1121026366,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 104,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 299,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 16,
+      "late": [],
+      "extra_us": 882,
+      "peak_extra_us": 882,
+      "timeouts": 0,
+      "group_hash": "d3f5604b202660ccebde30c80c7a1254bc5e94ab9cf6772f37e322663b261943"
+    },
+    "check-24-b-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7016220092773,
+          "normal_ns": 2973321.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "131105f47bc260c4cd1b06f76689f0364bd694aa7b5c121e04fb01e5db43975c",
+      "spire_hash": "0b3c44e594df700dd795902ff16676547595bded30df3d8aaf68c9890af6807b",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4778620062419885,
+      "peak_m": 4.384361674172966,
+      "peak_frame": 515,
+      "endpoint_m": 4.4476637840271,
+      "spire_delta_j_391": 2098549.694545853,
+      "spire_peak_delta_j": 2897845.6684454805,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 14,
+      "late": [],
+      "extra_us": 892,
+      "peak_extra_us": 892,
+      "timeouts": 0,
+      "group_hash": "ecee05a9ba8664f919d7ea4e5715282a253e6995d200257d569eaca1601c57d8"
+    },
+    "check-24-c-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7620811462402,
+          "normal_ns": 2977987.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "7eab8ee5a80a35e62b9bf5a4e240f29c97bd91afbdb34ac3bd21936b47770674",
+      "spire_hash": "c33d25109ad62650bd19a1edaf57ac99b7cb7dff93eb03be88d78c77bd2eeb43",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.2595523839957778,
+      "peak_m": 3.961902356568332,
+      "peak_frame": 515,
+      "endpoint_m": 4.05257225036621,
+      "spire_delta_j_391": 1643086.7582815157,
+      "spire_peak_delta_j": 2783385.4488258148,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 299,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 14,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "0829fb84229a11e9a88b8050ec1827e823af71cdc329d48c6cfb4014584bec58"
+    },
+    "check-24-c-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7294425964355,
+          "normal_ns": 2975767.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        123,
+        "NorthWall1"
+      ],
+      "releases_hash": "ae72a9d79ed860e8ef9004a2130a95d1d9abbbc3312354ad2263265b237c6b90",
+      "spire_hash": "b614708ad9e9e55e0e2418b8c3f0b265f400542794d70577d186a95d31744ab9",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.2945603343885164,
+      "peak_m": 1.834933210238284,
+      "peak_frame": 442,
+      "endpoint_m": 1.53663229942322,
+      "spire_delta_j_391": 1732119.9387617628,
+      "spire_peak_delta_j": 2810943.0042523146,
+      "delay": 24,
+      "offsets": [],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 124,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 124,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 174,
+          "commit": 195,
+          "members": [
+            "Beacon"
+          ],
+          "target": 195,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 263,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 263,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 314,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 314,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 919,
+      "peak_extra_us": 919,
+      "timeouts": 0,
+      "group_hash": "0cfb9bd2896dd0a09d3df6236897c8493956cd28d2963092d79c250748bb2409"
+    },
+    "check-plan-a-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.8429641723633,
+          "normal_ns": 2986127.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "099f270dd64c289654558483217791578a2ec07b105211b02094ea2ece56346d",
+      "spire_hash": "e801fd152f8e2de1e5d89138f262912ddf0e5a31b1994c0ba6cdfaea20ea70ed",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.5075586018121245,
+      "peak_m": 3.0787258264438897,
+      "peak_frame": 515,
+      "endpoint_m": 3.11344814300537,
+      "spire_delta_j_391": 2094813.107017688,
+      "spire_peak_delta_j": 2790009.297836261,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 17,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "a43b7463aa8bef92278742cff2980af303b8811d219c81af8f1539a5be1e8281"
+    },
+    "check-plan-a-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.9894866943359,
+          "normal_ns": 2997684.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "372127590b639a9a8432742af93e132898b0b78b567b14427dd73da54092ad2b",
+      "spire_hash": "a0833046d50ea454c28ca977196add12ab2bb307615c6d9062db50fa1740e6be",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.383820234310754,
+      "peak_m": 3.0462887432767936,
+      "peak_frame": 515,
+      "endpoint_m": 3.10328984260559,
+      "spire_delta_j_391": 1831188.5758695602,
+      "spire_peak_delta_j": 2888152.081095589,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 174,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 15,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "68ac620a32901f471b00964526dd2aa8374ea6c05373b38901e4b399cd1738fd"
+    },
+    "check-plan-b-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 39.7239074707031,
+          "normal_ns": 3045227.75,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "d7a7b459173f6f9ab168bee4515d69e980234dda014ff1b6f48c0cef22a173f1",
+      "spire_hash": "a6ebbb5a3701e7dfaf104655b5609a94b7a8066c8bb0b109deba4b471e356b12",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.2402754576187827,
+      "peak_m": 5.334270795014679,
+      "peak_frame": 515,
+      "endpoint_m": 5.37525081634521,
+      "spire_delta_j_391": 954849.1657183935,
+      "spire_peak_delta_j": 3048229.6968579595,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 102,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 175,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 296,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 16,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "a91603fb8b9d68237e072c01df7dfab37d18dad0c302eed33fbebff3372512c6"
+    },
+    "check-plan-b-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 39.0473861694336,
+          "normal_ns": 3000925.5,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "6aca5b3d35d4bda8ea53f78e91983416fc2f94c912131e32ffa4dd5dc3aa3d0e",
+      "spire_hash": "e8afe742519d43e133e1d009b5b1024512e3434d9f6a62c27f0c3300d453c0af",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.4088446934121335,
+      "peak_m": 1.9990703455139558,
+      "peak_frame": 433,
+      "endpoint_m": 1.96100151538849,
+      "spire_delta_j_391": 1868355.3323717117,
+      "spire_peak_delta_j": 2896637.7465831344,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 174,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 13,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "aef07c1d28b223bae10485090f7b4b747efe58ea2e630715c2eb1a87698cf1fb"
+    },
+    "check-plan-c-1": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 38.7924652099609,
+          "normal_ns": 2982910.5,
+          "groups": 1
+        }
+      ],
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "control": false,
+      "workers": 1,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "2f8e5e5fb82e950e27bcab854de57b476ed72dc4c528c9e513efb48acb705b85",
+      "spire_hash": "365a16d737b1442c16714853add31546b602b6c546171ccf3ccaad6e214b5ce0",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.404816142166018,
+      "peak_m": 2.0394435515910185,
+      "peak_frame": 435,
+      "endpoint_m": 0.988215804100037,
+      "spire_delta_j_391": 1984952.956413141,
+      "spire_peak_delta_j": 2847627.0572661925,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 247,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 18,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "87f25ebcbe0da322bd9ea30c682794647a545da7401659dcccac63db48946644"
+    },
+    "check-plan-c-4": {
+      "contacts": [
+        {
+          "frame": 99,
+          "member": "NorthWall1",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 30.6111297607422,
+          "normal_ns": 155517.78125,
+          "groups": 1
+        },
+        {
+          "frame": 170,
+          "member": "Beacon",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.5210361480713,
+          "normal_ns": 1172387.75,
+          "groups": 1
+        },
+        {
+          "frame": 238,
+          "member": "NorthFoot0",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 29.8844699859619,
+          "normal_ns": 1879613.0,
+          "groups": 1
+        },
+        {
+          "frame": 289,
+          "member": "Raven",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 37.2841415405273,
+          "normal_ns": 1809862.0,
+          "groups": 1
+        },
+        {
+          "frame": 361,
+          "member": "RavenSpire",
+          "points": 1,
+          "fastest": 0,
+          "closing_mps": 39.0166854858398,
+          "normal_ns": 2999200.0,
+          "groups": 1
+        }
+      ],
+      "failures": [],
+      "control": false,
+      "workers": 4,
+      "rendered": false,
+      "recorded": false,
+      "platform": "macOS",
+      "godot": "4.8-stable (official)",
+      "drain": 0,
+      "passive": {
+        "start_j": 14.1,
+        "end_j": 5.1,
+        "peak_gain_j": 0.0,
+        "momentum_error_kg_mps": 0.0
+      },
+      "passive_hash": "cccfeefd429d94e590e933cd566dde14bd53ea8698b9531916a51500692ad145",
+      "first_release": [
+        107,
+        "NorthWall1"
+      ],
+      "releases_hash": "776a9c8ad27718dfef50a0126d9480921600ec549697d16e3861f84a3337be80",
+      "spire_hash": "82459a4acceb7a760e4d7e547ff23cf5c7242f1bee4510d1faceaf5c47c33ef9",
+      "first_four_hash": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098",
+      "distance_391_m": 1.3781773897908978,
+      "peak_m": 2.8578607945523613,
+      "peak_frame": 515,
+      "endpoint_m": 2.90564870834351,
+      "spire_delta_j_391": 1869641.9476188545,
+      "spire_peak_delta_j": 2891476.964071772,
+      "delay": 0,
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "direct": {
+        "NorthWall1": {
+          "request": 100,
+          "ready": 103,
+          "commit": 108,
+          "members": [
+            "NorthWall1"
+          ],
+          "target": 108,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthWall1",
+              928,
+              7,
+              0
+            ]
+          ]
+        },
+        "Beacon": {
+          "request": 171,
+          "ready": 176,
+          "commit": 185,
+          "members": [
+            "Beacon"
+          ],
+          "target": 185,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Beacon",
+              2902,
+              12,
+              0
+            ]
+          ]
+        },
+        "NorthFoot0": {
+          "request": 239,
+          "ready": 248,
+          "commit": 273,
+          "members": [
+            "NorthFoot0"
+          ],
+          "target": 273,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "NorthFoot0",
+              9794,
+              12,
+              0
+            ]
+          ]
+        },
+        "Raven": {
+          "request": 290,
+          "ready": 295,
+          "commit": 312,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ],
+          "target": 312,
+          "catch_up_us": 0,
+          "transfers": [
+            [
+              "Raven",
+              4710,
+              13,
+              0
+            ],
+            [
+              "RavenGallery",
+              1152,
+              1,
+              0
+            ],
+            [
+              "RavenStave0",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave1",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave2",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenStave3",
+              144,
+              1,
+              0
+            ],
+            [
+              "RavenEaves",
+              3444,
+              1,
+              0
+            ],
+            [
+              "RavenSpire",
+              3568,
+              1,
+              0
+            ]
+          ]
+        }
+      },
+      "commits": 12,
+      "late": [],
+      "extra_us": 0,
+      "peak_extra_us": 0,
+      "timeouts": 0,
+      "group_hash": "4c4008b4df5fb28c3ef19384cd270f11dd8ee9976c0f37bf13de4f131c3e3c20"
+    }
+  },
+  "plans": [
+    {
+      "offsets": [
+        8,
+        14,
+        34,
+        22
+      ],
+      "repeats": 10,
+      "distinct": 1
+    }
+  ]
+}

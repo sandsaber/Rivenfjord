@@ -13,6 +13,7 @@ import tempfile
 from types import SimpleNamespace
 
 from rockfall_report import analyze
+from publication_report import timeline
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 ROOT = SCRIPTS.parent
@@ -58,7 +59,8 @@ def export(godot, output):
 
 def receive(conn, args):
     conn.settimeout(100)
-    conn.sendall(bytes([args.workers, args.control, args.film]))
+    schedule = [255, *args.offsets] if args.offsets else [args.delay]
+    conn.sendall(bytes([args.workers, args.control, args.film, *schedule]))
     expected = 0
     with conn.makefile("rb") as stream:
         while True:
@@ -117,8 +119,10 @@ def run(args):
             report["rendered"] = bool(args.film or args.device)
             report["recorded"] = args.film
             (args.output/"trace.json").write_text(json.dumps(report, allow_nan=False)+"\n")
-            if report["workers"] != args.workers or report["control"] != args.control:
-                raise RuntimeError("Unexpected worker count or shot pattern")
+            if (report["workers"], report["control"], report["delay"]) != (args.workers, args.control, args.delay):
+                raise RuntimeError("Unexpected worker count, shot pattern or publication delay")
+            if report.get("offsets", []) != args.offsets:
+                raise RuntimeError("Unexpected input offsets")
             result = analyze(report)
             if proc:
                 code = proc.wait(timeout=20)
@@ -126,6 +130,9 @@ def run(args):
                 marker = "CONTROL PASS" if args.control else "ROCKFALL PASS"
                 if code or marker not in log or any(tag in log for tag in ("ERROR:", "panicked at", "leaked at exit")):
                     raise RuntimeError(f"Rockfall verification failed (exit {code}). See godot.log")
+            schedule = timeline(report)
+            if schedule["late"]:
+                raise RuntimeError(f'Missed publication targets: {schedule["late"]}')
             if result["failures"]:
                 raise RuntimeError(", ".join(result["failures"]))
         finally:
@@ -144,6 +151,11 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, choices=[1, 4], default=4)
     parser.add_argument("--film", action="store_true")
     parser.add_argument("--control", action="store_true")
+    schedule = parser.add_mutually_exclusive_group()
+    schedule.add_argument("--offsets", type=int, nargs=4, choices=range(1, 61), default=[], metavar="N",
+                          help="Target lags for the four direct hits. Secondary hits stay asynchronous.")
+    schedule.add_argument("--delay", type=int, default=0, choices=range(31), metavar="TICKS",
+                        help="Set a publication target 1..30 ticks after input. Zero observes normal play.")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a fresh destination")

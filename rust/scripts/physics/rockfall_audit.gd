@@ -4,6 +4,8 @@ extends RefCounted
 const PORT := 42910
 var args := PackedStringArray()
 var control := false
+var _delay := 0
+var _offsets := []
 var _film := false
 var _socket := StreamPeerTCP.new()
 var _tick := -1
@@ -21,7 +23,7 @@ func configure(tree: SceneTree) -> bool:
 	if _socket.connect_to_host("127.0.0.1", PORT) != OK:
 		return false
 	var deadline := Time.get_ticks_msec() + 10000
-	while _socket.get_status() != StreamPeerTCP.STATUS_CONNECTED or _socket.get_available_bytes() < 3:
+	while _socket.get_status() != StreamPeerTCP.STATUS_CONNECTED or _socket.get_available_bytes() < 4:
 		_socket.poll()
 		if Time.get_ticks_msec() >= deadline or _socket.get_status() == StreamPeerTCP.STATUS_ERROR:
 			push_error("Audit configuration timeout, socket status %d" % _socket.get_status())
@@ -32,10 +34,22 @@ func configure(tree: SceneTree) -> bool:
 		return false
 	control = _socket.get_u8() == 1
 	_film = _socket.get_u8() == 1
+	_delay = _socket.get_u8()
+	if _delay == 255:
+		_delay = 0
+		for i in 4:
+			var ticks := _socket.get_u8()
+			if ticks < 1 or ticks > 60:
+				return false
+			_offsets.append(ticks)
 	args = PackedStringArray(["--profile=low", "--threads=%d" % workers])
 	print("AUDIT ", workers, " workers, control=",control," film=",_film)
 	await _passive_pair(tree)
 	return true
+
+
+func begin(district, first: int) -> void:
+	district.publication_clock = district.PublicationClock.new(_delay, first)
 
 
 func _kinetic(body: RigidBody3D, velocity: Vector3, spin: Vector3) -> Vector2:
@@ -110,6 +124,8 @@ func contacts(rock: RigidBody3D, state: PhysicsDirectBodyState3D, launch: int) -
 		points.append({"target":label, "member":source, "shape":state.get_contact_collider_shape(i),
 			"point":_xyz(point), "normal":_xyz(normal), "normal_ns":impulse,
 			"closing_mps":-(rock.incoming - velocity).dot(normal) if known else null})
+	if _hits.size() < _offsets.size():
+		_district.publication_clock.target_input(points[0].member, _offsets[_hits.size()])
 	_hits.append({"launch":launch, "after_frame":_tick, "points":points,
 		"incoming_mps":_xyz(rock.incoming), "mass_kg":rock.mass})
 
@@ -157,7 +173,9 @@ func capture(frame: int, viewport: Viewport) -> void:
 
 
 func finish(world, end: int, drained: int, travel: float, invalid: bool, max_travel: float) -> void:
-	var report := {"max_travel":max_travel, "control":control, "workers":RivenVolume.worker_stats().threads,
+	var clock = world.fortress.publication_clock
+	var report := {"delay":_delay, "offsets":_offsets, "publications":clock.history,
+		"peak_catch_up_us":clock.peak_us, "timeouts":clock.timeouts, "max_travel":max_travel, "control":control, "workers":RivenVolume.worker_stats().threads,
 		"revision":VoxelEngine.get_version_git_hash(), "platform":OS.get_name(),
 		"godot":Engine.get_version_info().string, "solver":world.get_world_3d().direct_space_state.get_class(),
 		"profile":world.profile, "end":end, "drain":drained-end, "invalid":invalid, "identity_changed":_identity_changed, "travel":travel,

@@ -79,6 +79,8 @@ moves dynamic checkpoints to a background writer.
 the eight-client session and records recovery with background saves.
 [Stage 9.1](rust/docs/PHYSICS_REPLAY.md) compares one and four workers,
 tracks contacts and measures energy in a passive control and the castle.
+[Stage 9.1a](rust/docs/PUBLICATION_REPLAY.md) reproduces the four direct
+publication ticks in the rockfall test. Secondary impacts still vary.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

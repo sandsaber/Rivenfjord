@@ -22,6 +22,10 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 9.1a schedules the four direct hits in a diagnostic replay.**
+The [per-impact results](PUBLICATION_REPLAY.md) reproduce their commit
+ticks and membership. Later collisions and poses still vary.
+
 **Stage 9.1 measures replay divergence, contact impulses and energy.**
 The [recordings and traces](PHYSICS_REPLAY.md) distinguish native Jolt
 thread counts from voxel worker counts. Identical launches still produce
@@ -157,13 +161,13 @@ cannot complete.
 | 8.7 | A16 rendering and background saves | Compare real frame intervals and save costs, retain crash recovery and validate the previous format. |
 | 8.8 | Release rehearsal | Verify native archives, repeated collapses and recovery on the two live clients. |
 | 9.1 | Reproducibility and energy | Compare native states, contact records, release ticks and the spire trajectory against a four-shot control. |
+| 9.1a | Scheduled publication | Compare readiness, physics ticks and extra preparation time across replay policies. |
 
 ### Next implementation checkpoint
 
-Isolate the first differing publication with a fixed input and an explicit
-per-group schedule in the diagnostic scene. Measure wait time before
-considering any change to the interactive path. Retain the five-shot
-endpoint and the Salt and Raven gallery limits.
+Trace the first differing secondary contact after matching the direct
+publication ticks. Keep the per-impact schedule out of ordinary play
+and retain the spire endpoint and Salt and Raven gallery limits.
 
 Finish the [open release checks](RELEASE_88.md). Track the remaining A16 p99 intervals and
 local first motion separately from network playback. Retain the

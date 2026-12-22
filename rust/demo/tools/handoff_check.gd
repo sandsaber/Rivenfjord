@@ -215,6 +215,64 @@ func _independent() -> void:
 	print("INDEPENDENT tower_tick=", published[BASE], " bridge_tick=", published.Pier1)
 
 
+# Hold the old colliders until the scheduled step, including when a
+# reserved batch is cancelled or its input is repaired before the swap.
+func _scheduled() -> void:
+	const Clock = preload("res://fortress/publication_clock.gd")
+	district.reset()
+	if not await _wait_until(_inactive, "reset before replay"):
+		return
+	var discarded := Clock.new(0, Engine.get_physics_frames())
+	discarded.target_input(BASE, 8)
+	await physics_frame
+	await physics_frame
+	discarded.accept(BASE)
+	_check(discarded.due([BASE]) == -1, "an abandoned input scheduled an unrelated cut")
+	var clock := Clock.new(36, Engine.get_physics_frames())
+	district.publication_clock = clock
+	await _repair()
+	_check(_sources().is_empty(), "a repair published the stale assembly")
+	if not _errors.is_empty():
+		return
+	var count := clock.history.size()
+	_old_frames = 0
+	_new_frames = 0
+	_bad_frames = 0
+	physics_frame.connect(_observe)
+	_check(district.break_support(BASE), "scheduled tower cut")
+	await _wait_until(_inactive, "scheduled cut stalled")
+	await physics_frame
+	physics_frame.disconnect(_observe)
+	_check(_old_frames > 0 and not _bad_frames, "scheduled tower lost exclusive ownership")
+	_check(clock.history.size() > count, "scheduled cut produced no publication")
+	if clock.history.size() > count:
+		var record: Dictionary = clock.history[count]
+		_check(record.members.has(TOP) and record.members.has(BASE), "scheduled group incomplete")
+		_check(record.target == record.requests[BASE] + clock.delay and record.commit == record.target,
+			"scheduled tower missed target %s" % [record])
+		_check(record.ready < record.commit, "missing readiness boundary")
+		print("SCHEDULE ", JSON.stringify(record))
+	# Deliberately skip the target. Publish once on the next available tick.
+	district.publication_clock = null
+	district.reset()
+	if not await _wait_until(_inactive, "reset before late cut"):
+		return
+	clock = Clock.new(3, Engine.get_physics_frames())
+	district.publication_clock = clock
+	district.set_physics_process(false)
+	_check(district.break_support(BASE), "defer late tower")
+	if await _wait_until(_publication_ready, "late cut did not prepare"):
+		for i in 4:
+			await physics_frame
+		_check(clock.history.is_empty() and _sources().is_empty() and district.snapshot().is_empty(),
+			"prepared bodies leaked before physics")
+	district.set_physics_process(true)
+	await _wait_until(_inactive, "late cut stalled")
+	_check(clock.history.size() == 1 and clock.history[0].commit > clock.history[0].target,
+		"late publication duplicated or backdated")
+	district.publication_clock = null
+
+
 # Lose one reservation after its compound is ready. The unrelated cut
 # must survive, whichever worker completed first.
 func _isolated_failure() -> void:
@@ -311,6 +369,8 @@ func _run() -> void:
 			await _repair()
 		if _errors.is_empty():
 			await _recovery()
+		if _errors.is_empty():
+			await _scheduled()
 		if _errors.is_empty():
 			await _independent()
 		if _errors.is_empty():
