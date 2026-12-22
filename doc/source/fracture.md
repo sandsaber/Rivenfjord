@@ -394,6 +394,36 @@ pool with the same settings. Start preparation again for `pending_ids()`.
 The [recovery test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/DEFERRED_CUTS.md)
 shows a restart between cuts.
 
+## Excavation and flooding
+
+For a single embedded rock, use `boulder.gd` in place of `fracture.gd`.
+Set `ground` to a weak reference to the terrain and provide a debris pool.
+After preparation and each nearby terrain edit, call `check_excavation()`.
+Retry a negative result after the terrain or pool advances. The actor
+must first observe a positive number of embedded samples. Losing the
+last one requests release. An object that started in air stays put.
+
+A thin pane with glass substrate 6 and a nonzero `pattern_seed` can
+fracture into radial pieces. For the two-basin experiment, use a vertical
+pane with local Y up and thickness along Z. Its two sides must open into
+the connected basins. The model cannot detect another wall behind it.
+
+```gdscript
+var gate = preload("res://addons/rivenfjord/flood_gate.gd").new()
+var water := PackedInt64Array([81600000, 0])
+if not gate.setup(Vector2(32, 24), 0.0, water):
+    push_error("Invalid basin dimensions or water volumes")
+```
+
+The areas are in square metres, the common floor height in metres and the
+two volumes in millilitres. Call `gate.advance(pane, delta)` once per
+physics step. It returns the signed volume transferred to the second
+basin. `levels()` gives both surface heights. Save `gate.snapshot()`
+together with the pane and debris. Restore the same configuration and
+call `gate.restore(state)` before advancing again.
+
+See the [model limits](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SLUICE.md).
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

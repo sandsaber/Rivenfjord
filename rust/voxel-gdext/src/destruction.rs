@@ -1107,6 +1107,53 @@ impl RivenVolumeGD {
         i32::from(terrain.ground_collision_ready(stamp))
     }
 
+    /// A negative result means that the finest collision surface is unavailable.
+    #[func]
+    fn ground_anchors(&self, terrain: Gd<crate::lod_terrain::VoxelLodTerrainGD>) -> i64 {
+        if !self.is_ready() || self.ground_status(terrain) != 1 {
+            return -1;
+        }
+        self.ground
+            .as_ref()
+            .filter(|(g, _)| g.lod() == 0)
+            .and_then(|(g, _)| g.anchored_samples(self.volume()?))
+            .map_or(-1, |n| n as i64)
+    }
+
+    #[func]
+    fn breach_rows(&self, centre_above_floor: f32) -> PackedVector3Array {
+        self.volume()
+            .filter(|_| self.is_ready())
+            .and_then(|v| v.breach_rows(centre_above_floor))
+            .map(|rows| rows.into_iter().map(gd).collect())
+            .unwrap_or_default()
+    }
+
+    /// The empty array reports invalid inputs. Zero flow is a valid result.
+    #[func]
+    fn water_transfer_ml(
+        rows: PackedVector3Array,
+        areas: Vector2,
+        water: PackedInt64Array,
+        seconds: f64,
+    ) -> PackedInt64Array {
+        let Ok(volumes) = water.as_slice().try_into() else {
+            return PackedInt64Array::new();
+        };
+        if rows.len() > 512 {
+            return PackedInt64Array::new();
+        }
+        let strips: Vec<_> = rows.as_slice().iter().copied().map(core).collect();
+        voxel_core::destruction::flood::transfer_ml(
+            &strips,
+            [areas.x.into(), areas.y.into()],
+            volumes,
+            seconds,
+        )
+        .into_iter()
+        .collect()
+    }
+
     /// Prepare the owner's archive and fragment collision derivatives with
     /// the next structural rebuild. Only detached, unchanged whole pieces
     /// may retain their authored visual in place of generated fragment tiles.

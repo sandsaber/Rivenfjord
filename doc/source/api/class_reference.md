@@ -49,6 +49,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
 - `beam_stress(material: int, props: PackedFloat32Array, loads: PackedVector2Array) -> Dictionary`
 - `bearing_reactions(members: PackedVector4Array, links: PackedInt32Array, patches: PackedVector4Array) -> PackedVector4Array`
+- `breach_rows(centre_above_floor: float) -> PackedVector3Array`
 - `carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`
 - `contact_snapshot() -> RivenVolume`
@@ -64,6 +65,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `fork_edit() -> RivenVolume`
 - `fork_preparation(pitch: float, margin: int, adaptive: bool, threaded: bool) -> RivenVolume`
 - `get_mode() -> int`
+- `ground_anchors(terrain: VoxelLodTerrain) -> int`
 - `ground_status(terrain: VoxelLodTerrain) -> int`
 - `impact_response(material: int, mass_kg: float, closing_m_s: float, limit_m: float) -> Dictionary`
 - `invalidate_all()`
@@ -99,6 +101,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `take_fragments() -> Array`
 - `take_tiles(limit: int, collision: bool, reduce_planar: bool) -> Array`
 - `tiles_left() -> int`
+- `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`
 
 

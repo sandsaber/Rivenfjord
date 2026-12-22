@@ -144,6 +144,13 @@ this directory. Append `-- --dense` for the control. Both runs keep
 all 55 tower parts resident, hit Raven twice and reload the first
 breach. See the [memory breakdown and recordings](../docs/TOWER_STORAGE.md).
 
+## Excavation and flooding
+
+Run `bash start.sh --fixed-fps 60 res://tools/sluice.tscn` from this
+directory to excavate a stone across a terrain block boundary. Append
+`-- --cellar` to break a window above and below the waterline and reload
+while water enters the room. See the [paired trials](../docs/SLUICE.md).
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

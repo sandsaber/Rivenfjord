@@ -157,6 +157,21 @@ impl GroundContact {
         ))
     }
 
+    /// Count grounded solid cells without removing any exposed material.
+    pub fn anchored_samples(&self, volume: &Volume) -> Option<usize> {
+        self.check(volume).ok()?;
+        Some(
+            volume
+                .field
+                .iter()
+                .enumerate()
+                .filter(|(i, d)| {
+                    **d < 0 && self.embedded(super::volume::position(*i, volume.size()))
+                })
+                .count(),
+        )
+    }
+
     pub fn lod(&self) -> usize {
         self.lod
     }

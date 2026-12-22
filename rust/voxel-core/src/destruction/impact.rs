@@ -104,6 +104,46 @@ impl Volume {
                 hit.push(i as u32);
             }
         }
+        // A thin glass pane cracks outwards from the contact, through its
+        // full thickness. Keep the existing split for thick glass and edges
+        // where a radial sector would produce an undersized rigid shard.
+        if let Some((seed, 6)) = pattern {
+            let axis = (0..3).min_by_key(|&a| self.size[a]).unwrap_or(2);
+            let u = (axis + 1) % 3;
+            let v = (axis + 2) % 3;
+            if self.size[axis] * 2 <= self.size[u].min(self.size[v])
+                && hit.len() / min_samples >= pieces
+            {
+                let mut shards = vec![Vec::new(); pieces];
+                let phase = (hash(seed) & 255) as f32 / 256.;
+                for &i in &hit {
+                    let p = origin + float(position(i as usize, self.size)) * pitch - center;
+                    let turn = (p[v].atan2(p[u]) / std::f32::consts::TAU + phase).rem_euclid(1.);
+                    let slot = ((turn * pieces as f32) as usize).min(pieces - 1);
+                    shards[slot].push(i);
+                }
+                if shards.iter().all(|s| s.len() >= min_samples) {
+                    let groups: Vec<_> = shards
+                        .iter()
+                        .map(|shard| {
+                            let mut lo = self.size;
+                            let mut hi = Vector3i::zero();
+                            for &i in shard {
+                                let p = position(i as usize, self.size);
+                                lo = lo.min(p);
+                                hi = hi.max(p);
+                            }
+                            (
+                                Box3i::from_min_max(lo, hi + Vector3i::splat(1)),
+                                shard.as_slice(),
+                            )
+                        })
+                        .collect();
+                    let mut membership = vec![0; self.size.volume_u64() as usize];
+                    return self.extract(&groups, &mut membership, true);
+                }
+            }
+        }
         self.split_samples(hit, pieces, min_samples)
     }
 
