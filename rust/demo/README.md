@@ -114,6 +114,14 @@ source. Use the same flags when reopening a save. The independent
 `--surface-chips` option samples interior faces for nearby visual chips
 and reduces the count for distant hits.
 
+## Harbour gallery
+
+Run `bash start.sh --fixed-fps 60 res://tools/gallery.tscn` from this
+directory. Two posts withdraw under a 400 kg crate. Append `-- --legacy`
+for the vertical section check or `-- --deep` for the deeper timber.
+The [recordings and measurements](../docs/GALLERY_LOADS.md) show how the
+wall and both posts share the load.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

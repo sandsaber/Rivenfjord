@@ -1344,6 +1344,40 @@ impl RivenVolumeGD {
             .unwrap_or_default()
     }
 
+    /// Props are local X coordinates. Applied loads are (local X, kg).
+    #[func]
+    fn beam_stress(
+        &self,
+        material: i32,
+        props: PackedFloat32Array,
+        loads: PackedVector2Array,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if props.len() > 2 || loads.len() > voxel_core::destruction::beam::MAX_LOADS {
+            return out;
+        }
+        let props: Vec<_> = props.as_slice().iter().map(|&x| f64::from(x)).collect();
+        let loads: Vec<_> = loads
+            .as_slice()
+            .iter()
+            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .collect();
+        if let Some(s) = self
+            .volume()
+            .and_then(|v| v.beam_stress(material, &props, &loads).ok())
+        {
+            out.set("mass_kg", s.mass_kg);
+            out.set("root_n", s.root_n);
+            out.set("root_nm", s.root_nm);
+            out.set("props_n", &PackedFloat64Array::from(s.props_n.as_slice()));
+            out.set("first_x", s.first_x);
+            out.set("pitch", s.pitch);
+            out.set("ratios", &PackedFloat32Array::from(s.ratios.as_slice()));
+            out.set("peak", s.peak as i64);
+        }
+        out
+    }
+
     #[func]
     fn section_stress(
         &self,

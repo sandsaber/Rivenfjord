@@ -334,6 +334,27 @@ The [partial-cut capture](shattered-coast.md#leave-a-bearing-intact)
 shows the result. This model estimates bending stress in upright
 sections. It does not deform meshes or model fatigue, shear or plastic flow.
 
+## Horizontal gallery loads
+
+For a horizontal beam fixed at its negative X face, call
+`volume.beam_stress(material, props, loads)` on a prepared field.
+Pass up to two prop positions in local metres as a `PackedFloat32Array`.
+Each entry in the `PackedVector2Array` of loads gives local X and mass
+in kg. The solver includes the member's own weight.
+
+The result gives vertical force at the wall (`root_n`), its bending
+moment (`root_nm`), upward reactions in input order (`props_n`) and
+one stress ratio per section. The highest ratio has index `peak`.
+The corresponding local X is `first_x + peak * pitch`. An empty
+dictionary indicates unsupported geometry or invalid inputs.
+
+Use a single connected, unpainted, homogeneous beam with at most
+262,144 grid cells including padding. The optional `beam.gd` controller
+expects an unscaled rectangular source, `support_faces = 1` and a debris
+pool. Supply active bearings and loads on each physics tick. The
+[example and assumptions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/GALLERY_LOADS.md)
+cover the limits of this gameplay model.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

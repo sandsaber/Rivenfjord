@@ -47,6 +47,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 
 - `actual_pitch() -> float`
 - `attachment_distances(points: PackedVector3Array) -> PackedFloat32Array`
+- `beam_stress(material: int, props: PackedFloat32Array, loads: PackedVector2Array) -> Dictionary`
 - `bearing_reactions(members: PackedVector4Array, links: PackedInt32Array, patches: PackedVector4Array) -> PackedVector4Array`
 - `carried_loads(masses: PackedFloat32Array, links: PackedInt32Array) -> PackedFloat32Array`
 - `contact_lost(area: AABB) -> bool`

@@ -22,6 +22,11 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 9.2 measures internal bending in the harbour gallery.**
+The [recordings and equilibrium checks](GALLERY_LOADS.md) compare a vertical
+section check with a horizontal member on two removable props. The new
+model is opt-in. The castle graph still uses its existing reactions.
+
 **Stage 9.1c tracks secondary contacts.**
 The [contact report](SECONDARY_CONTACTS.md) distinguishes queue admission,
 publication and pair filtering. Both switches remain optional.
@@ -188,7 +193,7 @@ needs a baseline, a counterexample and a decision before becoming a default.
 |---|---|---|
 | 9.1–9.1a · measured | Voxel repeatability and scheduled handoff, VoxelPhase contact work | [First divergence](PHYSICS_REPLAY.md) and [actual commit ticks](PUBLICATION_REPLAY.md). Keep the fixture deadlines out of ordinary play. |
 | 9.1b–9.1c · optional | DVE collision classes, Maul3D overflow accounting, Cubiquity surface detail | [Preserve material](SPLIT_DEBRIS.md), [reconcile contact queues](SECONDARY_CONTACTS.md) and verify picking after restore. Check pile cost and gate clearance before broadening filtering. |
-| 9.2 · next | Voxel alternate load paths and leverage, combined with our surviving contact patches | Compare a gallery with multiple supports against a cantilever. Check load conservation, local weakness, loss of a route and recovery. Keep the existing vertical section calculation as a control. |
+| 9.2 · measured | Voxel alternate load paths and leverage, combined with our surviving contact patches | Compare a gallery with multiple supports against a cantilever. Check load conservation, local weakness, loss of a route and recovery. Keep the existing vertical section calculation as a control. |
 | 9.3 · proposed | Voxel bond capacity and VoxelPhase contact work | Compare gentle and hard landings on the same span, including brittle masonry and timber. Record the first failing bond and energy before tuning damage. |
 | 9.4 · proposed | DVE resumable work and local hit coordinates, Maul3D journal validation | Move a target during a queued cut. Reorder workers and interrupt a save. Reject stale edits without changing ownership. Measure p99 on A16. |
 | 9.5 · proposed | Cubiquity shared subtrees and surface instances | Measure duplicate page bytes across five towers first. Prototype sharing only if it saves memory after edits. Preserve old roots through reload and compare distant chip cost. |
@@ -196,10 +201,10 @@ needs a baseline, a counterexample and a decision before becoming a default.
 
 ### Next implementation checkpoint
 
-Measure internal load redistribution on a small gallery first. Ensure the
-same opening can remain stable with a second route and fail when the last
-adequate route is cut. Preserve the spire endpoint and Salt and Raven
-gallery limits as separate checks.
+Before extending the gallery to other structures, derive the bearings from
+live contact patches and check a moving load, a repaired span and an
+off-centre landing. Preserve the spire endpoint and Salt and Raven gallery
+limits as separate checks.
 
 Finish the [open release checks](RELEASE_88.md). Track the remaining A16 p99 intervals and
 local first motion separately from network playback. Retain the

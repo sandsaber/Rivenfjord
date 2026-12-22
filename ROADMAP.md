@@ -85,6 +85,8 @@ publication ticks in the rockfall test. Secondary impacts still vary.
 physical pieces of a direct hit and compares both modes on Mac and A16.
 [Stage 9.1c](rust/docs/SECONDARY_CONTACTS.md) ranks secondary hits and
 checks which small fragments can pass through one another.
+[Stage 9.2](rust/docs/GALLERY_LOADS.md) tests gravity loads across a
+timber gallery before and after the two props withdraw.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

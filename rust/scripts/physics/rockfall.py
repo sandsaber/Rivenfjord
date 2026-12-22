@@ -28,19 +28,23 @@ def install(demo):
         '[ext_resource type="Script" path="res://tools/rockfall_route.gd" id="1"]\n'
         '[node name="Rockfall" type="Node"]\nscript = ExtResource("1")\n')
     shutil.copyfile(SCRIPTS/"physics/rockfall_audit.gd", demo/"tools/rockfall_audit.gd")
+    configure_scene(demo, "res://tools/rockfall_audit.tscn")
+
+
+def configure_scene(demo, scene):
     project = demo/"project.godot"
     config = project.read_text().replace('stretch/mode="canvas_items"', 'stretch/mode="viewport"')
     config = config.replace('stretch/aspect="expand"', 'stretch/aspect="keep"')
     config = config.replace("viewport_width=1920", "viewport_width=1280")
     config = config.replace("viewport_height=1080", "viewport_height=720")
-    project.write_text(config.replace("res://world.tscn", "res://tools/rockfall_audit.tscn"))
+    project.write_text(config.replace("res://world.tscn", scene))
 
 
-def export(godot, output):
+def export(godot, output, installer=install, package=PACKAGE, title="Rivenfjord 9.1", options=OPTIONS):
     sys.path.insert(0, str(SCRIPTS))
     bench = runpy.run_path(str(SCRIPTS/"benchmark-android.py"))
     setup = SimpleNamespace(
-        demo=ROOT/"demo", package=PACKAGE, template=None, godot=godot,
+        demo=ROOT/"demo", package=package, template=None, godot=godot,
         library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
         keystore=Path(os.environ.get("RV_ANDROID_KEYSTORE", Path.home()/".android/debug.keystore")),
         keystore_alias=os.environ.get("RV_ANDROID_KEYSTORE_ALIAS", "androiddebugkey"),
@@ -48,12 +52,12 @@ def export(godot, output):
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         demo, _ = bench["materialize"](setup, folder)
-        install(demo)
+        installer(demo)
         preset = demo/"export_presets.cfg"
         config = bench["setting"](preset.read_text(), "permissions/internet", "true")
-        preset.write_text(bench["setting"](config, "package/name", "Rivenfjord 9.1"))
+        preset.write_text(bench["setting"](config, "package/name", title))
         subprocess.run([godot, "--headless", "--path", demo, "--import"], check=True)
-        bench["export"](setup, demo, folder/"export.log", OPTIONS, engine_args=ENGINE)
+        bench["export"](setup, demo, folder/"export.log", options, engine_args=ENGINE)
         shutil.copyfile(folder/"rivenfjord.apk", output)
 
 

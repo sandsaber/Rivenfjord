@@ -213,7 +213,13 @@ func _split_debris() -> void:
 
 
 func _run() -> void:
-	create_timer(50).timeout.connect(func(): quit(2))
+	# The worker runs in real time. Fixed-step headless runs can advance
+	# thousands of simulated frames during a single asynchronous bake.
+	var deadline := Time.get_ticks_msec() + 50000
+	process_frame.connect(func():
+		if Time.get_ticks_msec() >= deadline:
+			push_error("Impact check timed out waiting for workers")
+			quit(2))
 	var box := BoxMesh.new()
 	box.size = Vector3(7, 3, 0.8)
 	source.mesh = box
