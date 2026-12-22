@@ -175,12 +175,31 @@ cannot complete.
 | 9.1a | Scheduled publication | Compare readiness, physics ticks and extra preparation time across replay policies. |
 | 9.1b | Local chips | Compare direct pieces, structural transfers and solver bodies under a fixed impact limit. |
 | 9.1c | Secondary contacts | Reconcile both queues and verify pair exceptions after reload. |
+| 9.2 | Internal load paths | Compare an intact gallery, a lost intermediate support and a lost final path under identical loads on Mac and A16. |
+
+### Staged adoption from other engines
+
+Use the [Rust engine comparison](VOXEL_ENGINE_COMPARISON.md) and
+[C++ and C study](CPP_ENGINE_STUDY.md) as design references. Preserve the
+Rust core, Godot client and authoritative Jolt server. Each experiment
+needs a baseline, a counterexample and a decision before becoming a default.
+
+| Stage | Idea and source | Evidence needed |
+|---|---|---|
+| 9.1–9.1a · measured | Voxel repeatability and scheduled handoff, VoxelPhase contact work | [First divergence](PHYSICS_REPLAY.md) and [actual commit ticks](PUBLICATION_REPLAY.md). Keep the fixture deadlines out of ordinary play. |
+| 9.1b–9.1c · optional | DVE collision classes, Maul3D overflow accounting, Cubiquity surface detail | [Preserve material](SPLIT_DEBRIS.md), [reconcile contact queues](SECONDARY_CONTACTS.md) and verify picking after restore. Check pile cost and gate clearance before broadening filtering. |
+| 9.2 · next | Voxel alternate load paths and leverage, combined with our surviving contact patches | Compare a gallery with multiple supports against a cantilever. Check load conservation, local weakness, loss of a route and recovery. Keep the existing vertical section calculation as a control. |
+| 9.3 · proposed | Voxel bond capacity and VoxelPhase contact work | Compare gentle and hard landings on the same span, including brittle masonry and timber. Record the first failing bond and energy before tuning damage. |
+| 9.4 · proposed | DVE resumable work and local hit coordinates, Maul3D journal validation | Move a target during a queued cut. Reorder workers and interrupt a save. Reject stale edits without changing ownership. Measure p99 on A16. |
+| 9.5 · proposed | Cubiquity shared subtrees and surface instances | Measure duplicate page bytes across five towers first. Prototype sharing only if it saves memory after edits. Preserve old roots through reload and compare distant chip cost. |
+| 9.6 · proposed | VoxelPhase rock separation, glass and water | Start with one window and an excavated boulder. Verify material, collision and persistence before testing a flooded cellar. |
 
 ### Next implementation checkpoint
 
-Trace the first differing secondary contact after matching the direct
-publication ticks. Keep the per-impact schedule out of ordinary play
-and retain the spire endpoint and Salt and Raven gallery limits.
+Measure internal load redistribution on a small gallery first. Ensure the
+same opening can remain stable with a second route and fail when the last
+adequate route is cut. Preserve the spire endpoint and Salt and Raven
+gallery limits as separate checks.
 
 Finish the [open release checks](RELEASE_88.md). Track the remaining A16 p99 intervals and
 local first motion separately from network playback. Retain the
