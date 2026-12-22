@@ -125,3 +125,44 @@ fn host_push_validates_generation_and_bounds_the_velocity_change() -> Result<()>
     assert_eq!(linear[1..], [0., 0.]);
     Ok(())
 }
+
+#[test]
+fn distant_drop_only_wakes_nearby_lots_and_retires_panels() -> Result<()> {
+    use voxel_jolt::town::Town;
+    // The ridge is on the other side of the map from the filmed impact.
+    for (x, mass, expected) in [(400., 5000., 0), (-106., 1., 0), (-106., 5000., 1)] {
+        let mut server = Server::new(1, 1)?;
+        server.enable_damage();
+        let mut town = Town::new()?;
+        let mut body = cube(1);
+        body.position = [x + 32., 54., -131.];
+        body.members[0].offset = [-32., 0., 0.];
+        body.center = [-32., 0., 0.];
+        body.mass = mass;
+        body.inertia = [mass / 6.; 3];
+        let key = body.key;
+        server.replace(&[], vec![body])?;
+        let mut peak = 0;
+        for _ in 0..110 {
+            server.step_with_town(Some(&mut town))?;
+            let frame = town.wire(server.tick());
+            peak = peak.max(frame[4]);
+            assert_eq!(frame[5], frame[6]);
+        }
+        assert_eq!(town.broken(), expected);
+        if expected > 0 {
+            assert_eq!(town.wire(server.tick())[7], 0);
+        }
+        assert_eq!(peak > 0, x < 0.);
+        assert!(peak < 5);
+        server.replace(&[key], vec![])?;
+        for _ in 0..220 {
+            server.step_with_town(Some(&mut town))?;
+        }
+        let last = town.wire(server.tick());
+        assert_eq!(&last[4..7], &[0, 0, expected as u8]);
+        server.step_with_town(Some(&mut town))?;
+        assert_eq!(last[4..], town.wire(server.tick())[4..]);
+    }
+    Ok(())
+}

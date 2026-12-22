@@ -191,6 +191,7 @@ struct Peer {
     flood: bool,
     multi: bool,
     drift: bool,
+    impact: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -214,6 +215,7 @@ impl Peer {
             flood: false,
             multi: false,
             drift: false,
+            impact: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -304,7 +306,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -457,8 +459,21 @@ impl Session {
                 &states,
                 (self.mode.editable()).then_some((self.revision, self.owners_crc)),
                 cellar,
+                self.world
+                    .as_ref()
+                    .and_then(|w| w.town.as_ref())
+                    .map(|t| t.wire(tick)),
             )?);
             if only.is_none() {
+                if let Some(bytes) = &snapshot.town {
+                    println!(
+                        "TOWN tick={tick} hot={} active={} broken={} crc={:08x}",
+                        bytes[4],
+                        bytes[5],
+                        bytes[6],
+                        crc32c(bytes)
+                    );
+                }
                 if let Some(data) = &snapshot.cellar {
                     use base64::{engine::general_purpose::STANDARD, Engine as _};
                     println!(
@@ -510,7 +525,10 @@ impl Session {
         let flood = self.world.as_ref().is_some_and(World::has_cellar);
         let multi = self.world.as_ref().and_then(World::strikes).is_some();
         let drift = self.world.as_ref().is_some_and(World::drift);
-        let expected = if drift {
+        let impact = self.world.as_ref().is_some_and(|w| w.town.is_some());
+        let expected = if impact {
+            "packed6"
+        } else if drift {
             "packed5"
         } else if multi {
             "packed4"
@@ -523,7 +541,7 @@ impl Session {
             || (!editable
                 && matches!(
                     codec.as_deref(),
-                    Some("packed2" | "packed3" | "packed4" | "packed5")
+                    Some("packed2" | "packed3" | "packed4" | "packed5" | "packed6")
                 ))
         {
             p.reject("incompatible castle codec");
@@ -545,11 +563,15 @@ impl Session {
         p.flood = flood;
         p.multi = multi;
         p.drift = drift;
+        p.impact = impact;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
             "owners":self.owners});
         if let Some(world) = &self.world {
+            if impact {
+                welcome["town_crc"] = json!(voxel_jolt::town::layout_crc());
+            }
             welcome["world"] = json!(world.id());
             welcome["restored_at"] = json!(self.restored_at);
             welcome["pid"] = json!(std::process::id());
@@ -882,9 +904,15 @@ pub(super) fn serve(
                             return Err("lost selected host".into());
                         }
                     }
-                    let changed = !session.cuts.is_empty() || session.hits.contains(&true);
+                    let mut changed = !session.cuts.is_empty() || session.hits.contains(&true);
                     session.apply_cuts()?;
-                    session.server.step()?;
+                    if let Some(city) = session.world.as_mut().and_then(|w| w.town.as_mut()) {
+                        let before = city.broken();
+                        session.server.step_with_town(Some(city))?;
+                        changed |= city.broken() != before;
+                    } else {
+                        session.server.step()?;
+                    }
                     if let Some(store) = &mut session.world {
                         let completed = session.server.tick();
                         store.advance(

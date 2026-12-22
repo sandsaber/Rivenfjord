@@ -80,7 +80,7 @@ func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
 	town_mode = _option("--town","")
-	if not town_mode in ["","bare","full","auto"]:
+	if not town_mode in ["","bare","full","auto","impact"]:
 		push_error("invalid town mode")
 		get_tree().quit(2)
 		return
@@ -134,10 +134,10 @@ func _start() -> void:
 		world.args.append("--reference-shadows")
 	add_child(world)
 	world.demo_mode = "capture"
-	if town_mode in ["full","auto"]:
+	if town_mode in ["full","auto","impact"]:
 		town = Town.new()
 		world.add_child(town)
-		var stats := town.build(world.field,town_mode=="auto",graphics=="low")
+		var stats := town.build(world.field,town_mode in ["auto","impact"],graphics=="low")
 		world.flora.lot_reserved = town.reserved
 		stats["mode"] = town_mode
 		print("CASTLE TOWN ",JSON.stringify(stats))
@@ -153,7 +153,7 @@ func _start() -> void:
 		return
 	world.hud.visible = false
 	world.hud.hud_hidden = true
-	nodes = await Models.restore(world, district, deadline, town_mode == "auto" and graphics == "low")
+	nodes = await Models.restore(world, district, deadline, town_mode in ["auto","impact"] and graphics == "low")
 	if nodes.is_empty():
 		_stop("model restore")
 		return
@@ -364,6 +364,14 @@ func _packet(line: String) -> void:
 			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi or replica.drift != drift:
 				_stop("inconsistent ownership or art")
 				return
+			if replica.impact != (town_mode == "impact"):
+				_stop("inconsistent city mode")
+				return
+			if replica.impact:
+				if msg.get("town_crc") != replica.checksum(town.plan_bytes()):
+					_stop("inconsistent city layout")
+					return
+				replica.town_kinds = town._kinds
 			if resume_epoch >= 0:
 				if identity != world_id or (replica.epoch != resume_epoch and (not world_id or saved_tick <= 0 or saved_tick > msg.tick)):
 					_stop("wrong world or unrelated session")
@@ -448,7 +456,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
+			hello["codec"] = "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -509,6 +517,8 @@ func _process(delta: float) -> void:
 		var target := float(replica.tick)
 		clock = clampf(clock + (now - previous) * .00006, maxf(clock, target - 3.), target)
 		replica.present(nodes, clock)
+		if replica.impact:
+			town.present(replica.frames,clock)
 		if editing and not scheduled.is_empty() and replica.tick >= scheduled[0][0]:
 			_strike(scheduled.pop_front()[1])
 		if editing and not rejoined and replica.tick >= 528 and OS.get_cmdline_user_args().has("--rejoin"):
@@ -590,7 +600,11 @@ func _view() -> void:
 			town.visible = not inside
 		if not inside:
 			_room_visibility(false)
-			Town.view(world.explorer.camera,world.explorer,clock if tour_position < 0 else tour_position)
+			var phase := clock if tour_position < 0 else tour_position
+			if town_mode == "impact":
+				Town.impact_view(world.explorer.camera,world.explorer,phase)
+			else:
+				Town.view(world.explorer.camera,world.explorer,phase)
 			if town:
 				town.update_detail(world.explorer.camera.global_position)
 			return

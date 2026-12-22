@@ -16,8 +16,10 @@ HEADER = struct.Struct("<7I")
 
 
 class Client:
-    def __init__(self, stack, port, name, multi=False, drift=False):
-        codec = "packed5" if drift else ("packed4" if multi else "packed3")
+    def __init__(self, stack, port, name, multi=False, drift=False, impact=False):
+        self.impact = impact
+        drift |= impact
+        codec = "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
         self.size = 208 if drift else (36 if multi else HEADER.size)
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))
@@ -50,7 +52,8 @@ class Client:
         assert all(t <= tick for t in times)
         assert len(self.mask) == (476 if opened or any(times) else 0)
         assert bool(opened) == (owner(self.owners, 127) != owner(self.owners, 128))
-        state = decode(line, msg, self.last, len(self.owners), self.prefix+water)
+        self.town = base64.b64decode(msg["town"], validate=True) if self.impact else b""
+        state = decode(line, msg, self.last, len(self.owners), self.prefix+water+self.town)
         self.last = tick, state
         send(self.socket, type="ack", tick=tick, hash=msg["hash"])
         return tick, msg["hash"], water

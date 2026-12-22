@@ -186,3 +186,38 @@ func boat(p: Vector3, yaw: float, tint: Color) -> void:
 		var a := p+rot.x*(i-3)*.52+rot.z*(.14*cos(i-3))
 		box(a+Y*4.76,Vector3(.525,4.22,.075),tint if i%2 == 0 else LIME,rot)
 	box(p+rot.x*.68+Y*7.7,Vector3(1.32,.42,.12),RED,rot)
+
+
+# Panel order matches Site.panels in voxel-jolt. Keep the facade details
+# on the moving walls and the battens on the two roof slopes.
+func fragment(kind: int, index: int) -> ArrayMesh:
+	var w := 2.45 + .18*(kind%4)
+	var d := 2.8 + .17*(kind%3)
+	var floors := 2 + int(kind%3 == 1)
+	if index >= 4*floors:
+		var tile := Color(TILES[(kind*5+kind/3)%TILES.size()])
+		var span := Vector2(w+.32,2.3+.28*(kind%5)).length()
+		box(Vector3.ZERO,Vector3(span,.28,2*d+.78),tile)
+		for edge in [-1,1]:
+			box(Z*edge*(d+.39),Vector3(span,.31,.16),BEAM)
+			box(X*edge*span*.32-Y*.18,Vector3(.19,.16,2*d+.74),OAK)
+		for course in 6:
+			box(X*span*(course/6.-.42)+Y*.145,Vector3(.075,.04,2*d+.78),tile.darkened(.21))
+		return finish()
+	var front := index%2 == 0
+	var side := -1. if index%4 < 2 else 1.
+	var width := w if front else d-.33
+	var basis := Basis(Y,0. if front else PI*.5)
+	var tint := Color(WALLS[kind%WALLS.size()])
+	box(Vector3.ZERO,Vector3(width*2.,2.32,.3),tint,basis)
+	for edge in [-1,1]:
+		box(Y*edge*1.08,Vector3(width*2.,.16,.41),BEAM,basis)
+		box(basis.x*edge*(width-.11),Vector3(.18,2.3,.38),BEAM,basis)
+	for i in [-1,0,1]:
+		var door: bool = front and index < 4 and i == 0
+		var point: Vector3 = basis.x*i*width*.62 + basis.z*side*.17
+		box(point,Vector3(.87,2. if door else 1.12,.1),OAK if door else GLASS,basis)
+		if not door:
+			box(point+basis.z*side*.06,Vector3(.08,1.12,.06),LIME,basis)
+			box(point-Y*.61,Vector3(1.05,.12,.32),OAK,basis)
+	return finish()

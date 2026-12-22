@@ -106,7 +106,11 @@ impl Server {
         self.impacts.damage.values()
     }
 
-    pub(super) fn collect_impacts(&mut self, prior: &[State]) -> Result<()> {
+    pub(super) fn collect_impacts(
+        &mut self,
+        prior: &[State],
+        mut town: Option<&mut super::town::Town>,
+    ) -> Result<()> {
         let events = self.world.take_events();
         let catalogue = Catalogue::coast()?;
         let mut motion = HashMap::new();
@@ -167,6 +171,39 @@ impl Server {
                 ContactEvent::Removed(_) => continue,
             };
             let pair = m.pair;
+            if let Some(city) = town.as_deref_mut() {
+                let left = city.lookup(pair.body1);
+                let right = city.lookup(pair.body2);
+                if left.is_some() || right.is_some() {
+                    let (lot, id, sub, sign) = match (left, right) {
+                        (Some(Some(i)), None) => (i, pair.body2, pair.sub_shape2, -1.),
+                        (None, Some(Some(i))) => (i, pair.body1, pair.sub_shape1, 1.),
+                        _ => continue,
+                    };
+                    let (Some(estimate), Some(source)) = (estimate, motion.get(&id)) else {
+                        continue;
+                    };
+                    let Owner::Member(member) = owner(id, sub)? else {
+                        continue;
+                    };
+                    let normal = Vec3::from(<Point>::from(m.normal)) * sign;
+                    for (p, impulse) in m.points.iter().zip(estimate.contact_impulses) {
+                        let point = Vec3::from(<Point>::from(p.point_on1));
+                        let velocity = source.velocity(point);
+                        city.hit(
+                            lot,
+                            super::town::Strike {
+                                member: member.id,
+                                speed: velocity.dot(normal),
+                                impulse,
+                                point,
+                                velocity,
+                            },
+                        );
+                    }
+                    continue;
+                }
+            }
             let a = owner(pair.body1, pair.sub_shape1)?;
             let b = owner(pair.body2, pair.sub_shape2)?;
             let key = (a.min(b), a.max(b));

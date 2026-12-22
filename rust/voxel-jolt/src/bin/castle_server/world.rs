@@ -20,6 +20,8 @@ const BASELINES: [&str; 2] = ["a.static.rvj", "b.static.rvj"];
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    town: Option<voxel_jolt::town::TownSave>,
     format: u32,
     world: u64,
     tick: u64,
@@ -36,6 +38,7 @@ struct Metadata {
 }
 
 pub(super) struct World {
+    pub town: Option<voxel_jolt::town::Town>,
     directory: PathBuf,
     next: usize,
     data: Metadata,
@@ -160,11 +163,19 @@ fn audit(data: &Metadata, terrain_count: usize, states: &[State], damage: &[Dama
     Ok(())
 }
 
+type Loaded = (
+    Server,
+    Metadata,
+    Option<Room>,
+    Option<voxel_jolt::town::Town>,
+);
+
 impl World {
     pub fn create(directory: &Path, server: &Server, visual: String) -> Result<Self> {
         let owners = live::ownership(server)?;
         let data = Metadata {
             format: 1,
+            town: None,
             world: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros())?,
             tick: 0,
             revision: 0,
@@ -180,6 +191,7 @@ impl World {
         Ok(Self {
             directory: directory.to_owned(),
             next: 0,
+            town: None,
             panel: None,
             room: None,
             data,
@@ -277,7 +289,9 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = if self.drift() {
+        self.data.format = if self.town.is_some() {
+            6
+        } else if self.drift() {
             5
         } else if self.strikes().is_some() {
             4
@@ -322,6 +336,7 @@ impl World {
             writer.wait()?;
             wait_time += wait.elapsed();
         }
+        self.data.town = self.town.as_ref().map(|t| t.snapshot());
         self.data.tick = server.tick();
         self.data.revision = revision;
         self.data.owners = owners.to_vec();
@@ -357,12 +372,12 @@ impl World {
         Ok(())
     }
 
-    fn read(directory: &Path, slot: usize) -> Result<(Server, Metadata, Option<Room>)> {
+    fn read(directory: &Path, slot: usize) -> Result<Loaded> {
         let checkpoint = Checkpoint::read(&directory.join(SLOTS[slot]))?;
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
-        let server = match data.format {
+        let mut server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2..=5 if data.visual.is_empty() => {
+            2..=6 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -371,7 +386,8 @@ impl World {
             _ => return Err("unknown castle generation format".into()),
         };
         if (data.format >= 3) != data.flood.is_some()
-            || (data.format == 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
+            || (data.format == 6) != data.town.is_some()
+            || (data.format >= 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
             || (data.format >= 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
             || data.world == 0
             || data.tick != server.tick()
@@ -390,12 +406,17 @@ impl World {
         } else {
             None
         };
-        Ok((server, data, room))
+        let town = data
+            .town
+            .take()
+            .map(|s| voxel_jolt::town::Town::restore(&mut server, s))
+            .transpose()?;
+        Ok((server, data, room, town))
     }
 
     pub fn recover(directory: &Path) -> Result<(Server, Self)> {
         let start = Instant::now();
-        let mut selected: Option<(Server, Metadata, usize, Option<Room>)> = None;
+        let mut selected: Option<(Loaded, usize)> = None;
         let mut baseline_ready = [false; 2];
         let mut rejected = [false; 2];
         for (i, slot) in SLOTS.iter().enumerate() {
@@ -403,7 +424,7 @@ impl World {
             if !path.try_exists()? {
                 continue;
             }
-            let (server, data, room) = match Self::read(directory, i) {
+            let (server, data, room, town) = match Self::read(directory, i) {
                 Ok(pair) => pair,
                 Err(e) => {
                     rejected[i] = true;
@@ -412,7 +433,7 @@ impl World {
                 }
             };
             baseline_ready[i] = data.format >= 2;
-            if let Some((_, prior, _, _)) = &selected {
+            if let Some(((_, prior, _, previous_town), _)) = &selected {
                 if prior
                     .flood
                     .as_ref()
@@ -421,6 +442,7 @@ impl World {
                         .flood
                         .as_ref()
                         .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
+                    || previous_town.is_some() != town.is_some()
                     || prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
@@ -433,12 +455,13 @@ impl World {
                     continue;
                 }
             }
-            selected = Some((server, data, i, room));
+            selected = Some(((server, data, room, town), i));
         }
-        let (server, data, i, room) = selected.ok_or("no valid castle generation")?;
+        let ((server, data, room, town), i) = selected.ok_or("no valid castle generation")?;
         let world = Self {
             directory: directory.to_owned(),
             next: i ^ 1,
+            town,
             room,
             panel: data
                 .flood

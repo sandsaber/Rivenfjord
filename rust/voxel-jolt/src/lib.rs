@@ -5,6 +5,7 @@ mod checkpoint;
 mod fracture;
 mod impacts;
 pub mod terrain;
+pub mod town;
 pub use checkpoint::{Checkpoint, StaticCheckpoint};
 use glam::{Quat, Vec3};
 pub use impacts::Damage;
@@ -314,18 +315,31 @@ impl Server {
     }
 
     pub fn step(&mut self) -> Result<()> {
+        self.step_with_town(None)
+    }
+
+    pub fn step_with_town(&mut self, mut town: Option<&mut town::Town>) -> Result<()> {
         if self.faulted {
             return Err("failed step, reload the last checkpoint".into());
         }
         let prior = self.impacts.enabled.then(|| self.states()).transpose()?;
         self.faulted = true;
+        if let Some(t) = town.as_deref_mut() {
+            t.prepare(
+                self,
+                prior.as_deref().ok_or("town needs contact estimates")?,
+            )?;
+        }
         let report = self.world.step(1. / HZ as f32)?;
         self.tick += 1;
         if !report.is_complete() {
             return Err(format!("incomplete step {}: {report:?}", self.tick).into());
         }
         if let Some(states) = prior {
-            self.collect_impacts(&states)?;
+            self.collect_impacts(&states, town.as_deref_mut())?;
+            if let Some(t) = town {
+                t.finish(&mut self.world, self.tick)?;
+            }
         }
         self.faulted = false;
         Ok(())

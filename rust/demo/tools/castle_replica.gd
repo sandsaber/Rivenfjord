@@ -8,6 +8,9 @@ const CELLAR_HEADER := 28
 const PANE_BYTES := 476
 const TOTAL_ML := 81600000
 const DRIFT_HEADER := 40 + 6*28
+var impact := false
+var town_kinds := PackedInt32Array()
+var ruins := {}
 var drift := false
 var multi := false
 var flood_mode := false
@@ -89,7 +92,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	drift = message.get("codec") == "packed5"
+	impact = message.get("codec") == "packed6"
+	drift = impact or message.get("codec") == "packed5"
 	multi = drift or message.get("codec") == "packed4"
 	flood_mode = multi or message.get("codec") == "packed3"
 	editable = flood_mode or message.get("codec") == "packed2"
@@ -210,8 +214,20 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 			return false
 	elif message.has("cellar"):
 		return false
-	if ("%08x" % checksum(prefix + water + raw if editable else raw)) != message.get("hash"):
+	var city := PackedByteArray()
+	var lots := {}
+	if impact:
+		var encoded = message.get("town")
+		if not encoded is String or encoded.length() > 70000:
+			return false
+		city = Marshalls.base64_to_raw(encoded)
+		if not _town(city,int(message.tick),lots):
+			return false
+	elif message.has("town"):
 		return false
+	if ("%08x" % checksum(prefix + water + city + raw if editable else raw)) != message.get("hash"):
+		return false
+	ruins = lots
 	cellar = water
 	if not layout.is_empty():
 		frames.clear()
@@ -289,13 +305,48 @@ func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArr
 	return bytes
 
 
+# Packed6 carries a complete ruin set, including settled panels, for late joins.
+func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
+	if data.size() < 7 or data.decode_u32(0) != stamp or data[4] > 24 or data[5] > mini(8,data[4]):
+		return false
+	var offset := 7
+	var previous := -1
+	var active := 0
+	for i in data[6]:
+		if offset+6 > data.size():
+			return false
+		var lot := int(data[offset])
+		var count := int(data[offset+1])
+		var hit := data.decode_u32(offset+2)
+		offset += 6
+		if lot <= previous or lot >= town_kinds.size() or hit == 0 or hit > stamp:
+			return false
+		if count != (14 if town_kinds[lot]%3 == 1 else 10) or offset+28*count > data.size():
+			return false
+		if ruins.has(lot) and ruins[lot].hit != hit:
+			return false
+		previous = lot
+		active += int(stamp < hit+210)
+		var parts: Array[Transform3D] = []
+		for j in count:
+			var p := Vector3(data.decode_float(offset),data.decode_float(offset+4),data.decode_float(offset+8))
+			var q := Quaternion(data.decode_float(offset+12),data.decode_float(offset+16),
+				data.decode_float(offset+20),data.decode_float(offset+24))
+			if not p.is_finite() or not q.is_finite() or absf(q.length_squared()-1.) > .001:
+				return false
+			parts.append(Transform3D(Basis(q.normalized()),p))
+			offset += 28
+		lots[lot] = {"hit":hit,"parts":parts}
+	return active == data[5] and offset == data.size() and lots.has_all(ruins.keys())
+
+
 func _commit(message: Dictionary, next: Dictionary) -> void:
 	tick = int(message.tick)
 	peers = int(message.peers)
 	damage = int(message.damage)
 	received += 1
 	poses = next
-	frames.append([tick, poses])
+	frames.append([tick, poses, ruins])
 	if frames.size() > 5:
 		frames.pop_front()
 

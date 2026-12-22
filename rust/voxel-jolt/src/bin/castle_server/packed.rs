@@ -15,6 +15,7 @@ pub(super) struct Snapshot {
     pub revision: Option<u32>,
     pub hash: String,
     pub cellar: Option<Vec<u8>>,
+    pub town: Option<Vec<u8>>,
     records: Vec<Record>,
 }
 
@@ -33,6 +34,8 @@ struct PackedFrame<'a> {
     revision: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cellar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    town: Option<String>,
     // Always last. The receiver checks the exact JSON array without rounding floats.
     #[serde(skip_serializing_if = "Option::is_none")]
     owners: Option<&'a [Owner]>,
@@ -41,7 +44,7 @@ struct PackedFrame<'a> {
 impl Snapshot {
     #[cfg(test)]
     pub fn from_states(tick: u64, states: &[State], layout: Option<(u32, u32)>) -> Result<Self> {
-        Self::with_cellar(tick, states, layout, None)
+        Self::with_cellar(tick, states, layout, None, None)
     }
 
     pub fn with_cellar(
@@ -49,6 +52,7 @@ impl Snapshot {
         states: &[State],
         layout: Option<(u32, u32)>,
         cellar: Option<Vec<u8>>,
+        town: Option<Vec<u8>>,
     ) -> Result<Self> {
         let mut records = Vec::with_capacity(states.len());
         for (slot, state) in states.iter().enumerate() {
@@ -75,6 +79,9 @@ impl Snapshot {
         if let Some(bytes) = &cellar {
             checksum.update(bytes);
         }
+        if let Some(bytes) = &town {
+            checksum.update(bytes);
+        }
         checksum.update(records.as_flattened());
         let hash = format!("{:08x}", checksum.finish());
         Ok(Self {
@@ -83,6 +90,7 @@ impl Snapshot {
             hash,
             records,
             cellar,
+            town,
         })
     }
 
@@ -116,6 +124,7 @@ impl Snapshot {
             damage,
             hash: &self.hash,
             data: STANDARD.encode(data),
+            town: self.town.as_ref().map(|v| STANDARD.encode(v)),
             cellar: self.cellar.as_ref().map(|bytes| {
                 STANDARD.encode(if base.is_none() {
                     bytes

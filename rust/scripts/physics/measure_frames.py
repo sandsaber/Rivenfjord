@@ -44,7 +44,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
             recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out, *(["--trio"] if ultra else []))
             for name in names:
                 wait_for(out/"film.log", "Waiting for "+name, 5)
-        with serve(out/"server.log", "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
+        with serve(out/"server.log", "serve-impact" if town=="impact" else "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
                    port=42821, executable=server) as (proc, _, epoch):
             pids = {}
             for name,serial in phones.items():
@@ -100,7 +100,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--town",choices=["bare","full","auto"])
+    parser.add_argument("--town",choices=["bare","full","auto","impact"])
     parser.add_argument("--ultra")
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)

@@ -40,12 +40,45 @@ func _member_mesh() -> void:
 		tile.free()
 
 
+func _impact(town: Town) -> void:
+	var replica := preload("res://tools/castle_replica.gd").new()
+	replica.town_kinds = town._kinds
+	var data := PackedByteArray([6,0,0,0,1,1,1,110,14,5,0,0,0])
+	data.resize(13+14*28)
+	for i in 14:
+		data.encode_float(13+i*28+24,1.)
+	var lots := {}
+	check(replica._town(data,6,lots),"valid impact")
+	replica.ruins = lots
+	check(not replica._town(data.slice(0,-1),6,{}),"truncated pose")
+	check(not replica._town(PackedByteArray([9,0,0,0,0,0,0]),9,{}),"lost ruin")
+	data.encode_float(13,INF)
+	check(not replica._town(data,6,{}),"non-finite rubble")
+	data.encode_float(13,0.)
+	data[7] = 126
+	check(not replica._town(data,6,{}),"unknown house")
+	var eye := Vector3(-12,33,-19)
+	for broken in [true,false]:
+		town.present([[6,{},lots if broken else {}]],6.)
+		town.update_detail(eye)
+		check(town._ruins.has(110) == broken,"ruin visibility")
+		if town._groups.is_empty():
+			check(town.get_child(111).visible != broken,"full house visibility")
+		else:
+			var count := 0
+			for batch in town._groups:
+				count += batch.visible_instance_count
+			check(count == 126-int(broken),"batched house visibility")
+
+
 func _initialize() -> void:
 	_member_mesh()
 	var field := VoxelGeneratorFjord.new()
 	field.seed = 731
 	var reference := Town.new()
 	var full := reference.build(field,false,false)
+	var plan := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://../voxel-jolt/src/town_sites.json"))
+	check(plan.strip_edges().to_utf8_buffer() == reference.plan_bytes(),"outdated Jolt layout")
 	check(full.houses > 100 and full.groups == full.houses+1,"full house count")
 	check(full.towers >= 3 and full.markets > 0 and full.boats == 6,"landmarks")
 	for district in full.districts:
@@ -61,6 +94,7 @@ func _initialize() -> void:
 		var town := Town.new()
 		var stats := town.build(field,true,low)
 		check(stats.layout == full.layout and town._poses == reference._poses,"changed layout")
+		_impact(town)
 		if not low:
 			check(stats.groups == full.groups and town._groups.is_empty(),"high keeps complete facades")
 			town.free()

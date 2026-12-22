@@ -151,6 +151,12 @@ directory to excavate a stone across a terrain block boundary. Append
 `-- --cellar` to break a window above and below the waterline and reload
 while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
+## Drop the Salt tower on the quays
+
+Start [play-impact](../docs/LIVE_IMPACT.md) and pass `--town=impact` to
+each castle client. Start the collapse and split the Salt gallery as the
+tower leans. The server decides which houses break on contact.
+
 ## Explore the harbour town
 
 Use `--town=auto` with the [live castle server](../docs/LIVE_TOWN.md).

@@ -449,6 +449,10 @@ In the harbour town flyover, clients
 render the same 126 houses around the live castle. The [load test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_TOWN.md)
 measures the cost of the new scenery on the same camera route.
 
+In the harbour impact, the Salt tower
+falls onto the houses below. The [server test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_IMPACT.md)
+checks which lots wake up and restores moving walls after a crash.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

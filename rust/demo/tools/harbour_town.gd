@@ -1,5 +1,5 @@
 extends Node3D
-## Static city around the live castle. Build the lots once, independently
+## Harbour city around the live castle. Build the lots once, independently
 ## of camera hardware, and keep the layout identical across detail levels.
 const Art = preload("res://tools/town_art.gd")
 const TYPES := 12
@@ -10,6 +10,7 @@ var _lots := {}
 var _poses: Array[Transform3D] = []
 var _kinds := PackedInt32Array()
 var _groups: Array[MultiMesh] = []
+var _ruins := {}
 var _previous := Vector3.INF
 var _near := 0.
 var _material := StandardMaterial3D.new()
@@ -234,6 +235,8 @@ func update_detail(eye: Vector3) -> void:
 	var counts := PackedInt32Array()
 	counts.resize(_groups.size())
 	for i in _poses.size():
+		if _ruins.has(i):
+			continue
 		var pose := _poses[i]
 		var far := eye.distance_squared_to(pose.origin+UP*4.) > _near*_near
 		var index := _kinds[i]+(TYPES if far else 0)
@@ -251,4 +254,58 @@ static func view(camera: Camera3D, explorer, tick: float) -> void:
 	var focus := Vector3(-56.+15.*sin(PI*t),16.+1.*sin(PI*t),-56.)
 	camera.fov = 61.
 	camera.near = .15
+	explorer.place(eye,focus)
+
+
+func plan_bytes() -> PackedByteArray:
+	return JSON.stringify(Array(_signature)).to_utf8_buffer()
+
+
+func present(frames: Array, clock: float) -> void:
+	var first: Dictionary = frames[0][2]
+	var last: Dictionary = frames[1][2] if frames.size() > 1 else first
+	var blend := 0.
+	if frames.size() > 1:
+		blend = clampf((clock-frames[0][0])/(frames[1][0]-frames[0][0]),0.,1.)
+	# Reconnecting to an earlier checkpoint can restore intact lots.
+	for lot in _ruins.keys():
+		if not last.has(lot):
+			for part in _ruins[lot]:
+				part.queue_free()
+			_ruins.erase(lot)
+			if _groups.is_empty():
+				get_child(lot+1).visible = true
+			_previous = Vector3.INF
+	for lot in last:
+		var record: Dictionary = last[lot]
+		if clock < record.hit:
+			continue
+		if not _ruins.has(lot):
+			var parts := []
+			for i in record.parts.size():
+				_mesh(Art.new().fragment(_kinds[lot],i),record.parts[i])
+				parts.append(get_child(-1))
+			if _groups.is_empty():
+				get_child(lot+1).visible = false
+			_ruins[lot] = parts
+			_previous = Vector3.INF
+			print("CASTLE BREAK lot=",lot," tick=",record.hit," panels=",parts.size())
+		for i in record.parts.size():
+			var pose: Transform3D = record.parts[i]
+			if first.has(lot):
+				pose = first[lot].parts[i].interpolate_with(pose,blend)
+			_ruins[lot][i].transform = pose
+
+
+static func impact_view(camera: Camera3D, explorer, tick: float) -> void:
+	var approach := smoothstep(0.,300.,tick)
+	var fall := smoothstep(245.,394.,tick)
+	var orbit := smoothstep(380.,780.,tick)
+	var eye := Vector3(-2,64,18).lerp(Vector3(-12,33,-19),approach)
+	eye = eye.lerp(Vector3(-13,22,-24),fall)
+	eye = eye.lerp(Vector3(10,30,-35),orbit)
+	var focus := Vector3(-41,30,-46).lerp(Vector3(-21,23,-44),approach)
+	focus = focus.lerp(Vector3(-16,7,-45),fall).lerp(Vector3(-17,4,-47),orbit)
+	camera.fov = 59.
+	camera.near = 4.
 	explorer.place(eye,focus)

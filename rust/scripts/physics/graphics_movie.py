@@ -74,7 +74,7 @@ def check_town(meta, log, name, mode, layout):
         require(data["houses"] == 0, "city in the control")
         return
     require(all(data[k] == layout[k] for k in layout), "city layout mismatch")
-    batched = mode == "auto" and name == "A16"
+    batched = mode in ("auto","impact") and name == "A16"
     require(data["groups"] == (25 if batched else data["houses"]+1), "wrong batching")
     require(data["near"] == (43 if batched else 0), "wrong detail band")
     if batched:
@@ -84,29 +84,66 @@ def check_town(meta, log, name, mode, layout):
         require(0 < merged["after"] < merged["before"], "no tile reduction")
 
 
-def compare(root, town=False):
+IMPACT_RUNS = {"impact": ("bench1","bench2","bench3")}
+
+
+def impacts(folder):
+    log = (folder/"server.log").read_text()
+    hits = [dict(tick=int(t), lot=int(i), member=int(m), speed=float(v), impulse=float(j))
+            for t,i,m,v,j in re.findall(r"BREAK tick=(\d+) lot=(\d+) member=(\d+) speed=([\d.]+) impulse=([\d.]+)",log)]
+    require(hits and len({h["lot"] for h in hits}) == len(hits), "missing or repeated impact")
+    require(any(90 <= h["member"] <= 102 for h in hits), "no Salt tower contact")
+    require(all(h["speed"] >= 1.5 and h["impulse"] >= 1000 for h in hits), "weak contact")
+    rows = {}
+    for t,hot,active,broken in re.findall(r"TOWN tick=(\d+) hot=(\d+) active=(\d+) broken=(\d+)",log):
+        tick = int(t)
+        count = sum(h["tick"] <= tick for h in hits)
+        live = sum(h["tick"] <= tick < h["tick"]+210 for h in hits)
+        require(tick not in rows and live <= min(int(hot),8) and int(hot) <= 24
+                and (int(active), int(broken)) == (live, count), "invalid activation")
+        rows[tick] = dict(hot=int(hot), active=live, broken=count)
+    require(list(rows) == list(range(0,781,3)) and rows[0]["hot"] == 0, "missing town snapshot")
+    expected = sorted((h["lot"],h["tick"]) for h in hits)
+    panels = {}
+    for name in NAMES:
+        client = (folder/f"{name}.log").read_text()
+        seen = re.findall(r"CASTLE BREAK lot=(\d+) tick=(\d+) panels=(\d+)",client)
+        require(sorted((int(i),int(t)) for i,t,_ in seen) == expected, "different damaged lots")
+        for i,_,n in seen:
+            require(int(n) in (10,14) and panels.setdefault(i,int(n)) == int(n), "panel mismatch")
+    return dict(hits=hits, panels=sum(panels.values()), peak_hot=max(r["hot"] for r in rows.values()),
+                peak_active=max(r["active"] for r in rows.values()), final_active=rows[780]["active"]), rows
+
+
+def compare(root, town=False, impact=False):
     folder = root/"session"
     summary, states, frames = recording(folder)
     summary["graphics"] = {name:graphics(folder,name,True) for name in NAMES}
-    if town:
+    if town or impact:
         meta = json.loads((folder/"frames.json").read_text())
         layout = {key: meta["Mac_town"][key] for key in ("layout","houses","districts","markets","boats","towers")}
         require(meta["record"] and layout["houses"] > 100, "missing town capture")
         for name in NAMES:
-            check_town(meta, (folder/f"{name}.log").read_text(), name, "auto", layout)
+            check_town(meta, (folder/f"{name}.log").read_text(), name, "impact" if impact else "auto", layout)
         summary["town"] = layout
-        summary["medians"] = measurements(root, CITY_RUNS, layout)
+        summary["medians"] = measurements(root, IMPACT_RUNS if impact else CITY_RUNS, layout)
+        if impact:
+            summary["impact"], counts = impacts(folder)
+            summary["trials"] = [impacts(root/name)[0] for name in IMPACT_RUNS["impact"]]
+            for tick,row in counts.items():
+                states[tick].update(row)
     else:
         summary["medians"] = measurements(root)
     return summary, states, frames
 
 
 
-def compose(root, output, town=False):
+def compose(root, output, town=False, impact=False):
     from PIL import Image, ImageDraw
     from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 
-    report, states, frames = compare(root,town)
+    report, states, frames = compare(root,town,impact)
+    first = report["impact"]["hits"][0]["tick"] if impact else 0
     (root/"summary.json").write_text(json.dumps(report,indent=2)+"\n")
     colors = [GOLD,TEAL,"#B5C4FF"]
     names = ["Mac M5 Pro", "Galaxy A16", "Galaxy S26 Ultra"]
@@ -130,6 +167,14 @@ def compose(root, output, town=False):
             if town:
                 title = "10.4       +       HARBOUR TOWN"
                 event = ["The harbour approach", "East gate and ridge terraces", "South market district"][min(t//260,2)]
+            slow = impact and first-25 <= t < first+90
+            if impact:
+                title = "10.5       /       THE SALT TOWER"
+                event = "The tower falls towards the quays"
+                if state["broken"]:
+                    event = f'Houses hit    {state["broken"]} / 126       •       Simulating    {state["active"]}'
+                if slow:
+                    title += "       /       0.5×"
             label(draw,(42,44),"RIVENFJORD     /     "+title,25,TEAL,True)
             label(draw,(42,109),event,50,WHITE,True)
             label(draw,(2262,44),"ONE JOLT SERVER     /     60 Hz",24,GREY,True,"rm")
@@ -158,6 +203,10 @@ def compose(root, output, town=False):
                     if town:
                         cx = w/2+h*.38*sin(tick/119.)
                         cy = h*.54
+                    if impact:
+                        landing = min(1,max(0,(tick-first+35)/95))
+                        cx = w/2 - h*(.07+.10*landing)
+                        cy = h*(.40+.16*landing)
                     half = hw*.4
                     hh = half*192/724
                     image.paste(view.resize((724,192),Image.Resampling.LANCZOS,
@@ -167,6 +216,14 @@ def compose(root, output, town=False):
                 draw.rounded_rectangle((x,922,x+724,930),4,"#25414b")
                 if tick:
                     draw.rounded_rectangle((x,922,x+round(724*tick/780),930),4,color)
+                if impact:
+                    values = report["medians"]["impact"][name]
+                    for j,(tag,value) in enumerate([("FPS",f'{values["fps"]:.1f}'),
+                            ("P95 FRAME",f'{values["p95"]:.1f} ms'),("ACTIVE LOTS",str(states[tick]["hot"]))]):
+                        left = x+j*242
+                        label(draw,(left,991),tag,22,GREY,True)
+                        label(draw,(left,1055),value,39,color,True)
+                    continue
                 if town:
                     for j,(key,tag) in enumerate([("bare","CASTLE"),("full","FULL CITY"),("auto","FINAL")]):
                         left = x+j*242
@@ -185,10 +242,14 @@ def compose(root, output, town=False):
                     label(draw,(left+185,1055),format(after[key],fmt),43,color,True)
             draw.line((42,1129,2262,1129),"#29454e",width=2)
             baseline = f'{report["town"]["houses"]} houses in both city modes' if town else "10.2 baseline to 10.3"
+            if impact:
+                baseline = "Local collisions     /     " + str(report["impact"]["peak_hot"]) + " of 126 lots at peak"
             label(draw,(42,1180),baseline+"    /    Median of three runs without capture per setting",31,WHITE,True)
             label(draw,(42,1241),"Video paired by frame arrival on the Mac. Each panel shows its latest accepted tick. Mac capped at 60 FPS.",26,GREY)
             raw = image.tobytes()
             encoder.stdin.write(raw)
+            if slow:
+                encoder.stdin.write(raw)
         for _ in range(60):
             encoder.stdin.write(raw)
         encoder.stdin.close()
@@ -199,6 +260,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--town",action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--town",action="store_true")
+    mode.add_argument("--impact",action="store_true")
     args = parser.parse_args()
-    compose(args.root,args.output,args.town)
+    compose(args.root,args.output,args.town,args.impact)
