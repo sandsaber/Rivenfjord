@@ -26,6 +26,22 @@ The demo opens in English on first launch. Press **Esc** or **F1** to
 choose English, Russian, French, German, Japanese or Simplified Chinese.
 The interface changes immediately and remembers your selection on restart.
 
+## Launch on macOS
+
+Install Godot 4.7 or later. Extract the native demo ZIP, open Terminal in
+the extracted `Rivenfjord/` folder and run the launcher. Use the Godot
+executable for the same architecture as the archive.
+
+```sh
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot bash start.sh
+```
+
+To build the ZIP from source, put Godot on your PATH, install the
+[Rust toolchain](setup/building.md) and run `python3 scripts/package-fjord.py`
+from `rust/`. The script writes the verified project and its SHA-256 file
+to `target/packages/`. The archive contains the native extension and game
+files. Supply your own Godot executable.
+
 ## Launch on Linux
 
 Use a Vulkan-capable Linux x86-64 machine, Godot 4.7+ and a Rust toolchain

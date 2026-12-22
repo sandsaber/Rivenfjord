@@ -17,6 +17,10 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 22 December 2026
 
+**Stage 8.8 prepares the macOS packages and checks recovery on two devices.**
+The [release report](RELEASE_88.md) lists the tested binaries, remaining
+gates and commands for both physics backends.
+
 **Stage 8.7 reduces Android frame drops and moves saves to a worker.**
 The [paired measurements](FRAMES_AND_SAVES.md) show 39.4 to 45.7 FPS
 on the A16 and 1,276 to 50 ms of server save work per collapse on the
@@ -141,10 +145,11 @@ cannot complete.
 | 8.5 | Sustained load and interrupted links | Repeat edits at the eight-peer cap, lose updates and reconnect to the current world. |
 | 8.6 | Edited world recovery | Kill the authority, load one complete generation, rejoin and split a restored group. |
 | 8.7 | A16 rendering and background saves | Compare real frame intervals and save costs, retain crash recovery and validate the previous format. |
+| 8.8 | Release rehearsal | Verify native archives, repeated collapses and recovery on the two live clients. |
 
 ### Next implementation checkpoint
 
-Run the release matrix below. Track the remaining A16 p99 intervals and
+Finish the [open release checks](RELEASE_88.md). Track the remaining A16 p99 intervals and
 local first motion separately from network playback. Retain the
 [frame comparison](FRAMES_AND_SAVES.md), [eight-peer test](CASTLE_STRESS.md),
 [crash recovery](CASTLE_RECOVERY.md) and live district regressions.

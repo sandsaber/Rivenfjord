@@ -24,7 +24,7 @@ explore a separate save.
 
 ## Find the fortress
 
-[Launch the Linux demo](demo.md#launch-on-linux). You can fly between the
+Launch the demo on [macOS](demo.md#launch-on-macos) or [Linux](demo.md#launch-on-linux). You can fly between the
 landmarks or use the number keys. Press **Esc** or **F1** to open the field guide and
 [choose a language](demo.md#language).
 
@@ -184,6 +184,9 @@ last saved tick and accepts another hit on the detached tower.
 On Galaxy A16 the share of frames over 25 ms fell from 28% to 12.2%
 in the networked collapse. The mobile presets reduce directional shadow
 range and water geometry.
+
+At five seconds the server stops mid-fall. Both clients reconnect
+to a new process at the saved tick.
 
 Within each object, Rust checks face-connected solid cells against anchors.
 Between objects, a directed graph links parts to their supports. Losing a

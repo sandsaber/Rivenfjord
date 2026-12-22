@@ -32,7 +32,7 @@ LIBRARY = "libvoxel_gdext.dylib" if sys.platform == "darwin" else "libvoxel_gdex
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", type=Path, default=ROOT / "demo",
-                        help="Checkout demo directory, extracted Rivenfjord folder or Linux demo ZIP")
+                        help="Checkout demo directory, extracted Rivenfjord folder or native demo ZIP")
     parser.add_argument("--library", type=Path, help="Override the packaged binary and skip Cargo")
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
     parser.add_argument("--runner", type=Path, help="Bash display wrapper accepting WIDTH HEIGHT DEMO [Godot args]")

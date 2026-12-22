@@ -1,0 +1,700 @@
+{
+  "date": "2026-12-22",
+  "native_revision": "9090e048163acc5c8220bc60cce4cafaabe4397d",
+  "mac_library_sha256": "a4bce5b381837573698851990a55fec29992d1fcf0c582f83626a0674d4c3087",
+  "mac_godot": "4.8",
+  "a16_godot": "4.7.1",
+  "workspace": {
+    "verify_steps": 19,
+    "skipped": "ThreadSanitizer",
+    "godot_smoke": 21,
+    "python": 205,
+    "standalone_jolt": 22,
+    "audit": [
+      "Cargo.lock",
+      "fuzz/Cargo.lock",
+      "voxel-jolt/Cargo.lock"
+    ],
+    "cargo test --locked --workspace": {
+      "passed": 3230,
+      "failed": 0,
+      "ignored": 6
+    },
+    "cargo test --locked -p voxel-gdext --features script-callbacks": {
+      "passed": 164,
+      "failed": 0,
+      "ignored": 0
+    },
+    "cargo test --locked --workspace --all-features": {
+      "passed": 3232,
+      "failed": 0,
+      "ignored": 6
+    },
+    "cargo test --locked -p voxel-gdext --test port_status": {
+      "passed": 10,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "archives": {
+    "Rivenfjord-macos-arm64-godot-physics.zip": "3fd91d2cde8b6100f867fe4190a07698daf678719f004bf879e2b1c44aa52fe3",
+    "Rivenfjord-macos-arm64.zip": "328b0c7fc0acd728eec187b6b84f7d432c74bc5aa76f1425df69fb4ca1033907",
+    "voxel-macos-arm64.zip": "25f4e816bef8f9acb8a10293b915af2de8caf86351a0b7c403aa55d33079ae45"
+  },
+  "motion": {
+    "jolt": {
+      "backend": "JoltPhysicsDirectSpaceState3D",
+      "package_checks": 32,
+      "ticks_per_run": 900,
+      "bodies": {
+        "footing": [
+          5,
+          5,
+          5
+        ],
+        "single": [
+          12,
+          12,
+          12
+        ],
+        "bridge": [
+          7,
+          7,
+          7
+        ],
+        "six": [
+          36,
+          36,
+          36
+        ],
+        "ten": [
+          60,
+          60,
+          60
+        ],
+        "cascade": [
+          40,
+          39,
+          40
+        ]
+      },
+      "restored": {
+        "low": 19,
+        "medium": 19,
+        "high": 19
+      },
+      "damage": true,
+      "district": {
+        "case": "cycles",
+        "passed": true,
+        "requested": 20
+      },
+      "failures": [
+        {
+          "case": "ten-2",
+          "passed": false,
+          "errors": [
+            "SaltStave0 unexplained upward step 0.1001 m > 0.10 m"
+          ],
+          "bodies": 60,
+          "body_metrics": {
+            "source": "SaltStave0",
+            "release_tick": 83,
+            "early_fall": 0.0584068298339844,
+            "early_rise": 0.000988006591796875,
+            "rise": 0.000988006591796875,
+            "unexplained_up": 0.100079774856567,
+            "ascent_speed": 2.34401798248291,
+            "fall": 45.8779163360596,
+            "missing_coverage_ticks": 51,
+            "fastest_ascent_tick": 955,
+            "worst_upward_tick": 733
+          }
+        }
+      ]
+    },
+    "godot": {
+      "backend": "GodotPhysicsDirectSpaceState3D",
+      "package_checks": 30,
+      "ticks_per_run": 900,
+      "bodies": {
+        "footing": [
+          5,
+          5,
+          5
+        ],
+        "single": [
+          12,
+          12,
+          12
+        ],
+        "bridge": [
+          7,
+          7,
+          7
+        ],
+        "six": [
+          36,
+          36,
+          36
+        ],
+        "ten": [
+          60,
+          60,
+          60
+        ],
+        "cascade": [
+          39,
+          40,
+          39
+        ]
+      },
+      "restored": {
+        "low": 22,
+        "medium": 22,
+        "high": 22
+      },
+      "damage": true,
+      "district": {
+        "case": "cycles",
+        "passed": true,
+        "requested": 20
+      },
+      "failures": [
+        {
+          "case": "six-3",
+          "passed": false,
+          "errors": [
+            "RavenGallery rose 1.0321 m above release > 0.25 m"
+          ],
+          "bodies": 36,
+          "body_metrics": {
+            "source": "RavenGallery",
+            "release_tick": 80,
+            "early_fall": 0.501560211181641,
+            "early_rise": 0.0,
+            "rise": 1.03213500976562,
+            "unexplained_up": 0.000491317113240561,
+            "ascent_speed": 3.60828495025635,
+            "fall": 21.1171197891235,
+            "missing_coverage_ticks": 0,
+            "fastest_ascent_tick": 497,
+            "worst_upward_tick": 496
+          }
+        }
+      ]
+    }
+  },
+  "cascade_rockfall": {
+    "minimum_travel_m": 1,
+    "first_package": {
+      "travel_m": 0.66558,
+      "passed": false
+    },
+    "probes": [
+      {
+        "travel_m": 3.26094,
+        "passed": true
+      },
+      {
+        "travel_m": 2.50986,
+        "passed": true
+      },
+      {
+        "travel_m": 12.91059,
+        "passed": true
+      },
+      {
+        "travel_m": 10.87612,
+        "passed": true
+      },
+      {
+        "travel_m": 0.34043,
+        "passed": false
+      }
+    ],
+    "repeat_package": {
+      "travel_m": 0.59965,
+      "passed": false
+    },
+    "isolated_package": {
+      "travel_m": 1.81287,
+      "passed": true
+    }
+  },
+  "soak": {
+    "rounds": 47,
+    "ticks": 36660,
+    "elapsed_ms": 611003.15,
+    "splits": 141,
+    "joins": 55,
+    "acks": 72292,
+    "frames": {
+      "Wall": 12221,
+      "Gallery": 12221,
+      "Spire": 12221,
+      "Observer": 12221,
+      "Gap": 11798,
+      "Return": 11610,
+      "Silent": 12221,
+      "Stall": 0
+    },
+    "rejoin_count": 47,
+    "gap_recovery_ticks": [
+      27,
+      27,
+      27
+    ],
+    "percentiles": [
+      50,
+      95,
+      100
+    ],
+    "work_ms": [
+      0.4,
+      0.8,
+      27.3
+    ],
+    "completion_lag_ms": [
+      1.7,
+      2.9,
+      37.1
+    ],
+    "work_over_budget": 1,
+    "completion_over_budget": 3,
+    "slowest_completion_tick": 27393,
+    "late_ticks": [
+      27361,
+      27393,
+      27394
+    ],
+    "rss_kib": {
+      "samples": 305,
+      "window": 30,
+      "peak": 96944,
+      "after_warmup": 87568.0,
+      "final": 87584.0
+    },
+    "outputs": {
+      "Return": {
+        "bytes": 20496899,
+        "sent": 11610,
+        "superseded": 0,
+        "peak_bytes": 28821,
+        "expired": 0
+      },
+      "Wall": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13545,
+        "expired": 0
+      },
+      "Gallery": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13487,
+        "expired": 0
+      },
+      "Spire": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13429,
+        "expired": 0
+      },
+      "Observer": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 0
+      },
+      "Gap": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 296
+      },
+      "Silent": {
+        "bytes": 20392738,
+        "sent": 12221,
+        "superseded": 0,
+        "peak_bytes": 13419,
+        "expired": 12093
+      },
+      "Stall": {
+        "bytes": 810044,
+        "sent": 506,
+        "superseded": 11714,
+        "peak_bytes": 13419,
+        "expired": 379
+      }
+    }
+  },
+  "devices": {
+    "ack_ms_percentiles": [
+      50,
+      95,
+      100
+    ],
+    "rounds": 20,
+    "elapsed_ms": 260000.78,
+    "splits": 60,
+    "reference_ticks": 5201,
+    "final_crc32c": "04b2f554",
+    "Mac": {
+      "acks": 4689,
+      "reconnect_ticks": [
+        352,
+        1132,
+        1916,
+        2691,
+        3474,
+        4255,
+        5030,
+        5813,
+        6595,
+        7370,
+        8152,
+        8933,
+        9716,
+        10491,
+        11273,
+        12057,
+        12831,
+        13614,
+        14395,
+        15170
+      ],
+      "ack_ms": [
+        219.1,
+        467.7,
+        963.4
+      ]
+    },
+    "A16": {
+      "acks": 4572,
+      "reconnect_ticks": [
+        431,
+        1214,
+        1996,
+        2770,
+        3554,
+        4335,
+        5117,
+        5892,
+        6675,
+        7457,
+        8231,
+        9014,
+        9796,
+        10570,
+        11352,
+        12136,
+        12910,
+        13693,
+        14474,
+        15258
+      ],
+      "ack_ms": [
+        233.7,
+        480.0,
+        967.4
+      ]
+    }
+  },
+  "crash": {
+    "joined": {
+      "Mac": 0,
+      "A16": 0
+    },
+    "restore_tick": 300,
+    "world": {
+      "world": "1797897553255118",
+      "tick": "300",
+      "revision": "2",
+      "bodies": "27",
+      "terrain": "700",
+      "terrain_crc": "453877ea",
+      "visual_crc": "d0233546",
+      "layout": "99b2c8da",
+      "state": "2fd32974",
+      "damage": "3ba67ac7",
+      "strikes": "24"
+    },
+    "epochs": [
+      "1797897553308",
+      "1797897577464"
+    ],
+    "before": {
+      "shared": 104,
+      "last": {
+        "Mac": 312,
+        "A16": 309
+      }
+    },
+    "after": {
+      "shared": 161,
+      "last": {
+        "Mac": 780,
+        "A16": 780
+      }
+    },
+    "restored_crc32c": "7bfa40ec",
+    "final_crc32c": "79d82129",
+    "processes": {
+      "killed_pid": 68531,
+      "exit_code": -9,
+      "new_pid": 68691,
+      "listen_after_ms": 1251.4
+    }
+  },
+  "video": {
+    "sha256": "f8014fc21dc8fe7cbd923881080b6e375cc495c283356337aa0da4e31379cf12",
+    "size": [
+      1920,
+      1080
+    ],
+    "fps": 30,
+    "frames": 473,
+    "source_frames": {
+      "Mac": 452,
+      "A16": 205
+    }
+  },
+  "display": {
+    "adapter": "Apple M5 Pro (Apple9)",
+    "viewport": "(1920, 1080)",
+    "godot": "4.8-stable (official)",
+    "cap": 60,
+    "profile": "medium",
+    "desktop_locked_at_first_trial": true,
+    "qualification": "functional only",
+    "duration_seconds": 6,
+    "warm_up_seconds": 1
+  },
+  "rendered": {
+    "percentiles": [
+      50,
+      95,
+      99,
+      99.9,
+      100
+    ],
+    "trials": [
+      {
+        "case": "collapse",
+        "repeat": 1,
+        "frames": 459,
+        "gpu_samples": 459,
+        "fps": 59.99,
+        "frame_ms": [
+          16.663,
+          17.763,
+          20.441,
+          24.366,
+          24.366
+        ],
+        "passed": true
+      },
+      {
+        "case": "collapse",
+        "repeat": 2,
+        "frames": 457,
+        "gpu_samples": 457,
+        "fps": 59.99,
+        "frame_ms": [
+          16.645,
+          17.793,
+          19.143,
+          23.699,
+          23.699
+        ],
+        "passed": true
+      },
+      {
+        "case": "collapse",
+        "repeat": 3,
+        "frames": 458,
+        "gpu_samples": 458,
+        "fps": 59.98,
+        "frame_ms": [
+          16.648,
+          17.876,
+          19.592,
+          23.882,
+          23.882
+        ],
+        "passed": true
+      },
+      {
+        "case": "debris",
+        "repeat": 1,
+        "frames": 368,
+        "gpu_samples": 368,
+        "fps": 59.98,
+        "frame_ms": [
+          16.68,
+          17.515,
+          19.179,
+          23.835,
+          23.835
+        ],
+        "passed": true
+      },
+      {
+        "case": "debris",
+        "repeat": 2,
+        "frames": 370,
+        "gpu_samples": 370,
+        "fps": 59.98,
+        "frame_ms": [
+          16.677,
+          17.515,
+          18.94,
+          23.394,
+          23.394
+        ],
+        "passed": true
+      },
+      {
+        "case": "debris",
+        "repeat": 3,
+        "frames": 370,
+        "gpu_samples": 370,
+        "fps": 59.98,
+        "frame_ms": [
+          16.658,
+          17.547,
+          19.076,
+          23.435,
+          23.435
+        ],
+        "passed": true
+      },
+      {
+        "case": "edit",
+        "repeat": 1,
+        "frames": 361,
+        "gpu_samples": 361,
+        "fps": 59.99,
+        "frame_ms": [
+          16.684,
+          18.904,
+          19.263,
+          19.6,
+          19.6
+        ],
+        "passed": true,
+        "edit_to_next_frame_ms": {
+          "n": 104,
+          "p50_p95_p99_p999_max": [
+            33.279,
+            34.019,
+            34.296,
+            34.389,
+            34.389
+          ]
+        }
+      },
+      {
+        "case": "edit",
+        "repeat": 2,
+        "frames": 360,
+        "gpu_samples": 360,
+        "fps": 60.0,
+        "frame_ms": [
+          16.686,
+          19.047,
+          19.458,
+          20.656,
+          20.656
+        ],
+        "passed": true,
+        "edit_to_next_frame_ms": {
+          "n": 102,
+          "p50_p95_p99_p999_max": [
+            33.288,
+            33.841,
+            34.162,
+            34.185,
+            34.185
+          ]
+        }
+      },
+      {
+        "case": "edit",
+        "repeat": 3,
+        "frames": 361,
+        "gpu_samples": 361,
+        "fps": 60.0,
+        "frame_ms": [
+          16.693,
+          18.834,
+          19.538,
+          20.207,
+          20.207
+        ],
+        "passed": true,
+        "edit_to_next_frame_ms": {
+          "n": 102,
+          "p50_p95_p99_p999_max": [
+            33.276,
+            33.546,
+            34.136,
+            34.198,
+            34.198
+          ]
+        }
+      },
+      {
+        "case": "save",
+        "repeat": 1,
+        "frames": 369,
+        "gpu_samples": 369,
+        "fps": 60.0,
+        "frame_ms": [
+          16.663,
+          17.126,
+          17.58,
+          17.738,
+          17.738
+        ],
+        "passed": true
+      },
+      {
+        "case": "save",
+        "repeat": 2,
+        "frames": 364,
+        "gpu_samples": 364,
+        "fps": 60.01,
+        "frame_ms": [
+          16.696,
+          17.478,
+          17.59,
+          17.714,
+          17.714
+        ],
+        "passed": true
+      },
+      {
+        "case": "save",
+        "repeat": 3,
+        "frames": 361,
+        "gpu_samples": 361,
+        "fps": 60.01,
+        "frame_ms": [
+          16.684,
+          17.246,
+          17.718,
+          17.78,
+          17.78
+        ],
+        "passed": true
+      }
+    ]
+  }
+}

@@ -149,11 +149,37 @@ func _wait(condition: Callable) -> bool:
 	return false
 
 
-func _spawn() -> bool:
+func _check_restored_bodies(saved_bodies: Array) -> void:
+	var live := {}
+	for body in world.fortress.debris.members():
+		var record: Dictionary = body.snapshot()
+		var key := [record.source_id, record.delta, int(record.generation), record.impact_hull]
+		live[key] = int(live.get(key, 0)) + 1
+	var matched := 0
+	for record in saved_bodies:
+		var key := [record.source_id, record.delta, int(record.generation), record.impact_hull]
+		if live.get(key, 0) > 0:
+			matched += 1
+			live[key] -= 1
+	_report.matched_saved_bodies = matched
+	_check(matched == saved_bodies.size() and matched == world.fortress.debris.members().size(),
+		"all saved fragment records have matching live debris")
+
+
+func _spawn(saved_bodies: Array = []) -> bool:
 	world = World.instantiate()
 	world.set_meta("test_directory", _folder)
 	world.fortress.failed.connect(func(reason: String): _district_errors.append(reason))
 	add_child(world)
+	if not saved_bodies.is_empty():
+		# The district publishes the whole batch in _process. Inspect it before
+		# the next physics step can split a saved piece while terrain loads.
+		var deadline := Time.get_ticks_msec() + TIMEOUT_MSEC
+		while not world.fortress.can_edit():
+			if Time.get_ticks_msec() >= deadline:
+				return _check(false, "saved district published before timeout")
+			await get_tree().physics_frame
+		_check_restored_bodies(saved_bodies)
 	return _check(await _wait(func(): return world.playing), "playable world entered")
 
 
@@ -302,11 +328,13 @@ func _exercise() -> bool:
 	var saved_bodies: Array = world.journal.fortress.bodies
 	var raven_samples: int = world.fortress.actor("Raven").solid_count()
 	_report.saved_bodies = saved_bodies.size()
+	if not _check(not saved_bodies.is_empty(), "checkpoint includes physical debris"):
+		return false
 	_tracking = false
 	world.queue_free()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if not await _spawn():
+	if not await _spawn(saved_bodies):
 		return false
 	if not _check(world.archive.serial == saved_serial and world.archive.error.is_empty() \
 		and world.archive.cuts.size() == 2 and world.explorer.camera.global_position.distance_to(saved_pose) < .01,
@@ -315,27 +343,13 @@ func _exercise() -> bool:
 	if not _check(await _wait(func(): return _ground_ready() and world.fortress.can_edit() and not world.fortress.is_busy()),
 		"saved meshes and colliders published after reload"):
 		return false
-	# A resumed physics body may have fallen further. The source, volume delta,
-	# generation and hull record identify an actual saved piece independent of pose.
-	var live := {}
-	for body in world.fortress.debris.members():
-		var record: Dictionary = body.snapshot()
-		var key := [record.source_id, record.delta, int(record.generation), record.impact_hull]
-		live[key] = int(live.get(key, 0)) + 1
-	var matched := 0
-	for record in saved_bodies:
-		var key := [record.source_id, record.delta, int(record.generation), record.impact_hull]
-		if live.get(key, 0) > 0:
-			matched += 1
-			live[key] -= 1
-	_report.matched_saved_bodies = matched
-	_check(saved_bodies.size() > 0 and matched == saved_bodies.size(), "all saved fragment records have matching live debris")
 	var restored_sdf: float = world.tool.get_voxel_f(SAMPLE)
 	var restored_y := _ground_height()
 	_report.ground.restored_sdf = restored_sdf
 	_report.ground.restored_y = restored_y
 	return _check(absf(restored_sdf - ready_sdf) < .001 and absf(restored_y - _report.ground.repair_y) < .01 \
-		and world.fortress.actor("Span1").solid_count() == 0 and world.fortress.actor("Raven").solid_count() == raven_samples,
+		and world.fortress.actor("Span1").solid_count() == 0 and world.fortress.actor("Raven").solid_count() == raven_samples \
+		and world.fortress.debris.active_count() > 0,
 		"reloaded terrain SDF, physics ray, detached span and physical debris agree with the checkpoint")
 
 

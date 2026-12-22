@@ -75,6 +75,8 @@ sustained load, including real TCP disconnects on a controlled local link.
 after a server crash and accepts new hits on the recovered groups.
 [Stage 8.7](rust/docs/FRAMES_AND_SAVES.md) measures mobile rendering and
 moves dynamic checkpoints to a background writer.
+[Stage 8.8](rust/docs/RELEASE_88.md) tests the macOS packages, repeats
+the eight-client session and records recovery with background saves.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.

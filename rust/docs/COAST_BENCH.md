@@ -11,7 +11,7 @@ before running on a shared desktop. A private compositor still uses the
 same physical GPU. Investigate any system resets before applying more
 load to the affected machine.
 
-On macOS use Python 3.14 with `os.waitid` and a checkout build. The runner
+On macOS use Python 3.14 with `os.waitid` and a checkout build or native demo ZIP. The runner
 loads the release `.dylib`, checks process groups with `ps`, and gives Godot
 a fresh home directory per trial. Keep the primary display awake. Each rendered
 trial checks the display before launch, during the run and after exit. On

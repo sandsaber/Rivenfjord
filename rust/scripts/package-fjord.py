@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a playable Linux demo and verify the actual ZIP in fresh Godot processes."""
+"""Build a playable Linux or macOS demo and verify the actual ZIP in fresh Godot processes."""
 import argparse
 import hashlib
 import importlib.util
@@ -16,7 +16,15 @@ from coast_process import extract
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "demo"
-LIBRARY = "libvoxel_gdext.so"
+
+
+def host_package(system, machine):
+    """Match the native library and platform selectors in demo/voxel.gdextension."""
+    if system == "Darwin" and machine in ("arm64", "x86_64"):
+        return f"macos-{machine}", "libvoxel_gdext.dylib"
+    if system == "Linux" and machine in ("x86_64", "aarch64", "arm64"):
+        return f"linux-{machine}", "libvoxel_gdext.so"
+    raise SystemExit(f"Unsupported Shattered Coast host: {system}/{machine}")
 
 
 def limit_output_file():
@@ -59,6 +67,10 @@ def verify(archive, jolt=False):
             (["--fixed-fps", "60", "--script", "res://tools/tower_interior_check.gd"], "TOWER INTERIORS PASS"),
             (["--script", "res://tools/checkpoint_check.gd"], "CHECKPOINT PASS"),
             (["--script", "res://tools/checkpoint_check.gd", "--", "--short-write"], "CHECKPOINT PASS"),
+            (["--script", "res://tools/castle_replica_check.gd"], "REPLICA PASS"),
+            (["--script", "res://tools/quality_check.gd"], "QUALITY PASS"),
+            (["--max-fps", "60", "--script", "res://tools/world_interaction_check.gd", "--",
+              "--profile=high"], "WORLD INTERACTION PASS"),
             (["--script", "res://tools/coverage_check.gd"], "COVERAGE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--write"], "DISTRICT WRITE PASS"),
             (["--script", "res://tools/district_check.gd", "--", "--read"], "DISTRICT READ PASS"),
@@ -68,10 +80,14 @@ def verify(archive, jolt=False):
                      "--script", "res://tools/rockfall.gd"]
             probes.append((movie, "ROCKFALL PASS"))
             probes.append(([*movie, "--", "--cascade"], "ROCKFALL PASS"))
+        # macOS uses ~/Library/Application Support. Both halves of a save
+        # test must see the same isolated home, including on first launch.
+        home = path / "home"
+        home.mkdir()
         for args, marker in probes:
             result = subprocess.run(
                 ["bash", "start.sh", "--headless", *args],
-                cwd=path / "Rivenfjord", env={**os.environ, "XDG_DATA_HOME": str(path / "saves")},
+                cwd=path / "Rivenfjord", env={**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(path / "saves")},
                 preexec_fn=limit_output_file if "--short-write" in args else None,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60, check=False,
             )
@@ -82,6 +98,7 @@ def verify(archive, jolt=False):
             backend = "JoltPhysicsDirectSpaceState3D" if jolt else "GodotPhysicsDirectSpaceState3D"
             if marker == "COVERAGE PASS" and backend not in result.stdout:
                 raise SystemExit(f"Packaged demo did not start {backend}")
+        print(f"Verified {len(probes)} packaged checks with {backend}")
 
 
 def physics_settings(settings: bytes, jolt: bool) -> bytes:
@@ -101,24 +118,23 @@ def main():
     backend.add_argument("--godot-physics", action="store_true", help="Build a separate Godot Physics comparison archive")
     args = parser.parse_args()
     use_jolt = not args.godot_physics
-    if platform.system() != "Linux":
-        raise SystemExit("This launcher targets a Linux host.")
+    host, library = host_package(platform.system(), platform.machine())
     spec = importlib.util.spec_from_file_location("desktop", ROOT / "scripts/package-desktop.py")
     desktop = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(desktop)
     subprocess.run(["cargo", "build", "--release", "--locked", "-p", "voxel-gdext"], cwd=ROOT, check=True)
-    lib = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / LIBRARY
+    lib = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release" / library
     (DEMO / "bin").mkdir(exist_ok=True)
     # Replace atomically so an already-running editor can keep its own mapping.
     with tempfile.NamedTemporaryFile(dir=DEMO / "bin", delete=False) as out:
         with lib.open("rb") as source:
             shutil.copyfileobj(source, out)
     Path(out.name).chmod(0o755)
-    Path(out.name).replace(DEMO / "bin" / LIBRARY)
+    Path(out.name).replace(DEMO / "bin" / library)
     target = ROOT / "target/packages"
     target.mkdir(parents=True, exist_ok=True)
     suffix = "-godot-physics" if args.godot_physics else ("-jolt" if args.jolt else "")
-    name = f"Rivenfjord-linux-{platform.machine()}{suffix}.zip"
+    name = f"Rivenfjord-{host}{suffix}.zip"
     with tempfile.TemporaryDirectory(dir=target) as directory:
         archive = Path(directory) / name
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
@@ -134,7 +150,7 @@ def main():
                 else:
                     package.write(file, target_file)
             package.write(ROOT / "scripts/capture-rockfall.gd", "Rivenfjord/tools/rockfall.gd")
-            package.write(lib, "Rivenfjord/bin/" + LIBRARY)
+            package.write(lib, "Rivenfjord/bin/" + library)
             package.write(ROOT.parent / "LICENSE.md", "Rivenfjord/LICENSE.md")
             package.write(ROOT.parent / "CREDITS.md", "Rivenfjord/CREDITS.md")
             package.writestr("Rivenfjord/THIRD_PARTY.txt", desktop.dependency_notices([]))

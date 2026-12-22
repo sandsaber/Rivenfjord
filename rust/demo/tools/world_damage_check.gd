@@ -74,7 +74,9 @@ func _contacts() -> void:
 			continue
 		if body.source_id == CARGO and (not target or body.mass > target.mass):
 			target = body
-		elif body.source_id != CARGO and (not missile or body.mass > missile.mass):
+		# The lintel and copper cap can also fall. Keep the projectile
+		# independent of which other supports failed in this run.
+		elif body.source_id == "YardPostW" and (not missile or body.mass > missile.mass):
 			missile = body
 	if not missile or not target:
 		_check(false, "Missing collision pair")
@@ -108,6 +110,15 @@ func _contacts() -> void:
 		await physics_frame
 	_check(missile.spent and world.archive.cuts.size() == cuts + 1, "Expected exactly one ground impact")
 	print("SECONDARY ", before[2].size(), " -> ", after[2].size(), " ground cuts ", world.archive.cuts.size() - cuts)
+
+
+func _post_samples(post) -> int:
+	# Losing the other support can break a post without burning any wood.
+	var samples: int = post.solid_count()
+	for body in world.fortress.debris.members():
+		if body.source_id == post.debris_source_id:
+			samples += body.volume.solid_count()
+	return samples
 
 
 func _run() -> void:
@@ -193,11 +204,17 @@ func _run() -> void:
 	_check(world.expose_wood(hit, 1.4, false, true), "Cannot ignite dry wood")
 	await _idle()
 	var before_fire: int = west.initial_solid_count
+	var spread := false
 	for i in 200:
 		await physics_frame
+		if district.fire.active.has("YardPostE"):
+			spread = true
 	await _idle()
-	print("BURN ", before_fire, " -> ", west.solid_count(), " saved ", post.solid_count(), "/", count)
-	_check(district.fire.active.is_empty() and west.solid_count() < before_fire and post.solid_count() == count, "Fire crossed or failed to consume the post")
+	var dry := _post_samples(west)
+	var wet := _post_samples(post)
+	print("BURN ", before_fire, " -> ", dry, " saved ", wet, "/", count)
+	_check(not spread and district.fire.active.is_empty(), "Fire spread or failed to burn out")
+	_check(dry < before_fire and wet == count, "Expected material loss only on the dry post")
 	var ball := Vector3i(6, 18, 8)
 	world.tool.mode = VoxelTool.MODE_ADD
 	world.tool.do_sphere(Vector3(ball), 1.85)

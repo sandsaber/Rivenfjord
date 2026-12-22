@@ -857,32 +857,29 @@ func _waited_strokes() -> void:
 	# The wait is twice the last meshing and a millisecond, inside the budget.
 	var allowed := mini(int(before.mesh_us) * 2 + 1000, budget - actor.apply_budget_us)
 	var seen := _changed
-	actor.stroke(0, Vector3(3, 2.6, 1), Vector3(4, 0.3, 0.4), 1)
-	var after: Dictionary = actor.stats()
-	if int(after.mesh_us) <= allowed:
-		_ok(_changed == seen + 1 and int(after.tiles) >= 2,
-				"A mesh of %d us was not published in its stroke, allowed to wait %d: %s" % [after.mesh_us, allowed, after])
-	else:
-		print("fracture_check: the second mesh took %d us, more than the %d us the stroke may wait" % [after.mesh_us, allowed])
+	# Until the worker returns, stats().mesh_us still describes the previous
+	# stroke. Measure the wait on the calling thread, including queue time.
+	var started := Time.get_ticks_usec()
+	var accepted := actor.stroke(0, Vector3(3, 2.6, 1), Vector3(4, 0.3, 0.4), 1)
+	var elapsed := Time.get_ticks_usec() - started
+	_ok(accepted and (_changed == seen + 1 or (actor.is_busy() and elapsed >= allowed)),
+			"Warm stroke returned after %d us without publishing or waiting %d us" % [elapsed, allowed])
 	await _wait(actor)
-	# Cold under the cap: the preparation and the mesh both come in the stroke.
-	# Both jobs may take the spare time beside the smallest publication.
+	_ok(_changed == seen + 1 and int(actor.stats().tiles) >= 2, "Warm stroke must publish its tiles exactly once")
+	# Give the cold stroke a fresh frame so the warm stroke cannot consume its budget.
+	await process_frame
 	var cold := _actor()
 	cold.tiles_per_frame = 1
 	_ok(cold.setup(source), "Setup of the second actor failed %s" % [_errors])
-	budget = Fracture.stroke_budget_us()
+	allowed = Fracture.stroke_budget_us() - cold.apply_budget_us
 	seen = _changed
-	cold.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1)
-	var stats: Dictionary = cold.stats()
-	var waited: int = budget - cold.apply_budget_us
-	if int(stats.prepare_us) <= waited and int(stats.mesh_us) <= waited:
-		_ok(_changed == seen + 1 and int(stats.tiles) >= 2,
-				"A cold stroke of %d and %d us did not publish in its stroke, allowed to wait %d: %s" % [
-					int(stats.prepare_us), int(stats.mesh_us), waited, stats])
-	else:
-		print("fracture_check: the cold stroke took %d and %d us, more than the %d us it may wait" % [
-			int(stats.prepare_us), int(stats.mesh_us), waited])
+	started = Time.get_ticks_usec()
+	accepted = cold.stroke(0, Vector3(3, 1.5, 1), Vector3(4, 0.4, 0.4), 1)
+	elapsed = Time.get_ticks_usec() - started
+	_ok(accepted and (_changed == seen + 1 or (cold.is_busy() and elapsed >= allowed)),
+			"Cold stroke returned after %d us without publishing or waiting %d us" % [elapsed, allowed])
 	await _wait(cold)
+	_ok(_changed == seen + 1 and int(cold.stats().tiles) >= 2, "Cold stroke must publish its tiles exactly once")
 	_ok(_errors.is_empty() and not actor.is_busy() and not cold.is_busy() and Fracture._publishing == publishing,
 			"A waited stroke left work, an error or a count behind: %s %d" % [_errors, Fracture._publishing])
 	Engine.max_fps = max_fps

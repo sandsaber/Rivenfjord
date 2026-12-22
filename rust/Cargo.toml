@@ -39,3 +39,6 @@ opt-level = 1  # slightly faster dev builds for compute code
 # byte for byte the published one, and is not formatted with the workspace.
 [patch.crates-io]
 fastnoise-lite = { path = "vendor/fastnoise-lite" }
+# Parry 0.31 requires rstar 0.13. Pin the upstream heapless 0.9 update
+# until Parry accepts rstar 0.14 or 0.13 gets a patched release.
+rstar = { git = "https://github.com/georust/rstar.git", rev = "d2fdf356570eb56b4d4614c3e285030a79f74b9f" }

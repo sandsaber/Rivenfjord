@@ -49,6 +49,13 @@ background thread writes dynamic checkpoints. It waits for the writer
 before publishing a split. The [frame report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/FRAMES_AND_SAVES.md)
 separates video capture overhead from measurements on both devices.
 
+In the release rehearsal both
+clients resume at tick 300 with background saves enabled. The next hit
+splits the recovered tower. In a separate 20-round session each device
+reconnected 20 times and finished at tick 15,600 with the same checksum.
+See the [release checks](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/RELEASE_88.md)
+for the simulated link faults and remaining test coverage.
+
 ## The rules
 
 1. **Apply edits on the server.** Clients send game actions. The server
