@@ -112,6 +112,20 @@ func build(art, live := false, multi := false, drift := false) -> void:
 		_build_cargo()
 
 
+# Close the sight lines at the edges of the cutaway when the exterior
+# is culled. These three static faces replace the distant masonry only.
+func cutaway_walls() -> Node3D:
+	var walls := Node3D.new()
+	walls.visible = false
+	add_child(walls)
+	# Overlap the jambs behind the opening. The near plane slices through
+	# the front corners as the camera pans on a wide phone display.
+	for side in [-1,1]:
+		_box(walls,Vector3(side*7.,2.4,-.65),Vector3(8.,12.,.5),"granite")
+	_box(walls,Vector3(0,4.7,-4.1),Vector3(8.4,4.,.3),"granite")
+	return walls
+
+
 func _build_cargo() -> void:
 	var chest := _box(self,Vector3.ZERO,Vector3(.88,.72,.76),"oak")
 	_box(chest,Vector3(0,.27,0),Vector3(.91,.18,.79),"pine")

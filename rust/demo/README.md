@@ -153,6 +153,12 @@ while water enters the room. See the [paired trials](../docs/SLUICE.md).
 
 ## Play the castle and cellar
 
+[Compare the graphics profiles](../docs/LIVE_GRAPHICS.md) on the Mac,
+Galaxy A16 and Galaxy S26 Ultra. The castle client accepts
+`--profile=auto`, `--profile=low`, `--profile=medium` and `--profile=high`.
+On Android the live low profile skips exterior objects while the camera
+is fully inside the cellar.
+
 [Try the floating cargo scene](../docs/LIVE_DRIFT.md#play-and-reproduce-from-rust).
 Break the east wall to drop a beam and two masonry blocks into the water.
 
@@ -187,12 +193,12 @@ adb install rivenfjord-demo.apk
 ```
 
 A release export takes a keystore in the preset. The screen is landscape.
-Android reports no memory to the game, so the threads of the device and its
-adapter decide its profile: a phone of eight threads takes `medium`. The
-demo has no touch controls: a phone shows the world and the routes of its
-menu, and a keyboard and mouse played through it. A device takes no command
-line; to measure it, use the
-[Android runner](../docs/COAST_BENCH.md#android).
+The tested phones report no memory size. The offline demo normally chooses
+`medium` for an eight-thread mobile GPU. On the tested SM-S948B with Adreno
+840, both the offline demo and the live castle choose `high`. Other Android
+castle clients default to `low`. The offline demo needs a keyboard and mouse
+for play. The live castle has touch controls. Use the
+[Android runner](../docs/COAST_BENCH.md#android) for offline measurements.
 
 ## Explore and edit
 

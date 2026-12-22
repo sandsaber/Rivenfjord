@@ -29,6 +29,8 @@ def main():
     water.add_argument("--flood", action="store_true")
     water.add_argument("--breaches", action="store_true")
     water.add_argument("--drift", action="store_true")
+    parser.add_argument("--profile",choices=["auto","low","medium","high"],default="auto")
+    parser.add_argument("--reference-room",action="store_true",help="Keep drawing the exterior for the low-profile control")
     parser.add_argument("--trio", action="store_true")
     parser.add_argument("--peer", choices=["A16","S26"],default="A16")
     parser.add_argument("--record", action="store_true")
@@ -61,6 +63,10 @@ def main():
         preset.write_text(config)
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
         extra = ["--peer="+args.peer]
+        if args.reference_room:
+            extra.append("--reference-room")
+        if args.profile != "auto":
+            extra.append("--profile="+args.profile)
         if args.drift:
             extra.append("--drift")
             if args.trio:

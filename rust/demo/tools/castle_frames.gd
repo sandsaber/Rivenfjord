@@ -7,6 +7,7 @@ var gaps := PackedFloat64Array()
 var draws := PackedInt32Array()
 var shadow_draws := PackedInt32Array()
 var primitives := PackedInt32Array()
+var cellar_start := -1
 var previous_draw := 0
 var previous_snapshot := 0
 var max_gap := 0.
@@ -30,6 +31,8 @@ func draw(viewport: Viewport, tick: int, end: int) -> void:
 		return
 	var now := Time.get_ticks_usec()
 	if previous_draw:
+		if tick >= 252 and cellar_start < 0:
+			cellar_start = intervals.size()
 		intervals.append((now - previous_draw) * .001)
 		draws.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 		shadow_draws.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
@@ -44,11 +47,25 @@ func draw(viewport: Viewport, tick: int, end: int) -> void:
 			slow[0] += int(ms > 25)
 			slow[1] += int(ms > 33.34)
 			slow[2] += int(ms > 50)
-		var result := {"variant":variant, "frames":intervals.size(), "start_ms":_ready_ms,
+		var phases := {}
+		if variant == "drift" and cellar_start > 0:
+			phases["castle"] = _phase(0,cellar_start)
+			phases["cellar"] = _phase(cellar_start,intervals.size())
+		var result := {"phases":phases,"variant":variant, "frames":intervals.size(), "start_ms":_ready_ms,
 			"elapsed_ms":roundi(elapsed), "fps":snappedf(intervals.size() * 1000. / elapsed, .1),
 			"frame_ms":_stats(intervals), "over":slow, "gap_ms":_stats(gaps),
 			"draw_calls":_stats(draws), "shadow_calls":_stats(shadow_draws), "primitives":_stats(primitives)}
 		print("CASTLE PERF ", JSON.stringify(result))
+
+
+func _phase(first: int, end: int) -> Dictionary:
+	var times := intervals.slice(first,end)
+	var total := 0.
+	for ms in times:
+		total += ms
+	return {"fps":snappedf(times.size()*1000./total,.1), "frame_ms":_stats(times),
+		"draws":_stats(draws.slice(first,end))[0], "shadows":_stats(shadow_draws.slice(first,end))[0],
+		"primitives":_stats(primitives.slice(first,end))[0]}
 
 
 func _stats(values) -> Array:

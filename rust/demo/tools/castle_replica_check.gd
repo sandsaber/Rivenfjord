@@ -197,6 +197,33 @@ func _drift() -> void:
 	_check(replica._water(packet,true,table).is_empty(), "dry displacement")
 
 
+func _room_return() -> void:
+	var client = preload("res://tools/castle_client.gd").new()
+	var camera := Camera3D.new()
+	camera.far = 600.
+	var exterior := [Node3D.new(), Node3D.new(), Node3D.new(), Node3D.new()]
+	client.world = {"explorer":{"camera":camera}, "atmosphere":{"water":exterior[0]},
+		"fortress":exterior[1], "flora":exterior[2]}
+	client.nodes = {"Wall":exterior[3]}
+	client.cutaway = Node3D.new()
+	client.cutaway.visible = false
+	client.exterior_far = camera.far
+	client.replica.tick = 3
+	client._room_visibility(true)
+	_check(not client.room_only and camera.far == 600., "unchanged reference view")
+	client.optimized_room = true
+	client._room_visibility(true)
+	_check(camera.far == 19. and client.cutaway.visible and exterior.all(func(node): return not node.visible), "hide exterior")
+	client._room_visibility(false)
+	_check(camera.far == 600. and not client.cutaway.visible and exterior.all(func(node): return node.visible), "restore live exterior")
+	for node in exterior:
+		node.free()
+	camera.free()
+	client.cutaway.free()
+	client.overlay.free() # The fixture never enters the tree to attach its HUD.
+	client.free()
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -206,6 +233,7 @@ func _run() -> void:
 	_flood()
 	_breaches()
 	_drift()
+	_room_return()
 	var replica := Replica.new()
 	var member := {"id":5, "generation":1, "offset":[2,0,0], "rotation":ROTATION}
 	var owner := {"key":{"id":1, "generation":2}, "position":[0,0,0], "rotation":ROTATION, "members":[member]}

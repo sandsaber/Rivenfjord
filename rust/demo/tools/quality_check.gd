@@ -325,6 +325,14 @@ func _run() -> void:
 		var profile: String = Quality.classify(row[0], row[1], row[2])
 		print("QUALITY classify threads=%d memory_mb=%s adapter=[%s] -> %s" % [row[0], row[1], row[2], profile])
 		_check(profile == row[3], "classify(%s) gave %s, not %s" % [row, profile, row[3]])
+	var ultra := "Adreno (TM) 840"
+	_check(Quality.castle_profile("auto",true,"SM-S948B",ultra) == "high", "S26 Ultra high")
+	_check(Quality.castle_profile("auto",true,"SM-A166B","Mali-G68") == "low", "A16 low")
+	_check(Quality.castle_profile("auto",true,"SM-S948B","SwiftShader") == "low", "GPU mismatch")
+	_check(Quality.castle_profile("auto",true,"other",ultra) == "low", "unknown phone")
+	_check(Quality.castle_profile("auto",false,"","") == "high", "castle desktop")
+	for choice in Quality.PROFILES:
+		_check(Quality.castle_profile(choice,true,"SM-S948B",ultra) == choice, "explicit " + choice)
 	_read_back()
 	_check(Quality.from_arguments([]) == "auto"
 		and Quality.from_arguments(PackedStringArray(["--threads=4", "--profile=low"])) == "low"

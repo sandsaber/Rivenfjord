@@ -37,6 +37,10 @@ The chart follows the latest tick common to the three panels. Across
 was 6 at the median, 9 at p95 and 12 at maximum. This includes rendering,
 JPEG encoding and USB transfer. Compare checksums at equal ticks.
 
+[Stage 10.3](LIVE_GRAPHICS.md) changes the live graphics defaults. To use
+the original rendering settings with the current Android exporter, add
+`--profile low --reference-room` to both APK builds.
+
 ## Rendering without capture
 
 A separate 13-second run measured intervals between completed draws.

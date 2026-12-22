@@ -102,6 +102,8 @@ one Jolt server. Mac and Galaxy A16 clients matched on all 261 updates.
 heights. Both clients saw the upper jet stop as the reservoir drained.
 [Stage 10.2](rust/docs/LIVE_DRIFT.md) adds six Jolt bodies in the cellar.
 Timber floats, masonry sinks and the displaced volume raises the waterline.
+[Stage 10.3](rust/docs/LIVE_GRAPHICS.md) selects high quality on the tested
+Galaxy S26 Ultra and limits exterior rendering in the A16 cellar view.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

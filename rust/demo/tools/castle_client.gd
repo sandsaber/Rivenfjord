@@ -1,5 +1,10 @@
 extends Node
 ## Opt-in two-player castle fixture. The app supplies art and input only.
+const Quality = preload("res://quality.gd")
+var cutaway: Node3D
+var room_only := false
+var exterior_far := 0.
+var optimized_room := false
 const Frames = preload("res://tools/castle_frames.gd")
 var probe: Frames
 const Models = preload("res://tools/castle_models.gd")
@@ -103,11 +108,23 @@ func _start() -> void:
 	sources = district.sources
 	world = World.instantiate()
 	world.set_meta("test_controls", true)
-	world.args = PackedStringArray(["--profile=low" if OS.has_feature("android") else "--profile=high"])
+	var choice := Quality.from_arguments(OS.get_cmdline_user_args())
+	if not Quality.is_choice(choice):
+		push_error("Unknown castle profile " + choice)
+		get_tree().quit(2)
+		return
+	var android := OS.has_feature("android")
+	var model := OS.get_model_name() if android else ""
+	var graphics := Quality.castle_profile(choice,android,model,RenderingServer.get_video_adapter_name())
+	optimized_room = android and graphics == "low" and flood_mode and not OS.get_cmdline_user_args().has("--reference-room")
+	if android and graphics == "high":
+		get_tree().root.content_scale_size = Vector2i(1920,1080)
+	world.args = PackedStringArray(["--profile="+graphics])
 	if probe and probe.variant != "after" and not drift:
 		world.args.append("--reference-shadows")
 	add_child(world)
 	world.demo_mode = "capture"
+	exterior_far = world.explorer.camera.far
 	_view()
 	var deadline := Time.get_ticks_msec() + 90000
 	while (not world.playing or world.fortress.is_busy()) and Time.get_ticks_msec() < deadline:
@@ -129,6 +146,8 @@ func _start() -> void:
 		cellar.rotation.y = PI*.5
 		world.add_child(cellar)
 		cellar.build(world.fortress.citadel,true,multi,drift)
+		if optimized_room:
+			cutaway = cellar.cutaway_walls()
 		cellar.present(PackedByteArray())
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
@@ -148,6 +167,19 @@ func _start() -> void:
 		_stop("connection failed")
 		return
 	previous = Time.get_ticks_usec()
+	var viewport := get_viewport()
+	var window := get_tree().root
+	var pixels := window.size
+	if window.content_scale_mode == Window.CONTENT_SCALE_MODE_VIEWPORT:
+		pixels = Vector2i(viewport.get_visible_rect().size)
+	var sun: DirectionalLight3D
+	for light in world.atmosphere.get_children():
+		if light is DirectionalLight3D:
+			sun = light
+	print("CASTLE GRAPHICS ",JSON.stringify({"profile":world.profile,"model":model,
+		"scale":viewport.scaling_3d_scale,"width":pixels.x,"height":pixels.y,
+		"aa":viewport.screen_space_aa,"shadow_range":sun.directional_shadow_max_distance,
+		"shadow_mode":sun.directional_shadow_mode,"room_culling":optimized_room}))
 	print("CASTLE CONNECT ", client_name, " crc=", visual_crc, " parts=", nodes.size())
 	set_process(true)
 
@@ -325,7 +357,7 @@ func _packet(line: String) -> void:
 				return # Wait for the current snapshot before displaying a late join.
 			replica.present(nodes, 0)
 			for node in nodes.values():
-				node.visible = true
+				node.visible = not room_only
 		"lobby":
 			if replica.epoch == msg.epoch and replica.tick < 0:
 				replica.peers = int(msg.peers)
@@ -362,7 +394,7 @@ func _packet(line: String) -> void:
 					last_split = replica.tick
 			if replica.received == 1:
 				for node in nodes.values():
-					node.visible = true
+					node.visible = not room_only
 				clock = replica.tick
 				print("CASTLE START tick=", replica.tick)
 			_send({"type":"ack", "tick":replica.tick, "hash":msg.hash})
@@ -479,6 +511,23 @@ func _edit_view() -> void:
 	world.explorer.place(eye, focus)
 
 
+# The cutaway fits between 8 and 19 m from the camera. Stop submitting
+# exterior meshes and their shadow casters once the camera is fully inside.
+# Ownership, animation and the terrain viewer keep following the live world.
+func _room_visibility(interior: bool) -> void:
+	if not optimized_room or interior == room_only:
+		return
+	room_only = interior
+	if cutaway:
+		cutaway.visible = interior
+	world.explorer.camera.far = 19. if interior else exterior_far
+	world.atmosphere.water.visible = not interior
+	world.fortress.visible = not interior
+	world.flora.visible = not interior
+	for model in nodes.values():
+		model.visible = not interior and replica.tick >= 0
+
+
 func _flood_view() -> void:
 	var turn := smoothstep(50.,165.,clock) if multi else smoothstep(70.,275.,clock)
 	var move := smoothstep(167.,249.,clock) if multi else smoothstep(292.,397.,clock)
@@ -493,6 +542,7 @@ func _flood_view() -> void:
 		var room_eye := cellar.to_global(Vector3(2.2-3.6*pan,3.55+(.6*pan if drift else 0.),11.8))
 		eye = eye.lerp(room_eye,move)
 		focus = focus.lerp(cellar.to_global(Vector3(0,1.93,0)),move)
+	_room_visibility(move >= 1. and cellar != null)
 	# Cut away the cliff stair between the camera and the cellar facade.
 	world.explorer.camera.near = lerpf(.06,8.,smoothstep(.48,.92,move))
 	world.explorer.camera.fov = lerpf(52.,30.,move)

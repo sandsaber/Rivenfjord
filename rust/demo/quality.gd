@@ -123,9 +123,25 @@ static func _adapter(adapter_name: String) -> int:
 	return PROFILES.size() - 1
 
 
+# Only the tested device and GPU pair bypass the generic integrated GPU cap.
+static func _mobile_high(model: String, adapter: String) -> bool:
+	return model.to_upper() == "SM-S948B" and adapter.to_lower().contains("adreno") and adapter.contains("840")
+
+
+# The live client keeps its conservative fallback on other Android devices.
+static func castle_profile(choice: String, android: bool, model: String, adapter: String) -> String:
+	if choice != AUTO:
+		return choice
+	if not android:
+		return "high"
+	return "high" if _mobile_high(model, adapter) else "low"
+
+
 ## The profile this machine picks for itself.
 static func automatic() -> String:
 	var facts := machine()
+	if OS.has_feature("android") and _mobile_high(OS.get_model_name(), facts.adapter):
+		return "high"
 	return classify(int(facts.threads), float(facts.memory_mb), String(facts.adapter))
 
 

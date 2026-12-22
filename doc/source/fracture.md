@@ -439,6 +439,12 @@ the server drops a beam and two masonry blocks into the cellar. Floating
 cargo and sunken debris both raise the waterline. The [room physics guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_DRIFT.md)
 explains how the server estimates displacement and restores the room.
 
+The graphics comparison shows
+the same session with the Galaxy S26 Ultra on high quality and the
+Galaxy A16 drawing a shorter view inside the cellar. See the
+[frame measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LIVE_GRAPHICS.md)
+for the runs without capture.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

@@ -22,6 +22,12 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 10.3 tunes the two Android clients.**
+In the [three-device comparison](LIVE_GRAPHICS.md) the A16 improved
+from 44.9 to 51.2 FPS. Its exterior view still drops below 60 FPS.
+The S26 Ultra reached 118.0 FPS at 2340 × 1080 with the high profile.
+All three clients agreed on every update within each run.
+
 **Stage 10.2 releases floating timber and sinking masonry.**
 The [three-client run](LIVE_DRIFT.md) matched on Mac, A16 and S26 Ultra.
 The six bodies displaced 1.020 m³ at the end of the recording. The
@@ -228,6 +234,7 @@ cannot complete.
 | 10 | [Playable castle and cellar](LIVE_FLOOD.md) | Break the east joint from either device, compare both clients and recover the flow after a crash. |
 | 10.1 | [Three cellar breaches](LIVE_BREACHES.md) | Compare all three jets as water falls below the upper opening. Check independent glass hits through a late join and restart. |
 | 10.2 | [Floating debris](LIVE_DRIFT.md) | Check drift, sinking, displacement and recovery. Compare three clients in one session and measure rendering without capture. |
+| 10.3 | [Mobile graphics](LIVE_GRAPHICS.md) | Verify the S26 Ultra profile and A16 room culling. Compare frame intervals without capture and check the return to the exterior. |
 
 ### Staged adoption from other engines
 
