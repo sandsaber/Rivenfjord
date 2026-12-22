@@ -76,7 +76,8 @@ def receive(conn, folder, trial, film, trials=TRIALS, frames=360):
             (folder/f"{i:04d}.jpg").write_bytes(data)
 
 
-def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate):
+def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate,
+        *, profile=None, interrupt=False, quit_after=650):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
@@ -97,9 +98,10 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 installer(demo)
                 with (folder/"godot.log").open("w") as log:
                     proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film else "--headless",
-                                             "--resolution", "1280x720", "--quit-after", "650", *rockfall.ENGINE,
+                                             "--resolution", "1280x720", "--quit-after", str(quit_after), *rockfall.ENGINE,
                                              "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
-                                            env=dict(os.environ, HOME=work, GODOT=args.godot, XDG_DATA_HOME=work))
+                                            env=dict(os.environ, HOME=str(profile or work), GODOT=args.godot,
+                                                     XDG_DATA_HOME=str(profile or work)))
             for _ in range(60):
                 try:
                     conn, _ = listener.accept()
@@ -111,12 +113,25 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 raise TimeoutError("Gallery did not connect")
             with conn:
                 report = receive(conn, folder, trial, args.film, trials, frames)
+                if interrupt:
+                    require(report.get("staged") is True, "save did not reach the interruption point")
+                    if proc:
+                        proc.kill()
+                        require(proc.wait(timeout=10) == -9, "process exited before SIGKILL")
+                        report["stop"] = "SIGKILL"
+                    else:
+                        subprocess.run([*adb, "force-stop", package], check=True, timeout=15)
+                        stopped = subprocess.run(["adb", "-s", args.device, "shell", "pidof", package],
+                                                 capture_output=True, timeout=10)
+                        require(stopped.returncode == 1 and not stopped.stdout, "app still running")
+                        report["stop"] = "force-stop"
             report["film"] = args.film
             (folder/"trace.json").write_text(json.dumps(report, allow_nan=False)+"\n")
             if proc:
                 code = proc.wait(timeout=20)
                 log = (folder/"godot.log").read_text()
-                require(code == 0 and not any(tag in log for tag in ("ERROR:", "panicked at", "leaked at exit")),
+                errors = ("ERROR:", "panicked at", "leaked at exit")
+                require(code == (-9 if interrupt else 0) and not any(tag in log for tag in errors),
                         f"Godot failure in {folder}")
             require(report["trial"] == trial and report["platform"] == ("Android" if args.device else "macOS"),
                     "wrong trial")

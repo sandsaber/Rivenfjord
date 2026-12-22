@@ -89,6 +89,8 @@ checks which small fragments can pass through one another.
 timber gallery before and after the two props withdraw.
 [Stage 9.3](rust/docs/LANDING_JOINTS.md) measures which joint fails when
 a timber or masonry span lands on two posts.
+[Stage 9.4](rust/docs/DEFERRED_CUTS.md) resumes a pending hit on a
+moving block after a process stop during a save.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

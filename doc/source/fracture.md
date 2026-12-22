@@ -375,6 +375,25 @@ The observer requests one split at the most overloaded joint. The pool
 saves surviving connections. Reattach the observer after restoring an
 intact span. See the [model limits](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LANDING_JOINTS.md).
 
+## Deferred hits on moving debris
+
+Use `res://addons/rivenfjord/deferred_debris.gd` as a dedicated debris
+pool. Call `queue_cut(contact, radius, mass_kg, speed, due_tick)` with a
+world-space ray hit. It returns a positive command ID on admission.
+The pool tracks the point and direction in the struck member’s frame.
+
+Start each accepted command with `prepare_cut(id)`. Call
+`advance_cut(tick)` each simulation step. It consumes at most one
+command in admission order. Zero means no progress. A negative receipt
+identifies a rejected command. Check `moving_split` for actual fractures.
+
+Use `checkpoint(tick)` to capture published bodies and pending commands.
+Skip empty results. Save with `save_checkpoint(path, state)`. To recover,
+call `read_checkpoint(path)`, then `resume(state, resolver)` on an empty
+pool with the same settings. Start preparation again for `pending_ids()`.
+The [recovery test](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/DEFERRED_CUTS.md)
+shows a restart between cuts.
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

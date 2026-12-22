@@ -202,7 +202,11 @@ func available_count(for_actor: Node = null) -> int:
 
 
 func is_busy() -> bool:
-	return _repartitioning or _editing > 0 or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
+	return _editing > 0 or _other_work()
+
+
+func _other_work() -> bool:
+	return _repartitioning or _staged > 0 or not _queued.is_empty() or not _contacts.is_empty() \
 		or not _collisions.is_empty() or not _pending_hit.is_empty() or not _breaking.is_empty()
 
 
@@ -1030,18 +1034,18 @@ func _poll_edit(body: Body) -> void:
 			_queue(job)
 		index += 1
 	var samples: int = field.solid_count()
+	var source := body.source_id
+	if samples == 0:
+		_retire(body, "destroyed")
+	else:
+		_remove_chip(body)
+		body.install(field, samples, shape_budget, density, _shapes, false,
+			substrates.get(source, 0), structural_bias)
+		body.set_motion(linear, angular, old_center, false)
+	# A split listener may take a checkpoint as soon as it sees the new pieces.
 	if generation >= 0:
 		moving_split.emit(children.size() - int(samples == 0))
-	if samples == 0:
-		var source := body.source_id
-		_retire(body, "destroyed")
-		body_changed.emit(source)
-		return
-	_remove_chip(body)
-	body.install(field, samples, shape_budget, density, _shapes, false,
-		substrates.get(body.source_id, 0), structural_bias)
-	body.set_motion(linear, angular, old_center, false)
-	body_changed.emit(body.source_id)
+	body_changed.emit(source)
 
 
 # Reciprocal reports and manifold points share one normal work budget.
@@ -1357,7 +1361,13 @@ func stage_restore(saved: Array, resolver: Callable) -> Batch:
 ## Validate and rebuild the entire batch before altering the live pool.
 ## Set append to true to stream in another group without removing existing bodies.
 func restore(saved: Array, source_resolver: Callable, append: bool = false) -> bool:
-	if is_busy() or saved.size() > (available_count() if append else max_bodies):
+	if is_busy():
+		return false
+	return _restore_idle(saved, source_resolver, append)
+
+
+func _restore_idle(saved: Array, source_resolver: Callable, append: bool) -> bool:
+	if saved.size() > (available_count() if append else max_bodies):
 		return false
 	if not State.valid_groups(saved):
 		return false

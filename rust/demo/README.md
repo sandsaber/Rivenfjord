@@ -130,6 +130,13 @@ impact rule. Compare `-- --timber`, `-- --weak` and `-- --brick` at
 35 cm to see how joint strength changes the first break. The
 [device comparison](../docs/LANDING_JOINTS.md) includes two 3 cm drops.
 
+## Deferred cuts
+
+From this directory, run `bash start.sh --fixed-fps 60 res://tools/deferred.tscn`.
+The rings mark the hit points. Block B finishes preparation first, then A
+breaks before B. Append `-- --ordered` for the control. Only the
+[separate capture runner](../docs/DEFERRED_CUTS.md) stops the process.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from
