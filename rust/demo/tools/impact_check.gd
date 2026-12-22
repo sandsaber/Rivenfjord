@@ -131,6 +131,68 @@ func _shared_pool() -> void:
 	_check(shared.available_count() == 6, "Shared pool did not drain")
 
 
+func _partition(limit: int, chips: int, generation := 0) -> Dictionary:
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = source.mesh
+	mesh.position = Vector3(30, 20, 0)
+	root.add_child(mesh)
+	var debris := Pool.new()
+	root.add_child(debris)
+	var wall := Actor.new()
+	wall.pitch = .125
+	wall.support_faces = -1
+	wall.direct_piece_limit = limit
+	wall.effect_budget_us = 10000
+	wall.dust_count = 0
+	wall.chip_count = chips
+	wall.debris_pool = debris
+	wall.debris_source_id = "panel"
+	root.add_child(wall)
+	_check(wall.setup(mesh) and wall.collide(mesh.position + Vector3.BACK * .4,
+		Vector3.FORWARD, 30000, 10, 1.4, 8, generation), "Partition hit refused")
+	while wall.is_busy() or debris.is_busy():
+		await process_frame
+	var info := wall.stats()
+	var count := debris.active_count()
+	var saved := debris.snapshot()
+	var pieces := []
+	var samples := wall.solid_count()
+	for member in debris.members():
+		samples += member.volume.solid_count()
+		pieces.append(member.volume.delta())
+	_check(samples == wall.initial_solid_count and count == info.impact_pieces, "Partition lost solids")
+	_check(count == saved.size(), "A visual chip entered the save")
+	var emitters := wall.get_node_or_null("Impacts")
+	var shown := 0
+	if emitters:
+		for emitter in emitters.get_children():
+			_check(emitter is CPUParticles3D and emitter.one_shot, "Chip acquired physics")
+			shown += emitter.amount
+	_check(shown == info.visual_chips and (shown > 0) == (chips > 0), "Wrong chip budget")
+	var result := {"count":count, "chips":shown, "pieces":pieces, "parent":wall.snapshot()}
+	debris.clear()
+	var resolve := func(_id: String): return {"volume":wall.volume, "materials":wall.material_for, "layer":wall.layer}
+	_check(debris.restore(saved, resolve) and debris.active_count() == count, "Split reload failed")
+	for i in debris.active_count():
+		_check(debris.members()[i].volume.delta() == pieces[i], "Reload changed an impact fragment")
+	wall.free()
+	debris.free()
+	mesh.free()
+	return result
+
+
+func _split_debris() -> void:
+	var baseline := await _partition(16, 12)
+	var split := await _partition(5, 12)
+	var silent := await _partition(5, 0)
+	var secondary := await _partition(5, 12, 1)
+	_check(baseline.count > 5 and split.count == 5 and split.chips > baseline.chips, "No physical reduction")
+	_check(baseline.parent == split.parent, "The static opening changed")
+	_check(split.parent == silent.parent and split.pieces == silent.pieces, "Rendering affected physics")
+	_check(secondary.pieces == baseline.pieces and secondary.chips == baseline.chips, "Secondary cut capped")
+	print("PARTITION ", baseline.count, " -> ", split.count, " bodies, ", baseline.chips, " -> ", split.chips, " local chips")
+
+
 func _run() -> void:
 	create_timer(50).timeout.connect(func(): quit(2))
 	var box := BoxMesh.new()
@@ -225,6 +287,7 @@ func _run() -> void:
 	_check(errors.size() == 3 and _visible() == published and actor.snapshot() == state,
 		"Unloading the destination lost an ordinary detached piece")
 	await _shared_pool()
+	await _split_debris()
 	if not failed:
 		print("IMPACT PASS, repeat hits, overflow, replay, cancel, miss and shared reservations")
 	quit(1 if failed else 0)

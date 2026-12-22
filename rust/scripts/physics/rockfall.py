@@ -60,7 +60,8 @@ def export(godot, output):
 def receive(conn, args):
     conn.settimeout(100)
     schedule = [255, *args.offsets] if args.offsets else [args.delay]
-    conn.sendall(bytes([args.workers, args.control, args.film, *schedule]))
+    flags = int(args.film) | (2 if args.split_debris else 0)
+    conn.sendall(bytes([args.workers, args.control, flags, *schedule]))
     expected = 0
     with conn.makefile("rb") as stream:
         while True:
@@ -123,6 +124,8 @@ def run(args):
                 raise RuntimeError("Unexpected worker count, shot pattern or publication delay")
             if report.get("offsets", []) != args.offsets:
                 raise RuntimeError("Unexpected input offsets")
+            if report.get("split_debris", False) != args.split_debris:
+                raise RuntimeError("Unexpected debris mode")
             result = analyze(report)
             if proc:
                 code = proc.wait(timeout=20)
@@ -151,6 +154,7 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, choices=[1, 4], default=4)
     parser.add_argument("--film", action="store_true")
     parser.add_argument("--control", action="store_true")
+    parser.add_argument("--split-debris", action="store_true", help="Limit direct impact bodies and emit local chips.")
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--offsets", type=int, nargs=4, choices=range(1, 61), default=[], metavar="N",
                           help="Target lags for the four direct hits. Secondary hits stay asynchronous.")

@@ -101,6 +101,12 @@ from this directory to use a separate persistent save. Visit the cabin
 through its open porch door. From the great hall (**7**), cross the court
 to Watch and climb the stairs. Follow the west wall to Crown.
 
+Run `bash start.sh -- --split-debris` to try the
+[direct impact limit](../docs/SPLIT_DEBRIS.md). The fortress keeps up to
+five physical pieces per direct collision plus any structures that lose
+support. Extra chips disappear locally. Existing saved bodies keep their
+original shapes.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

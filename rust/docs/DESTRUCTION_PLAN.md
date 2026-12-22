@@ -22,6 +22,11 @@ The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
 The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
 
+**Stage 9.1b limits physical subdivisions on direct hits.**
+The [debris comparison](SPLIT_DEBRIS.md) tracks transferred material,
+physical bodies, local chip emission and spire motion in both modes.
+Use `--split-debris` to opt in. Keep secondary contacts in the checks.
+
 **Stage 9.1a schedules the four direct hits in a diagnostic replay.**
 The [per-impact results](PUBLICATION_REPLAY.md) reproduce their commit
 ticks and membership. Later collisions and poses still vary.
@@ -164,6 +169,7 @@ cannot complete.
 | 8.8 | Release rehearsal | Verify native archives, repeated collapses and recovery on the two live clients. |
 | 9.1 | Reproducibility and energy | Compare native states, contact records, release ticks and the spire trajectory against a four-shot control. |
 | 9.1a | Scheduled publication | Compare readiness, physics ticks and extra preparation time across replay policies. |
+| 9.1b | Local chips | Compare direct pieces, structural transfers and solver bodies under a fixed impact limit. |
 
 ### Next implementation checkpoint
 

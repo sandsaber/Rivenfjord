@@ -42,19 +42,19 @@ class View:
         self.ref = self.poses[360]
         self.distance = {i: dist(self.ref["center"], self.poses[i]["center"]) for i in range(360, 516)}
 
-    def picture(self, tick, width, height, zoom, focus_y=158):
+    def picture(self, tick, width, height, zoom, focus_y=158, focus_x=825):
         with Image.open(self.path/f"{tick//2:04d}.jpg") as frame:
             require(frame.size == (1280, 720), "expected 720p source")
             w = min(1280, 720*width/height) * zoom
             h = w*height/width
-            x = max(0, min(1280-w, 825-w/2))
+            x = max(0, min(1280-w, focus_x-w/2))
             y = max(0, min(720-h, focus_y-h*.45))
             return frame.resize((width, height), Image.Resampling.BICUBIC,
                                 box=(x, y, min(1280, x+w), min(720, y+h)))
 
 
-def header(draw, title, mode, tick):
-    label(draw, (42, 37), "RIVENFJORD    /    09.1     +     SHATTERED COAST", 21, TEAL, True)
+def header(draw, title, mode, tick, stage="09.1"):
+    label(draw, (42, 37), f"RIVENFJORD    /    {stage}     +     SHATTERED COAST", 21, TEAL, True)
     label(draw, (40, 88), title, 46, WHITE, True)
     label(draw, (1878, 41), mode, 26, GREY, anchor="rm")
     label(draw, (1878, 87), f"TICK   {tick:03}    /    {tick/60:.2f} s", 32, WHITE, True, "rm")

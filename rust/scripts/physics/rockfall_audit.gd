@@ -7,6 +7,9 @@ var control := false
 var _delay := 0
 var _offsets := []
 var _film := false
+var _split := false
+var _direct := []
+var _hosts := []
 var _socket := StreamPeerTCP.new()
 var _tick := -1
 var _district
@@ -33,7 +36,9 @@ func configure(tree: SceneTree) -> bool:
 	if workers not in [1, 4]:
 		return false
 	control = _socket.get_u8() == 1
-	_film = _socket.get_u8() == 1
+	var flags := _socket.get_u8()
+	_film = (flags & 1) != 0
+	_split = (flags & 2) != 0
 	_delay = _socket.get_u8()
 	if _delay == 255:
 		_delay = 0
@@ -43,6 +48,8 @@ func configure(tree: SceneTree) -> bool:
 				return false
 			_offsets.append(ticks)
 	args = PackedStringArray(["--profile=low", "--threads=%d" % workers])
+	if _split:
+		args.append("--split-debris")
 	print("AUDIT ", workers, " workers, control=",control," film=",_film)
 	await _passive_pair(tree)
 	return true
@@ -130,16 +137,24 @@ func contacts(rock: RigidBody3D, state: PhysicsDirectBodyState3D, launch: int) -
 		"incoming_mps":_xyz(rock.incoming), "mass_kg":rock.mass})
 
 
+func direct(frame: int, id: String, data: Dictionary, retained: int) -> void:
+	_direct.append({"frame":frame, "source":id, "pieces":data.impact_pieces,
+		"samples":data.impact_samples, "retained":retained, "chips":data.visual_chips})
+
+
 func sample(world, frame: int) -> void:
 	_tick = frame
 	_district = world.fortress
 	_previous.clear()
-	if frame < 280:
-		return
 	var pool = world.fortress.debris
+	# A welded assembly has one solver body even with several editable members.
+	var hosts := {}
 	for body in pool.members():
 		var host: RigidBody3D = pool.physical_body(body)
 		var id := host.get_instance_id()
+		hosts[id] = true
+		if frame < 280:
+			continue
 		if not _previous.has(id):
 			var names: Array = pool.source_ids(host)
 			names.sort()
@@ -159,6 +174,8 @@ func sample(world, frame: int) -> void:
 			"center":_xyz(body.to_global(body.center_of_mass)), "velocity":_xyz(v),
 			"spin":_xyz(w), "mass_kg":body.mass, "linear_j":energy.x, "spin_j":energy.y})
 
+	_hosts.append(hosts.size())
+
 
 func _send(frame: int, bytes: PackedByteArray) -> void:
 	_socket.put_32(frame)
@@ -174,7 +191,8 @@ func capture(frame: int, viewport: Viewport) -> void:
 
 func finish(world, end: int, drained: int, travel: float, invalid: bool, max_travel: float) -> void:
 	var clock = world.fortress.publication_clock
-	var report := {"delay":_delay, "offsets":_offsets, "publications":clock.history,
+	var report := {"split_debris":_district.split_debris, "direct":_direct, "hosts":_hosts,
+		"secondary_hits":_district.debris.stats().secondary_hits, "delay":_delay, "offsets":_offsets, "publications":clock.history,
 		"peak_catch_up_us":clock.peak_us, "timeouts":clock.timeouts, "max_travel":max_travel, "control":control, "workers":RivenVolume.worker_stats().threads,
 		"revision":VoxelEngine.get_version_git_hash(), "platform":OS.get_name(),
 		"godot":Engine.get_version_info().string, "solver":world.get_world_3d().direct_space_state.get_class(),

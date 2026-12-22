@@ -158,6 +158,7 @@ func _ready() -> void:
 	add_child(jetty)
 	jetty.setup()
 	fortress.include_yard = true
+	fortress.split_debris = args.has("--split-debris")
 	fortress.debris.surface_hit = _surface_hit
 	add_child(fortress)
 	fortress.feedback = fortress.Feedback.new()

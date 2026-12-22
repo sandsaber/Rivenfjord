@@ -271,6 +271,12 @@ directory to include preparation after the foundation cuts.
 
 ## Record the rockfall
 
+Append `--split-debris` alongside `--cascade` to limit direct impacts
+to five editable pieces each. The four hits displace the same amount of
+material in both modes. Watch how different pieces hit nearby walls.
+The [debris report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SPLIT_DEBRIS.md)
+includes the repeats and missed motion checks.
+
 The scheduled rows hold the original colliders until the selected tick.
 The four direct swaps line up when each impact gets its own target.
 Secondary damage can still differ. The [timing report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/PUBLICATION_REPLAY.md)

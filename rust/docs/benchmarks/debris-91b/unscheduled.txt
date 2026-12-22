@@ -1,0 +1,61 @@
+Initialize godot-rust (API v4.7.stable.official, runtime v4.8.stable.official, safeguards balanced)
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+RIVENFJORD  (64, 64)
+PROFILE high for auto: threads=18 memory_mb=65536 adapter=[]
+PLAYING 515.021 ms, blocks 1212 meshes 200
+ROCKFALL BEGIN JoltPhysicsDirectSpaceState3D
+MOVIE 0 bodies 0
+MOVIE 60 bodies 0
+IMPACT 99 NorthWall1 (-50.22892, 31.44809, -67.5) dir=(0.01614, 0.004314, 0.999861) true
+TRANSFER 103 NorthWall1 original 6072 retained 5144 transferred 928 bodies 6 lost 0
+MOVIE 120 bodies 6
+IMPACT 170 Beacon (-43.00856, 29.38929, -69.46903) dir=(-0.501723, 0.006118, 0.865007) true
+TRANSFER 174 Beacon original 4760 retained 1858 transferred 2902 bodies 6 lost 0
+MOVIE 180 bodies 12
+CHAIN 182 Beacon -> BeaconBase generation 1
+RELEASE 182 BeaconBase original 50560 retained 50554 transferred 6 bodies 1 lost 0
+RELEASE 206 Beacon original 1858 retained 234 transferred 1624 bodies 3 lost 0
+RELEASE 206 BeaconGallery original 1152 retained 0 transferred 1152 bodies 1 lost 0
+RELEASE 206 BeaconGalleryGuard original 480 retained 0 transferred 480 bodies 1 lost 0
+IMPACT 238 NorthFoot0 (-59.10813, 24.00708, -67.5) dir=(0.003782, 0.009498, 0.999948) true
+MOVIE 240 bodies 18
+TRANSFER 247 NorthFoot0 original 25296 retained 15502 transferred 9794 bodies 6 lost 0
+CHAIN 253 NorthFoot0 -> NorthFoot1 generation 1
+RELEASE 253 NorthFoot1 original 30192 retained 30181 transferred 11 bodies 1 lost 0
+CHAIN 257 NorthFoot0 -> NorthButtress56 generation 1
+RELEASE 257 NorthButtress56 original 5495 retained 5356 transferred 139 bodies 3 lost 0
+CHAIN 262 NorthFoot0 -> NorthButtress62 generation 1
+RELEASE 262 NorthButtress62 original 5495 retained 5195 transferred 300 bodies 4 lost 0
+CHAIN 270 NorthButtress62 -> NorthFoot0 generation 2
+RELEASE 270 NorthFoot0 original 15502 retained 15464 transferred 38 bodies 3 lost 0
+IMPACT 289 Raven (-67.92107, 30.19421, -69.5) dir=(0.001484, 0.003739, 0.999992) true
+TRANSFER 294 Raven original 4760 retained 50 transferred 4710 bodies 7 lost 0
+RELEASE 294 RavenGallery original 1152 retained 0 transferred 1152 bodies 1 lost 0
+RELEASE 294 RavenStave0 original 144 retained 0 transferred 144 bodies 1 lost 0
+RELEASE 294 RavenStave1 original 144 retained 0 transferred 144 bodies 1 lost 0
+RELEASE 294 RavenStave2 original 144 retained 0 transferred 144 bodies 1 lost 0
+RELEASE 294 RavenStave3 original 144 retained 0 transferred 144 bodies 1 lost 0
+RELEASE 294 RavenEaves original 3444 retained 0 transferred 3444 bodies 1 lost 0
+RELEASE 294 RavenSpire original 3568 retained 0 transferred 3568 bodies 1 lost 0
+RELEASE 297 Raven original 50 retained 0 transferred 50 bodies 1 lost 0
+MOVIE 300 bodies 50
+CHAIN 305 Raven -> CaveGate generation 1
+RELEASE 305 CaveGate original 1632 retained 1245 transferred 387 bodies 3 lost 0
+RELEASE 313 NorthFoot0 original 15464 retained 13881 transferred 1583 bodies 4 lost 0
+RELEASE 313 NorthWall0Sill original 2448 retained 0 transferred 2448 bodies 1 lost 0
+RELEASE 313 NorthWall0 original 6072 retained 0 transferred 6072 bodies 1 lost 0
+RELEASE 313 NorthWall0Crown original 792 retained 0 transferred 792 bodies 1 lost 0
+MOVIE 360 bodies 66
+RECONTACT 361 ["RavenSpire"] at (-65.50211, 40.79367, -68.36711)
+MOVIE 420 bodies 66
+MOVIE 480 bodies 66
+CAPTURE END { "active": 66, "sleeping": 12, "idle": 0, "assemblies": 3, "splits": 2, "retained_groups": 2, "max_split_us": 2569, "contacts": 0, "secondary_hits": 8, "queued": 0, "staged": 0, "editing": 0, "expired": 0, "evictions": 0, "install_us": 30 }
+ROCKFALL END 5 / 5 { "crushed": 2, "peak_queued": 8, "edits": 25, "collapsed": 66, "prepared": 22, "cache_hits": 7, "failed": 0, "prepare_us": 1954, "mesh_us": 151, "apply_us": 8, "collider_us": 0, "visible_us": 34146, "unloads": 0, "loads": 1, &"handoff": { "max_commit_us": 1857, "max_track_us": 81, "commits": 13, "rejected": 0, "groups": 3, "largest_group": 7, "max_swap_us": 936, "max_queue_ticks": 9, "max_skew": 0, "last_members": ["NorthFoot0", "NorthWall0Sill", "NorthWall0", "NorthWall0Crown"] }, &"last_failure": { "ratio": 3.41922736167908, "compression": 0.49278631806374, "moment_nm": 3093716.25, "above_kg": 271258.53125, "center": (-3.680556, 3.375, -0.018518), "direction": (0.988038, 0.0, 0.154211), "row": 49, "revision": 3, "kg": 232358.53125, "point": (-2.426411, 7.749987, 0.182732), "material": 1, "density": 1600.0, "source": "NorthFoot0" }, "overloaded": 0, "active_bodies": 66, "queued": 0, "edited": 21, "resident": true, "debris": { "active": 66, "sleeping": 12, "idle": 0, "assemblies": 3, "splits": 2, "retained_groups": 2, "max_split_us": 2569, "contacts": 0, "secondary_hits": 8, "queued": 0, "staged": 0, "editing": 0, "expired": 0, "evictions": 0, "install_us": 30 } }
+ROCKFALL TOTAL 4 fractures, 18334 solids, 20 struck pieces, 1 moving contacts, follow-through 0.82306361198425 m
+ERROR: Rockfall did not finish
+   at: push_error (core/variant/variant_utility.cpp:1024)
+   GDScript backtrace (most recent call first):
+       [0] _run (res://tools/rockfall_route.gd:335)
+Shutdown requested 1
+Leaving scene

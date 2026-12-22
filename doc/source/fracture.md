@@ -181,6 +181,14 @@ surface. Project the incoming relative velocity onto that vector before
 the solver applies the rebound. A glancing hit should carry less energy
 than a head-on hit. A separating contact has no closing speed.
 
+For a direct collision, set `wall.direct_piece_limit = 5` to partition the
+same cut into at most five editable pieces. Each displaced solid sample stays
+in a physical piece. The actor requests three extra local chips per skipped
+partition, up to 64 chips per burst. Set `chip_count = 0` to disable those
+visuals without changing the cut. The default limit of 16 preserves the
+original response. Explicit `impact()` calls, secondary hits, overload and
+loss of support keep their own budgets.
+
 Set `structural_material` on the actor to keep the substrate independent
 of the construction brush. Zero follows `material_id`. The fortress pins
 the original substrate when it instantiates a piece. A metal patch adds

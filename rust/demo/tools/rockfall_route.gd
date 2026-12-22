@@ -208,6 +208,8 @@ func _separated(parts: Array, actor, source: MeshInstance3D) -> void:
 		failed = true
 	if direct:
 		var data: Dictionary = actor.stats()
+		if observer:
+			observer.direct(frame, id, data, actor.solid_count())
 		if data.impact_pieces < 2:
 			failed = true
 		accounted += 1
@@ -238,6 +240,8 @@ func _run() -> void:
 		world.fortress.debris.secondary_hit.connect(_chain)
 	world.set_meta("test_controls", true)
 	world.args = observer.args if observer else PackedStringArray()
+	if not observer and "--split-debris" in OS.get_cmdline_user_args():
+		world.args.append("--split-debris")
 	add_child(world)
 	world.demo_mode = "capture"
 	# The larger movie pool is independent of the playable save budget.

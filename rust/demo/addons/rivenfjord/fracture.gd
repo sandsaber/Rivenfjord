@@ -43,6 +43,9 @@ signal fragments_ready(parts: Array)
 @export_range(-1, 63) var support_faces := 4
 @export var anchors: Array[AABB]
 @export_range(0, 128) var max_fragments := 12
+## Maximum physical pieces from a direct collide(). The cut keeps all its mass.
+## Extra detail uses the local chip emitter. Structural releases stay separate.
+@export_range(1, 16) var direct_piece_limit := 16
 @export_range(1, 65536) var min_samples := 8
 
 ## Zero follows material_id. Pin a substrate when material_id is a brush selection.
@@ -477,8 +480,10 @@ func collide(point: Vector3, inward: Vector3, mass_kg: float, closing_speed: flo
 		material, mass_kg, closing_speed, radius_limit)
 	if hit.is_empty():
 		return false
-	var pieces := mini(hit.pieces, mini(piece_limit, debris_pool.available_count(self)))
-	return _strike(point, point + inward * hit.depth, hit.radius, pieces, inward * hit.momentum, generation, hit.energy_j)
+	var requested := mini(hit.pieces, mini(piece_limit, debris_pool.available_count(self)))
+	var pieces := mini(requested, clampi(direct_piece_limit, 1, 16)) if generation == 0 else requested
+	return _strike(point, point + inward * hit.depth, hit.radius, pieces, inward * hit.momentum,
+		generation, hit.energy_j, requested - pieces)
 
 
 ## Standing supports are evaluated along local -Y. Supply the mass carried
@@ -510,7 +515,7 @@ func impact(world_point: Vector3, world_end: Vector3, radius: float, pieces: int
 
 
 func _strike(world_point: Vector3, world_end: Vector3, radius: float, pieces: int,
-		momentum: Vector3, generation: int, energy_j: float = INF) -> bool:
+		momentum: Vector3, generation: int, energy_j: float = INF, detail: int = 0) -> bool:
 	if not _tiles or is_busy() or not is_instance_valid(debris_pool) or not debris_pool.is_inside_tree() \
 			or debris_pool.available_count(self) == 0 or pieces < 1 or pieces > 16 \
 			or material_id < 1 or material_id > 7 or substrate() < 1 or substrate() > 7 \
@@ -520,7 +525,7 @@ func _strike(world_point: Vector3, world_end: Vector3, radius: float, pieces: in
 	if _phase == Phase.COLD and activation == Activation.MANUAL:
 		return _error("Manual activation requires prepare() before editing")
 	_impact = {"point": world_point, "end": world_end, "radius": radius,
-		"pieces": pieces, "momentum": momentum, "material": substrate(),
+		"pieces": pieces, "detail": detail, "momentum": momentum, "material": substrate(),
 		"generation": generation, "energy_j": energy_j}
 	_redraw = true
 	if _phase == Phase.COLD:
@@ -689,7 +694,7 @@ func _step(collect_only := false) -> bool:
 			_redraw = true
 			_eager = true
 			if request[0] == 0 and _bursts.size() < max_emitters:
-				_bursts.append([to_global(request[2]), substrate(), request[3].x, Vector3.UP, 0.0])
+				_bursts.append([to_global(request[2]), substrate(), request[3].x, Vector3.UP, 0.0, 0])
 	_pending.clear()
 	if _redraw:
 		if not _visible_grid:
@@ -964,7 +969,7 @@ func install_publication() -> void:
 	if _impact.has("point"):
 		var normal: Vector3 = _impact.end.direction_to(_impact.point)
 		var strength := clampf(sqrt(_impact.energy_j / 60000.0), .15, 1.0) if is_finite(_impact.energy_j) else .5
-		_bursts.append([_impact.point, _impact.material, _impact.radius, normal, strength])
+		_bursts.append([_impact.point, _impact.material, _impact.radius, normal, strength, _impact.detail])
 	_impact.clear()
 	if not _batch and _with_pool and not _notification_parts.is_empty():
 		# Preserve the queue's eviction policy for ordinary brush cuts.
@@ -1216,6 +1221,7 @@ func _apply_tiles() -> bool:
 
 
 func _emit_effects() -> void:
+	_stats.visual_chips = 0
 	var start := Time.get_ticks_usec()
 	if effect_budget_us > 0 and not _bursts.is_empty() and not _particles:
 		_particles = Node3D.new()
@@ -1227,6 +1233,10 @@ func _emit_effects() -> void:
 				break
 			var count := dust_count if dust else chip_count
 			if count > 0:
+				if not dust:
+					# One emitter even for a large hit. Zero chips disables all spall.
+					count = mini(64, count + 3 * int(burst[5]))
+					_stats.visual_chips += count
 				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust, burst[3], burst[4])
 	_bursts.clear()
 	_stats.effects_us = Time.get_ticks_usec() - start

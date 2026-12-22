@@ -1,0 +1,218 @@
+{
+  "revision": "10b46d06ab9f1e647d0b8e380d9417131f3777cb",
+  "cuts": [
+    [
+      "NorthWall1",
+      926,
+      5144,
+      [
+        "NorthWall1"
+      ],
+      [
+        [
+          "NorthWall1",
+          928,
+          1
+        ]
+      ]
+    ],
+    [
+      "Beacon",
+      2898,
+      1858,
+      [
+        "Beacon"
+      ],
+      [
+        [
+          "Beacon",
+          2902,
+          1
+        ]
+      ]
+    ],
+    [
+      "NorthFoot0",
+      9618,
+      15502,
+      [
+        "NorthFoot0"
+      ],
+      [
+        [
+          "NorthFoot0",
+          9794,
+          1
+        ]
+      ]
+    ],
+    [
+      "Raven",
+      4266,
+      50,
+      [
+        "Raven",
+        "RavenGallery",
+        "RavenStave0",
+        "RavenStave1",
+        "RavenStave2",
+        "RavenStave3",
+        "RavenEaves",
+        "RavenSpire"
+      ],
+      [
+        [
+          "Raven",
+          4710,
+          2
+        ],
+        [
+          "RavenGallery",
+          1152,
+          1
+        ],
+        [
+          "RavenStave0",
+          144,
+          1
+        ],
+        [
+          "RavenStave1",
+          144,
+          1
+        ],
+        [
+          "RavenStave2",
+          144,
+          1
+        ],
+        [
+          "RavenStave3",
+          144,
+          1
+        ],
+        [
+          "RavenEaves",
+          3444,
+          1
+        ],
+        [
+          "RavenSpire",
+          3568,
+          1
+        ]
+      ]
+    ]
+  ],
+  "trials": {
+    "A16-base": {
+      "pieces": 39,
+      "chips": 48,
+      "peak_hosts": 75,
+      "secondary_hits": 6,
+      "spire_m": 3.09378004074097,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "A16-split": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 60,
+      "secondary_hits": 7,
+      "spire_m": 5.43118667602539,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "Mac-base": {
+      "pieces": 39,
+      "chips": 48,
+      "peak_hosts": 98,
+      "secondary_hits": 18,
+      "spire_m": 0.716938853263855,
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "Mac-split": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 54,
+      "secondary_hits": 4,
+      "spire_m": 2.8591513633728,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "first-A16-base": {
+      "pieces": 39,
+      "chips": 48,
+      "peak_hosts": 79,
+      "secondary_hits": 11,
+      "spire_m": 11.4271249771118,
+      "failures": [],
+      "late": [
+        {
+          "tick": 316,
+          "missed_by": 4,
+          "members": [
+            "Raven",
+            "RavenGallery",
+            "RavenStave0",
+            "RavenStave1",
+            "RavenStave2",
+            "RavenStave3",
+            "RavenEaves",
+            "RavenSpire"
+          ]
+        }
+      ],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "repeat-A16-base": {
+      "pieces": 39,
+      "chips": 48,
+      "peak_hosts": 76,
+      "secondary_hits": 6,
+      "spire_m": 3.84132957458496,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "repeat-A16-split": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 61,
+      "secondary_hits": 8,
+      "spire_m": 3.18398904800415,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "repeat-Mac-base": {
+      "pieces": 39,
+      "chips": 48,
+      "peak_hosts": 72,
+      "secondary_hits": 8,
+      "spire_m": 2.19558429718018,
+      "failures": [],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    },
+    "repeat-Mac-split": {
+      "pieces": 20,
+      "chips": 105,
+      "peak_hosts": 45,
+      "secondary_hits": 4,
+      "spire_m": 0.465350866317749,
+      "failures": [
+        "final displacement under 1 m"
+      ],
+      "late": [],
+      "contacts": "5a98610130f43a5f01e56022721a594969c913afaaff44dd45b9f6e87b127098"
+    }
+  }
+}
