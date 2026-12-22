@@ -47,12 +47,60 @@ static func _dust_mesh() -> QuadMesh:
 	return mesh
 
 
+# Reuse the collision triangles already arriving with the mesh. Only the
+# unreduced tile upload preserves face order across indexed material slots.
+class CutSurface:
+	const POINTS := 12
+	const LIMIT := 96
+	var origin: Vector3
+	var end: Vector3
+	var reach: float
+	var distant: bool
+	var points := PackedVector3Array()
+	var tested := 0
+
+	func _init(actor: Node3D, camera: Camera3D, hit: Dictionary, pitch: float) -> void:
+		origin = actor.to_local(hit.point)
+		end = actor.to_local(hit.end)
+		reach = hit.radius + pitch
+		distant = camera.global_position.distance_to(hit.point) > maxf(12., hit.radius * 24.)
+
+	func sample(tile: Dictionary) -> void:
+		if distant or tested >= LIMIT or points.size() >= POINTS or not tile.mesh:
+			return
+		var slot: int = tile.slots.find(-1)
+		if slot < 0:
+			return
+		var mesh: ArrayMesh = tile.mesh
+		var offset := 0
+		var count := 0
+		for i in slot + 1:
+			offset += count
+			count = mesh.surface_get_array_index_len(i)
+			if count <= 0:
+				count = mesh.surface_get_array_len(i)
+		var faces: PackedVector3Array = tile.faces
+		if offset + count > faces.size():
+			return
+		var triangles := count / 3
+		var steps := mini(24, mini(triangles, LIMIT - tested))
+		for i in steps:
+			tested += 1
+			var k := offset + 3 * int((i + .5) * triangles / steps)
+			var centre := (faces[k] + faces[k+1] + faces[k+2]) / 3.
+			var nearest := origin if origin == end else Geometry3D.get_closest_point_to_segment(centre, origin, end)
+			if centre.distance_squared_to(nearest) <= reach * reach:
+				points.append(centre - origin)
+				if points.size() >= POINTS:
+					break
+
+
 static var _dust: QuadMesh
 static var _chips: Dictionary[int, BoxMesh] = {}
 
 
 static func burst(parent: Node3D, at: Vector3, id: int, radius: float, count: int, dust: bool,
-		axis: Vector3 = Vector3.UP, strength: float = 0.0) -> void:
+		axis: Vector3 = Vector3.UP, strength: float = 0.0, surface: CutSurface = null) -> void:
 	var emitter := CPUParticles3D.new()
 	emitter.emitting = false
 	emitter.one_shot = true
@@ -70,7 +118,10 @@ static func burst(parent: Node3D, at: Vector3, id: int, radius: float, count: in
 	emitter.initial_velocity_max = (1.8 + strength * 3.2) if dust else (4.0 + strength * 3.0)
 	emitter.scale_amount_min = radius * (0.36 if dust else 0.025)
 	emitter.scale_amount_max = radius * (0.85 + strength * 1.1 if dust else 0.13)
-	if strength > 0:
+	if not dust and surface and not surface.points.is_empty():
+		emitter.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
+		emitter.emission_points = surface.points
+	elif strength > 0:
 		emitter.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 		emitter.emission_sphere_radius = radius * .55
 	emitter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

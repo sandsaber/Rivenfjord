@@ -109,6 +109,8 @@ static var _following := false
 @export_range(0, 10000, 1, "suffix:us") var effect_budget_us := 400
 @export_range(0, 64) var dust_count := 9
 @export_range(0, 64) var chip_count := 12
+## Sample nearby interior faces. Distant hits emit at most six local chips.
+@export var surface_chips := false
 @export_range(0, 32) var max_emitters := 6
 
 ## An external scheduler can share one main-thread budget across many actors.
@@ -694,7 +696,7 @@ func _step(collect_only := false) -> bool:
 			_redraw = true
 			_eager = true
 			if request[0] == 0 and _bursts.size() < max_emitters:
-				_bursts.append([to_global(request[2]), substrate(), request[3].x, Vector3.UP, 0.0, 0])
+				_bursts.append([to_global(request[2]), substrate(), request[3].x, Vector3.UP, 0.0, 0, null])
 	_pending.clear()
 	if _redraw:
 		if not _visible_grid:
@@ -818,6 +820,10 @@ func _stage() -> bool:
 			_impact.get("generation", _release_generation), authored)
 	if not _impact.is_empty() and not _batch and not _input_field:
 		return _abort("Insufficient debris capacity for the impact")
+	if surface_chips and chip_count > 0 and effect_budget_us > 0 and _impact.has("point"):
+		var camera := get_viewport().get_camera_3d()
+		if camera:
+			_impact.surface = Effects.CutSurface.new(self, camera, _impact, volume.actual_pitch())
 	_phase = Phase.APPLYING
 	_tiles.stage(self, _input_field != null or _ground_input != null or (_with_pool and not _parts.is_empty()))
 	_count_publication(true)
@@ -969,7 +975,7 @@ func install_publication() -> void:
 	if _impact.has("point"):
 		var normal: Vector3 = _impact.end.direction_to(_impact.point)
 		var strength := clampf(sqrt(_impact.energy_j / 60000.0), .15, 1.0) if is_finite(_impact.energy_j) else .5
-		_bursts.append([_impact.point, _impact.material, _impact.radius, normal, strength, _impact.detail])
+		_bursts.append([_impact.point, _impact.material, _impact.radius, normal, strength, _impact.detail, _impact.get("surface")])
 	_impact.clear()
 	if not _batch and _with_pool and not _notification_parts.is_empty():
 		# Preserve the queue's eviction policy for ordinary brush cuts.
@@ -1204,6 +1210,8 @@ func _apply_tiles() -> bool:
 	var taken := 0
 	while volume.tiles_left() != 0 and ((_eager and not _input_field) or taken < cap):
 		for tile in volume.take_tiles(1, true):
+			if _impact.has("surface"):
+				_impact.surface.sample(tile)
 			_stats.collider_us += _tiles.apply(tile, material_for, _eager and not _ground_input and not _input_field)
 			_stats.tiles += 1
 		taken += 1
@@ -1236,7 +1244,9 @@ func _emit_effects() -> void:
 				if not dust:
 					# One emitter even for a large hit. Zero chips disables all spall.
 					count = mini(64, count + 3 * int(burst[5]))
+					if burst[6] and burst[6].distant:
+						count = mini(count, 6)
 					_stats.visual_chips += count
-				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust, burst[3], burst[4])
+				Effects.burst(_particles, burst[0], burst[1], clampf(burst[2], 0.1, 2.0), count, dust, burst[3], burst[4], burst[6])
 	_bursts.clear()
 	_stats.effects_us = Time.get_ticks_usec() - start

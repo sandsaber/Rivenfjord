@@ -241,7 +241,7 @@ func _run() -> void:
 	world.set_meta("test_controls", true)
 	world.args = observer.args if observer else PackedStringArray()
 	if not observer:
-		for option in ["--split-debris", "--control-contacts", "--filter-chips"]:
+		for option in ["--split-debris", "--control-contacts", "--filter-chips", "--surface-chips"]:
 			if option in OS.get_cmdline_user_args():
 				world.args.append(option)
 	add_child(world)

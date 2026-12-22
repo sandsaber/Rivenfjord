@@ -189,6 +189,13 @@ visuals without changing the cut. The default limit of 16 preserves the
 original response. Explicit `impact()` calls, secondary hits, overload and
 loss of support keep their own budgets.
 
+Enable `surface_chips` to place local chips on interior triangles near
+the impact capsule. The emitter samples at most 96 triangles and keeps
+up to 12 points. Without a suitable face it uses the usual burst.
+Beyond 24 impact radii or 12 metres, whichever is farther, the actor
+skips face sampling and emits at most six chips. The camera only affects
+the effect. The saved cut uses the same solid samples at both distances.
+
 Set `structural_material` on the actor to keep the substrate independent
 of the construction brush. Zero follows `material_id`. The fortress pins
 the original substrate when it instantiates a piece. A metal patch adds

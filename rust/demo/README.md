@@ -110,7 +110,9 @@ original shapes.
 For the [secondary contact experiment](../docs/SECONDARY_CONTACTS.md), add
 `--control-contacts` to rank strikes on the fortress. Add `--filter-chips`
 to suppress mutual collisions between small impact pieces of the same
-source. Use the same flags when reopening a save.
+source. Use the same flags when reopening a save. The independent
+`--surface-chips` option samples interior faces for nearby visual chips
+and reduces the count for distant hits.
 
 ## Run from source on macOS
 

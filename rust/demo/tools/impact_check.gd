@@ -131,7 +131,7 @@ func _shared_pool() -> void:
 	_check(shared.available_count() == 6, "Shared pool did not drain")
 
 
-func _partition(limit: int, chips: int, generation := 0) -> Dictionary:
+func _partition(limit: int, chips: int, generation := 0, distance := 0.0) -> Dictionary:
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = source.mesh
 	mesh.position = Vector3(30, 20, 0)
@@ -141,6 +141,13 @@ func _partition(limit: int, chips: int, generation := 0) -> Dictionary:
 	var wall := Actor.new()
 	wall.pitch = .125
 	wall.support_faces = -1
+	var camera: Camera3D
+	if distance > 0:
+		camera = Camera3D.new()
+		camera.position = mesh.position + Vector3.BACK * distance
+		root.add_child(camera)
+		camera.make_current()
+		wall.surface_chips = true
 	wall.direct_piece_limit = limit
 	wall.effect_budget_us = 10000
 	wall.dust_count = 0
@@ -164,12 +171,17 @@ func _partition(limit: int, chips: int, generation := 0) -> Dictionary:
 	_check(count == saved.size(), "A visual chip entered the save")
 	var emitters := wall.get_node_or_null("Impacts")
 	var shown := 0
+	var points := 0
 	if emitters:
 		for emitter in emitters.get_children():
 			_check(emitter is CPUParticles3D and emitter.one_shot, "Chip acquired physics")
 			shown += emitter.amount
+			if emitter.emission_shape == CPUParticles3D.EMISSION_SHAPE_POINTS:
+				points += emitter.emission_points.size()
+	if camera:
+		camera.free()
 	_check(shown == info.visual_chips and (shown > 0) == (chips > 0), "Wrong chip budget")
-	var result := {"count":count, "chips":shown, "pieces":pieces, "parent":wall.snapshot()}
+	var result := {"count":count, "chips":shown, "pieces":pieces, "parent":wall.snapshot(), "points":points}
 	debris.clear()
 	var resolve := func(_id: String): return {"volume":wall.volume, "materials":wall.material_for, "layer":wall.layer}
 	_check(debris.restore(saved, resolve) and debris.active_count() == count, "Split reload failed")
@@ -186,6 +198,13 @@ func _split_debris() -> void:
 	var split := await _partition(5, 12)
 	var silent := await _partition(5, 0)
 	var secondary := await _partition(5, 12, 1)
+	var close := await _partition(5, 12, 0, 5.)
+	var far := await _partition(5, 12, 0, 80.)
+	_check(close.points > 0 and close.points <= 12 and close.chips == split.chips, "Missing nearby face samples")
+	_check(far.points == 0 and far.chips == 6, "Distant chips exceeded their budget")
+	for trial in [close, far]:
+		_check(trial.parent == split.parent and trial.pieces == split.pieces, "Camera changed fracture geometry")
+	print("SURFACE ", close.points, " points, ", close.chips, " near and ", far.chips, " far chips")
 	_check(baseline.count > 5 and split.count == 5 and split.chips > baseline.chips, "No physical reduction")
 	_check(baseline.parent == split.parent, "The static opening changed")
 	_check(split.parent == silent.parent and split.pieces == silent.pieces, "Rendering affected physics")

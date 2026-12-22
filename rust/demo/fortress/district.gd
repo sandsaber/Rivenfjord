@@ -24,6 +24,7 @@ signal failed(reason: String)
 ## Reference captures can isolate a fixed set of contacts.
 var cascading := true
 var split_debris := false
+var surface_chips := false
 # The rockfall replay installs a clock after initial streaming has settled.
 const PublicationClock = preload("publication_clock.gd")
 var publication_clock: PublicationClock
@@ -174,6 +175,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.interior_material = citadel.cut_finish(part.substrate())
 	part.min_samples = 12
 	part.max_fragments = 4
+	part.surface_chips = surface_chips
 	if split_debris:
 		part.direct_piece_limit = 5
 	part.debris_pool = debris

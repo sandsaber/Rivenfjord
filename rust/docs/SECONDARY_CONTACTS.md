@@ -128,3 +128,26 @@ work=$(mktemp -d)
 unzip -q docs/benchmarks/contacts-91c/traces.zip -d "$work"
 python3 scripts/physics/secondary_contacts.py "$work" --out "$work/results.json"
 ```
+
+## Follow-up · surface detail
+
+The [engine study](CPP_ENGINE_STUDY.md#castle-experiments-after-91b)
+suggested three experiments. The queue log adapts Maul3D's explicit
+overflow reporting. The filter narrows DVE's debris class to independent
+impact hulls of one source. The separate `--surface-chips` option takes
+Cubiquity's idea of spending visual detail on exposed faces.
+
+The [emitter](../demo/addons/rivenfjord/fracture_effects.gd) reads the
+unreduced triangles that the worker already supplied for collision.
+It uses the interior material slot and samples up to 24 triangles per
+tile, 96 per hit. Up to 12 triangle centres within one pitch of the
+hit capsule become local emission points. This can include older
+interior faces near a new cut. When no point qualifies, the usual burst
+remains available. Beyond 24 impact radii or 12 metres, whichever is
+farther, the actor skips sampling and caps the burst at six chips.
+
+The [wall test](../demo/tools/impact_check.gd) ran on Mac with Metal and
+headless. At 5 m it emitted 15 chips from 12 sample points. At 80 m it
+emitted six chips without sampling. At both distances, the saved parent
+and all five fragment deltas matched the run without surface sampling.
+This optional visual follow-up came after the film and device trials.
