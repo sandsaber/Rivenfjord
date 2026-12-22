@@ -85,6 +85,10 @@ fourteen traces are stored as `check-*` and `probe-<cap>-<index>` and kept
 separate from the nine comparison runs. The later Mac repeat shows why
 three successes are insufficient to enable a new default.
 
+The [follow-up source review](CPP_ENGINE_STUDY.md#castle-experiments-after-91b)
+suggests counting coalesced and rejected hits before trying a new
+collision filter or changing the chip renderer.
+
 ## Reproduce from rust/
 
 Use the [9.1 setup and cleanup](PHYSICS_REPLAY.md#reproduce-from-rust)

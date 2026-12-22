@@ -118,3 +118,74 @@ and velocity errors separately across Godot builds.
 3. Repeat the ten trials with the original motion threshold. Report the
    first difference and all late commits. Preserve the baseline behavior
    for ordinary play until latency and secondary motion have been measured.
+
+## Castle experiments after 9.1b
+
+The [split debris runs](SPLIT_DEBRIS.md) reduced the direct piece count
+from 39 to 20. Secondary hits fell from 18 to 4 in the Mac films but rose
+from 6 to 7 on the phone. The A16 baseline and split films detached 395
+and 318 samples respectively from EastWall0. The uncaptured A16 repeats
+gave the same pair of counts. To check this, sum the third field of
+`releases` for that source in each [trace](benchmarks/debris-91b/traces.zip).
+These observations do not identify a cause. They show why a smaller
+body count alone cannot decide which collisions to suppress.
+
+### 1. Maul3D (C17) · count missing events first
+
+The [fracture sweep](https://github.com/Rawframe-Project/maul3d/blob/0c59974a8da10ab5de9a4d9031d3ae2124cda995/src/voxel_fracture.c#L12-L154) visits cells in
+a fixed order. An island event carries the shape generation, bounds,
+centre, size and an optional list of cell indices. The sweep can run out
+of space for either the list or the event itself. It signals the two
+conditions separately. The [event reader](https://github.com/Rawframe-Project/maul3d/blob/0c59974a8da10ab5de9a4d9031d3ae2124cda995/src/world_events.c#L94-L106)
+exposes dropped fragments and the [step reset](https://github.com/Rawframe-Project/maul3d/blob/0c59974a8da10ab5de9a4d9031d3ae2124cda995/src/world_events.c#L188-L198)
+clears that count.
+
+In Rivenfjord a [moving body](../demo/addons/rivenfjord/debris_body.gd#L185-L219)
+can spend its one hit when the pool accepts a contact. The
+[pool](../demo/addons/rivenfjord/debris.gd#L1060-L1103) can coalesce it
+with a stronger contact or discard it later if the target is busy.
+The final hit count cannot distinguish either case from a quiet landing.
+
+Record per-tick counts of candidates, replacements, full queues, rejected
+dispatches and committed damage. Keep the winning source, generation,
+target and score. Start with ticks 184–196. Present nine distinct targets
+in both orders to an eight-entry queue, then try two pieces hitting one
+target. Check which bodies spent their hit. A missing diagnostic record
+must never remove material. Retain the current atomic handoff.
+
+### 2. DVE (C++) · measure contacts between loose pieces
+
+The [Jolt filter](https://github.com/HiroSakuraba/destructible-voxel-engine/blob/a996ba5076844bec18d9787c5f80de7ef733ede0/src/physics_jolt_backend.cpp#L163-L185) rejects
+a pair only when both moving objects use the debris class. It still
+allows that class to hit static and regular moving bodies. The
+[queued split](https://github.com/HiroSakuraba/destructible-voxel-engine/blob/a996ba5076844bec18d9787c5f80de7ef733ede0/src/game_world.cpp#L1753-L1819) gives full collision
+to the primary component of a structural parent. Its capacity policy
+also allows excess fragments to disappear. That would violate the
+sample accounting used in the castle.
+
+First count loose-piece pairs in a pile and at the gate. If they dominate
+physics time, test pair filtering on small, independent pieces in a
+separate replay. Keep the player, walls, projectiles, joined bodies and
+supports collidable. Preserve ray picking. Check whether two pieces can
+now overlap, plug a doorway differently or change a subsequent strike.
+Compare uncaptured A16 physics time, clearance and damage after reload.
+Reject the change if the player can walk through a different opening.
+The [server adapter](../voxel-jolt/src/lib.rs#L88-L93) rejects unsupported
+masks, so a client-only layer change cannot implement a server policy.
+
+### 3. Cubiquity (C++) · scale visual detail with visible surfaces
+
+Its [extractor](https://github.com/DavidWilliams81/cubiquity/blob/cf5125c264c6bb58871b8276c475a6ad586eb243/src/library/extraction.cpp#L72-L126) can emit one
+instance for a uniform region or visit exposed boundary cells. The
+[instancing demo](https://github.com/DavidWilliams81/cubiquity/blob/cf5125c264c6bb58871b8276c475a6ad586eb243/src/application/commands/view/instancing_demo.cpp#L91-L114)
+uploads the selected records when its data changes. The output cap
+limits writes while the extractor can keep scanning.
+
+Our [effect](../demo/addons/rivenfjord/fracture_effects.gd#L54-L99)
+already batches chips per emitter. If peak particle cost warrants it,
+sample positions from newly exposed faces already available in the
+worker output. Use a single coarse burst at distance and a bounded set
+of coloured splinters close up. Stop sampling at the budget. Compare
+close-up coverage on timber and stone, CPU time and draw calls. The
+same hit with visuals disabled must still produce identical saved
+fragment deltas. This experiment needs no new volume storage format.
