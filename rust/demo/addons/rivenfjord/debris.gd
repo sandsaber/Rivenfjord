@@ -494,6 +494,17 @@ func queue_assembly_break(host: Assembly, struck: Body = null) -> void:
 			_breaking[host][body] = true
 
 
+# Queue only the loaded edge. A conventional member strike can still
+# remove its incident edges in the same handoff.
+func queue_seam_break(host: Assembly, index: int) -> void:
+	if host not in _assemblies or not host.landing or index < 0 or index + 1 >= host.joints.size() \
+			or not host.joints[index].has(index + 1):
+		return
+	if not _breaking.has(host):
+		_breaking[host] = {}
+	_breaking[host][Vector2i(index, index + 1)] = true
+
+
 func can_break_connection(body: Body, delivered_mass: float, speed: float, bed_area := 0.0) -> bool:
 	var material: int = substrates.get(body.source_id, 0)
 	if material == 0:
@@ -530,6 +541,8 @@ func _rebuild_components(host: Assembly, struck: Dictionary) -> void:
 		if struck.has(host.members[i]):
 			broken.append(i)
 		for other in host.joints[i]:
+			if struck.has(Vector2i(i, other)):
+				continue
 			links.append(i)
 			links.append(other)
 	var groups: Array = ClassDB.class_call_static("RivenVolume", "joint_components",
@@ -551,7 +564,7 @@ func _rebuild_components(host: Assembly, struck: Dictionary) -> void:
 			var body := host.members[i]
 			var neighbours := PackedInt32Array()
 			for other in host.joints[i]:
-				if remap.has(other):
+				if remap.has(other) and not struck.has(Vector2i(i, other)):
 					neighbours.append(remap[other])
 			jobs[body] = {"linear": host.velocity_at(body.to_global(body.center_of_mass)),
 				"angular": spin, "sleeping": asleep, "layer": host.collision_layer, "joints": neighbours}

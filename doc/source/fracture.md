@@ -355,6 +355,26 @@ pool. Supply active bearings and loads on each physics tick. The
 [example and assumptions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/GALLERY_LOADS.md)
 cover the limits of this gameplay model.
 
+## Joint failure on landing
+
+A straight span can measure bending when it lands nearly level on two
+static posts. After publishing the assembly, attach the observer to its
+live rigid body. For four equal timber sections, use the full dimensions
+in metres and one remaining strength fraction per joint, ordered along X.
+
+```gdscript
+var observer = preload("res://addons/rivenfjord/landing.gd").new()
+var strengths := PackedFloat32Array([0.15, 1.0, 1.0])
+if not observer.attach(host, [left_post, right_post], Vector3(8, 1, 2), 2, strengths):
+    push_error("Unsupported span or bearings")
+```
+
+The two named posts use the landing rule exclusively. A single post
+cannot trigger it. Other colliders retain the usual impact response.
+The observer requests one split at the most overloaded joint. The pool
+saves surviving connections. Reattach the observer after restoring an
+intact span. See the [model limits](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/LANDING_JOINTS.md).
+
 ## Adopt a scene or imported model
 
 1. Place an empty `Node3D` beside a `MeshInstance3D`, attach `fracture.gd` to

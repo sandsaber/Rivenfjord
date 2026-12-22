@@ -47,7 +47,7 @@ func _shape(parent: CollisionObject3D, size: Vector3, at := Vector3.ZERO) -> voi
 	parent.add_child(shape)
 
 
-func _harbour() -> void:
+func _harbour(posts: Array = PROPS) -> void:
 	var sky := Atmosphere.new()
 	add_child(sky)
 	sky.setup(true)
@@ -76,7 +76,7 @@ func _harbour() -> void:
 	castle._trim.standard(Vector3(.5, 2.65, 2.05), Vector3.BACK)
 	castle._trim.lantern(Vector3(1.1, -1.4, 2.28))
 	castle._trim.end()
-	for x in PROPS:
+	for x in posts:
 		var pier := StaticBody3D.new()
 		pier.position = Vector3(x, SOFFIT, 0)
 		add_child(pier)

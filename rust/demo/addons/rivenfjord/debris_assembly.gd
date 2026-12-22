@@ -6,6 +6,8 @@ const Body = preload("res://addons/rivenfjord/debris_body.gd")
 var members: Array[Body] = []
 var joints: Array[PackedInt32Array] = []
 var token := ""
+const Landing = preload("landing.gd")
+var landing: Landing
 var _pool: Node
 var _incoming := Vector3.ZERO
 var _spin := Vector3.ZERO
@@ -194,6 +196,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# Both ends of a structure may hit different supports on the same
 	# tick. A manifold can report a bearing repeatedly. Apply its strongest
 	# qualifying contact once, without summing the solver's velocity change.
+	if landing:
+		var seam := landing.sample(state, _incoming, _spin, mass)
+		if seam >= 0:
+			_pool.queue_seam_break(self, seam)
 	var broken := {}
 	var contacts := {}
 	for i in state.get_contact_count():
@@ -221,9 +227,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var impulse := maxf(absf(state.get_contact_impulse(i).dot(normal)), maxf(0.0, change.dot(normal)) / inverse_mass)
 		var delivered_mass := minf(member.mass, impulse / speed) * 0.25
 		var energy := delivered_mass * speed * speed
-		if energy > float(broken.get(member, 0.0)) and _pool.can_break_connection(member, delivered_mass, speed, _bed_area):
-			broken[member] = energy
 		var collider := state.get_contact_collider_object(i)
+		if (not landing or not landing.handles(collider)) and energy > float(broken.get(member, 0.0)) \
+				and _pool.can_break_connection(member, delivered_mass, speed, _bed_area):
+			broken[member] = energy
 		if speed >= 6.0:
 			_pool.queue_collision(member, collider, state.get_contact_collider_shape(i), point, normal, speed)
 		if collider is StaticBody3D:

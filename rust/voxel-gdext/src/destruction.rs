@@ -1344,6 +1344,50 @@ impl RivenVolumeGD {
             .unwrap_or_default()
     }
 
+    /// Evaluate one landing of a uniform span. Each seam is (local X, remaining strength).
+    #[func]
+    fn landing_joints(
+        material: i32,
+        size: Vector3,
+        mass_kg: f64,
+        bearings: Vector2,
+        speeds: Vector2,
+        joints: PackedVector2Array,
+    ) -> VarDictionary {
+        use voxel_core::destruction::landing::{landing, MAX_JOINTS};
+        let mut out = VarDictionary::new();
+        if joints.len() > MAX_JOINTS {
+            return out;
+        }
+        let pair = |v: Vector2| [f64::from(v.x), f64::from(v.y)];
+        let seams: Vec<_> = joints.as_slice().iter().copied().map(pair).collect();
+        if let Ok(s) = landing(
+            material,
+            [size.x.into(), size.y.into(), size.z.into()],
+            mass_kg,
+            pair(bearings),
+            pair(speeds),
+            &seams,
+        ) {
+            out.set("work_j", s.work_j);
+            out.set(
+                "reactions_n",
+                &PackedFloat64Array::from(s.reactions_n.as_slice()),
+            );
+            out.set(
+                "moments_nm",
+                &PackedFloat64Array::from(s.moments_nm.as_slice()),
+            );
+            out.set(
+                "capacities_nm",
+                &PackedFloat64Array::from(s.capacities_nm.as_slice()),
+            );
+            out.set("peak", s.peak as i64);
+            out.set("failed", s.failed.map_or(-1, |i| i as i64));
+        }
+        out
+    }
+
     /// Props are local X coordinates. Applied loads are (local X, kg).
     #[func]
     fn beam_stress(

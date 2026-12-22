@@ -122,6 +122,14 @@ for the vertical section check or `-- --deep` for the deeper timber.
 The [recordings and measurements](../docs/GALLERY_LOADS.md) show how the
 wall and both posts share the load.
 
+## Landing on two posts
+
+Run `bash start.sh --fixed-fps 60 res://tools/landing.tscn` from this
+directory for a 2.25 m drop. Append `-- --legacy` to see the previous
+impact rule. Compare `-- --timber`, `-- --weak` and `-- --brick` at
+35 cm to see how joint strength changes the first break. The
+[device comparison](../docs/LANDING_JOINTS.md) includes two 3 cm drops.
+
 ## Run from source on macOS
 
 With Rustup and Godot 4.7 or later on PATH, run `bash start.sh` from

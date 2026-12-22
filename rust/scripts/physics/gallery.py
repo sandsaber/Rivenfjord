@@ -57,25 +57,26 @@ def validate(data):
     return peaks
 
 
-def receive(conn, folder, trial, film):
+def receive(conn, folder, trial, film, trials=TRIALS, frames=360):
     conn.settimeout(100)
-    conn.sendall(bytes([TRIALS.index(trial), film]))
+    conn.sendall(bytes([trials.index(trial), film]))
+    images = frames // 2 if film else 0
     with conn.makefile("rb") as stream:
-        for i in range(181 if film else 1):
+        for i in range(images+1):
             packet = stream.read(8)
             require(len(packet) == 8, "gallery stream closed early")
             frame, size = struct.unpack("<iI", packet)
             require(0 < size <= 4_000_000, "invalid gallery packet")
             data = stream.read(size)
             require(len(data) == size, "truncated gallery packet")
-            if not film or i == 180:
+            if i == images:
                 require(frame == -1, "missing report")
                 return json.loads(data)
             require(frame == i*2 and data.startswith(b"\xff\xd8"), "missing gallery frame")
             (folder/f"{i:04d}.jpg").write_bytes(data)
 
 
-def run(args, trial):
+def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
@@ -87,17 +88,17 @@ def run(args, trial):
         try:
             if args.device:
                 adb = ["adb", "-s", args.device, "shell", "am"]
-                subprocess.run([*adb, "force-stop", PACKAGE], check=True, timeout=15)
-                subprocess.run([*adb, "start", "-W", "-n", PACKAGE+"/com.godot.game.GodotAppLauncher"],
+                subprocess.run([*adb, "force-stop", package], check=True, timeout=15)
+                subprocess.run([*adb, "start", "-W", "-n", package+"/com.godot.game.GodotAppLauncher"],
                                check=True, timeout=30)
             else:
                 demo = Path(work)/"gallery"
                 shutil.copytree(rockfall.ROOT/"demo", demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
-                install(demo)
+                installer(demo)
                 with (folder/"godot.log").open("w") as log:
                     proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film else "--headless",
                                              "--resolution", "1280x720", "--quit-after", "650", *rockfall.ENGINE,
-                                             "--", *OPTIONS], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
+                                             "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
                                             env=dict(os.environ, HOME=work, GODOT=args.godot, XDG_DATA_HOME=work))
             for _ in range(60):
                 try:
@@ -109,7 +110,7 @@ def run(args, trial):
             else:
                 raise TimeoutError("Gallery did not connect")
             with conn:
-                report = receive(conn, folder, trial, args.film)
+                report = receive(conn, folder, trial, args.film, trials, frames)
             report["film"] = args.film
             (folder/"trace.json").write_text(json.dumps(report, allow_nan=False)+"\n")
             if proc:
@@ -119,27 +120,31 @@ def run(args, trial):
                         f"Godot failure in {folder}")
             require(report["trial"] == trial and report["platform"] == ("Android" if args.device else "macOS"),
                     "wrong trial")
-            print(trial, validate(report), report["released_at"], report["drop"], flush=True)
+            print(trial, check(report), flush=True)
         finally:
             if proc and proc.poll() is None:
                 proc.terminate()
                 proc.wait(timeout=10)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def suite(description, trials, frames, installer, package, options, title, check):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--device")
     mode.add_argument("--export", action="store_true")
     parser.add_argument("--film", action="store_true")
-    parser.add_argument("--trial", choices=TRIALS)
+    parser.add_argument("--trial", choices=trials)
     args = parser.parse_args()
     if args.export:
         if args.output.exists():
             parser.error("Choose a fresh APK path")
-        rockfall.export(args.godot, args.output, install, PACKAGE, "Rivenfjord 9.2", OPTIONS)
+        rockfall.export(args.godot, args.output, installer, package, title, options)
     else:
-        for name in [args.trial] if args.trial else TRIALS:
-            run(args, name)
+        for name in [args.trial] if args.trial else trials:
+            run(args, name, trials, frames, installer, package, options, check)
+
+
+if __name__ == "__main__":
+    suite(__doc__, TRIALS, 360, install, PACKAGE, OPTIONS, "Rivenfjord 9.2", validate)

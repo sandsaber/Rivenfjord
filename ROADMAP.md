@@ -87,6 +87,8 @@ physical pieces of a direct hit and compares both modes on Mac and A16.
 checks which small fragments can pass through one another.
 [Stage 9.2](rust/docs/GALLERY_LOADS.md) tests gravity loads across a
 timber gallery before and after the two props withdraw.
+[Stage 9.3](rust/docs/LANDING_JOINTS.md) measures which joint fails when
+a timber or masonry span lands on two posts.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.
