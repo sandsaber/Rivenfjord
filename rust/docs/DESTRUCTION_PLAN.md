@@ -17,6 +17,11 @@ this page run from `rust/` unless stated otherwise.
 
 ### Handoff · 22 December 2026
 
+**Public release is on hold until the project owner explicitly resumes it.**
+The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
+record the next investigations. The original motion limits still apply.
+The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
+
 **Stage 8.8 prepares the macOS packages and checks recovery on two devices.**
 The [release report](RELEASE_88.md) lists the tested binaries, remaining
 gates and commands for both physics backends.

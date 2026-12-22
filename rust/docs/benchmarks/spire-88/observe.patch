@@ -1,0 +1,25 @@
+--- tools/rockfall.gd
++++ tools/rockfall.gd
+@@ -44,0 +45,4 @@
++var peak_distance := 0.0
++var peak_frame := -1
++var hit_frame := -1
++var hit_id := 0
+@@ -128,0 +133,2 @@
++		hit_frame = frame
++		hit_id = other.get_instance_id()
+@@ -280,0 +287,5 @@
++		if is_instance_valid(follow):
++			var distance := contact_center.distance_to(follow.to_global(follow.center_of_mass))
++			if distance > peak_distance:
++				peak_distance = distance
++				peak_frame = i
+@@ -283,0 +295,2 @@
++	var end_tick := Engine.get_physics_frames() - first
++	var end_distance := contact_center.distance_to(follow.to_global(follow.center_of_mass)) if is_instance_valid(follow) else -1.0
+@@ -297,0 +311,5 @@
++	print("PROBE ", JSON.stringify({"hit":hit_frame, "end":end_tick,
++		"drain":Engine.get_physics_frames() - first - end_tick, "end_m":end_distance, "final_m":travel,
++		"peak_m":peak_distance, "peak_frame":peak_frame, "contacts":loose_hits,
++		"same_node":is_instance_valid(follow) and follow.get_instance_id() == hit_id,
++		"source":world.fortress.debris.source_ids(follow) if is_instance_valid(follow) else []}))

@@ -1,0 +1,52 @@
+--- tools/rockfall.gd
++++ tools/rockfall.gd
+@@ -43,0 +44,6 @@
++var track
++var origin_360 := Vector3.ZERO
++var max_since_360 := 0.0
++var omit_last := "--omit-last" in OS.get_cmdline_user_args()
++var measured := {}
++var tracked_id := 0
+@@ -44,0 +51,4 @@
++var peak_distance := 0.0
++var peak_frame := -1
++var hit_frame := -1
++var hit_id := 0
+@@ -128,0 +139,2 @@
++		hit_frame = frame
++		hit_id = other.get_instance_id()
+@@ -262 +274 @@
+-		if i in SHOTS:
++		if i in SHOTS and not (i == 302 and omit_last):
+@@ -280,0 +293,19 @@
++		if is_instance_valid(follow):
++			var distance := contact_center.distance_to(follow.to_global(follow.center_of_mass))
++			if distance > peak_distance:
++				peak_distance = distance
++				peak_frame = i
++		if i == 360:
++			var candidates := []
++			for member in world.fortress.debris.members():
++				if member.source_id == "RavenSpire":
++					candidates.append(member)
++			if candidates.size() == 1:
++				track = candidates[0]
++				tracked_id = track.get_instance_id()
++				origin_360 = track.to_global(track.center_of_mass)
++		if is_instance_valid(track):
++			var center_at_frame: Vector3 = track.to_global(track.center_of_mass)
++			max_since_360 = maxf(max_since_360, center_at_frame.distance_to(origin_360))
++			if i in [360,361,362,363,368,391,421,451,515]:
++				measured[i] = [center_at_frame.x, center_at_frame.y, center_at_frame.z]
+@@ -283,0 +315,5 @@
++	var end_tick := Engine.get_physics_frames() - first
++	var end_distance := contact_center.distance_to(follow.to_global(follow.center_of_mass)) if is_instance_valid(follow) else -1.0
++	print("CONTROL ", JSON.stringify({"omitted":omit_last,"points":measured,"peak":max_since_360,
++		"same_node":is_instance_valid(track) and track.get_instance_id()==tracked_id and track.source_id == "RavenSpire",
++		"contacted":is_instance_valid(follow) and follow==track,"hits":impacts,"errors":world.fortress.stats().failed}))
+@@ -297,0 +334,5 @@
++	print("PROBE ", JSON.stringify({"hit":hit_frame, "end":end_tick,
++		"drain":Engine.get_physics_frames() - first - end_tick, "end_m":end_distance, "final_m":travel,
++		"peak_m":peak_distance, "peak_frame":peak_frame, "contacts":loose_hits,
++		"same_node":is_instance_valid(follow) and follow.get_instance_id() == hit_id,
++		"source":world.fortress.debris.source_ids(follow) if is_instance_valid(follow) else []}))
