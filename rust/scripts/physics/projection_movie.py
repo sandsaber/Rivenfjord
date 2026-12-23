@@ -12,7 +12,8 @@ from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 from support_report import DEVICES
 
 
-def render(root, movie, stats, times):
+def render(root, movie, stats, times, study="1.2"):
+    labels = ("R&D 1.2", "Indexed columns") if study == "1.3" else ("Before", "Cached lookup")
     command = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", "1920x1080", "-r", "30", "-i", "-", "-an", "-c:v", "libx264",
                "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(movie)]
@@ -24,7 +25,7 @@ def render(root, movie, stats, times):
                 totals = tick >= 136
                 canvas = Image.new("RGB", (1920, 1080), BACKGROUND)
                 draw = ImageDraw.Draw(canvas)
-                label(draw, (30, 40), "RIVENFJORD     /     R&D 1.2", 28, TEAL, True)
+                label(draw, (30, 40), f"RIVENFJORD     /     R&D {study}", 28, TEAL, True)
                 label(draw, (960, 40), TITLES[i], 36, WHITE, True, "mm")
                 right = "17 edits    /    total" if totals else f"EDIT  {step+1:02} / 17     •     0.5×"
                 label(draw, (1890, 40), right, 25, GREY, True, "rm")
@@ -40,7 +41,7 @@ def render(root, movie, stats, times):
                         with Image.open(src) as image:
                             canvas.paste(image.resize((612, 344), Image.Resampling.LANCZOS), (x, y))
                         color = (GOLD, TEAL)[j]
-                        label(draw, (x, y+371), ("Before", "Cached lookup")[j], 25, color, True)
+                        label(draw, (x, y+371), labels[j], 25, color, True)
                         if step >= 0:
                             value = (stats[device, kind, build] if totals else
                                      median(run[step] for run in times[device, kind, build])/1000)

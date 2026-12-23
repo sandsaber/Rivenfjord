@@ -314,7 +314,9 @@ on a tower, bridge, house and solid block. Check longer mixed edit
 sequences on new structures before changing the default.
 [R&D 1.2](../../research/rd01-2-projection/README.md) caches corner hits
 within a tile and checks all uploaded vertex streams against the previous
-build. Profile the remaining face queries on overlapping shells next.
+build. [R&D 1.3](../../research/rd01-3-surface/README.md) uses an XZ
+index for vertical rays through overlapping shells. It retains the
+original tree search when the index would exceed its memory budget.
 
 ### Other open checks
 

@@ -8,6 +8,7 @@ use crate::math::{vector3::math as v3, Vector3d, Vector3f};
 pub(super) struct Bvh {
     nodes: Vec<Node>,
     leaves: Vec<Face>,
+    columns: Option<Columns>,
 }
 
 #[derive(Debug)]
@@ -32,6 +33,10 @@ struct Bounds {
 }
 
 impl Bounds {
+    fn contains_column(&self, p: Vector3f) -> bool {
+        p.x >= self.lo.x && p.x <= self.hi.x && p.z >= self.lo.z && p.z <= self.hi.z
+    }
+
     fn lower_bound(&self, p: Vector3d) -> f64 {
         let d = |v: f64, a: f32, b: f32| (f64::from(a) - v).max(v - f64::from(b)).max(0.0);
         let x = d(p.x, self.lo.x, self.hi.x);
@@ -78,7 +83,11 @@ impl Bvh {
             .try_reserve_exact(triangles.len())
             .map_err(|_| "cannot allocate mesh hierarchy")?;
         Self::build(triangles, &mut nodes, &mut leaves, 0);
-        Ok(Self { nodes, leaves })
+        Ok(Self {
+            nodes,
+            leaves,
+            columns: None,
+        })
     }
 
     fn build(faces: &[SourceTriangle], nodes: &mut Vec<Node>, order: &mut [Face], start: u32) {
@@ -201,8 +210,36 @@ impl Bvh {
         }
     }
 
+    /// Only overlapping shells need repeated winding probes during nearest
+    /// face search. A failed or too large index leaves the original BVH intact.
+    pub(super) fn index_columns(&mut self, faces: &[SourceTriangle]) {
+        self.columns = Columns::build(self, faces);
+    }
+
     pub fn crossings(&self, faces: &[SourceTriangle], p: Vector3f, mut emit: impl FnMut(Crossing)) {
-        self.column(0, faces, p, &mut emit);
+        let Some(columns) = &self.columns else {
+            return self.column(0, faces, p, &mut emit);
+        };
+        let bounds = &self.nodes[0].bounds;
+        let x = columns.cell(p.x, bounds.lo.x, bounds.hi.x);
+        let z = columns.cell(p.z, bounds.lo.z, bounds.hi.z);
+        let cell = z * columns.side + x;
+        let range = columns.offsets[cell] as usize..columns.offsets[cell + 1] as usize;
+        for &entry in &columns.entries[range] {
+            let node = &self.nodes[(entry >> 4) as usize];
+            if !node.bounds.contains_column(p) {
+                continue;
+            }
+            let mut mask = entry & 15;
+            while mask != 0 {
+                let slot = node.start + mask.trailing_zeros();
+                mask &= mask - 1;
+                let face = self.leaves[slot as usize].index;
+                if let Some(hit) = crossing(wide(p), faces[face as usize].vertices.map(wide)) {
+                    emit(hit);
+                }
+            }
+        }
     }
 
     fn column(
@@ -213,11 +250,7 @@ impl Bvh {
         emit: &mut impl FnMut(Crossing),
     ) {
         let node = &self.nodes[id];
-        if p.x < node.bounds.lo.x
-            || p.x > node.bounds.hi.x
-            || p.z < node.bounds.lo.z
-            || p.z > node.bounds.hi.z
-        {
+        if !node.bounds.contains_column(p) {
             return;
         }
         if node.count == 0 {
@@ -231,6 +264,96 @@ impl Bvh {
                 }
             }
         }
+    }
+}
+
+/// A conservative XZ lookup for the same leaves visited by column().
+/// Node order is preorder, so scanning the list preserves crossing order.
+/// One u32 stores the node index and a bit for each of its four face slots.
+#[derive(Debug)]
+struct Columns {
+    side: usize,
+    offsets: Vec<u32>,
+    entries: Vec<u32>,
+}
+
+impl Columns {
+    // Limit duplication from large, overlapping bounds to 1 MiB per mesh.
+    const MAX_ENTRIES: usize = 1 << 18;
+
+    fn cell(&self, value: f32, lo: f32, hi: f32) -> usize {
+        let t = (f64::from(value) - f64::from(lo)) / (f64::from(hi) - f64::from(lo));
+        ((t * self.side as f64) as usize).min(self.side - 1)
+    }
+
+    fn build(tree: &Bvh, faces: &[SourceTriangle]) -> Option<Self> {
+        let bounds = &tree.nodes[0].bounds;
+        if faces.len() < 32 || bounds.lo.x == bounds.hi.x || bounds.lo.z == bounds.hi.z {
+            return None;
+        }
+        let side = faces.len().isqrt().clamp(16, 48);
+        let mut columns = Self {
+            side,
+            offsets: Vec::new(),
+            entries: Vec::new(),
+        };
+        columns.offsets.try_reserve_exact(side * side + 1).ok()?;
+        columns.offsets.resize(side * side + 1, 0);
+        let budget = Self::MAX_ENTRIES.min(64 * faces.len());
+        let mut count = 0;
+        // Count first, then fill a single flat array without per-cell allocation.
+        for fill in [false, true] {
+            for (id, node) in tree.nodes.iter().enumerate() {
+                if node.count == 0 {
+                    continue;
+                }
+                let mut mask = 0;
+                for i in 0..node.count {
+                    let face = tree.leaves[(node.start + i) as usize].index;
+                    let [a, b, c] = faces[face as usize].vertices.map(|p| [p.x, p.z]);
+                    // Two identical projected vertices make the edge functions
+                    // zero and an exact opposite pair for every vertical ray.
+                    if a != b && b != c && c != a {
+                        mask |= 1 << i;
+                    }
+                }
+                if mask == 0 {
+                    continue;
+                }
+                let x = |v| columns.cell(v, bounds.lo.x, bounds.hi.x);
+                let z = |v| columns.cell(v, bounds.lo.z, bounds.hi.z);
+                let (x0, x1) = (x(node.bounds.lo.x), x(node.bounds.hi.x));
+                let (z0, z1) = (z(node.bounds.lo.z), z(node.bounds.hi.z));
+                if !fill {
+                    count += (x1 - x0 + 1) * (z1 - z0 + 1);
+                    if count > budget {
+                        return None;
+                    }
+                }
+                for row in z0..=z1 {
+                    for col in x0..=x1 {
+                        let slot = &mut columns.offsets[row * side + col + 1];
+                        if fill {
+                            columns.entries[*slot as usize] = (id as u32) << 4 | mask;
+                        }
+                        *slot += 1;
+                    }
+                }
+            }
+            if !fill {
+                columns.entries.try_reserve_exact(count).ok()?;
+                columns.entries.resize(count, 0);
+                // Each cursor starts at its bucket's first element. After
+                // filling it points just beyond that bucket, as crossings needs.
+                let mut start = 0;
+                for cursor in &mut columns.offsets[1..] {
+                    let n = *cursor;
+                    *cursor = start;
+                    start += n;
+                }
+            }
+        }
+        Some(columns)
     }
 }
 
@@ -315,6 +438,71 @@ mod tests {
             colors: [[1.; 4]; 3],
             surface,
         }
+    }
+
+    fn compare_columns(tree: &Bvh, faces: &[SourceTriangle], point: V) -> usize {
+        let mut reference = Vec::new();
+        tree.column(0, faces, point, &mut |hit| {
+            reference.push((hit.y.to_bits(), hit.direction))
+        });
+        let mut actual = Vec::new();
+        tree.crossings(faces, point, |hit| {
+            actual.push((hit.y.to_bits(), hit.direction))
+        });
+        assert_eq!(actual, reference, "column {point:?}");
+        actual.len()
+    }
+
+    #[test]
+    fn indexed_columns_keep_crossings_in_tree_order_at_seams_and_bin_edges() {
+        for scale in [1.0, 0.00001, 1.0e12] {
+            let mut faces = Vec::new();
+            for z in -2..2 {
+                for x in -2..2 {
+                    let p = |dx, dz| V::new(x as f32 + dx, dx - dz, z as f32 + dz) * scale;
+                    let a = p(0., 0.);
+                    let b = p(1., 0.);
+                    let c = p(1., 1.);
+                    let d = p(0., 1.);
+                    for vertices in [
+                        [a, b, c],
+                        [c, d, a],
+                        [a, c, b],
+                        [a, b, a + V::new(0., scale, 0.)],
+                    ] {
+                        faces.push(SourceTriangle {
+                            vertices,
+                            ..sheet(0., 0)
+                        });
+                    }
+                }
+            }
+            let mut tree = Bvh::new(&faces).unwrap();
+            tree.index_columns(&faces);
+            assert!(tree.columns.is_some());
+            let mut hits = 0;
+            for x in -18..=18 {
+                for z in -18..=18 {
+                    let point = V::new(x as f32, 0., z as f32) * (scale / 8.);
+                    for offset in [point.x.next_down(), point.x, point.x.next_up()] {
+                        hits += compare_columns(&tree, &faces, V::new(offset, 0., point.z));
+                    }
+                }
+            }
+            assert!(hits > 1000);
+        }
+    }
+
+    #[test]
+    fn excessive_projected_overlap_retains_the_tree_traversal() {
+        let faces = vec![sheet(0., 0); 1024];
+        let mut tree = Bvh::new(&faces).unwrap();
+        tree.index_columns(&faces);
+        assert!(tree.columns.is_none());
+        assert_eq!(
+            compare_columns(&tree, &faces, V::new(0.0625, 0., 0.25)),
+            faces.len()
+        );
     }
 
     #[test]

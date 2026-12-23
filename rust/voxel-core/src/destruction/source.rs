@@ -123,7 +123,11 @@ impl SourceMesh {
             open,
         } = topology::prepare(&mut triangles)?;
         triangles.shrink_to_fit();
-        let tree = Bvh::new(&triangles)?;
+        let covered = overlapped.iter().any(|flag| *flag);
+        let mut tree = Bvh::new(&triangles)?;
+        if covered {
+            tree.index_columns(&triangles);
+        }
         let first = triangles[0].colors[0];
         let uniform_color = triangles.iter().all(|face| face.colors == [first; 3]);
         let (lo, hi) = tree.bounds();
@@ -141,7 +145,7 @@ impl SourceMesh {
             orientation,
             convex_points,
             uniform_color,
-            covered: overlapped.iter().any(|flag| *flag),
+            covered,
             overlapped,
             open: open.iter().any(|flag| *flag).then_some(open),
             epsilon: (extent.x.max(extent.y).max(extent.z) * (1.0 / 1048576.0))

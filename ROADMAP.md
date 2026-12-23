@@ -126,6 +126,8 @@ when cached anchor paths pay for themselves on a destructible tower.
 and a limit on local repair across four structures.
 [R&D 1.2](research/rd01-2-projection/README.md) reuses geometric
 queries at shared corners while preserving each face’s material and UVs.
+[R&D 1.3](research/rd01-3-surface/README.md) indexes vertical ray
+candidates for overlapping shells.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,

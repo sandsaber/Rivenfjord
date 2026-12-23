@@ -128,6 +128,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--csv", type=Path)
     parser.add_argument("--movie", type=Path)
+    parser.add_argument("--study", choices=("1.2", "1.3"), default="1.2", help="Comparison labels for the movie")
     args = parser.parse_args()
     if args.source.is_file():
         if args.csv or args.movie:
@@ -146,7 +147,7 @@ def main():
             writer.writerows(rows)
     if args.movie:
         from projection_movie import render
-        render(args.source, args.movie, stats, times)
+        render(args.source, args.movie, stats, times, args.study)
 
 
 if __name__ == "__main__":
