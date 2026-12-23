@@ -173,7 +173,7 @@ func _place_cargo(state: PackedByteArray, level: float) -> void:
 	_wet = wet
 
 
-func present(state: PackedByteArray) -> void:
+func present(state: PackedByteArray, external_pane := false) -> void:
 	if state.is_empty():
 		show_water(Vector2(2.55,0),0,0)
 		return
@@ -182,7 +182,8 @@ func present(state: PackedByteArray) -> void:
 	var mask := state.slice(208 if drift else (36 if multi else 28))
 	if _mask != mask:
 		_mask = mask
-		source.mesh = _cut_mesh(mask) if not mask.is_empty() else _intact
+		if not external_pane:
+			source.mesh = _cut_mesh(mask) if not mask.is_empty() else _intact
 		if multi:
 			_update_holes(state)
 		elif not mask.is_empty() and state.decode_u32(0)-state.decode_u32(4) < 12:

@@ -4,15 +4,24 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
-from check_world import serve
+from android_client import CITY_MODES, CITY_PACKAGE, city_shader
+from check_world import crash, serve, wait_log
 from measure_link import APK, LAUNCHER, ROOT, SERVER, TOOLS, wait_for
 from record_live import receipts
 
 
-def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False, loose=False):
+def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False, loose=False,
+            city_mode=None, restart=False):
+    if city_mode and (not ultra or town != "rooms" or loose or fixed_support):
+        raise ValueError("the city study needs three clients and connected rooms")
+    if restart and (not city_mode or not record):
+        raise ValueError("record the city study for the restart trial")
     if loose and town != "rooms":
         raise ValueError("the loose control needs the rooms route")
     if fixed_support and town not in ("wake","repeat"):
@@ -30,6 +39,8 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
     package = "org.rivenfjord.castle.flood10" if flood else APK
     if variant == "drift":
         package = "org.rivenfjord.castle.drift102"
+    if city_mode:
+        package = CITY_PACKAGE
     launcher = package + "/com.godot.game.GodotAppLauncher" if flood else LAUNCHER
     art = scene/"restart.visual.json"
     memory = {}
@@ -45,6 +56,11 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
             stack.callback(stop)
             return child
 
+        demo = ROOT/"demo"
+        if city_mode:
+            demo = Path(stack.enter_context(tempfile.TemporaryDirectory()))/"demo"
+            shutil.copytree(ROOT/"demo", demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
+            city_shader(demo)
         if record:
             recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out, *(["--trio"] if ultra else []))
             for name in names:
@@ -65,19 +81,35 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
                 pid = subprocess.check_output(adb+["shell","pidof",package], text=True).strip()
                 assert pid.isdecimal()
                 pids[name] = pid
-            mac = spawn("Mac", "godot", "--path", "demo", "--resolution", "1280x720",
+            launch = ["bash", demo/"start.sh"] if city_mode else ["godot", "--path", demo]
+            mac = spawn("Mac", *launch, "--resolution", "1280x720",
                         "--max-fps", "60", "res://tools/castle_client.tscn", "--", "--visual="+str(art),
                         "--peer=Mac", "--edit", "--auto-cut", "--"+variant if flood else "--frame-probe="+variant,
                         *(["--town="+town] if town else []),
                         *(["--trio"] if ultra else []),
+                        *(["--city-mode="+city_mode] if city_mode else []),
                         *(["--frame-probe=drift"] if variant=="drift" and not record else []),
                         *(["--film-port=42823"] if record else []))
             for name in names:
                 wait_for(out/"server.log", f'name="{name}"', 140)
             wait_for(out/"server.log", "COLLAPSE", 45)
+            if restart:
+                before = out/"server.log"
+                wait_log(proc, before, "COMMIT tick=600 ")
+                for name in names:
+                    wait_log(proc, before, rf'ACK peer=\d+ name="{name}" tick=600 ')
+                wait_log(proc, before, r'ACK peer=\d+ name="Mac" tick=609 ')
+                crash(proc)
+                killed = time.monotonic_ns()
+                time.sleep(.85)
+                proc, _, _ = stack.enter_context(serve(out/"restored.log", "recover-world", out/"world",
+                                                       port=42821, executable=server))
+                (out/"restart.json").write_text(json.dumps({"killed_ns":killed,"listening_ns":time.monotonic_ns()}))
+                wait_log(proc, out/"restored.log", "TOWN tick=690 ")
             if record and town in ("district","wake","repeat","rooms"):
                 # Sample during capture only. dumpsys can stall the renderer.
-                wait_for(out/"server.log","TOWN tick=600 ",20)
+                if not restart:
+                    wait_for(out/"server.log","TOWN tick=600 ",20)
                 for name,pid in (("Mac",mac.pid),("server",proc.pid)):
                     memory[name+"_rss_kib"] = int(subprocess.check_output(
                         ["ps","-o","rss=","-p",str(pid)],text=True))
@@ -94,13 +126,23 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
                 log = subprocess.check_output(["adb","-s",serial,"logcat","--pid="+pids[name],"-d","-v","raw","-s","godot:V"],
                                               text=True, errors="replace")
                 (out/f"{name}.log").write_text(log)
-    results = dict(record=record, receipts=receipts(out,names))
+    if restart:
+        from city_report import recovery
+        verified = recovery(out)
+    else:
+        verified = receipts(out,names)
+    results = dict(record=record, receipts=verified)
     if memory:
         results["memory"] = memory
     assert results["receipts"]["pairs"] == 261
     for name in names:
         log = (out/f"{name}.log").read_text()
         assert f"epoch={epoch}" in log and "rejected=0" in log
+        if city_mode:
+            surface = json.loads(re.search(r"CASTLE PANE (.+)", log)[1])
+            if surface["mode"] != city_mode or surface["errors"]:
+                raise ValueError(f"{name} failed pane trial")
+            results[name+"_pane"] = surface
         if town:
             city = json.loads(re.search(r"CASTLE TOWN (.+)",log)[1])
             assert city["mode"] == town
@@ -133,6 +175,8 @@ if __name__ == "__main__":
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)
     parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
+    parser.add_argument("--city-mode", choices=CITY_MODES)
+    parser.add_argument("--restart", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support, args.loose)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support, args.loose, args.city_mode, args.restart)

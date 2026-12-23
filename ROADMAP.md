@@ -1,6 +1,13 @@
 # Rivenfjord roadmap
 
-**A standalone Rust voxel engine with Godot integration**
+**Goal · A standalone voxel engine with a Rust core**
+
+Rivenfjord owns the voxel world, editing, geometry, destruction and
+persistence. Godot is the first full integration and the main playable
+test environment. Keep the core usable without a Godot runtime, scene
+tree or types. The integration milestone is a separate application that
+loads a world, draws it, edits terrain, updates collision and restores
+the save without launching Godot.
 
 Use the [standalone Rust core](rust/docs/HEADLESS.md) directly or integrate
 it through the Godot 4.7+ GDExtension. The
@@ -155,9 +162,11 @@ signals, repeated work, frame intervals and recovery.
 [R&D 1.11a](research/rd01-11a-probes/README.md) compares a fixed probe
 interval with adaptive timing and a control that disables forced probes.
 
-| Proposed stage | Question |
-| --- | --- |
-| 1.12 | Do the gains hold across a destructible city with live multiplayer and saves? |
+[R&D 1.12](research/rd01-12-city/README.md) closes this series with
+three clients sharing a destructible city. The glass needed four builds
+during flooding. Clients agreed at the restored checkpoint, but nine
+of 53 building pieces ended more than 10 cm from their uninterrupted
+positions. Test the effect on gameplay before relying on replayed motion.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
@@ -168,9 +177,8 @@ body budget remain open.
 
 ### Research backlog · R&D 2 and later scenes
 
-Finish the city comparison in 1.12 before starting the next research
-series. Keep the mine and character work for later. The following
-experiments have no device results yet.
+The next proposed series covers debris simulation. Character animation
+and the mine remain separate future scenes.
 
 **R&D 2 · Large debris fields.** Start with a repeatable burst of
 Voronoi fragments and scale up to simultaneous impacts across the city.
@@ -200,6 +208,20 @@ crystals light a natural cavern where a second route loops back above
 the lower tunnels. A flooded shaft leads past abandoned hoists to an
 underground lake. Leave an ore vein beneath a castle foundation to
 test how far support loss propagates.
+
+**Possible R&D 3 · Procedural caves and changing connections.**
+Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
+as a reference for room templates, tunnel exits and limits on surface
+noise. Reserve clearance for a loaded cart before roughening the walls.
+Keep the castle entrance and rail junctions fixed across test runs.
+
+The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) currently
+describes one passage per vertical column. Test two crossing tunnels at
+different depths with a rock layer between them. Index carving shapes
+by terrain block and compare generation time with and without that index.
+Drill through the layer, verify the new water path and reload the edit.
+Use the room graph for layout. Derive open passages from the edited rock
+so players can bypass a cave-in by digging a new route.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections
@@ -308,3 +330,26 @@ Terrain GPU generation and detail rendering, SQLite, multipass callbacks,
 older region containers and additional networking features require a separate
 scope decision. That includes sockets or RPCs, edit deltas, reconciliation
 and replication above LOD0. No release date is assigned to these items.
+
+## Final integration work · Other engines
+
+Revisit these proposals after the research series, character animation
+and mine scenarios. Keep the [Rust API](rust/docs/HEADLESS.md) directly
+usable. Stabilize the shared data model before committing to a binary
+interface or supporting multiple editor and engine versions.
+
+1. Define a small versioned C ABI in a separate crate. Build a standalone
+   C++ example with scoped ownership of world handles and mesh buffers.
+   Specify lifetimes, thread rules, errors and cancellation. Pass changed
+   blocks in batches. Measure copies and frame stalls.
+2. Build an Unreal Engine C++ plugin over that interface. Keep scene
+   objects, coordinate conversion, render uploads and collision cooking
+   in the plugin.
+3. Build a Unity package with C# bindings over the same C ABI. Test
+   native memory ownership and cleanup when unloading a scene.
+4. Build a Bevy plugin directly over the Rust crates. Map terrain
+   events to ECS updates and keep render state local to the host.
+
+Use one fixture in all four hosts. Load the same world, cut through a
+wall, consume changed meshes, unload, restore and compare the voxel and
+collision results. Track support for the Jolt network protocol separately.

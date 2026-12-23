@@ -3,6 +3,8 @@ extends Node
 const Town = preload("res://tools/harbour_town.gd")
 var town: Town
 var town_mode := ""
+var city_mode := ""
+var pane: Node3D
 var support_trial := false
 var repeat_cuts := false
 var rooms := false
@@ -84,6 +86,11 @@ func _start() -> void:
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
 	town_mode = _option("--town","")
 	rooms = town_mode == "rooms"
+	city_mode = _option("--city-mode","")
+	if city_mode and (not rooms or not auto_cut):
+		push_error("city study requires automatic room cuts")
+		get_tree().quit(2)
+		return
 	repeat_cuts = town_mode == "repeat"
 	support_trial = repeat_cuts or town_mode == "wake"
 	if rooms or support_trial:
@@ -121,7 +128,7 @@ func _start() -> void:
 					scheduled.append([366,"Wall",117,1,504])
 				if client_name == "Mac":
 					scheduled.append([375,"Wall",117,0,564])
-					scheduled.append([390,"Wall",117,3,630])
+					scheduled.append([390,"Wall",117,3,582 if city_mode else 630])
 			if repeat_cuts:
 				if client_name == "A16":
 					scheduled.append([465,"Deck",110,0,624])
@@ -196,6 +203,13 @@ func _start() -> void:
 		if optimized_room:
 			cutaway = cellar.cutaway_walls()
 		cellar.present(PackedByteArray())
+		if city_mode:
+			var surface = load("res://tools/city_pane.gd").new()
+			world.add_child(surface)
+			if not await surface.open_pane(cellar.source,city_mode):
+				_stop("city pane unavailable")
+				return
+			pane = surface
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -245,6 +259,8 @@ func _stop(reason := "") -> void:
 	print("CASTLE END peer=", client_name, " bytes=", snapshot_bytes, " rejected=", rejected, " frames=", replica.received, " tick=", replica.tick, " reason=", reason)
 	link.disconnect_from_host()
 	capture.disconnect_from_host()
+	if pane:
+		await pane.close_pane()
 	world.stop(0 if reason.is_empty() else 1)
 
 
@@ -472,7 +488,7 @@ func _packet(line: String) -> void:
 				print("CASTLE REJECT tick=", msg.get("tick"))
 				return
 			if flood_mode:
-				cellar.present(replica.cellar)
+				cellar.present(replica.cellar,pane!=null)
 				var ml := replica.cellar.decode_u32(12)
 				if replica.tick % 60 == 0 or (last_water == 0 and ml > 0) or last_water < 0:
 					print("CASTLE WATER tick=",replica.tick," ml=",ml," opened=",replica.cellar.decode_u32(4)," hash=",msg.hash)
@@ -577,6 +593,8 @@ func _process(delta: float) -> void:
 		replica.present(nodes, clock)
 		if replica.impact:
 			town.present(replica.frames,clock)
+		if pane and not finished:
+			pane.publish(cellar._mask)
 		if editing and not scheduled.is_empty() and replica.tick >= scheduled[0][0]:
 			var action: Array = scheduled.pop_front()
 			if action[1] == "Wall":
@@ -659,6 +677,8 @@ func _flood_view() -> void:
 
 
 func _view() -> void:
+	if city_mode:
+		inside = (clock >= 411 and clock < 498) or clock >= 681
 	if not town_mode.is_empty():
 		if town:
 			town.visible = not inside
@@ -666,7 +686,7 @@ func _view() -> void:
 			_room_visibility(false)
 			var phase := clock if tour_position < 0 else tour_position
 			if town_mode in ["impact","chain","district"]:
-				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"],support_trial,repeat_cuts,rooms)
+				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"],support_trial,repeat_cuts,rooms and (not city_mode or phase>=498.))
 			else:
 				Town.view(world.explorer.camera,world.explorer,phase)
 			if town:

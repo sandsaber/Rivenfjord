@@ -17,6 +17,15 @@ ROOT = bench["ROOT"]
 PACKAGE = "org.rivenfjord.castle.live82"
 
 
+CITY_MODES = ("periodic", "disabled", "adaptive", "cached")
+CITY_PACKAGE = "org.rivenfjord.castle.study112"
+
+
+def city_shader(demo):
+    from compute_lab import compile_shader
+    compile_shader(demo, "direct_faces.comp", "surface_lab.gd", "SURFACE_CODE", "-O0")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("visual", type=Path)
@@ -33,6 +42,7 @@ def main():
     parser.add_argument("--reference-district",action="store_true",help="Use the original low harbour detail and shadow settings")
     parser.add_argument("--reference-room",action="store_true",help="Keep drawing the exterior for the low-profile control")
     parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district","wake","repeat","rooms"])
+    parser.add_argument("--city-mode", choices=CITY_MODES)
     parser.add_argument("--trio", action="store_true")
     parser.add_argument("--peer", choices=["A16","S26"],default="A16")
     parser.add_argument("--record", action="store_true")
@@ -44,6 +54,10 @@ def main():
         args.drift = True
     if args.drift:
         package = "org.rivenfjord.castle.drift102"
+    if args.city_mode:
+        if args.town != "rooms" or not args.auto_cut:
+            parser.error("--city-mode needs --town rooms --auto-cut")
+        package = CITY_PACKAGE
     setup = SimpleNamespace(
         demo=ROOT/"demo", package=package, template=None, godot=args.godot,
         library=ROOT/"target/aarch64-linux-android/release/libvoxel_gdext.so",
@@ -67,6 +81,9 @@ def main():
         preset.write_text(config)
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
         extra = ["--peer="+args.peer]
+        if args.city_mode:
+            city_shader(demo)
+            extra.append("--city-mode="+args.city_mode)
         if args.town:
             extra.append("--town="+args.town)
         if args.reference_district:

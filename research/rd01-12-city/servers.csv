@@ -1,0 +1,5 @@
+mode,houses,peak_hot,peak_active,broken,saves,step_p95_us,step_p99_us,final_ml,town_crc,world_crc
+periodic,126,7,5,5,22,1289,1577,28509266,7c69c3f8,23d9dead
+disabled,126,7,5,5,22,1246,1668,28510527,7c69c3f8,15e17d3f
+adaptive,126,7,5,5,22,1085,1326,28510527,7c69c3f8,15e17d3f
+cached,126,7,5,5,22,1261,1436,28509266,7c69c3f8,23d9dead
