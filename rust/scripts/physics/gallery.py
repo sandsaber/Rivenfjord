@@ -57,9 +57,10 @@ def validate(data):
     return peaks
 
 
-def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100):
+def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100, *, greeted=False):
     conn.settimeout(timeout)
-    conn.sendall(bytes([trials.index(trial), film]))
+    if not greeted:
+        conn.sendall(bytes([trials.index(trial), film]))
     images = frames // 2 if film else 0
     with conn.makefile("rb") as stream:
         for i in range(images+1):
@@ -77,7 +78,7 @@ def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100):
 
 
 def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate,
-        *, profile=None, interrupt=False, quit_after=650, timeout=100, rendered=False):
+        *, profile=None, interrupt=False, quit_after=650, timeout=100, rendered=False, receiver=None):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
@@ -99,7 +100,9 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 installer(demo)
                 with (folder/"godot.log").open("w") as log:
                     proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film or rendered else "--headless",
-                                             "--resolution", "1280x720", "--quit-after", str(quit_after), *rockfall.ENGINE,
+                                             "--resolution", "1280x720",
+                                             *(["--quit-after", str(quit_after)] if quit_after else []),
+                                             *rockfall.ENGINE,
                                              "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
                                             env=dict(os.environ, HOME=str(profile or work), GODOT=args.godot,
                                                      RV_GALLERY_PORT=str(port),
@@ -114,7 +117,8 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
             else:
                 raise TimeoutError("Gallery did not connect")
             with conn:
-                report = receive(conn, folder, trial, args.film, trials, frames, timeout)
+                params = (conn, folder, trial, args.film, trials, frames, timeout)
+                report = receive(*params) if receiver is None else receiver(*params, args.device)
                 if interrupt:
                     require(report.get("staged") is True, "save did not reach the interruption point")
                     if proc:
@@ -145,7 +149,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
 
 
 def suite(description, trials, frames, installer, package, options, title, check, *, timeout=100,
-          configurable_port=False, gpu_trial=None, render_all=False, quit_after=650):
+          configurable_port=False, gpu_trial=None, render_all=False, quit_after=650, receiver=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
@@ -168,7 +172,8 @@ def suite(description, trials, frames, installer, package, options, title, check
             if rendered and args.film:
                 parser.error("GPU measurements exclude capture")
             run(args, name, (*trials, gpu_trial) if rendered else trials, frames, installer, package,
-                options, check, timeout=timeout, rendered=rendered or render_all, quit_after=4000 if rendered else quit_after)
+                options, check, timeout=timeout, rendered=rendered or render_all, quit_after=4000 if rendered else quit_after,
+                receiver=receiver)
 
 
 if __name__ == "__main__":

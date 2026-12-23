@@ -122,6 +122,7 @@ Chooses a CPU or GPU rebuild for one surface. Report completed frame timings to 
 
 **Methods**
 
+- `environment(thermal: int, saver: bool, load_permille: int) -> int`
 - `finish(ticket: int, success: bool, host_us: int, frame_us: int) -> bool`
 - `is_current(ticket: int) -> bool`
 - `request(revision: int, gpu_available: bool, cpu_queue_us: int, gpu_queue_us: int, viewport_us: int, budget_us: int, policy: int) -> Dictionary`

@@ -820,6 +820,34 @@ and cancellation of queued work. Keep calls to the wrapper on the main
 thread. See the [experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-10-scheduler/README.md)
 for a measured replay and the limitations of short histories.
 
+### Forecast transitions and respond to sustained load
+
+Policy 3 adds switch-cost prediction. Policy 4 also accepts device
+conditions and can retain the displayed mesh. Policies 0–2 keep their
+original behaviour.
+
+Call `router.environment(thermal, saver, load_permille)` once per
+sensor reading. Thermal levels 0, 1 and 2 mean nominal, elevated and hot.
+Pass the low-power request as a boolean. Load is relative to the device's
+own idle power reading, with 1,000 for the baseline and zero for missing
+data. The method returns pressure from 0 to 2, or −1 on invalid input.
+The owner supplies these readings. The scheduler does not poll the OS.
+
+Both new policies return extra fields in the request dictionary.
+`baseline_us` estimates normal submission time on the selected path.
+`penalty_us` estimates additional host work on a switch. `probe` marks
+a periodic trial of the other processor. Only policy 4 applies pressure.
+When `keep` is true, leave the displayed mesh alone and call `finish` for
+that ticket. Otherwise run the selected path. Keep the revision unchanged
+only if **all** inputs affecting that surface are unchanged and the last
+published mesh is still present.
+
+Use `pressure` to pace optional work. The [endurance experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-11-endurance/README.md)
+targets 60 and 30 frames per second for levels 1 and 2. Report frame
+time before any intentional pacing delay. Kept frames inform the overload
+detector without training the rebuild estimates. Do not use the visual
+budget to change authoritative simulation time.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

@@ -149,10 +149,12 @@ the A16 frame interval increased on the largest grid.
 [R&D 1.10](research/rd01-10-scheduler/README.md) compares a local
 scheduler with fixed CPU and GPU paths on identical revisions. The
 scheduler uses queue delay, recent frame intervals and field residency.
+[R&D 1.11](research/rd01-11-endurance/README.md) adds transition cost
+estimates and pacing during sustained load. The study records device
+signals, repeated work, frame intervals and recovery.
 
 | Proposed stage | Question |
 | --- | --- |
-| 1.11 | How should those choices change with heat, battery use and long sessions? |
 | 1.12 | Do the gains hold across a destructible city with live multiplayer and saves? |
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)

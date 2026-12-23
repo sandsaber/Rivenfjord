@@ -19,6 +19,7 @@ and build products stay local.
 | [R&D 1.8 · Compute and memory traffic](rd01-8-compute/README.md) | A resident GPU pass found exposed faces faster on large grids. Immediate readback erased the median gain on both phones. | Keep the reference for transfer costs. |
 | [R&D 1.9 · Direct GPU surfaces](rd01-9-direct/README.md) | GPU-built quads matched Rust. At 128³ the A16 frame interval increased despite lower host cost. | Compare frame intervals and data location when scheduling. |
 | [R&D 1.10 · Dynamic CPU and GPU scheduling](rd01-10-scheduler/README.md) | The scheduler reduced switching on A16, but a fixed policy still gave better frame tails at 128³ on both phones. | Keep routing optional and test switching costs over longer sessions. |
+| [R&D 1.11 · Heat, power and switch forecasts](rd01-11-endurance/README.md) | Pressure-aware pacing preserved every edit. Fixed-frequency probes increased switches, and USB power prevented a battery-life comparison. | Keep pacing optional and test a probe cooldown. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

@@ -11,6 +11,17 @@ pub struct RivenSurfaceSchedulerGD {
 #[godot_api]
 impl RivenSurfaceSchedulerGD {
     #[func]
+    fn environment(&mut self, thermal: i32, saver: bool, load_permille: i32) -> i32 {
+        if !(0..=2).contains(&thermal) || load_permille < 0 {
+            return -1;
+        }
+        i32::from(
+            self.scheduler
+                .environment(thermal as u8, saver, load_permille as u32),
+        )
+    }
+
+    #[func]
     #[allow(clippy::too_many_arguments)]
     fn request(
         &mut self,
@@ -27,6 +38,8 @@ impl RivenSurfaceSchedulerGD {
             0 => Policy::Auto,
             1 => Policy::Cpu,
             2 => Policy::Gpu,
+            3 => Policy::Predict,
+            4 => Policy::Sustained,
             _ => return out,
         };
         if cpu_queue_us < 0 || gpu_queue_us < 0 || viewport_us < 0 || budget_us <= 0 {
@@ -52,6 +65,13 @@ impl RivenSurfaceSchedulerGD {
                 },
             );
             out.set("switched", d.switched);
+            if matches!(policy, Policy::Predict | Policy::Sustained) {
+                out.set("keep", d.keep);
+                out.set("pressure", i32::from(d.pressure));
+                out.set("probe", d.probe);
+                out.set("penalty_us", i64::from(d.penalty_us));
+                out.set("baseline_us", i64::from(d.baseline_us));
+            }
         }
         out
     }
