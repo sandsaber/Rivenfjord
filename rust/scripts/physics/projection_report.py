@@ -50,7 +50,7 @@ def frames(before, after):
     print(after, f"{identical}/300 identical JPEGs, max channel {peak}, worst mean {worst_mean:.6f}")
 
 
-def collect(root):
+def collect(root, blocks=None):
     rows, reference, decisions, signatures, times = [], {}, {}, {}, {}
     for device in DEVICES:
         builds = {}
@@ -59,6 +59,7 @@ def collect(root):
                 folder = root/device/order/build/"adaptive"
                 data = json.loads((folder/"trace.json").read_text())
                 validate(data)
+                require(data.get("blocks", False) == (blocks is not None), "wrong support experiment")
                 require(data["trial"] == "adaptive" and data["film"] == (order == "film")
                         and data["platform"] == ("macOS" if device == "Mac" else "Android"),
                         f"wrong trace in {folder}")
@@ -71,7 +72,10 @@ def collect(root):
                     base = reference.setdefault(kind, runs[0])
                     for i, run in enumerate(runs):
                         try:
-                            check(run, base, data["film"], "adaptive", decisions.setdefault(kind, {}))
+                            policy = (kind, build) if blocks is not None else kind
+                            check(run, base, data["film"], "adaptive", decisions.setdefault(policy, {}))
+                            if blocks is not None:
+                                blocks.observe(device, kind, build, order, i, run, base)
                             if data["film"]:
                                 continue
                             if kind not in signatures:
@@ -94,7 +98,8 @@ def collect(root):
                     "wrong repeat control")
             for case in control["cases"]:
                 kind = case["fixture"]
-                check(case["stages"], reference[kind], True, "adaptive", decisions[kind])
+                check(case["stages"], reference[kind], True, "adaptive",
+                      decisions[(kind, "before") if blocks is not None else kind])
             frames(folders[0], repeat)
     return rows, times
 

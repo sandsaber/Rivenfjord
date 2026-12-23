@@ -345,6 +345,7 @@ impl Blueprint {
             size: self.size,
             field: Field::from_source(&self.samples, self.solids),
             fragment: false,
+            block_support: false,
             mode,
             dirty: BTreeSet::new(),
             revision: 0,
@@ -363,6 +364,7 @@ pub struct Volume {
     pub(super) size: Vector3i,
     pub(super) field: Field,
     pub(super) fragment: bool,
+    pub(super) block_support: bool,
     pub(super) mode: Mode,
     pub(super) dirty: BTreeSet<[i32; 3]>,
     pub(super) revision: u64,
@@ -677,7 +679,23 @@ impl Volume {
         self.configure_support(enabled, true);
     }
 
+    /// Use the same exact convex cells for support and box colliders.
+    pub fn set_block_support(&mut self, enabled: bool) {
+        self.field.support = None;
+        self.block_support = enabled;
+        if !enabled {
+            self.field.blocks = None;
+        }
+    }
+
+    /// Current exact decomposition, in this volume's sample coordinates.
+    pub fn shared_blocks(&self) -> Option<&[Box3i]> {
+        self.field.blocks.as_deref().map(Vec::as_slice)
+    }
+
     fn configure_support(&mut self, enabled: bool, adaptive: bool) {
+        self.block_support = false;
+        self.field.blocks = None;
         if enabled {
             let tracker = self.field.support.get_or_insert_with(Default::default);
             if tracker.adaptive != adaptive {
@@ -724,6 +742,11 @@ impl Volume {
             self.base.padding
         };
         config.keep_largest |= self.fragment;
+        if self.block_support && ground.is_none() && config.max_fragments > 0 {
+            if let Some(parts) = self.detach_blocks(anchors, config)? {
+                return Ok((parts, 0));
+            }
+        }
         if let Some(mut tracker) = self.field.support.take() {
             if ground.is_none() && !config.keep_largest && config.max_fragments > 0 {
                 // Extraction mutates the field. The tracker has already removed
@@ -852,6 +875,7 @@ impl Volume {
                 size: area.size,
                 field,
                 fragment: true,
+                block_support: false,
                 mode: self.mode,
                 dirty: BTreeSet::new(),
                 revision: 1,

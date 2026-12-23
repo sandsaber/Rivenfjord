@@ -28,10 +28,14 @@ func _run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--projection="):
 			report.projection = arg.trim_prefix("--projection=")
+	report["blocks"] = OS.get_cmdline_user_args().has("--blocks")
 	var offset := 0
 	for kind in ["tower","bridge","house","solid"]:
 		var scene := Case.new()
 		add_child(scene)
+		if report.blocks:
+			scene.block_trial = "after" if report.projection.begins_with("after-") else "before"
+			scene.pool.shape_budget = 256
 		if not scene.start(kind,trial):
 			_error("Failed to prepare "+kind)
 			break
@@ -48,6 +52,8 @@ func _run() -> void:
 				if cursor < scene.actions.size() and i == scene.actions[cursor][0]:
 					scene._stroke(scene.actions[cursor])
 					cursor += 1
+					if report.blocks and cursor == scene.actions.size():
+						scene.block_probe.reveal(scene.pool)
 				if i%2==0:
 					await RenderingServer.frame_post_draw
 					_send(offset+i,get_viewport().get_texture().get_image().save_jpg_to_buffer(.92))

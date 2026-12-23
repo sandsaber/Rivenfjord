@@ -3,6 +3,7 @@
 //! Page boundaries follow the on-disk Z-X-Y order and are invisible to tiles.
 use super::samples::Samples;
 use super::volume::{Volume, AIR};
+use crate::math::Box3i;
 use std::ops::Index;
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ pub(super) struct Field {
     len: usize,
     solids: usize,
     pub(super) support: Option<Box<super::support::incremental::Tracker>>,
+    pub(super) blocks: Option<Arc<Vec<Box3i>>>,
 }
 
 impl Field {
@@ -48,6 +50,7 @@ impl Field {
             len,
             solids: 0,
             support: None,
+            blocks: None,
         }
     }
 
@@ -224,6 +227,7 @@ impl Writer<'_> {
         };
         let old = data.sdf[offset];
         if (old < 0) != (distance < 0) {
+            self.field.blocks = None;
             if let Some(tracker) = &mut self.field.support {
                 tracker.flip(i);
             }

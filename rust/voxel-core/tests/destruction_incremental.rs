@@ -64,6 +64,8 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
     let mut full = block();
     let mut local = full.clone();
     local.set_incremental_support(true);
+    let mut shared = full.clone();
+    shared.set_block_support(true);
     let mut adaptive = full.clone();
     adaptive.set_adaptive_support(true);
     let mut seed = 731_u32;
@@ -88,6 +90,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             let a = full.edit(at, Brush::Sphere(radius), op).unwrap();
             let b = local.edit(at, Brush::Sphere(radius), op).unwrap();
             assert_eq!(a, b);
+            assert_eq!(shared.edit(at, Brush::Sphere(radius), op).unwrap(), a);
             assert_eq!(adaptive.edit(at, Brush::Sphere(radius), op).unwrap(), a);
         }
         let config = SupportConfig {
@@ -98,6 +101,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             ..Default::default()
         };
         let anchors: &[Box3i] = if step % 13 < 5 { &anchor } else { &[] };
+        check(&mut full.clone(), &mut shared, anchors, config);
         check(&mut full.clone(), &mut adaptive, anchors, config);
         check(&mut full, &mut local, anchors, config);
     }
@@ -144,6 +148,15 @@ fn supported(mask: u8) -> u8 {
 
 #[test]
 fn all_two_cube_masks_with_opposite_corner_anchors() {
+    check_masks(false);
+}
+
+#[test]
+fn block_graph_matches_every_two_cube_transition() {
+    check_masks(true);
+}
+
+fn check_masks(blocks: bool) {
     let source = SourceMesh::new(fixture::cube(V::splat(0.25))).unwrap();
     let mut empty = Arc::new(Blueprint::prepare(Arc::new(source), 0.25, 1, false, 7).unwrap())
         .instance(Mode::Cubes);
@@ -158,7 +171,11 @@ fn all_two_cube_masks_with_opposite_corner_anchors() {
         faces: 0,
         ..Default::default()
     };
-    empty.set_incremental_support(true);
+    if blocks {
+        empty.set_block_support(true);
+    } else {
+        empty.set_incremental_support(true);
+    }
     let change = |v: &mut Volume, mask: u8| {
         for i in 0..8 {
             let at = cell(i);
@@ -374,4 +391,92 @@ fn dense_threshold_has_hysteresis() {
     fresh.set_adaptive_support(true);
     check(&mut full, &mut fresh, &[], c);
     assert!(fresh.support_work().unwrap().cold);
+}
+
+fn check_boxes(v: &Volume) {
+    let cells = v.shared_blocks().unwrap();
+    let mut reference = v.clone();
+    reference.set_block_support(false);
+    assert_eq!(
+        cells.iter().map(|b| b.size.volume_u64()).sum::<u64>(),
+        v.solid_count() as u64
+    );
+    for budget in [1, 32, 256] {
+        let a = reference.mass_boxes(budget);
+        let b = v.mass_boxes(budget);
+        assert_eq!(a.boxes, b.boxes);
+        assert_eq!(a.center, b.center);
+        assert_eq!(a.inertia, b.inertia);
+    }
+}
+
+#[test]
+fn block_colliders_preserve_an_open_door_and_transfer_to_crops() {
+    let mut v = block();
+    v.set_block_support(true);
+    let config = SupportConfig::default();
+    v.edit(
+        V::new(0., -1., 0.),
+        Brush::Box(V::new(0.65, 1.3, 2.)),
+        Operation::Cut,
+    )
+    .unwrap();
+    assert!(v.detach(&[], config).unwrap().is_empty());
+    check_boxes(&v);
+    assert!(v
+        .mass_boxes(256)
+        .boxes
+        .iter()
+        .all(|(lo, hi)| { hi.x <= -0.5 || lo.x >= 0.5 || lo.y >= 0.1 }));
+    let door = v.clone();
+    v.edit(
+        V::new(0., -0.8, 0.),
+        Brush::Box(V::new(2., 0.17, 2.)),
+        Operation::Cut,
+    )
+    .unwrap();
+    assert!(v.shared_blocks().is_none());
+    let mut parts = v.detach(&[], config).unwrap();
+    assert_eq!(parts.len(), 1);
+    check_boxes(&door);
+    check_boxes(&v);
+    let mut arch = parts.remove(0);
+    check_boxes(&arch);
+    arch.edit(
+        V::new(0., 1., 0.),
+        Brush::Box(V::new(0.2, 2., 2.)),
+        Operation::Cut,
+    )
+    .unwrap();
+    assert!(arch.shared_blocks().is_none());
+    let children = arch.detach(&[], config).unwrap();
+    assert_eq!(children.len(), 1);
+    check_boxes(&arch);
+    check_boxes(&children[0]);
+    let restored = door.fork_delta(&door.delta()).unwrap();
+    assert!(restored.shared_blocks().is_none());
+}
+
+#[test]
+fn too_many_blocks_fall_back_without_joining_across_air() {
+    let mut field = block();
+    for axis in 0..3 {
+        for j in -8..8 {
+            let mut at = V::zero();
+            at[axis] = j as f32 * 0.25 + 0.0625;
+            let mut extent = V::splat(3.);
+            extent[axis] = 0.05;
+            field.edit(at, Brush::Box(extent), Operation::Cut).unwrap();
+        }
+    }
+    assert!(field.solid_count() > 1024);
+    let mut shared = field.clone();
+    shared.set_block_support(true);
+    let config = SupportConfig {
+        faces: 0,
+        max_fragments: 4,
+        ..Default::default()
+    };
+    assert_eq!(check(&mut field, &mut shared, &[], config), 4);
+    assert!(shared.shared_blocks().is_none());
 }

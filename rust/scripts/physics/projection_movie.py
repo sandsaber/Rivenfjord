@@ -12,8 +12,9 @@ from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 from support_report import DEVICES
 
 
-def render(root, movie, stats, times, study="1.2"):
-    labels = ("R&D 1.2", "Indexed columns") if study == "1.3" else ("Before", "Cached lookup")
+def render(root, movie, stats, times, study="1.2", boxes=None):
+    labels = {"1.2": ("Before", "Cached lookup"), "1.3": ("R&D 1.2", "Indexed columns"),
+              "1.4": ("Separate passes", "Shared blocks")}[study]
     command = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", "1920x1080", "-r", "30", "-i", "-", "-an", "-c:v", "libx264",
                "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(movie)]
@@ -53,9 +54,15 @@ def render(root, movie, stats, times, study="1.2"):
                             draw.rectangle((x, 970+j*15, x+width, 979+j*15), (GOLD, TEAL)[j])
                     if totals:
                         label(draw, (x+610, 116), f"{values[0]/values[1]:.2f}×", 29, TEAL, True, "rm")
-                label(draw, (960, 1040), "Edit + CPU rebuild    /    12 timed runs per build"
-                      "      •      Same material slots and vertex arrays      •      Separate device captures",
-                      24, GREY, anchor="mm")
+                caption = ("Edit + CPU rebuild    /    12 timed runs per build"
+                           "      •      Same material slots and vertex arrays      •      Separate device captures")
+                if boxes is not None:
+                    caption = "Support + box preparation    /    12 runs per build    •    "
+                    if tick >= TICKS[-1]:
+                        caption += f"Turquoise outlines show {boxes[kind]} moving collision boxes"
+                    else:
+                        caption += "Same edits, mesh and collision shapes"
+                label(draw, (960, 1040), caption, 24, GREY, anchor="mm")
                 pixels = canvas.tobytes()
                 for _ in range(2 + (40 if tick == 148 else 0)):
                     encoder.stdin.write(pixels)

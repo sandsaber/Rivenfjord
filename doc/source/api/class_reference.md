@@ -93,6 +93,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `revision() -> int`
 - `section_stress(material: int, density: float, carried_kg: float, point: Vector3) -> Dictionary`
 - `set_adaptive_support(enabled: bool) -> bool`
+- `set_block_support(enabled: bool) -> bool`
 - `set_incremental_support(enabled: bool) -> bool`
 - `set_mode(mode: int) -> bool`
 - `solid_count() -> int`

@@ -423,12 +423,16 @@ impl Volume {
     /// and trim each box to its original samples. This can bridge small gaps
     /// but never discards material or expands beyond the occupied bounds.
     pub fn mass_boxes(&self, budget: usize) -> MassBoxes {
+        let budget = budget.clamp(1, 256);
+        if let Some(cells) = self.shared_blocks().filter(|cells| cells.len() <= budget) {
+            return block_properties(cells, self.origin(), self.base.pitch);
+        }
         decompose(
             &self.field,
             self.size,
             self.origin(),
             self.base.pitch,
-            budget.clamp(1, 256),
+            budget,
         )
     }
 }
@@ -602,15 +606,6 @@ fn decompose(
     if count == 0 {
         return MassBoxes::default();
     }
-    let mean = sum.map(|v| v as f64 / count as f64);
-    // Each sample is a uniform cube. Its own variance per axis is pitch²/12.
-    let [xx, yy, zz] = [0, 1, 2].map(|i| {
-        ((squares[i] as f64 / count as f64 - mean[i] * mean[i] + 1.0 / 12.0)
-            * f64::from(pitch).powi(2)) as f32
-    });
-    let center = origin + Vector3f::new(mean[0] as f32, mean[1] as f32, mean[2] as f32) * pitch;
-    let inertia = Vector3f::new(yy + zz, xx + zz, xx + yy);
-
     let mut step = 1;
     let mut grid = size;
     let cells = loop {
@@ -645,6 +640,26 @@ fn decompose(
         }
         boxes.push((corner + float(lo) * pitch, corner + float(hi) * pitch));
     }
+    properties(boxes, origin, pitch, count, sum, squares)
+}
+
+fn properties(
+    boxes: Vec<(Vector3f, Vector3f)>,
+    origin: Vector3f,
+    pitch: f32,
+    count: u64,
+    sum: [u64; 3],
+    squares: [u64; 3],
+) -> MassBoxes {
+    let mean = sum.map(|v| v as f64 / count as f64);
+    // Each sample is a uniform cube. Its own variance per axis is pitch²/12.
+    let [xx, yy, zz] = [0, 1, 2].map(|i| {
+        ((squares[i] as f64 / count as f64 - mean[i] * mean[i] + 1.0 / 12.0)
+            * f64::from(pitch).powi(2)) as f32
+    });
+    let center = origin + Vector3f::new(mean[0] as f32, mean[1] as f32, mean[2] as f32) * pitch;
+    let inertia = Vector3f::new(yy + zz, xx + zz, xx + yy);
+
     MassBoxes {
         boxes,
         center,
@@ -652,7 +667,38 @@ fn decompose(
     }
 }
 
-fn greedy(mask: &mut [u8], size: Vector3i, budget: usize) -> Option<Vec<Box3i>> {
+// Sum the exact integer moments of solid cell centres. Never integrate
+// a coarsened collider or a box with a contact inset applied.
+fn block_properties(cells: &[Box3i], origin: Vector3f, pitch: f32) -> MassBoxes {
+    if cells.is_empty() {
+        return MassBoxes::default();
+    }
+    let corner = origin - Vector3f::splat(pitch * 0.5);
+    let mut boxes = Vec::with_capacity(cells.len());
+    let mut count = 0;
+    let mut sum = [0; 3];
+    let mut squares = [0; 3];
+    for cell in cells {
+        let n = cell.size.volume_u64();
+        count += n;
+        for axis in 0..3 {
+            let start = cell.position[axis] as u64;
+            let len = cell.size[axis] as u64;
+            let pairs = len * (len - 1);
+            let rows = n / len;
+            sum[axis] += rows * (len * start + pairs / 2);
+            squares[axis] +=
+                rows * (len * start * start + pairs * start + pairs * (2 * len - 1) / 6);
+        }
+        boxes.push((
+            corner + float(cell.position) * pitch,
+            corner + float(cell.position + cell.size) * pitch,
+        ));
+    }
+    properties(boxes, origin, pitch, count, sum, squares)
+}
+
+pub(super) fn greedy(mask: &mut [u8], size: Vector3i, budget: usize) -> Option<Vec<Box3i>> {
     let mut result = Vec::new();
     for i in 0..mask.len() {
         if mask[i] == 0 {

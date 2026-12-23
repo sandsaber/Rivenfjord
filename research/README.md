@@ -12,6 +12,7 @@ and build products stay local.
 | [R&D 1.1 · Choosing a support pass](rd01-1-adaptive/README.md) | The controller keeps local repair on the tower, switches on the bridge and house, and scans the solid block. | Keep the adaptive policy optional pending independent workloads. |
 | [R&D 1.2 · Shared corner projection](rd01-2-projection/README.md) | Reusing exact nearest-surface queries cuts CPU rebuild time on the bridge and house. | Enable within each tile. Keep face-specific chart and seam decisions. |
 | [R&D 1.3 · Surface queries on overlapping shells](rd01-3-surface/README.md) | A two-dimensional index narrows vertical ray searches to nearby tree leaves. | Check the original intersections in order. Fall back to the tree for expensive indexes. |
+| [R&D 1.4 · Shared convex blocks](rd01-4-blocks/README.md) | The same exact boxes can carry support and become rigid-body shapes. | Use when both outputs are needed. Keep coarse collision separate from support. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

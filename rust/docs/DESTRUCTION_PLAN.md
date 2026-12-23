@@ -317,6 +317,9 @@ within a tile and checks all uploaded vertex streams against the previous
 build. [R&D 1.3](../../research/rd01-3-surface/README.md) uses an XZ
 index for vertical rays through overlapping shells. It retains the
 original tree search when the index would exceed its memory budget.
+[R&D 1.4](../../research/rd01-4-blocks/README.md) compares shared convex
+blocks with adaptive support and separate collider preparation. Keep the
+block path optional for volumes that need both outputs.
 
 ### Other open checks
 

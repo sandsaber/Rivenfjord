@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--library", type=Path)
     parser.add_argument("--listen-port", type=int, default=42910)
     parser.add_argument("--film", action="store_true")
+    parser.add_argument("--blocks", action="store_true", help="Compare adaptive support with shared collision blocks")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--export", action="store_true")
     mode.add_argument("--device")
@@ -32,6 +33,8 @@ def main():
             parser.error("Pass the release library for the selected build")
         digest = hashlib.sha256(args.library.read_bytes()).hexdigest()
         options = [f"--projection={args.build}-{digest}"]
+        if args.blocks:
+            options.append("--blocks")
 
     def install(demo):
         adaptive_lab.install(demo)
@@ -41,6 +44,7 @@ def main():
 
     def verify(data):
         require(data.get("projection", "").startswith(args.build + "-"), "wrong projection build")
+        require(data.get("blocks", False) == args.blocks, "wrong experiment")
         return adaptive_lab.validate(data)
 
     if args.export:

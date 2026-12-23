@@ -2,6 +2,7 @@
 //! Both analyses are read-only. A caller can prepare fragments before committing
 //! changes to the parent, or defer the entire operation when physics is full.
 
+mod blocks;
 mod graph;
 pub(super) mod incremental;
 pub use graph::{
@@ -293,6 +294,25 @@ fn flood(
     }
     debug_assert!(unvisited.iter().all(|&b| b == 0));
 
+    let report = finish_islands(
+        size,
+        config,
+        separate_macro_islands,
+        &runs,
+        islands,
+        retained_samples,
+    )?;
+    Ok((report, unvisited))
+}
+
+fn finish_islands(
+    size: Vector3i,
+    config: SupportConfig,
+    separate_macro_islands: bool,
+    runs: &[Run],
+    mut islands: Vec<Island>,
+    mut retained_samples: usize,
+) -> Result<SupportReport, SupportError> {
     let priority = |island: &Island| (Reverse(island.samples), island.first);
     if config.keep_largest {
         if let Some((i, _)) = islands.iter().enumerate().min_by_key(|(_, a)| priority(a)) {
@@ -319,16 +339,13 @@ fn flood(
         let seeds = islands[..n]
             .partition_point(|a| a.samples as usize >= config.min_samples)
             .max(1);
-        build_fragments(size, &runs, &islands, seeds)
+        build_fragments(size, runs, &islands, seeds)
     };
-    Ok((
-        SupportReport {
-            retained_samples,
-            detached_islands,
-            fragments,
-        },
-        unvisited,
-    ))
+    Ok(SupportReport {
+        retained_samples,
+        detached_islands,
+        fragments,
+    })
 }
 
 // Long stretches of empty or already visited samples are common in every

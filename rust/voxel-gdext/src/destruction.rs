@@ -962,6 +962,12 @@ impl RivenVolumeGD {
         self.configure_support(enabled, Volume::set_adaptive_support)
     }
 
+    /// Share a convex box partition between connectivity and collision.
+    #[func]
+    fn set_block_support(&mut self, enabled: bool) -> bool {
+        self.configure_support(enabled, Volume::set_block_support)
+    }
+
     fn configure_support(&mut self, enabled: bool, configure: fn(&mut Volume, bool)) -> bool {
         if self.pending.is_some() {
             return self.fail("volume already busy");
@@ -986,6 +992,9 @@ impl RivenVolumeGD {
             out.set("impact_samples", output.impact_samples as i64);
             out.set("embedded_samples", output.embedded_samples as i64);
             out.set("support_ns", output.support_ns);
+            if let Some(cells) = output.volume.shared_blocks() {
+                out.set("shared_blocks", cells.len() as i64);
+            }
             if let Some(work) = output.volume.support_work() {
                 if let Some(reason) = work.fallback {
                     out.set("support_fallback", reason);

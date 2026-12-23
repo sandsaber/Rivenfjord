@@ -800,6 +800,29 @@ policy selected a full scan. Its values are `dense`, `budget` and
 is the grid size and `support_checks` records work spent on the aborted
 repair. The full scan does not collect flip or detachment counts.
 
+### Share convex blocks with collision
+
+For an object that needs a fresh compound collider after each edit,
+call `volume.set_block_support(true)` on the idle prepared volume.
+Check its return value. This selects an experimental alternative to
+incremental or adaptive support. The default stays unchanged. After
+loading a delta, enable the mode again.
+
+The next support pass partitions occupied cells into disjoint boxes.
+Only a face contact with positive area carries support. Detached pieces
+inherit the boxes in their own local grid. `stats().shared_blocks`
+reports the exact box count while the partition is available.
+A change between air and solid invalidates it. A pass requiring more
+than 1,024 boxes uses the existing run flood. Terrain contact keeps
+its dedicated support rules.
+
+`mass_boxes(budget)` can reuse the same boxes if they fit the request
+(256 at most). A tighter budget can still approximate contact, but the
+approximation never feeds the support graph. Check the exact count
+before substituting boxes for triangle collision near a doorway.
+Static triangle collision remains the default in the add-on. The
+block study installs static boxes explicitly in its test scene.
+
 ### Stage publication work
 
 If a structure already uses `RivenVolume.contact_source(mesh, scale, pitch)`,

@@ -4,6 +4,8 @@ const LENGTH := 300
 const PITCH := .125
 var actions := []
 var audit_projection := false
+var block_trial := ""
+var block_probe := preload("res://tools/block_probe.gd").new()
 
 
 func _view() -> void:
@@ -38,6 +40,9 @@ func _fixture() -> bool:
 
 
 func _mode(v: RivenVolume) -> bool:
+	# Dynamic dispatch keeps the baseline library loadable.
+	if block_trial == "after":
+		return v.call("set_block_support",true)
 	if trial == "adaptive":
 		return v.set_adaptive_support(true)
 	return v.set_incremental_support(trial == "incremental")
@@ -87,6 +92,8 @@ func _stroke(a: Array) -> void:
 	row["fragments"] = []
 	for body in pool.members():
 		row.fragments.append(body.snapshot().delta.sha256_text())
+	if block_trial != "":
+		block_probe.publish(actor,pool,row)
 	report.stages.append(row)
 
 
@@ -136,8 +143,11 @@ func _measure() -> void:
 			if audit_projection:
 				audit = HashingContext.new()
 				audit.start(HashingContext.HASH_SHA256)
+			var pieces := v.take_fragments()
+			if block_trial != "":
+				block_probe.measure(v,pieces,row)
 			var vertices := _drain_mesh(v,audit)
-			for piece in v.take_fragments():
+			for piece in pieces:
 				if audit:
 					vertices += _drain_mesh(piece,audit)
 				row.fragments.append(piece.delta_base64().sha256_text())

@@ -128,6 +128,8 @@ and a limit on local repair across four structures.
 queries at shared corners while preserving each face’s material and UVs.
 [R&D 1.3](research/rd01-3-surface/README.md) indexes vertical ray
 candidates for overlapping shells.
+[R&D 1.4](research/rd01-4-blocks/README.md) shares exact convex boxes
+between support and compound collision.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
