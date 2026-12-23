@@ -57,6 +57,7 @@ func _start_burst(row: Dictionary) -> bool:
 		_error("Failed to allocate admitted burst")
 		await _close()
 		return false
+	solver.contact_mode = row.get("mode",1)
 	_view_burst(0.,row.action)
 	RenderingServer.call_on_render_thread(solver.reset)
 	RenderingServer.instance_set_visible(visual,true)
@@ -135,6 +136,14 @@ func _record_flight(index: int, row: Dictionary) -> void:
 	await _close()
 
 
+func _experiment() -> String:
+	return "realtime"
+
+
+func _sequence() -> Array:
+	return PLAN
+
+
 func _run() -> void:
 	var port := int(OS.get_environment("RV_GALLERY_PORT")) if OS.has_environment("RV_GALLERY_PORT") else 42910
 	if socket.connect_to_host("127.0.0.1",port)!=OK:
@@ -151,7 +160,7 @@ func _run() -> void:
 	socket.get_u8()
 	film = socket.get_u8()==1
 	trial = "budget"
-	report = {"platform":OS.get_name(),"trial":"realtime","runs":[],"sensors":[],"errors":[]}
+	report = {"platform":OS.get_name(),"trial":_experiment(),"runs":[],"sensors":[],"errors":[]}
 	metrics_per_tick = 10
 	_poll()
 	_harbour_scene()
@@ -159,7 +168,7 @@ func _run() -> void:
 	await get_tree().process_frame
 	await _oracle()
 	var start := Time.get_ticks_usec()
-	for action in PLAN:
+	for action in _sequence():
 		_poll()
 		if sensor_stop or not report.errors.is_empty():
 			break

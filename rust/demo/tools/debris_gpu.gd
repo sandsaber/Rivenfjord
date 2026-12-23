@@ -16,6 +16,7 @@ var side := 0
 var sites := 0
 var steps := 0
 var contacts := true
+var contact_mode := 1
 
 
 func open(multimesh: RID, mm: int, width: int, towers: int, ticks: int, collide: bool) -> bool:
@@ -75,7 +76,7 @@ func _begin(slot: int) -> int:
 
 
 func _dispatch(list: int, phase: int, step: int, n: int) -> void:
-	var args := PackedInt32Array([count,phase,step,int(contacts),pitch,side,sites,grid-1]).to_byte_array()
+	var args := PackedInt32Array([count,phase,step,contact_mode if contacts else 0,pitch,side,sites,grid-1]).to_byte_array()
 	rd.compute_list_set_push_constant(list,args,32)
 	rd.compute_list_dispatch(list,(n+GROUP-1)/GROUP,1,1)
 

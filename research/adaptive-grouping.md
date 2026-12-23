@@ -1,0 +1,53 @@
+# Adaptive grouping across a changing voxel world
+
+**Paper hypothesis.** Can geometry, physics, fracture and water share
+information about where a world is changing, so their combined cost
+tracks independent changes more closely than total voxel count?
+A useful result would preserve the same gameplay outcomes and visual
+detail while reducing end-to-end frame time or memory use.
+
+A tower can move as one body while its faces still need many materials.
+An intact wall may separate two pools at different levels. A small hole
+in it can change a distant water route. Each subsystem needs its own
+rule for when a group is valid. Test sharing dirty regions and revision
+numbers first. Never infer structural support from a visual mesh.
+
+| Subsystem | Group while | Split or invalidate when | Compare with the reference |
+| --- | --- | --- | --- |
+| Geometry | Adjacent faces share a plane and finish | A cut changes exposure or material | Coverage, normals, seams and colours |
+| Physics | Pieces follow one rigid motion | A local impulse or lost contact requires relative motion | Momentum, energy change, penetration and trajectory error |
+| Fracture | Load paths remain connected | A cut or overload changes a supporting link | Detached mass, ownership and surviving supports |
+| Water | Connected cells can share a level within tolerance | A breach, obstruction or pressure difference changes flow | Volume balance, wet cells, arrival times and reachable routes |
+
+## Experiment
+
+Replay one fixed sequence from an intact castle through a falling tower,
+two overlapping impacts, a cellar breach, settling and a second hit.
+Save and restore during the collapse. Repeat with a mine bypass and
+a blocked drain. Include a quiet world and a worst case with frequent
+splits and merges. Vary total volume and active area independently.
+
+1. Establish a detailed reference, then run each optimisation alone.
+2. Enable all four with independent decisions. Repeat with shared
+   change tracking. The difference between these two runs isolates
+   the benefit of coordination.
+3. Alternate run order on Mac, A16 and S26 Ultra. Hold the camera,
+   inputs and visible quality fixed. Report cold setup separately.
+   Set acceptable visual and physical errors before timed trials.
+4. Record p50, p95 and worst frame time, peak live bytes, bytes moved,
+   contact count and time spent detecting, splitting and merging groups.
+   Separate represented cells, visible pieces and active bodies.
+   Check server damage, cover, flood routes and restored ownership.
+
+Reject the speedup claim if coordination only reduces counters, changes
+the agreed outcomes or loses the gain to regrouping. Publish the
+break-even workloads even if a simpler implementation wins.
+
+## Existing evidence
+
+[Shared convex blocks](rd01-4-blocks/README.md) sped up one combined
+operation with little change to total cost. [Group motion](rd02-2-groups/README.md)
+tests the same risk for GPU debris. [Mine routes](rd03-mine/README.md)
+tests how one local edit changes connectivity elsewhere. These studies
+do not establish the combined hypothesis. A literature review and
+independent reproduction should precede any claim of novelty.

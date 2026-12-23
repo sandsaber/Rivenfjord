@@ -360,9 +360,12 @@ into collision, structural support, saves or replication.
 [R&D 2.1](../../research/rd02-1-realtime/README.md) ran ten sequential
 16-pillar bursts per device. The controller picks a pitch before
 allocation and queues up to six 120 Hz steps per draw. Keep the failed
-A16 million-fragment case as the upper stress reference. Measure the
-cost of sharing motion across fragments and splitting groups on impact
-before enabling overlapping bursts in the city.
+A16 million-fragment case as the upper stress reference.
+
+[R&D 2.2](../../research/rd02-2-groups/README.md)
+tested overlapping waves. Shared motion reduced body updates but did
+not consistently improve frame time. Keep it optional. Test the
+intermediate tier in a shared city collapse before changing defaults.
 
 ### Other open checks
 

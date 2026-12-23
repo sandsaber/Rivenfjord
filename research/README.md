@@ -6,6 +6,8 @@ question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
 and build products stay local.
 
+[Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
+
 | Study | Finding | Decision |
 | --- | --- | --- |
 | [R&D 1 · Repairing anchor paths after voxel edits](rd01-support/README.md) | Repeated edits on Raven amortize the index. A wide cut with a surviving path makes repair slower. | Opt in per volume. |
@@ -24,6 +26,8 @@ and build products stay local.
 | [R&D 1.12 · Flooded city and recovery](rd01-12-city/README.md) | All three clients resumed at tick 600. The four glass revisions needed four builds. Nine building pieces ended over 10 cm from their continuous-run positions. | Reuse unchanged surfaces. Check gameplay consequences of drift before relying on replay. |
 | [R&D 2 · GPU debris](rd02-debris/README.md) | Mac and S26 Ultra completed a million-fragment burst. A16 lost its Vulkan device. With 16 pillars its 64 mm run stayed below 24 ms at p95. | Keep effects local. Limit allocations before launch and test real-time pacing separately. |
 | [R&D 2.1 · Real-time debris budgets](rd02-1-realtime/README.md) | At 30 Hz all three devices ran 180 steps in 1.50 s. Each recovered from a 100 ms stall. | Choose detail before each burst. Test grouped motion and overlapping impacts next. |
+| [R&D 2.2 · Shared motion](rd02-2-groups/README.md) | Body updates fell by 36%. Frame time did not improve consistently. | Keep grouping experimental and test 6,912 pieces in the city on A16. |
+| [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | Test streamed terrain and real flow next. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

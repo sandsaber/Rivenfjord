@@ -177,6 +177,10 @@ body budget remain open.
 
 ### Large debris fields and later scenes
 
+[Paper hypothesis](research/adaptive-grouping.md) — compare independent
+optimisations with shared tracking of changes across geometry, physics,
+fracture and water. Measure combined cost and verify gameplay outcomes.
+
 [R&D 2 · GPU debris](research/rd02-debris/README.md) tested four and
 sixteen simultaneous bursts on the harbour quay. A16 lost its Vulkan
 device at 1,048,576 fragments. Mac and S26 Ultra finished at 99.0 and
@@ -190,12 +194,11 @@ decoupled the clock from drawing. At 30 Hz, 180 steps took about
 to 2,048 after the first close view. The test excluded setup and
 kept each burst separate.
 
-**Proposed R&D 2.2 · Group motion and local break-up.** Move coherent
-pieces together until a contact needs finer detail. Compare individual
-contacts, grouped collisions and distant dust. Count active groups,
-independent bodies and visible pieces separately. Measure setup cost,
-splits, merges, energy drift and visible jumps under overlapping impacts.
-Test an intermediate budget on A16.
+[R&D 2.2 · Group motion and local break-up](research/rd02-2-groups/README.md)
+cut body updates by 36% during two overlapping waves. The frame-time
+benefit did not repeat. Keep grouping experimental. A16 ran a 6,912-piece
+tier at about 22.6 ms p95. Measure regrouping costs before merging
+pieces that have already separated.
 
 Drive the effects from a shared city collapse and check that clients
 with different visual budgets still agree on damage, cover and flood
@@ -219,17 +222,20 @@ the lower tunnels. A flooded shaft leads past abandoned hoists to an
 underground lake. Leave an ore vein beneath a castle foundation to
 test how far support loss propagates.
 
-**Possible R&D 3 · Procedural caves and changing connections.**
+[R&D 3 · Crossing mine passages](research/rd03-mine/README.md)
+tested two levels, support loss, a bypass and saved edits on all three
+devices. Filtering cuts by block sped up the carving test by 6.9–8.7×.
+
+**Playable mine.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
 noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) currently
-describes one passage per vertical column. Test two crossing tunnels at
-different depths with a rock layer between them. Index carving shapes
-by terrain block and compare generation time with and without that index.
-Drill through the layer, verify the new water path and reload the edit.
+describes one passage per vertical column. Integrate the two-level
+carving test with streamed terrain.
+Verify the edited water path across block boundaries after a reload.
 Use the room graph for layout. Derive open passages from the edited rock
 so players can bypass a cave-in by digging a new route.
 

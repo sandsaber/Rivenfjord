@@ -74,12 +74,20 @@ Fragment launch(uint i, float pitch) {
     return Fragment(vec4(center+local,a),vec4(speed,jitter.x*25.0));
 }
 
+#ifdef RIVEN_GROUPS
+#include "group_motion.glsl"
+#endif
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     float pitch = float(pitch_mm)*0.001;
     if (phase == 0u) {
         if (i < count) {
             Fragment f = launch(i,pitch);
+#ifdef RIVEN_GROUPS
+            // Siblings start with a common velocity in all three treatments.
+            if (pairs>=2u) f.velocity = vec4(launch(i&~3u,pitch).velocity.xyz,0);
+#endif
             dst[i] = f;
             publish(i,f,pitch);
         }
@@ -91,9 +99,23 @@ void main() {
         return;
     }
 #endif
+#ifdef RIVEN_GROUPS
+    bool waiting = i<count && tick<release_tick(i);
+    bool group = i<count && !waiting && joined(i);
+    bool active_body = i<count && !waiting && (!group || i%4u==0u);
+    if (phase==1u && (!active_body || pairs==DUST)) return;
+    if (phase==2u && waiting) dst[i] = src[i];
+#else
+    bool active_body = i<count;
+#endif
     if (phase == 1u) {
         if (i < count) {
-            ivec3 cell = ivec3(floor(src[i].position.xyz/(2.0*pitch)));
+#ifdef RIVEN_GROUPS
+            vec3 point = centre(i,pitch);
+#else
+            vec3 point = src[i].position.xyz;
+#endif
+            ivec3 cell = ivec3(floor(point/(2.0*pitch)));
             link[i] = atomicExchange(head[bin_id(cell)],i+1u);
         }
         return;
@@ -102,13 +124,21 @@ void main() {
     uint lane = gl_LocalInvocationID.x;
     if (lane < STRIDE) aggregate[lane] = 0u;
     barrier();
-    if (i < count) {
+    if (active_body) {
         Fragment f = src[i];
         vec3 p = f.position.xyz, v = f.velocity.xyz;
         float diameter = 0.92*pitch, r = diameter*0.5;
         vec3 dv = vec3(0), dp = vec3(0);
         uint contacts = 0u, impulses = 0u, clipped = 0u;
+        uint mass = 1u;
+        bool split = false;
+#ifdef RIVEN_GROUPS
+        p = centre(i,pitch);
+        if (group) mass = 4u;
+        if (pairs != DUST) {
+#else
         if (pairs != 0u) {
+#endif
             // Diameter < pitch, so at most two neighbouring bins per axis.
             ivec3 base = ivec3(floor((p-vec3(pitch))/(2.0*pitch)));
             for (int q=0;q<8;q++) {
@@ -117,14 +147,24 @@ void main() {
                     if (entry == EMPTY || entry > count) break;
                     uint j = entry-1u;
                     if (j != i) {
+#ifdef RIVEN_GROUPS
+                        vec3 d = p-centre(j,pitch);
+#else
                         vec3 d = p-src[j].position.xyz;
+#endif
                         float d2 = dot(d,d);
                         if (d2 < diameter*diameter) {
                             float len = sqrt(d2);
                             vec3 normal = len>1e-7 ? d/len : vec3(i<j ? 1.0 : -1.0,0,0);
                             float closing = dot(v-src[j].velocity.xyz,normal);
-                            dp += normal*(0.32*(diameter-len));
-                            dv -= normal*(0.65*min(0.0,closing));
+                            float weight = 1.0;
+#ifdef RIVEN_GROUPS
+                            float other = joined(j) ? 4.0 : 1.0;
+                            weight = 2.0*other/(float(mass)+other);
+                            split = split || closing < -2.0;
+#endif
+                            dp += normal*(weight*0.32*(diameter-len));
+                            dv -= normal*(weight*0.65*min(0.0,closing));
                             if (i < j) {
                                 contacts++;
                                 if (closing < 0.0) impulses++;
@@ -145,6 +185,7 @@ void main() {
         v.y -= 9.81*DT;
         p += dp+v*DT;
         if (p.y < r) {
+            split = split || v.y < -1.0;
             if (v.y < -0.15) atomicAdd(aggregate[3],1u);
             p.y = r;
             v.y = v.y < -0.15 ? -v.y*0.38 : max(v.y,0.0);
@@ -152,23 +193,43 @@ void main() {
             f.velocity.w *= 0.88;
         }
         vec2 bound = vec2(5.5,4.0)-r;
+        split = split || any(greaterThan(abs(p.xz),bound));
         if (abs(p.x)>bound.x) { v.x = -sign(p.x)*abs(v.x)*0.42; p.x = sign(p.x)*bound.x; }
         if (abs(p.z)>bound.y) { v.z = -sign(p.z)*abs(v.z)*0.42; p.z = sign(p.z)*bound.y; }
         f.position = vec4(p,f.position.w+DT*f.velocity.w);
         f.velocity.xyz = v;
         if (any(isnan(f.position)) || any(isinf(f.position)) || any(isnan(f.velocity)) || any(isinf(f.velocity)))
             atomicAdd(aggregate[5],1u);
+#ifdef RIVEN_GROUPS
+        if (pairs>=INDIVIDUAL) {
+            split = group && split && pairs==GROUPED;
+            atomicAdd(aggregate[0],1u);
+            atomicAdd(aggregate[2],split ? 1u : 0u);
+            atomicAdd(aggregate[7],group ? 1u : 0u);
+            impulses = 0u;
+        } else
+#endif
         if (dot(v,v)>0.04) atomicAdd(aggregate[0],1u);
         if (contacts>0u) atomicAdd(aggregate[1],contacts);
         if (impulses>0u) atomicAdd(aggregate[2],impulses);
         if (clipped>0u) atomicAdd(aggregate[4],clipped);
+#ifdef RIVEN_GROUPS
+        if (pairs<INDIVIDUAL)
+#endif
         if (p.y>pitch) atomicAdd(aggregate[7],1u);
 #ifdef RIVEN_ENERGY
-        atomicAdd(aggregate[8],energy(src[i].position.xyz,src[i].velocity.xyz));
-        atomicAdd(aggregate[9],energy(p,v));
+        atomicAdd(aggregate[8],mass*energy(src[i].position.xyz,src[i].velocity.xyz));
+        atomicAdd(aggregate[9],mass*energy(p,v));
 #endif
-        dst[i] = f;
-        publish(i,f,pitch);
+#ifdef RIVEN_GROUPS
+        if (group) {
+            store_group(i,p-centre(i,pitch),v,split);
+        } else
+#endif
+        {
+            dst[i] = f;
+            publish(i,f,pitch);
+        }
     }
     barrier();
     if (lane<STRIDE && aggregate[lane]!=0u) atomicAdd(metrics[tick*STRIDE+lane],aggregate[lane]);
