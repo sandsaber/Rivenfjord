@@ -16,14 +16,18 @@ PASSES = 9
 
 def install(demo):
     configure_scene(demo, "res://tools/compute_lab.tscn")
+    compile_shader(demo, "face_masks.comp", "compute_lab.gd", "BYTECODE")
+
+
+def compile_shader(demo, source_name, script, constant, optimization="-O"):
     # Keep compiled shaders out of the checkout and avoid a runtime GLSL compiler.
     binary = subprocess.check_output([os.getenv("GLSLC", "glslc"), "--target-env=vulkan1.1",
-                                      "-O", str(Path(__file__).with_name("face_masks.comp")), "-o", "-"])
-    path = demo/"tools/compute_lab.gd"
+                                      optimization, str(Path(__file__).with_name(source_name)), "-o", "-"])
+    path = demo/"tools"/script
     source = path.read_text()
-    token = 'const BYTECODE := ""'
+    token = f'const {constant} := ""'
     require(source.count(token) == 1, "wrong shader injection point")
-    path.write_text(source.replace(token, f'const BYTECODE := "{base64.b64encode(binary).decode()}"'))
+    path.write_text(source.replace(token, f'const {constant} := "{base64.b64encode(binary).decode()}"'))
 
 
 def validate(data):

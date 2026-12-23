@@ -30,9 +30,87 @@ pub fn face_masks(materials: &[i32], n: usize, masks: &mut [i32]) -> bool {
     true
 }
 
+/// Emit one unit +Z quad per exposed face, in cell and face order.
+/// Each record contains three rows of a 3D transform, then the cell
+/// index, face index, material and side length as exact float integers.
+pub fn face_instances(materials: &[i32], n: usize) -> Option<Vec<f32>> {
+    if !(1..=MAX_SIDE).contains(&n) || materials.len() != n.pow(3) {
+        return None;
+    }
+    let mut masks = vec![0; materials.len()];
+    if !face_masks(materials, n, &mut masks) {
+        return None;
+    }
+    let count = masks.iter().map(|m| m.count_ones() as usize).sum::<usize>();
+    if count > 524_288 {
+        return None;
+    }
+    let mut result = Vec::with_capacity(count * 16);
+    for (i, &mask) in masks.iter().enumerate() {
+        if mask == 0 {
+            continue;
+        }
+        let material = materials[i];
+        if material.unsigned_abs() > 1 << 24 {
+            return None;
+        }
+        let center = [
+            (i / n % n) as f32 + 0.5,
+            (i % n) as f32 + 0.5,
+            (i / (n * n)) as f32 + 0.5,
+        ];
+        for face in 0..6 {
+            if mask & (1 << face) == 0 {
+                continue;
+            }
+            let axis = [1, 0, 2][face / 2];
+            let sign = if face % 2 == 0 { -1. } else { 1. };
+            let mut rows = [[0f32; 4]; 3];
+            rows[(axis + 1) % 3][0] = 1.;
+            rows[(axis + 2) % 3][1] = sign;
+            rows[axis][2] = sign;
+            for k in 0..3 {
+                rows[k][3] = center[k] + rows[k][2] * 0.5;
+                result.extend_from_slice(&rows[k]);
+            }
+            result.extend_from_slice(&[i as f32, face as f32, material as f32, n as f32]);
+        }
+    }
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quads_close_the_cube_and_face_outwards() {
+        let faces = face_instances(&[9], 1).unwrap();
+        assert_eq!(faces.len(), 6 * 16);
+        for (f, r) in faces.chunks_exact(16).enumerate() {
+            assert_eq!(r[12..], [0., f as f32, 9., 1.]);
+            for k in 0..3 {
+                let j = ((k + 1) % 3) * 4;
+                let l = ((k + 2) % 3) * 4;
+                assert_eq!(r[j] * r[l + 1] - r[l] * r[j + 1], r[k * 4 + 2]);
+                assert_eq!(r[k * 4 + 3], 0.5 + r[k * 4 + 2] * 0.5);
+            }
+            assert_eq!(
+                r[[1, 0, 2][f / 2] * 4 + 2],
+                if f % 2 == 0 { -1. } else { 1. }
+            );
+        }
+        let pair = face_instances(&[2, 3, 0, 0, 0, 0, 0, 0], 2).unwrap();
+        assert_eq!(pair.len(), 10 * 16);
+        for r in pair.chunks_exact(16) {
+            assert_ne!(r[13], 1. - r[12]);
+        }
+        assert!(face_instances(&[0], 1).unwrap().is_empty());
+        assert!(face_instances(&[i32::MIN], 1).is_none());
+        assert!(face_instances(&[1], 0).is_none());
+        let stripes: Vec<_> = (0..128 * 128 * 128).map(|i| i % 2).collect();
+        assert!(face_instances(&stripes, 128).is_none());
+    }
 
     #[test]
     fn cube_edges_do_not_wrap_and_only_air_exposes_a_face() {

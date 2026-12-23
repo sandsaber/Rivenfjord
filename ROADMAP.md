@@ -143,10 +143,12 @@ time and limits the work spent replacing cut surfaces per frame.
 finding exposed voxel faces, moving data and waiting for the GPU.
 The [experiment plan](rust/docs/DESTRUCTION_PLAN.md#cpu-and-gpu-research)
 keeps the CPU reference available on servers without a rendering device.
+[R&D 1.9](research/rd01-9-direct/README.md) builds and draws exposed
+quads directly on the GPU. It reduced host work on all devices, while
+the A16 frame interval increased on the largest grid.
 
 | Proposed stage | Question |
 | --- | --- |
-| 1.9 | Can we build and draw a surface on the GPU without reading the full grid back? |
 | 1.10 | Can a scheduler pick a faster path using queue delay, data location and current frame time? |
 | 1.11 | How should those choices change with heat, battery use and long sessions? |
 | 1.12 | Do the gains hold across a destructible city with live multiplayer and saves? |

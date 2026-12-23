@@ -580,6 +580,14 @@ impl RivenVolumeGD {
         masks
     }
 
+    /// Unit quad transforms and custom data for a 3D MultiMesh.
+    #[func]
+    fn cube_face_instances(materials: PackedInt32Array, side: i32) -> PackedFloat32Array {
+        voxel_core::destruction::surface::face_instances(materials.as_slice(), side as usize)
+            .map(|instances| PackedFloat32Array::from(instances.as_slice()))
+            .unwrap_or_default()
+    }
+
     /// Ordered rigid components including single members. Invalid input
     /// returns an empty array, never a partial partition.
     #[func]

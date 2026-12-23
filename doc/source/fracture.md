@@ -774,6 +774,16 @@ per cell with bits 0–5 for exposed faces in −Y, +Y, −X, +X, −Z, +Z
 order. Out-of-bounds neighbours count as air. This helper treats the
 cube as an isolated object.
 
+For a CPU-built surface, `RivenVolume.cube_face_instances(materials, side)`
+returns a `PackedFloat32Array` for a 3D MultiMesh with custom data,
+no instance colours and a unit quad facing +Z. Each exposed face has
+three transform rows followed by the cell index, direction index,
+material and side. Coordinates are in cell units. Keep material IDs
+within ±2²⁴ for exact float conversion. Invalid input, no exposed faces
+or more than 524,288 faces returns an empty array. The optional
+[direct GPU experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-9-direct/README.md)
+builds this layout on the rendering device.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

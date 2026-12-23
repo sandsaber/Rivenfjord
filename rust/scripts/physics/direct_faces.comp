@@ -1,0 +1,56 @@
+#version 450
+// One indexed quad surface. The draw count stays on the rendering device.
+layout(local_size_x = 64) in;
+layout(set=0, binding=0, std430) readonly buffer Field { int cells[]; };
+layout(set=0, binding=1, std430) writeonly buffer Quads { vec4 rows[]; };
+layout(set=0, binding=2, std430) buffer Draw { uint args[]; };
+layout(set=0, binding=3, std430) buffer Counter { uint total; };
+layout(push_constant, std430) uniform Params { uvec4 config; };
+
+void main() {
+    uint n = config.x, capacity = config.y, phase = config.z;
+    uint i = gl_GlobalInvocationID.x;
+    if (phase != 1u) {
+        if (i == 0u) {
+            if (phase == 0u) total = 0u;
+            else args[1] = total <= capacity ? total : 0u;
+        }
+        return;
+    }
+    uint plane = n*n, y = i%n, x = (i/n)%n, z = i/plane;
+    uint mask = 0u;
+    int material = 0;
+    if (i < plane*n) material = cells[i];
+    if (material != 0) {
+        if (y == 0u || cells[i-1u] == 0) mask |= 1u;
+        if (y+1u == n || cells[i+1u] == 0) mask |= 2u;
+        if (x == 0u || cells[i-n] == 0) mask |= 4u;
+        if (x+1u == n || cells[i+n] == 0) mask |= 8u;
+        if (z == 0u || cells[i-plane] == 0) mask |= 16u;
+        if (z+1u == n || cells[i+plane] == 0) mask |= 32u;
+    }
+    if (mask == 0u) return;
+    uint out_id = atomicAdd(total, uint(bitCount(mask)));
+    vec3 center = vec3(x,y,z) + 0.5;
+    while (mask != 0u && out_id < capacity) {
+        uint f = uint(findLSB(mask));
+        mask &= mask - 1u;
+        float s = (f & 1u) == 0u ? -1.0 : 1.0;
+        // Columns are the tangent, bitangent and outward normal.
+        if (f < 2u) {
+            rows[4u*out_id] = vec4(0,s,0,center.x);
+            rows[4u*out_id+1u] = vec4(0,0,s,center.y+0.5*s);
+            rows[4u*out_id+2u] = vec4(1,0,0,center.z);
+        } else if (f < 4u) {
+            rows[4u*out_id] = vec4(0,0,s,center.x+0.5*s);
+            rows[4u*out_id+1u] = vec4(1,0,0,center.y);
+            rows[4u*out_id+2u] = vec4(0,s,0,center.z);
+        } else {
+            rows[4u*out_id] = vec4(1,0,0,center.x);
+            rows[4u*out_id+1u] = vec4(0,s,0,center.y);
+            rows[4u*out_id+2u] = vec4(0,0,s,center.z+0.5*s);
+        }
+        rows[4u*out_id+3u] = vec4(float(i),float(f),float(material),float(n));
+        out_id++;
+    }
+}
