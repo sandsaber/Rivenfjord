@@ -89,6 +89,29 @@ func _impact(town: Town) -> void:
 			check(count == 126-int(broken),"batched house visibility")
 
 
+func _support(town: Town) -> void:
+	var replica := preload("res://tools/castle_replica.gd").new()
+	replica.town_kinds = town._kinds
+	replica.chain = true
+	replica.sections = true
+	var packet := PackedByteArray([0,0,0,0,1,1,1,113,10,145,1,0,0,255,255,64])
+	packet.encode_u32(0,720)
+	packet.resize(16+10*28)
+	for i in 10:
+		packet.encode_float(16+i*28+24,1.)
+	check(not replica._town(packet,720,{}),"old codec accepted a missing deck")
+	replica.support_trial = true
+	var lots := {}
+	check(replica._town(packet,720,lots),"removed deck")
+	replica.ruins = lots
+	packet[15] = 0
+	check(not replica._town(packet,720,{}),"deck reappeared without recovery")
+	town.present([[720,{},lots]],720.)
+	check(not town._deck.visible,"removed deck still visible")
+	town.present([[600,{},{}]],600.)
+	check(town._deck.visible,"deck missing after rollback")
+
+
 # Count the actual triangles at walking height. An offset sample avoids the
 # diagonal shared by the two triangles making up each rectangular cap.
 func _check_paving(mesh: ArrayMesh, sample: Vector3, location: String) -> void:
@@ -138,6 +161,12 @@ func _initialize() -> void:
 			check(town._fragment(1,1,true) != town._fragment(1,1,false),"split geometry collision")
 		check(stats.layout == full.layout and town._poses == reference._poses,"changed layout")
 		_impact(town)
+		var trial := Town.new()
+		trial.support_trial = true
+		var trial_stats := trial.build(field,true,low)
+		check(trial_stats.layout == full.layout and trial_stats.groups == stats.groups+1,"support bay layout")
+		_support(trial)
+		trial.free()
 		if not low:
 			check(stats.groups == full.groups and town._groups.is_empty(),"high keeps complete facades")
 			town.free()

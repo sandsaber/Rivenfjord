@@ -12,7 +12,9 @@ from measure_link import APK, LAUNCHER, ROOT, SERVER, TOOLS, wait_for
 from record_live import receipts
 
 
-def measure(scene, out, device, server, variant, record, ultra=None, town=None):
+def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False):
+    if fixed_support and town != "wake":
+        raise ValueError("the fixed control needs the wake route")
     if town and variant != "drift":
         raise ValueError("the town uses the drift server")
     out.mkdir()
@@ -45,7 +47,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
             recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out, *(["--trio"] if ultra else []))
             for name in names:
                 wait_for(out/"film.log", "Waiting for "+name, 5)
-        with serve(out/"server.log", "serve-"+town if town in ("impact","chain","district") else "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
+        with serve(out/"server.log", "serve-fixed" if fixed_support else "serve-"+town if town in ("impact","chain","district","wake") else "serve-"+variant if flood else "serve-world", scene/"ready.json", art, out/"world",
                    port=42821, executable=server) as (proc, _, epoch):
             pids = {}
             for name,serial in phones.items():
@@ -64,7 +66,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
             for name in names:
                 wait_for(out/"server.log", f'name="{name}"', 140)
             wait_for(out/"server.log", "COLLAPSE", 45)
-            if record and town == "district":
+            if record and town in ("district","wake"):
                 # Sample during capture only. dumpsys can stall the renderer.
                 wait_for(out/"server.log","TOWN tick=600 ",20)
                 for name,pid in (("Mac",mac.pid),("server",proc.pid)):
@@ -115,11 +117,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district"])
+    parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district","wake"])
+    parser.add_argument("--fixed-support",action="store_true",help="Keep sleeping panels fixed after removing the quay")
     parser.add_argument("--ultra")
     parser.add_argument("--device", required=True)
     parser.add_argument("--server", type=Path, default=SERVER)
     parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support)

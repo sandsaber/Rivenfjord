@@ -194,6 +194,7 @@ struct Peer {
     impact: bool,
     chain: bool,
     district: bool,
+    support_trial: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -220,6 +221,7 @@ impl Peer {
             impact: false,
             chain: false,
             district: false,
+            support_trial: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -310,7 +312,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.district {"packed9"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.support_trial {"packed10"} else if self.district {"packed9"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -536,7 +538,14 @@ impl Session {
             .as_ref()
             .and_then(|w| w.town.as_ref())
             .is_some_and(|t| t.has_sections());
-        let expected = if district {
+        let support_trial = self
+            .world
+            .as_ref()
+            .and_then(|w| w.town.as_ref())
+            .is_some_and(|t| t.support_schedule().is_some());
+        let expected = if support_trial {
+            "packed10"
+        } else if district {
             "packed9"
         } else if chain {
             "packed7"
@@ -564,6 +573,7 @@ impl Session {
                             | "packed7"
                             | "packed8"
                             | "packed9"
+                            | "packed10"
                     )
                 ))
         {
@@ -589,6 +599,7 @@ impl Session {
         p.impact = impact;
         p.chain = chain;
         p.district = district;
+        p.support_trial = support_trial;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,

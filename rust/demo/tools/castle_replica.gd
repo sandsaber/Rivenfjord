@@ -10,6 +10,7 @@ const TOTAL_ML := 81600000
 const DRIFT_HEADER := 40 + 6*28
 var chain := false
 var sections := false
+var support_trial := false
 var impact := false
 var town_kinds := PackedInt32Array()
 var ruins := {}
@@ -95,7 +96,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	sections = message.get("codec") == "packed9"
+	support_trial = message.get("codec") == "packed10"
+	sections = support_trial or message.get("codec") == "packed9"
 	chain = sections or message.get("codec") == "packed7"
 	impact = chain or message.get("codec") == "packed6"
 	drift = impact or message.get("codec") == "packed5"
@@ -364,12 +366,18 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 		var split := sections and source >= 0
 		var bearing := 0
 		var retired := false
+		var removed := false
 		if sections:
 			retired = bool(data[offset]&128)
-			bearing = data[offset]&127
+			removed = bool(data[offset]&64)
+			bearing = data[offset]&63
+			if removed and (not support_trial or lot != 113):
+				return false
+			if ruins.has(lot) and ruins[lot].removed and not removed:
+				return false
 			if retired and stamp <= hit+(105 if split else 0):
 				return false
-			if not retired and ruins.has(lot) and ruins[lot].retired:
+			if not support_trial and not retired and ruins.has(lot) and ruins[lot].retired:
 				return false
 			offset += 1
 			if split and stamp < hit+105:
@@ -393,7 +401,7 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			parts.append(Transform3D(Basis(q.normalized()),p))
 			offset += 28
-		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing,"retired":retired}
+		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing,"retired":retired,"removed":removed}
 	var used := {}
 	for record in lots.values():
 		var origin: int = record.source

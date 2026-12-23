@@ -3,6 +3,7 @@ extends Node
 const Town = preload("res://tools/harbour_town.gd")
 var town: Town
 var town_mode := ""
+var support_trial := false
 var tour_position := -1.
 const Quality = preload("res://quality.gd")
 var cutaway: Node3D
@@ -80,6 +81,9 @@ func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
 	town_mode = _option("--town","")
+	support_trial = town_mode == "wake"
+	if support_trial:
+		town_mode = "district"
 	if not town_mode in ["","bare","full","auto","impact","chain","district"]:
 		push_error("invalid town mode")
 		get_tree().quit(2)
@@ -138,11 +142,12 @@ func _start() -> void:
 	world.demo_mode = "capture"
 	if town_mode in ["full","auto","impact","chain","district"]:
 		town = Town.new()
+		town.support_trial = support_trial
 		town.mobile_district = town_mode == "district" and graphics == "low" and not OS.get_cmdline_user_args().has("--reference-district")
 		world.add_child(town)
 		var stats := town.build(world.field,town_mode in ["auto","impact","chain","district"],graphics=="low")
 		world.flora.lot_reserved = town.reserved
-		stats["mode"] = town_mode
+		stats["mode"] = "wake" if support_trial else town_mode
 		print("CASTLE TOWN ",JSON.stringify(stats))
 	elif town_mode == "bare":
 		print('CASTLE TOWN {"mode":"bare","houses":0}')
@@ -367,7 +372,7 @@ func _packet(line: String) -> void:
 			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi or replica.drift != drift:
 				_stop("inconsistent ownership or art")
 				return
-			if replica.sections != (town_mode == "district") or replica.impact != (town_mode in ["impact","chain","district"]) or replica.chain != (town_mode in ["chain","district"]):
+			if replica.support_trial != support_trial or replica.sections != (town_mode == "district") or replica.impact != (town_mode in ["impact","chain","district"]) or replica.chain != (town_mode in ["chain","district"]):
 				_stop("inconsistent city mode")
 				return
 			if replica.impact:
@@ -459,7 +464,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed9" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
+			hello["codec"] = "packed10" if support_trial else "packed9" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -605,7 +610,7 @@ func _view() -> void:
 			_room_visibility(false)
 			var phase := clock if tour_position < 0 else tour_position
 			if town_mode in ["impact","chain","district"]:
-				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"])
+				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"],support_trial)
 			else:
 				Town.view(world.explorer.camera,world.explorer,phase)
 			if town:

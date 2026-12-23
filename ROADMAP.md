@@ -110,7 +110,8 @@ districts and compares a shared flyover on all three devices.
 houses. Jolt activates nearby lots and saves the moving panels.
 [Stages 10.6–10.9](rust/docs/LIVE_DISTRICT.md) cover one secondary hit,
 independent house sections, resting debris, snapshot deltas and repeated
-Mac and A16 trials. The town experiments remain opt-in.
+Mac and A16 trials. [Stage 11.1](rust/docs/SUPPORT_WAKE.md) removes one
+quay bay and wakes the pile resting on it. The town experiments remain opt-in.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

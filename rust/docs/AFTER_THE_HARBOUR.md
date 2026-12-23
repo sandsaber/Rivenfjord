@@ -25,18 +25,11 @@ A third block sits on an independent pier 10 m away.
 | Native sleep | 1.255 m | 1.174 m | 0 m |
 | Replaced with static boxes | 0 m | 0 m | 0 m |
 
-**Proposed 11.1.** Keep native sleepers while a pile touches a live body.
-Index contacts across lot boundaries. Store a cold pile as local poses,
-bounds and supporting IDs. Restore its dynamic bodies before an overlapping
-edit or approaching impact. Wake the affected pile on the server. Keep
-the eight live slots and queue overflow explicitly. The current experiment
-only tests a two-block stack. It does not yet change the harbour policy.
-
-Repeat the cut across lots 108 and 109, after a save, and again after both
-lots cool. Check for suspended panels, a false wake on the ridge, lost
-collision, delayed impulses and rollback after a damaged save. Record
-step p99, wake count, bytes to rejoin and A16 frame tails. The phone
-continues to render authoritative poses.
+[Stage 11.1](SUPPORT_WAKE.md) now exercises this case on a real quay.
+It reconstructs the pile from saved poses at the time of the cut.
+The next comparison should keep native sleepers around a live body,
+track contact islands across lots and wake a cold pile before a second
+impact. Compare false wakes, time to rejoin and A16 frame tails.
 
 ## 2. Let intact rooms fall together
 

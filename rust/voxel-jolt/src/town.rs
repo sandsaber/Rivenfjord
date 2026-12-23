@@ -1,7 +1,9 @@
 //! Dormant lots have no Jolt objects. A moving host brings nearby lots into
 //! the castle world. Only a measured contact can release the wall panels.
 use super::*;
+mod support;
 use std::collections::HashMap;
+use support::SupportEdit;
 use voxel_core::streams::region::checksum::crc32c;
 
 const PLAN: &str = include_str!("town_sites.json");
@@ -82,6 +84,15 @@ impl Site {
                 }
             })
             .collect())
+    }
+
+    fn deck_width(&self) -> f32 {
+        // The long wharves are eleven metres wide, with lots every eight metres.
+        if self.origin.x >= -20. && self.origin.z >= -66. && self.origin.z <= -42. {
+            5.5
+        } else {
+            4.
+        }
     }
 
     fn height(&self) -> f32 {
@@ -208,6 +219,8 @@ pub struct TownSave {
     chain: bool,
     #[serde(default)]
     district: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edit: Option<SupportEdit>,
     hot: Vec<usize>,
     layout: u32,
     ruins: BTreeMap<usize, Ruin>,
@@ -244,7 +257,7 @@ fn held(bearing: u8, index: usize, count: usize) -> bool {
 }
 
 struct Lot {
-    deck: BodyId,
+    deck: Option<BodyId>,
     house: Option<BodyId>,
 }
 pub(super) struct Strike {
@@ -286,6 +299,7 @@ impl Town {
             save: TownSave {
                 chain: false,
                 district: false,
+                edit: None,
                 layout: layout_crc(),
                 hot: Vec::new(),
                 ruins: BTreeMap::new(),
@@ -307,6 +321,7 @@ impl Town {
     }
     pub fn changes(&self) -> usize {
         self.broken()
+            + usize::from(self.save.edit.is_some_and(|e| e.applied))
             + self
                 .save
                 .ruins
@@ -319,6 +334,12 @@ impl Town {
     }
     pub fn snapshot(&self) -> TownSave {
         let mut save = self.save.clone();
+        // Native IDs belong to one PhysicsWorld, even on an in-memory restore.
+        for ruin in save.ruins.values_mut() {
+            for piece in &mut ruin.pieces {
+                piece.handle = None;
+            }
+        }
         save.hot = self.hot.keys().copied().collect();
         save
     }
@@ -339,6 +360,16 @@ impl Town {
             return Err("stale town layout".into());
         }
         town.save = save;
+        if let Some(edit) = town.save.edit {
+            if !town.has_sections()
+                || edit.lot >= town.sites.len()
+                || edit.tick == 0
+                || (edit.applied
+                    && (edit.tick > server.tick || !town.save.ruins.contains_key(&edit.lot)))
+            {
+                return Err("invalid support edit".into());
+            }
+        }
         let hot = std::mem::take(&mut town.save.hot);
         if hot.len() > MAX_HOT
             || hot.iter().any(|&i| i >= town.sites.len())
@@ -417,17 +448,18 @@ impl Town {
             return Ok(());
         }
         let site = &self.sites[i];
-        // The long wharves are eleven metres wide, with lots every eight metres.
-        let width = if site.origin.x >= -20. && site.origin.z >= -66. && site.origin.z <= -42. {
-            5.5
+        let width = site.deck_width();
+        let deck = if self.deck_removed(i) {
+            None
         } else {
-            4.
+            let deck = world.create_body(
+                &Shape::new_box([width, 3., 4.].into())?,
+                &BodySettings::new_static()
+                    .position((site.origin - Vec3::Y * 3.).to_array().into()),
+            )?;
+            self.handles.insert(deck, Collider::Deck);
+            Some(deck)
         };
-        let deck = world.create_body(
-            &Shape::new_box([width, 3., 4.].into())?,
-            &BodySettings::new_static().position((site.origin - Vec3::Y * 3.).to_array().into()),
-        )?;
-        self.handles.insert(deck, Collider::Deck);
         let mut house = None;
         if !self.save.ruins.contains_key(&i) {
             let id = site.proxy(world)?;
@@ -435,6 +467,9 @@ impl Town {
             house = Some(id);
         }
         self.hot.insert(i, Lot { deck, house });
+        if self.save.edit.is_some() && self.save.ruins.get(&i).is_some_and(|r| r.retired) {
+            self.spawn(world, i)?;
+        }
         Ok(())
     }
 
@@ -493,7 +528,15 @@ impl Town {
             .collect();
         for i in obsolete {
             let lot = self.hot.remove(&i).ok_or("missing hot lot")?;
-            for id in lot.house.into_iter().chain([lot.deck]) {
+            if let Some(ruin) = self.save.ruins.get_mut(&i) {
+                for piece in &mut ruin.pieces {
+                    if let Some(id) = piece.handle.take() {
+                        self.handles.remove(&id);
+                        server.world.remove_body(id)?;
+                    }
+                }
+            }
+            for id in lot.house.into_iter().chain(lot.deck) {
                 self.handles.remove(&id);
                 server.world.remove_body(id)?;
             }
@@ -657,13 +700,13 @@ impl Town {
                 r.bearing = 0;
                 replace = true;
             }
-            if replace && !asleep {
+            if replace && (!asleep || self.save.edit.is_some()) {
                 cuts.push(i);
             }
             if asleep || tick == end {
-                // A sleeping panel can still support a moving neighbour in the pile.
-                // Release the lot as a unit and never retire a standing section.
-                if asleep && tick < end {
+                // In the support trial keep fixed collision until the lot leaves
+                // the hot set. Rebuild those boxes when it returns.
+                if asleep && tick < end && self.save.edit.is_none() {
                     for piece in &mut r.pieces {
                         let Some(id) = piece.handle.take() else {
                             continue;
@@ -769,6 +812,7 @@ impl Town {
             );
             self.spawn(world, i)?;
         }
+        self.apply_support_edit(world, tick)?;
         Ok(())
     }
 
@@ -790,7 +834,9 @@ impl Town {
                 );
             }
             if self.save.district {
-                out.push(r.bearing | (u8::from(r.retired) << 7));
+                out.push(
+                    r.bearing | (u8::from(self.deck_removed(i)) << 6) | (u8::from(r.retired) << 7),
+                );
             }
             for p in &r.pieces {
                 for f in p.position.into_iter().chain(p.rotation) {

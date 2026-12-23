@@ -14,6 +14,8 @@ var _poses: Array[Transform3D] = []
 var _kinds := PackedInt32Array()
 var _groups: Array[MultiMesh] = []
 var mobile_district := false
+var support_trial := false
+var _deck: MeshInstance3D
 var _fragments := {}
 var _ruins := {}
 var _previous := Vector3.INF
@@ -132,10 +134,19 @@ func _market(p: Vector3) -> void:
 				Art.LIME if i%2 else (Art.RED if side>0 else Art.COPPER))
 
 
-func _quay(x: float, z: float, width: float, length: float, height: float) -> void:
+func _slab(art: Art, x: float, z: float, width: float, length: float, height: float) -> void:
 	var stone_top := height-QUAY_CAP
-	_street.box(Vector3(x,(stone_top-4.)*.5,z),Vector3(width,stone_top+4.,length),Art.STONE.darkened(.26))
-	_street.box(Vector3(x,height-QUAY_CAP*.5,z),Vector3(width+2.*QUAY_LIP,QUAY_CAP,length),Art.LIME)
+	art.box(Vector3(x,(stone_top-4.)*.5,z),Vector3(width,stone_top+4.,length),Art.STONE.darkened(.26))
+	art.box(Vector3(x,height-QUAY_CAP*.5,z),Vector3(width+2.*QUAY_LIP,QUAY_CAP,length),Art.LIME)
+
+
+func _quay(x: float, z: float, width: float, length: float, height: float) -> void:
+	# The removable bay spans z = -46 to -38. Leave the pilings standing.
+	if support_trial and x == -3. and z == -54.:
+		_slab(_street,x,-58.75,width,25.5,height)
+		_slab(_street,x,-37.25,width,1.5,height)
+	else:
+		_slab(_street,x,z,width,length,height)
 	for side in [-1,1]:
 		for i in range(0,int(length),4):
 			_street.box(Vector3(x+side*width*.5,height*.5,z-length*.5+i+.65),Vector3(.4,height+1.,.4),Art.BEAM)
@@ -230,6 +241,11 @@ func build(field: VoxelGeneratorFjord, optimized: bool, low: bool) -> Dictionary
 	else:
 		for i in _poses.size():
 			_mesh(models[_kinds[i]],_poses[i])
+	if support_trial:
+		var slab := Art.new()
+		_slab(slab,-3.,-42.,11.,8.,2.15)
+		_mesh(slab.finish(),Transform3D.IDENTITY)
+		_deck = get_child(-1)
 	return {"houses":_poses.size(), "districts":_districts, "plots":_lots.size(),
 		"markets":markets, "towers":towers, "boats":6,
 		"layout":hash(_signature), "groups":get_child_count(), "near":_near,
@@ -280,6 +296,11 @@ func _fragment(kind: int, index: int, split: bool) -> ArrayMesh:
 
 func present(frames: Array, clock: float) -> void:
 	var first: Dictionary = frames[0][2]
+	if _deck:
+		var intact: bool = not first.has(113) or not first[113].removed
+		if _deck.visible != intact:
+			_deck.visible = intact
+			print("CASTLE DECK tick=",frames[0][0]," intact=",intact)
 	var last: Dictionary = frames[1][2] if frames.size() > 1 else first
 	var blend := 0.
 	if frames.size() > 1:
@@ -322,7 +343,7 @@ func present(frames: Array, clock: float) -> void:
 			_ruins[lot][i].transform = pose
 
 
-static func impact_view(camera: Camera3D, explorer, tick: float, chain := false) -> void:
+static func impact_view(camera: Camera3D, explorer, tick: float, chain := false, support := false) -> void:
 	var approach := smoothstep(0.,300.,tick)
 	var fall := smoothstep(245.,394.,tick)
 	var orbit := smoothstep(380.,780.,tick)
@@ -337,6 +358,10 @@ static func impact_view(camera: Camera3D, explorer, tick: float, chain := false)
 		var pull := smoothstep(610.,780.,tick)
 		eye = eye.lerp(Vector3(1,21,-45.-drift*14.),turn).lerp(Vector3(12,40,-37),pull)
 		focus = focus.lerp(Vector3(-20,7,-48.-drift*10.),turn).lerp(Vector3(-20,7,-51),pull)
+	if support:
+		var pass_weight := smoothstep(478.,640.,tick)
+		eye = eye.lerp(Vector3(2.,11.,-32.),pass_weight)
+		focus = focus.lerp(Vector3(-3.,1.,-42.),pass_weight)
 	camera.fov = 59.
 	camera.near = 4.
 	explorer.place(eye,focus)
