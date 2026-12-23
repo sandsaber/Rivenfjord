@@ -896,6 +896,31 @@ Keep gameplay collisions and structural damage on the server.
 See the [harbour measurements](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd02-1-realtime/README.md)
 for the allocation limits and the cost of the first burst.
 
+### Route residents around a collapse
+
+Use `RivenCrowdGrid` when many walkers share the same exits on a level
+surface. Build a row-major byte mask. A nonzero byte blocks that cell.
+Include wall thickness and clearance for the widest pedestrian. Use
+`row * width + column` for every exit and starting cell.
+
+1. Call `configure(width, blocked, exits)` after a change to the map.
+   The mask must contain complete rows and at most 1,048,576 cells.
+   Supply at least one open exit. A failed call leaves the old map
+   in place. Check the return value before allowing movement.
+2. Call `advance(starts)` with a `PackedInt32Array` of distinct,
+   reachable cells in stable actor order. The result gives destinations
+   in the same order. An empty result for a nonempty input rejects the
+   whole move. A destination equal to the start means wait.
+3. Interpolate the centres linearly over the same time interval. Remove
+   arrivals at exits and pass the remaining destinations as the next
+   starts. Apply map changes at step boundaries. If an obstacle lands
+   on an occupied cell, resolve that overlap before requesting a route.
+
+Walkers move one cell along a grid axis. They can follow a departing
+neighbour in the same direction. A turn reserves the old cell until
+the step ends. Collision checks cover centres on the grid. Characters
+that need stairs, jumps or separate goals need another routing policy.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

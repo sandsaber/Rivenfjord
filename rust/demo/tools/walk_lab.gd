@@ -25,7 +25,7 @@ func _view(t: float) -> void:
 	city.atmosphere.follow(eye)
 
 
-func _start_city() -> bool:
+func _start_city(passage := false) -> bool:
 	var android := OS.has_feature("android")
 	var profile := Quality.castle_profile("auto",android,OS.get_model_name() if android else "",
 		RenderingServer.get_video_adapter_name())
@@ -38,7 +38,7 @@ func _start_city() -> bool:
 	town.mobile_district = profile=="low"
 	var stats := town.build(city.field,true,town.mobile_district)
 	city.flora.lot_reserved = town.reserved
-	city.add_child(Square.build())
+	city.add_child(Square.build(passage))
 	city.add_child(crowd)
 	crowd.position = Square.CENTRE
 	crowd.build()

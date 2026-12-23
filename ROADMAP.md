@@ -213,8 +213,13 @@ compared a fixed view, a camera pass, 1, 10, 50 and 100 walkers and a
 120 FPS. A16 averaged 53.3 FPS with 100 walkers. The resident terrain
 reported no mesh rebuilds or uploads during the timed passes.
 
-**Next character tests.** Measure navigation and avoidance separately
-from animation. Add moving machinery, wind in foliage and lights with
+[Navigation · Harbour crossing](research/harbour-routes/README.md)
+adds a shared exit field and step reservations. Closing the passage
+diverted 39 of 100 residents. Last arrival rose from 17 to 29 seconds.
+Test whether routing around queues reduces waiting. Include a narrow
+turn, a second closure and an occupied cell on the edge of a collapse.
+
+**Next character tests.** Add moving machinery, wind in foliage and lights with
 shadows in separate passes. Measure the miner's headlamp separately
 from crystal emission. Finish with collapse and flooding together.
 

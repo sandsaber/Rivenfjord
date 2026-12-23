@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -33,6 +33,13 @@ func _ready() -> void:
 			missing += 1
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
+
+	var grid := RivenCrowdGrid.new()
+	_ok(grid.configure(3,PackedByteArray([0,0,0,0,1,0]),PackedInt32Array([1])),
+		"Shared exit field accepts a blocked cell")
+	_ok(grid.advance(PackedInt32Array([3,5]))==PackedInt32Array([0,2]),
+		"Pedestrians avoid the blocked cell")
+	_ok(grid.advance(PackedInt32Array([4])).is_empty(),"Reject blocked starts")
 
 	var debris := RivenDebrisBudget.new()
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")

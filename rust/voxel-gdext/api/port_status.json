@@ -1355,6 +1355,11 @@
    "source_path": "rust/voxel-gdext/src/terrain.rs"
   },
   {
+   "name": "RivenCrowdGrid",
+   "source_path": "rust/voxel-gdext/src/crowd_grid.rs",
+   "reason": "Shared pedestrian routes with reserved cells and updated obstacle masks."
+  },
+  {
    "name": "RivenDebrisBudget",
    "source_path": "rust/voxel-gdext/src/debris_budget.rs",
    "reason": "Local fixed-step timing and admission of cosmetic fragment bursts."
