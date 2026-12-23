@@ -27,6 +27,7 @@ and build products stay local.
 | [R&D 2 · GPU debris](rd02-debris/README.md) | Mac and S26 Ultra completed a million-fragment burst. A16 lost its Vulkan device. With 16 pillars its 64 mm run stayed below 24 ms at p95. | Keep effects local. Limit allocations before launch and test real-time pacing separately. |
 | [R&D 2.1 · Real-time debris budgets](rd02-1-realtime/README.md) | At 30 Hz all three devices ran 180 steps in 1.50 s. Each recovered from a 100 ms stall. | Choose detail before each burst. Test grouped motion and overlapping impacts next. |
 | [R&D 2.2 · Shared motion](rd02-2-groups/README.md) | Body updates fell by 36%. Frame time did not improve consistently. | Keep grouping experimental and test 6,912 pieces in the city on A16. |
+| [R&D 2.3 · Local debris in a shared city](rd02-3-city/README.md) | All 261 world snapshots matched with and without effects in the timing pair. A16 reached 29.16 ms p95 during the collapse. | Keep effects local. Investigate Android setup time before enabling them by default. |
 | [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | Test streamed terrain and real flow next. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)

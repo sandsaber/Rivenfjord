@@ -17,7 +17,9 @@ from record_live import receipts
 
 
 def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False, loose=False,
-            city_mode=None, restart=False):
+            city_mode=None, restart=False, city_effects=None):
+    if city_effects and (city_mode!="cached" or restart):
+        raise ValueError("use cached panes and continuous play for the effects study")
     if city_mode and (not ultra or town != "rooms" or loose or fixed_support):
         raise ValueError("the city study needs three clients and connected rooms")
     if restart and (not city_mode or not record):
@@ -60,7 +62,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
         if city_mode:
             demo = Path(stack.enter_context(tempfile.TemporaryDirectory()))/"demo"
             shutil.copytree(ROOT/"demo", demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
-            city_shader(demo)
+            city_shader(demo,city_effects)
         if record:
             recorder = spawn("film", sys.executable, TOOLS/"record_live.py", out, *(["--trio"] if ultra else []))
             for name in names:
@@ -87,6 +89,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
                         "--peer=Mac", "--edit", "--auto-cut", "--"+variant if flood else "--frame-probe="+variant,
                         *(["--town="+town] if town else []),
                         *(["--trio"] if ultra else []),
+                        *(["--city-effects="+city_effects] if city_effects else []),
                         *(["--city-mode="+city_mode] if city_mode else []),
                         *(["--frame-probe=drift"] if variant=="drift" and not record else []),
                         *(["--film-port=42823"] if record else []))
@@ -176,7 +179,8 @@ if __name__ == "__main__":
     parser.add_argument("--server", type=Path, default=SERVER)
     parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
     parser.add_argument("--city-mode", choices=CITY_MODES)
+    parser.add_argument("--city-effects", choices=("on","off"))
     parser.add_argument("--restart", action="store_true")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support, args.loose, args.city_mode, args.restart)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support, args.loose, args.city_mode, args.restart, args.city_effects)

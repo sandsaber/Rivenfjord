@@ -364,8 +364,12 @@ A16 million-fragment case as the upper stress reference.
 
 [R&D 2.2](../../research/rd02-2-groups/README.md)
 tested overlapping waves. Shared motion reduced body updates but did
-not consistently improve frame time. Keep it optional. Test the
-intermediate tier in a shared city collapse before changing defaults.
+not consistently improve frame time. Keep it optional.
+
+[R&D 2.3](../../research/rd02-3-city/README.md) linked local GPU effects
+to the final wall release in a shared city. At 6,912 pieces A16 spent
+29.16 ms per frame at p95 during collapse and 3.12 s preparing buffers
+and the pipeline before joining. Investigate setup separately.
 
 ### Other open checks
 

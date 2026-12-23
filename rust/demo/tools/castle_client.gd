@@ -5,6 +5,7 @@ var town: Town
 var town_mode := ""
 var city_mode := ""
 var pane: Node3D
+var debris_view
 var support_trial := false
 var repeat_cuts := false
 var rooms := false
@@ -210,6 +211,14 @@ func _start() -> void:
 				_stop("city pane unavailable")
 				return
 			pane = surface
+			var effects := _option("--city-effects","")
+			if effects:
+				debris_view = load("res://tools/city_debris.gd").new()
+				world.add_child(debris_view)
+				var pose := town.global_transform*town._poses[debris_view.LOT]
+				if not await debris_view.prepare(client_name,pose,effects):
+					_stop("debris setup failed")
+					return
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -261,6 +270,8 @@ func _stop(reason := "") -> void:
 	capture.disconnect_from_host()
 	if pane:
 		await pane.close_pane()
+	if debris_view:
+		await debris_view.finish_effect()
 	world.stop(0 if reason.is_empty() else 1)
 
 
@@ -489,6 +500,8 @@ func _packet(line: String) -> void:
 				return
 			if flood_mode:
 				cellar.present(replica.cellar,pane!=null)
+				if debris_view:
+					debris_view.observe(town,replica.ruins,replica.cellar,replica.tick)
 				var ml := replica.cellar.decode_u32(12)
 				if replica.tick % 60 == 0 or (last_water == 0 and ml > 0) or last_water < 0:
 					print("CASTLE WATER tick=",replica.tick," ml=",ml," opened=",replica.cellar.decode_u32(4)," hash=",msg.hash)
@@ -616,6 +629,8 @@ func _process(delta: float) -> void:
 			_command()
 	previous = now
 	_view()
+	if debris_view:
+		debris_view.present_effect(clock,not inside)
 	overlay.queue_redraw()
 	if finished and Time.get_ticks_msec() - finished > 1200:
 		_stop()

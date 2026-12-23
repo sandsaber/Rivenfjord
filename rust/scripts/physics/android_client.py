@@ -21,8 +21,11 @@ CITY_MODES = ("periodic", "disabled", "adaptive", "cached")
 CITY_PACKAGE = "org.rivenfjord.castle.study112"
 
 
-def city_shader(demo):
+def city_shader(demo, effects=None):
     from compute_lab import compile_shader
+    if effects=="on":
+        compile_shader(demo, "debris.comp", "debris_gpu.gd", "BYTECODE", "-O0",
+                       defines=("RIVEN_ENERGY", "RIVEN_GROUPS"))
     compile_shader(demo, "direct_faces.comp", "surface_lab.gd", "SURFACE_CODE", "-O0")
 
 
@@ -43,10 +46,13 @@ def main():
     parser.add_argument("--reference-room",action="store_true",help="Keep drawing the exterior for the low-profile control")
     parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district","wake","repeat","rooms"])
     parser.add_argument("--city-mode", choices=CITY_MODES)
+    parser.add_argument("--city-effects", choices=("on","off"))
     parser.add_argument("--trio", action="store_true")
     parser.add_argument("--peer", choices=["A16","S26"],default="A16")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
+    if args.city_effects and args.city_mode!="cached":
+        parser.error("--city-effects requires --city-mode cached")
     if args.output.exists():
         parser.error("Choose a new APK path")
     package = "org.rivenfjord.castle.flood10" if args.flood or args.breaches else PACKAGE
@@ -82,7 +88,9 @@ def main():
         subprocess.run([args.godot, "--headless", "--path", demo, "--import"], check=True)
         extra = ["--peer="+args.peer]
         if args.city_mode:
-            city_shader(demo)
+            city_shader(demo,args.city_effects)
+            if args.city_effects:
+                extra.append("--city-effects="+args.city_effects)
             extra.append("--city-mode="+args.city_mode)
         if args.town:
             extra.append("--town="+args.town)

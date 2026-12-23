@@ -200,10 +200,12 @@ benefit did not repeat. Keep grouping experimental. A16 ran a 6,912-piece
 tier at about 22.6 ms p95. Measure regrouping costs before merging
 pieces that have already separated.
 
-Drive the effects from a shared city collapse and check that clients
-with different visual budgets still agree on damage, cover and flood
-paths. Keep gameplay debris on the Jolt server. Character animation and
-the mine remain separate future scenes.
+[R&D 2.3 · Local debris in a shared city](research/rd02-3-city/README.md)
+connected the effect to the loss of the final bearing at house 117.
+All clients agreed on wall cover, damage and flooding with 6,912 to
+32,000 local pieces. A16 spent 3.12 seconds preparing the effect before
+connecting. Keep gameplay debris on the Jolt server and measure startup
+before enabling this by default.
 
 **Character animation.** Keep a fixed view and a camera-only pass.
 Repeat the route with one animated character, then 10, 50 and 100.
