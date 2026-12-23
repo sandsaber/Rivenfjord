@@ -90,7 +90,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, substrate: int) -> bool`
 - `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, point: Vector3) -> bool`
 - `rebuild_slice(contour: PackedVector3Array, half_depth: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, voronoi_seed: int) -> bool`
-- `reduce_cuts(limit: int) -> Dictionary`
+- `reduce_cuts(limit: int, budget_us: int) -> Dictionary`
 - `relative_mass(substrate: int) -> float`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
@@ -106,7 +106,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `stats() -> Dictionary`
 - `support_waves(node_count: int, foundations: PackedInt32Array, links: PackedInt32Array, removed: PackedInt32Array) -> Array`
 - `take_fragments() -> Array`
-- `take_tiles(limit: int, collision: bool, reduce_planar: bool, defer_cuts: bool) -> Array`
+- `take_tiles(limit: int, collision: bool, reduce_planar: bool, defer_cuts: bool, adaptive_cuts: bool) -> Array`
 - `tiles_left() -> int`
 - `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`

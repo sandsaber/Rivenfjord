@@ -738,6 +738,31 @@ invalid input or insufficient budget. Keep the old body until you have
 a complete replacement. The [punch study](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-6-punch/README.md)
 measures how often these shapes clear the opening.
 
+### Choose which tiles to simplify
+
+Pass `volume.take_tiles(64, false, false, true, true)` to retain
+candidates for adaptive reduction. This policy skips smooth meshes and
+only uploads a replacement if it saves at least 48 triangles and 8% of
+the original tile across all surfaces. With the fifth argument omitted,
+deferred reduction still accepts any improvement.
+
+Use `volume.reduce_cuts(4, 1500)` for a soft limit of 1,500 microseconds
+per call. Zero disables the timer. A negative budget sets `failed`.
+One upload can exceed the limit. The binding always allows the first
+ready tile for progress and reserves the previous upload time before
+starting another. The limit covers visual replacements only.
+
+For a shared budget across the wall and fragments, use
+[`cut_upload_budget.gd`](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/addons/rivenfjord/cut_upload_budget.gd).
+Call `begin_frame(1500)` once per frame. Before each volume, get the
+remaining tile allowance and microseconds with `allowance(tiles_left)`
+and `remaining_us()`. Stop for the frame if either is zero. Pass both
+to `reduce_cuts`. After assigning the meshes call `observe(count, elapsed_us)`
+with the number of replacements and time since just before the poll.
+Keep this object across frames so it can estimate the next upload.
+The [GPU study](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-7-budget/README.md)
+compares both policies with unchanged meshes.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

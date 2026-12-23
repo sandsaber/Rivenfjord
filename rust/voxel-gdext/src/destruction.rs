@@ -1461,6 +1461,7 @@ impl RivenVolumeGD {
         #[opt(default = false)] collision: bool,
         #[opt(default = false)] reduce_planar: bool,
         #[opt(default = false)] defer_cuts: bool,
+        #[opt(default = false)] adaptive_cuts: bool,
     ) -> VarArray {
         let mut out = VarArray::new();
         if self.pending.is_some() {
@@ -1482,7 +1483,11 @@ impl RivenVolumeGD {
                             worker_us: 0,
                         })
                     });
-                    reduction.batch.retain(tile);
+                    if adaptive_cuts {
+                        reduction.batch.retain_adaptive(tile, state.volume.mode());
+                    } else {
+                        reduction.batch.retain(tile);
+                    }
                 }
             }
         }
@@ -1491,7 +1496,8 @@ impl RivenVolumeGD {
     /// Pump after the edit burst. Never occupies the structural job slot.
     /// A missing or invalidated batch has no visual replacements.
     #[func]
-    fn reduce_cuts(&mut self, limit: i32) -> VarDictionary {
+    fn reduce_cuts(&mut self, limit: i32, #[opt(default = 0)] budget_us: i64) -> VarDictionary {
+        let started = Instant::now();
         let mut result = VarDictionary::new();
         let mut tiles = VarArray::new();
         result.set("tiles", &tiles);
@@ -1499,7 +1505,7 @@ impl RivenVolumeGD {
         result.set("worker_us", 0i64);
         result.set("bytes", 0i64);
         result.set("failed", false);
-        if self.pending.is_some() || self.has_pending_output() || limit <= 0 {
+        if self.pending.is_some() || self.has_pending_output() || limit <= 0 || budget_us < 0 {
             result.set("failed", true);
             return result;
         }
@@ -1543,11 +1549,22 @@ impl RivenVolumeGD {
                 }
             }
         }
-        for _ in 0..limit {
+        // Upload is indivisible. Always allow one tile for progress, then
+        // reserve the last upload duration before starting another.
+        let mut last_us = 0;
+        for i in 0..limit {
+            if budget_us > 0
+                && i > 0
+                && started.elapsed().as_micros() + last_us >= budget_us as u128
+            {
+                break;
+            }
             let Some(tile) = job.ready.pop_front_published() else {
                 break;
             };
+            let upload_start = Instant::now();
             tiles.push(&upload(&tile, false, false).to_variant());
+            last_us = upload_start.elapsed().as_micros();
         }
         if job.ready.is_empty() {
             result.set("worker_us", job.worker_us);

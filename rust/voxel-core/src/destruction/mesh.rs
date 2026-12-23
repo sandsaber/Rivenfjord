@@ -51,12 +51,12 @@ pub struct Tile {
 }
 
 impl Tile {
-    pub(super) fn simplify_cut(&mut self) -> bool {
+    pub(super) fn simplify_cut(&mut self) -> usize {
         let Some(before) = self.surfaces.get(&Slot::Interior).map(Vec::len) else {
-            return false;
+            return 0;
         };
         collision::simplify_interior(self);
-        self.surfaces[&Slot::Interior].len() < before
+        (before - self.surfaces[&Slot::Interior].len()) / 3
     }
 
     /// Optional exact reduction of static collision triangles. The full

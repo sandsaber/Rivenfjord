@@ -324,8 +324,11 @@ block path optional for volumes that need both outputs.
 graph Voronoi partitions on the same cut material.
 [R&D 1.6](../../research/rd01-6-punch/README.md) keeps contacts live
 during extraction and defers visual reduction. Keep both options local
-to the cut path. Measure GPU payback and bound upload time on the A16
-before enabling deferred reduction by default.
+to the cut path.
+[R&D 1.7](../../research/rd01-7-budget/README.md) compares GPU time
+for one panel and 16 shared copies. A soft upload budget can still miss
+a frame deadline during an indivisible upload. Profile those stalls on
+the A16 before choosing a default.
 
 ### Other open checks
 

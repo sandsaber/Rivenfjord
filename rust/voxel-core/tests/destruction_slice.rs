@@ -308,3 +308,45 @@ fn delayed_tiles_match_inline_and_skip_unchanged_patches() {
     }
     assert!(saved > 0 && reduced.next().is_none());
 }
+
+#[test]
+fn adaptive_replacements_require_absolute_and_relative_savings() {
+    use voxel_core::destruction::publication::{CutBatch, PublishedTile};
+    let mut wall = slab(Mode::Cubes);
+    wall.slice_profile(&profile(), 1., 7, 10, Some(73), None)
+        .unwrap();
+    let mut batch = CutBatch::default();
+    let mut smooth = CutBatch::default();
+    let mut expected = Vec::new();
+    let mut skipped = 0;
+    for tile in wall.rebuild().unwrap() {
+        let n = tile.surfaces.values().map(Vec::len).sum::<usize>() / 3;
+        let copy = || voxel_core::destruction::mesh::Tile {
+            coordinate: tile.coordinate,
+            surfaces: tile.surfaces.clone(),
+            secondary_uv: tile.secondary_uv.clone(),
+        };
+        let mut baseline = CutBatch::default();
+        baseline.retain(PublishedTile::from(copy()));
+        if let Some(reduced) = baseline.reduce().pop() {
+            let saved = n - reduced.surfaces.values().map(Vec::len).sum::<usize>() / 3;
+            if saved >= 48 && saved * 100 >= 8 * n {
+                expected.push(tile.coordinate);
+            } else {
+                skipped += 1;
+            }
+        }
+        smooth.retain_adaptive(PublishedTile::from(copy()), Mode::Smooth);
+        batch.retain_adaptive(PublishedTile::from(tile), Mode::Cubes);
+    }
+    assert_eq!(smooth.bytes(), 0);
+    assert!(!expected.is_empty() && skipped > 0);
+    assert_eq!(
+        batch
+            .reduce()
+            .into_iter()
+            .map(|t| t.coordinate)
+            .collect::<Vec<_>>(),
+        expected
+    );
+}

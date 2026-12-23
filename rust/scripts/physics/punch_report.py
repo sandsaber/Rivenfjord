@@ -43,7 +43,7 @@ def collect(root):
     return rows, films
 
 
-def contacts(rows):
+def contacts(rows, trials=TRIALS):
     results = {}
     for device, trial, cut, *values in rows:
         key = device, trial, int(cut)
@@ -52,7 +52,7 @@ def contacts(rows):
                 and boxes > 0 and 0 < hits <= events and 0 <= centres <= pieces
                 and 0 <= clear <= pieces, "invalid contact observation")
         results[key] = clear
-    require(results.keys() == {(d, t, c) for d in DEVICES for t in TRIALS for c in range(len(CUTS))},
+    require(results.keys() == {(d, t, c) for d in DEVICES for t in trials for c in range(len(CUTS))},
             "incomplete film matrix")
     return results
 

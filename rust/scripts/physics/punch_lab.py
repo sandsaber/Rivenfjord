@@ -12,8 +12,8 @@ def install(demo):
     configure_scene(demo, "res://tools/punch_lab.tscn")
 
 
-def validate(data):
-    require(not data["errors"] and data["trial"] in TRIALS, "bad punch run")
+def validate(data, trials=TRIALS):
+    require(not data["errors"] and data["trial"] in trials, "bad punch run")
     require(data["solver"] == "JoltPhysicsDirectSpaceState3D", "wrong solver")
     require(len(data["runs"]) == (1 if data["film"] else 6), "wrong repetition count")
     for run in data["runs"]:

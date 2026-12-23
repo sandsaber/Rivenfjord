@@ -33,24 +33,38 @@ impl From<Tile> for PublishedTile {
 /// Indexed replacement needs the same welding policy, so skip it for now.
 #[derive(Default)]
 pub struct CutBatch {
-    tiles: Vec<PublishedTile>,
+    tiles: Vec<(PublishedTile, usize)>,
     bytes: usize,
 }
 
 impl CutBatch {
     pub fn retain(&mut self, tile: PublishedTile) {
+        self.keep(tile, 1);
+    }
+
+    /// The cost of re-uploading a visual tile includes every surface.
+    /// Require both an absolute saving and 8% of its original triangles.
+    /// The smooth fixture paid for a scan without a single replacement.
+    pub fn retain_adaptive(&mut self, tile: PublishedTile, mode: super::volume::Mode) {
+        if mode == super::volume::Mode::Cubes {
+            let triangles = tile.surfaces.values().map(Vec::len).sum::<usize>() / 3;
+            self.keep(tile, 48.max((triangles * 2).div_ceil(25)));
+        }
+    }
+
+    fn keep(&mut self, tile: PublishedTile, minimum: usize) {
         const LIMIT: usize = 32 * 1024 * 1024;
         if !tile.indices.is_empty()
             || tile
                 .surfaces
                 .get(&Slot::Interior)
-                .is_none_or(|v| v.len() < 36)
+                .is_none_or(|v| v.len() < 36 || v.len() / 3 <= minimum)
         {
             return;
         }
         let bytes = tile.bytes() as usize;
         if bytes <= LIMIT - self.bytes {
-            self.tiles.push(tile);
+            self.tiles.push((tile, minimum));
             self.bytes += bytes;
         }
     }
@@ -62,8 +76,10 @@ impl CutBatch {
     pub fn reduce(self) -> Vec<Tile> {
         self.tiles
             .into_iter()
-            .map(PublishedTile::expand)
-            .filter_map(|mut tile| tile.simplify_cut().then_some(tile))
+            .filter_map(|(tile, minimum)| {
+                let mut tile = tile.expand();
+                (tile.simplify_cut() >= minimum).then_some(tile)
+            })
             .collect()
     }
 }

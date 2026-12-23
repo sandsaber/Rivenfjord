@@ -77,7 +77,7 @@ def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100):
 
 
 def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate,
-        *, profile=None, interrupt=False, quit_after=650, timeout=100):
+        *, profile=None, interrupt=False, quit_after=650, timeout=100, rendered=False):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
@@ -98,7 +98,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 shutil.copytree(rockfall.ROOT/"demo", demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
                 installer(demo)
                 with (folder/"godot.log").open("w") as log:
-                    proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film else "--headless",
+                    proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film or rendered else "--headless",
                                              "--resolution", "1280x720", "--quit-after", str(quit_after), *rockfall.ENGINE,
                                              "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
                                             env=dict(os.environ, HOME=str(profile or work), GODOT=args.godot,
@@ -145,7 +145,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
 
 
 def suite(description, trials, frames, installer, package, options, title, check, *, timeout=100,
-          configurable_port=False):
+          configurable_port=False, gpu_trial=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
@@ -156,7 +156,7 @@ def suite(description, trials, frames, installer, package, options, title, check
     if configurable_port:
         parser.add_argument("--listen-port", type=int, default=42910,
                             help="Local port for this probe or the target of adb reverse")
-    parser.add_argument("--trial", choices=trials)
+    parser.add_argument("--trial", choices=(*trials, gpu_trial) if gpu_trial else trials)
     args = parser.parse_args()
     if args.export:
         if args.output.exists():
@@ -164,7 +164,11 @@ def suite(description, trials, frames, installer, package, options, title, check
         rockfall.export(args.godot, args.output, installer, package, title, options)
     else:
         for name in [args.trial] if args.trial else trials:
-            run(args, name, trials, frames, installer, package, options, check, timeout=timeout)
+            rendered = name == gpu_trial
+            if rendered and args.film:
+                parser.error("GPU measurements exclude capture")
+            run(args, name, (*trials, gpu_trial) if rendered else trials, frames, installer, package,
+                options, check, timeout=timeout, rendered=rendered, quit_after=4000 if rendered else 650)
 
 
 if __name__ == "__main__":

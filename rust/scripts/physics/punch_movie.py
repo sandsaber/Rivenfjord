@@ -13,6 +13,18 @@ COLORS = (GOLD, "#aecaff", TEAL)
 
 
 def render(root, movie, stats, cleared):
+    def detail(device, trial, step, cuts, tick):
+        if tick == 178:
+            count = sum(cleared[device, trial, c] for c in cuts)
+            return f"{count} / {8 if step == 0 else 6*len(cuts)} fully clear"
+        return f"Cut {step+1}     {stats[device, trial][step]:.2f} ms"
+
+    render_panels(root, movie, "1.6", TRIALS, ROWS, detail,
+                  "Live contacts throughout    •    15 mm inset on exposed faces    •    Median CPU cut + remesh, 12 runs",
+                  "Fully clear    /    All mesh bounds passed the front face together at least once")
+
+
+def render_panels(root, movie, version, trials, names, detail, caption, final, card=None):
     command = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", "1920x1360", "-r", "30", "-i", "-", "-an", "-c:v", "libx264",
                "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(movie)]
@@ -24,7 +36,7 @@ def render(root, movie, stats, cleared):
                 step = cuts[-1] if tick >= 66 else cuts[0]
                 canvas = Image.new("RGB", (1920, 1360), BACKGROUND)
                 draw = ImageDraw.Draw(canvas)
-                label(draw, (30, 36), "RIVENFJORD    /    R&D 1.6", 29, TEAL, True)
+                label(draw, (30, 36), f"RIVENFJORD    /    R&D {version}", 29, TEAL, True)
                 label(draw, (960, 36), title, 35, WHITE, True, "mm")
                 label(draw, (1890, 36), "Jolt    /    60 Hz    /    0.5×", 25, GREY, True, "rm")
                 draw.line((30, 69, 1890, 69), "#314954", 3)
@@ -32,26 +44,23 @@ def render(root, movie, stats, cleared):
                 for col, (device, name) in enumerate(DEVICES.items()):
                     x = 30 + 624*col
                     label(draw, (x, 99), name, 28, WHITE, True)
-                    for j, trial in enumerate(TRIALS):
+                    for j, trial in enumerate(trials):
                         y = 124+j*391
                         src = root/device/"film"/trial/f"{90*i+frame:04d}.jpg"
                         with Image.open(src) as image:
                             canvas.paste(image.resize((612, 344), Image.Resampling.LANCZOS), (x, y))
-                        label(draw, (x, y+367), ROWS[j], 23, COLORS[j], True)
+                        label(draw, (x, y+367), names[j], 23, COLORS[j], True)
                         if tick >= 30:
-                            if tick == 178:
-                                count = sum(cleared[device, trial, c] for c in cuts)
-                                detail = f"{count} / {(8, 12, 6)[i]} fully clear"
-                            else:
-                                detail = f"Cut {step+1}     {stats[device, trial][step]:.2f} ms"
-                            label(draw, (x+606, y+367), detail, 23, WHITE, True, "rm")
-                caption = "Live contacts throughout    •    15 mm inset on exposed faces    •    Median CPU cut + remesh, 12 runs"
-                if tick == 178:
-                    caption = "Fully clear    /    All mesh bounds passed the front face together at least once"
-                label(draw, (960, 1330), caption, 24, GREY, anchor="mm")
+                            text = detail(device, trial, step, cuts, tick)
+                            label(draw, (x+606, y+367), text, 23, WHITE, True, "rm")
+                label(draw, (960, 1330), final if tick == 178 else caption, 24, GREY, anchor="mm")
                 pixels = canvas.tobytes()
                 hold = 34 if tick == 178 else 10 if tick == 32 or (i == 1 and tick == 68) else 0
                 for _ in range(2+hold):
                     encoder.stdin.write(pixels)
+        if card is not None:
+            pixels = card.tobytes()
+            for _ in range(165):
+                encoder.stdin.write(pixels)
     if encoder.returncode:
         raise subprocess.CalledProcessError(encoder.returncode, command)

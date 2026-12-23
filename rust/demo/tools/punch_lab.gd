@@ -3,6 +3,9 @@ extends "res://tools/slice_lab.gd"
 const POLICIES := ["tight", "clearance", "deferred"]
 const QUIET_TICKS := 40
 const LIMIT := 4
+var policies := POLICIES
+var upload_budget_us := 0
+var pacing := preload("res://addons/rivenfjord/cut_upload_budget.gd").new()
 var queue := {}
 var surfaces := {}
 var shots: Array[RigidBody3D] = []
@@ -17,11 +20,12 @@ func _mount(v: RivenVolume, body: Node3D, tint: int, row: Dictionary) -> void:
 		paint.albedo_color = Color(PALETTE[tint%PALETTE.size()])
 	var views := {}
 	surfaces[v] = views
-	if trial == "deferred":
+	var defer := trial in ["deferred", "adaptive"]
+	if defer:
 		queue[v] = row
 	var start := Time.get_ticks_usec()
 	while v.tiles_left() > 0:
-		for tile in v.take_tiles(64, false, false, trial == "deferred"):
+		for tile in v.take_tiles(64, false, false, defer, trial == "adaptive"):
 			if not tile.mesh:
 				continue
 			var view := MeshInstance3D.new()
@@ -37,9 +41,20 @@ func _mount(v: RivenVolume, body: Node3D, tint: int, row: Dictionary) -> void:
 func _pump() -> void:
 	var start := Time.get_ticks_usec()
 	var left := LIMIT
+	if trial == "adaptive":
+		pacing.begin_frame(upload_budget_us)
 	for v: RivenVolume in queue.keys():
 		var row: Dictionary = queue[v]
-		var answer := v.reduce_cuts(left)
+		var remaining := 0
+		var count := left
+		var before := 0
+		if trial == "adaptive":
+			count = pacing.allowance(left)
+			remaining = pacing.remaining_us()
+			if count <= 0 or remaining <= 0:
+				break
+			before = Time.get_ticks_usec()
+		var answer := v.reduce_cuts(count, remaining)
 		if answer.failed:
 			_error("Failed cut reduction")
 		row.bytes += answer.bytes
@@ -56,6 +71,8 @@ func _pump() -> void:
 			row.saved += saved
 			row.swaps += 1
 			left -= 1
+		if trial == "adaptive":
+			pacing.observe(answer.tiles.size(), Time.get_ticks_usec()-before)
 		if answer.done:
 			queue.erase(v)
 		if left == 0:
@@ -64,6 +81,9 @@ func _pump() -> void:
 	# Each pump is charged only once, to the last stroke in the burst.
 	latest.pump += elapsed
 	latest.peak = maxi(latest.peak,elapsed)
+	latest.polls += 1
+	if trial == "adaptive" and elapsed > upload_budget_us:
+		latest.overruns += 1
 
 
 func _record(v: RivenVolume, row: Dictionary) -> void:
@@ -121,7 +141,7 @@ func _strike_profile(kind: String, stroke: int, frame: int) -> Dictionary:
 	var row := {"case":kind,"stroke":stroke,"us":us,"before":before,"wall":current.solid_count(),
 		"pieces":count,"sizes":[],"fragments":[],"parent":current.delta_base64().sha256_text(),
 		"raw":0,"final":0,"saved":0,"hashes":[],"boxes":0,"upload":0,"worker":0,"bytes":0,
-		"interim":0,"clear_count":0,"pump":0,"peak":0,"swaps":0,"hits":0,"escaped":0,"contacts":0,"released":released}
+		"interim":0,"clear_count":0,"pump":0,"peak":0,"polls":0,"overruns":0,"swaps":0,"hits":0,"escaped":0,"contacts":0,"released":released}
 	latest = row
 	if slab:
 		slab.free()
@@ -273,7 +293,7 @@ func _run() -> void:
 			get_tree().quit(2)
 			return
 		OS.delay_msec(1)
-	trial = POLICIES[socket.get_u8()]
+	trial = policies[socket.get_u8()]
 	film = socket.get_u8()==1
 	report = {"platform":OS.get_name(),"trial":trial,"runs":[],"errors":[]}
 	if not _prepare():
@@ -282,11 +302,18 @@ func _run() -> void:
 		return
 	await get_tree().process_frame
 	report["solver"] = get_world_3d().direct_space_state.get_class()
+	await _run_trials()
+	_send(-1,JSON.stringify(report).to_utf8_buffer())
+	await get_tree().process_frame
+	get_tree().quit(int(not report.errors.is_empty()))
+
+
+func _run_trials() -> void:
 	for repeat in (1 if film else 6):
 		var run := []
 		for k in CASES.size():
 			var kind: String = CASES[k]
-			if not _reset(kind) or not current.set_simplify_cuts(trial!="deferred"):
+			if not _reset(kind) or not current.set_simplify_cuts(trial in ["tight","clearance"]):
 				_error("Reset failed")
 				break
 			if film:
@@ -308,7 +335,7 @@ func _run() -> void:
 				run.append(_strike_profile(kind,0,30))
 				if kind=="slashes":
 					run.append(_strike_profile(kind,1,66))
-				until = Time.get_ticks_msec()+10000
+				var until := Time.get_ticks_msec()+10000
 				while not queue.is_empty() and Time.get_ticks_msec()<until:
 					_pump()
 					if not queue.is_empty():
@@ -317,6 +344,3 @@ func _run() -> void:
 		report.runs.append(run)
 	if not film and trial == "deferred" and not _check_stale():
 		_error("Failed to discard a superseded reduction")
-	_send(-1,JSON.stringify(report).to_utf8_buffer())
-	await get_tree().process_frame
-	get_tree().quit(int(not report.errors.is_empty()))
