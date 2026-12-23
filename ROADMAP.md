@@ -207,13 +207,16 @@ All clients agreed on wall cover, damage and flooding with 6,912 to
 connecting. Keep gameplay debris on the Jolt server and measure startup
 before enabling this by default.
 
-**Character animation.** Keep a fixed view and a camera-only pass.
-Repeat the route with one animated character, then 10, 50 and 100.
-Measure the cost of navigation separately. Add moving machinery, wind
-in foliage and lights with shadows in separate passes. Measure the
-miner's headlamp separately from crystal emission. Finish with
-collapse and flooding together. Check that a pose change alone never
-queues a terrain rebuild.
+[Character animation · Harbour square](research/harbour-walk/README.md)
+compared a fixed view, a camera pass, 1, 10, 50 and 100 walkers and a
+100-person control with held poses. Mac and S26 Ultra stayed near
+120 FPS. A16 averaged 53.3 FPS with 100 walkers. The resident terrain
+reported no mesh rebuilds or uploads during the timed passes.
+
+**Next character tests.** Measure navigation and avoidance separately
+from animation. Add moving machinery, wind in foliage and lights with
+shadows in separate passes. Measure the miner's headlamp separately
+from crystal emission. Finish with collapse and flooding together.
 
 ### Proposed scene · The abandoned mine beneath the castle
 
