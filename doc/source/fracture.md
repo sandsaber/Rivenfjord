@@ -872,6 +872,30 @@ priority. Policy 4 suppresses probes under pressure.
 See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-11a-probes/README.md)
 for the cost limits and measurements.
 
+### Budget local debris bursts
+
+Use one `RivenDebrisBudget` per stream of sequential visual effects.
+Keep gameplay collisions and structural damage on the server.
+
+1. Call `begin(sites, pixel_mm, speed_mm_s, available_bytes, pressure)`
+   before allocation. Pass 4 or 16 pillars, the world width of a pixel
+   at the burst, camera speed, the byte allowance for the effect and
+   pressure from 0 (normal) to 2 (severe or power saving). An empty
+   dictionary means invalid input or no tier fits. Otherwise use
+   `pitch_mm`, `fragments` and `buffer_bytes` for the whole burst.
+2. On each draw, call `advance(elapsed_us)` with absolute microseconds
+   since launch. Submit the returned zero to six fixed 1/120 s steps.
+   For a 180-step effect, clamp the input to 1,500,000 and keep calling
+   until all steps have run. `pending()` counts steps still due at the
+   last timestamp.
+3. Call `finish(p95_us)` with the 95th percentile of draw intervals
+   in microseconds. The result is false without an active burst, any
+   issued steps or a positive sample. The next call to `begin` resets
+   the clock and applies the updated limit.
+
+See the [harbour measurements](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd02-1-realtime/README.md)
+for the allocation limits and the cost of the first burst.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

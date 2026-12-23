@@ -56,14 +56,14 @@ def reading(device):
     return int(status), int(saver == "true"), -1, -1, load
 
 
-def receive(conn, folder, trial, film, trials, frames, timeout, device):
+def receive(conn, folder, trial, film, trials, frames, timeout, device, *, sampler=reading):
     stop = threading.Event()
     failures = []
 
     def monitor():
         try:
             while not stop.wait(2):
-                packet = reading(device)
+                packet = sampler(device)
                 if not stop.is_set():
                     conn.sendall(struct.pack("<5i", *packet))
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:

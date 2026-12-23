@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenSurfaceScheduler",
+		"RivenVolume", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -33,6 +33,13 @@ func _ready() -> void:
 			missing += 1
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
+
+	var debris := RivenDebrisBudget.new()
+	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
+	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")
+	_ok(debris.advance(100000) == 6 and debris.pending() == 6, "Keep unsent physics ticks")
+	_ok(debris.finish(12000) and debris.begin(16, 5, 0, 33554432, 0).pitch_mm == 128,
+		"Backlog coarsens the next burst")
 
 	var router := RivenSurfaceScheduler.new()
 	_ok(router.configure_probes(0) and router.configure_probes(1) and router.configure_probes(2),

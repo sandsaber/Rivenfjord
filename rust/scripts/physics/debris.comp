@@ -15,7 +15,16 @@ layout(push_constant,std430) uniform Config {
 const uint EMPTY = 0u;
 const float DT = 1.0/120.0;
 const float HALF_PI = 1.57079632679;
-shared uint aggregate[8];
+#ifdef RIVEN_ENERGY
+const uint STRIDE = 10u;
+// Sum specific translational plus potential energy. Equal masses per burst.
+uint energy(vec3 p, vec3 v) {
+    return uint(round(64.0*(0.5*dot(v,v)+9.81*p.y)));
+}
+#else
+const uint STRIDE = 8u;
+#endif
+shared uint aggregate[STRIDE];
 
 uint hash32(uint x) {
     x = (x^(x>>16u))*0x7feb352du;
@@ -76,6 +85,12 @@ void main() {
         }
         return;
     }
+#ifdef RIVEN_ENERGY
+    if (phase == 3u) {
+        head[i] = EMPTY;
+        return;
+    }
+#endif
     if (phase == 1u) {
         if (i < count) {
             ivec3 cell = ivec3(floor(src[i].position.xyz/(2.0*pitch)));
@@ -85,7 +100,7 @@ void main() {
     }
 
     uint lane = gl_LocalInvocationID.x;
-    if (lane < 8u) aggregate[lane] = 0u;
+    if (lane < STRIDE) aggregate[lane] = 0u;
     barrier();
     if (i < count) {
         Fragment f = src[i];
@@ -148,9 +163,13 @@ void main() {
         if (impulses>0u) atomicAdd(aggregate[2],impulses);
         if (clipped>0u) atomicAdd(aggregate[4],clipped);
         if (p.y>pitch) atomicAdd(aggregate[7],1u);
+#ifdef RIVEN_ENERGY
+        atomicAdd(aggregate[8],energy(src[i].position.xyz,src[i].velocity.xyz));
+        atomicAdd(aggregate[9],energy(p,v));
+#endif
         dst[i] = f;
         publish(i,f,pitch);
     }
     barrier();
-    if (lane<8u && aggregate[lane]!=0u) atomicAdd(metrics[tick*8u+lane],aggregate[lane]);
+    if (lane<STRIDE && aggregate[lane]!=0u) atomicAdd(metrics[tick*STRIDE+lane],aggregate[lane]);
 }

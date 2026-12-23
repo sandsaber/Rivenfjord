@@ -10,6 +10,7 @@ const BUDGET := [[64,8,16,true],[32,16,16,true]]
 var eye := Camera3D.new()
 var shard: ArrayMesh
 var solver: Solver
+var metrics_per_tick := 8
 var batch: RID
 var visual: RID
 signal drained(value)
@@ -117,6 +118,7 @@ func _camera(t: float) -> void:
 
 func _open(mm: int, width: int, sites: int, steps: int, collide: bool) -> bool:
 	solver = Solver.new()
+	solver.metrics = metrics_per_tick
 	batch = RenderingServer.multimesh_create()
 	RenderingServer.multimesh_allocate_data(batch,2*width*width*width*sites,
 		RenderingServer.MULTIMESH_TRANSFORM_3D,false,true,false)

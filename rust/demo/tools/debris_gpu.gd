@@ -2,7 +2,7 @@ extends RefCounted
 ## Render-thread owner. The renderer owns the borrowed MultiMesh instance buffer.
 const BYTECODE := ""
 const GROUP := 64
-const METRICS := 8
+var metrics := 8
 var grid := 128
 var rd: RenderingDevice
 var shader: RID
@@ -40,7 +40,7 @@ func open(multimesh: RID, mm: int, width: int, towers: int, ticks: int, collide:
 	pipeline = rd.compute_pipeline_create(shader)
 	if not pipeline.is_valid():
 		return false
-	for length in [32*count,32*count,4*grid*16*grid,4*count,4*METRICS*steps]:
+	for length in [32*count,32*count,4*grid*16*grid,4*count,4*metrics*steps]:
 		var buffer := rd.storage_buffer_create(length)
 		if not buffer.is_valid():
 			return false
@@ -61,7 +61,7 @@ func open(multimesh: RID, mm: int, width: int, towers: int, ticks: int, collide:
 
 
 func reset() -> void:
-	rd.buffer_clear(buffers[4],0,steps*METRICS*4)
+	rd.buffer_clear(buffers[4],0,steps*metrics*4)
 	var list := _begin(1)
 	_dispatch(list,0,0,count)
 	rd.compute_list_end()
@@ -91,6 +91,22 @@ func advance(step: int) -> void:
 	rd.compute_list_end()
 
 
+func advance_batch(first: int, amount: int) -> void:
+	# Keep every substep in the same list. A transfer clear between
+	# independent lists cannot express all the read-after-write edges.
+	var list := _begin(first&1)
+	for step in range(first, first+amount):
+		if step!=first:
+			rd.compute_list_add_barrier(list)
+			rd.compute_list_bind_uniform_set(list,bindings[step&1],0)
+		_dispatch(list,3,step,grid*16*grid)
+		rd.compute_list_add_barrier(list)
+		_dispatch(list,1,step,count)
+		rd.compute_list_add_barrier(list)
+		_dispatch(list,2,step,count)
+	rd.compute_list_end()
+
+
 func results() -> Dictionary:
 	# Drain only after the timed interval. Sample one state and its draw transform.
 	var fragment := rd.buffer_get_data(buffers[steps&1],0,32).to_float32_array()
@@ -101,7 +117,7 @@ func results() -> Dictionary:
 
 func reference_step(input: PackedByteArray) -> void:
 	# Untimed one-step oracle, including a pair straddling a bin boundary.
-	rd.buffer_clear(buffers[4],0,steps*METRICS*4)
+	rd.buffer_clear(buffers[4],0,steps*metrics*4)
 	if input.size()!=count*32 or rd.buffer_update(buffers[0],0,input.size(),input)!=OK:
 		push_error("Reference upload failed")
 		return

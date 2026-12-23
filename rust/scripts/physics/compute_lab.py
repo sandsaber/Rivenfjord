@@ -19,10 +19,10 @@ def install(demo):
     compile_shader(demo, "face_masks.comp", "compute_lab.gd", "BYTECODE")
 
 
-def compile_shader(demo, source_name, script, constant, optimization="-O"):
+def compile_shader(demo, source_name, script, constant, optimization="-O", *, defines=()):
     # Keep compiled shaders out of the checkout and avoid a runtime GLSL compiler.
     binary = subprocess.check_output([os.getenv("GLSLC", "glslc"), "--target-env=vulkan1.1",
-                                      optimization, str(Path(__file__).with_name(source_name)), "-o", "-"])
+                                      optimization, *["-D"+key for key in defines], str(Path(__file__).with_name(source_name)), "-o", "-"])
     path = demo/"tools"/script
     source = path.read_text()
     token = f'const {constant} := ""'

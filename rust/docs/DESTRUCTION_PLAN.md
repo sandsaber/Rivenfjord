@@ -355,10 +355,14 @@ recorded inputs as a substitute for authoritative state.
 [R&D 2](../../research/rd02-debris/README.md) keeps presentation-only
 fragments in GPU buffers. A fixed-step contact test and a rendered
 coverage check guard the timing runs. Do not feed particle state back
-into collision, structural support, saves or replication. The next
-experiment should test real-time scheduling and a pre-allocation limit
-under repeated impacts. Keep the 16-pillar case and the failed A16
-million-fragment run in the comparison.
+into collision, structural support, saves or replication.
+
+[R&D 2.1](../../research/rd02-1-realtime/README.md) ran ten sequential
+16-pillar bursts per device. The controller picks a pitch before
+allocation and queues up to six 120 Hz steps per draw. Keep the failed
+A16 million-fragment case as the upper stress reference. Measure the
+cost of sharing motion across fragments and splitting groups on impact
+before enabling overlapping bursts in the city.
 
 ### Other open checks
 

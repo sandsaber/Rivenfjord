@@ -5,6 +5,7 @@ pub mod catalogue;
 pub mod contact;
 pub mod damage;
 pub mod debris;
+pub mod debris_budget;
 mod field;
 pub use field::FieldStorage;
 pub mod flood;

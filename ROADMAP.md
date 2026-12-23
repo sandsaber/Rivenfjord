@@ -180,15 +180,22 @@ body budget remain open.
 [R&D 2 · GPU debris](research/rd02-debris/README.md) tested four and
 sixteen simultaneous bursts on the harbour quay. A16 lost its Vulkan
 device at 1,048,576 fragments. Mac and S26 Ultra finished at 99.0 and
-10.4 draws per second respectively. Each draw advances one 1/120 s
-step. Selecting detail from measured profiles is still an offline test.
+10.4 draws per second respectively. That test advanced one
+1/120 s step per draw.
 
-**Proposed R&D 2.1 · Real-time debris budgets.** Separate simulation
-time from display cadence. Choose the initial pitch before allocation
-using recent frame times, projected size, available memory and thermal
-pressure. Measure slow frames and energy drift under repeated bursts.
-Compare group collisions and distant dust. Check for visible jumps and
-account for regrouping costs before changing detail in flight.
+[R&D 2.1 · Real-time debris budgets](research/rd02-1-realtime/README.md)
+decoupled the clock from drawing. At 30 Hz, 180 steps took about
+1.5 seconds on all three devices. The controller picked 2,048 to
+131,072 fragments before each burst. A16 stepped down from 16,384
+to 2,048 after the first close view. The test excluded setup and
+kept each burst separate.
+
+**Proposed R&D 2.2 · Group motion and local break-up.** Move coherent
+pieces together until a contact needs finer detail. Compare individual
+contacts, grouped collisions and distant dust. Count active groups,
+independent bodies and visible pieces separately. Measure setup cost,
+splits, merges, energy drift and visible jumps under overlapping impacts.
+Test an intermediate budget on A16.
 
 Drive the effects from a shared city collapse and check that clients
 with different visual budgets still agree on damage, cover and flood
