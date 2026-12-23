@@ -458,7 +458,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed8" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
+			hello["codec"] = "packed9" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)

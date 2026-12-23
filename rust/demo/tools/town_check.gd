@@ -69,6 +69,12 @@ func _impact(town: Town) -> void:
 	data[13] = 110
 	check(not replica._town(data,6,{}),"self impact")
 	check(not replica._town(data.slice(0,14),6,{}),"truncated lineage")
+	var delta := PackedByteArray([9,0,0,0,129,1,1,0,0])
+	var expanded := replica._expand_town(delta,data)
+	check(expanded.size() == data.size() and expanded[0] == 9 and expanded[4] == 1,"settled delta")
+	check(replica._expand_town(delta,PackedByteArray()).is_empty(),"missing base")
+	delta[7] = 4
+	check(replica._expand_town(delta,data).is_empty(),"missing changed block")
 	var eye := Vector3(-12,33,-19)
 	for broken in [true,false]:
 		town.present([[6,{},lots if broken else {}]],6.)

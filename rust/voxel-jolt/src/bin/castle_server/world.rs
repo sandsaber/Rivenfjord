@@ -294,7 +294,7 @@ impl World {
             self.data.visual.clear();
         }
         self.data.format = if self.town.as_ref().is_some_and(|t| t.has_sections()) {
-            8
+            9
         } else if self.chain() {
             7
         } else if self.town.is_some() {
@@ -385,7 +385,7 @@ impl World {
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let mut server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2..=8 if data.visual.is_empty() => {
+            2..=9 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -417,9 +417,14 @@ impl World {
         let town = data
             .town
             .take()
-            .map(|s| voxel_jolt::town::Town::restore(&mut server, s))
+            .map(|mut s| {
+                if data.format == 8 {
+                    s.migrate_timed_sections(data.tick);
+                }
+                voxel_jolt::town::Town::restore(&mut server, s)
+            })
             .transpose()?;
-        if (data.format == 8) != town.as_ref().is_some_and(|t| t.has_sections())
+        if (data.format >= 8) != town.as_ref().is_some_and(|t| t.has_sections())
             || (data.format >= 7) != town.as_ref().is_some_and(|t| t.chains_enabled())
         {
             return Err("mismatched town mode".into());

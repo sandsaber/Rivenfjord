@@ -53,3 +53,32 @@ strike and repair response. In the core test
 `loaded_waist_recovers_after_repair_in_either_mesh_mode` the same 3,000 kg
 load takes the narrowed pillar above capacity (1.0464). Restoring the
 missing material removes that overload. Live town repairs remain open.
+
+## 10.8 · Sleep and traffic
+
+The 210-tick cutoff froze a panel moving at 8.39 m/s on lot 113.
+In district mode Jolt now puts individual pieces to sleep. A sleeping
+panel becomes a static collider until its lot retires. It cannot wake on
+another strike. After the last panel sleeps the server removes those
+colliders and keeps the final transforms. Long motion can occupy one of
+the eight live slots indefinitely. The 24-lot limit and the 210-tick
+window for secondary damage remain. A test hits 24 lots in a single step
+and checks that eight still move past the former deadline.
+
+| Mac and A16 capture | Frame bytes per peer | Final CRC32C |
+|---|---:|---|
+| 10.7 timed cutoff | 751,231 | ae294894 |
+| Same cutoff with delta encoding | 659,715 | ae294894 |
+| Sleep and delta encoding | 733,947 | 75f4e0a7 |
+
+With identical motion the delta saved 12.2%. With continued motion the
+net saving was 2.3%. The final capture had 18 of 48 panels asleep and
+four lots still active at tick 780. All 261 receipts matched per pair.
+Neither the footage nor this short run establishes long-term equilibrium.
+
+Packed9 retains the full header and marks a delta in the high bit of the
+hot count. A bitmap selects changed 28-byte blocks of the remaining stream.
+The checksum covers the original bytes. Joins, keyframes, changes of size
+and dropped bases supply the complete stream. Format 9 persists resting
+panels. Loading format 8 keeps previously frozen poses. The district check
+also truncates its final temporary checkpoint and verifies fallback to 750.

@@ -183,6 +183,8 @@ struct Piece {
     rotation: [f32; 4],
     linear: Point,
     angular: Point,
+    #[serde(default)]
+    resting: bool,
     #[serde(skip)]
     handle: Option<BodyId>,
 }
@@ -193,6 +195,8 @@ struct Ruin {
     parent: Option<PanelKey>,
     #[serde(default)]
     bearing: u8,
+    #[serde(default)]
+    retired: bool,
     tick: u64,
     member: u64,
     pieces: Vec<Piece>,
@@ -209,15 +213,29 @@ pub struct TownSave {
     ruins: BTreeMap<usize, Ruin>,
 }
 
+impl TownSave {
+    pub fn migrate_timed_sections(&mut self, tick: u64) {
+        for r in self.ruins.values_mut() {
+            if tick.saturating_sub(r.tick) >= LIFE + if r.parent.is_some() { CUT_DELAY } else { 0 }
+            {
+                r.retired = true;
+                for p in &mut r.pieces {
+                    p.resting = true;
+                    p.linear = [0.; 3];
+                    p.angular = [0.; 3];
+                }
+            }
+        }
+    }
+}
+
 impl Ruin {
     fn end(&self, district: bool) -> u64 {
-        self.tick
-            + LIFE
-            + if district && self.parent.is_some() {
-                CUT_DELAY
-            } else {
-                0
-            }
+        if district {
+            u64::MAX
+        } else {
+            self.tick + LIFE
+        }
     }
 }
 
@@ -311,7 +329,7 @@ impl Town {
         self.save
             .ruins
             .values()
-            .filter(|r| tick < r.end(self.save.district))
+            .filter(|r| !r.retired && tick < r.end(self.save.district))
             .count()
     }
 
@@ -349,6 +367,9 @@ impl Town {
             let split = town.save.district && r.parent.is_some();
             let panels = site.sections(split);
             let partial = split && server.tick.saturating_sub(r.tick) < CUT_DELAY;
+            if r.retired && (!town.save.district || partial || server.tick <= r.tick) {
+                return Err("invalid retired lot".into());
+            }
             if (partial && !matches!(r.bearing, 1 | 2)) || (!partial && r.bearing != 0) {
                 return Err("invalid harbour bearing".into());
             }
@@ -357,7 +378,10 @@ impl Town {
                 || !server.members.contains_key(&r.member)
                 || r.pieces.len() != panels.len()
                 || r.pieces.iter().any(|p| {
-                    !Vec3::from(p.position).is_finite()
+                    (p.resting
+                        && (!town.save.district || p.linear != [0.; 3] || p.angular != [0.; 3]))
+                        || (r.retired && !p.resting)
+                        || !Vec3::from(p.position).is_finite()
                         || !Vec3::from(p.linear).is_finite()
                         || !Vec3::from(p.angular).is_finite()
                         || !Quat::from_array(p.rotation).is_normalized()
@@ -377,7 +401,7 @@ impl Town {
                 .save
                 .ruins
                 .get(&i)
-                .is_some_and(|r| server.tick < r.end(town.save.district))
+                .is_some_and(|r| !r.retired && server.tick < r.end(town.save.district))
             {
                 if !town.hot.contains_key(&i) {
                     return Err("unarmed rubble".into());
@@ -443,9 +467,13 @@ impl Town {
             }
         }
         for (&i, r) in &self.save.ruins {
-            if server.tick < r.end(self.save.district) {
+            if !r.retired && server.tick < r.end(self.save.district) {
                 near.insert(i, -1.);
-                if self.save.chain && r.parent.is_none() && !self.spent(i) {
+                if self.save.chain
+                    && server.tick < r.tick + LIFE
+                    && r.parent.is_none()
+                    && !self.spent(i)
+                {
                     for j in 0..self.sites.len() {
                         if self.neighbors(i, j) && !self.save.ruins.contains_key(&j) {
                             near.entry(j).or_insert(1.);
@@ -555,7 +583,7 @@ impl Town {
             if piece.handle.is_some() {
                 continue;
             }
-            let settings = if held(ruin.bearing, index, count) {
+            let settings = if piece.resting || held(ruin.bearing, index, count) {
                 BodySettings::new_static()
                     .position(piece.position.into())
                     .rotation(piece.rotation.into())
@@ -581,9 +609,12 @@ impl Town {
         let mut cuts = Vec::new();
         for (&i, r) in &mut self.save.ruins {
             let end = r.end(self.save.district);
-            if tick > end {
+            if r.retired || tick > end {
                 continue;
             }
+            let mut asleep = self.save.district && r.bearing == 0;
+            let mut replace = false;
+            let mut speed = 0_f32;
             let cut = r.bearing != 0 && tick == r.tick + CUT_DELAY;
             let count = r.pieces.len();
             for (index, p) in r.pieces.iter_mut().enumerate() {
@@ -593,6 +624,20 @@ impl Town {
                 p.rotation = body.rotation().into();
                 p.linear = body.linear_velocity().into();
                 p.angular = body.angular_velocity().into();
+                // Replace a naturally sleeping panel with a fixed box. Its neighbours
+                // retain collision until the last moving panel in the lot rests.
+                let sleep = self.save.district
+                    && !p.resting
+                    && !held(r.bearing, index, count)
+                    && body.is_sleeping();
+                if sleep {
+                    p.resting = true;
+                    replace = true;
+                    p.linear = [0.; 3];
+                    p.angular = [0.; 3];
+                }
+                asleep &= p.resting;
+                speed = speed.max(Vec3::from(p.linear).length());
                 let release = cut && held(r.bearing, index, count);
                 if release {
                     // The pry acts only on the bottom course. Gravity takes the roof.
@@ -601,7 +646,7 @@ impl Town {
                         p.linear = (self.sites[i].yaw * Vec3::X * direction * 3.).to_array();
                     }
                 }
-                if tick == end || release {
+                if tick == end || release || sleep {
                     world.remove_body(id)?;
                     self.handles.remove(&id);
                     p.handle = None;
@@ -610,21 +655,48 @@ impl Town {
             if cut {
                 println!("CUT tick={tick} lot={i} bearing={}", r.bearing);
                 r.bearing = 0;
+                replace = true;
+            }
+            if replace && !asleep {
                 cuts.push(i);
             }
-            if tick == end {
-                println!("SETTLED tick={tick} lot={i}");
+            if asleep || tick == end {
+                // A sleeping panel can still support a moving neighbour in the pile.
+                // Release the lot as a unit and never retire a standing section.
+                if asleep && tick < end {
+                    for piece in &mut r.pieces {
+                        let Some(id) = piece.handle.take() else {
+                            continue;
+                        };
+                        world.remove_body(id)?;
+                        self.handles.remove(&id);
+                    }
+                }
+                r.retired = self.save.district;
+                println!("SETTLED tick={tick} lot={i} sleep={asleep} max_mps={speed:.2}");
             }
         }
         for i in cuts {
             self.spawn(world, i)?;
+        }
+        if self.save.district && tick.is_multiple_of(60) {
+            let pieces = self.save.ruins.values().flat_map(|r| &r.pieces);
+            let resting = pieces.clone().filter(|p| p.resting).count();
+            println!(
+                "PANELS tick={tick} resting={resting} total={} live={}",
+                pieces.count(),
+                self.live(tick)
+            );
         }
         let mut strikes: Vec<_> = std::mem::take(&mut self.strikes).into_iter().collect();
         if self.save.chain {
             strikes.sort_by(|a, b| b.1.rank(&a.1));
         }
         for (i, hit) in strikes {
-            if hit.parent.is_some_and(|p| self.spent(p.lot)) {
+            if hit
+                .parent
+                .is_some_and(|p| self.spent(p.lot) || tick > self.save.ruins[&p.lot].tick + LIFE)
+            {
                 continue;
             }
             if self.live(tick) >= MAX_LIVE {
@@ -658,6 +730,7 @@ impl Town {
                             rotation: (s.yaw * panel.rotation).to_array(),
                             linear: [0.; 3],
                             angular: [0.; 3],
+                            resting: false,
                             handle: None,
                         };
                     }
@@ -671,6 +744,7 @@ impl Town {
                             .cross(hit.velocity.normalize_or_zero())
                             * kick)
                             .to_array(),
+                        resting: false,
                         handle: None,
                     }
                 })
@@ -689,6 +763,7 @@ impl Town {
                     member: hit.member,
                     parent: hit.parent,
                     bearing,
+                    retired: false,
                     pieces,
                 },
             );
@@ -715,7 +790,7 @@ impl Town {
                 );
             }
             if self.save.district {
-                out.push(r.bearing);
+                out.push(r.bearing | (u8::from(r.retired) << 7));
             }
             for p in &r.pieces {
                 for f in p.position.into_iter().chain(p.rotation) {
@@ -739,6 +814,26 @@ mod tests {
             point: Vec3::ZERO,
             velocity: Vec3::X * speed,
         }
+    }
+
+    #[test]
+    fn crowded_quay_limits_live_lots_and_keeps_moving_panels() -> Result<()> {
+        let mut town = Town::district()?;
+        let mut server = Server::new(1, 1)?;
+        for i in 0..MAX_HOT {
+            town.arm(&mut server.world, i)?;
+            town.hit(i, strike(None, 7., 10000.));
+        }
+        town.finish(&mut server.world, 1)?;
+        assert_eq!(town.live(1), MAX_LIVE);
+        town.finish(&mut server.world, 1 + LIFE)?;
+        assert_eq!(town.live(1 + LIFE), MAX_LIVE);
+        assert!(town
+            .save
+            .ruins
+            .values()
+            .all(|r| r.pieces.iter().all(|p| p.handle.is_some())));
+        Ok(())
     }
 
     #[test]

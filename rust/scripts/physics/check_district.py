@@ -1,13 +1,14 @@
 """Crash the harbour during both stages of a partial collapse and verify the first restored packet."""
 import argparse
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 
 from check_flood import Client
-from check_live import crc
-from check_world import crash, send, serve, wait_log
+from check_world import SERVER, crash, send, serve, wait_log
 
 
 def section(packet):
@@ -17,6 +18,7 @@ def section(packet):
     result = None
     for _ in range(broken):
         lot, count, hit, source, panel, bearing = struct.unpack_from("<BBIBBB", packet, pos)
+        bearing &= 127
         pos += 9
         if lot == 108:
             assert (hit,source,panel) == (450,109,7) and count in (14,20)
@@ -69,8 +71,14 @@ def check(scene, root):
                 saved = a.town
                 crash(proc)
             else:
-                assert a.town[5] == 0
-    print("DISTRICT PASS  recovery 450, 555  supported room unchanged until cut  late joins 501, 771")
+                assert a.deltas == b.deltas > 0
+    slots = sorted((json.loads(p.read_bytes()[12:])["tick"], p) for p in world.glob("?.rvj"))
+    assert [tick for tick,_ in slots] == [750,780]
+    latest = slots[-1][1]
+    latest.write_bytes(latest.read_bytes()[:64])
+    fallback = subprocess.run([SERVER,"inspect-world",world],capture_output=True,check=True,text=True)
+    assert "RESTORE tick=750 " in fallback.stdout and "INVALID slot=" in fallback.stderr
+    print("DISTRICT PASS  recovery 450, 555  supported room unchanged until cut  late joins 501, 771  fallback 750")
 
 
 if __name__ == "__main__":

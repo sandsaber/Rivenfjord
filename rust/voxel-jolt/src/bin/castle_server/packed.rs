@@ -41,6 +41,27 @@ struct PackedFrame<'a> {
     owners: Option<&'a [Owner]>,
 }
 
+// Keep the seven-byte header. A set bit names a changed 28-byte block in
+// the ordered record stream. A join, a new size or a lost base sends it all.
+fn encode_town(city: &[u8], base: Option<&[u8]>) -> String {
+    if let Some(old) = base.filter(|b| b.len() == city.len() && city.len() > 7 && b[6] == city[6]) {
+        let chunks = city[7..].chunks(28);
+        let mut delta = city[..7].to_vec();
+        delta[4] |= 128;
+        delta.resize(7 + chunks.len().div_ceil(8), 0);
+        for (i, (new, last)) in chunks.zip(old[7..].chunks(28)).enumerate() {
+            if new != last {
+                delta[7 + i / 8] |= 1 << (i % 8);
+                delta.extend(new);
+            }
+        }
+        if delta.len() < city.len() {
+            return STANDARD.encode(delta);
+        }
+    }
+    STANDARD.encode(city)
+}
+
 impl Snapshot {
     #[cfg(test)]
     pub fn from_states(tick: u64, states: &[State], layout: Option<(u32, u32)>) -> Result<Self> {
@@ -101,6 +122,7 @@ impl Snapshot {
         damage: usize,
         base: Option<&Self>,
         owners: &[Owner],
+        district: bool,
     ) -> Result<Vec<u8>> {
         // An independent pane hit can change the mask without a body split.
         fn mask(s: &Snapshot) -> Option<&[u8]> {
@@ -124,7 +146,12 @@ impl Snapshot {
             damage,
             hash: &self.hash,
             data: STANDARD.encode(data),
-            town: self.town.as_ref().map(|v| STANDARD.encode(v)),
+            town: self.town.as_ref().map(|city| {
+                encode_town(
+                    city,
+                    base.filter(|_| district).and_then(|b| b.town.as_deref()),
+                )
+            }),
             cellar: self.cellar.as_ref().map(|bytes| {
                 STANDARD.encode(if base.is_none() {
                     bytes
@@ -164,6 +191,20 @@ mod tests {
     }
 
     #[test]
+    fn town_delta_copies_unchanged_bytes_only_from_an_equal_layout() -> Result<()> {
+        let old = [0; 7 + 9 + 28 * 10];
+        let mut new = old;
+        new[0] = 3;
+        new[295] = 1;
+        let delta = STANDARD.decode(encode_town(&new, Some(&old)))?;
+        assert_eq!(&delta[4..9], &[128, 0, 0, 0, 4]);
+        assert_eq!(&delta[9..], &new[287..]);
+        assert_eq!(STANDARD.decode(encode_town(&new, None))?, new);
+        assert_eq!(STANDARD.decode(encode_town(&new, Some(&old[..10])))?, new);
+        Ok(())
+    }
+
+    #[test]
     fn new_layout_replaces_the_base_and_binds_the_receipt() -> Result<()> {
         let first = Snapshot::from_states(3, &[state(1)], Some((0, 7)))?;
         let states = [state(1), state(2)];
@@ -178,7 +219,7 @@ mod tests {
             .collect::<Vec<_>>();
         let crc = crc32c(&serde_json::to_vec(&owners)?);
         let next = Snapshot::from_states(6, &states, Some((1, crc)))?;
-        let (header, bytes) = read(&next.packet(1, 2, 0, Some(&first), &owners)?)?;
+        let (header, bytes) = read(&next.packet(1, 2, 0, Some(&first), &owners, false)?)?;
         assert_eq!(header["base"], -1);
         assert_eq!(header["revision"], 1);
         assert_eq!(header["owners"][1]["key"]["id"], 2);
@@ -187,10 +228,10 @@ mod tests {
         assert_ne!(changed.hash, next.hash);
         // Superseding a queued transition must also send the whole roster.
         let later = Snapshot::from_states(9, &states, Some((1, crc)))?;
-        let (delta, data) = read(&later.packet(1, 2, 0, Some(&next), &owners)?)?;
+        let (delta, data) = read(&later.packet(1, 2, 0, Some(&next), &owners, false)?)?;
         assert_eq!(delta["base"], 6);
         assert!(delta.get("owners").is_none() && data.is_empty());
-        let (fresh, data) = read(&later.packet(1, 2, 0, None, &owners)?)?;
+        let (fresh, data) = read(&later.packet(1, 2, 0, None, &owners, false)?)?;
         assert_eq!(fresh["owners"], header["owners"]);
         assert_eq!(bytes, data);
         Ok(())
@@ -200,7 +241,7 @@ mod tests {
     fn deltas_preserve_all_bits_and_keyframes_restore_missing_bases() -> Result<()> {
         let mut states = [state(10), state(20)];
         let first = Snapshot::from_states(0, &states, None)?;
-        let (header, full) = read(&first.packet(1, 2, 0, None, &[])?)?;
+        let (header, full) = read(&first.packet(1, 2, 0, None, &[], false)?)?;
         assert_eq!(header["type"], "packed");
         assert_eq!(header["base"], -1);
         assert_eq!(header["hash"], format!("{:08x}", crc32c(&full)));
@@ -215,7 +256,7 @@ mod tests {
         states[1].position[2] = 0.0;
         states[1].sleeping = false;
         let second = Snapshot::from_states(3, &states, None)?;
-        let (header, patch) = read(&second.packet(1, 2, 1, Some(&first), &[])?)?;
+        let (header, patch) = read(&second.packet(1, 2, 1, Some(&first), &[], false)?)?;
         assert_eq!(header["base"], 0);
         assert_eq!(patch.len(), RECORD_LEN);
         assert_eq!(patch[0], 1);
@@ -225,11 +266,11 @@ mod tests {
         rebuilt[RECORD_LEN..].copy_from_slice(&patch);
         assert_eq!(header["hash"], format!("{:08x}", crc32c(&rebuilt)));
         let third = Snapshot::from_states(6, &states, None)?;
-        let (header, patch) = read(&third.packet(1, 2, 1, Some(&second), &[])?)?;
+        let (header, patch) = read(&third.packet(1, 2, 1, Some(&second), &[], false)?)?;
         assert_eq!(header["base"], 3);
         assert!(patch.is_empty());
         let keyframe = Snapshot::from_states(60, &states, None)?;
-        let (header, full) = read(&keyframe.packet(1, 2, 1, None, &[])?)?;
+        let (header, full) = read(&keyframe.packet(1, 2, 1, None, &[], false)?)?;
         assert_eq!(header["base"], -1);
         assert_eq!(full, rebuilt);
         Ok(())

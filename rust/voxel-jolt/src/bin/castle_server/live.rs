@@ -310,7 +310,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.district {"packed8"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.district {"packed9"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -499,7 +499,7 @@ impl Session {
                     std::collections::btree_map::Entry::Vacant(entry) => entry
                         .insert(
                             snapshot
-                                .packet(self.epoch, peers, damage, base, &self.owners)?
+                                .packet(self.epoch, peers, damage, base, &self.owners, p.district)?
                                 .into(),
                         )
                         .clone(),
@@ -537,7 +537,7 @@ impl Session {
             .and_then(|w| w.town.as_ref())
             .is_some_and(|t| t.has_sections());
         let expected = if district {
-            "packed8"
+            "packed9"
         } else if chain {
             "packed7"
         } else if impact {
@@ -563,6 +563,7 @@ impl Session {
                             | "packed6"
                             | "packed7"
                             | "packed8"
+                            | "packed9"
                     )
                 ))
         {
@@ -883,6 +884,7 @@ pub(super) fn serve(
         acks: 0,
     };
     let mut next_id = 1;
+    let mut steps = Vec::new();
     let mut save_time = Duration::ZERO;
     let mut save_pauses = Duration::ZERO;
     let start = Instant::now();
@@ -957,6 +959,7 @@ pub(super) fn serve(
                     }
                     let mut changed = !session.cuts.is_empty() || session.hits.contains(&true);
                     session.apply_cuts()?;
+                    let physics_start = Instant::now();
                     if let Some(city) = session.world.as_mut().and_then(|w| w.town.as_mut()) {
                         let before = city.changes();
                         session.server.step_with_town(Some(city))?;
@@ -965,6 +968,9 @@ pub(super) fn serve(
                         session.server.step()?;
                     }
                     if let Some(store) = &mut session.world {
+                        if store.town.as_ref().is_some_and(|t| t.has_sections()) {
+                            steps.push(physics_start.elapsed().as_micros());
+                        }
                         let completed = session.server.tick();
                         store.advance(
                             completed,
@@ -1039,6 +1045,18 @@ pub(super) fn serve(
                             "TIMING wall_ms={:.2} save_ms={:.2}",
                             (end.duration_since(clock) + save_pauses).as_secs_f64() * 1000.,
                             save_time.as_secs_f64() * 1000.
+                        );
+                    }
+                    if !steps.is_empty() {
+                        steps.sort_unstable();
+                        let percentile = |p: usize| steps[(steps.len() * p).div_ceil(100) - 1];
+                        println!(
+                            "STEPS count={} p50_us={} p95_us={} p99_us={} max_us={}",
+                            steps.len(),
+                            percentile(50),
+                            percentile(95),
+                            percentile(99),
+                            percentile(100)
                         );
                     }
                     println!("LIVE ticks={end_tick} elapsed_ms={:.2} joins={} acks={} damage={} pushed={}",

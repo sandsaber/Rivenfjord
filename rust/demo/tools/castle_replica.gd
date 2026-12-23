@@ -23,6 +23,7 @@ var revision := -1
 var _sources := {}
 var _layout_prefix := PackedByteArray()
 var _slots := []
+var _city := PackedByteArray()
 var _baseline := PackedByteArray()
 var epoch := -1
 var peer := -1
@@ -94,7 +95,7 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	sections = message.get("codec") == "packed8"
+	sections = message.get("codec") == "packed9"
 	chain = sections or message.get("codec") == "packed7"
 	impact = chain or message.get("codec") == "packed6"
 	drift = impact or message.get("codec") == "packed5"
@@ -225,12 +226,17 @@ func _accept_packed(message: Dictionary, line: String) -> bool:
 		if not encoded is String or encoded.length() > 70000:
 			return false
 		city = Marshalls.base64_to_raw(encoded)
+		if sections and city.size() >= 7 and city[4]&128:
+			if full:
+				return false
+			city = _expand_town(city, _city)
 		if not _town(city,int(message.tick),lots):
 			return false
 	elif message.has("town"):
 		return false
 	if ("%08x" % checksum(prefix + water + city + raw if editable else raw)) != message.get("hash"):
 		return false
+	_city = city
 	ruins = lots
 	cellar = water
 	if not layout.is_empty():
@@ -310,6 +316,29 @@ func _water(message: Dictionary, full: bool, table: Dictionary) -> PackedByteArr
 
 
 # Packed6 carries a complete ruin set, including settled panels, for late joins.
+static func _expand_town(delta: PackedByteArray, base: PackedByteArray) -> PackedByteArray:
+	if base.size() <= 7 or delta.size() < 7 or delta[6] != base[6]:
+		return PackedByteArray()
+	var blocks := (base.size()-7+27)/28
+	var pos := 7+(blocks+7)/8
+	if pos > delta.size() or (blocks%8 and delta[pos-1] >> (blocks%8)):
+		return PackedByteArray()
+	var result := base.duplicate()
+	for i in 7:
+		result[i] = delta[i]
+	result[4] &= 127
+	for i in blocks:
+		if delta[7+i/8] & (1 << (i%8)):
+			var start := 7+i*28
+			var size := mini(28,base.size()-start)
+			if pos+size > delta.size():
+				return PackedByteArray()
+			for j in size:
+				result[start+j] = delta[pos+j]
+			pos += size
+	return result if pos == delta.size() else PackedByteArray()
+
+
 func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 	if data.size() < 7 or data.decode_u32(0) != stamp or data[4] > 24 or data[5] > mini(8,data[4]):
 		return false
@@ -334,8 +363,14 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 			return false
 		var split := sections and source >= 0
 		var bearing := 0
+		var retired := false
 		if sections:
-			bearing = data[offset]
+			retired = bool(data[offset]&128)
+			bearing = data[offset]&127
+			if retired and stamp <= hit+(105 if split else 0):
+				return false
+			if not retired and ruins.has(lot) and ruins[lot].retired:
+				return false
 			offset += 1
 			if split and stamp < hit+105:
 				if not bearing in [1,2] or (ruins.has(lot) and ruins[lot].bearing != bearing):
@@ -348,7 +383,7 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 		if ruins.has(lot) and (ruins[lot].hit != hit or ruins[lot].source != source or ruins[lot].panel != panel):
 			return false
 		previous = lot
-		active += int(stamp < hit+210+(105 if split else 0))
+		active += int(not retired if sections else stamp < hit+210)
 		var parts: Array[Transform3D] = []
 		for j in count:
 			var p := Vector3(data.decode_float(offset),data.decode_float(offset+4),data.decode_float(offset+8))
@@ -358,7 +393,7 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			parts.append(Transform3D(Basis(q.normalized()),p))
 			offset += 28
-		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing}
+		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing,"retired":retired}
 	var used := {}
 	for record in lots.values():
 		var origin: int = record.source

@@ -15,13 +15,32 @@ from check_world import crash, send, serve, wait_log
 HEADER = struct.Struct("<7I")
 
 
+def expand_town(delta, base):
+    assert len(base) > 7 and delta[6] == base[6]
+    result = bytearray(base)
+    result[:7] = delta[:7]
+    result[4] &= 127
+    blocks = (len(base)-7+27)//28
+    pos = 7+(blocks+7)//8
+    for i in range(blocks):
+        if delta[7+i//8] & (1 << (i%8)):
+            at = 7+28*i
+            count = min(28,len(base)-at)
+            result[at:at+count] = delta[pos:pos+count]
+            pos += count
+    assert pos == len(delta)
+    return bytes(result)
+
+
 class Client:
     def __init__(self, stack, port, name, multi=False, drift=False, impact=False, chain=False, district=False):
         chain |= district
         impact |= chain
         self.impact = impact
+        self.district = district
+        self.deltas = 0
         drift |= impact
-        codec = "packed8" if district else "packed7" if chain else "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
+        codec = "packed9" if district else "packed7" if chain else "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
         self.size = 208 if drift else (36 if multi else HEADER.size)
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))
@@ -55,6 +74,11 @@ class Client:
         assert len(self.mask) == (476 if opened or any(times) else 0)
         assert bool(opened) == (owner(self.owners, 127) != owner(self.owners, 128))
         self.town = base64.b64decode(msg["town"], validate=True) if self.impact else b""
+        if self.district and self.town[4] & 128:
+            assert msg["base"] != -1 and self.last[0] == msg["base"]
+            self.town = expand_town(self.town,self.previous)
+            self.deltas += 1
+        self.previous = self.town
         state = decode(line, msg, self.last, len(self.owners), self.prefix+water+self.town)
         self.last = tick, state
         send(self.socket, type="ack", tick=tick, hash=msg["hash"])

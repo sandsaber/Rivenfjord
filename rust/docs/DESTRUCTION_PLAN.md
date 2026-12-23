@@ -25,7 +25,7 @@ The former R9 label there is independent of stages 9.1–9.6 below.
 | 10–10.5 | Measured | One authority for the castle, cellar and local house impacts. Retain the three-client baseline. |
 | [10.6](LIVE_DISTRICT.md) | Measured | A measured wall impact can break one adjacent house. Compare light, missed and direct impacts, then check recovery. |
 | [10.7](LIVE_DISTRICT.md#107--two-independent-sections) | Measured | Remove one support and keep a room standing. Remove its last support and check recovery of both states. |
-| 10.8 | Planned | Retire resting panels, bound active bodies and avoid retransmitting settled poses. Rejoin using a complete snapshot. |
+| [10.8](LIVE_DISTRICT.md#108--sleep-and-traffic) | Measured | Retire resting panels, bound active bodies and avoid retransmitting settled poses. Rejoin using a complete snapshot. |
 | 10.9 | Planned | Repeat the same route on Mac and Galaxy A16. Report frame tails, server cost and traffic separately from capture. |
 
 Stages 9.1–9.6 produced experiments and measurements. The contact filter,
