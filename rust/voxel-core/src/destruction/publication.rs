@@ -28,6 +28,46 @@ impl From<Tile> for PublishedTile {
     }
 }
 
+/// Opt-in retention between visual upload and a quiet period. Move the
+/// original buffers to a worker and republish only tiles that got smaller.
+/// Indexed replacement needs the same welding policy, so skip it for now.
+#[derive(Default)]
+pub struct CutBatch {
+    tiles: Vec<PublishedTile>,
+    bytes: usize,
+}
+
+impl CutBatch {
+    pub fn retain(&mut self, tile: PublishedTile) {
+        const LIMIT: usize = 32 * 1024 * 1024;
+        if !tile.indices.is_empty()
+            || tile
+                .surfaces
+                .get(&Slot::Interior)
+                .is_none_or(|v| v.len() < 36)
+        {
+            return;
+        }
+        let bytes = tile.bytes() as usize;
+        if bytes <= LIMIT - self.bytes {
+            self.tiles.push(tile);
+            self.bytes += bytes;
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn reduce(self) -> Vec<Tile> {
+        self.tiles
+            .into_iter()
+            .map(PublishedTile::expand)
+            .filter_map(|mut tile| tile.simplify_cut().then_some(tile))
+            .collect()
+    }
+}
+
 /// Exact, bitwise key: even a difference at a UV, tangent, color or normal
 /// seam keeps the original corner. Each slot has a separate map.
 fn vertex_key(vertex: &Vertex, uv2: Option<[f32; 2]>) -> [u32; 18] {

@@ -51,6 +51,14 @@ pub struct Tile {
 }
 
 impl Tile {
+    pub(super) fn simplify_cut(&mut self) -> bool {
+        let Some(before) = self.surfaces.get(&Slot::Interior).map(Vec::len) else {
+            return false;
+        };
+        collision::simplify_interior(self);
+        self.surfaces[&Slot::Interior].len() < before
+    }
+
     /// Optional exact reduction of static collision triangles. The full
     /// visual mesh is retained, and irregular geometry uses its original faces.
     pub fn reduced_collision_faces(&self) -> Option<Vec<Vector3f>> {

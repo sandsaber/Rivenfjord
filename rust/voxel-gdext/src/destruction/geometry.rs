@@ -105,7 +105,7 @@ pub(super) fn extract(
     Ok(faces)
 }
 
-pub(super) fn upload(tile: PublishedTile, collision: bool, reduce_planar: bool) -> VarDictionary {
+pub(super) fn upload(tile: &PublishedTile, collision: bool, reduce_planar: bool) -> VarDictionary {
     let mut out = VarDictionary::new();
     let c = tile.coordinate;
     out.set("coord", Vector3i::new(c.x, c.y, c.z));
@@ -121,7 +121,7 @@ pub(super) fn upload(tile: PublishedTile, collision: bool, reduce_planar: bool) 
         let mut faces: PackedVector3Array = reduced
             .map(|positions| positions.into_iter().map(gd).collect())
             .unwrap_or_default();
-        for (slot, vertices) in tile.surfaces {
+        for (&slot, vertices) in &tile.surfaces {
             let positions: PackedVector3Array = vertices.iter().map(|v| gd(v.position)).collect();
             let indices = tile.indices.get(&slot);
             // Static collision normally keeps every original triangle,

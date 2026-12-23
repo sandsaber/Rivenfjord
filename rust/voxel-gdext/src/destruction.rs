@@ -18,7 +18,7 @@ use voxel_core::destruction::{
     damage::carried_masses,
     debris::BodyShape,
     ground::{GroundContact, GroundRevision},
-    publication::{PendingTiles, TileBacklog},
+    publication::{CutBatch, PendingTiles, TileBacklog},
     service::{BakeSource, Templates, Workers},
     source::SourceMesh,
     stress::{bearing_loads, Bearing, Load},
@@ -152,7 +152,33 @@ impl Derivatives {
     }
 }
 
+fn submit<T: Send + 'static>(
+    bytes: usize,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<Receiver<T>, &'static str> {
+    let mut pool = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+    if pool.is_none() {
+        *pool = Some(Workers::new(
+            voxel_core::engine::thread_count().clamp(1, 4) as usize,
+        )?);
+    }
+    pool.as_ref()
+        .ok_or("workers unavailable")?
+        .submit_sized(bytes, job)
+}
+
+// The output owns the ticket. A replacement drops it even if a restored
+// volume happens to have the same revision. In-place edits change revision.
+struct Reduction {
+    revision: u64,
+    batch: CutBatch,
+    pending: Option<Receiver<(PendingTiles, i64)>>,
+    ready: PendingTiles,
+    worker_us: i64,
+}
+
 struct Output {
+    reduction: Option<Box<Reduction>>,
     volume: Volume,
     derivatives: Option<Arc<Derivatives>>,
     tiles: PendingTiles,
@@ -173,6 +199,7 @@ impl Output {
         Self {
             volume,
             derivatives: None,
+            reduction: None,
             tiles: PendingTiles::default(),
             fragments: Vec::new(),
             impact_pieces: 0,
@@ -254,6 +281,20 @@ impl IRefCounted for RivenVolumeGD {
 }
 
 impl RivenVolumeGD {
+    fn write_boxes(
+        mut out: VarDictionary,
+        props: &voxel_core::destruction::debris::MassBoxes,
+    ) -> VarDictionary {
+        let mut boxes = VarArray::new();
+        for &(lo, hi) in &props.boxes {
+            boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());
+        }
+        out.set("boxes", &boxes);
+        out.set("center", gd(props.center));
+        out.set("inertia", gd(props.inertia));
+        out
+    }
+
     fn from_output(current: Output) -> Gd<Self> {
         Gd::from_init_fn(|base| Self {
             current: Some(current),
@@ -315,17 +356,7 @@ impl RivenVolumeGD {
         if !threaded {
             return self.publish(timed());
         }
-        let mut pool = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
-        if pool.is_none() {
-            match Workers::new(voxel_core::engine::thread_count().clamp(1, 4) as usize) {
-                Ok(workers) => *pool = Some(workers),
-                Err(message) => return self.fail(message),
-            }
-        }
-        let Some(workers) = pool.as_ref() else {
-            return self.fail("workers unavailable");
-        };
-        match workers.submit_sized(bytes, timed) {
+        match submit(bytes, timed) {
             Ok(rx) => {
                 self.pending = Some(rx);
                 true
@@ -1429,6 +1460,7 @@ impl RivenVolumeGD {
         limit: i32,
         #[opt(default = false)] collision: bool,
         #[opt(default = false)] reduce_planar: bool,
+        #[opt(default = false)] defer_cuts: bool,
     ) -> VarArray {
         let mut out = VarArray::new();
         if self.pending.is_some() {
@@ -1439,11 +1471,93 @@ impl RivenVolumeGD {
                 let Some(tile) = state.tiles.pop_front_published() else {
                     break;
                 };
-                out.push(&upload(tile, collision, reduce_planar).to_variant());
+                out.push(&upload(&tile, collision, reduce_planar).to_variant());
+                if defer_cuts {
+                    let reduction = state.reduction.get_or_insert_with(|| {
+                        Box::new(Reduction {
+                            revision: state.volume.revision(),
+                            batch: CutBatch::default(),
+                            pending: None,
+                            ready: PendingTiles::default(),
+                            worker_us: 0,
+                        })
+                    });
+                    reduction.batch.retain(tile);
+                }
             }
         }
         out
     }
+    /// Pump after the edit burst. Never occupies the structural job slot.
+    /// A missing or invalidated batch has no visual replacements.
+    #[func]
+    fn reduce_cuts(&mut self, limit: i32) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        let mut tiles = VarArray::new();
+        result.set("tiles", &tiles);
+        result.set("done", true);
+        result.set("worker_us", 0i64);
+        result.set("bytes", 0i64);
+        result.set("failed", false);
+        if self.pending.is_some() || self.has_pending_output() || limit <= 0 {
+            result.set("failed", true);
+            return result;
+        }
+        let Some(state) = self.current.as_mut() else {
+            return result;
+        };
+        let Some(mut job) = state.reduction.take() else {
+            return result;
+        };
+        if job.revision != state.volume.revision() {
+            return result;
+        }
+        if job.batch.bytes() > 0 {
+            let input = std::mem::take(&mut job.batch);
+            result.set("bytes", input.bytes() as i64);
+            let Ok(ticket) = submit(input.bytes(), move || {
+                let start = Instant::now();
+                let reduced = BACKLOG.track(input.reduce());
+                (reduced, start.elapsed().as_micros() as i64)
+            }) else {
+                result.set("failed", true);
+                return result;
+            };
+            job.pending = Some(ticket);
+        }
+        if let Some(ticket) = job.pending.take() {
+            match ticket.try_recv() {
+                Ok((ready, us)) => {
+                    job.ready = ready;
+                    job.worker_us = us;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    job.pending = Some(ticket);
+                    state.reduction = Some(job);
+                    result.set("done", false);
+                    return result;
+                }
+                Err(_) => {
+                    result.set("failed", true);
+                    return result;
+                }
+            }
+        }
+        for _ in 0..limit {
+            let Some(tile) = job.ready.pop_front_published() else {
+                break;
+            };
+            tiles.push(&upload(&tile, false, false).to_variant());
+        }
+        if job.ready.is_empty() {
+            result.set("worker_us", job.worker_us);
+        } else {
+            result.set("done", false);
+            state.reduction = Some(job);
+        }
+        result
+    }
+
     #[func]
     fn take_fragments(&mut self) -> VarArray {
         let mut out = VarArray::new();
@@ -1761,16 +1875,19 @@ impl RivenVolumeGD {
             out.set("mass_center", gd(mass.center));
             out.set("mass_inertia", gd(mass.inertia));
         }
-        let mut boxes = VarArray::new();
-        for &(lo, hi) in &shape.props.boxes {
-            boxes.push(&Aabb::new(gd(lo), gd(hi - lo)).to_variant());
-        }
-        out.set("boxes", &boxes);
-        out.set("center", gd(shape.props.center));
-        out.set("inertia", gd(shape.props.inertia));
-        out
+        Self::write_boxes(out, &shape.props)
     }
 
+    #[func]
+    fn cut_boxes(&self, budget: i32, skin: f32) -> VarDictionary {
+        let Some(props) = self
+            .volume()
+            .and_then(|v| v.cut_boxes(budget as usize, skin))
+        else {
+            return VarDictionary::new();
+        };
+        Self::write_boxes(VarDictionary::new(), &props)
+    }
     #[func]
     fn delta(&self) -> PackedByteArray {
         if self.pending.is_some() {

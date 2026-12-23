@@ -418,6 +418,26 @@ impl Volume {
             .is_ok_and(|(report, _)| report.detached_islands == 1)
     }
 
+    /// Mating cut surfaces must not bridge air when the box budget runs out.
+    /// Keep exact occupied cells for moments and retract only exposed contacts.
+    pub fn cut_boxes(&self, budget: usize, skin: f32) -> Option<MassBoxes> {
+        if !(1..=512).contains(&budget)
+            || !skin.is_finite()
+            || !(0.0..=self.base.pitch * 0.175).contains(&skin)
+        {
+            return None;
+        }
+        let cells = greedy(&mut self.field.occupancy(), self.size, budget)?;
+        if cells.is_empty() {
+            return None;
+        }
+        let mut props = block_properties(&cells, self.origin(), self.base.pitch);
+        if skin > 0. {
+            props.inset_exposed_faces(skin);
+        }
+        Some(props)
+    }
+
     /// Greedily merge occupied sample cells in Y, X, Z order. If the exact
     /// compound exceeds the budget, retry with successively coarser occupancy
     /// and trim each box to its original samples. This can bridge small gaps

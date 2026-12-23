@@ -231,3 +231,80 @@ fn simplification_preserves_seams_area_and_all_authored_data() {
         }
     }
 }
+
+#[test]
+fn cut_contacts_fail_closed_and_preserve_inertia_and_separation() {
+    let mut wall = slab(Mode::Cubes);
+    let mut parts = wall
+        .slice_profile(&profile(), 1., 7, 10, Some(73), None)
+        .unwrap();
+    assert!(wall.cut_boxes(1, 0.).is_none());
+    assert!(wall.cut_boxes(513, 0.).is_none());
+    assert!(wall.cut_boxes(512, 0.125).is_none());
+    assert!(wall.cut_boxes(512, f32::NAN).is_none());
+    parts.push(wall);
+    let mut prior = Vec::<(V, V)>::new();
+    for piece in parts {
+        let exact = piece.cut_boxes(512, 0.).unwrap();
+        let skin = piece.cut_boxes(512, 0.015).unwrap();
+        let control = piece.mass_boxes(1);
+        assert_eq!(skin.center, control.center);
+        assert_eq!(skin.inertia, control.inertia);
+        let mut count = 0;
+        for (&(a, b), &(lo, hi)) in exact.boxes.iter().zip(&skin.boxes) {
+            assert!((0..3).all(|k| a[k] <= lo[k] && lo[k] < hi[k] && hi[k] <= b[k]));
+            let span = (b - a) * 8.;
+            count += (span.x * span.y * span.z) as usize;
+            for &(x, y) in &prior {
+                assert!((0..3).any(|k| y[k] <= a[k] || b[k] <= x[k]));
+            }
+            prior.push((a, b));
+        }
+        assert_eq!(count, piece.solid_count());
+    }
+}
+
+#[test]
+fn delayed_tiles_match_inline_and_skip_unchanged_patches() {
+    use voxel_core::destruction::publication::{CutBatch, PublishedTile};
+    let mut wall = slab(Mode::Cubes);
+    wall.slice_profile(&profile(), 1., 7, 10, Some(73), None)
+        .unwrap();
+    let mut inline = wall.clone();
+    inline.set_simplify_cuts(true);
+    wall.invalidate_all();
+    let mut batch = CutBatch::default();
+    let mut before = BTreeMap::new();
+    for tile in wall.rebuild().unwrap() {
+        before.insert(
+            [tile.coordinate.x, tile.coordinate.y, tile.coordinate.z],
+            tile.surfaces.values().map(Vec::len).sum::<usize>(),
+        );
+        batch.retain(PublishedTile::from(tile));
+    }
+    assert!(batch.bytes() > 0);
+    let mut reduced = batch.reduce().into_iter();
+    let mut saved = 0;
+    for tile in inline.rebuild().unwrap() {
+        let vertices = tile.surfaces.values().map(Vec::len).sum::<usize>();
+        let old = before[&[tile.coordinate.x, tile.coordinate.y, tile.coordinate.z]];
+        if old != vertices {
+            let other = reduced.next().unwrap();
+            assert_eq!(tile.coordinate, other.coordinate);
+            assert_eq!(tile.surfaces.len(), other.surfaces.len());
+            for (slot, vertices) in &tile.surfaces {
+                let actual = &other.surfaces[slot];
+                assert_eq!(vertices.len(), actual.len());
+                for (a, b) in vertices.iter().zip(actual) {
+                    assert_eq!(
+                        (a.position, a.normal, a.uv, a.color, a.tangent),
+                        (b.position, b.normal, b.uv, b.color, b.tangent)
+                    );
+                }
+            }
+            assert_eq!(tile.secondary_uv, other.secondary_uv);
+            saved += old - vertices;
+        }
+    }
+    assert!(saved > 0 && reduced.next().is_none());
+}

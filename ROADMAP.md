@@ -132,6 +132,8 @@ candidates for overlapping shells.
 between support and compound collision.
 [R&D 1.5](research/rd01-5-slices/README.md) tests arbitrary planar cuts,
 conservative interior simplification and graph Voronoi fracture.
+[R&D 1.6](research/rd01-6-punch/README.md) tests live punch contacts
+and defers cut surface reduction until after the last stroke.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,

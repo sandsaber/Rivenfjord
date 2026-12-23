@@ -321,9 +321,11 @@ original tree search when the index would exceed its memory budget.
 blocks with adaptive support and separate collider preparation. Keep the
 block path optional for volumes that need both outputs.
 [R&D 1.5](../../research/rd01-5-slices/README.md) compares oblique and
-graph Voronoi partitions on the same cut material. Measure whether
-simplification pays back on long-lived surfaces before enabling it
-during active editing.
+graph Voronoi partitions on the same cut material.
+[R&D 1.6](../../research/rd01-6-punch/README.md) keeps contacts live
+during extraction and defers visual reduction. Keep both options local
+to the cut path. Measure GPU payback and bound upload time on the A16
+before enabling deferred reduction by default.
 
 ### Other open checks
 

@@ -695,6 +695,49 @@ and keeps their boundary vertices. The pass is off by default, carries
 over to new fragments and must be enabled again after loading a delta.
 In the test scenes it reduced triangle count and added CPU work.
 
+### Defer cut surfaces and fit the contact shapes
+
+For a burst of edits, leave inline simplification off. Pass `true` as
+the fourth argument of `take_tiles` on each volume whose visual tiles
+you want to refine. Install those meshes and colliders as usual and
+drain the fragment list. After a quiet period, poll on the main thread.
+
+```gdscript
+# views maps coordinates from volume.take_tiles(64, false, false, true)
+# to the MeshInstance3D objects displaying that volume's current tiles.
+func refine(volume: RivenVolume, views: Dictionary) -> bool:
+    var reply := volume.reduce_cuts(4)
+    if reply.failed:
+        return true  # Keep the existing visuals.
+    for tile in reply.tiles:
+        var view: MeshInstance3D = views.get(tile.coord)
+        if is_instance_valid(view):
+            view.mesh = tile.mesh
+    return reply.done
+```
+
+The first call submits retained tiles to the Rust pool. Each call uploads
+at most the requested number of smaller meshes. Keep the existing body,
+surface overrides and colliders. Pass a positive limit and wait until the
+volume is idle and drained. A busy volume or a queue failure sets
+`failed`. A new publication drops the old ticket. An in-place revision
+change invalidates it. Apply results immediately to the matching views.
+
+Retention is optional and bounded to 32 MiB of logical vertex and UV
+data per output. Indexed tiles, small cuts and tiles over that budget
+keep their original geometry. Call `reduce_cuts` to drain retained
+buffers before keeping a volume around indefinitely. The first call
+reports submitted `bytes` and the last reports `worker_us`.
+
+For interlocking cuts use `volume.cut_boxes(512, skin)` on both sides
+of the interface. It returns `boxes`, `center` and unit-mass `inertia`
+in model coordinates. A skin between zero and 17.5% of the pitch
+retracts exposed box faces while preserving joints and mass properties.
+Supply a budget of 1–512 boxes. An empty dictionary means no solid,
+invalid input or insufficient budget. Keep the old body until you have
+a complete replacement. The [punch study](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-6-punch/README.md)
+measures how often these shapes clear the opening.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including
