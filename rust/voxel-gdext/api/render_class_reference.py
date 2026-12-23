@@ -33,6 +33,7 @@ VOID = upstream_api.VOID
 # One sentence per class: what it is for. What works and what does not is
 # the status line and the manifest's, not this.
 GLOSSES = {
+    "RivenSurfaceScheduler": "Chooses a CPU or GPU rebuild for one surface. Report completed frame timings to adapt the next decision.",
     "RivenVolume": "Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck material into fragments, or `edit()` and `rebuild()` for a brush stroke. Call `poll()` until an asynchronous request completes before draining results.",
     "VoxelGeneratorScript": "Extend this resource in GDScript to fill voxel blocks on the terrain’s paging threads.",
     "VoxelStreamScript": "Extend this resource in GDScript to load and save blocks on the terrain’s paging threads.",
@@ -121,7 +122,7 @@ GLOSSES = {
 # The classes by subject, in the order of the page.
 GROUPS = [
     ("Voxels and data", [
-        "RivenVolume",
+        "RivenVolume", "RivenSurfaceScheduler",
         "VoxelBuffer", "VoxelFormat", "VoxelColorPalette", "VoxelCompressedData",
         "VoxelBlockSerializer", "VoxelRaycastResult", "VoxelBlockRaycastResult",
         "VoxelDataBlockEnterInfo", "VoxelSaveCompletionTracker", "VoxelTaskIndicator",

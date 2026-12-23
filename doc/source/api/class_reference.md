@@ -6,12 +6,12 @@ which enables `VoxelGeneratorScript` and `VoxelStreamScript`.
 
 Of 73 classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2),
 the [compatibility report](../status.md#api-compatibility) lists 61 complete,
-5 partial and 7 deferred. This build registers 83 classes,
-including 16 Rivenfjord extensions.
+5 partial and 7 deferred. This build registers 84 classes,
+including 17 Rivenfjord extensions.
 
 ## Find a class
 
-- **Voxels and data** [`RivenVolume`](#rivenvolume), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
+- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
 - **Terrains** [`VoxelTerrain`](#voxelterrain), [`VoxelLodTerrain`](#voxellodterrain), [`VoxelViewer`](#voxelviewer), [`VoxelNode`](#voxelnode), [`VoxelEngine`](#voxelengine), [`VoxelTerrainReplicator`](#voxelterrainreplicator)
 - **Generators** [`VoxelGenerator`](#voxelgenerator), [`VoxelGeneratorFlat`](#voxelgeneratorflat), [`VoxelGeneratorFjord`](#voxelgeneratorfjord), [`VoxelGeneratorWaves`](#voxelgeneratorwaves), [`VoxelGeneratorNoise2D`](#voxelgeneratornoise2d), [`VoxelGeneratorNoise`](#voxelgeneratornoise), [`VoxelGeneratorImage`](#voxelgeneratorimage), [`VoxelGeneratorHeightmap`](#voxelgeneratorheightmap), [`VoxelGeneratorGraph`](#voxelgeneratorgraph), [`VoxelGraphFunction`](#voxelgraphfunction), [`VoxelGeneratorMultipass`](#voxelgeneratormultipass), [`FastNoise2`](#fastnoise2), [`ZN_FastNoiseLite`](#zn_fastnoiselite), [`ZN_FastNoiseLiteGradient`](#zn_fastnoiselitegradient), [`ZN_SpotNoise`](#zn_spotnoise), [`NoisePattern2D`](#noisepattern2d)
 - **Meshers** [`VoxelMesher`](#voxelmesher), [`VoxelMesherTransvoxel`](#voxelmeshertransvoxel), [`VoxelMesherCubes`](#voxelmeshercubes), [`VoxelMesherBlocky`](#voxelmesherblocky)
@@ -112,6 +112,19 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `tiles_left() -> int`
 - `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`
+
+
+### RivenSurfaceScheduler
+
+Inherits `RefCounted`. **Rivenfjord extension**.
+
+Chooses a CPU or GPU rebuild for one surface. Report completed frame timings to adapt the next decision.
+
+**Methods**
+
+- `finish(ticket: int, success: bool, host_us: int, frame_us: int) -> bool`
+- `is_current(ticket: int) -> bool`
+- `request(revision: int, gpu_available: bool, cpu_queue_us: int, gpu_queue_us: int, viewport_us: int, budget_us: int, policy: int) -> Dictionary`
 
 
 ### VoxelBuffer

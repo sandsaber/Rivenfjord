@@ -1,0 +1,73 @@
+//! Thin adapter for one visual surface and its device-local measurements.
+use godot::prelude::*;
+use voxel_core::destruction::scheduler::{Load, Path, Policy, Scheduler};
+
+#[derive(GodotClass)]
+#[class(base=RefCounted, init, rename = RivenSurfaceScheduler)]
+pub struct RivenSurfaceSchedulerGD {
+    scheduler: Scheduler,
+}
+
+#[godot_api]
+impl RivenSurfaceSchedulerGD {
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn request(
+        &mut self,
+        revision: i64,
+        gpu_available: bool,
+        cpu_queue_us: i32,
+        gpu_queue_us: i32,
+        viewport_us: i32,
+        budget_us: i32,
+        #[opt(default = 0)] policy: i32,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let policy = match policy {
+            0 => Policy::Auto,
+            1 => Policy::Cpu,
+            2 => Policy::Gpu,
+            _ => return out,
+        };
+        if cpu_queue_us < 0 || gpu_queue_us < 0 || viewport_us < 0 || budget_us <= 0 {
+            return out;
+        }
+        let load = Load {
+            cpu_queue_us: cpu_queue_us as u32,
+            gpu_queue_us: gpu_queue_us as u32,
+            viewport_us: viewport_us as u32,
+            budget_us: budget_us as u32,
+        };
+        if let Some(d) = self
+            .scheduler
+            .request(revision, gpu_available, policy, load)
+        {
+            out.set("ticket", d.ticket);
+            out.set(
+                "path",
+                match d.path {
+                    Path::Cpu => "cpu",
+                    Path::Upload => "upload",
+                    Path::Resident => "resident",
+                },
+            );
+            out.set("switched", d.switched);
+        }
+        out
+    }
+
+    #[func]
+    fn is_current(&self, ticket: i64) -> bool {
+        self.scheduler.is_current(ticket)
+    }
+
+    #[func]
+    fn finish(&mut self, ticket: i64, success: bool, host_us: i32, frame_us: i32) -> bool {
+        self.scheduler.finish(
+            ticket,
+            success,
+            host_us.max(0) as u32,
+            frame_us.max(0) as u32,
+        )
+    }
+}

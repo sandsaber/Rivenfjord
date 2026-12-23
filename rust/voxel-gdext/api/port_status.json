@@ -1355,6 +1355,11 @@
    "source_path": "rust/voxel-gdext/src/terrain.rs"
   },
   {
+   "name": "RivenSurfaceScheduler",
+   "source_path": "rust/voxel-gdext/src/surface_scheduler.rs",
+   "reason": "Local CPU and GPU routing for one visual surface, with revision checks and timing feedback."
+  },
+  {
    "name": "RivenVolume",
    "source_path": "rust/voxel-gdext/src/destruction.rs",
    "reason": "Editable static mesh fields, async preparation, material projection, structural islands and versioned deltas for Shattered Coast."

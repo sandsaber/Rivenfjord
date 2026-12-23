@@ -38,6 +38,7 @@ mod queries;
 mod script_callbacks;
 mod serialization;
 mod streams;
+mod surface_scheduler;
 mod terrain;
 mod vox_loader;
 mod voxel_buffer;

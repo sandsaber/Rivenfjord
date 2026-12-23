@@ -340,11 +340,11 @@ latency. Keep the A16 upload spikes from 1.7 in the regression set.
 | --- | --- | --- |
 | [1.8](../../research/rd01-8-compute/README.md) | Compare native Rust and GPU Compute on dense voxel fields. | Exact face masks, setup, warm dispatch and wait, transfer cost and effective buffer bandwidth on all three devices. |
 | [1.9](../../research/rd01-9-direct/README.md) | Draw exposed quads directly from a GPU instance buffer and indirect count. | Exact transforms and materials, overflow recovery, edit-frame checks, memory and frame times. |
-| 1.10 | Choose a path per batch using data location, size, queue delay and measured CPU and GPU headroom. | Replay identical edits against CPU-only and GPU-only controls. Check stale results, fallback, switching cost and tail latency. |
+| [1.10](../../research/rd01-10-scheduler/README.md) | Choose a path per batch using data location, size, queue delay and measured CPU and GPU headroom. | Replay identical edits against CPU-only and GPU-only controls. Check stale results, fallback, switching cost and tail latency. |
 | 1.11 | Adjust budgets during sustained editing and camera movement. | Track frame pacing, energy where available, thermal state and recovery after load drops. |
 | 1.12 | Replay district collapse, flooding and recovery on the shared city scene. | Compare sustained frame times, memory, server state hashes and reconnects. Record visual differences and failure cases. |
 
-Stages 1.10–1.12 are proposals. A short compute dispatch alone cannot
+Stages 1.11–1.12 are proposals. A short compute dispatch alone cannot
 justify moving gameplay data between processors.
 
 ### Other open checks

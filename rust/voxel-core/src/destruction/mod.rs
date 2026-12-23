@@ -17,6 +17,7 @@ mod parallel;
 pub mod publication;
 pub mod rigid;
 mod samples;
+pub mod scheduler;
 pub mod service;
 mod slice;
 pub mod source;

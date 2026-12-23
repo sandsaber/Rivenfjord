@@ -784,6 +784,42 @@ or more than 524,288 faces returns an empty array. The optional
 [direct GPU experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-9-direct/README.md)
 builds this layout on the rendering device.
 
+### Schedule visual surface rebuilds
+
+Create one `RivenSurfaceScheduler` per surface and grid size. Its
+history and device residency belong to that stream. Advance the revision
+whenever the input changes. Reusing the same revision promises identical
+voxel data. Recreate the scheduler if the backing buffers are replaced.
+
+```gdscript
+var router := RivenSurfaceScheduler.new()
+
+func choose(revision: int, available: bool, cpu_wait_us: int,
+        gpu_wait_us: int, draw_us: int) -> Dictionary:
+    return router.request(revision, available, cpu_wait_us, gpu_wait_us,
+        draw_us, 16667)
+```
+
+The optional last argument selects automatic routing (0), CPU (1) or
+GPU (2). The caller must pass `false` for `available` when the device,
+pipeline or buffer capacity cannot serve this request. All policies
+then return CPU. An empty dictionary rejects invalid settings or an
+older revision. A valid decision contains `ticket`, `path` and `switched`.
+
+- `cpu` builds instances from host materials.
+- `upload` sends the new field to the rendering device before dispatch.
+- `resident` dispatches on the last successfully uploaded revision.
+
+Check `router.is_current(ticket)` before publishing a queued result.
+Call `router.finish(ticket, success, host_us, frame_us)` once per
+decision. Report submission time and the full frame interval separately.
+A failed GPU submission invalidates residency. Retry that revision with
+GPU availability off. A late ticket cannot change the cost history or
+claim ownership. The caller still owns buffer lifetime, write ordering
+and cancellation of queued work. Keep calls to the wrapper on the main
+thread. See the [experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-10-scheduler/README.md)
+for a measured replay and the limitations of short histories.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including
