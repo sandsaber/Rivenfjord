@@ -22,12 +22,42 @@ struct Site {
     floors: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) struct PanelKey {
+    lot: usize,
+    index: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Collider {
+    Deck,
+    House(usize),
+    Piece(PanelKey),
+}
+
 struct Panel {
     center: Vec3,
     rotation: Quat,
     half: Vec3,
 }
+impl Panel {
+    fn mass(&self) -> f32 {
+        self.half.element_product() * 8. * 475.
+    }
+}
 impl Site {
+    fn wall_mass(&self, index: usize) -> f32 {
+        if index >= 4 * self.floors {
+            return 0.;
+        }
+        let span = if index.is_multiple_of(2) {
+            self.w
+        } else {
+            self.d - 0.33
+        };
+        Vec3::new(span, 1.16, 0.15).element_product() * 8. * 475.
+    }
+
     fn plan() -> Result<Vec<Self>> {
         let data: Vec<i32> = serde_json::from_str(PLAN)?;
         if data.len() != 126 * 5 {
@@ -127,6 +157,8 @@ struct Piece {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Ruin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<PanelKey>,
     tick: u64,
     member: u64,
     pieces: Vec<Piece>,
@@ -134,6 +166,8 @@ struct Ruin {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TownSave {
+    #[serde(default)]
+    chain: bool,
     hot: Vec<usize>,
     layout: u32,
     ruins: BTreeMap<usize, Ruin>,
@@ -144,6 +178,7 @@ struct Lot {
     house: Option<BodyId>,
 }
 pub(super) struct Strike {
+    pub parent: Option<PanelKey>,
     pub member: u64,
     pub speed: f32,
     pub impulse: f32,
@@ -151,12 +186,22 @@ pub(super) struct Strike {
     pub velocity: Vec3,
 }
 
+impl Strike {
+    fn rank(&self, old: &Self) -> std::cmp::Ordering {
+        self.parent
+            .is_none()
+            .cmp(&old.parent.is_none())
+            .then(self.impulse.total_cmp(&old.impulse))
+            .then(old.parent.cmp(&self.parent))
+    }
+}
+
 pub struct Town {
     sites: Vec<Site>,
     hot: BTreeMap<usize, Lot>,
     // Only the intact shell can break. Decks and loose panels are filtered
     // out of the castle's persistent structural contact ledger as well.
-    handles: HashMap<BodyId, Option<usize>>,
+    handles: HashMap<BodyId, Collider>,
     strikes: BTreeMap<usize, Strike>,
     save: TownSave,
 }
@@ -169,11 +214,20 @@ impl Town {
             handles: HashMap::new(),
             strikes: BTreeMap::new(),
             save: TownSave {
+                chain: false,
                 layout: layout_crc(),
                 hot: Vec::new(),
                 ruins: BTreeMap::new(),
             },
         })
+    }
+    pub fn chain() -> Result<Self> {
+        let mut town = Self::new()?;
+        town.save.chain = true;
+        Ok(town)
+    }
+    pub fn chains_enabled(&self) -> bool {
+        self.save.chain
     }
     pub fn snapshot(&self) -> TownSave {
         let mut save = self.save.clone();
@@ -204,8 +258,24 @@ impl Town {
         {
             return Err("invalid active lots".into());
         }
+        let mut spent = HashSet::new();
         for (&i, r) in &town.save.ruins {
             let site = town.sites.get(i).ok_or("unknown lot")?;
+            if let Some(key) = r.parent {
+                let source = town.save.ruins.get(&key.lot).ok_or("missing source lot")?;
+                if !town.save.chain
+                    || source.parent.is_some()
+                    || source.member != r.member
+                    || source.tick >= r.tick
+                    || r.tick - source.tick > LIFE
+                    || key.lot >= town.sites.len()
+                    || !town.neighbors(key.lot, i)
+                    || town.sites[key.lot].wall_mass(key.index) < 1200.
+                    || !spent.insert(key.lot)
+                {
+                    return Err("invalid panel source".into());
+                }
+            }
             if r.tick == 0
                 || r.tick > server.tick
                 || !server.members.contains_key(&r.member)
@@ -257,11 +327,11 @@ impl Town {
             &Shape::new_box([width, 3., 4.].into())?,
             &BodySettings::new_static().position((site.origin - Vec3::Y * 3.).to_array().into()),
         )?;
-        self.handles.insert(deck, None);
+        self.handles.insert(deck, Collider::Deck);
         let mut house = None;
         if !self.save.ruins.contains_key(&i) {
             let id = site.proxy(world)?;
-            self.handles.insert(id, Some(i));
+            self.handles.insert(id, Collider::House(i));
             house = Some(id);
         }
         self.hot.insert(i, Lot { deck, house });
@@ -299,6 +369,13 @@ impl Town {
         for (&i, r) in &self.save.ruins {
             if server.tick < r.tick + LIFE {
                 near.insert(i, -1.);
+                if self.save.chain && r.parent.is_none() && !self.spent(i) {
+                    for j in 0..self.sites.len() {
+                        if self.neighbors(i, j) && !self.save.ruins.contains_key(&j) {
+                            near.entry(j).or_insert(1.);
+                        }
+                    }
+                }
             }
         }
         let mut order: Vec<_> = near.into_iter().collect();
@@ -323,35 +400,93 @@ impl Town {
         Ok(())
     }
 
-    pub(super) fn lookup(&self, id: BodyId) -> Option<Option<usize>> {
+    pub(super) fn lookup(&self, id: BodyId) -> Option<Collider> {
         self.handles.get(&id).copied()
     }
+
+    pub(super) fn panel_hit(
+        &mut self,
+        lot: usize,
+        source: PanelKey,
+        point: Vec3,
+        normal: Vec3,
+        impulse: f32,
+    ) {
+        if !self.save.chain || !self.neighbors(source.lot, lot) {
+            return;
+        }
+        let ruin = &self.save.ruins[&source.lot];
+        if ruin.parent.is_some() || self.spent(source.lot) {
+            return;
+        }
+        let panel = &ruin.pieces[source.index];
+        // Use the pre-step point velocity, including the angular contribution.
+        let velocity = Vec3::from(panel.linear)
+            + Vec3::from(panel.angular).cross(point - Vec3::from(panel.position));
+        self.hit(
+            lot,
+            Strike {
+                member: ruin.member,
+                parent: Some(source),
+                speed: velocity.dot(normal),
+                impulse,
+                point,
+                velocity,
+            },
+        );
+    }
+
+    fn spent(&self, lot: usize) -> bool {
+        self.save
+            .ruins
+            .values()
+            .any(|r| r.parent.is_some_and(|p| p.lot == lot))
+    }
+
+    fn neighbors(&self, a: usize, b: usize) -> bool {
+        a != b && self.sites[a].origin.distance_squared(self.sites[b].origin) <= 10. * 10.
+    }
+
     pub(super) fn hit(&mut self, i: usize, hit: Strike) {
-        if hit.speed > 1.5
-            && hit.impulse > 1000.
-            && self
-                .strikes
-                .get(&i)
-                .is_none_or(|old| old.impulse < hit.impulse)
-        {
+        if !hit.speed.is_finite() || !hit.impulse.is_finite() {
+            return;
+        }
+        if let Some(key) = hit.parent {
+            if hit.speed <= 3.5
+                || hit.impulse <= 2000.
+                || self.sites[key.lot].wall_mass(key.index) < 1200.
+            {
+                return;
+            }
+        } else if hit.speed <= 1.5 || hit.impulse <= 1000. {
+            return;
+        }
+        // Direct hits take precedence, then rank by impulse and stable panel ID.
+        if self.strikes.get(&i).is_none_or(|old| hit.rank(old).is_gt()) {
             self.strikes.insert(i, hit);
         }
     }
 
     fn spawn(&mut self, world: &mut PhysicsWorld, i: usize) -> Result<()> {
         let ruin = self.save.ruins.get_mut(&i).ok_or("missing ruin")?;
-        for (piece, p) in ruin.pieces.iter_mut().zip(self.sites[i].panels()) {
+        for (index, (piece, p)) in ruin
+            .pieces
+            .iter_mut()
+            .zip(self.sites[i].panels())
+            .enumerate()
+        {
             let settings = BodySettings::new_dynamic()
                 .position(piece.position.into())
                 .rotation(piece.rotation.into())
                 .linear_velocity(piece.linear.into())
                 .angular_velocity(piece.angular.into())
-                .mass(p.half.element_product() * 8. * 475.)
+                .mass(p.mass())
                 .friction(0.68)
                 .angular_damping(0.55);
             let id = world.create_body(&Shape::new_box(p.half.to_array().into())?, &settings)?;
             piece.handle = Some(id);
-            self.handles.insert(id, None);
+            self.handles
+                .insert(id, Collider::Piece(PanelKey { lot: i, index }));
         }
         Ok(())
     }
@@ -378,7 +513,14 @@ impl Town {
                 println!("SETTLED tick={tick} lot={i}");
             }
         }
-        for (i, hit) in std::mem::take(&mut self.strikes) {
+        let mut strikes: Vec<_> = std::mem::take(&mut self.strikes).into_iter().collect();
+        if self.save.chain {
+            strikes.sort_by(|a, b| b.1.rank(&a.1));
+        }
+        for (i, hit) in strikes {
+            if hit.parent.is_some_and(|p| self.spent(p.lot)) {
+                continue;
+            }
             if self.live(tick) >= MAX_LIVE {
                 break;
             }
@@ -413,11 +555,15 @@ impl Town {
                 "BREAK tick={tick} lot={i} member={} speed={:.2} impulse={:.1}",
                 hit.member, hit.speed, hit.impulse
             );
+            if let Some(key) = hit.parent {
+                println!("CHAIN tick={tick} source={} panel={} target={i} mass={:.1} speed={:.2} impulse={:.1}",key.lot,key.index,self.sites[key.lot].wall_mass(key.index),hit.speed,hit.impulse);
+            }
             self.save.ruins.insert(
                 i,
                 Ruin {
                     tick,
                     member: hit.member,
+                    parent: hit.parent,
                     pieces,
                 },
             );
@@ -437,6 +583,12 @@ impl Town {
         for (&i, r) in &self.save.ruins {
             out.extend([i as u8, r.pieces.len() as u8]);
             out.extend((r.tick as u32).to_le_bytes());
+            if self.save.chain {
+                out.extend(
+                    r.parent
+                        .map_or([255, 255], |key| [key.lot as u8, key.index as u8]),
+                );
+            }
             for p in &r.pieces {
                 for f in p.position.into_iter().chain(p.rotation) {
                     out.extend(f.to_le_bytes());
@@ -444,5 +596,73 @@ impl Town {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn strike(parent: Option<PanelKey>, speed: f32, impulse: f32) -> Strike {
+        Strike {
+            parent,
+            member: 1,
+            speed,
+            impulse,
+            point: Vec3::ZERO,
+            velocity: Vec3::X * speed,
+        }
+    }
+
+    #[test]
+    fn one_neighbor_only_and_no_grandchildren() -> Result<()> {
+        let mut town = Town::chain()?;
+        let mut server = Server::new(1, 1)?;
+        for i in [107, 108, 109, 110] {
+            town.arm(&mut server.world, i)?;
+        }
+        town.hit(109, strike(None, 7., 10000.));
+        town.finish(&mut server.world, 1)?;
+        let key = PanelKey { lot: 109, index: 7 };
+        let piece = &mut town.save.ruins.get_mut(&109).unwrap().pieces[7];
+        piece.linear = [5., 0., 0.];
+        piece.angular = [0.; 3];
+        town.panel_hit(107, key, Vec3::ZERO, Vec3::X, 5000.);
+        town.panel_hit(108, key, Vec3::ZERO, -Vec3::X, 5000.);
+        town.panel_hit(108, key, Vec3::ZERO, Vec3::X, 500.);
+        assert!(town.strikes.is_empty());
+        town.panel_hit(110, key, Vec3::ZERO, Vec3::X, 3000.);
+        town.panel_hit(108, key, Vec3::ZERO, Vec3::X, 5000.);
+        town.finish(&mut server.world, 2)?;
+        assert_eq!(town.broken(), 2);
+        assert_eq!(town.save.ruins[&108].parent, Some(key));
+        town.panel_hit(110, key, Vec3::ZERO, Vec3::X, 5000.);
+        town.panel_hit(
+            107,
+            PanelKey { lot: 108, index: 1 },
+            Vec3::ZERO,
+            Vec3::X,
+            5000.,
+        );
+        assert!(town.strikes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn light_wall_and_roof_cannot_trigger_a_break_and_direct_wins() -> Result<()> {
+        let mut town = Town::chain()?;
+        let wall = Some(PanelKey { lot: 109, index: 7 });
+        town.sites[109].d = 1.;
+        town.hit(108, strike(wall, 12., 6000.));
+        town.hit(
+            108,
+            strike(Some(PanelKey { lot: 109, index: 8 }), 12., 6000.),
+        );
+        assert!(town.strikes.is_empty());
+        town.sites[109].d = 3.;
+        town.hit(108, strike(wall, 12., 6000.));
+        assert_eq!(town.strikes[&108].parent, wall);
+        town.hit(108, strike(None, 4., 1200.));
+        assert_eq!(town.strikes[&108].parent, None);
+        Ok(())
     }
 }

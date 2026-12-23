@@ -16,10 +16,11 @@ HEADER = struct.Struct("<7I")
 
 
 class Client:
-    def __init__(self, stack, port, name, multi=False, drift=False, impact=False):
+    def __init__(self, stack, port, name, multi=False, drift=False, impact=False, chain=False):
+        impact |= chain
         self.impact = impact
         drift |= impact
-        codec = "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
+        codec = "packed7" if chain else "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
         self.size = 208 if drift else (36 if multi else HEADER.size)
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))

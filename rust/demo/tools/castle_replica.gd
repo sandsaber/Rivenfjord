@@ -8,6 +8,7 @@ const CELLAR_HEADER := 28
 const PANE_BYTES := 476
 const TOTAL_ML := 81600000
 const DRIFT_HEADER := 40 + 6*28
+var chain := false
 var impact := false
 var town_kinds := PackedInt32Array()
 var ruins := {}
@@ -92,7 +93,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	impact = message.get("codec") == "packed6"
+	chain = message.get("codec") == "packed7"
+	impact = chain or message.get("codec") == "packed6"
 	drift = impact or message.get("codec") == "packed5"
 	multi = drift or message.get("codec") == "packed4"
 	flood_mode = multi or message.get("codec") == "packed3"
@@ -313,17 +315,24 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 	var previous := -1
 	var active := 0
 	for i in data[6]:
-		if offset+6 > data.size():
+		if offset+(8 if chain else 6) > data.size():
 			return false
 		var lot := int(data[offset])
 		var count := int(data[offset+1])
 		var hit := data.decode_u32(offset+2)
 		offset += 6
+		var source := -1
+		var panel := -1
+		if chain:
+			if data[offset] != 255 or data[offset+1] != 255:
+				source = data[offset]
+				panel = data[offset+1]
+			offset += 2
 		if lot <= previous or lot >= town_kinds.size() or hit == 0 or hit > stamp:
 			return false
 		if count != (14 if town_kinds[lot]%3 == 1 else 10) or offset+28*count > data.size():
 			return false
-		if ruins.has(lot) and ruins[lot].hit != hit:
+		if ruins.has(lot) and (ruins[lot].hit != hit or ruins[lot].source != source or ruins[lot].panel != panel):
 			return false
 		previous = lot
 		active += int(stamp < hit+210)
@@ -336,7 +345,17 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			parts.append(Transform3D(Basis(q.normalized()),p))
 			offset += 28
-		lots[lot] = {"hit":hit,"parts":parts}
+		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel}
+	var used := {}
+	for record in lots.values():
+		var origin: int = record.source
+		if origin < 0:
+			continue
+		if used.has(origin) or not lots.has(origin) or lots[origin].source != -1:
+			return false
+		if record.panel >= lots[origin].parts.size()-2 or record.hit <= lots[origin].hit or record.hit-lots[origin].hit > 210:
+			return false
+		used[origin] = true
 	return active == data[5] and offset == data.size() and lots.has_all(ruins.keys())
 
 

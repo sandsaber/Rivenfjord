@@ -15,7 +15,26 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Handoff · 22 December 2026
+### Active work · 23 December 2026
+
+[Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
+The former R9 label there is independent of stages 9.1–9.6 below.
+
+| Stage | Status | Acceptance check |
+|---|---|---|
+| 10–10.5 | Measured | One authority for the castle, cellar and local house impacts. Retain the three-client baseline. |
+| [10.6](LIVE_DISTRICT.md) | Measured | A measured wall impact can break one adjacent house. Compare light, missed and direct impacts, then check recovery. |
+| 10.7 | Planned | Remove one support and keep a room standing. Remove its last support and check recovery of both states. |
+| 10.8 | Planned | Retire resting panels, bound active bodies and avoid retransmitting settled poses. Rejoin using a complete snapshot. |
+| 10.9 | Planned | Repeat the same route on Mac and Galaxy A16. Report frame tails, server cost and traffic separately from capture. |
+
+Stages 9.1–9.6 produced experiments and measurements. The contact filter,
+beam and landing models and deferred cut pool remain opt-in. The live
+castle uses authored joints. Preserve the existing motion thresholds,
+repeat the gate clearance test before broadening contact filtering, and
+track the open engineering checks below. Keep captures and raw logs local.
+
+### Earlier results
 
 **Public release is on hold until the project owner explicitly resumes it.**
 The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
@@ -191,7 +210,7 @@ verification and documentation files. They changed neither the destruction
 algorithms nor the demo. They do not resolve the observed jump. The
 [14 December checkpoint](COAST_CHECKPOINT.md) and [release gate](RELEASE_GATE.md)
 describe earlier builds. The shutdown failure in the terrain smoke suite
-is now covered. The separate API compatibility milestone R9 remains open.
+is now covered. See the [API compatibility plan](API_COMPATIBILITY_PLAN.md) for missing classes.
 
 ### What changed after the prototype
 

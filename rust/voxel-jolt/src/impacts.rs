@@ -175,11 +175,27 @@ impl Server {
                 let left = city.lookup(pair.body1);
                 let right = city.lookup(pair.body2);
                 if left.is_some() || right.is_some() {
-                    let (lot, id, sub, sign) = match (left, right) {
-                        (Some(Some(i)), None) => (i, pair.body2, pair.sub_shape2, -1.),
-                        (None, Some(Some(i))) => (i, pair.body1, pair.sub_shape1, 1.),
+                    use super::town::Collider::{House, Piece};
+                    let (lot, id, sub, sign, other) = match (left, right) {
+                        (Some(House(i)), other) => (i, pair.body2, pair.sub_shape2, -1., other),
+                        (other, Some(House(i))) => (i, pair.body1, pair.sub_shape1, 1., other),
                         _ => continue,
                     };
+                    if let Some(Piece(source)) = other {
+                        if let Some(est) = estimate {
+                            let normal = Vec3::from(<Point>::from(m.normal)) * sign;
+                            for (p, impulse) in m.points.iter().zip(est.contact_impulses) {
+                                city.panel_hit(
+                                    lot,
+                                    source,
+                                    Vec3::from(<Point>::from(p.point_on1)),
+                                    normal,
+                                    impulse,
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     let (Some(estimate), Some(source)) = (estimate, motion.get(&id)) else {
                         continue;
                     };
@@ -194,6 +210,7 @@ impl Server {
                             lot,
                             super::town::Strike {
                                 member: member.id,
+                                parent: None,
                                 speed: velocity.dot(normal),
                                 impulse,
                                 point,

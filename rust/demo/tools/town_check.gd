@@ -57,6 +57,18 @@ func _impact(town: Town) -> void:
 	data.encode_float(13,0.)
 	data[7] = 126
 	check(not replica._town(data,6,{}),"unknown house")
+	replica.chain = true
+	data[7] = 110
+	data.insert(13,255)
+	data.insert(14,255)
+	check(replica._town(data,6,{}),"valid direct source")
+	data[13] = 109
+	data[14] = 2
+	replica.ruins = {}
+	check(not replica._town(data,6,{}),"missing parent")
+	data[13] = 110
+	check(not replica._town(data,6,{}),"self impact")
+	check(not replica._town(data.slice(0,14),6,{}),"truncated lineage")
 	var eye := Vector3(-12,33,-19)
 	for broken in [true,false]:
 		town.present([[6,{},lots if broken else {}]],6.)

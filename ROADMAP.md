@@ -108,6 +108,7 @@ Galaxy S26 Ultra and limits exterior rendering in the A16 cellar view.
 districts and compares a shared flyover on all three devices.
 [Stage 10.5](rust/docs/LIVE_IMPACT.md) lets a falling castle tower crush
 houses. Jolt activates nearby lots and saves the moving panels.
+[Stage 10.6](rust/docs/LIVE_DISTRICT.md) lets a heavy wall break one neighbouring house.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.
@@ -115,40 +116,11 @@ Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.
 
-## R9 — Canonical API compatibility
+## Godot API compatibility
 
-R9 is the outstanding compatibility goal. The
-[manifest](rust/voxel-gdext/api/port_status.json) compares Rivenfjord with
-[Zylann/godot_voxel at `44ef4bf1`](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2).
-As of 2026-12-13, it lists **61 complete, 5 partial and 7 deferred** classes.
-A complete class implements the pinned public API and cites executable
-behavioral tests. The manifest covers optional builds too. Rivenfjord additions
-such as `VoxelGeneratorFjord` and `VoxelTerrainReplicator` are tracked separately.
-
-### What keeps five classes partial
-
-| Classes | Available now | Missing behavior |
-|---|---|---|
-| `VoxelTerrain`, `VoxelLodTerrain` | CPU generation, paging, editing, rendering, collision and saves | Both lack GPU block generation. The LOD terrain stores detail normal map settings without generating those maps. |
-| `VoxelInstanceLibraryItem`, `VoxelInstanceLibraryMultiMeshItem`, `VoxelInstanceLibrarySceneItem` | The instancer places items, tracks edits and saves persistent LOD0 layers in a memory stream. | The `generator` property depends on the deferred `VoxelInstanceGenerator`. |
-
-Both dependencies are outside the current scope. Completing these classes
-would require testing the missing behavior in Godot. Registering additional
-properties alone would leave the gaps open.
-
-### Review and evidence
-
-The eight R9 stages covered generators and noise, meshers and serialization,
-streams, terrain and engine, blocky libraries, tools, instancing, and auxiliary
-classes. Each cohort records its remaining exceptions in the manifest.
-
-For an R9 change, compare the pinned surface, review runtime correctness and
-test coverage, and run formatting, Clippy, tests and Godot smoke checks before
-pushing to the working branch. The R9 process calls for separate reviewers for
-parity, runtime behavior, test quality and verification. Reviewers rotate by
-stage. Resolve blocking findings before pushing commits directly to the
-working branch. See the [contributor guide](doc/source/contributing.md)
-and [manifest checks](rust/voxel-gdext/tests/port_status.rs).
+See the [separate compatibility plan](rust/docs/API_COMPATIBILITY_PLAN.md)
+for class coverage, deferred dependencies and review requirements.
+The previous heading was R9.
 
 ## Delivered milestones
 

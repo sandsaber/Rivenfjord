@@ -289,6 +289,8 @@ func present(frames: Array, clock: float) -> void:
 				get_child(lot+1).visible = false
 			_ruins[lot] = parts
 			_previous = Vector3.INF
+			if record.source >= 0:
+				print("CASTLE CHAIN source=",record.source," panel=",record.panel," target=",lot," tick=",record.hit)
 			print("CASTLE BREAK lot=",lot," tick=",record.hit," panels=",parts.size())
 		for i in record.parts.size():
 			var pose: Transform3D = record.parts[i]
@@ -297,7 +299,7 @@ func present(frames: Array, clock: float) -> void:
 			_ruins[lot][i].transform = pose
 
 
-static func impact_view(camera: Camera3D, explorer, tick: float) -> void:
+static func impact_view(camera: Camera3D, explorer, tick: float, chain := false) -> void:
 	var approach := smoothstep(0.,300.,tick)
 	var fall := smoothstep(245.,394.,tick)
 	var orbit := smoothstep(380.,780.,tick)
@@ -306,6 +308,12 @@ static func impact_view(camera: Camera3D, explorer, tick: float) -> void:
 	eye = eye.lerp(Vector3(10,30,-35),orbit)
 	var focus := Vector3(-41,30,-46).lerp(Vector3(-21,23,-44),approach)
 	focus = focus.lerp(Vector3(-16,7,-45),fall).lerp(Vector3(-17,4,-47),orbit)
+	if chain:
+		var turn := smoothstep(230.,395.,tick)
+		var drift := smoothstep(400.,540.,tick)
+		var pull := smoothstep(525.,780.,tick)
+		eye = eye.lerp(Vector3(1,21,-45.-drift*14.),turn).lerp(Vector3(12,40,-37),pull)
+		focus = focus.lerp(Vector3(-20,7,-48.-drift*10.),turn).lerp(Vector3(-20,7,-51),pull)
 	camera.fov = 59.
 	camera.near = 4.
 	explorer.place(eye,focus)

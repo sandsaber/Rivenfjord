@@ -192,6 +192,7 @@ struct Peer {
     multi: bool,
     drift: bool,
     impact: bool,
+    chain: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -216,6 +217,7 @@ impl Peer {
             multi: false,
             drift: false,
             impact: false,
+            chain: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -306,7 +308,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -526,7 +528,10 @@ impl Session {
         let multi = self.world.as_ref().and_then(World::strikes).is_some();
         let drift = self.world.as_ref().is_some_and(World::drift);
         let impact = self.world.as_ref().is_some_and(|w| w.town.is_some());
-        let expected = if impact {
+        let chain = self.world.as_ref().is_some_and(World::chain);
+        let expected = if chain {
+            "packed7"
+        } else if impact {
             "packed6"
         } else if drift {
             "packed5"
@@ -541,7 +546,7 @@ impl Session {
             || (!editable
                 && matches!(
                     codec.as_deref(),
-                    Some("packed2" | "packed3" | "packed4" | "packed5" | "packed6")
+                    Some("packed2" | "packed3" | "packed4" | "packed5" | "packed6" | "packed7")
                 ))
         {
             p.reject("incompatible castle codec");
@@ -564,6 +569,7 @@ impl Session {
         p.multi = multi;
         p.drift = drift;
         p.impact = impact;
+        p.chain = chain;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
@@ -902,6 +908,33 @@ pub(super) fn serve(
                     if let Some(key) = session.pending_push.take() {
                         if !session.server.push_host(key)? {
                             return Err("lost selected host".into());
+                        }
+                    }
+                    // Use the same input ticks for automated comparisons, independent
+                    // of USB capture latency. Interactive worlds use only player cuts.
+                    if session
+                        .world
+                        .as_ref()
+                        .is_some_and(|w| w.chain() && !w.interactive())
+                    {
+                        let scripted = match tick {
+                            102 => Some((91, 92)),
+                            438 => Some((127, 128)),
+                            _ => None,
+                        };
+                        if let Some((id, member)) = scripted {
+                            let host = Key { id, generation: 1 };
+                            if !session.cuts.iter().any(|c| c.host == host)
+                                && session.owners.iter().any(|o| {
+                                    o.key == host && o.members.iter().any(|m| m.id == member)
+                                })
+                            {
+                                session.cuts.push(Cut {
+                                    peer: 0,
+                                    host,
+                                    member,
+                                });
+                            }
                         }
                     }
                     let mut changed = !session.cuts.is_empty() || session.hits.contains(&true);

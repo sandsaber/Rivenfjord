@@ -214,6 +214,10 @@ impl World {
         Ok(())
     }
 
+    pub fn chain(&self) -> bool {
+        self.town.as_ref().is_some_and(|t| t.chains_enabled())
+    }
+
     pub fn interactive(&self) -> bool {
         self.data.flood.as_ref().is_some_and(|f| f.play)
     }
@@ -289,7 +293,9 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = if self.town.is_some() {
+        self.data.format = if self.chain() {
+            7
+        } else if self.town.is_some() {
             6
         } else if self.drift() {
             5
@@ -377,7 +383,7 @@ impl World {
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let mut server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2..=6 if data.visual.is_empty() => {
+            2..=7 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -386,7 +392,7 @@ impl World {
             _ => return Err("unknown castle generation format".into()),
         };
         if (data.format >= 3) != data.flood.is_some()
-            || (data.format == 6) != data.town.is_some()
+            || (data.format >= 6) != data.town.is_some()
             || (data.format >= 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
             || (data.format >= 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
             || data.world == 0
@@ -411,6 +417,9 @@ impl World {
             .take()
             .map(|s| voxel_jolt::town::Town::restore(&mut server, s))
             .transpose()?;
+        if (data.format == 7) != town.as_ref().is_some_and(|t| t.chains_enabled()) {
+            return Err("mismatched town mode".into());
+        }
         Ok((server, data, room, town))
     }
 
@@ -442,7 +451,8 @@ impl World {
                         .flood
                         .as_ref()
                         .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
-                    || previous_town.is_some() != town.is_some()
+                    || previous_town.as_ref().map(|t| t.chains_enabled())
+                        != town.as_ref().map(|t| t.chains_enabled())
                     || prior.world != data.world
                     || prior.visual_crc != data.visual_crc
                     || prior.initial_hosts != data.initial_hosts
