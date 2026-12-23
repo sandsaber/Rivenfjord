@@ -29,6 +29,7 @@ pub(super) struct Field {
     pages: Arc<[Option<Arc<Page>>]>,
     len: usize,
     solids: usize,
+    pub(super) support: Option<Box<super::support::incremental::Tracker>>,
 }
 
 impl Field {
@@ -46,6 +47,7 @@ impl Field {
             pages: Arc::default(),
             len,
             solids: 0,
+            support: None,
         }
     }
 
@@ -221,6 +223,11 @@ impl Writer<'_> {
             }
         };
         let old = data.sdf[offset];
+        if (old < 0) != (distance < 0) {
+            if let Some(tracker) = &mut self.field.support {
+                tracker.flip(i);
+            }
+        }
         let changed = original != old || data.paint(offset) != 0;
         let differs = original != distance || ink != 0;
         self.field.solids = self.field.solids - usize::from(old < 0) + usize::from(distance < 0);

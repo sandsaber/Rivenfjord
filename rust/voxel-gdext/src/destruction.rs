@@ -154,6 +154,7 @@ struct Output {
     impact_pieces: usize,
     impact_samples: usize,
     embedded_samples: usize,
+    support_ns: i64,
     ground_lod: Option<usize>,
     elapsed_us: i64,
     wait_us: i64,
@@ -171,6 +172,7 @@ impl Output {
             impact_pieces: 0,
             impact_samples: 0,
             embedded_samples: 0,
+            support_ns: 0,
             ground_lod: None,
             elapsed_us: 0,
             wait_us: 0,
@@ -376,6 +378,7 @@ impl RivenVolumeGD {
         let dispatched = self.dispatch(threaded, bytes, move || {
             let mut parts = Vec::new();
             let mut embedded_samples = 0;
+            let mut support_ns = 0;
             let hit = impact.is_some();
             if let Some(request) = impact {
                 parts = match request {
@@ -426,6 +429,7 @@ impl RivenVolumeGD {
             // A hit that took nothing may still free what an earlier
             // rebuild had to leave attached, for want of fragments.
             if support_faces >= 0 && max_fragments > 0 {
+                let begin = Instant::now();
                 let (released, retained) = volume.detach_with_ground(
                     &boxes,
                     SupportConfig {
@@ -437,6 +441,7 @@ impl RivenVolumeGD {
                     },
                     ground.as_ref(),
                 )?;
+                support_ns = begin.elapsed().as_nanos() as i64;
                 parts.extend(released);
                 embedded_samples = retained;
             }
@@ -458,6 +463,7 @@ impl RivenVolumeGD {
             out.impact_pieces = impact_pieces;
             out.impact_samples = impact_samples;
             out.embedded_samples = embedded_samples;
+            out.support_ns = support_ns;
             out.ground_lod = ground.as_ref().map(GroundContact::lod);
             let authored_release = publication
                 .as_ref()
@@ -944,6 +950,19 @@ impl RivenVolumeGD {
         out
     }
 
+    /// Cache anchor paths for repeated edits of this prepared field.
+    #[func]
+    fn set_incremental_support(&mut self, enabled: bool) -> bool {
+        if self.pending.is_some() {
+            return self.fail("volume already busy");
+        }
+        let Some(output) = &mut self.current else {
+            return self.fail("missing field");
+        };
+        output.volume.set_incremental_support(enabled);
+        true
+    }
+
     #[func]
     fn stats(&self) -> VarDictionary {
         let mut out = VarDictionary::new();
@@ -956,6 +975,15 @@ impl RivenVolumeGD {
             out.set("impact_pieces", output.impact_pieces as i64);
             out.set("impact_samples", output.impact_samples as i64);
             out.set("embedded_samples", output.embedded_samples as i64);
+            out.set("support_ns", output.support_ns);
+            if let Some(work) = output.volume.support_work() {
+                out.set("support_cold", work.cold);
+                out.set("support_flips", work.flips as i64);
+                out.set("support_affected", work.affected as i64);
+                out.set("support_checks", work.neighbour_checks as i64);
+                out.set("support_detached", work.detached as i64);
+                out.set("support_bytes", work.parent_bytes as i64);
+            }
             out.set("ground_lod", output.ground_lod.map_or(-1, |lod| lod as i64));
             let cached = output.cached();
             out.set("publication_derivatives", cached.is_some());

@@ -1,0 +1,265 @@
+use std::sync::Arc;
+use voxel_core::destruction::source::SourceMesh;
+use voxel_core::destruction::support::{SupportConfig, NEG_X, NEG_Y, POS_Y};
+use voxel_core::destruction::volume::{Blueprint, Brush, Mode, Operation, Volume};
+use voxel_core::math::{Box3i, Vector3f as V, Vector3i as I};
+
+#[path = "destruction/fixture.rs"]
+mod fixture;
+
+fn block() -> Volume {
+    let source = SourceMesh::new(fixture::cube(V::new(1.5, 2., 1.5))).unwrap();
+    Arc::new(Blueprint::prepare(Arc::new(source), 0.125, 0, false, 1).unwrap())
+        .instance(Mode::Smooth)
+}
+
+fn check(full: &mut Volume, local: &mut Volume, anchors: &[Box3i], config: SupportConfig) -> usize {
+    let a = full.detach(anchors, config).unwrap();
+    let b = local.detach(anchors, config).unwrap();
+    assert_eq!(a.len(), b.len());
+    assert_eq!(full.delta(), local.delta());
+    assert_eq!(full.solid_count(), local.solid_count());
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.delta(), y.delta());
+        assert_eq!(x.solid_count(), y.solid_count());
+    }
+    a.len()
+}
+
+#[test]
+fn sever_repair_reload_and_fork_share_no_mutable_paths() {
+    let mut full = block();
+    let mut local = full.clone();
+    local.set_incremental_support(true);
+    let config = SupportConfig::default();
+    assert_eq!(check(&mut full, &mut local, &[], config), 0);
+    assert!(local.support_work().unwrap().cold);
+    let mut snapshot = local.clone();
+    let intact = snapshot.delta();
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::zero(), Brush::Box(V::new(2., 0.15, 2.)), Operation::Cut)
+            .unwrap();
+    }
+    assert_eq!(check(&mut full, &mut local, &[], config), 1);
+    assert!(local.support_work().unwrap().detached > 0);
+    assert_eq!(snapshot.delta(), intact);
+    assert!(snapshot.detach(&[], config).unwrap().is_empty());
+    assert_eq!(snapshot.support_work().unwrap().affected, 0);
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::zero(), Brush::Sphere(5.), Operation::Restore)
+            .unwrap();
+    }
+    assert_eq!(check(&mut full, &mut local, &[], config), 0);
+    assert_eq!(local.delta(), intact);
+    let mut restored = local.fork_delta(&local.delta()).unwrap();
+    restored.set_incremental_support(true);
+    assert_eq!(check(&mut full, &mut restored, &[], config), 0);
+    assert!(restored.support_work().unwrap().cold);
+}
+
+#[test]
+fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
+    let mut full = block();
+    let mut local = full.clone();
+    local.set_incremental_support(true);
+    let mut seed = 731_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    let anchor = [Box3i::new(I::new(3, 3, 3), I::splat(6))];
+    for step in 0..180 {
+        for _ in 0..1 + next() % 5 {
+            let at = V::new(
+                (next() % 33) as f32 - 16.,
+                (next() % 39) as f32 - 19.,
+                (next() % 31) as f32 - 15.,
+            ) * 0.1;
+            let radius = (next() % 6 + 1) as f32 * 0.12;
+            let op = match next() % 6 {
+                0 => Operation::Build(1),
+                1 => Operation::Restore,
+                _ => Operation::Cut,
+            };
+            let a = full.edit(at, Brush::Sphere(radius), op).unwrap();
+            let b = local.edit(at, Brush::Sphere(radius), op).unwrap();
+            assert_eq!(a, b);
+        }
+        let config = SupportConfig {
+            faces: [NEG_Y, NEG_X, POS_Y, 0][step / 45],
+            max_fragments: step % 5,
+            min_samples: 1 + step % 10,
+            keep_largest: step % 31 == 0,
+            ..Default::default()
+        };
+        let anchors: &[Box3i] = if step % 13 < 5 { &anchor } else { &[] };
+        check(&mut full, &mut local, anchors, config);
+    }
+}
+
+#[test]
+fn reverted_edits_and_rejected_anchors_cannot_poison_the_cache() {
+    let mut v = block();
+    v.set_incremental_support(true);
+    let config = SupportConfig::default();
+    v.detach(&[], config).unwrap();
+    for op in [Operation::Cut, Operation::Restore] {
+        v.edit(V::zero(), Brush::Sphere(0.5), op).unwrap();
+    }
+    assert!(v.detach(&[], config).unwrap().is_empty());
+    assert_eq!(v.support_work().unwrap().neighbour_checks, 0);
+    assert!(v
+        .detach(&[Box3i::new(I::zero(), I::zero())], config)
+        .is_err());
+    assert!(v.detach(&[], config).unwrap().is_empty());
+    assert!(v.support_work().unwrap().cold);
+    v.set_incremental_support(false);
+    assert!(v.support_work().is_none());
+}
+
+// Independent bitset oracle. Only face neighbours (one changed coordinate)
+// connect. Compare every destination after each of 256 initial edit masks.
+fn supported(mask: u8) -> u8 {
+    let mut reached = mask & 0x81;
+    loop {
+        let next = reached
+            | (mask
+                & (((reached & 0x55) << 1)
+                    | ((reached & 0xaa) >> 1)
+                    | ((reached & 0x33) << 2)
+                    | ((reached & 0xcc) >> 2)
+                    | reached.rotate_left(4)));
+        if next == reached {
+            return next;
+        }
+        reached = next;
+    }
+}
+
+#[test]
+fn all_two_cube_masks_with_opposite_corner_anchors() {
+    let source = SourceMesh::new(fixture::cube(V::splat(0.25))).unwrap();
+    let mut empty = Arc::new(Blueprint::prepare(Arc::new(source), 0.25, 1, false, 7).unwrap())
+        .instance(Mode::Cubes);
+    empty
+        .edit(V::zero(), Brush::Sphere(2.), Operation::Cut)
+        .unwrap();
+    assert_eq!(empty.solid_count(), 0);
+    let lo = I::new(3, 3, 3);
+    let cell = |i: u8| lo + I::new((i & 1) as i32, ((i >> 1) & 1) as i32, (i >> 2) as i32);
+    let anchors = [0u8, 7].map(|i| Box3i::new(cell(i), I::splat(1)));
+    let config = SupportConfig {
+        faces: 0,
+        ..Default::default()
+    };
+    empty.set_incremental_support(true);
+    let change = |v: &mut Volume, mask: u8| {
+        for i in 0..8 {
+            let at = cell(i);
+            let add = mask & (1 << i) != 0;
+            if add != (v.signed_sample(at).unwrap() < 0) {
+                let p = v.origin() + V::new(at.x as f32, at.y as f32, at.z as f32) * 0.25;
+                v.edit(
+                    p,
+                    Brush::Sphere(0.02),
+                    if add {
+                        Operation::Build(1)
+                    } else {
+                        Operation::Cut
+                    },
+                )
+                .unwrap();
+            }
+        }
+    };
+    for from in 0..=u8::MAX {
+        let mut start = empty.clone();
+        change(&mut start, from);
+        start.detach(&anchors, config).unwrap();
+        assert_eq!(start.solid_count(), supported(from).count_ones() as usize);
+        for to in 0..=u8::MAX {
+            let mut v = start.clone();
+            change(&mut v, to);
+            let released = v.detach(&anchors, config).unwrap();
+            let retained = (0..8).fold(0u8, |mask, i| {
+                mask | (u8::from(v.signed_sample(cell(i)).unwrap() < 0) << i)
+            });
+            assert_eq!(retained, supported(to), "from {from} to {to}");
+            assert_eq!(
+                v.solid_count() + released.iter().map(Volume::solid_count).sum::<usize>(),
+                to.count_ones() as usize
+            );
+        }
+    }
+}
+
+#[test]
+fn journal_overflow_rebuilds_instead_of_dropping_an_edit() {
+    let mut v = block();
+    v.set_incremental_support(true);
+    let c = SupportConfig::default();
+    v.detach(&[], c).unwrap();
+    for _ in 0..3 {
+        v.edit(V::zero(), Brush::Sphere(5.), Operation::Cut)
+            .unwrap();
+        v.edit(V::zero(), Brush::Sphere(5.), Operation::Restore)
+            .unwrap();
+    }
+    assert!(v.detach(&[], c).unwrap().is_empty());
+    assert!(v.support_work().unwrap().cold);
+}
+
+// Leave a narrow path around the cut. Many parents disappear even though
+// the whole upper block remains connected. This is a bad case for repair.
+#[test]
+#[ignore = "manual timing, run in release without other CPU workloads"]
+fn wide_cut_with_an_alternate_path() {
+    use std::time::Instant;
+    let mut full = block();
+    let mut local = full.clone();
+    local.set_incremental_support(true);
+    let config = SupportConfig::default();
+    assert_eq!(check(&mut full, &mut local, &[], config), 0);
+    let mut samples = [Vec::new(), Vec::new()];
+    let mut affected = 0;
+    for run in 0..32 {
+        let mut results = [Vec::new(), Vec::new()];
+        for slot in [run % 2, 1 - run % 2] {
+            let mut field = if slot == 0 {
+                full.clone()
+            } else {
+                local.clone()
+            };
+            field
+                .edit(
+                    V::new(0., -1.5, 0.),
+                    Brush::Box(V::new(1.34, 0.13, 2.1)),
+                    Operation::Cut,
+                )
+                .unwrap();
+            let start = Instant::now();
+            let fragments = field.detach(&[], config).unwrap();
+            samples[slot].push(start.elapsed().as_nanos());
+            assert!(fragments.is_empty());
+            if let Some(stats) = field.support_work() {
+                affected = stats.affected;
+            }
+            results[slot] = field.delta();
+        }
+        assert_eq!(results[0], results[1]);
+    }
+    assert!(affected > full.solid_count() / 2);
+    let medians = samples.map(|mut times| {
+        times.sort_unstable();
+        (times[15] + times[16]) / 2
+    });
+    println!(
+        "grid={} solids={} affected={affected} full_ns={} repair_ns={}",
+        full.size().volume_u64(),
+        full.solid_count(),
+        medians[0],
+        medians[1]
+    );
+}

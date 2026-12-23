@@ -118,6 +118,11 @@ lets players remove the ground-floor walls of a building and drop its upper
 storeys as one body. The town experiments remain opt-in. The separate
 [voxel flow study](rust/docs/VOXEL_FLOW_STUDY.md) compares discharge kernels
 using the seven cellar openings.
+
+The [research notes](research/README.md) track experiments independently
+of gameplay stages. [R&D 1](research/rd01-support/README.md) measures
+when cached anchor paths pay for themselves on a destructible tower.
+
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

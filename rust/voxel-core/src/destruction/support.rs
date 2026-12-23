@@ -3,9 +3,11 @@
 //! changes to the parent, or defer the entire operation when physics is full.
 
 mod graph;
+pub(super) mod incremental;
 pub use graph::{
     joint_components, support_graph, SupportGraph, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
 };
+pub use incremental::SupportWork;
 
 use crate::math::{Box3i, Vector3f, Vector3i};
 use std::cmp::Reverse;
@@ -175,6 +177,24 @@ pub(super) fn analyze_occupancy_impl(
     ground: Option<&super::ground::GroundContact>,
     occupancy: impl FnOnce() -> Vec<u8>,
 ) -> Result<(SupportReport, Vec<u8>), SupportError> {
+    validate(size, len, anchors, config)?;
+    flood(
+        size,
+        anchors,
+        config,
+        separate_macro_islands,
+        ground,
+        occupancy(),
+        None,
+    )
+}
+
+fn validate(
+    size: Vector3i,
+    len: usize,
+    anchors: &[Box3i],
+    config: SupportConfig,
+) -> Result<(), SupportError> {
     if size.x <= 0
         || size.y <= 0
         || size.z <= 0
@@ -197,14 +217,35 @@ pub(super) fn analyze_occupancy_impl(
         return Err(SupportError::InvalidAnchors);
     }
 
-    let mut unvisited = occupancy();
-    debug_assert_eq!(unvisited.len(), len);
+    Ok(())
+}
+
+// The incremental path already knows the exact unsupported set. Reuse
+// the same run order, fragment budgets and centroid calculations.
+fn flood(
+    size: Vector3i,
+    anchors: &[Box3i],
+    config: SupportConfig,
+    separate_macro_islands: bool,
+    ground: Option<&super::ground::GroundContact>,
+    mut unvisited: Vec<u8>,
+    seeds: Option<&[u32]>,
+) -> Result<(SupportReport, Vec<u8>), SupportError> {
+    let len = unvisited.len();
+    let mut candidates = seeds.unwrap_or_default().iter();
     let mut runs = Vec::new();
     let mut islands = Vec::new();
     let mut retained_samples = 0;
     let mut seed = 0;
     loop {
-        seed = skip_same(&unvisited, seed, len as u32, 0);
+        seed = if seeds.is_some() {
+            let Some(&next) = candidates.find(|&&i| unvisited[i as usize] != 0) else {
+                break;
+            };
+            next
+        } else {
+            skip_same(&unvisited, seed, len as u32, 0)
+        };
         if seed == len as u32 {
             break;
         }

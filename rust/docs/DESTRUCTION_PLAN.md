@@ -305,6 +305,13 @@ The [voxel flow study](VOXEL_FLOW_STUDY.md) proposes a separate experiment
 on changing columns, local support and connected cellars. See also the
 [engine study](AFTER_THE_HARBOUR.md) for bond stress and snapshot encoding.
 
+### Independent research
+
+[R&D 1](../../research/rd01-support/README.md) compares a full support
+scan with incremental repair on the same tower. Keep the index opt-in.
+Test a bounded repair against the wide cut that invalidates most paths
+before enabling it for more structures.
+
 ### Other open checks
 
 The three targets each break once. Before supporting repeat hits on the

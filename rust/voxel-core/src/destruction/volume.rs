@@ -665,6 +665,20 @@ impl Volume {
         }
         Ok(changed)
     }
+    /// Optional per-instance acceleration for repeated anchored edits.
+    /// A snapshot shares its parent pages until either branch changes.
+    pub fn set_incremental_support(&mut self, enabled: bool) {
+        if enabled {
+            self.field.support.get_or_insert_with(Default::default);
+        } else {
+            self.field.support = None;
+        }
+    }
+
+    pub fn support_work(&self) -> Option<super::support::SupportWork> {
+        self.field.support.as_ref().map(|t| t.work)
+    }
+
     /// Extract unsupported islands into tight grids in the same model frame.
     /// Each child preserves source UV projection and can be edited again.
     pub fn detach(
@@ -696,6 +710,20 @@ impl Volume {
             self.base.padding
         };
         config.keep_largest |= self.fragment;
+        if let Some(mut tracker) = self.field.support.take() {
+            if ground.is_none() && !config.keep_largest && config.max_fragments > 0 {
+                // Extraction mutates the field. The tracker has already removed
+                // these islands, so keep it outside the writer until commit.
+                let result = tracker.detach(self, anchors, config);
+                if result.is_err() {
+                    tracker.reset();
+                }
+                self.field.support = Some(tracker);
+                return result.map(|parts| (parts, 0));
+            }
+            tracker.reset();
+            self.field.support = Some(tracker);
+        }
         let (mut report, mut membership) = analyze_occupancy_impl(
             self.size,
             self.size.volume_u64() as usize,

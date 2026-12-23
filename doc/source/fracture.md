@@ -763,6 +763,29 @@ steps. A single native call can still exceed the budget. A staged batch
 enables all its prepared bodies together. A body
 the game frees on its own leaves its batch and the pool with it.
 
+### Reuse anchor paths across edits
+
+For repeated cuts and repairs on a static object, call
+`volume.set_incremental_support(true)` on a prepared, idle `RivenVolume`.
+Check the return value. The method fails while a job is pending or the
+field is missing. It defaults to off. Pass `false` to discard the index.
+
+The first anchored rebuild stores one byte per grid sample, including
+air, plus page and queue overhead. Later rebuilds follow the paths that
+lost support and test new connections. Changed anchor boxes or faces
+force a fresh index. Large cuts can cost more than a full scan.
+Moving fragments that keep the largest component and objects with
+terrain contact use the existing full scan. Saves omit the index.
+Enable it again on a newly loaded volume.
+
+After a support pass, `stats().support_ns` includes fragment extraction.
+For the incremental path, `support_bytes` gives the logical index size
+and `support_cold` identifies an index build. A warm pass reports net
+occupancy changes in `support_flips`, the size of the repair region in
+`support_affected`, neighbour visits in `support_checks` and unsupported
+samples in `support_detached`. Neighbour visits include repeated checks
+and cells beyond the repair region.
+
 ### Stage publication work
 
 If a structure already uses `RivenVolume.contact_source(mesh, scale, pitch)`,
