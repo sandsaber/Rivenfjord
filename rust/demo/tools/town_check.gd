@@ -89,12 +89,32 @@ func _impact(town: Town) -> void:
 			check(count == 126-int(broken),"batched house visibility")
 
 
+# Count the actual triangles at walking height. An offset sample avoids the
+# diagonal shared by the two triangles making up each rectangular cap.
+func _check_paving(mesh: ArrayMesh, sample: Vector3, location: String) -> void:
+	var faces := mesh.get_faces()
+	var point := Vector2(sample.x,sample.z)
+	var hits := 0
+	for i in range(0,faces.size(),3):
+		var a := faces[i]
+		var b := faces[i+1]
+		var c := faces[i+2]
+		if absf(a.y-sample.y) > .001 or absf(b.y-sample.y) > .001 or absf(c.y-sample.y) > .001:
+			continue
+		if Geometry2D.point_is_inside_triangle(point,Vector2(a.x,a.z),Vector2(b.x,b.z),Vector2(c.x,c.z)):
+			hits += 1
+	check(hits == 1,location+" has "+str(hits)+" overlapping paving faces")
+
+
 func _initialize() -> void:
 	_member_mesh()
 	var field := VoxelGeneratorFjord.new()
 	field.seed = 731
 	var reference := Town.new()
 	var full := reference.build(field,false,false)
+	var streets: ArrayMesh = reference.get_child(0).mesh
+	_check_paving(streets,Vector3(-16.3,2.15,-61.1),"quay")
+	_check_paving(streets,reference._lots.values()[0]+Vector3(3.2,0,1.1),"terrace")
 	var plan := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://../voxel-jolt/src/town_sites.json"))
 	check(plan.strip_edges().to_utf8_buffer() == reference.plan_bytes(),"outdated Jolt layout")
 	check(full.houses > 100 and full.groups == full.houses+1,"full house count")

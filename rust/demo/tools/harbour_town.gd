@@ -6,6 +6,9 @@ const TYPES := 12
 const STEP := 9
 const ORIGIN := Vector2i(-133,-122)
 const UP := Vector3.UP
+const TERRACE_CAP := .18
+const QUAY_CAP := .34
+const QUAY_LIP := .12
 var _lots := {}
 var _poses: Array[Transform3D] = []
 var _kinds := PackedInt32Array()
@@ -70,20 +73,22 @@ func _terraces(field: VoxelGeneratorFjord) -> void:
 			var base := floorf(low)-3.
 			var p := Vector3(x,top,z)
 			_lots[key] = p
-			_street.box(p-UP*((top-base)*.5),Vector3(8.96,top-base,8.96),Art.STONE.darkened(.13))
-			_street.box(p-UP*.09,Vector3(9.,.18,9.),Color("b69b7a"))
+			# Only the paving reaches the walking plane. Coplanar stone flickers
+			# through the lighter cap as the camera moves.
+			var height := top-base-TERRACE_CAP
+			_street.box(p-UP*(TERRACE_CAP+height*.5),Vector3(8.96,height,8.96),Art.STONE.darkened(.13))
+			_street.box(p-UP*(TERRACE_CAP*.5),Vector3(9.,TERRACE_CAP,9.),Color("b69b7a"))
 			# Pale coping and buttresses break up the downhill retaining walls.
 			for side in [-1,1]:
 				for axis in [Vector3.RIGHT,Vector3.BACK]:
 					var normal: Vector3 = side*axis
 					var outside := p+normal*4.5
 					if field.height_at(outside.x,outside.z) < top-2.:
-						var height := top-base
 						if field.height_at(outside.x,outside.z) < top-4.:
 							_street.arcade(outside,normal)
 						for corner in [-1,1]:
 							var offset: Vector3 = normal.cross(UP)*(corner*3.84)
-							_street.box(outside+offset-UP*(height*.5),Vector3(.43,height,.43),Color("74696a"))
+							_street.box(outside+offset-UP*(TERRACE_CAP+height*.5),Vector3(.43,height,.43),Color("74696a"))
 						_street.box(outside-UP*.46,Vector3(8.9,.3,8.9)-normal.abs()*8.6,Art.LIME)
 			if site in [Vector2i(-124,-59),Vector2i(-61,4),Vector2i(-97,-95)]:
 				towers += 1
@@ -110,9 +115,9 @@ func _terraces(field: VoxelGeneratorFjord) -> void:
 				_street.box(landing+UP*.23,Vector3(8.,.46,8.)-direction.abs()*7.68,Art.LIME)
 			else:
 				for i in 4:
-					var height := absf(rise)*(i+1)*.2
-					_street.box(landing-direction*(1.125-.31*i)-UP*(absf(rise)-height*.5),
-						Vector3(1.7,height,1.7)-direction.abs()*1.38,Art.STONE)
+					var step_height := absf(rise)*(i+1)*.2
+					_street.box(landing-direction*(1.125-.31*i)-UP*(absf(rise)-step_height*.5),
+						Vector3(1.7,step_height,1.7)-direction.abs()*1.38,Art.STONE)
 
 
 func _market(p: Vector3) -> void:
@@ -128,8 +133,9 @@ func _market(p: Vector3) -> void:
 
 
 func _quay(x: float, z: float, width: float, length: float, height: float) -> void:
-	_street.box(Vector3(x,(height-4.)*.5,z),Vector3(width,height+4.,length),Art.STONE.darkened(.26))
-	_street.box(Vector3(x,height-.17,z),Vector3(width+.24,.34,length+.24),Art.LIME)
+	var stone_top := height-QUAY_CAP
+	_street.box(Vector3(x,(stone_top-4.)*.5,z),Vector3(width,stone_top+4.,length),Art.STONE.darkened(.26))
+	_street.box(Vector3(x,height-QUAY_CAP*.5,z),Vector3(width+2.*QUAY_LIP,QUAY_CAP,length),Art.LIME)
 	for side in [-1,1]:
 		for i in range(0,int(length),4):
 			_street.box(Vector3(x+side*width*.5,height*.5,z-length*.5+i+.65),Vector3(.4,height+1.,.4),Art.BEAM)
@@ -157,7 +163,7 @@ func _harbour() -> void:
 	# Crossings stop at the edge of each quay.
 	for x in [-11.5,5.5]:
 		for z in [-68.,-39.]:
-			_street.box(Vector3(x,1.92,z),Vector3(6.,.46,3.2),Art.OAK)
+			_street.box(Vector3(x,1.92,z),Vector3(6.-2.*QUAY_LIP,.46,3.2),Art.OAK)
 			for side in [-1,1]:
 				_street.box(Vector3(x,2.59,z+1.5*side),Vector3(6.,.82,.15),Art.BEAM)
 	_quay(-11.,-86.,26.,12.,6.15)
