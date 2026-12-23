@@ -413,6 +413,21 @@ impl ClipboxCoordinator {
         self.apply_prepared(prepared)
     }
 
+    /// Reconcile completed uploads against the last committed demand, even
+    /// if new distance settings are waiting for loading to resume.
+    pub(super) fn prepare_unchanged(&self) -> PreparedCoordinatorUpdate {
+        PreparedCoordinatorUpdate {
+            base: self.state.clone(),
+            next: self.state.clone(),
+            delta: ResidentDemandDelta {
+                revision: self.state.revision,
+                changes: Vec::new(),
+            },
+            #[cfg(test)]
+            work: CoordinatorWorkCounters::default(),
+        }
+    }
+
     pub(super) fn prepare_update(
         &self,
         viewers: &[ClipboxViewerUpdate],
@@ -430,16 +445,7 @@ impl ClipboxCoordinator {
         // replayable because base and next have the same identity.
         let settings_changed = self.state.applied_settings != Some(self.settings);
         if !settings_changed && self.is_exact_viewer_snapshot(viewers) {
-            return Ok(PreparedCoordinatorUpdate {
-                base: self.state.clone(),
-                next: self.state.clone(),
-                delta: ResidentDemandDelta {
-                    revision: self.state.revision,
-                    changes: Vec::new(),
-                },
-                #[cfg(test)]
-                work: CoordinatorWorkCounters::default(),
-            });
+            return Ok(self.prepare_unchanged());
         }
 
         let mut accumulator = TransitionAccumulator::default();

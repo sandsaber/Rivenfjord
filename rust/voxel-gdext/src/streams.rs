@@ -1105,7 +1105,14 @@ impl VoxelStreamRegionFiles {
 
     #[func]
     fn set_sector_size(&mut self, size: i32) {
-        self.sector_size_value = size.max(1);
+        if !(1..=i32::from(u16::MAX)).contains(&size) {
+            godot_error!(
+                "VoxelStreamRegionFiles: {}",
+                RegionFilesSettingsError::SectorSize(size)
+            );
+            return;
+        }
+        self.sector_size_value = size;
     }
 }
 

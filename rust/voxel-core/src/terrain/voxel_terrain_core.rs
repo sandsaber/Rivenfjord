@@ -11967,26 +11967,34 @@ impl VoxelTerrainCore {
                     entry.physical_request = Some(request);
                     entry.retry_count = 0;
                 }
-                entry.request_state = LoadRequestState::InFlight;
-                let request = entry
-                    .physical_request
-                    .as_ref()
-                    .expect("queued variable load retained its validated request")
-                    .clone();
-                scheduled_tasks.push(ScheduledTask::new(
-                    Box::new(
-                        LoadBlockForTerrainTask::new(
-                            shadow.location.position,
-                            shadow.location.lod_index,
-                            entry.request_generation,
-                            self.data.clone(),
-                            self.stream.clone(),
-                        )
-                        .with_resident_world(self.resident_world)
-                        .with_request_control(request.tag, request.cancellation),
-                    ),
-                    TaskLane::Parallel,
-                ));
+                if self.automatic_loading_enabled && !self.shutdown_in_progress {
+                    entry.request_state = LoadRequestState::InFlight;
+                    let request = entry
+                        .physical_request
+                        .as_ref()
+                        .expect("queued variable load retained its validated request")
+                        .clone();
+                    scheduled_tasks.push(ScheduledTask::new(
+                        Box::new(
+                            LoadBlockForTerrainTask::new(
+                                shadow.location.position,
+                                shadow.location.lod_index,
+                                entry.request_generation,
+                                self.data.clone(),
+                                self.stream.clone(),
+                            )
+                            .with_resident_world(self.resident_world)
+                            .with_request_control(request.tag, request.cancellation),
+                        ),
+                        TaskLane::Parallel,
+                    ));
+                } else {
+                    entry.request_state = LoadRequestState::Queued;
+                    next_pending_load[lod]
+                        .try_reserve(1)
+                        .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
+                    next_pending_load[lod].push(shadow.location.position);
+                }
                 self.end_phase(started, Phase::RequestBlocksToLoad);
             }
             let expected_generation = shadow
@@ -12076,7 +12084,7 @@ impl VoxelTerrainCore {
                 entry.request_generation = generation;
                 entry.physical_request = Some(request);
             }
-            if !data_ready {
+            if !data_ready || !self.automatic_loading_enabled || self.shutdown_in_progress {
                 entry.is_in_update_list = true;
                 next_pending_mesh[lod].push(shadow.location.position_in_blocks);
                 continue;
@@ -12879,6 +12887,11 @@ impl VoxelTerrainCore {
         // A paused terrain still drains completions and saves. Never publish
         // new in-flight requests whose tasks would then have to be discarded.
         if !dispatch_tasks {
+            if !self.shutdown_in_progress {
+                if let Some(plan) = self.paused_upload_plan()? {
+                    self.commit_variable_plan(plan)?;
+                }
+            }
             return self.dispatch_variable_work();
         }
 

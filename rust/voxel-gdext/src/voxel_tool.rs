@@ -22,7 +22,7 @@ use voxel_core::edition::voxel_tool::{
 };
 use voxel_core::edition::voxel_tool::{raycast_sdf, raycast_world, RaycastTarget, SdfRayHit};
 use voxel_core::edition::voxel_tool_terrain::{
-    run_blocky_random_tick, ToolRandom, VoxelTerrainToolAccess,
+    BlockyRandomTicks, ToolRandom, VoxelTerrainToolAccess,
 };
 use voxel_core::math::vector3::math as v3;
 use voxel_core::math::{Basis3f, Box3i, Color, Transform3f, Vector3f, Vector3i, Vector4i};
@@ -276,6 +276,32 @@ fn core_area(area: Aabb) -> Box3i {
             max.z.ceil() as i32,
         ),
     )
+}
+
+// Reject invalid bounds before the float casts or the integer subtraction
+// in Box3i::from_min_max can saturate or overflow.
+fn tick_area(area: Aabb) -> Option<Box3i> {
+    let a = area.position;
+    let b = area.end();
+    if !area.is_finite()
+        || !b.is_finite()
+        || area.size.x < 0.
+        || area.size.y < 0.
+        || area.size.z < 0.
+    {
+        return None;
+    }
+    for (lo, hi) in [(a.x, b.x), (a.y, b.y), (a.z, b.z)] {
+        let start = f64::from(lo.floor());
+        let end = f64::from(hi.ceil());
+        if start < f64::from(i32::MIN)
+            || end > f64::from(i32::MAX)
+            || end - start > f64::from(i32::MAX)
+        {
+            return None;
+        }
+    }
+    Some(core_area(area))
 }
 
 fn to_core_vec3i(v: Vector3iGd) -> Vector3i {
@@ -952,9 +978,9 @@ macro_rules! terrain_only_funcs {
             /// `callback(position: Vector3i, value: int)` on those whose model
             /// is `random_tickable` and whose `tags_mask` intersects
             /// `tags_mask`. Only works with `VoxelMesherBlocky` and a library.
-            #[func]
+            #[func(gd_self)]
             fn run_blocky_random_tick(
-                &mut self,
+                mut this: Gd<Self>,
                 area: Aabb,
                 voxel_count: i32,
                 callback: Callable,
@@ -965,48 +991,56 @@ macro_rules! terrain_only_funcs {
                     godot_error!("VoxelTool.run_blocky_random_tick: callback is null");
                     return;
                 }
-                let context = match self.blocky_context() {
+                let Some(area) = tick_area(area) else {
+                    report_input_error(ToolInputError::InvalidAreaSize);
+                    return;
+                };
+                let (block_size, library) = match this.bind_mut().blocky_context() {
                     Ok(context) => context,
                     Err(error) => {
                         report_binding_error(error);
                         return;
                     }
                 };
-                let (block_size, library) = context;
-                let mut random = ToolRandom::randomized();
-                self.run_tool(|ops| {
-                    let area = core_area(area);
-                    let result = run_blocky_random_tick(
-                        ops.access(),
-                        area,
-                        block_size,
-                        &library,
-                        &mut random,
-                        voxel_count,
-                        batch_count,
-                        tags_mask as u32,
-                        |position, value| {
-                            let args = varray![
-                                Vector3iGd::new(position.x, position.y, position.z),
-                                i64::try_from(value).unwrap_or(i64::MAX)
-                            ];
-                            match callback.callv(&args).try_to::<bool>() {
-                                Ok(keep_going) => keep_going,
-                                // The return value is irrelevant, but a failed
-                                // call is reported and stops the tick.
-                                Err(error) => {
-                                    godot_error!(
-                                        "VoxelTool.run_blocky_random_tick: callback failed at {position:?}: {error}"
-                                    );
-                                    false
-                                }
-                            }
-                        },
-                    );
-                    if let Err(error) = result {
+                let mut ticks = match BlockyRandomTicks::new(area, block_size, voxel_count, batch_count) {
+                    Ok(ticks) => ticks,
+                    Err(error) => {
                         report_input_error(error);
+                        return;
                     }
-                });
+                };
+                let mut random = ToolRandom::randomized();
+                while ticks.has_next() {
+                    // Neither the tool nor its terrain may stay bound across callv.
+                    let batch = this.bind_mut().with_tool_ops(|ops| {
+                        ticks.read_batch(ops.access(), &library, &mut random, tags_mask as u32)
+                    });
+                    let picks = match batch {
+                        Ok(Ok(picks)) => picks,
+                        Ok(Err(error)) => {
+                            report_input_error(error);
+                            return;
+                        }
+                        Err(error) => {
+                            report_binding_error(error);
+                            return;
+                        }
+                    };
+                    for (position, value) in picks {
+                        let args = varray![
+                            Vector3iGd::new(position.x, position.y, position.z),
+                            i64::try_from(value).unwrap_or(i64::MAX)
+                        ];
+                        match callback.callv(&args).try_to::<bool>() {
+                            Ok(true) => {}
+                            Ok(false) => return,
+                            Err(error) => {
+                                godot_error!("VoxelTool.run_blocky_random_tick: callback failed at {position:?}: {error}");
+                                return;
+                            }
+                        }
+                    }
+                }
             }
         });
     };

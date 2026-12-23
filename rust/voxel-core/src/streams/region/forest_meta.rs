@@ -58,7 +58,7 @@ impl RegionForestMeta {
         Self {
             block_size_po2: block_size_po2.clamp(1, 8),
             region_size_po2: region_size_po2(region_size),
-            sector_size: sector_size.max(1),
+            sector_size,
             ..Self::default()
         }
     }

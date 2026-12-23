@@ -637,7 +637,6 @@ impl RegionFilesStream {
         block_size_po2: u8,
     ) -> Self {
         let region_size = region_size.clamp(1, 255);
-        let sector_size = sector_size.max(1);
         let block_size_po2 = block_size_po2.clamp(1, 8);
         let directory = normalize_directory(directory);
         let forest = forest_lock(directory.clone());
@@ -835,6 +834,13 @@ impl RegionFilesStream {
         new_block_size_po2: u8,
         block_checksums: bool,
     ) -> Result<u32, VoxelStreamError> {
+        // Reject unrepresentable layouts before acquiring a writer or
+        // creating the destination, including for an empty source.
+        if !(1..=u32::from(u16::MAX)).contains(&new_sector_size) {
+            return Err(VoxelStreamError::BlockFormatMismatch(
+                "sector_size must fit a positive u16".into(),
+            ));
+        }
         let source = normalize_directory(source);
         let destination = normalize_directory(destination);
         // A nested layout is read from `regions/`, which may be open as a
@@ -2020,7 +2026,7 @@ mod tests {
     #[test]
     fn invalid_wire_layout_cannot_poison_a_world() {
         let dir = TestDir::new();
-        for (edge, sector) in [(256, 512), (16, 65536), (16, 1)] {
+        for (edge, sector) in [(256, 512), (16, 65536), (16, 1), (16, 0)] {
             let stream = RegionFilesStream::with_settings(dir.path().to_owned(), edge, sector);
             assert!(save(&stream, Vector3i::zero(), 0, &sample_block(7)).is_err());
             assert!(!dir.path().join("meta.vxrm").exists());
@@ -2421,6 +2427,26 @@ mod tests {
             Some(&crate::storage::MetadataValue::Text("maple".into()))
         );
         assert_eq!(loaded.get_voxel(1, 2, 3, ChannelId::Type.index()), 41);
+    }
+
+    #[test]
+    fn invalid_conversion_leaves_no_destination() {
+        let src = TestDir::new();
+        let parent = TestDir::new();
+        let dest = parent.path().join("converted");
+        for sector in [0, u32::from(u16::MAX) + 1] {
+            for checksums in [false, true] {
+                assert!(RegionFilesStream::convert_directory(
+                    src.path().to_owned(),
+                    dest.clone(),
+                    16,
+                    sector,
+                    checksums
+                )
+                .is_err());
+                assert!(!dest.exists());
+            }
+        }
     }
 
     #[test]

@@ -1255,6 +1255,27 @@ func _exercise_blocky_terrain() -> void:
 	tool.run_blocky_random_tick(tick_area, 3000, stop_at_first, 1, 0xffffffff)
 	_ok(stopped[0] == 1, "returning false from the callback stops the tick")
 
+	# Each batch releases its terrain and tool before calling the script.
+	var point := Vector3i(7, 7, 7)
+	var single := AABB(Vector3(point), Vector3.ONE)
+	var calls := [0, 0]
+	var nested := func(pos: Vector3i, value: int) -> bool:
+		calls[1] += 1
+		_ok(tool.get_voxel(pos) == value, "nested tick can read through the same tool")
+		tool.set_voxel(pos, 1)
+		return true
+	var outer := func(pos: Vector3i, value: int) -> bool:
+		calls[0] += 1
+		_ok(tool.get_voxel(pos) == value, "tick can re-enter its own tool")
+		tool.run_blocky_random_tick(single, 1, nested, 1, 1)
+		return true
+	tool.run_blocky_random_tick(single, 2, outer, 1, 1)
+	_ok(calls == [1, 1] and tool.get_voxel(point) == 1, "the next batch sees the nested edit")
+	for x in [-3.0e9, 3.0e9, -INF, INF, NAN]:
+		tool.run_blocky_random_tick(AABB(Vector3(x, 0, 0), Vector3.ONE), 1, nested, 1, 1)
+	tool.run_blocky_random_tick(AABB(Vector3(-2e9, 0, 0), Vector3(4e9, 1, 1)), 1, nested, 1, 1)
+	_ok(calls == [1, 1], "invalid tick areas dispatch no callbacks")
+
 	# A* walks on blocky terrain: a floor with a one-voxel wall across it.
 	tool.value = 1
 	tool.do_box(Vector3i(-6, 5, -6), Vector3i(6, 5, 6))

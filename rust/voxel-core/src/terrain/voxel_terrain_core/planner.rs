@@ -185,9 +185,7 @@ impl VoxelTerrainCore {
         self.planner.is_some()
     }
 
-    /// Reconcile all mesh exits and release existing coverage holds against
-    /// the old grid. Storage residency is independent from this reset.
-    pub(super) fn mesh_reset_plan(&self) -> ResultPlan {
+    fn committed_viewers(&self) -> Result<Vec<ClipboxViewerUpdate>, VoxelTerrainRuntimeError> {
         let mut viewers = Vec::new();
         viewers
             .try_reserve_exact(self.paired_viewers.len())
@@ -205,6 +203,35 @@ impl VoxelTerrainCore {
                 demand: state.demand,
             });
         }
+        Ok(viewers)
+    }
+
+    /// During a pause the owner may publish completed meshes, but cannot
+    /// adopt a worker's pending viewer movement or changed distances.
+    pub(super) fn paused_upload_plan(&mut self) -> Result<Option<Plan>, VoxelTerrainRuntimeError> {
+        // A ready worker result describes the pre-pause viewer snapshot.
+        // Its inputs remain on the owner until commit. Discard the result
+        // without blocking and let resume plan from the current demand.
+        if let Some(worker) = self.planner.as_mut().filter(|worker| worker.pending) {
+            if worker.result().is_err() {
+                self.planner = None;
+            }
+        }
+        let Some(runtime) = &self.variable_lod else {
+            return Ok(None);
+        };
+        if runtime.pending_mesh_acceptances.is_empty() {
+            return Ok(None);
+        }
+        let request = self.plan_request(self.committed_viewers()?)?;
+        let update = request.coordinator.prepare_unchanged();
+        request.prepare_update(update).map(Some)
+    }
+
+    /// Reconcile all mesh exits and release existing coverage holds against
+    /// the old grid. Storage residency is independent from this reset.
+    pub(super) fn mesh_reset_plan(&self) -> ResultPlan {
+        let viewers = self.committed_viewers()?;
         let runtime = self.variable_lod.as_ref().expect("variable mesh grid");
         let update = runtime.coordinator.prepare_mesh_reset()?;
         // Never install a pending upload while retiring its grid. The queue
@@ -308,7 +335,9 @@ impl VoxelTerrainCore {
         let Some(coverage) = &plan.coverage else {
             return true;
         };
-        if coverage.preview.revalidate_for(&runtime.coverage).is_err() {
+        if plan.consumed > runtime.pending_mesh_acceptances.len()
+            || coverage.preview.revalidate_for(&runtime.coverage).is_err()
+        {
             return false;
         }
         // New mesh completions append to the queue. A newer upload can

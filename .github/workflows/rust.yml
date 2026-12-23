@@ -178,10 +178,12 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Only the command-line tools and the pinned NDK are needed.
+          packages: ''
 
       - name: Install Android NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager --install "ndk;${ANDROID_NDK_VERSION}"
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
           echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"

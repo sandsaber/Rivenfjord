@@ -30,6 +30,90 @@ pub(super) fn tick(core: &mut VoxelTerrainCore) {
 }
 
 #[test]
+fn paused_loading_publishes_completed_meshes_without_moving_the_clipboxes() {
+    for threaded in [false, true] {
+        let mut core = generated_core();
+        let mut view = viewer();
+        view.demand.collisions = true;
+        // Submit loads, then submit their meshes. Leave the uploads for the paused tick.
+        for _ in 0..2 {
+            core.try_process(&[view]).unwrap();
+            core.wait_for_pending_tasks();
+        }
+        let boxes = core
+            .variable_lod
+            .as_ref()
+            .unwrap()
+            .coordinator
+            .viewer_mesh_boxes();
+        core.set_threaded_update_enabled(threaded).unwrap();
+        core.automatic_loading_enabled = false;
+        view.world_position_voxels = Vector3i::splat(96);
+        let mut settings = core.variable_lod_settings().unwrap();
+        settings.secondary_distance_voxels = 32;
+        core.try_reconfigure_variable_clipboxes(settings).unwrap();
+        let events = core.try_process(&[view]).unwrap();
+        assert!(events.iter().any(|e| e.mesh_descriptor().is_some()));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, VoxelTerrainEvent::RenderTopologyChanged(_))));
+        let snap = core.debug_snapshot();
+        assert!(snap.mesh_blocks.iter().any(|m| m.visual_active));
+        assert!(snap.mesh_blocks.iter().any(|m| m.collision_active));
+        assert_eq!(
+            core.variable_lod
+                .as_ref()
+                .unwrap()
+                .coordinator
+                .viewer_mesh_boxes(),
+            boxes
+        );
+        assert!(core.try_process(&[view]).unwrap().is_empty());
+        assert_eq!(core.pending_task_count(), 0);
+        core.automatic_loading_enabled = true;
+        for _ in 0..12 {
+            core.try_process(&[view]).unwrap();
+            core.wait_for_pending_tasks();
+        }
+        assert_ne!(
+            core.variable_lod
+                .as_ref()
+                .unwrap()
+                .coordinator
+                .viewer_mesh_boxes(),
+            boxes
+        );
+        assert_eq!(core.pending_task_count(), 0);
+    }
+}
+
+#[test]
+fn pause_retires_a_ready_worker_plan_without_replaying_its_uploads() {
+    let mut core = generated_core();
+    core.set_threaded_update_enabled(true).unwrap();
+    // A worker has prepared the upload prefix, but the owner has not applied it.
+    for _ in 0..4 {
+        tick(&mut core);
+    }
+    assert!(core.planner.as_ref().unwrap().pending());
+    assert!(!core
+        .variable_lod
+        .as_ref()
+        .unwrap()
+        .pending_mesh_acceptances
+        .is_empty());
+    core.automatic_loading_enabled = false;
+    let events = core.try_process(&[]).unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, VoxelTerrainEvent::RenderTopologyChanged(_))));
+    assert_eq!(core.pending_task_count(), 0);
+    core.automatic_loading_enabled = true;
+    assert!(core.try_process(&[viewer()]).unwrap().is_empty());
+    assert_eq!(core.pending_task_count(), 0);
+}
+
+#[test]
 fn plans_on_worker_and_joins_without_publishing_abandoned_work() {
     let mut core = generated_core();
     let views = vec![dormant_clipbox_viewer(1, Vector3i::zero())];

@@ -171,6 +171,20 @@ func library_conventions() -> void:
 	_ok(library.get_model(2) == cube and library.get_model(1) == null, "and the models keep their indices")
 	cube.resource_name = "stone"
 	_ok(int(library.get_model_index_from_resource_name("stone")) == 2, "a model is found by its name, at its index")
+	var mesher := VoxelMesherBlocky.new()
+	mesher.library = library
+	var buffer := VoxelBuffer.new()
+	buffer.create(3, 3, 3)
+	buffer.set_voxel(1, 1, 1, 1, VoxelBuffer.CHANNEL_TYPE)
+	_ok(mesher.build_vertex_count(buffer) == 0, "an empty slot emits no geometry")
+	buffer.set_voxel(2, 1, 1, 1, VoxelBuffer.CHANNEL_TYPE)
+	for tint in [Color.RED, Color.GREEN]:
+		cube.color = tint
+		library.bake()
+		var mesh: Mesh = mesher.build_mesh(buffer, [], {})
+		_ok(mesh != null and every_color(mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR], tint),
+			"rebaking an edited model keeps its ID and updates its vertex color")
+
 	var next: Resource = VoxelBlockyModelCube.new()
 	_ok(int(library.add_model(next)) == 3, "add_model returns the index it appends at")
 	_ok(int(library.get_model_count()) == 4, "and appends there")

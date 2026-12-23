@@ -650,6 +650,13 @@ func _run_stream_block_checks() -> void:
 		"the region file lands under the configured region size"
 	)
 
+	var configured := VoxelStreamRegionFiles.new()
+	configured.set_sector_size(65535)
+	_ok(configured.get_sector_size() == 65535, "largest on-disk sector size")
+	for invalid in [-1, 0, 65536, 2147483647]:
+		configured.set_sector_size(invalid)
+		_ok(configured.get_sector_size() == 65535, "invalid sector size preserves the previous setting")
+
 	# An impossible layout must leave the entire world alone.
 	stream.convert_files({"sector_size": 65536, "region_size_po2": 2})
 	_ok(stream.get_region_size_po2() == 5, "invalid conversion leaves the layout untouched")
@@ -1725,6 +1732,11 @@ func _workers_finished() -> bool:
 ## Generators registered under their canonical name feed the terrain the same
 ## way: `VoxelGeneratorNoise2D` takes its sampler from a noise resource.
 func _run_generator_checks() -> void:
+	var heights := VoxelGeneratorImage.new()
+	_ok(heights.set_heights(PackedByteArray([1, 2, 3, 4]), 2, 2), "valid heightmap")
+	for size in [50000, 65536, 0, -2]:
+		_ok(not heights.set_heights(PackedByteArray(), size, size) and heights.has_image(),
+			"invalid dimensions preserve the loaded heightmap (%d)" % size)
 	print("=== runtime correctness: noise 2D generator ===")
 	var sdf := int(VoxelBuffer.CHANNEL_SDF)
 	var generator: Resource = ClassDB.instantiate("VoxelGeneratorNoise2D")

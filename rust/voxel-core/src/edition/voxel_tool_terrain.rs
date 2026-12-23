@@ -6,7 +6,6 @@
 
 use super::voxel_tool::{ToolInputError, VoxelToolAccess};
 use crate::generators::base::VoxelQueryData;
-use crate::math::funcs;
 use crate::math::{Box3i, Vector3i};
 use crate::meshers::blocky::BakedLibrary;
 use crate::storage::voxel_buffer::{
@@ -669,89 +668,124 @@ pub fn run_blocky_random_tick(
     tags_mask: u32,
     mut callback: impl FnMut(Vector3i, u64) -> bool,
 ) -> Result<(), ToolInputError> {
-    if batch_count <= 0 {
-        return Err(ToolInputError::InvalidTickBatchCount);
-    }
-    if voxel_count < 0 {
-        return Err(ToolInputError::InvalidTickVoxelCount);
-    }
-    if voxel_box.size.x < 0 || voxel_box.size.y < 0 || voxel_box.size.z < 0 {
-        return Err(ToolInputError::InvalidAreaSize);
-    }
-    if voxel_box.is_empty() || voxel_count == 0 {
-        return Ok(());
-    }
-
-    let type_channel = ChannelId::Type.index();
-    let block_box = voxel_box.downscaled(block_size);
-    let block_count = funcs::ceildiv(voxel_count, batch_count);
-    // An extra, shorter batch covers the remainder.
-    let remainder = voxel_count % batch_count;
-    let last_batch_count = if remainder > 0 {
-        remainder
-    } else {
-        batch_count
-    };
-    let block_volume = u64::try_from(block_size)
-        .ok()
-        .and_then(|size| size.checked_pow(3))
-        .unwrap_or(0);
-    if block_volume == 0 {
-        return Ok(());
-    }
-    let block_extent = Vector3i::splat(block_size);
-
-    for block_index in 0..block_count {
-        let block_pos = block_box.position
-            + Vector3i::new(
-                random.below(block_box.size.x),
-                random.below(block_box.size.y),
-                random.below(block_box.size.z),
-            );
-        let block_origin = block_pos * block_size;
-        // Only the part of the block inside the area is picked from.
-        let local_box = voxel_box.clipped(Box3i::new(block_origin, block_extent));
-        let local_box = Box3i::new(local_box.position - block_origin, local_box.size);
-        if local_box.is_empty() {
-            continue;
+    let mut ticks = BlockyRandomTicks::new(voxel_box, block_size, voxel_count, batch_count)?;
+    while ticks.has_next() {
+        for (position, value) in ticks.read_batch(access, library, random, tags_mask)? {
+            if !callback(position, value) {
+                return Ok(());
+            }
         }
-        let volume_ratio = local_box.size.volume_u64() as f32 / block_volume as f32;
-        let full_batch = if block_index == block_count - 1 {
-            last_batch_count
-        } else {
-            batch_count
-        };
-        let local_batch_count = (full_batch as f32 * volume_ratio).ceil() as i32;
+    }
+    Ok(())
+}
 
-        // Picks are read first: the callback may edit through the tool.
+/// Read a batch under a terrain borrow, then release it before running user
+/// callbacks. The next batch sees any edits made by the previous callbacks.
+pub struct BlockyRandomTicks {
+    area: Box3i,
+    blocks: Box3i,
+    block_size: i32,
+    remaining: i32,
+    batch_count: i32,
+}
+
+impl BlockyRandomTicks {
+    pub fn new(
+        area: Box3i,
+        block_size: i32,
+        voxel_count: i32,
+        batch_count: i32,
+    ) -> Result<Self, ToolInputError> {
+        if batch_count <= 0 {
+            return Err(ToolInputError::InvalidTickBatchCount);
+        }
+        if voxel_count < 0 {
+            return Err(ToolInputError::InvalidTickVoxelCount);
+        }
+        // Downscaling rounds outwards. Leave room for the containing block
+        // at both ends, including floor division of negative coordinates.
+        if block_size <= 0 || (block_size as u64).checked_pow(3).is_none() {
+            return Err(ToolInputError::InvalidAreaSize);
+        }
+        for axis in 0..3 {
+            let start = area.position[axis];
+            let size = area.size[axis];
+            if size < 0
+                || start < i32::MIN + block_size
+                || start
+                    .checked_add(size)
+                    .is_none_or(|end| end > i32::MAX - block_size)
+            {
+                return Err(ToolInputError::InvalidAreaSize);
+            }
+        }
+        let remaining = if area.is_empty() { 0 } else { voxel_count };
+        Ok(Self {
+            area,
+            blocks: if remaining == 0 {
+                Box3i::default()
+            } else {
+                area.downscaled(block_size)
+            },
+            block_size,
+            remaining,
+            batch_count,
+        })
+    }
+
+    pub fn has_next(&self) -> bool {
+        self.remaining > 0
+    }
+
+    pub fn read_batch(
+        &mut self,
+        access: &mut dyn VoxelToolAccess,
+        library: &BakedLibrary,
+        random: &mut ToolRandom,
+        tags_mask: u32,
+    ) -> Result<Vec<(Vector3i, u64)>, ToolInputError> {
+        if self.remaining == 0 {
+            return Ok(Vec::new());
+        }
+        let full_batch = self.remaining.min(self.batch_count);
+        self.remaining -= full_batch;
+        let block_pos = self.blocks.position
+            + Vector3i::new(
+                random.below(self.blocks.size.x),
+                random.below(self.blocks.size.y),
+                random.below(self.blocks.size.z),
+            );
+        let block_origin = block_pos * self.block_size;
+        let local_box = self
+            .area
+            .clipped(Box3i::new(block_origin, Vector3i::splat(self.block_size)));
+        let volume_ratio =
+            local_box.size.volume_u64() as f32 / (self.block_size as u64).pow(3) as f32;
+        let count = (full_batch as f32 * volume_ratio).ceil() as i32;
         let mut picks = Vec::new();
         picks
-            .try_reserve_exact(local_batch_count.max(0) as usize)
+            .try_reserve_exact(count as usize)
             .map_err(|_| ToolInputError::AllocationFailed)?;
-        for _ in 0..local_batch_count {
+        for _ in 0..count {
             let position = local_box.position
                 + Vector3i::new(
                     random.below(local_box.size.x),
                     random.below(local_box.size.y),
                     random.below(local_box.size.z),
                 );
-            if let Some(value) = access.get_voxel(position, type_channel) {
+            let Some(value) = access.get_voxel(position, ChannelId::Type.index()) else {
+                continue;
+            };
+            if library
+                .models
+                .get(value as usize)
+                .is_some_and(|model| model.is_random_tickable && model.tags_mask & tags_mask != 0)
+            {
                 picks.push((position, value));
             }
         }
-        for (position, value) in picks {
-            let Some(model) = library.models.get(value as usize) else {
-                continue;
-            };
-            if model.is_random_tickable
-                && (model.tags_mask & tags_mask) != 0
-                && !callback(position, value)
-            {
-                return Ok(());
-            }
-        }
+        Ok(picks)
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -2085,6 +2119,21 @@ mod tests {
             .unwrap_err(),
             ToolInputError::InvalidTickBatchCount
         );
+    }
+
+    #[test]
+    fn tick_batches_validate_block_rounding_before_sampling() {
+        let outside = Box3i::new(Vector3i::splat(i32::MAX - 8), Vector3i::splat(1));
+        assert!(matches!(
+            BlockyRandomTicks::new(outside, 16, 1, 1),
+            Err(ToolInputError::InvalidAreaSize)
+        ));
+        let empty = Box3i::new(Vector3i::splat(i32::MIN + 16), Vector3i::zero());
+        assert!(!BlockyRandomTicks::new(empty, 16, 1, 1).unwrap().has_next());
+        let unit = Box3i::new(Vector3i::zero(), Vector3i::splat(1));
+        assert!(BlockyRandomTicks::new(unit, 16, i32::MAX, 16)
+            .unwrap()
+            .has_next());
     }
 
     #[test]
