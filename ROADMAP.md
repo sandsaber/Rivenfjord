@@ -137,6 +137,20 @@ and defers cut surface reduction until after the last stroke.
 [R&D 1.7](research/rd01-7-budget/README.md) measures viewport GPU
 time and limits the work spent replacing cut surfaces per frame.
 
+### CPU and GPU research
+
+[R&D 1.8](research/rd01-8-compute/README.md) measures the cost of
+finding exposed voxel faces, moving data and waiting for the GPU.
+The [experiment plan](rust/docs/DESTRUCTION_PLAN.md#cpu-and-gpu-research)
+keeps the CPU reference available on servers without a rendering device.
+
+| Proposed stage | Question |
+| --- | --- |
+| 1.9 | Can we build and draw a surface on the GPU without reading the full grid back? |
+| 1.10 | Can a scheduler pick a faster path using queue delay, data location and current frame time? |
+| 1.11 | How should those choices change with heat, battery use and long sessions? |
+| 1.12 | Do the gains hold across a destructible city with live multiplayer and saves? |
+
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

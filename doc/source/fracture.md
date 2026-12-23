@@ -763,6 +763,17 @@ Keep this object across frames so it can estimate the next upload.
 The [GPU study](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-7-budget/README.md)
 compares both policies with unchanged meshes.
 
+### Inspect exposed faces in a dense cube
+
+`RivenVolume.cube_face_masks(materials, side)` is the CPU reference
+for the [compute study](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-8-compute/README.md).
+Pass a `PackedInt32Array` of exactly `side³` materials with Y varying
+fastest, then X, then Z. The side must be between 1 and 128. Invalid
+input returns an empty array. Zero is air. The result has one integer
+per cell with bits 0–5 for exposed faces in −Y, +Y, −X, +X, −Z, +Z
+order. Out-of-bounds neighbours count as air. This helper treats the
+cube as an isolated object.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

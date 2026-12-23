@@ -145,7 +145,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
 
 
 def suite(description, trials, frames, installer, package, options, title, check, *, timeout=100,
-          configurable_port=False, gpu_trial=None):
+          configurable_port=False, gpu_trial=None, render_all=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
@@ -168,7 +168,7 @@ def suite(description, trials, frames, installer, package, options, title, check
             if rendered and args.film:
                 parser.error("GPU measurements exclude capture")
             run(args, name, (*trials, gpu_trial) if rendered else trials, frames, installer, package,
-                options, check, timeout=timeout, rendered=rendered, quit_after=4000 if rendered else 650)
+                options, check, timeout=timeout, rendered=rendered or render_all, quit_after=4000 if rendered else 650)
 
 
 if __name__ == "__main__":

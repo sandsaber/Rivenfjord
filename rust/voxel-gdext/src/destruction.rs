@@ -567,6 +567,19 @@ impl RivenVolumeGD {
 
 #[godot_api]
 impl RivenVolumeGD {
+    /// Dense, single-thread reference for a standalone cube in Y-X-Z order.
+    #[func]
+    fn cube_face_masks(materials: PackedInt32Array, side: i32) -> PackedInt32Array {
+        use voxel_core::destruction::surface;
+        let mut masks = PackedInt32Array::new();
+        let n = side as usize;
+        if (1..=surface::MAX_SIDE).contains(&n) && materials.len() == n.pow(3) {
+            masks.resize(materials.len());
+            surface::face_masks(materials.as_slice(), n, masks.as_mut_slice());
+        }
+        masks
+    }
+
     /// Ordered rigid components including single members. Invalid input
     /// returns an empty array, never a partial partition.
     #[func]

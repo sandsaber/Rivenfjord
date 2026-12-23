@@ -54,6 +54,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `contact_lost(area: AABB) -> bool`
 - `contact_snapshot() -> RivenVolume`
 - `contact_source(mesh: Mesh, scale: Vector3, pitch: float) -> RivenVolume`
+- `cube_face_masks(materials: PackedInt32Array, side: int) -> PackedInt32Array`
 - `cut_boxes(budget: int, skin: float) -> Dictionary`
 - `delta() -> PackedByteArray`
 - `delta_base64() -> String`

@@ -16,6 +16,7 @@ and build products stay local.
 | [R&D 1.5 · Profile cuts and graph Voronoi](rd01-5-slices/README.md) | Flat cut patches shrink, but finding them adds CPU time. Graph distance keeps each Voronoi piece connected. | Keep both features opt-in. |
 | [R&D 1.6 · Punch contacts and deferred cut surfaces](rd01-6-punch/README.md) | With a contact inset, 23 of 26 pieces cleared the wall on all three devices. Deferral shortened the cut but increased total main-thread work. | Keep deferral optional and measure upload spikes. |
 | [R&D 1.7 · Adaptive cut uploads and GPU time](rd01-7-budget/README.md) | Filtering kept 87% of the triangle savings with 39 of 80 replacements. GPU savings depend on device and scene density. | Keep the adaptive budget opt-in. |
+| [R&D 1.8 · Compute and memory traffic](rd01-8-compute/README.md) | A resident GPU pass found exposed faces faster on large grids. Immediate readback erased the median gain on both phones. | Test direct GPU mesh generation and drawing next. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

@@ -330,6 +330,23 @@ for one panel and 16 shared copies. A soft upload budget can still miss
 a frame deadline during an indivisible upload. Profile those stalls on
 the A16 before choosing a default.
 
+### CPU and GPU research
+
+Keep authoritative edits, support, saves and Jolt independent of a GPU.
+Use the same inputs on both paths and check the result before comparing
+latency. Keep the A16 upload spikes from 1.7 in the regression set.
+
+| Stage | Experiment | Evidence to collect |
+| --- | --- | --- |
+| [1.8](../../research/rd01-8-compute/README.md) | Compare native Rust and GPU Compute on dense voxel fields. | Exact face masks, setup, warm dispatch and wait, transfer cost and effective buffer bandwidth on all three devices. |
+| 1.9 | Generate visible faces from those masks into GPU buffers. Draw directly and compare with CPU mesh publication. | Geometry, seams, materials, transient memory, first visible frame and the cost of any readback. |
+| 1.10 | Choose a path per batch using data location, size, queue delay and measured CPU and GPU headroom. | Replay identical edits against CPU-only and GPU-only controls. Check stale results, fallback, switching cost and tail latency. |
+| 1.11 | Adjust budgets during sustained editing and camera movement. | Track frame pacing, energy where available, thermal state and recovery after load drops. |
+| 1.12 | Replay district collapse, flooding and recovery on the shared city scene. | Compare sustained frame times, memory, server state hashes and reconnects. Record visual differences and failure cases. |
+
+Stages 1.9–1.12 are proposals. A short compute dispatch alone cannot
+justify moving gameplay data between processors.
+
 ### Other open checks
 
 The three targets each break once. Before supporting repeat hits on the

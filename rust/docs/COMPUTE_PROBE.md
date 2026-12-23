@@ -11,6 +11,10 @@ kernel for **explicit, synchronous template bakes**. Normal first-hit
 preparation and remeshing continue to use CPU workers. No external shader
 file or import step is required.
 
+[R&D 1.8](../../research/rd01-8-compute/README.md) measures a separate
+integer face-mask kernel, copy bandwidth and synchronous readback on
+Mac and two Android devices. Its results apply to dense surface queries.
+
 ## Bake several resources
 
 For one object, enable **Compute Bake** on `fracture.gd` and click
