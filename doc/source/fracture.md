@@ -786,6 +786,20 @@ occupancy changes in `support_flips`, the size of the repair region in
 samples in `support_detached`. Neighbour visits include repeated checks
 and cells beyond the repair region.
 
+For a mix of cuts on static structures, call
+`volume.set_adaptive_support(true)` instead. It uses the same prepared
+field and anchor rules. A dense grid goes straight to the full scan.
+If a repair grows too large the engine discards the partial index,
+scans the current field and waits four eligible passes before indexing
+again. Neither mode changes the save format. Switching policies clears
+the previous index. Disabling either policy returns to full scans.
+
+On an adaptive pass `stats().support_fallback` is present when the
+policy selected a full scan. Its values are `dense`, `budget` and
+`cooldown`. In that case `support_bytes` is zero, `support_affected`
+is the grid size and `support_checks` records work spent on the aborted
+repair. The full scan does not collect flip or detachment counts.
+
 ### Stage publication work
 
 If a structure already uses `RivenVolume.contact_source(mesh, scale, pitch)`,

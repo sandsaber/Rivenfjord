@@ -122,6 +122,8 @@ using the seven cellar openings.
 The [research notes](research/README.md) track experiments independently
 of gameplay stages. [R&D 1](research/rd01-support/README.md) measures
 when cached anchor paths pay for themselves on a destructible tower.
+[R&D 1.1](research/rd01-1-adaptive/README.md) tests a density threshold
+and a limit on local repair across four structures.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,

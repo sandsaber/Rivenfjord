@@ -309,8 +309,9 @@ on changing columns, local support and connected cellars. See also the
 
 [R&D 1](../../research/rd01-support/README.md) compares a full support
 scan with incremental repair on the same tower. Keep the index opt-in.
-Test a bounded repair against the wide cut that invalidates most paths
-before enabling it for more structures.
+[R&D 1.1](../../research/rd01-1-adaptive/README.md) tests bounded repair
+on a tower, bridge, house and solid block. Check longer mixed edit
+sequences on new structures before changing the default.
 
 ### Other open checks
 

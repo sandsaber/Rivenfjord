@@ -16,6 +16,8 @@ const MAX_FLIPS: usize = 65536;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SupportWork {
     pub cold: bool,
+    /// Why an adaptive pass delegated to the reference flood.
+    pub fallback: Option<&'static str>,
     pub flips: usize,
     pub affected: usize,
     pub neighbour_checks: usize,
@@ -25,6 +27,9 @@ pub struct SupportWork {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tracker {
+    pub(crate) adaptive: bool,
+    cooldown: u8,
+    dense: bool,
     pages: Arc<Vec<Arc<[u8]>>>,
     faces: u8,
     padding: i32,
@@ -72,7 +77,10 @@ impl Tracker {
     }
 
     pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            adaptive: self.adaptive,
+            ..Self::default()
+        };
     }
 
     #[inline]
@@ -126,7 +134,11 @@ impl Tracker {
             .collect()
     }
 
-    fn repair(&mut self, v: &Volume, config: SupportConfig) -> Vec<u32> {
+    fn repair(&mut self, v: &Volume, config: SupportConfig, limit: usize) -> Option<Vec<u32>> {
+        // Even a long series of cancelling writes must have bounded replay.
+        if self.changes.len() > limit {
+            return None;
+        }
         let mut affected = Vec::new();
         for i in std::mem::take(&mut self.changes) {
             let solid = v.field[i as usize] < 0;
@@ -136,6 +148,9 @@ impl Tracker {
             }
         }
         self.work.flips = affected.len();
+        if affected.len() > limit {
+            return None;
+        }
         let mut cursor = 0;
         while cursor < affected.len() {
             let i = affected[cursor];
@@ -147,6 +162,9 @@ impl Tracker {
                     affected.push(j);
                 }
             });
+            if affected.len() > limit {
+                return None;
+            }
         }
         self.work.affected = affected.len();
         let mut queue = Vec::new();
@@ -178,7 +196,18 @@ impl Tracker {
         self.propagate(v.size, &mut queue);
         affected.retain(|&i| self.get(i) == WAIT);
         affected.sort_unstable();
-        affected
+        Some(affected)
+    }
+
+    // Only the disposable index has changed when a repair stops. Clear it
+    // before the full pass so its own extraction cannot journal stale paths.
+    fn fallback(&mut self, reason: &'static str, cooldown: u8, len: usize) {
+        let checks = self.work.neighbour_checks;
+        self.reset();
+        self.cooldown = cooldown;
+        self.work.fallback = Some(reason);
+        self.work.neighbour_checks = checks;
+        self.work.affected = len;
     }
 
     pub(crate) fn detach(
@@ -186,12 +215,31 @@ impl Tracker {
         v: &mut Volume,
         anchors: &[Box3i],
         config: SupportConfig,
-    ) -> Result<Vec<Volume>, &'static str> {
+    ) -> Result<Option<Vec<Volume>>, &'static str> {
         let len = v.size.volume_u64() as usize;
         validate(v.size, len, anchors, config).map_err(|_| "invalid support parameters")?;
         self.work = SupportWork {
             parent_bytes: len,
             ..Default::default()
+        };
+        // Dense columns favour the run flood. For sparse fields, budget
+        // invalidation by grid size, independent of hardware and timing.
+        let limit = if self.adaptive {
+            // Hysteresis prevents rebuilding the forest as soon as the
+            // first large cut takes a dense object below one third.
+            if v.solid_count() * (if self.dense { 4 } else { 3 }) >= len {
+                self.fallback("dense", 0, len);
+                self.dense = true;
+                return Ok(None);
+            }
+            self.dense = false;
+            if self.cooldown > 0 {
+                self.fallback("cooldown", self.cooldown - 1, len);
+                return Ok(None);
+            }
+            (len / 48).max(64)
+        } else {
+            usize::MAX
         };
         let free = if self.pages.is_empty()
             || self.faces != config.faces
@@ -199,12 +247,16 @@ impl Tracker {
             || self.anchors != anchors
         {
             self.rebuild(v, anchors, config)
+        } else if let Some(free) = self.repair(v, config, limit) {
+            free
         } else {
-            self.repair(v, config)
+            // Avoid paying for a new index on each cut of a broad opening.
+            self.fallback("budget", 4, len);
+            return Ok(None);
         };
         self.work.detached = free.len();
         if free.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         // Keep the existing deterministic flood order and fragment ownership.
         // Only unsupported samples seed this pass. Extraction still uses a
@@ -229,6 +281,6 @@ impl Tracker {
             .iter()
             .map(|f| (f.bounds, f.indices.as_slice()))
             .collect();
-        v.extract(&groups, &mut membership, false)
+        v.extract(&groups, &mut membership, false).map(Some)
     }
 }

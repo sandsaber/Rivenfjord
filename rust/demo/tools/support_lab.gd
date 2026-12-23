@@ -2,7 +2,6 @@ extends "res://tools/tower_storage.gd"
 ## Local computation on each device. The host only requests a trial and receives the evidence.
 const LENGTH := 300
 const PITCH := .125
-var incremental := false
 var actions := []
 
 
@@ -31,6 +30,19 @@ func _fixture() -> bool:
 	pool.substrates["Raven"] = 1
 	pool.failed.connect(_error)
 	var source: MeshInstance3D = castle.get_node("Raven")
+	if not _prepare_field(source):
+		return false
+	_tower_strokes()
+	return true
+
+
+func _mode(v: RivenVolume) -> bool:
+	if trial == "adaptive":
+		return v.set_adaptive_support(true)
+	return v.set_incremental_support(trial == "incremental")
+
+
+func _prepare_field(source: MeshInstance3D) -> bool:
 	var field := RivenVolume.new()
 	if not field.prepare(source.mesh,source.global_basis.get_scale(),PITCH,2,true,false,true) or field.poll()!=1:
 		_error(field.error_message())
@@ -41,8 +53,10 @@ func _fixture() -> bool:
 	report.initial = field.solid_count()
 	report.pitch = field.actual_pitch()
 	actor.pitch = PITCH
-	if not _attach({}) or not actor.volume.set_incremental_support(incremental):
-		return false
+	return _attach({}) and _mode(actor.volume)
+
+
+func _tower_strokes() -> void:
 	# Strokes along a curved wall, a repair, then a cut through the last bridge.
 	for j in 12:
 		var angle := -.86+.114*j
@@ -52,12 +66,11 @@ func _fixture() -> bool:
 	actions.append([236,0,Vector3(1.38,3.54,-2.87),Vector3(.22,1.52,1.25),1])
 	actions.append([246,0,Vector3(0,4.84,-2.82),Vector3(1.63,.24,1.26),1])
 	actions.append([254,0,Vector3(0,2.12,-2.87),Vector3(1.7,.26,1.3),1])
-	return true
 
 
 func _stats_for(v: RivenVolume) -> Dictionary:
 	var s := v.stats()
-	return {"ns":s.support_ns,"cold":s.get("support_cold",false),
+	return {"fallback":s.get("support_fallback",""),"ns":s.support_ns,"cold":s.get("support_cold",false),
 		"affected":s.get("support_affected",report.samples),"checks":s.get("support_checks",0),
 		"flips":s.get("support_flips",0),"detached":s.get("support_detached",0)}
 
@@ -81,7 +94,7 @@ func _measure() -> void:
 	# and the final disconnection as separate samples.
 	for run in 6:
 		var v: RivenVolume = fields.Raven.fork_edit()
-		if not v.set_incremental_support(incremental):
+		if not _mode(v):
 			_error("Missing support mode")
 			return
 		var cycle := []
@@ -120,7 +133,7 @@ func _run() -> void:
 			get_tree().quit(2)
 			return
 		OS.delay_msec(1)
-	incremental = socket.get_u8()==1
+	var incremental := socket.get_u8()==1
 	film = socket.get_u8()==1
 	trial = "incremental" if incremental else "full"
 	report = {"platform":OS.get_name(),"trial":trial,"stages":[],"runs":[],"errors":[]}

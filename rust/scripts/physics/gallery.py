@@ -57,8 +57,8 @@ def validate(data):
     return peaks
 
 
-def receive(conn, folder, trial, film, trials=TRIALS, frames=360):
-    conn.settimeout(100)
+def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100):
+    conn.settimeout(timeout)
     conn.sendall(bytes([trials.index(trial), film]))
     images = frames // 2 if film else 0
     with conn.makefile("rb") as stream:
@@ -77,12 +77,13 @@ def receive(conn, folder, trial, film, trials=TRIALS, frames=360):
 
 
 def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate,
-        *, profile=None, interrupt=False, quit_after=650):
+        *, profile=None, interrupt=False, quit_after=650, timeout=100):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", 42910))
+        port = getattr(args, "listen_port", 42910)
+        listener.bind(("127.0.0.1", port))
         listener.listen(1)
         listener.settimeout(1)
         proc = None
@@ -101,6 +102,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                                              "--resolution", "1280x720", "--quit-after", str(quit_after), *rockfall.ENGINE,
                                              "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
                                             env=dict(os.environ, HOME=str(profile or work), GODOT=args.godot,
+                                                     RV_GALLERY_PORT=str(port),
                                                      XDG_DATA_HOME=str(profile or work)))
             for _ in range(60):
                 try:
@@ -112,7 +114,7 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
             else:
                 raise TimeoutError("Gallery did not connect")
             with conn:
-                report = receive(conn, folder, trial, args.film, trials, frames)
+                report = receive(conn, folder, trial, args.film, trials, frames, timeout)
                 if interrupt:
                     require(report.get("staged") is True, "save did not reach the interruption point")
                     if proc:
@@ -142,7 +144,8 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 proc.wait(timeout=10)
 
 
-def suite(description, trials, frames, installer, package, options, title, check):
+def suite(description, trials, frames, installer, package, options, title, check, *, timeout=100,
+          configurable_port=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("output", type=Path)
     parser.add_argument("--godot", default=os.environ.get("GODOT", "godot"))
@@ -150,6 +153,9 @@ def suite(description, trials, frames, installer, package, options, title, check
     mode.add_argument("--device")
     mode.add_argument("--export", action="store_true")
     parser.add_argument("--film", action="store_true")
+    if configurable_port:
+        parser.add_argument("--listen-port", type=int, default=42910,
+                            help="Local port for this probe or the target of adb reverse")
     parser.add_argument("--trial", choices=trials)
     args = parser.parse_args()
     if args.export:
@@ -158,7 +164,7 @@ def suite(description, trials, frames, installer, package, options, title, check
         rockfall.export(args.godot, args.output, installer, package, title, options)
     else:
         for name in [args.trial] if args.trial else trials:
-            run(args, name, trials, frames, installer, package, options, check)
+            run(args, name, trials, frames, installer, package, options, check, timeout=timeout)
 
 
 if __name__ == "__main__":

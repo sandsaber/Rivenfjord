@@ -64,6 +64,8 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
     let mut full = block();
     let mut local = full.clone();
     local.set_incremental_support(true);
+    let mut adaptive = full.clone();
+    adaptive.set_adaptive_support(true);
     let mut seed = 731_u32;
     let mut next = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -86,6 +88,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             let a = full.edit(at, Brush::Sphere(radius), op).unwrap();
             let b = local.edit(at, Brush::Sphere(radius), op).unwrap();
             assert_eq!(a, b);
+            assert_eq!(adaptive.edit(at, Brush::Sphere(radius), op).unwrap(), a);
         }
         let config = SupportConfig {
             faces: [NEG_Y, NEG_X, POS_Y, 0][step / 45],
@@ -95,6 +98,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             ..Default::default()
         };
         let anchors: &[Box3i] = if step % 13 < 5 { &anchor } else { &[] };
+        check(&mut full.clone(), &mut adaptive, anchors, config);
         check(&mut full, &mut local, anchors, config);
     }
 }
@@ -262,4 +266,112 @@ fn wide_cut_with_an_alternate_path() {
         medians[0],
         medians[1]
     );
+}
+
+#[test]
+fn adaptive_limits_descendants_and_rebuilds_after_cooldown() {
+    let mut full = block();
+    let mut local = full.clone();
+    let c = SupportConfig::default();
+    local.set_adaptive_support(true);
+    check(&mut full, &mut local, &[], c);
+    assert_eq!(local.support_work().unwrap().fallback, Some("dense"));
+    // Narrow the block to a central pillar. Its broad horizontal cut costs
+    // fewer edits than the limit but invalidates most of the parent paths.
+    for field in [&mut full, &mut local] {
+        for x in [-1.25, 1.25] {
+            field
+                .edit(
+                    V::new(x, 0., 0.),
+                    Brush::Box(V::new(0.65, 3., 2.)),
+                    Operation::Cut,
+                )
+                .unwrap();
+        }
+    }
+    check(&mut full, &mut local, &[], c);
+    assert!(local.support_work().unwrap().cold);
+    let cached = local.clone();
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::zero(), Brush::Box(V::new(2., 0.12, 2.)), Operation::Cut)
+            .unwrap();
+    }
+    assert_eq!(check(&mut full, &mut local, &[], c), 1);
+    let w = local.support_work().unwrap();
+    assert_eq!(w.fallback, Some("budget"));
+    assert!(w.neighbour_checks > 0);
+    assert_eq!(w.parent_bytes, 0);
+    for _ in 0..4 {
+        check(&mut full, &mut local, &[], c);
+        assert_eq!(local.support_work().unwrap().fallback, Some("cooldown"));
+    }
+    check(&mut full, &mut local, &[], c);
+    assert!(local.support_work().unwrap().cold);
+    check(&mut full, &mut local, &[], c);
+    assert_eq!(local.support_work().unwrap().affected, 0);
+    let mut sibling = cached;
+    sibling.detach(&[], c).unwrap();
+    assert_eq!(sibling.support_work().unwrap().affected, 0);
+    assert!(sibling.solid_count() > local.solid_count());
+}
+
+#[test]
+fn adaptive_rejects_long_journals_and_keeps_its_policy_after_reset() {
+    let mut full = block();
+    let mut local = full.clone();
+    let c = SupportConfig::default();
+    local.set_adaptive_support(true);
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::zero(), Brush::Sphere(5.), Operation::Cut)
+            .unwrap();
+    }
+    check(&mut full, &mut local, &[], c);
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::new(0., -1., 0.), Brush::Sphere(0.9), Operation::Restore)
+            .unwrap();
+    }
+    check(&mut full, &mut local, &[], c);
+    let w = local.support_work().unwrap();
+    assert_eq!(w.fallback, Some("budget"));
+    assert_eq!(w.neighbour_checks, 0);
+    for field in [&mut full, &mut local] {
+        field
+            .edit(V::zero(), Brush::Sphere(5.), Operation::Restore)
+            .unwrap();
+    }
+    check(&mut full, &mut local, &[], c);
+    assert_eq!(local.support_work().unwrap().fallback, Some("dense"));
+    local.set_incremental_support(true);
+    check(&mut full, &mut local, &[], c);
+    assert!(local.support_work().unwrap().cold);
+    local.set_adaptive_support(false);
+    assert!(local.support_work().is_none());
+}
+
+#[test]
+fn dense_threshold_has_hysteresis() {
+    let mut full = block();
+    let mut local = full.clone();
+    let c = SupportConfig::default();
+    local.set_adaptive_support(true);
+    check(&mut full, &mut local, &[], c);
+    for v in [&mut full, &mut local] {
+        v.edit(
+            V::new(1.0, 0., 0.),
+            Brush::Box(V::new(0.9, 3., 2.)),
+            Operation::Cut,
+        )
+        .unwrap();
+    }
+    check(&mut full, &mut local, &[], c);
+    let len = local.size().volume_u64() as usize;
+    assert!((len / 4..len / 3).contains(&local.solid_count()));
+    assert_eq!(local.support_work().unwrap().fallback, Some("dense"));
+    let mut fresh = full.clone();
+    fresh.set_adaptive_support(true);
+    check(&mut full, &mut fresh, &[], c);
+    assert!(fresh.support_work().unwrap().cold);
 }

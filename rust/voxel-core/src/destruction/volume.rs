@@ -668,8 +668,22 @@ impl Volume {
     /// Optional per-instance acceleration for repeated anchored edits.
     /// A snapshot shares its parent pages until either branch changes.
     pub fn set_incremental_support(&mut self, enabled: bool) {
+        self.configure_support(enabled, false);
+    }
+
+    /// Select bounded repair or a full scan for each anchored support pass.
+    /// Disabling either support cache returns to full scans.
+    pub fn set_adaptive_support(&mut self, enabled: bool) {
+        self.configure_support(enabled, true);
+    }
+
+    fn configure_support(&mut self, enabled: bool, adaptive: bool) {
         if enabled {
-            self.field.support.get_or_insert_with(Default::default);
+            let tracker = self.field.support.get_or_insert_with(Default::default);
+            if tracker.adaptive != adaptive {
+                tracker.reset();
+                tracker.adaptive = adaptive;
+            }
         } else {
             self.field.support = None;
         }
@@ -719,10 +733,13 @@ impl Volume {
                     tracker.reset();
                 }
                 self.field.support = Some(tracker);
-                return result.map(|parts| (parts, 0));
+                if let Some(parts) = result? {
+                    return Ok((parts, 0));
+                }
+            } else {
+                tracker.reset();
+                self.field.support = Some(tracker);
             }
-            tracker.reset();
-            self.field.support = Some(tracker);
         }
         let (mut report, mut membership) = analyze_occupancy_impl(
             self.size,

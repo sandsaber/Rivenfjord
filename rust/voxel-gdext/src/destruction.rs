@@ -953,13 +953,23 @@ impl RivenVolumeGD {
     /// Cache anchor paths for repeated edits of this prepared field.
     #[func]
     fn set_incremental_support(&mut self, enabled: bool) -> bool {
+        self.configure_support(enabled, Volume::set_incremental_support)
+    }
+
+    /// Bound repair work and fall back to the full support scan.
+    #[func]
+    fn set_adaptive_support(&mut self, enabled: bool) -> bool {
+        self.configure_support(enabled, Volume::set_adaptive_support)
+    }
+
+    fn configure_support(&mut self, enabled: bool, configure: fn(&mut Volume, bool)) -> bool {
         if self.pending.is_some() {
             return self.fail("volume already busy");
         }
         let Some(output) = &mut self.current else {
             return self.fail("missing field");
         };
-        output.volume.set_incremental_support(enabled);
+        configure(&mut output.volume, enabled);
         true
     }
 
@@ -977,6 +987,9 @@ impl RivenVolumeGD {
             out.set("embedded_samples", output.embedded_samples as i64);
             out.set("support_ns", output.support_ns);
             if let Some(work) = output.volume.support_work() {
+                if let Some(reason) = work.fallback {
+                    out.set("support_fallback", reason);
+                }
                 out.set("support_cold", work.cold);
                 out.set("support_flips", work.flips as i64);
                 out.set("support_affected", work.affected as i64);
