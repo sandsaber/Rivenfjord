@@ -3,7 +3,7 @@
 use super::*;
 mod support;
 use std::collections::HashMap;
-use support::SupportEdit;
+use support::{Repeat, SupportEdit};
 use voxel_core::streams::region::checksum::crc32c;
 
 const PLAN: &str = include_str!("town_sites.json");
@@ -221,6 +221,8 @@ pub struct TownSave {
     district: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     edit: Option<SupportEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeat: Option<Repeat>,
     hot: Vec<usize>,
     layout: u32,
     ruins: BTreeMap<usize, Ruin>,
@@ -300,6 +302,7 @@ impl Town {
                 chain: false,
                 district: false,
                 edit: None,
+                repeat: None,
                 layout: layout_crc(),
                 hot: Vec::new(),
                 ruins: BTreeMap::new(),
@@ -321,6 +324,7 @@ impl Town {
     }
     pub fn changes(&self) -> usize {
         self.broken()
+            + self.applied_cuts()
             + usize::from(self.save.edit.is_some_and(|e| e.applied))
             + self
                 .save
@@ -360,6 +364,7 @@ impl Town {
             return Err("stale town layout".into());
         }
         town.save = save;
+        town.validate_cuts(server.tick)?;
         if let Some(edit) = town.save.edit {
             if !town.has_sections()
                 || edit.lot >= town.sites.len()
@@ -447,19 +452,8 @@ impl Town {
         if self.hot.contains_key(&i) {
             return Ok(());
         }
+        let deck = self.make_deck(world, i)?;
         let site = &self.sites[i];
-        let width = site.deck_width();
-        let deck = if self.deck_removed(i) {
-            None
-        } else {
-            let deck = world.create_body(
-                &Shape::new_box([width, 3., 4.].into())?,
-                &BodySettings::new_static()
-                    .position((site.origin - Vec3::Y * 3.).to_array().into()),
-            )?;
-            self.handles.insert(deck, Collider::Deck);
-            Some(deck)
-        };
         let mut house = None;
         if !self.save.ruins.contains_key(&i) {
             let id = site.proxy(world)?;
@@ -467,7 +461,9 @@ impl Town {
             house = Some(id);
         }
         self.hot.insert(i, Lot { deck, house });
-        if self.save.edit.is_some() && self.save.ruins.get(&i).is_some_and(|r| r.retired) {
+        if (self.save.edit.is_some() || self.save.repeat.is_some())
+            && self.save.ruins.get(&i).is_some_and(|r| r.retired)
+        {
             self.spawn(world, i)?;
         }
         Ok(())
@@ -700,13 +696,13 @@ impl Town {
                 r.bearing = 0;
                 replace = true;
             }
-            if replace && (!asleep || self.save.edit.is_some()) {
+            if replace && (!asleep || self.save.edit.is_some() || self.save.repeat.is_some()) {
                 cuts.push(i);
             }
             if asleep || tick == end {
                 // In the support trial keep fixed collision until the lot leaves
                 // the hot set. Rebuild those boxes when it returns.
-                if asleep && tick < end && self.save.edit.is_none() {
+                if asleep && tick < end && self.save.edit.is_none() && self.save.repeat.is_none() {
                     for piece in &mut r.pieces {
                         let Some(id) = piece.handle.take() else {
                             continue;
@@ -835,7 +831,10 @@ impl Town {
             }
             if self.save.district {
                 out.push(
-                    r.bearing | (u8::from(self.deck_removed(i)) << 6) | (u8::from(r.retired) << 7),
+                    r.bearing
+                        | (self.removed_mask(i) << 4)
+                        | (u8::from(self.deck_removed(i)) << 6)
+                        | (u8::from(r.retired) << 7),
                 );
             }
             for p in &r.pieces {

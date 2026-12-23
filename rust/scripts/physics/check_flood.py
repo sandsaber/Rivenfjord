@@ -33,7 +33,8 @@ def expand_town(delta, base):
 
 
 class Client:
-    def __init__(self, stack, port, name, multi=False, drift=False, impact=False, chain=False, district=False, wake=False):
+    def __init__(self, stack, port, name, multi=False, drift=False, impact=False, chain=False, district=False, wake=False, repeat=False):
+        wake |= repeat
         district |= wake
         chain |= district
         impact |= chain
@@ -41,7 +42,7 @@ class Client:
         self.district = district
         self.deltas = 0
         drift |= impact
-        codec = "packed10" if wake else "packed9" if district else "packed7" if chain else "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
+        codec = "packed11" if repeat else "packed10" if wake else "packed9" if district else "packed7" if chain else "packed6" if impact else "packed5" if drift else ("packed4" if multi else "packed3")
         self.size = 208 if drift else (36 if multi else HEADER.size)
         self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", port), timeout=5))
         self.stream = stack.enter_context(self.socket.makefile("rb"))

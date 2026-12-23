@@ -28,6 +28,7 @@ The former R9 label there is independent of stages 9.1–9.6 below.
 | [10.8](LIVE_DISTRICT.md#108--sleep-and-traffic) | Measured | Retire resting panels, bound active bodies and avoid retransmitting settled poses. Rejoin using a complete snapshot. |
 | [10.9](LIVE_DISTRICT.md#109--mobile-stability) | Measured | Repeat the same route on Mac and Galaxy A16. Report frame tails, server cost and traffic separately from capture. |
 | [11.1](SUPPORT_WAKE.md) | Measured | Cut a quay bay, wake the resting pile, preserve a distant control and restore at the cut. |
+| [11.2](REPEATED_SUPPORTS.md) | Measured | Choose quay halves independently, wake connected panels and restore queued cuts without duplicates. |
 
 Stages 9.1–9.6 produced experiments and measurements. The contact filter,
 beam and landing models and deferred cut pool remain opt-in. The live
@@ -274,6 +275,7 @@ cannot complete.
 | 10.8 | [Sleep and traffic](LIVE_DISTRICT.md) | Keep moving panels active, restore sleeping poses and reject stale deltas. |
 | 10.9 | [Repeated runs](LIVE_DISTRICT.md) | Compare the low profile twice per setting, with a separate capture. |
 | 11.1 | [Support removal](SUPPORT_WAKE.md) | Check both clients, the live budget, a cold pile spanning two lots and a late join. |
+| 11.2 | [Repeated support cuts](REPEATED_SUPPORTS.md) | Test opposite orders, simultaneous cuts, a repeated wake and three live clients. |
 
 ### Staged adoption from other engines
 
@@ -292,11 +294,12 @@ needs a baseline, a counterexample and a decision before becoming a default.
 | 9.5 · measured | Cubiquity shared subtrees and surface instances | Compare [dense arrays and shared blocks](TOWER_STORAGE.md) after both impacts and reload. Keep the existing chip budget. |
 | 9.6 · measured | VoxelPhase rock separation, glass and water | Compare [terrain contact, shard ownership and water balance](SLUICE.md) through reload. Stage 10 moves the two basins into the castle server. |
 
-### After 11.1
+### After 11.2
 
-The [support trial](SUPPORT_WAKE.md) can wake debris after a scheduled
-deck cut. Test repeated edits, a second impact and rotated panels that
-nearly touch before extending the rule to arbitrary supports. The
+[Repeated cuts](REPEATED_SUPPORTS.md) cover the deck under ruined houses.
+The next experiment could let a standing room fall as one compound when
+its last support fails. Compare the event with the existing scripted pier
+cut and keep the repeated wake and cold restore checks. The
 [study](AFTER_THE_HARBOUR.md) also covers room clusters, bond stress,
 connected cellars and snapshot encoding.
 

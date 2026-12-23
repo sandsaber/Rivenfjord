@@ -27,9 +27,9 @@ A third block sits on an independent pier 10 m away.
 
 [Stage 11.1](SUPPORT_WAKE.md) now exercises this case on a real quay.
 It reconstructs the pile from saved poses at the time of the cut.
-The next comparison should keep native sleepers around a live body,
-track contact islands across lots and wake a cold pile before a second
-impact. Compare false wakes, time to rejoin and A16 frame tails.
+[Stage 11.2](REPEATED_SUPPORTS.md) extends the test to both halves of
+each bay and uses oriented boxes to filter out false contacts. Waking a
+cold pile ahead of an incoming projectile is still open.
 
 ## 2. Let intact rooms fall together
 

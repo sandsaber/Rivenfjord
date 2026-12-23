@@ -293,7 +293,9 @@ impl World {
         } else {
             self.data.visual.clear();
         }
-        self.data.format = if self
+        self.data.format = if self.town.as_ref().and_then(|t| t.repeat_mode()).is_some() {
+            11
+        } else if self
             .town
             .as_ref()
             .is_some_and(|t| t.support_schedule().is_some())
@@ -391,7 +393,7 @@ impl World {
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
         let mut server = match data.format {
             1 => checkpoint.restore(4)?.0,
-            2..=10 if data.visual.is_empty() => {
+            2..=11 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
                 let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
                 data.visual = art;
@@ -437,10 +439,11 @@ impl World {
         {
             return Err("unsupported deck schedule".into());
         }
-        if (data.format == 10)
-            != town
-                .as_ref()
-                .is_some_and(|t| t.support_schedule().is_some())
+        if (data.format == 11) != town.as_ref().and_then(|t| t.repeat_mode()).is_some()
+            || (data.format == 10)
+                != town
+                    .as_ref()
+                    .is_some_and(|t| t.support_schedule().is_some())
             || (data.format >= 8) != town.as_ref().is_some_and(|t| t.has_sections())
             || (data.format >= 7) != town.as_ref().is_some_and(|t| t.chains_enabled())
         {
@@ -477,6 +480,8 @@ impl World {
                         .flood
                         .as_ref()
                         .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
+                    || previous_town.as_ref().and_then(|t| t.repeat_mode())
+                        != town.as_ref().and_then(|t| t.repeat_mode())
                     || previous_town.as_ref().map(|t| t.support_schedule())
                         != town.as_ref().map(|t| t.support_schedule())
                     || previous_town.as_ref().map(|t| t.has_sections())

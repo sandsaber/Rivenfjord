@@ -112,6 +112,38 @@ func _support(town: Town) -> void:
 	check(town._deck.visible,"deck missing after rollback")
 
 
+func _repeat(town: Town) -> void:
+	var replica := preload("res://tools/castle_replica.gd").new()
+	replica.town_kinds = town._kinds
+	replica.chain = true
+	replica.sections = true
+	replica.support_trial = true
+	replica.repeat_cuts = true
+	var packet := PackedByteArray([0,0,0,0,1,1,1,113,10,145,1,0,0,255,255,32])
+	packet.encode_u32(0,720)
+	packet.resize(16+10*28)
+	for i in 10:
+		packet.encode_float(16+i*28+24,1.)
+	var first := {}
+	check(replica._town(packet,720,first),"first half")
+	replica.ruins = first
+	town.present([[720,{},first]],720.)
+	check(town.deck_at(Vector3(-5,2.15,-41),first) == Vector2i(113,0),"pick remaining half")
+	check(town.deck_at(Vector3(0,2.15,-41),first).x < 0,"pick removed half")
+	check(town.deck_at(Vector3(0,2.15,-50),first).x < 0,"fish market is not a bay")
+	packet[15] = 16
+	check(not replica._town(packet,720,{}),"cut swapped sides")
+	packet[15] = 48
+	var both := {}
+	check(replica._town(packet,720,both),"second half")
+	town.present([[720,{},both]],720.)
+	check(not town._bays[113][0].visible and not town._bays[113][1].visible,"missing halves")
+	town.present([[710,{},first]],710.)
+	check(town._bays[113][0].visible and not town._bays[113][1].visible,"partial rollback")
+	town.present([[600,{},{}]],600.)
+	check(town._bays[113][0].visible and town._bays[113][1].visible,"full rollback")
+
+
 # Count the actual triangles at walking height. An offset sample avoids the
 # diagonal shared by the two triangles making up each rectangular cap.
 func _check_paving(mesh: ArrayMesh, sample: Vector3, location: String) -> void:
@@ -167,6 +199,12 @@ func _initialize() -> void:
 		check(trial_stats.layout == full.layout and trial_stats.groups == stats.groups+1,"support bay layout")
 		_support(trial)
 		trial.free()
+		var repeated := Town.new()
+		repeated.repeat_cuts = true
+		var repeat_stats := repeated.build(field,true,low)
+		check(repeat_stats.layout == full.layout and repeat_stats.groups == stats.groups+22,"all quay halves")
+		_repeat(repeated)
+		repeated.free()
 		if not low:
 			check(stats.groups == full.groups and town._groups.is_empty(),"high keeps complete facades")
 			town.free()

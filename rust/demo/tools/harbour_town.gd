@@ -15,6 +15,8 @@ var _kinds := PackedInt32Array()
 var _groups: Array[MultiMesh] = []
 var mobile_district := false
 var support_trial := false
+var repeat_cuts := false
+var _bays := {}
 var _deck: MeshInstance3D
 var _fragments := {}
 var _ruins := {}
@@ -142,7 +144,12 @@ func _slab(art: Art, x: float, z: float, width: float, length: float, height: fl
 
 func _quay(x: float, z: float, width: float, length: float, height: float) -> void:
 	# The removable bay spans z = -46 to -38. Leave the pilings standing.
-	if support_trial and x == -3. and z == -54.:
+	if repeat_cuts and z == -54.:
+		_slab(_street,x,-70.75,width,1.5,height)
+		_slab(_street,x,-37.25,width,1.5,height)
+		if x == -3.:
+			_slab(_street,x,-50.,width,8.,height)
+	elif support_trial and x == -3. and z == -54.:
 		_slab(_street,x,-58.75,width,25.5,height)
 		_slab(_street,x,-37.25,width,1.5,height)
 	else:
@@ -163,7 +170,8 @@ func _harbour() -> void:
 			else:
 				_building(p,PI*.5 if x<0 else -PI*.5,(i*5+int(x)+24)%TYPES,"quays")
 		for i in 3:
-			_street.box(Vector3(x+4.,2.75,-66.+8.*i),Vector3(1.3,1.2,1.3),Art.OAK)
+			if not repeat_cuts or (x == -3. and i == 2):
+				_street.box(Vector3(x+4.,2.75,-66.+8.*i),Vector3(1.3,1.2,1.3),Art.OAK)
 	# Join the castle landing to the merchants and the southern road.
 	_street.box(Vector3(-21,1.56,-73.25),Vector3(2.6,.38,4.),Art.OAK)
 	for i in 5:
@@ -241,7 +249,21 @@ func build(field: VoxelGeneratorFjord, optimized: bool, low: bool) -> Dictionary
 	else:
 		for i in _poses.size():
 			_mesh(models[_kinds[i]],_poses[i])
-	if support_trial:
+	if repeat_cuts:
+		for lot in range(107,118):
+			var center := _poses[lot].origin
+			_bays[lot] = []
+			for side in 2:
+				var art := Art.new()
+				var part_width := 5.5+QUAY_LIP
+				var x := center.x+(side-.5)*part_width
+				art.box(Vector3(x,(center.y-QUAY_CAP-4.)*.5,center.z),Vector3(5.5,center.y-QUAY_CAP+4.,8.),Art.STONE.darkened(.26))
+				art.box(Vector3(x,center.y-QUAY_CAP*.5,center.z),Vector3(part_width,QUAY_CAP,8.),Art.LIME)
+				if side == 1 and center.z < -42.:
+					art.box(center+Vector3(4.,.6,0),Vector3(1.3,1.2,1.3),Art.OAK)
+				_mesh(art.finish(),Transform3D.IDENTITY)
+				_bays[lot].append(get_child(-1))
+	elif support_trial:
 		var slab := Art.new()
 		_slab(slab,-3.,-42.,11.,8.,2.15)
 		_mesh(slab.finish(),Transform3D.IDENTITY)
@@ -294,8 +316,28 @@ func _fragment(kind: int, index: int, split: bool) -> ArrayMesh:
 	return _fragments[key]
 
 
+func deck_at(point: Vector3, ruins: Dictionary) -> Vector2i:
+	for lot in _bays:
+		if not ruins.has(lot):
+			continue
+		var delta: Vector3 = point-_poses[lot].origin
+		if absf(delta.x) <= 5.5 and delta.z >= -4. and delta.z < 4.:
+			var side := int(delta.x >= 0.)
+			if not (ruins[lot].cut_mask & (1<<side)):
+				return Vector2i(lot,side)
+	return Vector2i(-1,-1)
+
+
 func present(frames: Array, clock: float) -> void:
 	var first: Dictionary = frames[0][2]
+	for lot in _bays:
+		var mask: int = first[lot].cut_mask if first.has(lot) else 0
+		for side in 2:
+			var visible_now := not bool(mask & (1<<side))
+			var bay: MeshInstance3D = _bays[lot][side]
+			if bay.visible != visible_now:
+				bay.visible = visible_now
+				print("CASTLE BAY tick=",frames[0][0]," lot=",lot," side=",side," intact=",visible_now)
 	if _deck:
 		var intact: bool = not first.has(113) or not first[113].removed
 		if _deck.visible != intact:
@@ -343,7 +385,7 @@ func present(frames: Array, clock: float) -> void:
 			_ruins[lot][i].transform = pose
 
 
-static func impact_view(camera: Camera3D, explorer, tick: float, chain := false, support := false) -> void:
+static func impact_view(camera: Camera3D, explorer, tick: float, chain := false, support := false, repeat := false) -> void:
 	var approach := smoothstep(0.,300.,tick)
 	var fall := smoothstep(245.,394.,tick)
 	var orbit := smoothstep(380.,780.,tick)
@@ -358,7 +400,11 @@ static func impact_view(camera: Camera3D, explorer, tick: float, chain := false,
 		var pull := smoothstep(610.,780.,tick)
 		eye = eye.lerp(Vector3(1,21,-45.-drift*14.),turn).lerp(Vector3(12,40,-37),pull)
 		focus = focus.lerp(Vector3(-20,7,-48.-drift*10.),turn).lerp(Vector3(-20,7,-51),pull)
-	if support:
+	if repeat:
+		var approach_piers := smoothstep(410.,565.,tick)
+		eye = eye.lerp(Vector3(-11.,24.,-26.),approach_piers)
+		focus = focus.lerp(Vector3(-11.,1.,-42.),approach_piers)
+	elif support:
 		var pass_weight := smoothstep(478.,640.,tick)
 		eye = eye.lerp(Vector3(2.,11.,-32.),pass_weight)
 		focus = focus.lerp(Vector3(-3.,1.,-42.),pass_weight)

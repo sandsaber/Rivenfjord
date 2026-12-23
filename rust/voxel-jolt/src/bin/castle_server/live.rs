@@ -77,6 +77,13 @@ enum Command {
         generation: u32,
         member: u64,
     },
+    Deck {
+        epoch: u64,
+        seq: u64,
+        lot: usize,
+        side: u8,
+        at: Option<u64>,
+    },
     Pierce {
         epoch: u64,
         seq: u64,
@@ -195,6 +202,7 @@ struct Peer {
     chain: bool,
     district: bool,
     support_trial: bool,
+    repeat: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -222,6 +230,7 @@ impl Peer {
             chain: false,
             district: false,
             support_trial: false,
+            repeat: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -312,7 +321,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.support_trial {"packed10"} else if self.district {"packed9"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.repeat {"packed11"} else if self.support_trial {"packed10"} else if self.district {"packed9"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -360,6 +369,7 @@ struct Session {
     owners_crc: u32,
     cuts: Vec<Cut>,
     hits: [bool; 2],
+    deck_dirty: bool,
     owners: Vec<Owner>,
     clock: Option<Instant>,
     pushed: bool,
@@ -543,7 +553,15 @@ impl Session {
             .as_ref()
             .and_then(|w| w.town.as_ref())
             .is_some_and(|t| t.support_schedule().is_some());
-        let expected = if support_trial {
+        let repeat = self
+            .world
+            .as_ref()
+            .and_then(|w| w.town.as_ref())
+            .and_then(|t| t.repeat_mode())
+            .is_some();
+        let expected = if repeat {
+            "packed11"
+        } else if support_trial {
             "packed10"
         } else if district {
             "packed9"
@@ -574,6 +592,7 @@ impl Session {
                             | "packed8"
                             | "packed9"
                             | "packed10"
+                            | "packed11"
                     )
                 ))
         {
@@ -600,6 +619,7 @@ impl Session {
         p.chain = chain;
         p.district = district;
         p.support_trial = support_trial;
+        p.repeat = repeat;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
@@ -720,6 +740,35 @@ impl Session {
                         self.pushed = true;
                         self.pending_push = Some(key);
                         println!("PUSH peer={id} name={:?} seq={seq} id={body} generation={generation} tick={}", p.name.as_deref().unwrap_or(""), self.server.tick());
+                    }
+                }
+            }
+            Command::Deck {
+                epoch,
+                seq,
+                lot,
+                side,
+                at,
+            } => {
+                if epoch != self.epoch {
+                    p.reject("deck cut from another session");
+                } else if p.fresh(seq) {
+                    let tick = self.server.tick();
+                    let at = at.unwrap_or(tick + 1);
+                    if !p.repeat
+                        || self.clock.is_none()
+                        || at <= tick
+                        || at > self.mode.end_tick()
+                        || !self
+                            .world
+                            .as_mut()
+                            .and_then(|w| w.town.as_mut())
+                            .is_some_and(|t| t.request_cut(lot, side, at))
+                    {
+                        p.reject("invalid or duplicate deck cut");
+                    } else {
+                        self.deck_dirty = true;
+                        println!("REQUEST peer={id} tick={tick} lot={lot} side={side} at={at}");
                     }
                 }
             }
@@ -887,6 +936,7 @@ pub(super) fn serve(
         owners_crc,
         cuts: Vec::new(),
         hits: [false; 2],
+        deck_dirty: false,
         owners,
         clock: None,
         pushed: false,
@@ -968,7 +1018,9 @@ pub(super) fn serve(
                             }
                         }
                     }
-                    let mut changed = !session.cuts.is_empty() || session.hits.contains(&true);
+                    let mut changed = std::mem::take(&mut session.deck_dirty)
+                        || !session.cuts.is_empty()
+                        || session.hits.contains(&true);
                     session.apply_cuts()?;
                     let physics_start = Instant::now();
                     if let Some(city) = session.world.as_mut().and_then(|w| w.town.as_mut()) {
