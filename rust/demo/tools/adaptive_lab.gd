@@ -25,6 +25,9 @@ func _run() -> void:
 	trial = MODES[socket.get_u8()]
 	film = socket.get_u8()==1
 	report = {"platform":OS.get_name(),"trial":trial,"cases":[],"errors":[]}
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--projection="):
+			report.projection = arg.trim_prefix("--projection=")
 	var offset := 0
 	for kind in ["tower","bridge","house","solid"]:
 		var scene := Case.new()
@@ -32,6 +35,10 @@ func _run() -> void:
 		if not scene.start(kind,trial):
 			_error("Failed to prepare "+kind)
 			break
+		if report.has("projection"):
+			scene.audit_projection = true
+			scene.actor.surface_chips = false
+			seed(731)
 		await get_tree().process_frame
 		if film:
 			var cursor := 0

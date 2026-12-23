@@ -124,6 +124,8 @@ of gameplay stages. [R&D 1](research/rd01-support/README.md) measures
 when cached anchor paths pay for themselves on a destructible tower.
 [R&D 1.1](research/rd01-1-adaptive/README.md) tests a density threshold
 and a limit on local repair across four structures.
+[R&D 1.2](research/rd01-2-projection/README.md) reuses geometric
+queries at shared corners while preserving each face’s material and UVs.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,

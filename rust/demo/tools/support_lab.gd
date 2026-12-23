@@ -3,6 +3,7 @@ extends "res://tools/tower_storage.gd"
 const LENGTH := 300
 const PITCH := .125
 var actions := []
+var audit_projection := false
 
 
 func _view() -> void:
@@ -89,6 +90,24 @@ func _stroke(a: Array) -> void:
 	report.stages.append(row)
 
 
+# Read back the same arrays the renderer receives. Do this after the timer.
+func _drain_mesh(v: RivenVolume, audit: HashingContext) -> int:
+	var vertices := 0
+	if audit:
+		audit.update(var_to_bytes(v.tiles_left()))
+	while v.tiles_left()>0:
+		for tile in v.take_tiles(128):
+			if not audit:
+				continue
+			audit.update(var_to_bytes([tile.coord,tile.slots]))
+			var mesh: ArrayMesh = tile.mesh
+			if mesh:
+				for i in mesh.get_surface_count():
+					vertices += mesh.surface_get_array_len(i)
+					audit.update(var_to_bytes(mesh.surface_get_arrays(i)))
+	return vertices
+
+
 func _measure() -> void:
 	# Repeat a warm sequence on fresh forks. Include the first index build
 	# and the final disconnection as separate samples.
@@ -113,10 +132,18 @@ func _measure() -> void:
 			row["tick"] = a[0]
 			row["wall"] = v.solid_count()
 			row["fragments"] = []
-			while v.tiles_left()>0:
-				v.take_tiles(128)
+			var audit: HashingContext
+			if audit_projection:
+				audit = HashingContext.new()
+				audit.start(HashingContext.HASH_SHA256)
+			var vertices := _drain_mesh(v,audit)
 			for piece in v.take_fragments():
+				if audit:
+					vertices += _drain_mesh(piece,audit)
 				row.fragments.append(piece.delta_base64().sha256_text())
+			if audit:
+				row["mesh"] = audit.finish().hex_encode()
+				row["vertices"] = vertices
 			row["digest"] = v.delta_base64().sha256_text()
 			cycle.append(row)
 		report.runs.append(cycle)

@@ -17,6 +17,7 @@
 
 use super::parallel::Helpers;
 use crate::math::{Vector3d, Vector3f, Vector3i};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 mod bvh;
@@ -72,6 +73,41 @@ pub struct SourceMesh {
     open: Option<Box<[bool]>>,
     /// Separates the two sides of a face in the winding test.
     epsilon: f32,
+}
+
+/// One tile, one immutable source. Cache the geometric hit only. Adjacent
+/// faces may use different material slots, UV charts and colour seams.
+pub(super) struct TileProjector<'a> {
+    source: &'a SourceMesh,
+    corners: HashMap<[u32; 3], Hit>,
+}
+
+const MAX_CORNERS: usize = 1024;
+
+impl<'a> TileProjector<'a> {
+    pub(super) fn new(source: &'a SourceMesh) -> Self {
+        Self {
+            source,
+            corners: HashMap::new(),
+        }
+    }
+
+    pub(super) fn project(
+        &mut self,
+        points: [Vector3f; 3],
+        outward: Vector3f,
+        pitch: f32,
+    ) -> [SurfaceSample; 3] {
+        let source = self.source;
+        source.project_with(points, outward, pitch, |p| {
+            let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+            // Keep scratch space bounded even on heavily split tiles.
+            if self.corners.len() == MAX_CORNERS {
+                self.corners.clear();
+            }
+            *self.corners.entry(key).or_insert_with(|| source.locate(p))
+        })
+    }
 }
 
 impl SourceMesh {
@@ -262,11 +298,21 @@ impl SourceMesh {
         self.project_oriented(points, Vector3f::zero(), 0.0)
     }
 
-    pub(super) fn project_oriented(
+    fn project_oriented(
         &self,
         points: [Vector3f; 3],
         outward: Vector3f,
         pitch: f32,
+    ) -> [SurfaceSample; 3] {
+        self.project_with(points, outward, pitch, |p| self.locate(p))
+    }
+
+    fn project_with(
+        &self,
+        points: [Vector3f; 3],
+        outward: Vector3f,
+        pitch: f32,
+        mut locate_corner: impl FnMut(Vector3f) -> Hit,
     ) -> [SurfaceSample; 3] {
         if !points.into_iter().all(finite) {
             return points.map(|p| self.sample(p));
@@ -326,7 +372,7 @@ impl SourceMesh {
                 // A bevel can join two different UV charts with one continuous
                 // color gradient. Sample color at the geometric corner, unless
                 // the source explicitly split its colors or materials there.
-                let corner = self.locate(point);
+                let corner = locate_corner(point);
                 let adjacent = &self.triangles[corner.index as usize];
                 if std::ptr::eq(adjacent, triangle)
                     || (adjacent.surface == triangle.surface && !triangle.color_seam(adjacent))

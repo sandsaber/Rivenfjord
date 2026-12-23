@@ -246,3 +246,52 @@ fn material_boundaries_remain_watertight_across_tiles_and_crops() {
     assert_eq!(fragments.len(), 1);
     assert_eq!(check(&mut fragments[0]), before);
 }
+
+#[test]
+fn shared_corners_keep_each_faces_color_slot_and_both_charts() {
+    // All six faces meet another chart at the exact same positions. A
+    // position-only cache of final attributes would bleed across these seams.
+    let mut faces = cube(V::splat(1.));
+    for f in &mut faces {
+        let id = f32::from(f.surface);
+        f.colors = [[id / 8., 1. - id / 8., 0.25, 0.75]; 3];
+        f.uv = f.uv.map(|[u, v]| [u + id * 4., v]);
+        f.uv2 = Some(f.uv.map(|[u, v]| [v, u + 8.]));
+    }
+    for mode in [Mode::Cubes, Mode::Smooth] {
+        let mut volume = prepare(faces.clone(), 0.125, mode);
+        for operation in [Operation::Cut, Operation::Restore] {
+            volume
+                .edit(V::new(0.8, 0.8, 0.8), Brush::Sphere(0.5), operation)
+                .unwrap();
+            volume.invalidate_all();
+            let mut shared = false;
+            for tile in volume.rebuild().unwrap() {
+                let mut slots = BTreeMap::new();
+                for (slot, vertices) in &tile.surfaces {
+                    let Slot::Original(id) = *slot else { continue };
+                    let chart = &tile.secondary_uv[slot];
+                    assert_eq!(vertices.len(), chart.len());
+                    let channel = f32::from(id) / 8.;
+                    for (vertex, second) in vertices.iter().zip(chart) {
+                        let p = vertex.position;
+                        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                        shared |= slots.insert(key, id).is_some_and(|previous| previous != id);
+                        for (a, b) in
+                            vertex
+                                .color
+                                .into_iter()
+                                .zip([channel, 1. - channel, 0.25, 0.75])
+                        {
+                            assert!((a - b).abs() < 1e-6);
+                        }
+                        let [u, v] = vertex.uv;
+                        assert!((u - f32::from(id) * 4. - 0.5).abs() < 1.);
+                        assert!((second[0] - v).abs() < 1e-6 && (second[1] - u - 8.).abs() < 1e-5);
+                    }
+                }
+            }
+            assert!(shared, "fixture did not exercise a shared seam in {mode:?}");
+        }
+    }
+}

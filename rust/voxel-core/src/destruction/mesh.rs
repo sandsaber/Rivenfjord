@@ -1,6 +1,7 @@
 //! Local rebuilds with a one-cell derivative halo. Cubes share the same
 //! sample positions as Transvoxel, with faces halfway between neighbours.
 use super::parallel::Helpers;
+use super::source::TileProjector;
 use super::volume::{index, Mode, Volume, AIR, TILE};
 use crate::math::{
     conv::{round_to_int, vec3i_to_vec3f as float},
@@ -324,6 +325,7 @@ impl Volume {
         } else {
             Vec::new()
         };
+        let mut projector = TileProjector::new(&self.base.source);
         for tri in indices.chunks_exact(3) {
             let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
             let grid = ids.map(|i| offset + positions[i]);
@@ -340,7 +342,7 @@ impl Volume {
             if smooth {
                 let materials = ids.map(|i| crossings[i].1);
                 split_finishes(points, normals, materials, |points, normals, finish| {
-                    self.emit(tile, points, normals, face, finish);
+                    self.emit(tile, &mut projector, points, normals, face, finish);
                 });
             } else {
                 let center = (grid[0] + grid[1] + grid[2]) / 3.0;
@@ -348,7 +350,7 @@ impl Volume {
                     round_to_int(center - face * 0.5),
                     round_to_int(center + face * 0.5),
                 );
-                self.emit(tile, points, normals, face, finish);
+                self.emit(tile, &mut projector, points, normals, face, finish);
             }
         }
     }
@@ -356,6 +358,7 @@ impl Volume {
     fn emit(
         &self,
         tile: &mut Tile,
+        projector: &mut TileProjector<'_>,
         points: [Vector3f; 3],
         normals: [Vector3f; 3],
         face: Vector3f,
@@ -363,10 +366,7 @@ impl Volume {
     ) {
         let (slot, uv, colors) = match finish {
             Finish::Source => {
-                let samples = self
-                    .base
-                    .source
-                    .project_oriented(points, face, self.base.pitch);
+                let samples = projector.project(points, face, self.base.pitch);
                 let slot = Slot::Original(samples[0].surface);
                 if let [Some(a), Some(b), Some(c)] = samples.map(|s| s.uv2) {
                     tile.secondary_uv.entry(slot).or_default().extend([a, b, c]);

@@ -312,6 +312,9 @@ scan with incremental repair on the same tower. Keep the index opt-in.
 [R&D 1.1](../../research/rd01-1-adaptive/README.md) tests bounded repair
 on a tower, bridge, house and solid block. Check longer mixed edit
 sequences on new structures before changing the default.
+[R&D 1.2](../../research/rd01-2-projection/README.md) caches corner hits
+within a tile and checks all uploaded vertex streams against the previous
+build. Profile the remaining face queries on overlapping shells next.
 
 ### Other open checks
 
