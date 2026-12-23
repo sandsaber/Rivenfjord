@@ -457,3 +457,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "water_study.rs"]
+mod water_study;

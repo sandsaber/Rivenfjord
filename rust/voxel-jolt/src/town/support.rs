@@ -375,6 +375,7 @@ mod tests {
             town.save.ruins.insert(
                 lot,
                 Ruin {
+                    room: false,
                     tick: 401,
                     bearing: 0,
                     parent: None,

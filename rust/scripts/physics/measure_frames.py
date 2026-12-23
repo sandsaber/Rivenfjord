@@ -12,7 +12,9 @@ from measure_link import APK, LAUNCHER, ROOT, SERVER, TOOLS, wait_for
 from record_live import receipts
 
 
-def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False):
+def measure(scene, out, device, server, variant, record, ultra=None, town=None, fixed_support=False, loose=False):
+    if loose and town != "rooms":
+        raise ValueError("the loose control needs the rooms route")
     if fixed_support and town not in ("wake","repeat"):
         raise ValueError("the fixed control needs a support route")
     if town and variant != "drift":
@@ -48,8 +50,10 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
             for name in names:
                 wait_for(out/"film.log", "Waiting for "+name, 5)
         mode = "serve-"+variant if flood else "serve-world"
-        if town in ("impact","chain","district","wake","repeat"):
+        if town in ("impact","chain","district","wake","repeat","rooms"):
             mode = "serve-"+town
+        if loose:
+            mode = "serve-loose"
         if fixed_support:
             mode = "serve-repeat-fixed" if town == "repeat" else "serve-fixed"
         with serve(out/"server.log", mode, scene/"ready.json", art, out/"world",
@@ -71,7 +75,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None, 
             for name in names:
                 wait_for(out/"server.log", f'name="{name}"', 140)
             wait_for(out/"server.log", "COLLAPSE", 45)
-            if record and town in ("district","wake","repeat"):
+            if record and town in ("district","wake","repeat","rooms"):
                 # Sample during capture only. dumpsys can stall the renderer.
                 wait_for(out/"server.log","TOWN tick=600 ",20)
                 for name,pid in (("Mac",mac.pid),("server",proc.pid)):
@@ -122,7 +126,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district","wake","repeat"])
+    parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district","wake","repeat","rooms"])
+    parser.add_argument("--loose",action="store_true",help="Release the upper floor as separate panels")
     parser.add_argument("--fixed-support",action="store_true",help="Keep sleeping panels fixed after removing the quay")
     parser.add_argument("--ultra")
     parser.add_argument("--device", required=True)
@@ -130,4 +135,4 @@ if __name__ == "__main__":
     parser.add_argument("--variant", choices=["before", "after", "scan", "flood", "breaches", "drift"], required=True)
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
-    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support)
+    measure(args.scene.resolve(), args.out.resolve(), args.device, args.server.resolve(), args.variant, args.record, args.ultra, args.town, args.fixed_support, args.loose)

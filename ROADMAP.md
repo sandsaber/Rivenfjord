@@ -113,7 +113,11 @@ independent house sections, resting debris, snapshot deltas and repeated
 Mac and A16 trials. [Stage 11.1](rust/docs/SUPPORT_WAKE.md) removes one
 quay bay and wakes the pile resting on it.
 [Stage 11.2](rust/docs/REPEATED_SUPPORTS.md) lets players cut individual
-halves of those bays after a house breaks. The town experiments remain opt-in.
+halves of those bays after a house breaks. [Stage 11.3](rust/docs/ROOM_COLLAPSE.md)
+lets players remove the ground-floor walls of a building and drop its upper
+storeys as one body. The town experiments remain opt-in. The separate
+[voxel flow study](rust/docs/VOXEL_FLOW_STUDY.md) compares discharge kernels
+using the seven cellar openings.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.

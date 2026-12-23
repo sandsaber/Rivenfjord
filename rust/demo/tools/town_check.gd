@@ -144,6 +144,37 @@ func _repeat(town: Town) -> void:
 	check(town._bays[113][0].visible and town._bays[113][1].visible,"full rollback")
 
 
+func _rooms(town: Town) -> void:
+	var replica := preload("res://tools/castle_replica.gd").new()
+	replica.town_kinds = town._kinds
+	replica.chain = true
+	replica.sections = true
+	replica.rooms = true
+	var pose := town._poses[117]
+	for side in 4:
+		var direction: Vector3 = [Vector3.FORWARD,Vector3.LEFT,Vector3.BACK,Vector3.RIGHT][side]
+		var start := pose*(direction*3.75+Vector3.UP)
+		check(town.wall_at(start,pose.basis*(-direction),{}) == Vector2i(117,side),"rotated wall pick")
+	var packet := PackedByteArray([6,0,0,0,1,1,1,117,5,5,0,0,0,254,1,11])
+	packet.resize(16+5*28)
+	for i in 5:
+		packet.encode_float(16+i*28+24,1.)
+	var first := {}
+	check(replica._town(packet,6,first),"supported room")
+	replica.ruins = first
+	packet[15] = 15
+	check(not replica._town(packet,6,{}),"restored bearing without rollback")
+	packet[15] = 0
+	var free := {}
+	check(replica._town(packet,6,free),"room release")
+	town.present([[6,{},free]],6.)
+	check(town._ruins[117].size()==5,"one upper mesh")
+	var mesh: ArrayMesh = town._ruins[117][4].mesh
+	check(mesh.get_aabb().size.y>4. and mesh.get_aabb().position.y>2.5,"upper floor bounds")
+	town.present([[0,{},{}]],0.)
+	check(town._ruins.is_empty(),"intact house after rewind")
+
+
 # Count the actual triangles at walking height. An offset sample avoids the
 # diagonal shared by the two triangles making up each rectangular cap.
 func _check_paving(mesh: ArrayMesh, sample: Vector3, location: String) -> void:
@@ -193,6 +224,7 @@ func _initialize() -> void:
 			check(town._fragment(1,1,true) != town._fragment(1,1,false),"split geometry collision")
 		check(stats.layout == full.layout and town._poses == reference._poses,"changed layout")
 		_impact(town)
+		_rooms(town)
 		var trial := Town.new()
 		trial.support_trial = true
 		var trial_stats := trial.build(field,true,low)

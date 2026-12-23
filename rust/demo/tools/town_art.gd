@@ -226,3 +226,36 @@ func fragment(kind: int, index: int, split := false) -> ArrayMesh:
 			box(point+basis.z*side*.06,Vector3(.08,1.12,.06),LIME,basis)
 			box(point-Y*.61,Vector3(1.05,.12,.32),OAK,basis)
 	return finish()
+
+
+# The server sends one building-space pose for the connected upper storeys.
+# Loose control panels use the same local meshes, each with its own pose.
+func floor_mesh(kind: int) -> ArrayMesh:
+	var w := 2.45 + .18*(kind%4)
+	var d := 2.8 + .17*(kind%3)
+	box(Vector3.ZERO,Vector3(2*w,.2,2*d),OAK)
+	for side in [-1,1]:
+		box(Z*d*side,Vector3(2*w+.2,.23,.15),BEAM)
+		box(X*w*side,Vector3(.15,.23,2*d),BEAM)
+	for i in 9:
+		box(X*w*(i/5.-.8)+Y*.101,Vector3(.018,.012,2*d-.18),BEAM)
+	return finish()
+
+
+func upper_room(kind: int) -> ArrayMesh:
+	var w := 2.45+.18*(kind%4)
+	var d := 2.8+.17*(kind%3)
+	var floors := 2+int(kind%3==1)
+	var rise := 2.3+.28*(kind%5)
+	_surface.append_from(get_script().new().floor_mesh(kind),0,Transform3D(Basis.IDENTITY,Y*2.65))
+	for index in range(4,4*floors+2):
+		var pose := Transform3D.IDENTITY
+		if index < floors*4:
+			var side := -1. if index%4 < 2 else 1.
+			pose.origin = Y*(.4+(index/4+.5)*2.35)+side*(Z*(d-.16) if index%2==0 else X*(w-.16))
+		else:
+			var side := -1. if index == floors*4 else 1.
+			pose.basis = Basis(Z,-side*atan2(rise,w+.32))
+			pose.origin = X*(side*(w+.32)*.5)+Y*(floors*2.35+.4+rise*.5)
+		_surface.append_from(get_script().new().fragment(kind,index),0,pose)
+	return finish()

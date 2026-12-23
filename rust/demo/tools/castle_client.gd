@@ -5,6 +5,7 @@ var town: Town
 var town_mode := ""
 var support_trial := false
 var repeat_cuts := false
+var rooms := false
 var tour_position := -1.
 const Quality = preload("res://quality.gd")
 var cutaway: Node3D
@@ -82,9 +83,10 @@ func _start() -> void:
 	client_name = _option("--peer", "A16" if OS.has_feature("android") else "Mac")
 	auto_cut = OS.get_cmdline_user_args().has("--auto-cut")
 	town_mode = _option("--town","")
+	rooms = town_mode == "rooms"
 	repeat_cuts = town_mode == "repeat"
 	support_trial = repeat_cuts or town_mode == "wake"
-	if support_trial:
+	if rooms or support_trial:
 		town_mode = "district"
 	if not town_mode in ["","bare","full","auto","impact","chain","district"]:
 		push_error("invalid town mode")
@@ -112,6 +114,14 @@ func _start() -> void:
 				_: scheduled = [[255,"Upper"]] if trio else [[255,"Upper"],[438,"EastWall0"]]
 			if town_mode in ["chain","district"]:
 				scheduled = scheduled.filter(func(e): return e[1] in ["Upper","Middle"])
+			if rooms:
+				if client_name == "A16":
+					scheduled.append([357,"Wall",117,2,450])
+				if client_name == "S26" or (not trio and client_name == "Mac"):
+					scheduled.append([366,"Wall",117,1,504])
+				if client_name == "Mac":
+					scheduled.append([375,"Wall",117,0,564])
+					scheduled.append([390,"Wall",117,3,630])
 			if repeat_cuts:
 				if client_name == "A16":
 					scheduled.append([465,"Deck",110,0,624])
@@ -157,7 +167,7 @@ func _start() -> void:
 		world.add_child(town)
 		var stats := town.build(world.field,town_mode in ["auto","impact","chain","district"],graphics=="low")
 		world.flora.lot_reserved = town.reserved
-		stats["mode"] = "repeat" if repeat_cuts else "wake" if support_trial else town_mode
+		stats["mode"] = "rooms" if rooms else "repeat" if repeat_cuts else "wake" if support_trial else town_mode
 		print("CASTLE TOWN ",JSON.stringify(stats))
 	elif town_mode == "bare":
 		print('CASTLE TOWN {"mode":"bare","houses":0}')
@@ -258,6 +268,14 @@ func _send(message: Dictionary) -> void:
 		_lost("write failed")
 
 
+func _wall_cut(lot: int, wall: int, at := 0) -> void:
+	sequence += 1
+	var request := {"type":"wall","epoch":replica.epoch,"seq":sequence,"lot":lot,"wall":wall}
+	if at:
+		request["at"] = at
+	_send(request)
+
+
 func _deck_cut(lot: int, side: int, at := 0) -> void:
 	sequence += 1
 	var request := {"type":"deck","epoch":replica.epoch,"seq":sequence,"lot":lot,"side":side}
@@ -347,6 +365,12 @@ func _command(screen := Vector2(-1,-1)) -> void:
 			else:
 				_strike("EastWall0")
 		else:
+			if rooms:
+				var eye: Camera3D = world.explorer.camera
+				var wall := town.wall_at(eye.project_ray_origin(screen),eye.project_ray_normal(screen),replica.ruins)
+				if wall.x >= 0:
+					_wall_cut(wall.x,wall.y)
+					return
 			if repeat_cuts:
 				var camera: Camera3D = world.explorer.camera
 				var point = Plane(Vector3.UP,2.15).intersects_ray(camera.project_ray_origin(screen),camera.project_ray_normal(screen))
@@ -398,7 +422,7 @@ func _packet(line: String) -> void:
 			if not replica.welcome(msg, sources, visual_crc) or replica.editable != editing or replica.flood_mode != flood_mode or replica.multi != multi or replica.drift != drift:
 				_stop("inconsistent ownership or art")
 				return
-			if replica.repeat_cuts != repeat_cuts or replica.support_trial != support_trial or replica.sections != (town_mode == "district") or replica.impact != (town_mode in ["impact","chain","district"]) or replica.chain != (town_mode in ["chain","district"]):
+			if replica.rooms != rooms or replica.repeat_cuts != repeat_cuts or replica.support_trial != support_trial or replica.sections != (town_mode == "district") or replica.impact != (town_mode in ["impact","chain","district"]) or replica.chain != (town_mode in ["chain","district"]):
 				_stop("inconsistent city mode")
 				return
 			if replica.impact:
@@ -490,7 +514,7 @@ func _network() -> void:
 		link.set_no_delay(true)
 		var hello := {"type":"join", "name":client_name}
 		if editing:
-			hello["codec"] = "packed11" if repeat_cuts else "packed10" if support_trial else "packed9" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
+			hello["codec"] = "packed12" if rooms else "packed11" if repeat_cuts else "packed10" if support_trial else "packed9" if town_mode == "district" else "packed7" if town_mode == "chain" else "packed6" if town_mode == "impact" else "packed5" if drift else ("packed4" if multi else ("packed3" if flood_mode else "packed2"))
 		elif not OS.get_cmdline_user_args().has("--legacy"):
 			hello["codec"] = "packed1"
 		_send(hello)
@@ -555,7 +579,9 @@ func _process(delta: float) -> void:
 			town.present(replica.frames,clock)
 		if editing and not scheduled.is_empty() and replica.tick >= scheduled[0][0]:
 			var action: Array = scheduled.pop_front()
-			if action[1] == "Deck":
+			if action[1] == "Wall":
+				_wall_cut(action[2],action[3],action[4])
+			elif action[1] == "Deck":
 				_deck_cut(action[2],action[3],action[4])
 			else:
 				_strike(action[1])
@@ -640,7 +666,7 @@ func _view() -> void:
 			_room_visibility(false)
 			var phase := clock if tour_position < 0 else tour_position
 			if town_mode in ["impact","chain","district"]:
-				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"],support_trial,repeat_cuts)
+				Town.impact_view(world.explorer.camera,world.explorer,phase,town_mode in ["chain","district"],support_trial,repeat_cuts,rooms)
 			else:
 				Town.view(world.explorer.camera,world.explorer,phase)
 			if town:
@@ -675,7 +701,9 @@ func _draw_flood() -> void:
 	if replica.chain and not inside:
 		var strikes := replica.ruins.values().filter(func(r): return r.source >= 0)
 		state = "Harbour   /   %d houses hit" % replica.ruins.size()
-		if repeat_cuts and not auto_cut and not replica.ruins.is_empty():
+		if rooms:
+			state = "Tap a ground-floor wall" if not auto_cut else "Harbour   /   Room supports"
+		elif repeat_cuts and not auto_cut and not replica.ruins.is_empty():
 			state = "Tap a quay under rubble to cut it"
 		elif not strikes.is_empty():
 			state += "   /   %d secondary" % strikes.size()

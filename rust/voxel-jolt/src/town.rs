@@ -1,6 +1,7 @@
 //! Dormant lots have no Jolt objects. A moving host brings nearby lots into
 //! the castle world. Only a measured contact can release the wall panels.
 use super::*;
+mod rooms;
 mod support;
 use std::collections::HashMap;
 use support::{Repeat, SupportEdit};
@@ -202,6 +203,8 @@ struct Piece {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Ruin {
+    #[serde(default)]
+    room: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent: Option<PanelKey>,
     #[serde(default)]
@@ -223,6 +226,8 @@ pub struct TownSave {
     edit: Option<SupportEdit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     repeat: Option<Repeat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rooms: Option<rooms::Rooms>,
     hot: Vec<usize>,
     layout: u32,
     ruins: BTreeMap<usize, Ruin>,
@@ -303,6 +308,7 @@ impl Town {
                 district: false,
                 edit: None,
                 repeat: None,
+                rooms: None,
                 layout: layout_crc(),
                 hot: Vec::new(),
                 ruins: BTreeMap::new(),
@@ -324,6 +330,13 @@ impl Town {
     }
     pub fn changes(&self) -> usize {
         self.broken()
+            + self
+                .save
+                .ruins
+                .values()
+                .filter(|r| r.room)
+                .map(|r| 4 - r.bearing.count_ones() as usize)
+                .sum::<usize>()
             + self.applied_cuts()
             + usize::from(self.save.edit.is_some_and(|e| e.applied))
             + self
@@ -365,6 +378,7 @@ impl Town {
         }
         town.save = save;
         town.validate_cuts(server.tick)?;
+        town.validate_rooms()?;
         if let Some(edit) = town.save.edit {
             if !town.has_sections()
                 || edit.lot >= town.sites.len()
@@ -388,6 +402,7 @@ impl Town {
             if let Some(key) = r.parent {
                 let source = town.save.ruins.get(&key.lot).ok_or("missing source lot")?;
                 if !town.save.chain
+                    || source.room
                     || source.parent.is_some()
                     || source.member != r.member
                     || source.tick >= r.tick
@@ -406,13 +421,15 @@ impl Town {
             if r.retired && (!town.save.district || partial || server.tick <= r.tick) {
                 return Err("invalid retired lot".into());
             }
-            if (partial && !matches!(r.bearing, 1 | 2)) || (!partial && r.bearing != 0) {
+            if r.room {
+                town.validate_room(i, r)?;
+            } else if (partial && !matches!(r.bearing, 1 | 2)) || (!partial && r.bearing != 0) {
                 return Err("invalid harbour bearing".into());
             }
             if r.tick == 0
                 || r.tick > server.tick
-                || !server.members.contains_key(&r.member)
-                || r.pieces.len() != panels.len()
+                || (!r.room
+                    && (!server.members.contains_key(&r.member) || r.pieces.len() != panels.len()))
                 || r.pieces.iter().any(|p| {
                     (p.resting
                         && (!town.save.district || p.linear != [0.; 3] || p.angular != [0.; 3]))
@@ -461,7 +478,7 @@ impl Town {
             house = Some(id);
         }
         self.hot.insert(i, Lot { deck, house });
-        if (self.save.edit.is_some() || self.save.repeat.is_some())
+        if (self.save.edit.is_some() || self.save.repeat.is_some() || self.save.rooms.is_some())
             && self.save.ruins.get(&i).is_some_and(|r| r.retired)
         {
             self.spawn(world, i)?;
@@ -501,6 +518,7 @@ impl Town {
             if !r.retired && server.tick < r.end(self.save.district) {
                 near.insert(i, -1.);
                 if self.save.chain
+                    && !r.room
                     && server.tick < r.tick + LIFE
                     && r.parent.is_none()
                     && !self.spent(i)
@@ -611,6 +629,9 @@ impl Town {
     }
 
     fn spawn(&mut self, world: &mut PhysicsWorld, i: usize) -> Result<()> {
+        if self.save.ruins.get(&i).is_some_and(|r| r.room) {
+            return self.spawn_room(world, i);
+        }
         let ruin = self.save.ruins.get_mut(&i).ok_or("missing ruin")?;
         let count = ruin.pieces.len();
         for (index, (piece, p)) in ruin
@@ -651,12 +672,15 @@ impl Town {
             if r.retired || tick > end {
                 continue;
             }
-            let mut asleep = self.save.district && r.bearing == 0;
+            let mut asleep = self.save.district && (r.room || r.bearing == 0);
             let mut replace = false;
             let mut speed = 0_f32;
-            let cut = r.bearing != 0 && tick == r.tick + CUT_DELAY;
+            let cut = !r.room && r.bearing != 0 && tick == r.tick + CUT_DELAY;
             let count = r.pieces.len();
             for (index, p) in r.pieces.iter_mut().enumerate() {
+                if r.room && p.resting {
+                    continue;
+                }
                 let id = p.handle.ok_or("lost panel")?;
                 let body = world.body(id)?;
                 p.position = body.position().into();
@@ -667,7 +691,7 @@ impl Town {
                 // retain collision until the last moving panel in the lot rests.
                 let sleep = self.save.district
                     && !p.resting
-                    && !held(r.bearing, index, count)
+                    && (r.room || !held(r.bearing, index, count))
                     && body.is_sleeping();
                 if sleep {
                     p.resting = true;
@@ -696,13 +720,20 @@ impl Town {
                 r.bearing = 0;
                 replace = true;
             }
-            if replace && (!asleep || self.save.edit.is_some() || self.save.repeat.is_some()) {
+            if replace
+                && (!asleep || self.save.edit.is_some() || self.save.repeat.is_some() || r.room)
+            {
                 cuts.push(i);
             }
             if asleep || tick == end {
                 // In the support trial keep fixed collision until the lot leaves
                 // the hot set. Rebuild those boxes when it returns.
-                if asleep && tick < end && self.save.edit.is_none() && self.save.repeat.is_none() {
+                if asleep
+                    && !r.room
+                    && tick < end
+                    && self.save.edit.is_none()
+                    && self.save.repeat.is_none()
+                {
                     for piece in &mut r.pieces {
                         let Some(id) = piece.handle.take() else {
                             continue;
@@ -798,6 +829,7 @@ impl Town {
             self.save.ruins.insert(
                 i,
                 Ruin {
+                    room: false,
                     tick,
                     member: hit.member,
                     parent: hit.parent,
@@ -809,6 +841,7 @@ impl Town {
             self.spawn(world, i)?;
         }
         self.apply_support_edit(world, tick)?;
+        self.apply_walls(world, tick)?;
         Ok(())
     }
 
@@ -823,7 +856,9 @@ impl Town {
         for (&i, r) in &self.save.ruins {
             out.extend([i as u8, r.pieces.len() as u8]);
             out.extend((r.tick as u32).to_le_bytes());
-            if self.save.chain {
+            if r.room {
+                out.extend([254, u8::from(self.room_mode() == Some(true))]);
+            } else if self.save.chain {
                 out.extend(
                     r.parent
                         .map_or([255, 255], |key| [key.lot as u8, key.index as u8]),

@@ -316,6 +316,31 @@ func _fragment(kind: int, index: int, split: bool) -> ArrayMesh:
 	return _fragments[key]
 
 
+func wall_at(origin: Vector3, ray: Vector3, ruins: Dictionary) -> Vector2i:
+	var best := INF
+	var result := Vector2i(-1,-1)
+	for lot in _poses.size():
+		if ruins.has(lot) and not ruins[lot].room:
+			continue
+		var mask: int = ruins[lot].bearing if ruins.has(lot) else 15
+		var local := _poses[lot].affine_inverse()
+		var start := local*origin
+		var direction := local.basis*ray
+		var w := 2.45+.18*(_kinds[lot]%4)
+		var d := 2.8+.17*(_kinds[lot]%3)
+		for index in 4:
+			if not (mask & (1<<index)):
+				continue
+			var side := -1. if index<2 else 1.
+			var half := Vector3(w,1.275,.15) if index%2==0 else Vector3(.15,1.275,d-.33)
+			var center := UP*1.275+side*(Vector3.BACK*(d-.16) if index%2==0 else Vector3.RIGHT*(w-.16))
+			var hit = AABB(center-half,2.*half).intersects_ray(start,direction)
+			if hit != null and start.distance_squared_to(hit)<best:
+				best = start.distance_squared_to(hit)
+				result = Vector2i(lot,index)
+	return result
+
+
 func deck_at(point: Vector3, ruins: Dictionary) -> Vector2i:
 	for lot in _bays:
 		if not ruins.has(lot):
@@ -363,8 +388,14 @@ func present(frames: Array, clock: float) -> void:
 		if not _ruins.has(lot):
 			var parts := []
 			for i in record.parts.size():
-				_mesh(_fragment(_kinds[lot],i,record.split),record.parts[i])
-				if mobile_district:
+				var kind := _kinds[lot]
+				if record.room and i == 4 and record.panel == 1:
+					_mesh(Art.new().upper_room(kind),record.parts[i])
+				elif record.room and i == record.parts.size()-1:
+					_mesh(Art.new().floor_mesh(kind),record.parts[i])
+				else:
+					_mesh(_fragment(kind,i,record.split),record.parts[i])
+				if mobile_district and not record.room:
 					# Keep the broad roof shadows. Small wall panels still receive light.
 					var count: int = record.parts.size()
 					var roof: bool = (i+1)%(count/2) == 0 if record.split else i >= count-2
@@ -375,17 +406,22 @@ func present(frames: Array, clock: float) -> void:
 				get_child(lot+1).visible = false
 			_ruins[lot] = parts
 			_previous = Vector3.INF
-			if record.source >= 0:
+			if record.source >= 0 and not record.room:
 				print("CASTLE CHAIN source=",record.source," panel=",record.panel," target=",lot," tick=",record.hit)
 			print("CASTLE BREAK lot=",lot," tick=",record.hit," panels=",parts.size())
 		for i in record.parts.size():
 			var pose: Transform3D = record.parts[i]
 			if first.has(lot):
 				pose = first[lot].parts[i].interpolate_with(pose,blend)
+			if record.room and i<4:
+				pose.basis = pose.basis.scaled_local(Vector3(1.,2.55/2.32,1.))
 			_ruins[lot][i].transform = pose
+		if record.room and first.has(lot) and _ruins[lot][0].get_meta("mask",15) != first[lot].bearing:
+			_ruins[lot][0].set_meta("mask",first[lot].bearing)
+			print("CASTLE ROOM tick=",frames[0][0]," lot=",lot," remaining=",first[lot].bearing)
 
 
-static func impact_view(camera: Camera3D, explorer, tick: float, chain := false, support := false, repeat := false) -> void:
+static func impact_view(camera: Camera3D, explorer, tick: float, chain := false, support := false, repeat := false, rooms := false) -> void:
 	var approach := smoothstep(0.,300.,tick)
 	var fall := smoothstep(245.,394.,tick)
 	var orbit := smoothstep(380.,780.,tick)
@@ -400,7 +436,11 @@ static func impact_view(camera: Camera3D, explorer, tick: float, chain := false,
 		var pull := smoothstep(610.,780.,tick)
 		eye = eye.lerp(Vector3(1,21,-45.-drift*14.),turn).lerp(Vector3(12,40,-37),pull)
 		focus = focus.lerp(Vector3(-20,7,-48.-drift*10.),turn).lerp(Vector3(-20,7,-51),pull)
-	if repeat:
+	if rooms:
+		var pass_weight := smoothstep(180.,420.,tick)
+		eye = eye.lerp(Vector3(1.5,8.,-34.5),pass_weight)
+		focus = focus.lerp(Vector3(14.,5.7,-42.),pass_weight)
+	elif repeat:
 		var approach_piers := smoothstep(410.,565.,tick)
 		eye = eye.lerp(Vector3(-11.,24.,-26.),approach_piers)
 		focus = focus.lerp(Vector3(-11.,1.,-42.),approach_piers)

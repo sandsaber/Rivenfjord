@@ -12,6 +12,7 @@ var chain := false
 var sections := false
 var support_trial := false
 var repeat_cuts := false
+var rooms := false
 var impact := false
 var town_kinds := PackedInt32Array()
 var ruins := {}
@@ -97,9 +98,10 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
+	rooms = message.get("codec") == "packed12"
 	repeat_cuts = message.get("codec") == "packed11"
 	support_trial = repeat_cuts or message.get("codec") == "packed10"
-	sections = support_trial or message.get("codec") == "packed9"
+	sections = rooms or support_trial or message.get("codec") == "packed9"
 	chain = sections or message.get("codec") == "packed7"
 	impact = chain or message.get("codec") == "packed6"
 	drift = impact or message.get("codec") == "packed5"
@@ -365,7 +367,10 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 			offset += 2
 		if lot <= previous or lot >= town_kinds.size() or hit == 0 or hit > stamp:
 			return false
-		var split := sections and source >= 0
+		var room := rooms and source == 254
+		if room and panel > 1:
+			return false
+		var split := sections and source >= 0 and not room
 		var bearing := 0
 		var retired := false
 		var removed := false
@@ -385,16 +390,22 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			if retired and stamp <= hit+(105 if split else 0):
 				return false
-			if not support_trial and not retired and ruins.has(lot) and ruins[lot].retired:
+			if not room and not support_trial and not retired and ruins.has(lot) and ruins[lot].retired:
 				return false
 			offset += 1
-			if split and stamp < hit+105:
+			if room:
+				if bearing == 15 or (ruins.has(lot) and (ruins[lot].bearing & bearing) != bearing):
+					return false
+			elif split and stamp < hit+105:
 				if not bearing in [1,2] or (ruins.has(lot) and ruins[lot].bearing != bearing):
 					return false
 			elif bearing != 0:
 				return false
 		var floors := 2+int(town_kinds[lot]%3 == 1)
-		if count != floors*(6 if split else 4)+2 or offset+28*count > data.size():
+		var expected := floors*(6 if split else 4)+2
+		if room:
+			expected = 5 if panel == 1 else floors*4+3
+		if count != expected or offset+28*count > data.size():
 			return false
 		if ruins.has(lot) and (ruins[lot].hit != hit or ruins[lot].source != source or ruins[lot].panel != panel):
 			return false
@@ -409,11 +420,11 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			parts.append(Transform3D(Basis(q.normalized()),p))
 			offset += 28
-		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing,"retired":retired,"removed":removed,"cut_mask":cut_mask}
+		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing,"retired":retired,"removed":removed,"cut_mask":cut_mask,"room":room}
 	var used := {}
 	for record in lots.values():
 		var origin: int = record.source
-		if origin < 0:
+		if origin < 0 or record.room:
 			continue
 		if used.has(origin) or not lots.has(origin) or lots[origin].source != -1:
 			return false
