@@ -175,22 +175,25 @@ Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.
 
-### Research backlog · R&D 2 and later scenes
+### Large debris fields and later scenes
 
-The next proposed series covers debris simulation. Character animation
-and the mine remain separate future scenes.
+[R&D 2 · GPU debris](research/rd02-debris/README.md) tested four and
+sixteen simultaneous bursts on the harbour quay. A16 lost its Vulkan
+device at 1,048,576 fragments. Mac and S26 Ultra finished at 99.0 and
+10.4 draws per second respectively. Each draw advances one 1/120 s
+step. Selecting detail from measured profiles is still an offline test.
 
-**R&D 2 · Large debris fields.** Start with a repeatable burst of
-Voronoi fragments and scale up to simultaneous impacts across the city.
-Keep gameplay debris on the Jolt server. Test a GPU simulation for
-small local fragments, with coarse collision groups in the distance.
-Compare fixed 4, 8, 16, 32 and 64 mm cells with adaptive detail based on
-distance, camera speed, free memory and thermal pressure. Try particles
-for distant dust. When changing detail, include the cost of regrouping
-fragments and check for visible jumps at the boundary. Track active
-fragments, contact pairs per tick, memory, frame times and visible
-changes as the camera moves. Check that clients with different visual
-budgets still agree on damage, cover and flood paths.
+**Proposed R&D 2.1 · Real-time debris budgets.** Separate simulation
+time from display cadence. Choose the initial pitch before allocation
+using recent frame times, projected size, available memory and thermal
+pressure. Measure slow frames and energy drift under repeated bursts.
+Compare group collisions and distant dust. Check for visible jumps and
+account for regrouping costs before changing detail in flight.
+
+Drive the effects from a shared city collapse and check that clients
+with different visual budgets still agree on damage, cover and flood
+paths. Keep gameplay debris on the Jolt server. Character animation and
+the mine remain separate future scenes.
 
 **Character animation.** Keep a fixed view and a camera-only pass.
 Repeat the route with one animated character, then 10, 50 and 100.

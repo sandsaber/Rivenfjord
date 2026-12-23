@@ -1,0 +1,156 @@
+#version 450
+// Fixed step, equal masses. Only this invocation writes the next state of i.
+layout(local_size_x=64) in;
+struct Fragment { vec4 position; vec4 velocity; };
+layout(set=0,binding=0,std430) readonly buffer Source { Fragment src[]; };
+layout(set=0,binding=1,std430) writeonly buffer Target { Fragment dst[]; };
+layout(set=0,binding=2,std430) buffer Heads { uint head[]; };
+layout(set=0,binding=3,std430) buffer Links { uint link[]; };
+layout(set=0,binding=4,std430) writeonly buffer Instances { vec4 rows[]; };
+layout(set=0,binding=5,std430) buffer Results { uint metrics[]; };
+layout(push_constant,std430) uniform Config {
+    uint count, phase, tick, pairs;
+    uint pitch_mm, side, sites, grid_mask;
+};
+const uint EMPTY = 0u;
+const float DT = 1.0/120.0;
+const float HALF_PI = 1.57079632679;
+shared uint aggregate[8];
+
+uint hash32(uint x) {
+    x = (x^(x>>16u))*0x7feb352du;
+    x = (x^(x>>15u))*0x846ca68bu;
+    return x^(x>>16u);
+}
+
+float random01(uint i) { return float(hash32(i)>>8u)/16777216.0; }
+
+uint bin_id(ivec3 cell) {
+    // Wrapping only aliases the broad phase. Test distances in world space.
+    // Rubble settles into a sheet. Spend buckets on floor area, not height.
+    uint n = grid_mask+1u;
+    // Shift by a whole number of periods before unsigned conversion.
+    // Negative grid coordinates failed the cross-bin test on Mali-G68.
+    uint x = uint(cell.x+4096)&grid_mask;
+    uint y = uint(cell.y+4096)&15u;
+    uint z = uint(cell.z+4096)&grid_mask;
+    return (y*n+z)*n+x;
+}
+
+void publish(uint i, Fragment f, float pitch) {
+    float a = f.position.w;
+    float b = (a-float(i%4u)*HALF_PI)*0.67;
+    float c = cos(a), s = sin(a), t = sin(b), u = cos(b);
+    rows[i*4u]    = vec4(vec3(c,s*t,s*u)*pitch,f.position.x);
+    rows[i*4u+1u] = vec4(vec3(0,u,-t)*pitch,f.position.y);
+    rows[i*4u+2u] = vec4(vec3(-s,c*t,c*u)*pitch,f.position.z);
+    rows[i*4u+3u] = vec4(random01(i+179u),float(i/(count/sites)),0,1);
+}
+
+Fragment launch(uint i, float pitch) {
+    uint per_site = count/sites;
+    uint site = i/per_site, k = (i%per_site)/4u;
+    uint half_side = side/2u;
+    float a = float(i%4u)*HALF_PI;
+    vec3 center = vec3((float(site%4u)-1.5)*1.48,0,(float(site/4u)-float(sites/4u-1u)*0.5)*1.4);
+    // Four equidistant sites split each square into triangular prisms.
+    vec3 local = vec3(2u*(k%half_side)+1u, k/(half_side*half_side),
+                      2u*((k/half_side)%half_side)+1u);
+    local -= vec3(float(half_side),-0.5,float(half_side));
+    local += vec3(-sin(a),0,-cos(a))*(2.0/3.0);
+    local *= pitch;
+    vec3 jitter = vec3(random01(3u*i),random01(3u*i+1u),random01(3u*i+2u)) - 0.5;
+    vec3 direction = normalize(vec3(local.x,0.17+local.y*0.25,local.z)+jitter*0.32);
+    vec3 speed = direction*(2.0+2.6*random01(i+971u)) + vec3(0,0.7,0);
+    return Fragment(vec4(center+local,a),vec4(speed,jitter.x*25.0));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    float pitch = float(pitch_mm)*0.001;
+    if (phase == 0u) {
+        if (i < count) {
+            Fragment f = launch(i,pitch);
+            dst[i] = f;
+            publish(i,f,pitch);
+        }
+        return;
+    }
+    if (phase == 1u) {
+        if (i < count) {
+            ivec3 cell = ivec3(floor(src[i].position.xyz/(2.0*pitch)));
+            link[i] = atomicExchange(head[bin_id(cell)],i+1u);
+        }
+        return;
+    }
+
+    uint lane = gl_LocalInvocationID.x;
+    if (lane < 8u) aggregate[lane] = 0u;
+    barrier();
+    if (i < count) {
+        Fragment f = src[i];
+        vec3 p = f.position.xyz, v = f.velocity.xyz;
+        float diameter = 0.92*pitch, r = diameter*0.5;
+        vec3 dv = vec3(0), dp = vec3(0);
+        uint contacts = 0u, impulses = 0u, clipped = 0u;
+        if (pairs != 0u) {
+            // Diameter < pitch, so at most two neighbouring bins per axis.
+            ivec3 base = ivec3(floor((p-vec3(pitch))/(2.0*pitch)));
+            for (int q=0;q<8;q++) {
+                uint entry = head[bin_id(base+ivec3(q&1,(q>>1)&1,(q>>2)&1))];
+                for (uint hop=0u;hop<64u;hop++) {
+                    if (entry == EMPTY || entry > count) break;
+                    uint j = entry-1u;
+                    if (j != i) {
+                        vec3 d = p-src[j].position.xyz;
+                        float d2 = dot(d,d);
+                        if (d2 < diameter*diameter) {
+                            float len = sqrt(d2);
+                            vec3 normal = len>1e-7 ? d/len : vec3(i<j ? 1.0 : -1.0,0,0);
+                            float closing = dot(v-src[j].velocity.xyz,normal);
+                            dp += normal*(0.32*(diameter-len));
+                            dv -= normal*(0.65*min(0.0,closing));
+                            if (i < j) {
+                                contacts++;
+                                if (closing < 0.0) impulses++;
+                            }
+                        }
+                    }
+                    entry = link[j];
+                }
+                if (entry != EMPTY) clipped++;
+            }
+        }
+        v += dv;
+        float speed = length(v);
+        if (speed>8.0) {
+            v *= 8.0/speed;
+            atomicAdd(aggregate[6],1u);
+        }
+        v.y -= 9.81*DT;
+        p += dp+v*DT;
+        if (p.y < r) {
+            if (v.y < -0.15) atomicAdd(aggregate[3],1u);
+            p.y = r;
+            v.y = v.y < -0.15 ? -v.y*0.38 : max(v.y,0.0);
+            v.xz *= 0.90;
+            f.velocity.w *= 0.88;
+        }
+        vec2 bound = vec2(5.5,4.0)-r;
+        if (abs(p.x)>bound.x) { v.x = -sign(p.x)*abs(v.x)*0.42; p.x = sign(p.x)*bound.x; }
+        if (abs(p.z)>bound.y) { v.z = -sign(p.z)*abs(v.z)*0.42; p.z = sign(p.z)*bound.y; }
+        f.position = vec4(p,f.position.w+DT*f.velocity.w);
+        f.velocity.xyz = v;
+        if (any(isnan(f.position)) || any(isinf(f.position)) || any(isnan(f.velocity)) || any(isinf(f.velocity)))
+            atomicAdd(aggregate[5],1u);
+        if (dot(v,v)>0.04) atomicAdd(aggregate[0],1u);
+        if (contacts>0u) atomicAdd(aggregate[1],contacts);
+        if (impulses>0u) atomicAdd(aggregate[2],impulses);
+        if (clipped>0u) atomicAdd(aggregate[4],clipped);
+        if (p.y>pitch) atomicAdd(aggregate[7],1u);
+        dst[i] = f;
+        publish(i,f,pitch);
+    }
+    barrier();
+    if (lane<8u && aggregate[lane]!=0u) atomicAdd(metrics[tick*8u+lane],aggregate[lane]);
+}

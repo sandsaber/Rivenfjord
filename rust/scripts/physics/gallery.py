@@ -171,7 +171,8 @@ def suite(description, trials, frames, installer, package, options, title, check
             rendered = name == gpu_trial
             if rendered and args.film:
                 parser.error("GPU measurements exclude capture")
-            run(args, name, (*trials, gpu_trial) if rendered else trials, frames, installer, package,
+            trial_frames = frames[name] if isinstance(frames, dict) else frames
+            run(args, name, (*trials, gpu_trial) if rendered else trials, trial_frames, installer, package,
                 options, check, timeout=timeout, rendered=rendered or render_all, quit_after=4000 if rendered else quit_after,
                 receiver=receiver)
 

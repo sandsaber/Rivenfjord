@@ -22,6 +22,7 @@ and build products stay local.
 | [R&D 1.11 · Heat, power and switch forecasts](rd01-11-endurance/README.md) | Pressure-aware pacing preserved every edit. Fixed-frequency probes increased switches, and USB power prevented a battery-life comparison. | Keep pacing optional and test a probe cooldown. |
 | [R&D 1.11a · CPU and GPU probe timing](rd01-11a-probes/README.md) | A cooldown after an overrun or a one-build reversal cut switches on both phones. A16 p99 increased. | Keep the adaptive mode optional. Compare it with disabled probes as city workloads change. |
 | [R&D 1.12 · Flooded city and recovery](rd01-12-city/README.md) | All three clients resumed at tick 600. The four glass revisions needed four builds. Nine building pieces ended over 10 cm from their continuous-run positions. | Reuse unchanged surfaces. Check gameplay consequences of drift before relying on replay. |
+| [R&D 2 · GPU debris](rd02-debris/README.md) | Mac and S26 Ultra completed a million-fragment burst. A16 lost its Vulkan device. With 16 pillars its 64 mm run stayed below 24 ms at p95. | Keep effects local. Limit allocations before launch and test real-time pacing separately. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

@@ -350,6 +350,16 @@ the existing renderer as the default. Check whether divergent debris
 after a cold restart can change a route or a later hit before using
 recorded inputs as a substitute for authoritative state.
 
+### GPU debris
+
+[R&D 2](../../research/rd02-debris/README.md) keeps presentation-only
+fragments in GPU buffers. A fixed-step contact test and a rendered
+coverage check guard the timing runs. Do not feed particle state back
+into collision, structural support, saves or replication. The next
+experiment should test real-time scheduling and a pre-allocation limit
+under repeated impacts. Keep the 16-pillar case and the failed A16
+million-fragment run in the comparison.
+
 ### Other open checks
 
 The three targets each break once. Before supporting repeat hits on the
