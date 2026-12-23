@@ -152,6 +152,8 @@ scheduler uses queue delay, recent frame intervals and field residency.
 [R&D 1.11](research/rd01-11-endurance/README.md) adds transition cost
 estimates and pacing during sustained load. The study records device
 signals, repeated work, frame intervals and recovery.
+[R&D 1.11a](research/rd01-11a-probes/README.md) compares a fixed probe
+interval with adaptive timing and a control that disables forced probes.
 
 | Proposed stage | Question |
 | --- | --- |
@@ -163,6 +165,52 @@ storage and world interactions. Later stages are proposals.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.
+
+### Research backlog · R&D 2 and later scenes
+
+Finish the city comparison in 1.12 before starting the next research
+series. Keep the mine and character work for later. The following
+experiments have no device results yet.
+
+**R&D 2 · Large debris fields.** Start with a repeatable burst of
+Voronoi fragments and scale up to simultaneous impacts across the city.
+Keep gameplay debris on the Jolt server. Test a GPU simulation for
+small local fragments, with coarse collision groups in the distance.
+Compare fixed 4, 8, 16, 32 and 64 mm cells with adaptive detail based on
+distance, camera speed, free memory and thermal pressure. Try particles
+for distant dust. When changing detail, include the cost of regrouping
+fragments and check for visible jumps at the boundary. Track active
+fragments, contact pairs per tick, memory, frame times and visible
+changes as the camera moves. Check that clients with different visual
+budgets still agree on damage, cover and flood paths.
+
+**Character animation.** Keep a fixed view and a camera-only pass.
+Repeat the route with one animated character, then 10, 50 and 100.
+Measure the cost of navigation separately. Add moving machinery, wind
+in foliage and lights with shadows in separate passes. Measure the
+miner's headlamp separately from crystal emission. Finish with
+collapse and flooding together. Check that a pose change alone never
+queues a terrain rebuild.
+
+### Proposed scene · The abandoned mine beneath the castle
+
+Follow the rails from the castle cellar into a branching mine. Timber
+supports, ore carts and broken track mark the old workings. Glowing
+crystals light a natural cavern where a second route loops back above
+the lower tunnels. A flooded shaft leads past abandoned hoists to an
+underground lake. Leave an ore vein beneath a castle foundation to
+test how far support loss propagates.
+
+Test two ways to mine the same vein. Leave a rock pillar in place on
+the first pass, then remove it on the second and check which sections
+of the roof fall. Breach a flooded chamber and check whether rubble
+diverts water along the rails or cuts off the return route.
+
+Keep a fixed view as a baseline. Replay the same camera path with and
+without an animated miner, then add a moving cart and a lamp with
+shadows one at a time. Compare median and p95 frame times on Mac,
+Galaxy A16 and S26 Ultra. Record terrain streaming and physics time
+separately, especially during the collapse.
 
 <a id="r9--canonical-api-compatibility"></a>
 

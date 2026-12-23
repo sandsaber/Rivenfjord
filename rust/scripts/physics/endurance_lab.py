@@ -72,7 +72,7 @@ def receive(conn, folder, trial, film, trials, frames, timeout, device):
                 print("Telemetry failed", type(exc).__name__, flush=True)
 
     # Send the gallery greeting synchronously, before starting the monitor.
-    conn.sendall(bytes([trials.index(trial), film]))
+    conn.sendall(bytes([int(trial == "probes"), film]))
     worker = threading.Thread(target=monitor, daemon=True)
     worker.start()
     try:
@@ -84,8 +84,8 @@ def receive(conn, folder, trial, film, trials, frames, timeout, device):
     return data
 
 
-def validate(data):
-    require(not data["errors"] and data["trial"] == "sustained", "endurance run failed")
+def validate(data, trial="sustained"):
+    require(not data["errors"] and data["trial"] == trial, "endurance run failed")
     require("".join(w["mode"] for w in data["runs"]) == WINDOWS, "incomplete crossover")
     require(len(data["sensors"]) > 60 and data["recovery_ms"] >= 20000, "incomplete telemetry")
     return [len(r["frames"]) for r in data["runs"]]

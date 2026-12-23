@@ -34,6 +34,15 @@ func _ready() -> void:
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
 
+	var router := RivenSurfaceScheduler.new()
+	_ok(router.configure_probes(0) and router.configure_probes(1) and router.configure_probes(2),
+		"Surface scheduler accepts periodic, disabled and adaptive probes")
+	_ok(not router.configure_probes(-1) and not router.configure_probes(3),
+		"Surface scheduler rejects unknown probe modes")
+	var fallback := router.request(1, false, 0, 0, 0, 16667, 3)
+	_ok(fallback.path == "cpu" and not fallback.probe and router.finish(fallback.ticket, true, 10, 8000),
+		"Missing GPU still routes to CPU with adaptive probes")
+
 	# 2. Instantiate a terrain and inspect its #[func] API.
 	var terrain := ClassDB.instantiate("VoxelTerrain") as Node
 	_ok(terrain != null, "VoxelTerrain instantiated")

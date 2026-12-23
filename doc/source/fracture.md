@@ -836,7 +836,7 @@ The owner supplies these readings. The scheduler does not poll the OS.
 Both new policies return extra fields in the request dictionary.
 `baseline_us` estimates normal submission time on the selected path.
 `penalty_us` estimates additional host work on a switch. `probe` marks
-a periodic trial of the other processor. Only policy 4 applies pressure.
+a trial of the other processor. Only policy 4 applies pressure.
 When `keep` is true, leave the displayed mesh alone and call `finish` for
 that ticket. Otherwise run the selected path. Keep the revision unchanged
 only if **all** inputs affecting that surface are unchanged and the last
@@ -847,6 +847,30 @@ targets 60 and 30 frames per second for levels 1 and 2. Report frame
 time before any intentional pacing delay. Kept frames inform the overload
 detector without training the rebuild estimates. Do not use the visual
 budget to change authoritative simulation time.
+
+### Control CPU and GPU probes
+
+For policies 3 and 4, call `router.configure_probes(mode)` to control
+when the scheduler tries the other processor. The call returns `false`
+for an unknown mode and leaves the previous setting in place.
+
+| Mode | When the scheduler forces a trial |
+| --- | --- |
+| 0 (default) | After 120 consecutive builds on one processor. |
+| 1 | Never. Ordinary routing can still switch processors. |
+| 2 | After at least nine builds and a cooldown, if the predicted cost fits. |
+
+Mode 2 can probe after four seconds if the two frame estimates differ
+by at most 10% of the current estimate and the current path meets the
+budget. It waits twelve seconds otherwise. An immediate return after
+the last probe also selects the longer wait.
+The cooldown starts on the first successful build and restarts on a
+switch or a failed probe. A forecast that already favours switching
+can act immediately. A queue imbalance of one frame still takes
+priority. Policy 4 suppresses probes under pressure.
+
+See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-11a-probes/README.md)
+for the cost limits and measurements.
 
 ### Preserve the finish
 

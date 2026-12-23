@@ -4,6 +4,7 @@ const WINDOW_MS := 20000
 const RECOVERY_MS := 20000
 const CYCLE := "abcbcacab"
 const CONTROL := {"a":0,"b":3,"c":4}
+var compare_probes := false
 var origin_ms := 0
 var last_ms := 0
 var idle_skin := 0
@@ -73,6 +74,13 @@ func _edit(states: Array[PackedInt32Array], rev: int) -> PackedInt32Array:
 func _window(code: String, states: Array[PackedInt32Array]) -> void:
 	var router := RivenSurfaceScheduler.new()
 	var row := {"mode":code,"frames":[],"calibration":[]}
+	var routing: int = CONTROL[code]
+	if compare_probes:
+		routing = 3
+		row.probe_mode = "abc".find(code)
+		if not router.configure_probes(row.probe_mode):
+			_error("Unsupported probe mode")
+			return
 	await _calibrate(router,states,row)
 	var delay := 0
 	var last_sample := -1
@@ -91,7 +99,7 @@ func _window(code: String, states: Array[PackedInt32Array]) -> void:
 		if aborted:
 			return
 		var sensor: int = report.sensors.size()-1
-		var saving := ms >= WINDOW_MS*7/10
+		var saving := not compare_probes and ms >= WINDOW_MS*7/10
 		if last_sample!=sensor or saving!=eco:
 			router.environment(current_level,saving or power_save,current_ratio)
 			last_sample = sensor
@@ -102,7 +110,7 @@ func _window(code: String, states: Array[PackedInt32Array]) -> void:
 			field = _edit(states,revision)
 		var draw := roundi(RenderingServer.viewport_get_measured_render_time_gpu(view)*1000.)
 		var start := Time.get_ticks_usec()
-		var pick := router.request(100+revision,true,0,delay,draw,TARGET_US,CONTROL[code])
+		var pick := router.request(100+revision,true,0,delay,draw,TARGET_US,routing)
 		if pick.is_empty() or (pick.get("keep",false) and last_rev!=revision):
 			_error("Failed to refresh a new revision")
 			aborted = true
@@ -173,9 +181,9 @@ func _run() -> void:
 			get_tree().quit(2)
 			return
 		OS.delay_msec(1)
-	socket.get_u8()
+	compare_probes = socket.get_u8()==1
 	film = socket.get_u8()==1
-	report = {"platform":OS.get_name(),"trial":"sustained","runs":[],"errors":[],"sensors":[]}
+	report = {"platform":OS.get_name(),"trial":"probes" if compare_probes else "sustained","runs":[],"errors":[],"sensors":[]}
 	origin_ms = Time.get_ticks_msec()
 	last_ms = origin_ms
 	while report.sensors.size()<3 and not aborted:

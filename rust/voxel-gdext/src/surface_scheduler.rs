@@ -1,6 +1,6 @@
 //! Thin adapter for one visual surface and its device-local measurements.
 use godot::prelude::*;
-use voxel_core::destruction::scheduler::{Load, Path, Policy, Scheduler};
+use voxel_core::destruction::scheduler::{Load, Path, Policy, ProbeMode, Scheduler};
 
 #[derive(GodotClass)]
 #[class(base=RefCounted, init, rename = RivenSurfaceScheduler)]
@@ -10,6 +10,18 @@ pub struct RivenSurfaceSchedulerGD {
 
 #[godot_api]
 impl RivenSurfaceSchedulerGD {
+    #[func]
+    fn configure_probes(&mut self, mode: i32) -> bool {
+        let mode = match mode {
+            0 => ProbeMode::Periodic,
+            1 => ProbeMode::Disabled,
+            2 => ProbeMode::Adaptive,
+            _ => return false,
+        };
+        self.scheduler.set_probe_mode(mode);
+        true
+    }
+
     #[func]
     fn environment(&mut self, thermal: i32, saver: bool, load_permille: i32) -> i32 {
         if !(0..=2).contains(&thermal) || load_permille < 0 {

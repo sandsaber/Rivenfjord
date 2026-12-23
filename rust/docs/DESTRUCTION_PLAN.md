@@ -342,6 +342,7 @@ latency. Keep the A16 upload spikes from 1.7 in the regression set.
 | [1.9](../../research/rd01-9-direct/README.md) | Draw exposed quads directly from a GPU instance buffer and indirect count. | Exact transforms and materials, overflow recovery, edit-frame checks, memory and frame times. |
 | [1.10](../../research/rd01-10-scheduler/README.md) | Choose a path per batch using data location, size, queue delay and measured CPU and GPU headroom. | Replay identical edits against CPU-only and GPU-only controls. Check stale results, fallback, switching cost and tail latency. |
 | [1.11](../../research/rd01-11-endurance/README.md) | Forecast transition cost and adjust refresh budgets during sustained edits. | Compare frame intervals, skipped rebuilds, available power and thermal signals and recovery after load drops. |
+| [1.11a](../../research/rd01-11a-probes/README.md) | Compare periodic, disabled and adaptive probes with the same switch forecast. | Count switches, immediate reversals and edits. Measure frame intervals on all three devices. |
 | 1.12 | Replay district collapse, flooding and recovery on the shared city scene. | Compare sustained frame times, memory, server state hashes and reconnects. Record visual differences and failure cases. |
 
 Stage 1.12 remains a proposal. A short compute dispatch alone cannot

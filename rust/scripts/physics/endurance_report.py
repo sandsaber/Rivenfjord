@@ -46,9 +46,11 @@ class Forecast:
         return baseline, predicted, observed
 
 
-def audit_window(device, index, w, sensors):
+def audit_window(device, index, w, sensors, *, probes=False):
     mode = WINDOWS[index]
     require(w["mode"] == mode and len(w["calibration"]) == 30, "bad calibration")
+    if probes:
+        require(w.get("probe_mode") == "abc".index(mode), "wrong probe selection")
     model = Forecast()
     for path, host, _, switched in w["calibration"]:
         model.observe(path, host, switched)
@@ -63,8 +65,8 @@ def audit_window(device, index, w, sensors):
                 0 <= sensor < len(sensors), "invalid observation")
         require(rev <= previous + 1, "skipped revision")
         require(0 <= w["start_ms"]+ms-sensors[sensor][0]+2 <= 12002, "stale sensor")
-        require(mode == "c" or level == 0, "unexpected pressure")
-        if mode == "c" and ms >= 14000:
+        require((not probes and mode == "c") or level == 0, "unexpected pressure")
+        if not probes and mode == "c" and ms >= 14000:
             require(level == 2, "saver request ignored")
         if level:
             require(wall >= (16667 if level == 1 else 33333)-100, "missing pacing")
@@ -77,10 +79,10 @@ def audit_window(device, index, w, sensors):
                 require(resident == rev, "stale input")
             if path == "upload":
                 resident = rev
-            logged = (baseline, predicted) if mode != "a" else None
+            logged = (baseline, predicted) if probes or mode != "a" else None
             base, estimate, actual = model.observe(path, host, switched, logged)
             if switched:
-                # A uses the original policy. No switch charge was applied.
+                # Only the original endurance control omits the switch forecast.
                 switches.append([device, index, mode, ms, path, base, estimate if logged else -1, actual])
         phases[int(ms>=14000)].append(frame)
         previous, last_time = rev, ms
