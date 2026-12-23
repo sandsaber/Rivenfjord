@@ -283,7 +283,7 @@ func present(frames: Array, clock: float) -> void:
 		if not _ruins.has(lot):
 			var parts := []
 			for i in record.parts.size():
-				_mesh(Art.new().fragment(_kinds[lot],i),record.parts[i])
+				_mesh(Art.new().fragment(_kinds[lot],i,record.split),record.parts[i])
 				parts.append(get_child(-1))
 			if _groups.is_empty():
 				get_child(lot+1).visible = false
@@ -311,7 +311,7 @@ static func impact_view(camera: Camera3D, explorer, tick: float, chain := false)
 	if chain:
 		var turn := smoothstep(230.,395.,tick)
 		var drift := smoothstep(400.,540.,tick)
-		var pull := smoothstep(525.,780.,tick)
+		var pull := smoothstep(610.,780.,tick)
 		eye = eye.lerp(Vector3(1,21,-45.-drift*14.),turn).lerp(Vector3(12,40,-37),pull)
 		focus = focus.lerp(Vector3(-20,7,-48.-drift*10.),turn).lerp(Vector3(-20,7,-51),pull)
 	camera.fov = 59.

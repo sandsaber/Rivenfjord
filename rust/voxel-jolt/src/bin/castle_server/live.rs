@@ -193,6 +193,7 @@ struct Peer {
     drift: bool,
     impact: bool,
     chain: bool,
+    district: bool,
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
@@ -218,6 +219,7 @@ impl Peer {
             drift: false,
             impact: false,
             chain: false,
+            district: false,
             previous: None,
             up_bytes: 0,
             expired: 0,
@@ -308,7 +310,7 @@ impl Drop for Peer {
     fn drop(&mut self) {
         if let Some(name) = &self.name {
             println!("PEER peer={} name={name:?} codec={} down_bytes={} up_bytes={} frame_bytes={} frames={} superseded={} peak_bytes={} expired={}",
-                self.id, if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
+                self.id, if self.district {"packed8"} else if self.chain {"packed7"} else if self.impact {"packed6"} else if self.drift { "packed5" } else if self.multi { "packed4" } else if self.flood { "packed3" } else if self.editable { "packed2" } else if self.packed { "packed1" } else { "json" }, self.output.down_bytes,
                 self.up_bytes, self.output.frame_bytes, self.output.frames, self.output.superseded, self.output.peak_bytes, self.expired);
         }
     }
@@ -529,7 +531,14 @@ impl Session {
         let drift = self.world.as_ref().is_some_and(World::drift);
         let impact = self.world.as_ref().is_some_and(|w| w.town.is_some());
         let chain = self.world.as_ref().is_some_and(World::chain);
-        let expected = if chain {
+        let district = self
+            .world
+            .as_ref()
+            .and_then(|w| w.town.as_ref())
+            .is_some_and(|t| t.has_sections());
+        let expected = if district {
+            "packed8"
+        } else if chain {
             "packed7"
         } else if impact {
             "packed6"
@@ -546,7 +555,15 @@ impl Session {
             || (!editable
                 && matches!(
                     codec.as_deref(),
-                    Some("packed2" | "packed3" | "packed4" | "packed5" | "packed6" | "packed7")
+                    Some(
+                        "packed2"
+                            | "packed3"
+                            | "packed4"
+                            | "packed5"
+                            | "packed6"
+                            | "packed7"
+                            | "packed8"
+                    )
                 ))
         {
             p.reject("incompatible castle codec");
@@ -570,6 +587,7 @@ impl Session {
         p.drift = drift;
         p.impact = impact;
         p.chain = chain;
+        p.district = district;
         p.packed = editable || (self.mode == Mode::Fixed && codec.as_deref() == Some("packed1"));
         let mut welcome = json!({"type":"welcome", "peer":id, "epoch":self.epoch,
             "tick":self.server.tick(), "running":restored || self.clock.is_some(), "visual_crc":self.visual_crc,
@@ -940,9 +958,9 @@ pub(super) fn serve(
                     let mut changed = !session.cuts.is_empty() || session.hits.contains(&true);
                     session.apply_cuts()?;
                     if let Some(city) = session.world.as_mut().and_then(|w| w.town.as_mut()) {
-                        let before = city.broken();
+                        let before = city.changes();
                         session.server.step_with_town(Some(city))?;
-                        changed |= city.broken() != before;
+                        changed |= city.changes() != before;
                     } else {
                         session.server.step()?;
                     }

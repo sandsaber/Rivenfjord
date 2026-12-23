@@ -41,6 +41,12 @@ def compose(folder, movie, stage):
                 event = "The tower hits the quay"
             if t >= 450:
                 event = "A wall from house 109 strikes house 108"
+            if stage != "10.6":
+                require("CUT tick=555 lot=108 " in log, "missing second cut")
+                if t >= 450:
+                    event = "One section stands on its own pier"
+                if t >= 555:
+                    event = "Test cut removes the remaining pier"
             label(draw,(40,40),f"RIVENFJORD    /    {stage}     +     HARBOUR DISTRICT",23,TEAL,True)
             label(draw,(40,99),event,44,WHITE,True)
             label(draw,(1880,41),"One Jolt server    /    60 Hz",26,GREY,anchor="rm")

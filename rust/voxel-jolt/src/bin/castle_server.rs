@@ -174,7 +174,7 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, String)
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | serve-chain scene.json district.json directory port | play-chain scene.json district.json directory port | serve-impact scene.json district.json directory port | play-impact scene.json district.json directory port | serve-drift scene.json district.json directory port | play-drift scene.json district.json directory port | play-breaches scene.json district.json directory port | serve-breaches scene.json district.json directory port | play-flood scene.json district.json directory port | serve-flood scene.json district.json directory port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | serve-district scene.json district.json directory port | serve-chain scene.json district.json directory port | play-chain scene.json district.json directory port | serve-impact scene.json district.json directory port | play-impact scene.json district.json directory port | serve-drift scene.json district.json directory port | play-drift scene.json district.json directory port | play-breaches scene.json district.json directory port | serve-breaches scene.json district.json directory port | play-flood scene.json district.json directory port | serve-flood scene.json district.json directory port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -194,6 +194,7 @@ fn main() -> Result<()> {
                 || cmd == "play-impact"
                 || cmd == "serve-impact"
                 || cmd == "serve-chain"
+                || cmd == "serve-district"
                 || cmd == "play-chain" =>
         {
             let port = port.to_str().ok_or("invalid port")?.parse()?;
@@ -205,10 +206,12 @@ fn main() -> Result<()> {
             }
             let mut store = world::World::create(Path::new(dir), &s, art)?;
             if cmd != "serve-world" {
-                let chain = cmd == "play-chain" || cmd == "serve-chain";
+                let chain = cmd == "serve-district" || cmd == "play-chain" || cmd == "serve-chain";
                 let impact = chain || cmd == "play-impact" || cmd == "serve-impact";
                 if impact {
-                    store.town = Some(if chain {
+                    store.town = Some(if cmd == "serve-district" {
+                        voxel_jolt::town::Town::district()?
+                    } else if chain {
                         voxel_jolt::town::Town::chain()?
                     } else {
                         voxel_jolt::town::Town::new()?

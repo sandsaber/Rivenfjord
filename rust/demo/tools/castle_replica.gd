@@ -9,6 +9,7 @@ const PANE_BYTES := 476
 const TOTAL_ML := 81600000
 const DRIFT_HEADER := 40 + 6*28
 var chain := false
+var sections := false
 var impact := false
 var town_kinds := PackedInt32Array()
 var ruins := {}
@@ -93,7 +94,8 @@ func welcome(message: Dictionary, sources: Dictionary, crc: int) -> bool:
 	var layout := _layout(message.owners, sources)
 	if layout.is_empty():
 		return false
-	chain = message.get("codec") == "packed7"
+	sections = message.get("codec") == "packed8"
+	chain = sections or message.get("codec") == "packed7"
 	impact = chain or message.get("codec") == "packed6"
 	drift = impact or message.get("codec") == "packed5"
 	multi = drift or message.get("codec") == "packed4"
@@ -315,7 +317,7 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 	var previous := -1
 	var active := 0
 	for i in data[6]:
-		if offset+(8 if chain else 6) > data.size():
+		if offset+(9 if sections else 8 if chain else 6) > data.size():
 			return false
 		var lot := int(data[offset])
 		var count := int(data[offset+1])
@@ -330,12 +332,23 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 			offset += 2
 		if lot <= previous or lot >= town_kinds.size() or hit == 0 or hit > stamp:
 			return false
-		if count != (14 if town_kinds[lot]%3 == 1 else 10) or offset+28*count > data.size():
+		var split := sections and source >= 0
+		var bearing := 0
+		if sections:
+			bearing = data[offset]
+			offset += 1
+			if split and stamp < hit+105:
+				if not bearing in [1,2] or (ruins.has(lot) and ruins[lot].bearing != bearing):
+					return false
+			elif bearing != 0:
+				return false
+		var floors := 2+int(town_kinds[lot]%3 == 1)
+		if count != floors*(6 if split else 4)+2 or offset+28*count > data.size():
 			return false
 		if ruins.has(lot) and (ruins[lot].hit != hit or ruins[lot].source != source or ruins[lot].panel != panel):
 			return false
 		previous = lot
-		active += int(stamp < hit+210)
+		active += int(stamp < hit+210+(105 if split else 0))
 		var parts: Array[Transform3D] = []
 		for j in count:
 			var p := Vector3(data.decode_float(offset),data.decode_float(offset+4),data.decode_float(offset+8))
@@ -345,7 +358,7 @@ func _town(data: PackedByteArray, stamp: int, lots: Dictionary) -> bool:
 				return false
 			parts.append(Transform3D(Basis(q.normalized()),p))
 			offset += 28
-		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel}
+		lots[lot] = {"hit":hit,"parts":parts,"source":source,"panel":panel,"split":split,"bearing":bearing}
 	var used := {}
 	for record in lots.values():
 		var origin: int = record.source

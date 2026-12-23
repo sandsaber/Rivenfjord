@@ -29,3 +29,27 @@ packet byte for byte before following both clients to 780.
 For a local comparison use
 `python3 scripts/physics/district_movie.py <capture> <output.mp4> 10.6`.
 The two views share a host clock. Playback slows around contact.
+
+## 10.7 · Two independent sections
+
+Use `serve-district`, `--town=district` and
+`python3 scripts/physics/check_district.py <fixture>`. The secondary
+impact splits the target along its ridge. Each section has three walls
+per storey and a roof slope. Combined mass is unchanged. The local X
+coordinate of the hit selects which pier fails. Static Jolt boxes keep
+the other section in place. The benchmark pries its bottom course
+outwards at 3 m/s after 105 ticks. The remaining panels fall under
+gravity. This is a scripted second cut in a two-pier model.
+
+The server committed the partial state at tick 450 and the last cut at
+555. Both restarts returned the exact town packet. The supported section
+kept its original transforms until the cut and moved by 600. Late clients
+joined during and after motion. The paired recording matched 261 states
+(final `ae294894`) and used 751,231 frame bytes per client. The original
+packed8 run retired the last house at 765.
+
+The separate `destruction_stress` suite checks the beam, arch, lateral
+strike and repair response. In the core test
+`loaded_waist_recovers_after_repair_in_either_mesh_mode` the same 3,000 kg
+load takes the narrowed pillar above capacity (1.0464). Restoring the
+missing material removes that overload. Live town repairs remain open.

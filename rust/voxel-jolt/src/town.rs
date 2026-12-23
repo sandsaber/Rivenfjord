@@ -6,6 +6,8 @@ use voxel_core::streams::region::checksum::crc32c;
 
 const PLAN: &str = include_str!("town_sites.json");
 const LIFE: u64 = 210;
+// The district benchmark removes the remaining pier after the first impact.
+const CUT_DELAY: u64 = 105;
 const MAX_HOT: usize = 24;
 const MAX_LIVE: usize = 8;
 
@@ -35,6 +37,7 @@ pub(super) enum Collider {
     Piece(PanelKey),
 }
 
+#[derive(Clone)]
 struct Panel {
     center: Vec3,
     rotation: Quat,
@@ -114,6 +117,35 @@ impl Site {
         out
     }
 
+    // Three walls per storey and a roof slope share one bearing.
+    // Keep each room contiguous so the wire order also identifies its pier.
+    fn sections(&self, split: bool) -> Vec<Panel> {
+        let mut panels = self.panels();
+        if !split {
+            return panels;
+        }
+        let roofs = panels.split_off(4 * self.floors);
+        let mut out = Vec::new();
+        for (side, roof) in roofs.into_iter().enumerate() {
+            for storey in panels.chunks_exact(4) {
+                for index in [0, 2, 1 + side * 2] {
+                    let mut panel = storey[index].clone();
+                    if index != 1 + side * 2 {
+                        panel.half.x *= 0.5;
+                        panel.center.x = if side == 0 {
+                            -panel.half.x
+                        } else {
+                            panel.half.x
+                        };
+                    }
+                    out.push(panel);
+                }
+            }
+            out.push(roof);
+        }
+        out
+    }
+
     fn proxy(&self, world: &mut PhysicsWorld) -> Result<BodyId> {
         let h = self.height() * 0.5;
         let mut parts = self.panels().split_off(self.floors * 4);
@@ -159,6 +191,8 @@ struct Piece {
 struct Ruin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent: Option<PanelKey>,
+    #[serde(default)]
+    bearing: u8,
     tick: u64,
     member: u64,
     pieces: Vec<Piece>,
@@ -168,9 +202,27 @@ struct Ruin {
 pub struct TownSave {
     #[serde(default)]
     chain: bool,
+    #[serde(default)]
+    district: bool,
     hot: Vec<usize>,
     layout: u32,
     ruins: BTreeMap<usize, Ruin>,
+}
+
+impl Ruin {
+    fn end(&self, district: bool) -> u64 {
+        self.tick
+            + LIFE
+            + if district && self.parent.is_some() {
+                CUT_DELAY
+            } else {
+                0
+            }
+    }
+}
+
+fn held(bearing: u8, index: usize, count: usize) -> bool {
+    bearing & (1 << (index / (count / 2))) != 0
 }
 
 struct Lot {
@@ -215,6 +267,7 @@ impl Town {
             strikes: BTreeMap::new(),
             save: TownSave {
                 chain: false,
+                district: false,
                 layout: layout_crc(),
                 hot: Vec::new(),
                 ruins: BTreeMap::new(),
@@ -225,6 +278,23 @@ impl Town {
         let mut town = Self::new()?;
         town.save.chain = true;
         Ok(town)
+    }
+    pub fn district() -> Result<Self> {
+        let mut town = Self::chain()?;
+        town.save.district = true;
+        Ok(town)
+    }
+    pub fn has_sections(&self) -> bool {
+        self.save.district
+    }
+    pub fn changes(&self) -> usize {
+        self.broken()
+            + self
+                .save
+                .ruins
+                .values()
+                .filter(|r| self.save.district && r.parent.is_some() && r.bearing == 0)
+                .count()
     }
     pub fn chains_enabled(&self) -> bool {
         self.save.chain
@@ -241,13 +311,13 @@ impl Town {
         self.save
             .ruins
             .values()
-            .filter(|r| tick < r.tick + LIFE)
+            .filter(|r| tick < r.end(self.save.district))
             .count()
     }
 
     pub fn restore(server: &mut Server, save: TownSave) -> Result<Self> {
         let mut town = Self::new()?;
-        if save.layout != layout_crc() {
+        if save.layout != layout_crc() || (save.district && !save.chain) {
             return Err("stale town layout".into());
         }
         town.save = save;
@@ -276,10 +346,16 @@ impl Town {
                     return Err("invalid panel source".into());
                 }
             }
+            let split = town.save.district && r.parent.is_some();
+            let panels = site.sections(split);
+            let partial = split && server.tick.saturating_sub(r.tick) < CUT_DELAY;
+            if (partial && !matches!(r.bearing, 1 | 2)) || (!partial && r.bearing != 0) {
+                return Err("invalid harbour bearing".into());
+            }
             if r.tick == 0
                 || r.tick > server.tick
                 || !server.members.contains_key(&r.member)
-                || r.pieces.len() != 4 * site.floors + 2
+                || r.pieces.len() != panels.len()
                 || r.pieces.iter().any(|p| {
                     !Vec3::from(p.position).is_finite()
                         || !Vec3::from(p.linear).is_finite()
@@ -301,7 +377,7 @@ impl Town {
                 .save
                 .ruins
                 .get(&i)
-                .is_some_and(|r| server.tick < r.tick + LIFE)
+                .is_some_and(|r| server.tick < r.end(town.save.district))
             {
                 if !town.hot.contains_key(&i) {
                     return Err("unarmed rubble".into());
@@ -367,7 +443,7 @@ impl Town {
             }
         }
         for (&i, r) in &self.save.ruins {
-            if server.tick < r.tick + LIFE {
+            if server.tick < r.end(self.save.district) {
                 near.insert(i, -1.);
                 if self.save.chain && r.parent.is_none() && !self.spent(i) {
                     for j in 0..self.sites.len() {
@@ -469,20 +545,30 @@ impl Town {
 
     fn spawn(&mut self, world: &mut PhysicsWorld, i: usize) -> Result<()> {
         let ruin = self.save.ruins.get_mut(&i).ok_or("missing ruin")?;
+        let count = ruin.pieces.len();
         for (index, (piece, p)) in ruin
             .pieces
             .iter_mut()
-            .zip(self.sites[i].panels())
+            .zip(self.sites[i].sections(self.save.district && ruin.parent.is_some()))
             .enumerate()
         {
-            let settings = BodySettings::new_dynamic()
-                .position(piece.position.into())
-                .rotation(piece.rotation.into())
-                .linear_velocity(piece.linear.into())
-                .angular_velocity(piece.angular.into())
-                .mass(p.mass())
-                .friction(0.68)
-                .angular_damping(0.55);
+            if piece.handle.is_some() {
+                continue;
+            }
+            let settings = if held(ruin.bearing, index, count) {
+                BodySettings::new_static()
+                    .position(piece.position.into())
+                    .rotation(piece.rotation.into())
+            } else {
+                BodySettings::new_dynamic()
+                    .position(piece.position.into())
+                    .rotation(piece.rotation.into())
+                    .linear_velocity(piece.linear.into())
+                    .angular_velocity(piece.angular.into())
+                    .mass(p.mass())
+                    .friction(0.68)
+                    .angular_damping(0.55)
+            };
             let id = world.create_body(&Shape::new_box(p.half.to_array().into())?, &settings)?;
             piece.handle = Some(id);
             self.handles
@@ -492,26 +578,46 @@ impl Town {
     }
 
     pub(super) fn finish(&mut self, world: &mut PhysicsWorld, tick: u64) -> Result<()> {
+        let mut cuts = Vec::new();
         for (&i, r) in &mut self.save.ruins {
-            if tick > r.tick + LIFE {
+            let end = r.end(self.save.district);
+            if tick > end {
                 continue;
             }
-            for p in &mut r.pieces {
+            let cut = r.bearing != 0 && tick == r.tick + CUT_DELAY;
+            let count = r.pieces.len();
+            for (index, p) in r.pieces.iter_mut().enumerate() {
                 let id = p.handle.ok_or("lost panel")?;
                 let body = world.body(id)?;
                 p.position = body.position().into();
                 p.rotation = body.rotation().into();
                 p.linear = body.linear_velocity().into();
                 p.angular = body.angular_velocity().into();
-                if tick == r.tick + LIFE {
+                let release = cut && held(r.bearing, index, count);
+                if release {
+                    // The pry acts only on the bottom course. Gravity takes the roof.
+                    if index % (count / 2) < 3 {
+                        let direction = if r.bearing == 1 { -1. } else { 1. };
+                        p.linear = (self.sites[i].yaw * Vec3::X * direction * 3.).to_array();
+                    }
+                }
+                if tick == end || release {
                     world.remove_body(id)?;
                     self.handles.remove(&id);
                     p.handle = None;
                 }
             }
-            if tick == r.tick + LIFE {
+            if cut {
+                println!("CUT tick={tick} lot={i} bearing={}", r.bearing);
+                r.bearing = 0;
+                cuts.push(i);
+            }
+            if tick == end {
                 println!("SETTLED tick={tick} lot={i}");
             }
+        }
+        for i in cuts {
+            self.spawn(world, i)?;
         }
         let mut strikes: Vec<_> = std::mem::take(&mut self.strikes).into_iter().collect();
         if self.save.chain {
@@ -529,14 +635,32 @@ impl Town {
             world.remove_body(id)?;
             self.handles.remove(&id);
             let s = &self.sites[i];
-            let pieces = s
-                .panels()
+            let split = self.save.district && hit.parent.is_some();
+            let bearing = if !split {
+                0
+            } else if (s.yaw.inverse() * (hit.point - s.origin)).x < 0. {
+                2
+            } else {
+                1
+            };
+            let panels = s.sections(split);
+            let pieces = panels
                 .iter()
-                .map(|panel| {
+                .enumerate()
+                .map(|(index, panel)| {
                     let center = s.origin + s.yaw * panel.center;
                     let arm = center - hit.point;
                     let outward = (arm * Vec3::new(1., 0., 1.)).normalize_or_zero();
                     let kick = hit.speed.min(20.) * 0.25;
+                    if held(bearing, index, panels.len()) {
+                        return Piece {
+                            position: center.to_array(),
+                            rotation: (s.yaw * panel.rotation).to_array(),
+                            linear: [0.; 3],
+                            angular: [0.; 3],
+                            handle: None,
+                        };
+                    }
                     Piece {
                         position: center.to_array(),
                         rotation: (s.yaw * panel.rotation).to_array(),
@@ -564,6 +688,7 @@ impl Town {
                     tick,
                     member: hit.member,
                     parent: hit.parent,
+                    bearing,
                     pieces,
                 },
             );
@@ -589,6 +714,9 @@ impl Town {
                         .map_or([255, 255], |key| [key.lot as u8, key.index as u8]),
                 );
             }
+            if self.save.district {
+                out.push(r.bearing);
+            }
             for p in &r.pieces {
                 for f in p.position.into_iter().chain(p.rotation) {
                     out.extend(f.to_le_bytes());
@@ -611,6 +739,22 @@ mod tests {
             point: Vec3::ZERO,
             velocity: Vec3::X * speed,
         }
+    }
+
+    #[test]
+    fn two_piers_share_no_panels_and_repair_restores_both() -> Result<()> {
+        for site in Site::plan()? {
+            let count = site.sections(true).len();
+            let supported = |mask| (0..count).filter(|&i| held(mask, i, count)).count();
+            assert_eq!(supported(3), count);
+            assert_eq!(supported(1), count / 2);
+            assert_eq!(supported(2), count / 2);
+            assert_eq!(supported(0), 0);
+            let intact: f32 = site.panels().iter().map(Panel::mass).sum();
+            let split: f32 = site.sections(true).iter().map(Panel::mass).sum();
+            assert!((intact - split).abs() < 0.01);
+        }
+        Ok(())
     }
 
     #[test]
