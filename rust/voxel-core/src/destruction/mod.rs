@@ -18,6 +18,7 @@ pub mod publication;
 pub mod rigid;
 mod samples;
 pub mod service;
+mod slice;
 pub mod source;
 pub mod stress;
 pub mod support;

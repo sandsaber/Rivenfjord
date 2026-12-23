@@ -654,6 +654,47 @@ func repair_opening() -> bool:
     return wall.stroke(2, wall.global_position, Vector3(1.2, 1.2, 0.7), 1)
 ```
 
+### Cut a planar profile into pieces
+
+Call `RivenVolume.rebuild_slice` on a prepared, idle volume to transfer
+the material inside a polygon into editable fragments. Supply 3–64
+coplanar points in model metres. The last point connects to the first
+automatically. Use a simple polygon with nonzero area. A concave outline
+is valid. Its plane can have any orientation. The extrusion reaches
+`half_depth` metres to either side. The cut selects occupied samples
+by their centres, so the grid pitch limits the smallest detail.
+
+```gdscript
+func cut_panel(volume: RivenVolume) -> bool:
+    var contour := PackedVector3Array([
+        Vector3(-1, -0.5, 0), Vector3(1, -0.5, 0),
+        Vector3(1, 0.5, 0), Vector3(0, 0, 0), Vector3(-1, 0.5, 0)
+    ])
+    return volume.rebuild_slice(contour, 0.6, 6, true, 4, 8, 4, [], 731)
+```
+
+The example requests six cut pieces on a worker, with bottom support,
+up to eight extra unsupported fragments, a four-sample minimum and
+seed 731. Poll until the result is ready. Drain tiles and fragments
+before another rebuild. The first `stats().impact_pieces` fragments
+come from the cut. Any remaining pieces lost structural support.
+An empty cut can succeed without producing fragments.
+
+Omit the last argument or pass `-1` for the existing oblique partition.
+A seed from 0 to 4,294,967,295 selects graph Voronoi cells. Each cell
+grows through face-connected cut material. Use a piece budget of 1–16
+and a positive minimum. Small cells can reduce the final piece count.
+A single small hit can remain one piece. If disconnected regions cannot
+fit the budget, the Voronoi request fails before extraction. Check
+`error_message()` after a rejected request or a negative poll result.
+
+For an optional second pass, call `volume.set_simplify_cuts(true)`
+before cutting. This invalidates existing mesh tiles when the setting
+changes. It retriangulates eligible flat rectangles on exposed interiors
+and keeps their boundary vertices. The pass is off by default, carries
+over to new fragments and must be enabled again after loading a delta.
+In the test scenes it reduced triangle count and added CPU work.
+
 ### Preserve the finish
 
 The actor captures the active material of each source surface, including

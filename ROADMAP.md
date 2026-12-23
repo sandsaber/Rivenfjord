@@ -130,6 +130,8 @@ queries at shared corners while preserving each face’s material and UVs.
 candidates for overlapping shells.
 [R&D 1.4](research/rd01-4-blocks/README.md) shares exact convex boxes
 between support and compound collision.
+[R&D 1.5](research/rd01-5-slices/README.md) tests arbitrary planar cuts,
+conservative interior simplification and graph Voronoi fracture.
 
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,

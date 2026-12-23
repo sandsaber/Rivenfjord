@@ -346,6 +346,7 @@ impl Blueprint {
             field: Field::from_source(&self.samples, self.solids),
             fragment: false,
             block_support: false,
+            simplify_cuts: false,
             mode,
             dirty: BTreeSet::new(),
             revision: 0,
@@ -365,6 +366,7 @@ pub struct Volume {
     pub(super) field: Field,
     pub(super) fragment: bool,
     pub(super) block_support: bool,
+    pub(super) simplify_cuts: bool,
     pub(super) mode: Mode,
     pub(super) dirty: BTreeSet<[i32; 3]>,
     pub(super) revision: u64,
@@ -493,6 +495,15 @@ impl Volume {
             .contains_point(p)
             .then(|| self.field[index(p, self.size)])
     }
+    /// Retriangulate only flat, uniformly shaded cut interiors.
+    pub fn set_simplify_cuts(&mut self, enabled: bool) {
+        if enabled != self.simplify_cuts {
+            self.simplify_cuts = enabled;
+            self.revision += 1;
+            self.invalidate_all();
+        }
+    }
+
     pub fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
             self.mode = mode;
@@ -876,6 +887,7 @@ impl Volume {
                 field,
                 fragment: true,
                 block_support: false,
+                simplify_cuts: self.simplify_cuts,
                 mode: self.mode,
                 dirty: BTreeSet::new(),
                 revision: 1,

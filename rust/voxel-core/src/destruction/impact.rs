@@ -7,7 +7,7 @@ use crate::math::{
     Box3i, Vector3f, Vector3i,
 };
 
-const MAX_PIECES: usize = 16;
+pub(super) const MAX_PIECES: usize = 16;
 
 impl Volume {
     /// Fracture a rough-edged capsule in model metres. A point impact uses
@@ -177,7 +177,7 @@ pub(super) fn bond(seed: u32, p: Vector3i, id: u8, size: Vector3i) -> f32 {
     ((h & 255) as f32 - 127.5) / 64.
 }
 
-fn hash(mut x: u32) -> u32 {
+pub(super) fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;

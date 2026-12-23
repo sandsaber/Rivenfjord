@@ -42,6 +42,12 @@ pub(crate) fn shutdown() {
 }
 
 enum Impact {
+    Slice {
+        points: Vec<Vector3f>,
+        half_depth: f32,
+        pieces: usize,
+        seed: Option<u32>,
+    },
     Contact {
         center: Vector3f,
         end: Vector3f,
@@ -382,6 +388,19 @@ impl RivenVolumeGD {
             let hit = impact.is_some();
             if let Some(request) = impact {
                 parts = match request {
+                    Impact::Slice {
+                        points,
+                        half_depth,
+                        pieces,
+                        seed,
+                    } => volume.slice_profile(
+                        &points,
+                        half_depth,
+                        pieces,
+                        min_samples as usize,
+                        seed,
+                        ground.as_ref(),
+                    )?,
                     Impact::Contact {
                         center,
                         end,
@@ -1254,6 +1273,64 @@ impl RivenVolumeGD {
             min_samples,
             anchors,
             None,
+        )
+    }
+
+    #[func]
+    fn set_simplify_cuts(&mut self, enabled: bool) -> bool {
+        if self.pending.is_some() || self.has_pending_output() {
+            return self.fail("drain volume before changing cut geometry");
+        }
+        let Some(output) = &mut self.current else {
+            return self.fail("missing field");
+        };
+        let revision = output.volume.revision();
+        output.volume.set_simplify_cuts(enabled);
+        if revision != output.volume.revision() {
+            output.derivatives = None;
+            self.staged_publication = None;
+        }
+        self.error.clear();
+        true
+    }
+
+    /// The closed profile is in model metres. A negative seed selects
+    /// the oblique split. Otherwise use connected Voronoi pieces.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_slice(
+        &mut self,
+        contour: PackedVector3Array,
+        half_depth: f32,
+        pieces: i32,
+        threaded: bool,
+        support_faces: i32,
+        max_fragments: i32,
+        min_samples: i32,
+        anchors: VarArray,
+        #[opt(default = -1)] voronoi_seed: i64,
+    ) -> bool {
+        if !(3..=64).contains(&contour.len())
+            || !(1..=16).contains(&pieces)
+            || min_samples < 1
+            || !(-1..=i64::from(u32::MAX)).contains(&voronoi_seed)
+            || self.has_pending_output()
+        {
+            return self.fail("invalid slice settings or undrained volume");
+        }
+        let hit = Impact::Slice {
+            points: contour.as_slice().iter().copied().map(core).collect(),
+            half_depth,
+            pieces: pieces as usize,
+            seed: u32::try_from(voronoi_seed).ok(),
+        };
+        self.rebuild_field(
+            threaded,
+            support_faces,
+            max_fragments,
+            min_samples,
+            anchors,
+            Some(hit),
         )
     }
 

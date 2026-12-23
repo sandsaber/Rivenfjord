@@ -246,6 +246,7 @@ impl Volume {
             size,
             fragment,
             block_support: false,
+            simplify_cuts: false,
             mode,
             dirty: Default::default(),
             field: if fragment {

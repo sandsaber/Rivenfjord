@@ -320,6 +320,10 @@ original tree search when the index would exceed its memory budget.
 [R&D 1.4](../../research/rd01-4-blocks/README.md) compares shared convex
 blocks with adaptive support and separate collider preparation. Keep the
 block path optional for volumes that need both outputs.
+[R&D 1.5](../../research/rd01-5-slices/README.md) compares oblique and
+graph Voronoi partitions on the same cut material. Measure whether
+simplification pays back on long-lived surfaces before enabling it
+during active editing.
 
 ### Other open checks
 

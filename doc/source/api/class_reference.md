@@ -88,6 +88,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `rebuild(threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array) -> bool`
 - `rebuild_impact(center: Vector3, end: Vector3, radius: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, substrate: int) -> bool`
 - `rebuild_overload(material: int, density: float, carried_kg: float, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, pattern_seed: int, point: Vector3) -> bool`
+- `rebuild_slice(contour: PackedVector3Array, half_depth: float, pieces: int, threaded: bool, support_faces: int, max_fragments: int, min_samples: int, anchors: Array, voronoi_seed: int) -> bool`
 - `relative_mass(substrate: int) -> float`
 - `restore_delta(bytes: PackedByteArray) -> bool`
 - `revision() -> int`
@@ -96,6 +97,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `set_block_support(enabled: bool) -> bool`
 - `set_incremental_support(enabled: bool) -> bool`
 - `set_mode(mode: int) -> bool`
+- `set_simplify_cuts(enabled: bool) -> bool`
 - `solid_count() -> int`
 - `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`
 - `stage_publication(authored_release: bool, shape_budget: int, substrate: int, density: float, skin: float) -> bool`

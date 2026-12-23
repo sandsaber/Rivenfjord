@@ -211,6 +211,9 @@ impl Volume {
     ) -> Result<usize, &'static str> {
         let fill = |tile: &mut Tile, cache: &mut Cache| {
             self.fill_tile(tile, cache);
+            if self.simplify_cuts {
+                collision::simplify_interior(tile);
+            }
             tile.surfaces.values().map(Vec::len).sum::<usize>()
         };
         if helpers.threads() == 1 {

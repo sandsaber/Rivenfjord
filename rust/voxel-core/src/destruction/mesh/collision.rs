@@ -1,6 +1,6 @@
 //! Static contact uses the positions alone. Only complete axis-aligned
 //! rectangular runs are simplified, retaining every original boundary edge.
-use super::Tile;
+use super::{Slot, Tile, Vertex};
 use crate::math::Vector3f;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -331,6 +331,37 @@ pub(super) fn reduce_triangles<I>(
 where
     I: Iterator<Item = [Vector3f; 3]>,
 {
+    let Plan {
+        owner,
+        patches,
+        saved,
+    } = plan(vertices, &triangles, |_| true)?;
+    let mut result = Vec::with_capacity(vertices - saved);
+    for (i, points) in triangles().enumerate() {
+        if owner[i] == usize::MAX || !patches[owner[i]].valid {
+            result.extend(points);
+        }
+    }
+    for patch in patches.iter().filter(|p| p.valid) {
+        patch.emit(&mut result);
+    }
+    Some(result)
+}
+
+struct Plan {
+    owner: Vec<usize>,
+    patches: Vec<Patch>,
+    saved: usize,
+}
+
+fn plan<I>(
+    vertices: usize,
+    triangles: impl Fn() -> I,
+    eligible: impl Fn(usize) -> bool,
+) -> Option<Plan>
+where
+    I: Iterator<Item = [Vector3f; 3]>,
+{
     // At least a 2x3 grid of whole quads is required to save any triangles.
     if vertices < 36 {
         return None;
@@ -343,8 +374,10 @@ where
         {
             return None;
         }
-        if let Some(half) = Half::classify(i, points) {
-            halves.push(half);
+        if eligible(i) {
+            if let Some(half) = Half::classify(i, points) {
+                halves.push(half);
+            }
         }
     }
     if halves.len() < 12 {
@@ -376,16 +409,78 @@ where
     if saved == 0 {
         return None;
     }
-    let mut result = Vec::with_capacity(vertices - saved);
-    for (i, points) in triangles().enumerate() {
-        if owner[i] == usize::MAX || !patches[owner[i]].valid {
-            result.extend(points);
+    Some(Plan {
+        owner,
+        patches,
+        saved,
+    })
+}
+
+// Only the interior slot has affine cut UVs and no second chart. Keep
+// curved bevels, authored faces and junctions with other materials intact.
+pub(super) fn simplify_interior(tile: &mut Tile) {
+    let Some(cut) = tile.surfaces.get(&Slot::Interior) else {
+        return;
+    };
+    if cut.len() < 36 {
+        return;
+    }
+    let first = tile
+        .surfaces
+        .range(..Slot::Interior)
+        .map(|(_, s)| s.len() / 3)
+        .sum::<usize>();
+    let count = tile.surfaces.values().map(Vec::len).sum();
+    let eligible = |i: usize| {
+        if !(first..first + cut.len() / 3).contains(&i) {
+            return false;
+        }
+        let start = 3 * (i - first);
+        let t = &cut[start..start + 3];
+        t.iter()
+            .all(|v| v.normal == t[0].normal && v.tangent == t[0].tangent)
+    };
+    let Some(Plan {
+        owner, mut patches, ..
+    }) = plan(count, || triangles(tile), eligible)
+    else {
+        return;
+    };
+    let mut result = Vec::with_capacity(cut.len());
+    let mut positions = Vec::new();
+    let mut templates = vec![None; patches.len()];
+    for (i, t) in cut.chunks_exact(3).enumerate() {
+        let id = owner[first + i];
+        if id == usize::MAX {
+            continue;
+        }
+        let template = templates[id].get_or_insert(t[0]);
+        if t[0].normal != template.normal || t[0].tangent != template.tangent {
+            patches[id].valid = false;
         }
     }
-    for patch in patches.iter().filter(|p| p.valid) {
-        patch.emit(&mut result);
+    for (i, t) in cut.chunks_exact(3).enumerate() {
+        let id = owner[first + i];
+        if id == usize::MAX || !patches[id].valid {
+            result.extend_from_slice(t);
+        }
     }
-    Some(result)
+    for (patch, template) in patches.iter().zip(templates) {
+        if let Some(vertex) = template.filter(|_| patch.valid) {
+            positions.clear();
+            patch.emit(&mut positions);
+            let mut axis = Vector3f::zero();
+            axis[patch.plane.axis] = 1.;
+            result.extend(positions.iter().map(|&position| Vertex {
+                position,
+                uv: super::cut_uv(position, axis),
+                ..vertex
+            }));
+        }
+    }
+    if result.len() < cut.len() {
+        tile.surfaces.insert(Slot::Interior, result);
+    }
 }
 
 #[cfg(test)]
