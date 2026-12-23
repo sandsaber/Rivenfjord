@@ -290,7 +290,15 @@ needs a baseline, a counterexample and a decision before becoming a default.
 | 9.5 · measured | Cubiquity shared subtrees and surface instances | Compare [dense arrays and shared blocks](TOWER_STORAGE.md) after both impacts and reload. Keep the existing chip budget. |
 | 9.6 · measured | VoxelPhase rock separation, glass and water | Compare [terrain contact, shard ownership and water balance](SLUICE.md) through reload. Stage 10 moves the two basins into the castle server. |
 
-### Next implementation checkpoint
+### Proposed next experiment
+
+[Wake a pile after removing its support](AFTER_THE_HARBOUR.md). The
+small Jolt control reproduces the problem. Test two adjacent lots, a
+cold reload and an unrelated sleeping pile before changing the district
+policy. The study also ranks room clusters, bond stress, connected
+cellars and snapshot encoding. These are proposals for the next cycle.
+
+### Other open checks
 
 The three targets each break once. Before supporting repeat hits on the
 same opening, check overlapping cuts against the union of through cells.
