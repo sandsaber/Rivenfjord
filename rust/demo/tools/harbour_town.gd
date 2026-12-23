@@ -10,6 +10,8 @@ var _lots := {}
 var _poses: Array[Transform3D] = []
 var _kinds := PackedInt32Array()
 var _groups: Array[MultiMesh] = []
+var mobile_district := false
+var _fragments := {}
 var _ruins := {}
 var _previous := Vector3.INF
 var _near := 0.
@@ -204,7 +206,7 @@ func build(field: VoxelGeneratorFjord, optimized: bool, low: bool) -> Dictionary
 	# A16 benefits from batching. High keeps individual meshes and
 	# frustum culling down to the last house, even on the opposite ridge.
 	if optimized and low:
-		_near = 43.
+		_near = 33. if mobile_district else 43.
 		for i in TYPES*2:
 			var batch := MultiMesh.new()
 			batch.transform_format = MultiMesh.TRANSFORM_3D
@@ -261,6 +263,15 @@ func plan_bytes() -> PackedByteArray:
 	return JSON.stringify(Array(_signature)).to_utf8_buffer()
 
 
+func _fragment(kind: int, index: int, split: bool) -> ArrayMesh:
+	if not mobile_district:
+		return Art.new().fragment(kind,index,split)
+	var key := Vector3i(kind,index,int(split))
+	if not _fragments.has(key):
+		_fragments[key] = Art.new().fragment(kind,index,split)
+	return _fragments[key]
+
+
 func present(frames: Array, clock: float) -> void:
 	var first: Dictionary = frames[0][2]
 	var last: Dictionary = frames[1][2] if frames.size() > 1 else first
@@ -283,7 +294,13 @@ func present(frames: Array, clock: float) -> void:
 		if not _ruins.has(lot):
 			var parts := []
 			for i in record.parts.size():
-				_mesh(Art.new().fragment(_kinds[lot],i,record.split),record.parts[i])
+				_mesh(_fragment(_kinds[lot],i,record.split),record.parts[i])
+				if mobile_district:
+					# Keep the broad roof shadows. Small wall panels still receive light.
+					var count: int = record.parts.size()
+					var roof: bool = (i+1)%(count/2) == 0 if record.split else i >= count-2
+					if not roof:
+						get_child(-1).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				parts.append(get_child(-1))
 			if _groups.is_empty():
 				get_child(lot+1).visible = false

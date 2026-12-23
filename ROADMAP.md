@@ -108,13 +108,17 @@ Galaxy S26 Ultra and limits exterior rendering in the A16 cellar view.
 districts and compares a shared flyover on all three devices.
 [Stage 10.5](rust/docs/LIVE_IMPACT.md) lets a falling castle tower crush
 houses. Jolt activates nearby lots and saves the moving panels.
-[Stage 10.6](rust/docs/LIVE_DISTRICT.md) lets a heavy wall break one neighbouring house.
+[Stages 10.6–10.9](rust/docs/LIVE_DISTRICT.md) cover one secondary hit,
+independent house sections, resting debris, snapshot deltas and repeated
+Mac and A16 trials. The town experiments remain opt-in.
 The [staged adoption plan](rust/docs/DESTRUCTION_PLAN.md#staged-adoption-from-other-engines)
 puts internal load paths first, followed by material failure, recovery,
 storage and world interactions. Later stages are proposals.
 Elastic bending, fatigue, sharper texture
 seams, streaming one large source and moving collision under a fixed
 body budget remain open.
+
+<a id="r9--canonical-api-compatibility"></a>
 
 ## Godot API compatibility
 

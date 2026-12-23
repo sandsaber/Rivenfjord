@@ -30,6 +30,7 @@ def main():
     water.add_argument("--breaches", action="store_true")
     water.add_argument("--drift", action="store_true")
     parser.add_argument("--profile",choices=["auto","low","medium","high"],default="auto")
+    parser.add_argument("--reference-district",action="store_true",help="Use the original low harbour detail and shadow settings")
     parser.add_argument("--reference-room",action="store_true",help="Keep drawing the exterior for the low-profile control")
     parser.add_argument("--town",choices=["bare","full","auto","impact","chain","district"])
     parser.add_argument("--trio", action="store_true")
@@ -68,6 +69,8 @@ def main():
         extra = ["--peer="+args.peer]
         if args.town:
             extra.append("--town="+args.town)
+        if args.reference_district:
+            extra.append("--reference-district")
         if args.reference_room:
             extra.append("--reference-room")
         if args.profile != "auto":

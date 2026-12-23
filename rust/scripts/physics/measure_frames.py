@@ -28,6 +28,7 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
         package = "org.rivenfjord.castle.drift102"
     launcher = package + "/com.godot.game.GodotAppLauncher" if flood else LAUNCHER
     art = scene/"restart.visual.json"
+    memory = {}
     with ExitStack() as stack:
         def spawn(name, *cmd):
             log = stack.enter_context((out/f"{name}.log").open("x"))
@@ -63,6 +64,18 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
             for name in names:
                 wait_for(out/"server.log", f'name="{name}"', 140)
             wait_for(out/"server.log", "COLLAPSE", 45)
+            if record and town == "district":
+                # Sample during capture only. dumpsys can stall the renderer.
+                wait_for(out/"server.log","TOWN tick=600 ",20)
+                for name,pid in (("Mac",mac.pid),("server",proc.pid)):
+                    memory[name+"_rss_kib"] = int(subprocess.check_output(
+                        ["ps","-o","rss=","-p",str(pid)],text=True))
+                for name,serial in phones.items():
+                    info = subprocess.check_output(["adb","-s",serial,"shell","dumpsys",
+                        "meminfo","-s",pids[name]],text=True,timeout=5)
+                    match = re.search(r"TOTAL PSS:\s*(\d+)",info)
+                    if match:
+                        memory[name+"_pss_kib"] = int(match[1])
             for child in ([proc, mac, recorder] if record else [proc, mac]):
                 if child.wait(timeout=30):
                     raise RuntimeError(f"Failed {child.args}")
@@ -71,6 +84,8 @@ def measure(scene, out, device, server, variant, record, ultra=None, town=None):
                                               text=True, errors="replace")
                 (out/f"{name}.log").write_text(log)
     results = dict(record=record, receipts=receipts(out,names))
+    if memory:
+        results["memory"] = memory
     assert results["receipts"]["pairs"] == 261
     for name in names:
         log = (out/f"{name}.log").read_text()

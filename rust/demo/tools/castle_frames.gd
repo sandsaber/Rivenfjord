@@ -9,6 +9,8 @@ var draws := PackedInt32Array()
 var shadow_draws := PackedInt32Array()
 var primitives := PackedInt32Array()
 var cellar_start := -1
+var contact := -1
+var retreat := -1
 var previous_draw := 0
 var previous_snapshot := 0
 var max_gap := 0.
@@ -34,6 +36,10 @@ func draw(viewport: Viewport, tick: int, end: int) -> void:
 	if previous_draw:
 		if tick >= 252 and cellar_start < 0:
 			cellar_start = intervals.size()
+		if city and tick >= 345 and contact < 0:
+			contact = intervals.size()
+		if city and tick >= 612 and retreat < 0:
+			retreat = intervals.size()
 		intervals.append((now - previous_draw) * .001)
 		draws.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
 		shadow_draws.append(viewport.get_render_info(Viewport.RENDER_INFO_TYPE_SHADOW, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME))
@@ -52,6 +58,10 @@ func draw(viewport: Viewport, tick: int, end: int) -> void:
 		if variant == "drift" and cellar_start > 0:
 			phases["approach" if city else "castle"] = _phase(0,cellar_start)
 			phases["orbit" if city else "cellar"] = _phase(cellar_start,intervals.size())
+		if city and contact > 0 and retreat > contact and intervals.size() > retreat:
+			phases["first_motion"] = _phase(0,contact)
+			phases["impact"] = _phase(contact,retreat)
+			phases["return"] = _phase(retreat,intervals.size())
 		var result := {"phases":phases,"variant":variant, "frames":intervals.size(), "start_ms":_ready_ms,
 			"elapsed_ms":roundi(elapsed), "fps":snappedf(intervals.size() * 1000. / elapsed, .1),
 			"frame_ms":_stats(intervals), "over":slow, "gap_ms":_stats(gaps),

@@ -110,7 +110,12 @@ func _initialize() -> void:
 			check(absf(p.x-q.x) >= 7.5 or absf(p.z-q.z) >= 7.5,"overlapping houses")
 	for low in [true,false]:
 		var town := Town.new()
+		town.mobile_district = low
 		var stats := town.build(field,true,low)
+		if low:
+			check(stats.near == 33.,"district detail radius")
+			check(town._fragment(1,1,true) == town._fragment(1,1,true),"fragment cache")
+			check(town._fragment(1,1,true) != town._fragment(1,1,false),"split geometry collision")
 		check(stats.layout == full.layout and town._poses == reference._poses,"changed layout")
 		_impact(town)
 		if not low:

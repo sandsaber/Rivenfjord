@@ -82,3 +82,52 @@ The checksum covers the original bytes. Joins, keyframes, changes of size
 and dropped bases supply the complete stream. Format 9 persists resting
 panels. Loading format 8 keeps previously frozen poses. The district check
 also truncates its final temporary checkpoint and verifies fallback to 750.
+
+## 10.9 · Mobile stability
+
+The Mac used the high profile at 1280 × 720 with a 60 FPS cap. The
+Galaxy A16 used the low profile at 1560 × 720 with a 0.75 rendering scale.
+Both clients followed the same approach, impact and pullback. Each run
+started a fresh server and clients. The A16 reference used detailed houses
+out to 43 m. The tuned profile switches at 33 m, shares fragment meshes
+and keeps roof shadows while dropping individual wall shadow casters.
+Only the low district profile changes by default.
+
+| Run | Device | FPS | p95 ms | p99 ms | Worst ms | >25 ms | >50 ms | Frames |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 reference | A16 | 50.6 | 27.64 | 32.12 | 36.82 | 36 | 0 | 664 |
+| 2 tuned | A16 | 51.2 | 26.52 | 30.43 | 33.77 | 36 | 0 | 670 |
+| 3 tuned | A16 | 51.0 | 23.09 | 30.20 | 43.04 | 29 | 0 | 669 |
+| 4 reference | A16 | 50.2 | 28.77 | 32.68 | 56.20 | 45 | 1 | 657 |
+| 1 | Mac | 60.0 | 19.04 | 20.51 | 22.56 | 0 | 0 | 787 |
+| 2 | Mac | 60.0 | 19.12 | 20.31 | 24.03 | 0 | 0 | 787 |
+| 3 | Mac | 60.0 | 19.19 | 20.50 | 23.99 | 0 | 0 | 787 |
+| 4 | Mac | 60.0 | 19.17 | 20.51 | 23.67 | 0 | 0 | 786 |
+
+| Run | A16 approach p95 ms | Impact p95 ms | Pullback p95 ms | Impact draws / shadow draws (median) | Server step p95 / p99 ms |
+|---|---:|---:|---:|---:|---:|
+| 1 | 28.24 | 23.74 | 29.03 | 360 / 276 | 1.280 / 1.537 |
+| 2 | 28.97 | 28.00 | 22.60 | 359 / 235 | 1.296 / 1.551 |
+| 3 | 23.12 | 27.56 | 22.89 | 358 / 235 | 1.318 / 1.760 |
+| 4 | 31.02 | 27.95 | 22.77 | 360 / 276 | 1.282 / 1.621 |
+
+The tuned runs had fewer frames above 25 ms overall (65/1,339 versus
+81/1,321). Impact p95 did not consistently improve. Two runs per setting
+cannot establish thermal stability. Server steps include town work and
+exclude saves and network writes. Peak occupancy was six hot lots and
+four live houses. Each client received 733,947 frame bytes in each run.
+
+The separate recording matched all 261 updates (final CRC32C
+`342b9e62`). The gap between captured views was six ticks at the median
+and nine at p95 including transfer. A single sample near tick 600 gave
+752,286 KiB PSS on Android, 658,480 KiB RSS for the Mac client and
+156,944 KiB RSS for the server. These use different accounting methods.
+Across all five runs the town checksums matched at every broadcast.
+The independently timed water commands can change the overall world hash.
+
+Build two Android clients with `android_client.py --town district --auto-cut`,
+adding `--reference-district` to the control. Use `measure_frames.py` with
+`--variant drift --town district` for each installed build in the order
+above. Add `--record` to both tools for the fifth run. From `rust/` run
+`python3 scripts/physics/district_report.py run1 run2 run3 run4 capture`
+to verify the sequence, checksums, rendered lots, budgets and timing data.

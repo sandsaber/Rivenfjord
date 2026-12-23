@@ -138,6 +138,7 @@ func _start() -> void:
 	world.demo_mode = "capture"
 	if town_mode in ["full","auto","impact","chain","district"]:
 		town = Town.new()
+		town.mobile_district = town_mode == "district" and graphics == "low" and not OS.get_cmdline_user_args().has("--reference-district")
 		world.add_child(town)
 		var stats := town.build(world.field,town_mode in ["auto","impact","chain","district"],graphics=="low")
 		world.flora.lot_reserved = town.reserved
