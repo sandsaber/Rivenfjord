@@ -122,6 +122,7 @@ pub struct Grid {
     side: usize,
     seed: u32,
     tick: u32,
+    settled: bool,
     cells: Vec<Column>,
     active: Option<Frontier>,
     winners: Vec<u32>,
@@ -138,6 +139,7 @@ impl Grid {
             side,
             seed,
             tick: 0,
+            settled: false,
             cells: vec![Column::default(); n],
             active: active.then(|| Frontier {
                 queued: vec![0; n],
@@ -187,6 +189,7 @@ impl Grid {
                 _ => c.rock &= !bits,
             }
             let changed = old ^ c.occupied();
+            self.settled &= changed == 0;
             if let Some(queue) = &mut self.active {
                 if changed != 0 {
                     queue.mark(i, changed);
@@ -331,7 +334,18 @@ impl Grid {
         *slot = source as u32 + 1;
     }
 
+    /// Once every source fails, a different tie-break cannot create
+    /// a destination. Advance time so the next edit sees the same seed.
     pub fn step(&mut self) -> Step {
+        if self.settled && self.active.is_none() {
+            self.tick = self.tick.wrapping_add(1);
+            return Step::default();
+        }
+        self.step_awake()
+    }
+
+    /// Run the configured schedule even when the dense bed is at rest.
+    pub fn step_awake(&mut self) -> Step {
         let mut stats = Step::default();
         if let Some(queue) = &mut self.active {
             queue.wake(self.side, &self.cells);
@@ -351,6 +365,7 @@ impl Grid {
             }
         }
         stats.moved = self.targets.len();
+        self.settled = stats.moved == 0;
         for dest in self.targets.drain(..) {
             let src = (std::mem::take(&mut self.winners[dest]) - 1) as usize;
             let from = 1u64 << (src % 64);

@@ -15,24 +15,24 @@ to run. The order below is a proposal. Public release remains on hold.
 | R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability after edits. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. | Show that a player can dig through a streamed boundary, alter an escape route, leave and return. |
 | Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
-| [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Verify asynchronous publication costs during rollout. |
+| [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Keep it optional until asynchronous publication saves time. |
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately and test a loaded deck over water in 4.4. |
-| [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Carry the dependency and stale-job checks into the engine rollout. |
+| [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Keep ownership and stale-job checks. Measure longer queues before changing the default. |
 | [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. Wet grains remain open. |
-| [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | Test dispatch on unseen structures. Keep the scalar default. |
+| [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | New greedy meshers sample alpha boundaries. Force scalar for comparison. |
 | [R&D 4.2c](rd04-2c-room/README.md) | All four support paths agreed on the room and the independent ground cut. The tile graph cost more than a full scan for four wall cuts. | Keep the graph optional and measure larger structures before dispatch. |
-| [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | Keep the cache opt-in. Test persistent motion and the native server separately before rollout. |
+| [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | The two-argument Godot query caches page sums. Test persistent motion and the native server before changing body frames. |
 | [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | [R&D 4.3](rd04-3-selection/README.md) | The basic model beat full traversal on A16 but lost to fixed local updates in all 12 groups. | Keep the selector opt-in. Screen other consumers separately. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Next, [integrate successful optimisations](rd04-plan.md#engine-rollout-after-43).
+The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions.
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-After rollout, compare
+Next, compare
 [baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same
 trace across variants. Reserve 4.4–4.6 for coupling, scheduling and recovery
 and 4.7 for the combined comparison.

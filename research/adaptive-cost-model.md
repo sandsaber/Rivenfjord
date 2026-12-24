@@ -12,6 +12,11 @@ and occupancy columns. The basic model beat the full scan but failed
 against the fixed local path on A16. The terms below describe the
 general hypothesis. A new consumer needs its own calibration.
 
+The [rollout](rd04-rollout/README.md) uses batch length for bounded
+palette edits and a 64-cell alpha sample for greedy meshes. It also
+tests whole-bed sleep and the cost of retaining page sums. The fitted
+4.3 policy remains available for comparison.
+
 ## Decision rule
 
 Reject stale inputs first. Expand an edit to include every dependency

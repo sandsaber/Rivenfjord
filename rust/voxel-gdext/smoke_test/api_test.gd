@@ -61,13 +61,13 @@ func _ready() -> void:
 	var selector := RivenEditJournal.new()
 	var cells := PackedByteArray()
 	cells.resize(4096)
-	_ok(selector.selection_reset(16,cells) and selector.selection_step(0,PackedInt32Array([1]),3).size()==16
+	_ok(selector.selection_reset(16,cells) and selector.selection_step(0,PackedInt32Array([1]))[5]==3
 		and selector.selection_occupied(Vector3i.ZERO), "Sparse surface and column publication")
 	cells[0] = 1
 	_ok(selector.selection_step(0,PackedInt32Array([0]),0).is_empty() and selector.selection_matches(cells)
 		and selector.selection_instances().size()==96, "Stale edit leaves six visible faces")
-	var cold_mass := room.mass_frame(1,1600.,true)
-	var warm_mass := room.mass_frame(1,1600.,true)
+	var cold_mass := room.mass_frame(1,1600.)
+	var warm_mass := room.mass_frame(1,1600.)
 	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor
 		and is_equal_approx(warm_mass.axes.determinant(),1.) and is_equal_approx(warm_mass.mass_kg,1600.),
 		"Mass frame reuses the panel and keeps its principal axes")

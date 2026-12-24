@@ -5,7 +5,7 @@ use voxel_core::{
 
 fn compare(dense: &mut Grid, active: &mut Grid) -> usize {
     let before = active.inventory();
-    let a = dense.step();
+    let a = dense.step_awake();
     let b = active.step();
     let after = active.inventory();
     assert!(active.same_cells(dense));
@@ -155,5 +155,34 @@ fn mixed_bed_stays_identical_after_repeated_edits() {
             assert_eq!(dense.fill(at, material), active.fill(at, material));
         }
         compare(&mut dense, &mut active);
+    }
+}
+
+#[test]
+fn dense_sleep_keeps_time_and_wakes_after_a_real_change() {
+    for material in [SAND, GRAVEL] {
+        let pile = || Grid::pile(48, 421, false, material, 5, 12, 8).unwrap();
+        let (mut reference, mut auto) = (pile(), pile());
+        for tick in 0..400 {
+            if tick == 175 {
+                assert!(!auto.fill(one(0, 8, 0), ROCK));
+                assert!(auto.fill(one(0, 10, 0), 0));
+            }
+            if tick == 200 || tick == 305 {
+                let gate = Box3i::from_coords(if tick == 200 { 22 } else { 26 }, 8, 22, 4, 1, 4);
+                assert!(reference.fill(gate, 0) && auto.fill(gate, 0));
+            }
+            let a = reference.step_awake();
+            let b = auto.step();
+            assert_eq!((a.moved, a.conflicts), (b.moved, b.conflicts));
+            assert!(reference.same_cells(&auto));
+            if (150..200).contains(&tick) {
+                assert!(a.visited > 0);
+                assert_eq!((b.blocks, b.visited), (0, 0));
+            }
+            if tick == 200 {
+                assert!(b.visited > 0 && b.moved > 0);
+            }
+        }
     }
 }

@@ -44,11 +44,15 @@ impl RivenGrainsGD {
     }
 
     #[func]
-    fn step(&mut self) -> PackedInt32Array {
+    fn step(&mut self, #[opt(default = true)] allow_sleep: bool) -> PackedInt32Array {
         let Some(g) = self.grid.as_mut() else {
             return PackedInt32Array::new();
         };
-        let s = g.step();
+        let s = if allow_sleep {
+            g.step()
+        } else {
+            g.step_awake()
+        };
         PackedInt32Array::from(
             [s.moved, s.visited, s.blocks, s.conflicts]
                 .map(|n| n as i32)

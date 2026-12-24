@@ -14,7 +14,7 @@ dense control and revisit the movement rule before coupling grains to water.
 
 [R&D 4.2b](rd04-2b-packed/README.md) compared packed surface masks with
 scalar greedy meshing. The arch benefited more than the isolated shards.
-Keep the existing default and leave block fingerprints out of the mesh path.
+Select packed masks on sampled low-transition blocks. Keep fingerprints out of the mesh path.
 
 [R&D 4.2c](rd04-2c-room/README.md) tested two instances of one baked
 room. The tile graph reconciles local components across block faces.
@@ -34,8 +34,8 @@ Rust crate and repository.
 small grids. The basic selector lost to fixed local updates on A16.
 Keep it experimental and retain the reference paths.
 
-**Order of work.** Next, integrate successful optimisations in the
-[engine rollout](#engine-rollout-after-43). Then compare [baked parts with local
+**Order of work.** The [engine rollout](rd04-rollout/README.md)
+is complete. Next, compare [baked parts with local
 voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
 interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
 The small Rust checks are complete. The numbered trials below remain open
@@ -55,8 +55,8 @@ unless marked measured.
 | [4.2d · measured](rd04-2d-inertia/README.md) | Can fragments reuse mass calculations? | Page sums matched direct integration through mixed-material cuts and reload. New crops start cold. |
 | [4.2e · measured](rd04-2e-purr/README.md) | When does incremental block lookup repay its metadata? | Warm lookups read fewer bytes. Repeated pages favour direct comparison. The count-only rule missed that case. |
 | [4.3 · measured](rd04-3-selection/README.md) | When is a full pass cheaper? | The oracle's advantage over local was small on A16. The online selector failed the rollout gate. |
-| [Next · Engine rollout](#engine-rollout-after-43) | Which measured improvements can the engine select automatically? | Account for every successful study. Integrate validated paths, document exclusions, retain a reference switch and verify on all three devices before 4.3a. |
-| [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
+| [Engine rollout · measured](rd04-rollout/README.md) | Which measured improvements can the engine select automatically? | Bound greedy mask and palette work, skip quiet dense beds and reuse mass sums. Preserve forced controls. |
+| [4.3a · next](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
 | 4.6 | Can a saved or remote world resume during an avalanche? | Compare joint deltas, edited blocks and replay from a snapshot. Restart mid-fall and verify damage, ownership, motion, flow and routes on rejoin. |
@@ -67,8 +67,9 @@ unless marked measured.
 The [decision protocol](rd04-3-selection/protocol.md) and
 [results](rd04-3-selection/README.md) cover synchronous face masks
 and occupancy. Apply the following checks separately to new consumers
-during rollout. Outstanding cases include grain scheduling, page
-reuse, support repair, mass frames and stale asynchronous work.
+in later trials. Outstanding cases include switching between grain
+schedules, long-lived page reuse, support repair, native mass frames
+and stale asynchronous work.
 
 1. **4.3.1 · Traces.** Collect paired measurements on the same edits.
    Label release, quiet and wake phases separately. Keep the largest
@@ -163,7 +164,9 @@ code.
 
 ## Engine rollout after 4.3
 
-Before 4.3a, review every successful optimisation in the
+The [three-device report](rd04-rollout/README.md) and
+[earlier inventory](rd04-rollout/earlier.md) record the outcome.
+Use these criteria for follow-ups. Review every successful optimisation in the
 [research index](README.md), including R&D 1–3, the mine and water
 experiments and 4.1–4.2e. Record each path's owner, workload, memory
 cost, evidence, integration status and fallback. Keep a reason and a

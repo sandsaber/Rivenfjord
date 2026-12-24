@@ -41,7 +41,7 @@ func _audit(radius: int, height: int) -> bool:
 	var quiet := 0
 	for tick in range(1,3601):
 		var before := active.inventory()
-		var a := dense.step()
+		var a := dense.step(false)
 		var b := active.step()
 		if not _check(a,b,before):
 			return false
@@ -63,7 +63,7 @@ func _audit(radius: int, height: int) -> bool:
 	row.final = Array(active.inventory())
 	for i in 120:
 		var b := active.step()
-		if dense.step()[0]!=0 or b[0]!=0 or b[1]!=0 or b[2]!=0 or not active.same_cells(dense):
+		if dense.step(false)[0]!=0 or b[0]!=0 or b[1]!=0 or b[2]!=0 or not active.same_cells(dense):
 			return false
 		if i%30==29:
 			await get_tree().process_frame
@@ -72,7 +72,7 @@ func _audit(radius: int, height: int) -> bool:
 	quiet = 0
 	for tick in range(1,3601):
 		var before := active.inventory()
-		var a := dense.step()
+		var a := dense.step(false)
 		var b := active.step()
 		if not _check(a,b,before):
 			return false
@@ -95,20 +95,20 @@ func _measure(sim: RivenGrains, ticks: int) -> Array:
 	var start := Time.get_ticks_usec()
 	var result: PackedInt32Array
 	for i in ticks:
-		result = sim.step()
+		result = sim.step(false)
 	var elapsed := Time.get_ticks_usec()-start
 	if result[0]!=0:
 		report.failed = true
 	for i in 59:
-		sim.step()
+		sim.step(false)
 	start = Time.get_ticks_usec()
 	for i in 120:
-		sim.step()
+		sim.step(false)
 	var idle := Time.get_ticks_usec()-start
 	if not _open_gate(sim,4):
 		report.failed = true
 	start = Time.get_ticks_usec()
-	result = sim.step()
+	result = sim.step(false)
 	var wake := Time.get_ticks_usec()-start
 	if result[0]!=16:
 		report.failed = true
@@ -151,7 +151,7 @@ func _film() -> bool:
 			if quiet<180 or not _open_gate(dense,16) or not _open_gate(active,16):
 				return false
 		var before := active.inventory()
-		var a := dense.step()
+		var a := dense.step(false)
 		var b := active.step()
 		if not _check(a,b,before):
 			return false

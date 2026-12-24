@@ -28,7 +28,7 @@ under the same load. [R&D 4.2](research/rd04-2-shared/README.md) shares
 work selection across mesh, collision and support in the mine experiment.
 [4.2a](research/rd04-2a-grains/README.md) checked dry sand and gravel,
 including sleep, wake and slope bias. [4.2b](research/rd04-2b-packed/README.md)
-reduced mesh build time for the mine arch. Keep the packed path optional.
+reduced mesh build time for the mine arch. The rollout checks fragmentation before packing.
 [4.2c](research/rd04-2c-room/README.md) tested a baked harbour room
 and local support components. [4.2d](research/rd04-2d-inertia/README.md)
 checked mixed-material inertia through two cuts in flight.
@@ -36,8 +36,9 @@ checked mixed-material inertia through two cuts in flight.
 [PurrHash](research/PURRHASH.md), now the default fingerprint for
 opt-in edit-page sharing. [4.3](research/rd04-3-selection/README.md)
 tested two policies for visible faces and occupancy columns. Neither
-beat fixed local updates consistently. [Integrate successful optimisations](research/rd04-plan.md#engine-rollout-after-43)
-before 4.3a, then compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
+beat fixed local updates consistently. The [engine rollout](research/rd04-rollout/README.md)
+covers greedy meshes, dry grains, palette changes and repeated mass queries.
+Next, compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
 in 4.3a before the water trial. Streamed mine edits and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and
 engine bindings come later.

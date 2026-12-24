@@ -34,12 +34,16 @@ impl RivenEditJournalGD {
         &mut self,
         expected: i64,
         edits: PackedInt32Array,
-        strategy: i32,
+        #[opt(default = -1)] strategy: i32,
     ) -> PackedInt64Array {
         self.grid
             .as_mut()
             .and_then(|grid| {
-                grid.update(expected, edits.as_slice(), strategy, &mut self.calibration)
+                if strategy == -1 {
+                    grid.apply(expected, edits.as_slice())
+                } else {
+                    grid.update(expected, edits.as_slice(), strategy, &mut self.calibration)
+                }
             })
             .map(|r| PackedInt64Array::from(r.as_slice()))
             .unwrap_or_default()

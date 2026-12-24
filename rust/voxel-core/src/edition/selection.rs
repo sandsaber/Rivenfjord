@@ -308,6 +308,21 @@ impl Grid {
         touched
     }
 
+    /// Bound the local halo by seven visits per edit. Large batches
+    /// use full masks, while columns can still toggle one bit per edit.
+    /// No calibration or feature pass is needed. No-op rows can only
+    /// make the estimate conservative.
+    pub fn apply(&mut self, expected: i64, rows: &[i32]) -> Option<Vec<i64>> {
+        let mode = if rows.len() <= self.cells.len() / 8 {
+            3
+        } else if rows.len() <= self.cells.len() / 4 {
+            2
+        } else {
+            0
+        };
+        self.update(expected, rows, mode, &mut Calibration::default())
+    }
+
     /// Rows are strictly increasing ZXY indices in the upper bits, with
     /// a palette byte in the low bits. Reject stale or duplicate batches
     /// before touching the world. Strategies 0..3 force two bits, 4 and 5
@@ -486,6 +501,28 @@ fn features(cells: &[i32], n: usize, flips: &[usize], rich: bool) -> (usize, usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_default_covers_thresholds_reversals_and_invalid_rows() {
+        let mut cells = vec![0; 4096];
+        let mut grid = Grid::new(16, &cells).unwrap();
+        for (tick, (count, mode)) in [(512, 3), (513, 2), (1024, 2), (1025, 0), (1, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            let rows: Vec<_> = (0..count)
+                .map(|i| {
+                    cells[i] ^= 1;
+                    ((i as i32) << 8) | i32::from(cells[i])
+                })
+                .collect();
+            assert!(grid.apply(tick as i64, &[1, 2]).is_none());
+            let result = grid.apply(tick as i64, &rows).unwrap();
+            assert_eq!(result[5], mode);
+            assert!(grid.matches(&cells));
+            assert!(grid.apply(tick as i64, &rows).is_none());
+        }
+    }
 
     #[test]
     fn exact_boundary_and_mixed_signs() {

@@ -34,9 +34,9 @@ direct and cached mass properties and measured the tensor applied by
 Godot Jolt. [4.2e](../../research/rd04-2e-purr/README.md) compared
 live page sharing and incremental lookup. [4.3](../../research/rd04-3-selection/README.md)
 tested cost-based selection for face masks and occupancy. Keep it
-experimental and
-[roll out successful optimisations](../../research/rd04-plan.md#engine-rollout-after-43)
-before 4.3a. Streamed mine recovery and coordinated grouping across subsystems remain open.
+experimental. The [rollout](../../research/rd04-rollout/README.md)
+covers mesh dispatch, grain sleep, mass reuse and bounded palette updates.
+Next, test hybrid rooms in 4.3a. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

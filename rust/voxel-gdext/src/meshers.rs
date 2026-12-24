@@ -1153,7 +1153,7 @@ pub struct VoxelMesherCubesGD {
     /// compatibility; the canonical `greedy_meshing_enabled` mirrors it.
     color_mode_value: i64,
     greedy_meshing_enabled_value: bool,
-    packed_face_masks: bool,
+    packed_face_masks: Option<bool>,
     opaque_material_resource: Option<Gd<Material>>,
     palette_resource: Option<Gd<VoxelColorPaletteGD>>,
     transparent_material_resource: Option<Gd<Material>>,
@@ -1184,7 +1184,7 @@ impl IResource for VoxelMesherCubesGD {
             color_channel: CHANNEL_COLOR_INDEX,
             color_mode_value: Self::COLOR_RAW,
             greedy_meshing_enabled_value: true,
-            packed_face_masks: false,
+            packed_face_masks: None,
             opaque_material_resource: None,
             palette_resource: None,
             transparent_material_resource: None,
@@ -1267,7 +1267,7 @@ impl VoxelMesherCubesGD {
     /// Runtime-only selection for greedy cube meshes. Simple meshing ignores it.
     #[func]
     fn set_packed_face_masks(&mut self, enabled: bool) {
-        self.packed_face_masks = enabled;
+        self.packed_face_masks = Some(enabled);
     }
 
     /// Whether greedy rectangle merging is enabled. Canonical getter for the
@@ -1541,7 +1541,7 @@ impl VoxelMesherCubesGD {
     /// The core mesher this resource configures, for terrain paging and
     /// `build_mesh` alike.
     pub fn core_mesher(&self) -> voxel_core::meshers::CubesMesher {
-        cubes_core_mesher_from_config(
+        let mesher = cubes_core_mesher_from_config(
             self.color_mode_value,
             self.is_greedy_meshing_enabled(),
             mesher_channel(
@@ -1550,8 +1550,11 @@ impl VoxelMesherCubesGD {
                 "VoxelMesherCubes",
             ),
             self.core_palette(),
-        )
-        .with_packed_face_masks(self.packed_face_masks)
+        );
+        match self.packed_face_masks {
+            Some(enabled) => mesher.with_packed_face_masks(enabled),
+            None => mesher,
+        }
     }
 }
 

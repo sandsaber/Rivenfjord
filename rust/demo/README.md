@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Sea gate and engine defaults
+
+The [rollout](../../research/rd04-rollout/README.md) compares scalar and
+automatic mesh builds through twelve states of a bridge and two beacons.
+From `rust/` with the release extension installed, run
+`python3 scripts/physics/rollout_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` to time builds, installation, dry grains, mass queries
+and palette batches separately.
+
 ### Adaptive updates
 
 The [tidal keep](../../research/rd04-3-selection/README.md) compares
@@ -132,7 +141,8 @@ checks the cart path with Jolt and restores the wall. From `rust/` with
 the release extension installed, run
 `python3 scripts/physics/packed_lab.py "$(mktemp -d)/Mac" --film`.
 Omit `--film` to time both meshers without capture. The playable mine
-keeps the scalar default.
+uses automatic selection. To force the scalar reference in a new
+session, call `mesher.set_packed_face_masks(false)` before building.
 
 ### Dry sand and gravel
 

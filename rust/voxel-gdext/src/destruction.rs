@@ -1889,7 +1889,12 @@ impl RivenVolumeGD {
 
     /// Central tensor, principal moments and principal-to-model rotation.
     #[func]
-    fn mass_frame(&mut self, material: i32, density: f32, cached: bool) -> VarDictionary {
+    fn mass_frame(
+        &mut self,
+        material: i32,
+        density: f32,
+        #[opt(default = true)] cached: bool,
+    ) -> VarDictionary {
         let mut out = VarDictionary::new();
         if self.pending.is_some() {
             return out;

@@ -136,7 +136,7 @@ Simulates a dry granular column on a removable deck with dense or active-cell up
 - `release_pile(side: int, seed: int, active: bool, material: int, radius: int, height: int, deck: int) -> bool`
 - `same_cells(other: RivenGrains) -> bool`
 - `set_rock(origin: Vector3i, size: Vector3i, present: bool) -> bool`
-- `step() -> PackedInt32Array`
+- `step(allow_sleep: bool) -> PackedInt32Array`
 
 
 ### RivenTimberBeam

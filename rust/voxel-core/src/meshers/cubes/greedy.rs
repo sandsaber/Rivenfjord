@@ -66,6 +66,62 @@ pub(super) fn alpha_index(c: Color8) -> u8 {
     (c.a == 0xff) as u8 + (c.a > 0) as u8
 }
 
+/// Sample the three forward edges of 64 interior cells. Packing saves
+/// little if nearly every edge still enters the scalar rectangle merge.
+/// The sample affects cost only. Both builders inspect the entire halo.
+pub(crate) fn prefer_packed(
+    voxels: &[u32],
+    size: [i32; 3],
+    colour: impl Fn(u32) -> Color8,
+) -> bool {
+    if !size.iter().all(|n| (14..=66).contains(n)) {
+        return false;
+    }
+    let [nx, ny, nz] = size.map(|n| n as usize);
+    let at = |i: usize| alpha_index(colour(voxels[i]));
+    let sample = |n: usize, k: usize| 1 + (2 * k + 1) * (n - 2) / 8;
+    let mut edges = 0;
+    for z in 0..4 {
+        for x in 0..4 {
+            let col = (sample(nz, z) * nx + sample(nx, x)) * ny;
+            for y in 0..4 {
+                let i = col + sample(ny, y);
+                let class = at(i);
+                for stride in [1, ny, nx * ny] {
+                    edges += usize::from(at(i + stride) != class);
+                }
+                if edges > 48 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_masks_count_alpha_transitions_in_all_directions() {
+    let colour = |v| Color8::new(v as u8, 0, 0, (v >> 8) as u8);
+    for n in [18usize, 34, 66] {
+        let size = [n as i32; 3];
+        let mut data: Vec<_> = (0..n.pow(3)).map(|i| 0xff00 | (i as u32 & 255)).collect();
+        assert!(prefer_packed(&data, size, colour));
+        for stride in [1, n, n * n] {
+            for (i, v) in data.iter_mut().enumerate() {
+                *v = if (i / stride) % 2 == 0 {
+                    0xff00
+                } else {
+                    0x7f00
+                };
+            }
+            assert!(!prefer_packed(&data, size, colour));
+        }
+    }
+    assert!(!prefer_packed(&[], [13, 66, 66], colour));
+    assert!(!prefer_packed(&[], [67, 66, 66], colour));
+}
+
 /// One cell of the per-deck face mask: the raw voxel value plus which side
 /// the face faces. Matches the C++ `MaskValue` struct.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
