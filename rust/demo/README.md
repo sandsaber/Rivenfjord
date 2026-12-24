@@ -19,8 +19,28 @@ Use WASD or the arrow keys to walk, the mouse to look, Shift to run and
 Space to jump. L toggles the headlamp underground. T starts or leaves
 the guided tour. R returns to the portal, H hides the hint and Esc quits.
 On a touch screen, drag on the left to walk or on the right to look.
-Tap the upper right to toggle the tour. The trolley follows its track
-and the lake has a fixed water level. See the [three-device test](../../research/abandoned-mine/README.md).
+Tap the upper right to toggle the tour. The trolley follows its track.
+See the [original tour](../../research/abandoned-mine/README.md).
+
+### Breaching the lake
+
+From the far end of the shore line, take the timber walkway around the
+west side of the lake. Descend to the crossing, turn toward the tracks
+and look for LAKE 03. Press F or tap the top centre to start at the seal.
+From `rust/` the shortcut is `bash demo/start.sh res://mine/mine.tscn -- --flood`.
+
+Aim at the same spot near the centre of the wall and click twice, hold
+E or tap the lower right twice. The first cut stops inside the rock.
+The second opens a path for water. Widen it with the pick to increase
+the flow. The readout shows discharge, water depth at your feet and
+the number of remaining supports. Water slows movement and lifts the
+player in deep sections.
+
+To divert the flood, turn away from the wall and break both striped
+posts under DRAIN 03 before opening the seal. Stay clear of the roof.
+F returns to the wall without resetting the lake. Start a new expedition
+to restore the wall, water and supports. The [flooding test](../../research/mine-flood/README.md)
+compares both routes.
 
 ### Mining gold
 
@@ -37,7 +57,7 @@ rocks collide with the player and can cover the vein. R returns to the
 portal and M returns to the face without resetting the excavation.
 Start a fresh expedition to restore the vein and posts.
 
-Only this working face and its marked supports take pick damage.
+The pick works at this face, the lake seal and both sets of marked supports.
 [Measurements and replay](../../research/ore-collapse/README.md)
 cover mining with both posts in place and breaking them in either order.
 

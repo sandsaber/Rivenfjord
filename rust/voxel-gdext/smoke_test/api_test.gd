@@ -34,6 +34,13 @@ func _ready() -> void:
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
 
+	var water_grid := RivenVolume.water_grid_step(1,.5,PackedInt64Array([250000,0]),
+		PackedFloat32Array([0,0,0,0,0,2,0,0]),1./60.)
+	_ok(not water_grid.is_empty() and water_grid.water[0]+water_grid.water[1]==250000
+		and water_grid.flux[3]==water_grid.water[1] and water_grid.water[1]>0
+		and water_grid.surface[5]>0., "Pore transfer debits and credits the same volume")
+	_ok(RivenVolume.water_grid_step(0,1.,PackedInt64Array(),PackedFloat32Array(),1./60.).is_empty(),
+		"Invalid water grid is rejected")
 	var fjord := VoxelGeneratorFjord.new()
 	var tunnel := PackedVector3Array([Vector3(-70,-12,-55),Vector3(-50,-12,-55),Vector3(3,5,.3)])
 	_ok(fjord.sdf_at(-60,-10,-55)<0 and fjord.set_passages(tunnel) and fjord.sdf_at(-60,-10,-55)>0,

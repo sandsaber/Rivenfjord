@@ -97,14 +97,15 @@ func _rock(at: Vector3, size: Vector3, parent: int) -> void:
 	falling.append(rock)
 
 
-func build(works: Works) -> void:
+func build(works: Works, supports_only := false) -> void:
 	_paint = works.paint
 	_strata.shader = preload("res://mine/strata.gdshader")
 	_rng.seed = 419
-	if not vein:
-		vein = Vein.new()
-	vein.position = Vector3(-2.8,.01,-4.18)
-	add_child(vein)
+	if not supports_only:
+		if not vein:
+			vein = Vein.new()
+		vein.position = Vector3(-2.8,.01,-4.18)
+		add_child(vein)
 	for x in POSTS:
 		_post(x)
 	var beam := Art.new()
@@ -146,7 +147,7 @@ func build(works: Works) -> void:
 	detail = Art.new()
 	detail.box(Vector3(0,3.22,.63),Vector3(2.15,.32,.1),Works.TAR)
 	works._batch(detail,members[2]).position = -members[2].position
-	var signboard := works._sign("A U   /   0 7",to_global(Vector3(0,3.22,.695)),global_basis.z,.0028)
+	var signboard := works._sign("DRAIN   /   03" if supports_only else "A U   /   0 7",to_global(Vector3(0,3.22,.695)),global_basis.z,.0028)
 	signboard.reparent(members[2])
 
 

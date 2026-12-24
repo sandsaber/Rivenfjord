@@ -21,6 +21,7 @@ var paint := StandardMaterial3D.new()
 var gem := ShaderMaterial.new()
 var flame := StandardMaterial3D.new()
 var water := ShaderMaterial.new()
+var pool := MeshInstance3D.new()
 var lamps: Array[OmniLight3D] = []
 var powers: Array[float] = []
 var trolley: Node3D
@@ -397,7 +398,6 @@ func _winch() -> void:
 
 
 func _lake() -> void:
-	var pool := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(40,18)
 	plane.subdivide_width = 48

@@ -110,6 +110,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `take_fragments() -> Array`
 - `take_tiles(limit: int, collision: bool, reduce_planar: bool, defer_cuts: bool, adaptive_cuts: bool) -> Array`
 - `tiles_left() -> int`
+- `water_grid_step(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, seconds: float) -> Dictionary`
 - `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`
 

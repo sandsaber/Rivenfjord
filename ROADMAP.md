@@ -255,6 +255,11 @@ and 18 rocks on all three devices. The [mesh and collision update](research/ore-
 now reuses the same CPU triangles and prepares effects while the mine loads.
 Mining covers this one chamber. The positions of individual rocks vary between runs.
 
+The [lower drainage level](research/mine-flood/README.md) connects to
+a finite lake through an editable wall. A Jolt cave-in delayed the flood
+by 5.4–6.5 seconds at the 21 m gauge. The solver tracks water passing
+through rubble, over it and around it via the bypass.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
@@ -262,17 +267,16 @@ noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
-carves multiple passages per column in streamed terrain. Use the
-working face for the first water tests. Compare update cost on A16 when a strike crosses
-a block boundary.
+carves multiple passages per column in streamed terrain. Compare update cost
+on A16 when a strike crosses a block boundary.
 Verify the edited water path across block boundaries after a reload.
 Use the room graph for layout. Derive open passages from the edited rock
 so players can bypass a cave-in by digging a new route.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections
-of the roof fall. Breach a flooded chamber and check whether rubble
-diverts water along the rails or cuts off the return route.
+of the roof fall. Save a partially flooded gallery and restart during
+a second collapse. Compare the remaining water and escape routes.
 
 Keep a fixed view as a baseline. Replay the same camera path with and
 without an animated miner, then add a moving cart and a lamp with

@@ -109,20 +109,26 @@ func _measure(index: int) -> void:
 	print("MINE SHOT ",index," frames=",frames.size()," clearance=",minimum," changes=",changes)
 
 
-func _begin() -> void:
+func _request() -> Vector2i:
 	var port := int(OS.get_environment("RV_GALLERY_PORT")) if OS.has_environment("RV_GALLERY_PORT") else 42910
 	if socket.connect_to_host("127.0.0.1",port)!=OK:
 		get_tree().quit(2)
-		return
+		return Vector2i(-1,0)
 	var until := Time.get_ticks_msec()+12000
 	while socket.get_status()!=StreamPeerTCP.STATUS_CONNECTED or socket.get_available_bytes()<2:
 		socket.poll()
 		if Time.get_ticks_msec()>until or socket.get_status()==StreamPeerTCP.STATUS_ERROR:
 			get_tree().quit(2)
-			return
+			return Vector2i(-1,0)
 		await get_tree().process_frame
-	socket.get_u8()
-	var film := socket.get_u8()==1
+	return Vector2i(socket.get_u8(),socket.get_u8())
+
+
+func _begin() -> void:
+	var request := await _request()
+	if request.x<0:
+		return
+	var film := request.y==1
 	if not await _setup():
 		get_tree().quit(1)
 		return

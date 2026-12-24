@@ -4,6 +4,7 @@ const PORTAL := Vector3(-35,6,-50.5)
 const FORK := Vector3(-63,7.2,-56)
 const VEIN := Vector3(-83,6,-49)
 const STOPE := Vector3(-120,8,-51)
+const DRAIN := Vector3(-100,-3,-95)
 const SIDING := Vector3(-93,8,-50)
 const JOIN := Vector3(-82.5,3.3,-70.5)
 const PIER := Vector3(-94,2,-73)
@@ -37,6 +38,20 @@ func _init() -> void:
 	_cut(Vector3(-90,2,-74),Vector3(-111,2,-74),4.2,6.4,.62)
 	_cut(Vector3(-94,-4,-81),Vector3(-94,-4,-81),4.,16.,.48)
 	_cut(Vector3(-97,-3,-88),Vector3(-97,-3,-88),5.,23.,1.2)
+	# The lower level is 4.22 m below the lake. Local +Z points away from it.
+	_drain(Vector3(0,0,0),Vector3(0,0,23),2.72)
+	_drain(Vector3(0,0,12),Vector3(0,0,13),3.35)
+	for z in [8,18]:
+		_drain(Vector3(0,0,z),Vector3(11,0,z),2.16)
+	_drain(Vector3(11,0,8),Vector3(11,0,18),2.16)
+	_drain(Vector3(11,0,8),Vector3(21,3.8,8),1.87)
+	_drain(Vector3(21,3.8,8),Vector3(23,5,-22),1.87)
+	_drain(Vector3(23,5,-22),Vector3(10,5,-22),1.87)
+
+
+func _drain(a: Vector3,b: Vector3,r: float) -> void:
+	var turn := Vector3(-1,1,-1)
+	_cut(DRAIN+a*turn,DRAIN+b*turn,r,5.75 if r>2.5 else 4.3,.19)
 
 
 func _cut(a: Vector3,b: Vector3,width: float,height: float,noise: float) -> void:

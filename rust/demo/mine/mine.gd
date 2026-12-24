@@ -4,6 +4,8 @@ const World = preload("res://world.tscn")
 const Layout = preload("res://mine/layout.gd")
 const Works = preload("res://mine/works.gd")
 const Quality = preload("res://quality.gd")
+const Drain = preload("res://mine/drain.gd")
+var drain := Drain.new()
 const Stope = preload("res://mine/stope.gd")
 const Pick = preload("res://mine/pick.gd")
 var stope := Stope.new()
@@ -52,13 +54,15 @@ func _begin() -> void:
 	hint.add_theme_color_override("font_outline_color",Color("101523"))
 	hint.add_theme_constant_override("outline_size",7)
 	if OS.has_feature("android"):
-		hint.text = "Left drag   Walk     /     Right drag   Look     /     Tap top left   Ore     /     Top right   Tour     /     Lower right   Strike"
+		hint.text = "Left drag   Walk     /     Right drag   Look     /     Top   Ore  /  Lake  /  Tour     /     Lower right   Strike"
 	else:
-		hint.text = "WASD   Walk     /     Click   Strike     /     M   Ore     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
+		hint.text = "WASD   Walk     /     Click   Strike     /     M   Ore     /     F   Lake     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
 	_mining_ui(layer)
 	active = true
 	_home()
-	if "--ore" in OS.get_cmdline_user_args():
+	if "--flood" in OS.get_cmdline_user_args():
+		_to_drain()
+	elif "--ore" in OS.get_cmdline_user_args():
 		_to_stope()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -110,6 +114,10 @@ func _setup() -> bool:
 	stope.rotation.y = PI*.5
 	add_child(stope)
 	stope.build(works)
+	drain.position = Layout.DRAIN
+	drain.rotation.y = PI
+	add_child(drain)
+	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)
 	pick.visible = false
@@ -150,8 +158,23 @@ func _setup() -> bool:
 		quiet = quiet+1 if built==state.meshes_built and state.render_uploads==0 else 0
 		built = state.meshes_built
 	if warmup:
-		warmup.free()
+		# A new jet shader can otherwise stall the first through-cut on Android.
+		drain.prime()
+		for place in [Vector3(0,1.7,4.2),Vector3(.4,2.8,9.),Vector3(0,1.9,17.)]:
+			player.place(drain.to_global(place),drain.to_global(Vector3(0,1.5,place.z-5.)))
+			_lighting(0.,true)
+			for i in 3:
+				await RenderingServer.frame_post_draw
+				if world.exiting:
+					return false
+		drain.finish_prime()
 		pick.visible = false
+		_shot(9,.5)
+		for i in 3:
+			await RenderingServer.frame_post_draw
+			if world.exiting:
+				return false
+		warmup.free()
 		_home()
 	report = {"trial":"mine","platform":OS.get_name(),"profile":profile,
 		"scale":get_viewport().scaling_3d_scale,"segments":layout.cuts.size()/3,
@@ -206,8 +229,17 @@ func _to_stope() -> void:
 	_lighting(elapsed,true)
 
 
+func _to_drain() -> void:
+	touring = false
+	player.place(drain.to_global(Drain.SPAWN),drain.to_global(Vector3(0,1.3,0)))
+	player.flying = false
+	_lighting(elapsed,true)
+
+
 func _mine_input(delta: float) -> void:
-	var nearby := not touring and camera.global_position.distance_to(Layout.STOPE)<11.
+	var local := drain.to_local(camera.global_position)
+	var lower := local.y<5.7 and local.z>0 and local.z<25 and absf(local.x)<14
+	var nearby := not touring and (lower or camera.global_position.distance_to(Layout.STOPE)<11.)
 	pick.visible = nearby
 	readout.visible = nearby
 	aim_mark.visible = nearby
@@ -219,11 +251,18 @@ func _mine_input(delta: float) -> void:
 		readout.text = "Gold  %d    /    %s    /    Left %d    Right %d" % [
 			stope.vein.collected,status,stope.health[0],stope.health[1]]
 		readout.modulate = Color("ffc479") if stope.broken.is_empty() else Color("ff8869")
+		if lower:
+			var state := "Sealed" if drain.seal.rows.is_empty() else "Open"
+			var depth := drain.depth_at(local)
+			readout.text = "Lake  %s    /    %.2f m³/s    /    Depth %.2f m    /    Props %d" % [
+				state,drain.discharge,depth,2-drain.roof.broken.size()]
+			readout.modulate = Color("7de4ee")
 	strike_requested = false
 
 
 func _strike() -> String:
-	var action := stope.strike(camera.global_position,-camera.global_basis.z)
+	var eye := camera.global_position
+	var action := drain.strike(eye,-camera.global_basis.z) if drain.to_local(eye).y<5.7 else stope.strike(eye,-camera.global_basis.z)
 	if not action.is_empty():
 		pick.swing = .26
 	return action
@@ -324,6 +363,7 @@ func _input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_T: _toggle()
 			KEY_M: _to_stope()
+			KEY_F: _to_drain()
 			KEY_R: _home()
 			KEY_L: light_on = not light_on
 			KEY_H: hint.visible = not hint.visible
@@ -338,8 +378,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var uv: Vector2 = event.position/get_viewport().get_visible_rect().size
 		if event.pressed and uv.y<.15:
-			if uv.x<.5:
+			if uv.x<.33:
 				_to_stope()
+			elif uv.x<.67:
+				_to_drain()
 			else:
 				_toggle()
 		elif event.pressed and pick.visible and uv.x>.75 and uv.y>.75:
@@ -362,6 +404,7 @@ func _physics_process(delta: float) -> void:
 		return
 	elapsed += delta
 	_mine_input(delta)
+	drain.advance(delta)
 	if touring:
 		var s := elapsed/SHOT_TIME
 		if s>=TITLES.size():
@@ -382,6 +425,13 @@ func _walk(move: Vector2, delta: float) -> void:
 	player.velocity.y = maxf(-30.,player.velocity.y-21.*delta)
 	if player.is_on_floor() and Input.is_physical_key_pressed(KEY_SPACE):
 		player.velocity.y = 6.
+	var depth := drain.depth_at(drain.to_local(player.position))
+	if depth>.3 and player.position.y<Layout.DRAIN.y+depth+1.:
+		var factor := clampf(1.-.44*depth,.38,1.)
+		player.velocity.x *= factor
+		player.velocity.z *= factor
+		if depth>1.12:
+			player.velocity.y = clampf((Layout.DRAIN.y+depth-.2-player.position.y)*5.,-3.,3.)
 	player.move_and_slide()
 	if player.position.y< -6.:
 		_home()

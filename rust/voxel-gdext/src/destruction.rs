@@ -1250,6 +1250,34 @@ impl RivenVolumeGD {
             .unwrap_or_default()
     }
 
+    /// Advance a closed water grid. See flood::grid_step for channel order.
+    #[func]
+    fn water_grid_step(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        field: PackedFloat32Array,
+        seconds: f32,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if let Some(step) = voxel_core::destruction::flood::grid_step(
+            width as usize,
+            pitch,
+            water.as_slice(),
+            field.as_slice(),
+            seconds,
+        ) {
+            out.set("water", &PackedInt64Array::from(step.water.as_slice()));
+            out.set("field", &PackedFloat32Array::from(step.field.as_slice()));
+            out.set("flux", &PackedInt64Array::from(step.flux.as_slice()));
+            out.set(
+                "surface",
+                &PackedFloat32Array::from(step.surface.as_slice()),
+            );
+        }
+        out
+    }
+
     /// The empty array reports invalid inputs. Zero flow is a valid result.
     #[func]
     fn water_transfer_ml(
