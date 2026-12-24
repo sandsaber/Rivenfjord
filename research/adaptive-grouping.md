@@ -60,6 +60,12 @@ back to host arrays to the coordinated run as well as the independent
 one. Compare the cost of sharing change information separately from
 the effect of grouping itself.
 
+The [4.0 pilot](rd04-method/README.md) separates the cost of a strike
+from the rebuild within it. In the [protocol](rd04-method/protocol.md)
+a collection-only arm isolates the cost of the journal. The dry and
+submerged gate controls agree by construction. Testing pore pressure,
+displacement and granular motion together remains open.
+
 The [research plan](PLAN.md) tracks prerequisite scenarios. The combined
 comparison is still pending. A literature review and independent
 reproduction should precede any claim of novelty.

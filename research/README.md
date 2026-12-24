@@ -9,6 +9,10 @@ and build products stay local.
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 
+[R&D 4 plan · Shared change tracking, material profiles and granular flow](rd04-plan.md)
+covers the current series. The [4.0 protocol](rd04-method/protocol.md)
+defines the controls for subsequent measurements.
+
 [Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
 
 | Study | Finding | Decision |
@@ -45,6 +49,7 @@ series and the proposed sequence beyond the water tests.
 | [Adaptive water](adaptive-water/README.md) | During discharge, coherent parcels reduced the mean live count by 24–31%. Frame rate stayed flat or dipped slightly. | Measure update time separately from the particle count. |
 | [Particle buffer updates](water-transfers/README.md) | The active range saved 57–58% of particle update bytes with one waterfall and 31–33% with three. | Skip empty writes and check the hidden tail on the GPU. |
 | [Adaptive water grid](water-grid/README.md) | The calmest sample used 711 control volumes instead of 864. Depth differed by up to 4.94 mm. Grid steps took 29–33% longer. | Keep the uniform default and test the cost of dense reconstruction. |
+| [R&D 4.0 · Methods and baseline](rd04-method/README.md) | Mesh and shape rebuilding accounted for 95.22% of synchronous pick time in the median Mac process. The 1D gate preserved both inventories. | Target redundant rebuilds first. Use a collection-only control and measure full latency. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

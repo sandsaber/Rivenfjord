@@ -19,11 +19,14 @@ C++ comparison.
 ## Research status
 
 The [research plan](research/PLAN.md) tracks completed studies, negative
-results and proposed experiments. The latest mine test covers adaptive
-water resolution. The next proposed structural test returns to joint
-capacity after stage 11.3. Streamed mine edits and recovery are still
-open, as is the combined experiment across geometry, rigid motion,
-fracture and water. The standalone host and engine bindings come later.
+results and proposed experiments. [R&D 4.0](research/rd04-method/README.md)
+profiled mining and established the controls for water, sand and timber.
+Next, [R&D 4.1](research/rd04-method/protocol.md#first-replay-for-41)
+tests overlapping edits and region revisions. Reuse those controls for timber variants,
+granular flow and joint capacity after stage 11.3. Streamed mine edits
+and recovery remain open. The combined experiment across geometry,
+rigid motion, fracture and water follows. The standalone host and
+engine bindings come later.
 Public release remains on hold.
 
 ## Shattered Coast
@@ -334,6 +337,18 @@ separately, especially during the collapse.
 See the [separate compatibility plan](rust/docs/API_COMPATIBILITY_PLAN.md)
 for class coverage, deferred dependencies and review requirements.
 The previous heading was R9.
+
+### Separate maintenance task · Upstream history
+
+Assess retiring the inherited Godot Voxel history separately from the
+decision about future API compatibility. No history rewrite or compatibility
+change is part of R&D 4. Inventory the pinned objects used by the
+[API comparison](rust/voxel-gdext/api/compare_upstream.py) and
+[property extractor](rust/voxel-gdext/api/upstream_properties.py),
+C++ parity fixtures, revision links and historical benchmark commands.
+Preserve [credits](CREDITS.md), licence notices and an independent recovery
+copy. Prove a fresh clone can fetch the reference and repeat the checks
+before proposing any change to published history.
 
 ## Delivered milestones
 

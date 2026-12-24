@@ -1,0 +1,4 @@
+case,steps,dense_faces,active_faces,solid_ml,water_ml,extent_mm,relief_mm
+water,2122,65782,61536,0,480000,3200,3.0
+dry,214,6634,2102,288000,0,1300,600.0
+submerged,214,6634,2102,288000,2272000,1300,600.0

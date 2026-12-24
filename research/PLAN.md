@@ -14,9 +14,17 @@ to run. The order below is a proposal. Public release remains on hold.
 | Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | Test an animated miner, cart, moving lights and a collapse together. Keep destination policy in the application. |
 | R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability after edits. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. | Show that a player can dig through a streamed boundary, alter an escape route, leave and return. |
 | Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
-| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, literature review and independent reproduction are outstanding. |
+| [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | Test overlapping revisions and compare the journal alone with shared decisions. No coordinated speedup has been measured. |
+| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
+
+Continue [R&D 4](rd04-plan.md) with the [4.1 replay](rd04-method/protocol.md#first-replay-for-41).
+Test timber profiles, shared edit consumers and dry grains
+(4.1a–4.2a) as small standalone cases. Use the structural and mine
+scenarios below for 4.3–4.6. Reserve 4.7 for the combined comparison.
+These stages remain open. The two early cases can fail independently
+without blocking the replay work.
 
 ### 1. Structural failure beyond the last support
 
@@ -43,7 +51,7 @@ cuts and impacts on moving supports separately.
 4. Add the miner, cart, headlamp shadows and moving machinery one at a
    time. Measure setup and frame tails separately on all three devices.
 
-### 3. Shared change tracking across the engine
+### 3. Combined evaluation of shared change tracking
 
 Start with a common edit trace and region revisions. Keep separate rules
 for visual coverage, structural connectivity, rigid motion and hydraulic
