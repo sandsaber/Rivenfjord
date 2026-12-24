@@ -1,0 +1,99 @@
+"""Show the paired water takes. Live particle counts come from each recording."""
+from PIL import Image, ImageDraw
+
+from hybrid_lab import MODES, STEPS
+from mine_movie import NAMES
+from mine_report import DEVICES
+from nav_movie import encode
+from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
+from rockfall_report import require
+
+COLORS = (GOLD, TEAL)
+TITLES = ("Grid", "Grid + particles")
+
+
+def shot(root, device, mode, tick, size, focus=None):
+    with Image.open(root/device/mode/f"{tick//3:04d}.jpg") as frame:
+        require(frame.size == (1280, 720), "wrong capture resolution")
+        box = None
+        if focus:
+            x, y = focus
+            box = (x-432, y-243, x+432, y+243)
+        return frame.resize(size, Image.Resampling.LANCZOS, box=box)
+
+
+def header(draw, title, caption):
+    label(draw, (30, 30), "R I V E N F J O R D     /     THE LOWER MINE", 22, TEAL, True)
+    label(draw, (28, 83), title, 46, WHITE, True)
+    label(draw, (1886, 79), caption, 27, GREY, anchor="rm")
+
+
+def detail(root, tick, films, device, title, focus=None):
+    image = Image.new("RGB", (1920, 1080), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+    header(draw, title, NAMES[device] + ("     /     Close-up at half speed" if focus else ""))
+    row = films[device, "hybrid"]["rows"][tick//6]
+    for j, mode in enumerate(MODES):
+        x = 30+j*940
+        label(draw, (x, 155), TITLES[j], 34, COLORS[j], True)
+        note = f"{row[1]:,} in flight" if j else "Direct transfer"
+        label(draw, (x+896, 155), note, 27, GREY, anchor="rm")
+        image.paste(shot(root, device, mode, tick, (920, 518), focus), (x, 192))
+    label(draw, (32, 777), "Water in flight", 28, WHITE, True)
+    label(draw, (1885, 777), f"{sum(row[4])/1000:,.2f} L", 31, TEAL, True, "rm")
+    for j, name in enumerate(("Wall breach", "Spillway", "Moving debris")):
+        x = 32+j*628
+        value = row[4][j]
+        label(draw, (x, 857), name, 25, GREY)
+        label(draw, (x+582, 857), f"{value/1000:,.2f} L", 27, WHITE, True, "rm")
+        draw.rectangle((x, 894, x+582, 905), "#213c46")
+        if value:
+            draw.rectangle((x, 894, x+max(2, round(582*value/sum(row[4]))), 905), TEAL)
+    label(draw, (960, 1000), "Share of airborne water by source    /    Each parcel returns its volume to the grid on landing",
+          26, GREY, anchor="mm")
+    return image
+
+
+def overview(root, rows, films, tick, end):
+    image = Image.new("RGB", (1920, 1080), BACKGROUND)
+    draw = ImageDraw.Draw(image)
+    header(draw, "Water update cost" if end else "From lip to landing",
+           "Separate runs without recording" if end else f"Half speed     /     {(tick-720)/60:.2f} s since opening")
+    for i, device in enumerate(DEVICES):
+        x = 26+628*i
+        label(draw, (x, 149), NAMES[device], 30, WHITE, True)
+        for j, mode in enumerate(MODES):
+            y = 183+j*409
+            image.paste(shot(root, device, mode, tick, (612, 344)), (x, y))
+            label(draw, (x, y+373), TITLES[j], 25, COLORS[j], True)
+            if end:
+                r = rows[device, mode]
+                note = f'{r["median_water_us"]/1000:.2f} ms    /    {r["fps"]:.1f} fps'
+            else:
+                r = films[device, mode]["rows"][tick//6]
+                note = f"{r[4][1]/1000:,.1f} L in flight" if j else "Direct transfer"
+            label(draw, (x+610, y+373), note, 24, WHITE, anchor="rm")
+    foot = ("Median wet update    /    60 Hz simulation    /    75% render scale on A16, 100% on Mac and S26 Ultra"
+            if end else "Only spillway parcels counted here    /    Same lake level, camera path and opening schedule at the start")
+    label(draw, (960, 1031), foot, 24, GREY, anchor="mm")
+    return image
+
+
+def frames(root, rows, films):
+    for tick in range(0, 720, 3):
+        if tick < 258:
+            yield detail(root, tick, films, "Mac", "Breach the lake wall"), 1
+        elif tick < 510:
+            yield detail(root, tick, films, "S26", "Spray around the sleepers"), 1
+        else:
+            yield detail(root, tick, films, "A16", "The rack gives way"), 1
+    for tick in range(720, 879, 3):
+        yield overview(root, rows, films, tick, False), 2
+    for tick in range(879, STEPS, 3):
+        yield detail(root, tick, films, "S26", "Waterfall and rebound", (640, 387)), 2
+    for tick in range(825, 945, 3):
+        yield overview(root, rows, films, tick, True), 2
+
+
+def render(root, movie, rows, films):
+    encode(movie, frames(root, rows, films))

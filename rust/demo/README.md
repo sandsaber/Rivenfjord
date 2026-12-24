@@ -19,14 +19,15 @@ Use WASD or the arrow keys to walk, the mouse to look, Shift to run and
 Space to jump. L toggles the headlamp underground. T starts or leaves
 the guided tour. R returns to the portal, H hides the hint and Esc quits.
 On a touch screen, drag on the left to walk or on the right to look.
-Tap the upper right to toggle the tour. The trolley follows its track.
+The four touch zones along the top edge are, from left to right, the
+gold face, lake wall, spillway and tour. The trolley follows its track.
 See the [original tour](../../research/abandoned-mine/README.md).
 
 ### Breaching the lake
 
 From the far end of the shore line, take the timber walkway around the
 west side of the lake. Descend to the crossing, turn toward the tracks
-and look for LAKE 03. Press F or tap the top centre to start at the seal.
+and look for LAKE 03. Press F or tap the second zone to start at the seal.
 From `rust/` the shortcut is `bash demo/start.sh res://mine/mine.tscn -- --flood`.
 
 Aim at the same spot near the centre of the wall and click twice, hold
@@ -57,6 +58,19 @@ For the reinforced control, start a fresh run with
 The [timber jam measurements](../../research/mine-jam/README.md)
 compare both pin strengths with an empty rack. The earlier flood probe
 keeps the original setup without the rack for regression testing.
+
+### Opening the spillway
+
+Press G or tap the third zone to open the upper outlet and move to
+SPILLWAY 04. Press G again to close it. Try it on dry rails first,
+then after breaching the lake. Both openings draw from the same lake.
+F returns to the wall. Water from the spillway, some of the breach jet
+and spray from moving debris travel as particles until they land.
+
+To compare with immediate delivery to the grid, run
+`bash demo/start.sh res://mine/mine.tscn -- --flood --grid-water`.
+The [hybrid water test](../../research/hybrid-water/README.md) measures
+flight time, water volume and frame cost in both modes.
 
 ### Mining gold
 

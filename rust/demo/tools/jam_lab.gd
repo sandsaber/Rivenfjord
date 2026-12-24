@@ -13,6 +13,7 @@ func _begin() -> void:
 	var film := request.y==1
 	var rack := drain.rack
 	rack.mode = ["empty","braced","break"][request.x]
+	drain.hybrid.enabled = false
 	if not await _setup():
 		get_tree().quit(1)
 		return

@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled, depth_prepass_alpha;
 uniform sampler2D levels : filter_linear, repeat_disable;
+uniform sampler2D bubbles : hint_default_black, filter_linear, repeat_disable;
 uniform float seconds;
 varying vec2 point;
 
@@ -38,6 +39,7 @@ void fragment() {
 	float turbulence = clamp(length(grad)*1.25+speed*.19,.0,1.);
 	float foam = .69*smoothstep(.64,.99,w)*turbulence;
 	foam += .42*(1.-smoothstep(.012,.13,cell.g))*(.36+w);
+	foam = clamp(foam+texture(bubbles,UV).r*(.17+.37*w)*smoothstep(.19,.64,w),0.,1.);
 	float ripple = sin(q.y*1.95+q.x*.72-seconds*3.+w*3.);
 	vec3 n = normalize(vec3(-grad.x+.16*(w-.5),1.,-grad.y+.045*ripple));
 	NORMAL = normalize((VIEW_MATRIX*vec4((MODEL_MATRIX*vec4(n,0.)).xyz,0.)).xyz);

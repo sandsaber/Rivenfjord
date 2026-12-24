@@ -1278,6 +1278,54 @@ impl RivenVolumeGD {
         out
     }
 
+    /// Advance short flights and pack one billboard instance per surviving parcel.
+    #[func]
+    fn water_flight_step(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        field: PackedFloat32Array,
+        particles: PackedFloat32Array,
+        foam: PackedFloat32Array,
+        seconds: f32,
+    ) -> VarDictionary {
+        use voxel_core::destruction::flight;
+        let mut out = VarDictionary::new();
+        let Some(r) = flight::advance(
+            width as usize,
+            pitch,
+            water.as_slice(),
+            field.as_slice(),
+            particles.as_slice(),
+            foam.as_slice(),
+            seconds,
+        ) else {
+            return out;
+        };
+        let mut render = PackedFloat32Array::new();
+        render.resize(r.airborne.len() * 2);
+        for (p, m) in r
+            .airborne
+            .chunks_exact(flight::STRIDE)
+            .zip(render.as_mut_slice().chunks_exact_mut(16))
+        {
+            m.copy_from_slice(&[
+                1., 0., 0., p[0], 0., 1., 0., p[1], 0., 0., 1., p[2], p[3], p[4], p[5], p[7],
+            ]);
+        }
+        out.set("instances", &render);
+        out.set(
+            "particles",
+            &PackedFloat32Array::from(r.airborne.as_slice()),
+        );
+        out.set("foam", &PackedFloat32Array::from(r.foam.as_slice()));
+        out.set("field", &PackedFloat32Array::from(r.field.as_slice()));
+        out.set("water", &PackedInt64Array::from(r.water.as_slice()));
+        out.set("landed", &PackedInt64Array::from(r.landed.as_slice()));
+        out.set("flying", &PackedInt64Array::from(r.flying.as_slice()));
+        out
+    }
+
     /// One force per immersed sample plus the grid with drag feedback.
     #[func]
     fn water_debris_forces(

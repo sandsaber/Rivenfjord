@@ -267,6 +267,13 @@ released the rack. The same breach left reinforced pins intact.
 Test a wider range of opening sizes and jam positions before using
 these loads for other structures.
 
+The [hybrid water test](research/hybrid-water/README.md) tracks water
+in the lake, on the grid and in flight. All three devices conserved volume
+through a breach, a timber jam and a spillway discharge. The first water
+from the spillway landed after 0.58–0.60 seconds in the flooded passage.
+Repeat the jam test across particle budgets before using the hybrid
+result to drive shared gameplay.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface

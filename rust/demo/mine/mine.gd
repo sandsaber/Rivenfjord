@@ -54,9 +54,9 @@ func _begin() -> void:
 	hint.add_theme_color_override("font_outline_color",Color("101523"))
 	hint.add_theme_constant_override("outline_size",7)
 	if OS.has_feature("android"):
-		hint.text = "Left drag   Walk     /     Right drag   Look     /     Top   Ore  /  Lake  /  Tour     /     Lower right   Strike"
+		hint.text = "Left drag   Walk     /     Right drag   Look     /     Top   Ore  /  Lake  /  Falls  /  Tour     /     Lower right   Strike"
 	else:
-		hint.text = "WASD   Walk     /     Click   Strike     /     M   Ore     /     F   Lake     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
+		hint.text = "WASD   Walk     /     Click   Strike     /     M   Ore     /     F   Lake     /     G   Falls     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
 	_mining_ui(layer)
 	active = true
 	_home()
@@ -119,6 +119,8 @@ func _setup() -> bool:
 	add_child(drain)
 	if "--braced" in OS.get_cmdline_user_args():
 		drain.rack.mode = "braced"
+	if "--grid-water" in OS.get_cmdline_user_args():
+		drain.hybrid.enabled = false
 	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)
@@ -169,6 +171,14 @@ func _setup() -> bool:
 				await RenderingServer.frame_post_draw
 				if world.exiting:
 					return false
+		drain.hybrid.prime(true)
+		player.place(drain.to_global(Vector3(7,1.73,9.44)),drain.to_global(Vector3(7,1.48,6.)))
+		_lighting(0.,true)
+		for i in 3:
+			await RenderingServer.frame_post_draw
+			if world.exiting:
+				return false
+		drain.hybrid.prime(false)
 		drain.finish_prime()
 		pick.visible = false
 		_shot(9,.5)
@@ -238,6 +248,15 @@ func _to_drain() -> void:
 	_lighting(elapsed,true)
 
 
+func _sluice() -> void:
+	touring = false
+	drain.hybrid.sluice = not drain.hybrid.sluice
+	if drain.hybrid.sluice:
+		player.place(drain.to_global(Vector3(7,1.73,9.44)),drain.to_global(Vector3(7,1.48,6.)))
+		player.flying = false
+		_lighting(elapsed,true)
+
+
 func _mine_input(delta: float) -> void:
 	var local := drain.to_local(camera.global_position)
 	var lower := local.y<5.7 and local.z>0 and local.z<25 and absf(local.x)<14
@@ -263,6 +282,10 @@ func _mine_input(delta: float) -> void:
 				var condition := "Released" if rack.released else "Rack  %.1f / %.1f kN" % [
 					rack.filtered/1000.,rack.limit/1000.]
 				readout.text += "\n"+condition+"    /    Timbers at rack  %d" % rack.caught
+			if local.x>3.:
+				readout.text = "Spillway  %s    /    Depth %.2f m" % ["Open" if drain.hybrid.sluice else "Closed",depth]
+			if drain.hybrid.enabled:
+				readout.text += "    /    %d drops" % (drain.hybrid.particles.size()/8)
 			readout.modulate = Color("7de4ee")
 	strike_requested = false
 
@@ -371,6 +394,7 @@ func _input(event: InputEvent) -> void:
 			KEY_T: _toggle()
 			KEY_M: _to_stope()
 			KEY_F: _to_drain()
+			KEY_G: _sluice()
 			KEY_R: _home()
 			KEY_L: light_on = not light_on
 			KEY_H: hint.visible = not hint.visible
@@ -385,10 +409,12 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var uv: Vector2 = event.position/get_viewport().get_visible_rect().size
 		if event.pressed and uv.y<.15:
-			if uv.x<.33:
+			if uv.x<.25:
 				_to_stope()
-			elif uv.x<.67:
+			elif uv.x<.5:
 				_to_drain()
+			elif uv.x<.75:
+				_sluice()
 			else:
 				_toggle()
 		elif event.pressed and pick.visible and uv.x>.75 and uv.y>.75:

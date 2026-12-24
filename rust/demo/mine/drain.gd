@@ -1,5 +1,7 @@
 extends Node3D
 ## Lower mine, local metres from the downstream face of the lake wall.
+const Hybrid = preload("res://mine/hybrid.gd")
+var hybrid := Hybrid.new()
 const Rack = preload("res://mine/debris_rack.gd")
 var rack := Rack.new()
 const Works = preload("res://mine/works.gd")
@@ -58,6 +60,7 @@ func build(works: Works) -> void:
 	if rack.mode!="baseline":
 		rack.build(self,works)
 	_surface()
+	hybrid.build(self,works)
 
 
 func _gallery(works: Works) -> void:
@@ -251,7 +254,8 @@ func _inlet(dt: float) -> void:
 			var x := clampi(floori(7.+p.x/STEP),2,11)
 			var z := clampi(floori(1.3*sqrt(maxf(0.,(head-p.y)*(p.y-depth)))/STEP),0,7)
 			var share := roundi(amount*(weights[i]/total))
-			water[z*WIDTH+x] += share-sent
+			var airborne := hybrid.jet(p,head,depth,share-sent,i,weights.size(),tick)
+			water[z*WIDTH+x] += share-sent-airborne
 			splash += Vector2(x,z)*(share-sent)
 			sent = share
 		store -= sent
@@ -261,19 +265,21 @@ func _inlet(dt: float) -> void:
 	stream.set_shader_parameter("head",head)
 	stream.set_shader_parameter("tail",depth)
 	sheet.visible = amount>0
-	spray.visible = amount>0 and spray.position.z>.5
+	spray.visible = not hybrid.enabled and amount>0 and spray.position.z>.5
 	spray.emitting = spray.visible
 
 
 func advance(dt: float) -> void:
 	cooldown = maxf(0.,cooldown-dt)
-	if seal.rows.is_empty() or error:
+	if error or (seal.rows.is_empty() and not hybrid.sluice and hybrid.diverted==0):
 		return
 	if roof.released>0 and tick%12==0:
 		_rubble()
+	hybrid.spill(self,dt)
 	_inlet(dt)
 	if rack.mode!="baseline":
 		rack.before_step(self,dt)
+	hybrid.advance(self,dt)
 	var next := RivenVolume.water_grid_step(WIDTH,STEP,water,field,dt)
 	if next.is_empty():
 		error = true

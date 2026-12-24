@@ -14,6 +14,7 @@ func _begin() -> void:
 	var rubble := request.x==1
 	var film := request.y==1
 	drain.rack.mode = "baseline"
+	drain.hybrid.enabled = false
 	if not await _setup():
 		get_tree().quit(1)
 		return

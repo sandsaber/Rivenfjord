@@ -45,6 +45,11 @@ func _ready() -> void:
 		PackedFloat32Array([0,0,0,2]),PackedFloat32Array([.5,1,.5,0,0,0,.4,.5,1,100]),1./60.)
 	_ok(not drift.is_empty() and drift.forces[2]>0 and drift.field[3]<2
 		and absf(drift.forces[1]-981.)<.001,"Water lifts timber and loses horizontal impulse")
+	var flight := RivenVolume.water_flight_step(1,1.,PackedInt64Array([0]),
+		PackedFloat32Array([0,0,0,0]),PackedFloat32Array([.5,2,.5,0,0,0,500,1]),
+		PackedFloat32Array([0]),1./60.)
+	_ok(not flight.is_empty() and flight.flying[1]==500 and flight.water[0]==0
+		and flight.instances.size()==16 and flight.particles[1]<2.,"Ballistic water stays outside the grid until impact")
 	var fjord := VoxelGeneratorFjord.new()
 	var tunnel := PackedVector3Array([Vector3(-70,-12,-55),Vector3(-50,-12,-55),Vector3(3,5,.3)])
 	_ok(fjord.sdf_at(-60,-10,-55)<0 and fjord.set_passages(tunnel) and fjord.sdf_at(-60,-10,-55)>0,

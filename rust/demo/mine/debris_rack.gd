@@ -166,6 +166,7 @@ func _forces(drain, dt: float) -> void:
 		drain.error = true
 		return
 	drain.field = result.field
+	drain.hybrid.wake(drain,_samples)
 	var forces: PackedFloat32Array = result.forces
 	for i in _targets.size():
 		var f := Vector3(forces[i*3],forces[i*3+1],forces[i*3+2])

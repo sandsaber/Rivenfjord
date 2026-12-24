@@ -8,6 +8,7 @@ pub mod debris;
 pub mod debris_budget;
 mod field;
 pub use field::FieldStorage;
+pub mod flight;
 pub mod flood;
 pub mod ground;
 mod impact;
