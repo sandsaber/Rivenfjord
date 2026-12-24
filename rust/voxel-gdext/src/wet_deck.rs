@@ -138,6 +138,23 @@ impl RivenWetDeckGD {
     }
 
     #[func]
+    fn save_field(&self) -> PackedByteArray {
+        self.deck
+            .as_ref()
+            .and_then(Deck::save_field)
+            .map(|data| PackedByteArray::from(data.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn load_field(&mut self, bytes: PackedByteArray) -> i32 {
+        self.deck
+            .as_mut()
+            .and_then(|d| d.load_field(bytes.as_slice()))
+            .unwrap_or(-1)
+    }
+
+    #[func]
     fn capture(&mut self) -> bool {
         if self.busy {
             return false;

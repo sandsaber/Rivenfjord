@@ -39,7 +39,9 @@ covers mesh dispatch, grain sleep, mass reuse and bounded palette updates.
 [4.3a](../../research/rd04-3a-hybrid/README.md) tested hybrid rooms. [4.4](../../research/rd04-4-deck/README.md)
 coupled a timber deck, grains and water in a local test.
 [4.5](../../research/rd04-5-dispatch/README.md) measured CPU and GPU costs.
-Next, test recovery of the coupled world in 4.6. Streamed mine recovery and coordinated grouping across subsystems remain open.
+[4.6](../../research/rd04-6-recovery/README.md) restored the coupled deck
+after process termination. The [combined experiment](../../research/adaptive-grouping.md)
+in 4.7 comes next. Streamed mine recovery remains open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

@@ -236,6 +236,41 @@ impl Grid {
         self.cells == other.cells
     }
 
+    // A dense checkpoint stores the two movable masks per column. Rock,
+    // seed and dimensions come from the pristine fixture. The winners
+    // table is scratch space and is empty between completed steps.
+    pub(super) fn dense_columns(&self) -> Option<(u32, bool, Vec<[u64; 2]>)> {
+        if self.active.is_some() || !self.targets.is_empty() {
+            return None;
+        }
+        Some((
+            self.tick,
+            self.settled,
+            self.cells.iter().map(|c| [c.sand, c.gravel]).collect(),
+        ))
+    }
+
+    pub(super) fn load_columns(
+        &mut self,
+        tick: u32,
+        settled: bool,
+        columns: &[[u64; 2]],
+    ) -> Option<()> {
+        if self.active.is_some() || self.tick != 0 || columns.len() != self.cells.len() {
+            return None;
+        }
+        for (c, &[sand, gravel]) in self.cells.iter_mut().zip(columns) {
+            if sand & gravel != 0 || (sand | gravel) & c.rock != 0 {
+                return None;
+            }
+            c.sand = sand;
+            c.gravel = gravel;
+        }
+        self.tick = tick;
+        self.settled = settled;
+        Some(())
+    }
+
     pub fn inventory(&self) -> [i64; 3] {
         let mut result = [0; 3];
         for c in &self.cells {

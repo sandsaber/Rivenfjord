@@ -147,6 +147,8 @@ func _ready() -> void:
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
 	var wet_deck := RivenWetDeck.new()
+	_ok(wet_deck.save_field().is_empty() and wet_deck.load_field(PackedByteArray()) == -1,
+		"a wet deck needs a configured template for recovery")
 	_ok(wet_deck.step(PackedFloat32Array()).is_empty() and not wet_deck.restore()
 		and wet_deck.particles().is_empty(),"Reject unconfigured wet deck and absent checkpoint")
 	_ok(wet_deck.start_helper() and wet_deck.dispatch_step(PackedFloat32Array(),1,Callable(),false).is_empty()

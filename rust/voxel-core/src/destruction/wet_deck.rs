@@ -11,6 +11,8 @@ use super::{
 use crate::math::Box3i;
 use std::{sync::Arc, time::Instant};
 
+mod recovery;
+
 const W: usize = 32;
 const N: usize = W * 16;
 const DT: f32 = 1. / 60.;

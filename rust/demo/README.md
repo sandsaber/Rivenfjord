@@ -92,6 +92,16 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Wet deck recovery
+
+The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts
+a disposable Godot process after 132 physics ticks. The next process
+loads the field, plays six input records and restores 12 moving bodies.
+From `rust/`, after installing the release extension, run
+`python3 scripts/physics/recovery_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` for the uncaptured control. Keep the output directory
+outside Git.
+
 ### CPU and GPU dispatch
 
 The [dispatch test](../../research/rd04-5-dispatch/README.md) replays

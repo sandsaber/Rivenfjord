@@ -43,11 +43,13 @@ by expanding one bearing. The load controls stayed separate.
 [4.4](research/rd04-4-deck/README.md) coupled a failing deck, wet deposits
 and a water grid. [4.5](research/rd04-5-dispatch/README.md) kept the
 small synchronous jobs on the CPU after checking two threads and
-hardware compute. Next, restore rigid owners and the grid in 4.6.
-Keep the
-[city stress test](research/PLAN.md#final-city-stress-test) for the end. Streamed mine edits and recovery remain open. The combined experiment across geometry,
-rigid motion, fracture and water follows. The standalone host and
-engine bindings come later.
+hardware compute. [4.6](research/rd04-6-recovery/README.md) restored
+the released beams, sediment and water after process termination.
+Next, compare coordinated and independent updates across geometry,
+rigid motion, fracture and water in [4.7](research/adaptive-grouping.md).
+Streamed mine edits and recovery remain open. The standalone host
+and engine bindings come later. Keep the
+[city stress test](research/PLAN.md#final-city-stress-test) for the end.
 Public release remains on hold.
 
 ## Shattered Coast

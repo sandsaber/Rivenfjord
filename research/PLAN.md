@@ -24,9 +24,10 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | The two-argument Godot query caches page sums. Test persistent motion and the native server before changing body frames. |
 | [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | [R&D 4.3](rd04-3-selection/README.md) | The basic model beat full traversal on A16 but lost to fixed local updates in all 12 groups. | Keep the selector opt-in. Screen other consumers separately. |
-| [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in 4.6. |
-| [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Restore moving bodies and rejoin in 4.6. |
+| [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in the hybrid room. |
+| [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Check the same conditions during contact and in a streamed mine. |
 | [R&D 4.5](rd04-5-dispatch/README.md) | The direct CPU path beat a persistent helper and synchronous GPU dispatch on the 4.4 scene. Batching independent inputs reduced cost per snapshot. | Test genuinely independent wet regions or resident output before changing scheduling. |
+| [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
@@ -35,10 +36,10 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-Next, restart the [wet deck](rd04-4-deck/README.md) mid-fall in 4.6.
-Restore rigid owners and pending exchanges alongside the field.
-Compare a reconnecting client with continuous authority. Reserve
-4.7 for the combined comparison.
+Next, run the [combined comparison](adaptive-grouping.md) in 4.7.
+Compare the reference, isolated changes, independent optimisations
+together and coordinated updates on both the castle and mine.
+Keep recovery and material balance checks in each arm.
 
 ### 1. Structural failure beyond the last support
 

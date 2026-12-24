@@ -208,3 +208,41 @@ fn failed_or_stale_compute_uses_the_packet_reference_and_counts_rejections() {
         assert!(probe.same_state(&control));
     }
 }
+
+#[test]
+fn dense_archive_recovers_motion_erosion_and_bypass_without_reapplying_forces() {
+    let fresh = || deck("mine:pine", true, Support::Loaded, false, false);
+    let mut live = fresh();
+    assert!(live.save_field().is_none());
+    let mut prior = Vec::<Deck>::new();
+    for tick in 1..=540 {
+        let row = live.step(&[]).unwrap();
+        for resumed in &mut prior {
+            let other = resumed.step(&[]).unwrap();
+            assert_eq!(row[..23], other[..23]);
+            assert_eq!(row[25..], other[25..]);
+            assert!(live.same_state(resumed));
+            assert_eq!(live.surface(), resumed.surface());
+        }
+        if [132, 300, 420].contains(&tick) {
+            let bytes = live.save_field().unwrap();
+            let mut next = fresh();
+            let mut bad = bytes.clone();
+            bad[7] ^= 1;
+            assert_eq!(next.load_field(&bad), None);
+            assert_eq!(next.load_field(&bytes[..bytes.len() / 2]), None);
+            assert_eq!(next.load_field(&bytes), Some(tick));
+            assert_eq!(next.load_field(&bytes), None);
+            assert_eq!(next.save_field().unwrap(), bytes);
+            assert!(live.same_state(&next));
+            assert!(next.forces().is_empty());
+            assert!(deck("mine:oak", true, Support::Loaded, false, false)
+                .load_field(&bytes)
+                .is_none());
+            assert!(deck("mine:pine", true, Support::Loaded, false, true)
+                .load_field(&bytes)
+                .is_none());
+            prior.push(next);
+        }
+    }
+}

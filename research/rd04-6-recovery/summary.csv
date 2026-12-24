@@ -1,0 +1,4 @@
+device,stop,publish_us,restore_us,replay_us,anchor_bytes,journal_bytes,save_bytes,full_bytes,first_contact,erosion,excavated,final_ml,patch_bytes,full_view_bytes,saved_pct
+Mac,SIGKILL,1353,1921,240,15463,4362,17487,12018,143,229,500,13329683,4867720,7968016,38.91
+A16,force-stop,5412,5933,947,15463,4362,17487,12018,143,230,501,13326780,4882316,7992688,38.92
+S26,force-stop,2715,2815,466,15463,4362,17487,12018,143,230,501,13326780,4882316,7992688,38.92
