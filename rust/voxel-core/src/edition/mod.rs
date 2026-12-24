@@ -12,6 +12,7 @@ pub mod mesh_sdf;
 pub mod ops;
 pub mod patch;
 pub mod raycast;
+pub mod selection;
 pub mod voxel_tool;
 pub mod voxel_tool_terrain;
 

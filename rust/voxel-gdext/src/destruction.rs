@@ -999,7 +999,10 @@ impl RivenVolumeGD {
 
     /// Coalesce byte-identical edit pages across distinct idle instances.
     #[func]
-    fn share_edit_pages(fields: VarArray, strategy: GString) -> VarDictionary {
+    fn share_edit_pages(
+        fields: VarArray,
+        #[opt(default = "adaptive")] strategy: GString,
+    ) -> VarDictionary {
         use voxel_core::destruction::purr::{self, Strategy};
         let mut out = VarDictionary::new();
         let mode = match strategy.to_string().as_str() {
@@ -1010,7 +1013,7 @@ impl RivenVolumeGD {
             "xxh3" => Strategy::Xxh3,
             "scalar" => Strategy::Scalar,
             "purr" => Strategy::Purr,
-            "adaptive" => Strategy::Adaptive,
+            "adaptive" => Strategy::default(),
             _ => return out,
         };
         if fields.len() > purr::MAX_FIELDS {

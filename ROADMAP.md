@@ -33,8 +33,10 @@ reduced mesh build time for the mine arch. Keep the packed path optional.
 and local support components. [4.2d](research/rd04-2d-inertia/README.md)
 checked mixed-material inertia through two cuts in flight.
 [4.2e](research/rd04-2e-purr/README.md) measured page sharing with
-PurrHash. Fit the [adaptive cost model](research/adaptive-cost-model.md)
-in 4.3. [Integrate successful optimisations](research/rd04-plan.md#engine-rollout-after-43)
+[PurrHash](research/PURRHASH.md), now the default fingerprint for
+opt-in edit-page sharing. [4.3](research/rd04-3-selection/README.md)
+tested two policies for visible faces and occupancy columns. Neither
+beat fixed local updates consistently. [Integrate successful optimisations](research/rd04-plan.md#engine-rollout-after-43)
 before 4.3a, then compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
 in 4.3a before the water trial. Streamed mine edits and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and

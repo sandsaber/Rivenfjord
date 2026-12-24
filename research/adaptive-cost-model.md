@@ -6,7 +6,11 @@ This is the working model for the [adaptive grouping study](adaptive-grouping.md
 The [journal experiment](rd04-1-journal/README.md#adaptive-grouping-hypothesis)
 measured the write cost. The [4.2 replay](rd04-2-shared/README.md)
 measured a policy that skips one collider build on a single wall.
-The other coefficients still need fitting.
+[4.3](rd04-3-selection/README.md) fitted the first
+[coefficients](rd04-3-selection/fit.csv) for synchronous face masks
+and occupancy columns. The basic model beat the full scan but failed
+against the fixed local path on A16. The terms below describe the
+general hypothesis. A new consumer needs its own calibration.
 
 ## Decision rule
 
@@ -83,10 +87,11 @@ An edit can replace a surface while leaving its area unchanged. On the
 36 cells changed 96 faces in one cut and 216 in a scattered pattern.
 This comparison was exploratory and took place after the timed trial.
 
-In 4.3 test adding $f D_F$ to the local mesh cost on held-out traces.
-Evaluate only faces incident to changed cells, deduplicating shared
-interfaces. Account for the cost of obtaining the feature. Compare
-against a fit using $K$ and $B$ alone. The count excludes material-only
+The 4.3 [feature comparison](rd04-3-selection/errors.csv) tested
+adding $f D_F$ to the local face-mask cost. On A16 the median group
+error rose from 131 to 539 µs on rapid reversals and fell from 150 to
+143 µs on the bridge. Keep the simpler fit as the baseline for further
+experiments. The count excludes material-only
 changes and does not predict greedy quad counts or remote support loss
 by itself. Keep finish invalidation and structural checks independent.
 
@@ -156,7 +161,7 @@ that third control before crediting a per-block scheduler with all the gain.
 
 For the next comparison, keep the same algorithms and vary the size
 of the structure, changed region and boundary count
-independently. In 4.3 fit on training traces per device and consumer.
+independently. Fit on training traces per device and consumer.
 Test unseen structures, quiet intervals and rapidly alternating edits.
 Compare always-full, always-local and adaptive runs against an offline
 choice that pays the same switching costs. Report failed predictions,

@@ -59,7 +59,8 @@ results from the proposed device experiments.
 | [R&D 4.2b · Packed face masks](rd04-2b-packed/README.md) | Rebuilding the mine arch took less CPU time, but the phones saw no reduction in time to final draw. | Keep scalar and packed paths. Check the density of visible faces before choosing one. |
 | [R&D 4.2c · Baked room](rd04-2c-room/README.md) | A two-level graph, path repair, exact boxes and the full flood released the same room after the last wall cut. | Keep local connectivity optional. |
 | [R&D 4.2d · Fragment inertia](rd04-2d-inertia/README.md) | Full principal frames preserve the response to off-axis loads. Page sums reduced repeated work on the harbour loft. | Check native handoff before rollout. |
-| [R&D 4.2e · PurrHash](rd04-2e-purr/README.md) | Live edit pages can share payloads after exact verification. Dirty stripes reduce repeat hashing work. | Fit a reuse policy in 4.3. Validate another project before extracting a crate. |
+| [R&D 4.2e · PurrHash](rd04-2e-purr/README.md) | Live edit pages can share payloads after exact verification. Dirty stripes reduce repeat hashing work. | [Validate another project](PURRHASH.md) before extracting a crate. |
+| [R&D 4.3 · Algorithm selection](rd04-3-selection/README.md) | The basic policy saved 14.9% against full on A16 but cost 4.4% more than local. | Retain fixed paths and account for feature cost during rollout. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)

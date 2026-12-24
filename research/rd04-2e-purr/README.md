@@ -13,6 +13,9 @@ Rivenfjord's field pages, brush writer and copy-on-write snapshots.
 The [4.3 rollout](../rd04-plan.md#engine-rollout-after-43) should
 evaluate when to skip sharing altogether.
 
+[Follow-up in 4.3](../PURRHASH.md) records the default strategy,
+the separate crate proposal and the remaining tests.
+
 ## What the recording shows
 
 Five 4 × 4 × 0.5 m panels share a prepared cube template. Each starts

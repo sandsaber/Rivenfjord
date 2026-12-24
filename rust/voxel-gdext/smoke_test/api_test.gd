@@ -51,6 +51,21 @@ func _ready() -> void:
 	_ok(second_page.delta()==old_delta and first_page.delta()!=old_delta
 		and RivenVolume.share_edit_pages([first_page,first_page],"purr").is_empty(),
 		"Editing one instance preserves its peer and rejects duplicate handles")
+	var pages := [first_page,second_page]
+	for i in 12:
+		var repeat := room.fork_edit()
+		repeat.edit(0,0,Vector3.ZERO,Vector3.ONE*.2,Vector3.ZERO,1,null)
+		pages.append(repeat)
+	var automatic := RivenVolume.share_edit_pages(pages)
+	_ok(not automatic.direct and automatic.leaf_bytes>0, "Default page lookup uses PurrHash above the direct threshold")
+	var selector := RivenEditJournal.new()
+	var cells := PackedByteArray()
+	cells.resize(4096)
+	_ok(selector.selection_reset(16,cells) and selector.selection_step(0,PackedInt32Array([1]),3).size()==16
+		and selector.selection_occupied(Vector3i.ZERO), "Sparse surface and column publication")
+	cells[0] = 1
+	_ok(selector.selection_step(0,PackedInt32Array([0]),0).is_empty() and selector.selection_matches(cells)
+		and selector.selection_instances().size()==96, "Stale edit leaves six visible faces")
 	var cold_mass := room.mass_frame(1,1600.,true)
 	var warm_mass := room.mass_frame(1,1600.,true)
 	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor

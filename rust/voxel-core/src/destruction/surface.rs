@@ -14,20 +14,27 @@ pub fn face_masks(materials: &[i32], n: usize, masks: &mut [i32]) -> bool {
             let start = z * plane + x * n;
             for y in 0..n {
                 let i = start + y;
-                masks[i] = if materials[i] == 0 {
-                    0
-                } else {
-                    i32::from(y == 0 || materials[i - 1] == 0)
-                        | (i32::from(y + 1 == n || materials[i + 1] == 0) << 1)
-                        | (i32::from(x == 0 || materials[i - n] == 0) << 2)
-                        | (i32::from(x + 1 == n || materials[i + n] == 0) << 3)
-                        | (i32::from(z == 0 || materials[i - plane] == 0) << 4)
-                        | (i32::from(z + 1 == n || materials[i + plane] == 0) << 5)
-                };
+                masks[i] = mask_at(materials, n, x, y, z);
             }
         }
     }
     true
+}
+
+#[inline]
+pub(crate) fn mask_at(materials: &[i32], n: usize, x: usize, y: usize, z: usize) -> i32 {
+    let plane = n * n;
+    let i = z * plane + x * n + y;
+    if materials[i] == 0 {
+        0
+    } else {
+        i32::from(y == 0 || materials[i - 1] == 0)
+            | (i32::from(y + 1 == n || materials[i + 1] == 0) << 1)
+            | (i32::from(x == 0 || materials[i - n] == 0) << 2)
+            | (i32::from(x + 1 == n || materials[i + n] == 0) << 3)
+            | (i32::from(z == 0 || materials[i - plane] == 0) << 4)
+            | (i32::from(z + 1 == n || materials[i + plane] == 0) << 5)
+    }
 }
 
 /// Emit one unit +Z quad per exposed face, in cell and face order.
@@ -41,6 +48,10 @@ pub fn face_instances(materials: &[i32], n: usize) -> Option<Vec<f32>> {
     if !face_masks(materials, n, &mut masks) {
         return None;
     }
+    emit_instances(materials, n, &masks)
+}
+
+pub(crate) fn emit_instances(materials: &[i32], n: usize, masks: &[i32]) -> Option<Vec<f32>> {
     let count = masks.iter().map(|m| m.count_ones() as usize).sum::<usize>();
     if count > 524_288 {
         return None;

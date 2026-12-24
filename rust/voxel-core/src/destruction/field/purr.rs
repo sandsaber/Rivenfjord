@@ -12,7 +12,7 @@ const LEAVES: usize = PAGE / STRIPE;
 const SMALL: usize = 8;
 pub const MAX_FIELDS: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Strategy {
     Direct,
     Standard,
@@ -21,6 +21,7 @@ pub enum Strategy {
     Xxh3,
     Scalar,
     Purr,
+    #[default]
     Adaptive,
 }
 

@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Adaptive updates
+
+The [tidal keep](../../research/rd04-3-selection/README.md) compares
+dense updates and a fitted selector on 64³ grids. Run
+`python3 scripts/physics/selection_lab.py "$(mktemp -d)/Mac" --film`
+from `rust/` with the release extension. Omit `--film` to time
+all five policies. The status shows a single occupied cell near the
+gate. This experiment does not run the castle server.
+
 ### PurrHash
 
 The [five-panel test](../../research/rd04-2e-purr/README.md) compares

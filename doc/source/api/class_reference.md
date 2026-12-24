@@ -172,6 +172,13 @@ Records atomic palette edits and checks the region revisions read by pending job
 - `request(slot: int, regions: PackedInt32Array) -> int`
 - `residency(tick: int, region: Vector3i, present: bool) -> int`
 - `revision(region: Vector3i) -> PackedInt64Array`
+- `selection_fit() -> PackedFloat64Array`
+- `selection_instances() -> PackedFloat32Array`
+- `selection_matches(cells: PackedByteArray) -> bool`
+- `selection_occupied(p: Vector3i) -> bool`
+- `selection_offline(costs: PackedInt64Array) -> PackedInt32Array`
+- `selection_reset(side: int, cells: PackedByteArray) -> bool`
+- `selection_step(expected: int, edits: PackedInt32Array, strategy: int) -> PackedInt64Array`
 - `sequence() -> int`
 - `since(cursor: int) -> Dictionary`
 

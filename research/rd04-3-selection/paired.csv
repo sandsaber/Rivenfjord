@@ -1,0 +1,7 @@
+device,baseline,saving_pct,min_pct,max_pct,wins,p95_saving_pct,probe_us,repay_replays,passed
+Mac,full,16.43,15.219,17.731,12,-2.825,46693.0,8,True
+Mac,local,-0.286,-1.931,1.089,5,0.037,46693.0,,False
+A16,full,14.909,9.321,18.025,12,-7.656,134978.0,10,False
+A16,local,-4.433,-11.467,-0.587,0,-4.644,134978.0,,False
+S26,full,17.693,-1.996,39.331,10,-4.116,49376.5,8,True
+S26,local,-0.463,-26.663,20.263,5,-0.5,49376.5,,False

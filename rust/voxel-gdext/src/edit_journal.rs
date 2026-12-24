@@ -2,11 +2,14 @@
 use crate::voxel_buffer::VoxelBufferGD;
 use godot::prelude::*;
 use voxel_core::edition::journal::{self, Journal, Stamp};
+use voxel_core::edition::selection::{Calibration, Grid};
 
 #[derive(GodotClass)]
 #[class(base=RefCounted, init, rename = RivenEditJournal)]
 pub struct RivenEditJournalGD {
     log: Journal,
+    grid: Option<Grid>,
+    calibration: Calibration,
 }
 
 fn xyz(p: Vector3i) -> [i32; 3] {
@@ -19,6 +22,69 @@ fn stamp(s: Stamp) -> [i64; 5] {
 
 #[godot_api]
 impl RivenEditJournalGD {
+    /// Bounded synchronous replay, separate from the asynchronous patch cursor.
+    #[func]
+    fn selection_reset(&mut self, side: i32, cells: PackedByteArray) -> bool {
+        self.grid = Grid::new(side as usize, cells.as_slice());
+        self.grid.is_some()
+    }
+
+    #[func]
+    fn selection_step(
+        &mut self,
+        expected: i64,
+        edits: PackedInt32Array,
+        strategy: i32,
+    ) -> PackedInt64Array {
+        self.grid
+            .as_mut()
+            .and_then(|grid| {
+                grid.update(expected, edits.as_slice(), strategy, &mut self.calibration)
+            })
+            .map(|r| PackedInt64Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn selection_fit(&mut self) -> PackedFloat64Array {
+        self.calibration
+            .fit()
+            .map(|r| PackedFloat64Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn selection_offline(&self, costs: PackedInt64Array) -> PackedInt32Array {
+        self.calibration
+            .offline(costs.as_slice())
+            .map(|r| PackedInt32Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn selection_matches(&self, cells: PackedByteArray) -> bool {
+        self.grid
+            .as_ref()
+            .is_some_and(|grid| grid.matches(cells.as_slice()))
+    }
+
+    #[func]
+    fn selection_occupied(&self, p: Vector3i) -> bool {
+        self.grid
+            .as_ref()
+            .and_then(|grid| grid.occupied(xyz(p)))
+            .unwrap_or(true)
+    }
+
+    #[func]
+    fn selection_instances(&self) -> PackedFloat32Array {
+        self.grid
+            .as_ref()
+            .and_then(Grid::instances)
+            .map(|r| PackedFloat32Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
     #[func]
     fn apply_palette(
         &mut self,

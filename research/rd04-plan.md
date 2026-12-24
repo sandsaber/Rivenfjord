@@ -26,13 +26,15 @@ The standalone server and default debris path still use their current frames.
 
 [R&D 4.2e](rd04-2e-purr/README.md) compared direct page search,
 DefaultHasher, MurmurHash3, XXH3, scalar and SIMD PurrHash, and an
-adaptive policy. Keep PurrHash as an engine module until it beats
-the best alternative including metadata maintenance on representative
-workloads and a second project can reproduce the benefit without
-Rivenfjord internals.
+adaptive policy. The [PurrHash proposal](PURRHASH.md) records the
+primary edit-page hash, benchmarks and conditions for a separate
+Rust crate and repository.
 
-**Order of work.** Fit switching costs in 4.3.
-Immediately after 4.3, integrate successful optimisations in the
+[R&D 4.3](rd04-3-selection/README.md) calibrated two consumers on
+small grids. The basic selector lost to fixed local updates on A16.
+Keep it experimental and retain the reference paths.
+
+**Order of work.** Next, integrate successful optimisations in the
 [engine rollout](#engine-rollout-after-43). Then compare [baked parts with local
 voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
 interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
@@ -52,8 +54,8 @@ unless marked measured.
 | [4.2c · measured](rd04-2c-room/README.md) | Which local cuts change remote support? | Four solvers agreed through wall loss, reload and loss of ground. The tile graph remains optional. |
 | [4.2d · measured](rd04-2d-inertia/README.md) | Can fragments reuse mass calculations? | Page sums matched direct integration through mixed-material cuts and reload. New crops start cold. |
 | [4.2e · measured](rd04-2e-purr/README.md) | When does incremental block lookup repay its metadata? | Warm lookups read fewer bytes. Repeated pages favour direct comparison. The count-only rule missed that case. |
-| [4.3 · next](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
-| [After 4.3 · Engine rollout](#engine-rollout-after-43) | Which measured improvements can the engine select automatically? | Account for every successful study. Integrate validated paths, document exclusions, retain a reference switch and verify on all three devices before 4.3a. |
+| [4.3 · measured](rd04-3-selection/README.md) | When is a full pass cheaper? | The oracle's advantage over local was small on A16. The online selector failed the rollout gate. |
+| [Next · Engine rollout](#engine-rollout-after-43) | Which measured improvements can the engine select automatically? | Account for every successful study. Integrate validated paths, document exclusions, retain a reference switch and verify on all three devices before 4.3a. |
 | [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
@@ -61,6 +63,12 @@ unless marked measured.
 | 4.7 | Does shared tracking improve the whole workload? | Replay the castle and mine on Mac, A16 and S26 Ultra. Compare reference, isolated changes, independent optimisations together and coordinated optimisations together. Report negative results too. |
 
 ## Adaptive selection in 4.3
+
+The [decision protocol](rd04-3-selection/protocol.md) and
+[results](rd04-3-selection/README.md) cover synchronous face masks
+and occupancy. Apply the following checks separately to new consumers
+during rollout. Outstanding cases include grain scheduling, page
+reuse, support repair, mass frames and stale asynchronous work.
 
 1. **4.3.1 · Traces.** Collect paired measurements on the same edits.
    Label release, quiet and wake phases separately. Keep the largest

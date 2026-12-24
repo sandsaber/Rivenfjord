@@ -32,7 +32,9 @@ tested two copies of a baked room, including a loss of ground with the
 geometry intact. [4.2d](../../research/rd04-2d-inertia/README.md) compared
 direct and cached mass properties and measured the tensor applied by
 Godot Jolt. [4.2e](../../research/rd04-2e-purr/README.md) compared
-live page sharing and incremental lookup. Fit the model in 4.3 and
+live page sharing and incremental lookup. [4.3](../../research/rd04-3-selection/README.md)
+tested cost-based selection for face masks and occupancy. Keep it
+experimental and
 [roll out successful optimisations](../../research/rd04-plan.md#engine-rollout-after-43)
 before 4.3a. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
