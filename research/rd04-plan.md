@@ -1,9 +1,10 @@
 # R&D 4 · Shared change tracking and material behaviour
 
 [R&D 4.0](rd04-method/README.md) established the baseline, model
-choices and [experiment protocol](rd04-method/protocol.md). No runtime
-solver or material changed. Next, implement the 4.1 edit trace and use
-it for the [structural and mine tests](PLAN.md#proposed-sequence).
+choices and [experiment protocol](rd04-method/protocol.md).
+[R&D 4.1](rd04-1-journal/README.md) added a shared journal and
+spatial revisions. Next, test timber profiles and use the journal
+in the [structural and mine tests](PLAN.md#proposed-sequence).
 Leave the combined [paper experiment](adaptive-grouping.md) until those
 scenarios can run independently.
 
@@ -12,8 +13,8 @@ scenarios can run independently.
 | Stage | Question | First comparison |
 | --- | --- | --- |
 | [4.0 · measured](rd04-method/README.md) | Where should we measure reuse first? | Mesh and shape rebuilding dominated pick time. Test avoiding work and include journal overhead. The 1D gate verified transfer accounting only. |
-| [4.1 · next](rd04-method/protocol.md#first-replay-for-41) | Can workers safely share edit history? | Record tick, edit ID, region, revision and changed channels. Issue two overlapping cuts across a block boundary before the first result returns. Compare against a full rebuild. |
-| 4.1a | Can a project define wood species without solver changes? | Load two timber profiles, vary finish and damage independently, then split, save and reload the beam. |
+| [4.1 · measured](rd04-1-journal/README.md) | Can workers safely share edit history? | The late cut, retry and reload checks passed. The test still rebuilt the whole wall. |
+| 4.1a · next | Can a project define wood species without solver changes? | Load two timber profiles, vary finish and damage independently, then split, save and reload the beam. |
 | 4.2 | Does coordination reduce duplicate work? | Compare independent and shared tracking for meshes, collision and support with the same algorithms. Time from the second stroke to a cart crossing the opening. |
 | 4.2a | Can local grain rules scale to 3D? | Compare a dense reference with sleeping blocks and active cells on the same dry sand and gravel pile. |
 | 4.3 | When is a full pass cheaper? | Vary active area and total volume separately. Include sparse edits, sustained motion and repeated changes to the same block. |

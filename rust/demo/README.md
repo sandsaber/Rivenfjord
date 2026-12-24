@@ -94,6 +94,11 @@ resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
 ### Mining gold
 
+Use `bash demo/start.sh res://mine/mine.tscn -- --ore --edit-journal`
+to record accepted strikes and check spatial revisions before installing
+the ore mesh and collider. The [journal replay](../../research/rd04-1-journal/README.md)
+uses a separate rail wall to force out-of-order results.
+
 Follow the upper vein past the broken track and cross the timber bridge
 to AU 07. Press M or tap the upper left to go straight to the working face.
 From `rust/` you can also start there with

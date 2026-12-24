@@ -13,6 +13,8 @@ var collider := CollisionShape3D.new()
 var initial := 0
 var collected := 0
 var mined := 0
+var journal: RivenEditJournal
+var _reads := PackedInt32Array()
 
 
 func _ready() -> void:
@@ -29,6 +31,13 @@ func _ready() -> void:
 	add_child(surface)
 	add_child(collider)
 	cells.create(SIZE.x+2,SIZE.y+2,SIZE.z+2)
+	if "--edit-journal" in OS.get_cmdline_user_args():
+		journal = RivenEditJournal.new()
+		# This bounded object uses buffer coordinates, including its halo.
+		for x in ceili((SIZE.x+2)/16.):
+			for y in ceili((SIZE.y+2)/16.):
+				for z in ceili((SIZE.z+2)/16.):
+					_reads.append_array(PackedInt32Array([x,y,z,3]))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 733
 	for x in SIZE.x:
@@ -46,7 +55,10 @@ func _ready() -> void:
 
 func _rebuild() -> void:
 	# Both resources come from the same CPU triangles, including after the last cut.
+	var ticket := journal.request(0,_reads) if journal else 0
 	var pair := mesher.build_mesh_with_collision(cells)
+	if journal and not journal.accept(0,ticket):
+		return
 	surface.mesh = pair.get("mesh")
 	collider.shape = pair.get("shape")
 
@@ -59,7 +71,9 @@ func extract(hit: Vector3, normal: Vector3) -> int:
 	p += Vector3i.ONE
 	if cells.get_voxel(p.x,p.y,p.z,CHANNEL)==0:
 		return 0
-	var before := mined
+	var removed := 0
+	var gold := 0
+	var edits := PackedInt32Array()
 	for x in range(maxi(1,p.x-2),mini(SIZE.x,p.x+2)+1):
 		for y in range(maxi(1,p.y-2),mini(SIZE.y,p.y+2)+1):
 			for z in range(maxi(1,p.z-2),mini(SIZE.z,p.z+2)+1):
@@ -67,11 +81,19 @@ func extract(hit: Vector3, normal: Vector3) -> int:
 					continue
 				var id := cells.get_voxel(x,y,z,CHANNEL)
 				if id>0:
-					collected += int(id>=GOLD)
-					mined += 1
-					cells.set_voxel(0,x,y,z,CHANNEL)
+					gold += int(id>=GOLD)
+					removed += 1
+					if journal:
+						edits.append_array(PackedInt32Array([x,y,z,id,0]))
+					else:
+						cells.set_voxel(0,x,y,z,CHANNEL)
+	if journal and journal.apply_palette(cells,Vector3i.ZERO,Engine.get_physics_frames(),edits)!=removed:
+		push_error("Rejected vein transaction")
+		return 0
+	collected += gold
+	mined += removed
 	_rebuild()
-	return mined-before
+	return removed
 
 
 func remaining() -> int:

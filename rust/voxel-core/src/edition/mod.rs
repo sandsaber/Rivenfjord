@@ -7,6 +7,7 @@
 pub mod box_mover;
 pub mod color_brush;
 pub mod floating_chunks;
+pub mod journal;
 pub mod mesh_sdf;
 pub mod ops;
 pub mod raycast;

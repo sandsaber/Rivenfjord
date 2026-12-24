@@ -1,0 +1,120 @@
+//! Owner-thread adapter. Workers only receive immutable input snapshots.
+use crate::voxel_buffer::VoxelBufferGD;
+use godot::prelude::*;
+use voxel_core::edition::journal::{self, Journal, Stamp};
+
+#[derive(GodotClass)]
+#[class(base=RefCounted, init, rename = RivenEditJournal)]
+pub struct RivenEditJournalGD {
+    log: Journal,
+}
+
+fn xyz(p: Vector3i) -> [i32; 3] {
+    [p.x, p.y, p.z]
+}
+fn stamp(s: Stamp) -> [i64; 5] {
+    let [a, b, c, d] = s.revisions;
+    [s.lifetime, a, b, c, d]
+}
+
+#[godot_api]
+impl RivenEditJournalGD {
+    #[func]
+    fn apply_palette(
+        &mut self,
+        mut buffer: Gd<VoxelBufferGD>,
+        origin: Vector3i,
+        tick: i64,
+        rows: PackedInt32Array,
+    ) -> i64 {
+        journal::apply_palette(
+            buffer.bind_mut().core_buffer_mut(),
+            xyz(origin),
+            tick,
+            rows.as_slice(),
+            Some(&mut self.log),
+        )
+        .map_or(-1, |n| n as i64)
+    }
+
+    #[func]
+    fn apply_untracked(
+        mut buffer: Gd<VoxelBufferGD>,
+        origin: Vector3i,
+        tick: i64,
+        rows: PackedInt32Array,
+    ) -> i64 {
+        journal::apply_palette(
+            buffer.bind_mut().core_buffer_mut(),
+            xyz(origin),
+            tick,
+            rows.as_slice(),
+            None,
+        )
+        .map_or(-1, |n| n as i64)
+    }
+
+    #[func]
+    fn sequence(&self) -> i64 {
+        self.log.sequence()
+    }
+
+    #[func]
+    fn residency(&mut self, tick: i64, region: Vector3i, present: bool) -> i64 {
+        self.log.residency(tick, xyz(region), present).unwrap_or(-1)
+    }
+
+    #[func]
+    fn revision(&self, region: Vector3i) -> PackedInt64Array {
+        PackedInt64Array::from(stamp(self.log.stamp(xyz(region))).as_slice())
+    }
+
+    #[func]
+    fn request(&mut self, slot: i64, regions: PackedInt32Array) -> i64 {
+        let data = regions.as_slice();
+        if !data.len().is_multiple_of(4) || data.len() / 4 > journal::MAX_INPUTS {
+            return -1;
+        }
+        let mut reads = Vec::with_capacity(data.len() / 4);
+        for r in data.chunks_exact(4) {
+            let Ok(mask) = u8::try_from(r[3]) else {
+                return -1;
+            };
+            reads.push(([r[0], r[1], r[2]], mask));
+        }
+        self.log.request(slot, &reads).unwrap_or(-1)
+    }
+
+    #[func]
+    fn accept(&mut self, slot: i64, token: i64) -> bool {
+        self.log.accept(slot, token)
+    }
+
+    #[func]
+    fn since(&self, cursor: i64) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some(events) = self.log.since(cursor) else {
+            return out;
+        };
+        let mut changes = Vec::new();
+        let mut updates = Vec::new();
+        for event in events {
+            for c in &event.changes {
+                changes.push(event.id);
+                changes.extend(c.cell.map(i64::from));
+                changes.extend([i64::from(c.mask), i64::from(c.before), i64::from(c.after)]);
+            }
+            for u in &event.updates {
+                updates.extend([event.id, event.tick]);
+                updates.extend(u.region.map(i64::from));
+                updates.push(i64::from(u.mask));
+                updates.extend(stamp(u.before));
+                updates.extend(stamp(u.after));
+            }
+        }
+        out.set("cursor", self.log.sequence());
+        out.set("changes", &PackedInt64Array::from(changes.as_slice()));
+        out.set("regions", &PackedInt64Array::from(updates.as_slice()));
+        out
+    }
+}

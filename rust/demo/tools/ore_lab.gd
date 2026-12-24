@@ -99,6 +99,9 @@ func _begin() -> void:
 		report.times.append(end-now)
 		now = end
 	report.steps = Engine.get_physics_frames()-first
+	if "--edit-journal" in OS.get_cmdline_user_args():
+		var edits := vein.journal.since(0)
+		report.journal = [edits.cursor,edits.changes.size()/7]
 	report.remaining = stope.vein.remaining()
 	report.broken = Array(stope.broken)
 	report.released = stope.released

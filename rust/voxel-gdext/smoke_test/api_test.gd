@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -95,6 +95,13 @@ func _ready() -> void:
 		"Pedestrian heads for the assigned destination")
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
+	var journal := RivenEditJournal.new()
+	var wall := VoxelBuffer.new()
+	wall.create(2,2,2)
+	var read := journal.request(1,PackedInt32Array([0,0,0,1]))
+	var changed := journal.apply_palette(wall,Vector3i.ZERO,1,PackedInt32Array([0,0,0,0,1]))
+	_ok(changed==1 and journal.since(0).regions.size()==16 and not journal.accept(1,read)
+		and wall.get_voxel(0,0,0,VoxelBuffer.CHANNEL_COLOR)==1,"Stale occupancy result rejected after edit")
 	var debris := RivenDebrisBudget.new()
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
 	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")

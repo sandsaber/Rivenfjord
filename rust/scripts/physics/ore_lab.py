@@ -44,11 +44,16 @@ def validate(data):
     require(len(data["times"]) == TICKS and len(data["pick_us"]) == len(expected)
             and all(isinstance(t, int) and t > 0 for t in data["times"]+data["pick_us"]),
             "invalid frame or hit timings")
+    if "journal" in data:
+        require(data["journal"] == [7, 277], "ore journal lost edits or duplicated removals")
     return checks[-1]
 
 
 if __name__ == "__main__":
     stride = 30 if "RV_ORE_SCOUT" in os.environ else 3
-    gallery.suite(__doc__, MODES, 2*TICKS//stride, install, PACKAGE, ["--ore-lab"],
+    options = ["--ore-lab"]
+    if os.environ.get("RV_EDIT_JOURNAL") == "1":
+        options.append("--edit-journal")
+    gallery.suite(__doc__, MODES, 2*TICKS//stride, install, PACKAGE, options,
                   "Ore and roof supports", validate, timeout=420, configurable_port=True,
                   render_all=True, quit_after=None)

@@ -43,6 +43,17 @@ Reject the speedup claim if coordination only reduces counters, changes
 the agreed outcomes or loses the gain to regrouping. Publish the
 break-even workloads even if a simpler implementation wins.
 
+## Adaptive selection
+
+The [4.1 cost model](rd04-1-journal/README.md#adaptive-grouping-hypothesis)
+includes the journal, dependency expansion, dense publication, risk of
+stale jobs and amortised switching cost. Only the journal control has
+been measured in isolation. For 4.3 fit full and local costs separately
+per consumer. Compare the selected policy against always-full,
+always-local and an offline best choice on held-out traces. Charge each
+switch and report the gap to the offline choice as well as total time.
+One fixed spatial threshold for all four systems remains unproven.
+
 ## Existing evidence
 
 [Shared convex blocks](rd01-4-blocks/README.md) sped up one combined

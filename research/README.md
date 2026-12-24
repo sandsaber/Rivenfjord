@@ -50,6 +50,7 @@ defines the controls for subsequent measurements.
 | [Particle buffer updates](water-transfers/README.md) | The active range saved 57–58% of particle update bytes with one waterfall and 31–33% with three. | Skip empty writes and check the hidden tail on the GPU. |
 | [Adaptive water grid](water-grid/README.md) | The calmest sample used 711 control volumes instead of 864. Depth differed by up to 4.94 mm. Grid steps took 29–33% longer. | Keep the uniform default and test the cost of dense reconstruction. |
 | [R&D 4.0 · Methods and baseline](rd04-method/README.md) | Mesh and shape rebuilding accounted for 95.22% of synchronous pick time in the median Mac process. The 1D gate preserved both inventories. | Target redundant rebuilds first. Use a collection-only control and measure full latency. |
+| [R&D 4.1 · Edit journal](rd04-1-journal/README.md) | All three devices rejected stale wall results. Recording five edits added 10–14 µs to the paired write timer. | Keep the journal optional. Measure avoided rebuild work before choosing a switching threshold. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

@@ -20,6 +20,7 @@ mod crowd_grid;
 mod debris_budget;
 mod debug_draw;
 mod destruction;
+mod edit_journal;
 mod editor;
 mod editor_data;
 mod engine;

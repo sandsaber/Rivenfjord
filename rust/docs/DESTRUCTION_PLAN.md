@@ -21,8 +21,9 @@ The [research plan](../../research/PLAN.md) records the handoff from
 the local mine and water studies. The [adaptive grid](../../research/water-grid/README.md)
 remains optional after the CPU comparison. The last completed numbered
 destruction stage is 11.3. [R&D 4.0](../../research/rd04-method/README.md)
-established a baseline. Start the [4.1 replay](../../research/rd04-method/protocol.md#first-replay-for-41)
-before varying the capacity and position of the final support. Streamed
+established a baseline. The [4.1 replay](../../research/rd04-1-journal/README.md)
+now checks stale publication and region lifetimes. Next, vary timber
+profiles before changing the capacity of the final support. Streamed
 mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

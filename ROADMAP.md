@@ -21,9 +21,10 @@ C++ comparison.
 The [research plan](research/PLAN.md) tracks completed studies, negative
 results and proposed experiments. [R&D 4.0](research/rd04-method/README.md)
 profiled mining and established the controls for water, sand and timber.
-Next, [R&D 4.1](research/rd04-method/protocol.md#first-replay-for-41)
-tests overlapping edits and region revisions. Reuse those controls for timber variants,
-granular flow and joint capacity after stage 11.3. Streamed mine edits
+[R&D 4.1](research/rd04-1-journal/README.md) rejected late mesh and
+collision results on three devices. The journal remains opt-in.
+Next, test timber profiles in 4.1a and measure avoided rebuilds in 4.2.
+Reuse those controls for granular flow and joint capacity after 11.3. Streamed mine edits
 and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and
 engine bindings come later.

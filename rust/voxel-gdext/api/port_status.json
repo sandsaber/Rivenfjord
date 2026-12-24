@@ -1360,6 +1360,11 @@
    "reason": "Shared pedestrian routes with reserved cells and updated obstacle masks."
   },
   {
+   "name": "RivenEditJournal",
+   "source_path": "rust/voxel-gdext/src/edit_journal.rs",
+   "reason": "Owner-side edit transactions, spatial revisions and publication tickets."
+  },
+  {
    "name": "RivenDebrisBudget",
    "source_path": "rust/voxel-gdext/src/debris_budget.rs",
    "reason": "Local fixed-step timing and admission of cosmetic fragment bursts."
