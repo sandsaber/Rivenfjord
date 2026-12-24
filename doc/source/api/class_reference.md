@@ -123,6 +123,7 @@ Routes pedestrians to shared exits and reserves their next steps on an editable 
 **Methods**
 
 - `advance(starts: PackedInt32Array) -> PackedInt32Array`
+- `advance_balanced(starts: PackedInt32Array) -> PackedInt32Array`
 - `configure(width: int, blocked: PackedByteArray, exits: PackedInt32Array) -> bool`
 
 

@@ -1,10 +1,11 @@
 """Compare both paths on all three devices with a common clock through the fall."""
 import json
+from math import ceil
 import subprocess
 
 from PIL import Image, ImageDraw
 
-from nav_lab import CASES, SAMPLES
+from nav_lab import CASES, SAMPLES, WIDTH
 from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 from walk_report import NAMES
 
@@ -17,38 +18,49 @@ def bottleneck(root):
     # All three traces were checked for equality before rendering.
     data = json.loads((root/"Mac/routes/trace.json").read_text())
     paths = {run["spec"]:run["trace"] for run in data["runs"]}
-    for frame in range(10*FPS):
-        seconds = min(29.,frame*3./FPS)
+    yield from maps([paths[100],paths[-100]],("Open passage","Support loss"),(TEAL,GOLD),(False,True))
+
+
+def status(path, seconds):
+    index = min(int(seconds*2),len(path)-1)
+    current = path[index]
+    done = sum(p<WIDTH for p in current)
+    if index==len(path)-1:
+        return done,0,[]
+    following = path[index+1]
+    people = [(a,b) for a,b in zip(current,following) if a>=WIDTH]
+    return done,sum(a==b for a,b in people),people
+
+
+def maps(paths, headings, tones, closures):
+    duration = max(len(p)-1 for p in paths)/2
+    for i in range(ceil(duration*FPS/3)+1):
+        seconds = min(duration,i*3/FPS)
         canvas = Image.new("RGB",(1920,1080),BACKGROUND)
         draw = ImageDraw.Draw(canvas)
-        label(draw,(74,66),"100 pedestrians    /    shared clock",44,WHITE,True)
+        label(draw,(74,66),"100 residents    /    one clock",46,WHITE,True)
         label(draw,(1840,66),f"{seconds:04.1f} s     •     3× playback",32,GREY,True,"rm")
-        for col,spec in enumerate((100,-100)):
+        for col,path in enumerate(paths):
             x = 93+930*col
-            trace = paths[spec]
-            step = min(len(trace)-1,int(seconds*2))
-            left = sum(p>=21 for p in trace[step])
-            heading = "Open passage" if spec>0 else "Support loss"
-            label(draw,(x,164),heading,34,WHITE,True)
-            label(draw,(x+798,164),f"{100-left} arrived",32,TEAL,True,"rm")
+            done,waiting,people = status(path,seconds)
+            label(draw,(x,164),headings[col],34,tones[col],True)
+            label(draw,(x+798,164),f"{done} arrived   /   {waiting} waiting",28,WHITE,True,"rm")
             draw.rounded_rectangle((x,218,x+798,902),14,PANEL)
             draw.rectangle((x,232,x+798,242),TEAL)
             for a,b in [(4,9),(12,17)]:
                 draw.rectangle((x+a*38,408,x+b*38,674),"#305061")
-            if spec<0 and seconds>=.5:
+            if closures[col] and seconds>=.5:
                 draw.rectangle((x+342,408,x+456,674),"#ae513b")
-            if not left:
-                continue
-            for a,b in zip(trace[step],trace[step+1]):
-                if a<21:
-                    continue
-                t = seconds*2-step
-                px = x+19+38*((1-t)*(a%21)+t*(b%21))
-                py = 237+38*((1-t)*(a//21)+t*(b//21))
+            t = (seconds*2)%1
+            for a,b in people:
+                px = x+19+38*((1-t)*(a%WIDTH)+t*(b%WIDTH))
+                py = 237+38*((1-t)*(a//WIDTH)+t*(b//WIDTH))
                 draw.ellipse((px-12,py-12,px+12,py+12),GOLD if a==b else WHITE)
-        for i,(tag,color) in enumerate([("Moving",WHITE),("Waiting",GOLD),("No crossing","#6297ba"),
+            if not people:
+                label(draw,(x+399,710),f"All clear at {(len(path)-1)/2:g} s",34,TEAL,True,"mm")
+        for j,(tag,color) in enumerate([("Moving",WHITE),("Waiting",GOLD),("No crossing","#6297ba"),
                                         ("Fallen room","#db6d53"),("Exit",TEAL)]):
-            x = 140+i*352
+            x = 140+j*352
             draw.ellipse((x,977,x+25,1002),color)
             label(draw,(x+40,990),tag,28,GREY)
         yield canvas,1
@@ -110,11 +122,15 @@ def gallery(root, table):
 
 
 def render(root,movie,table):
+    encode(movie,gallery(root,table))
+
+
+def encode(movie,frames):
     cmd = ["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
            "-framerate",str(FPS),"-i","-","-c:v","libx264","-crf","17","-pix_fmt","yuv420p",
            "-movflags","+faststart",str(movie)]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE) as encoder:
-        for image,copies in gallery(root,table):
+        for image,copies in frames:
             raw = image.tobytes()
             for _ in range(copies):
                 encoder.stdin.write(raw)

@@ -41,6 +41,10 @@ func _ready() -> void:
 		"Pedestrians avoid the blocked cell")
 	_ok(grid.advance(PackedInt32Array([4])).is_empty(),"Reject blocked starts")
 
+	_ok(grid.advance_balanced(PackedInt32Array([3,5]))==PackedInt32Array([0,2]),
+		"Forecast preserves uncongested routes")
+	_ok(grid.advance_balanced(PackedInt32Array([3,3])).is_empty(),"Reject duplicate pedestrians")
+
 	var debris := RivenDebrisBudget.new()
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
 	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")

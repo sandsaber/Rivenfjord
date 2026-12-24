@@ -872,6 +872,20 @@ priority. Policy 4 suppresses probes under pressure.
 See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-11a-probes/README.md)
 for the cost limits and measurements.
 
+For crowded routes, call `advance_balanced(starts)` in place of
+`advance(starts)`. Both methods accept the same cells and return one
+step. The forecast runs four trial steps using the original policy.
+If it predicts a wait, it adds a cost to busy cells and recalculates
+the routes. It keeps the original reservations if the alternative
+fails to reduce the sum of remaining grid distances.
+
+With half-second steps this gives two seconds of lookahead. The
+forecast cannot anticipate a change in the obstacle mask. Call
+`configure` again when a passage closes. A person may take a longer
+route or arrive later even when the last person arrives sooner.
+See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/harbour-flow/README.md)
+before choosing a policy.
+
 ### Budget local debris bursts
 
 Use one `RivenDebrisBudget` per stream of sequential visual effects.

@@ -216,8 +216,12 @@ reported no mesh rebuilds or uploads during the timed passes.
 [Navigation · Harbour crossing](research/harbour-routes/README.md)
 adds a shared exit field and step reservations. Closing the passage
 diverted 39 of 100 residents. Last arrival rose from 17 to 29 seconds.
-Test whether routing around queues reduces waiting. Include a narrow
-turn, a second closure and an occupied cell on the edge of a collapse.
+
+[Congestion and four-step forecasts](research/harbour-flow/README.md)
+reduced the last arrival for 100 residents from 29 to 18 seconds after
+the closure. Keep the forecast optional. Four of 64 separate doorway
+trials finished one step later. Test a second closure, a changing
+destination and an occupied cell on the edge of a collapse.
 
 **Next character tests.** Add moving machinery, wind in foliage and lights with
 shadows in separate passes. Measure the miner's headlamp separately

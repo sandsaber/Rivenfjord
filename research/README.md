@@ -31,6 +31,7 @@ and build products stay local.
 | [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | Test streamed terrain and real flow next. |
 | [Character animation · Harbour square](harbour-walk/README.md) | With 100 walkers A16 averaged 53.3 FPS. Mac and S26 Ultra stayed near 120 FPS. The terrain reported no new meshes. | Measure navigation and avoidance separately. |
 | [Navigation · Harbour crossing](harbour-routes/README.md) | Of 100 residents, 39 switched from the central passage to a bypass. Last arrival rose from 17 to 29 seconds. | Test congestion costs and a second closure. |
+| [Congestion and prediction](harbour-flow/README.md) | With 100 residents, the last arrival after collapse fell from 29 to 18 seconds. Four separate doorway tests took one step longer. | Keep direct routing available and measure who takes the detours. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

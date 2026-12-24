@@ -12,6 +12,7 @@ var motion: Array = []
 var angles := PackedFloat32Array()
 var distance := PackedFloat32Array()
 var falling := false
+var balanced := false
 
 
 func _room() -> void:
@@ -116,7 +117,7 @@ func _next(a: Array) -> Array:
 	for cell in a:
 		if cell>=WIDTH:
 			positions.append(cell)
-	var result := field.advance(positions)
+	var result := field.advance_balanced(positions) if balanced else field.advance(positions)
 	if result.size()!=positions.size():
 		return []
 	var b := []
@@ -181,24 +182,27 @@ func _trial(spec: int) -> void:
 		a = b
 		step += 1
 	var changes: int = city.terrain.get_statistics().meshes_built-built
-	report.runs.append({"spec":spec,"trace":trace,"planning":planning,"frames":spans,
+	report.runs.append({"spec":spec,"balanced":balanced,"trace":trace,"planning":planning,"frames":spans,
 		"meshes":changes,"uploads":uploads,"drop":motion[0][2].origin.y-motion.back()[2].origin.y if falling else 0.})
-	print("ROUTES ",spec," steps=",step," frames=",spans.size()," uploads=",uploads)
+	print("ROUTES ",spec," balanced=",balanced," steps=",step," frames=",spans.size()," uploads=",uploads)
 
 
-func _record(index: int, row: Dictionary) -> void:
+func _record(index: int, row: Dictionary, duration := 0.) -> void:
 	_start_people(absi(row.spec))
 	falling = row.spec<0
 	var steps: int = row.trace.size()-1
 	var current := 0
 	for i in SAMPLES:
 		# Two seconds at real speed, then sample the whole remaining evacuation.
-		var t := i*.05 if i<40 else lerpf(2.,steps*.5,(i-40)/59.)
+		var t := i*.05 if i<40 else lerpf(2.,maxf(duration,steps*.5),(i-40)/59.)
 		var target := mini(steps-1,floori(t*2.))
 		while current<target:
 			_finish_step(row.trace[current],row.trace[current+1])
 			current += 1
-		_pose(row.trace[current],row.trace[current+1],t*2.-current)
+		if t>steps*.5:
+			crowd.select(0,true)
+		else:
+			_pose(row.trace[current],row.trace[current+1],t*2.-current)
 		_building(t)
 		_camera_at(t)
 		await RenderingServer.frame_post_draw
@@ -223,18 +227,33 @@ func _run() -> void:
 		await get_tree().process_frame
 	socket.get_u8()
 	film = socket.get_u8()==1
-	report = {"platform":OS.get_name(),"trial":"routes","runs":[],"errors":[]}
+	var compare := OS.get_cmdline_user_args().has("--compare-flow")
+	report = {"platform":OS.get_name(),"trial":"flow" if compare else "routes","runs":[],"errors":[]}
 	if not await _start_city(true):
 		_error("Town did not settle")
 		city.stop(1)
 		return
 	_room()
-	for spec in CASES:
-		await _trial(spec)
-		if not report.errors.is_empty():
-			city.stop(1)
-			return
-	if film:
+	for i in CASES.size():
+		var first := i%2==1
+		for policy in ([first,not first] if compare else [false]):
+			balanced = policy
+			await _trial(CASES[i])
+			if not report.errors.is_empty():
+				city.stop(1)
+				return
+	if film and compare:
+		var pair := 0
+		for i in range(0,report.runs.size(),2):
+			var a: Dictionary = report.runs[i]
+			var b: Dictionary = report.runs[i+1]
+			if a.spec>0:
+				continue
+			var end := (maxi(a.trace.size(),b.trace.size())-1)*.5
+			await _record(pair,b if a.balanced else a,end)
+			await _record(pair+1,a if a.balanced else b,end)
+			pair += 2
+	elif film:
 		for i in report.runs.size():
 			await _record(i,report.runs[i])
 	_send(-1,JSON.stringify(report).to_utf8_buffer())
