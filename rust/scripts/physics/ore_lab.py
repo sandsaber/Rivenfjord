@@ -7,6 +7,7 @@ from rockfall_report import require
 
 PACKAGE = "org.rivenfjord.ore"
 TRIALS = ("held", "ore", "reverse")
+MODES = ("legacy", "paired", *TRIALS)
 TICKS = 840
 
 
@@ -16,10 +17,10 @@ def install(demo):
 
 def validate(data):
     trial = data["trial"]
-    require(not data["errors"] and trial in TRIALS and data["steps"] == TICKS
+    require(not data["errors"] and trial in MODES and data["steps"] == TICKS
             and data["solver"] == "JoltPhysicsDirectSpaceState3D", "invalid physics run")
     require(data["miss"] and data["cooldown"], "out-of-range or duplicate hit")
-    order = {"held": [], "ore": [0, 1], "reverse": [1, 0]}[trial]
+    order = {"held": [], "reverse": [1, 0]}.get(trial, [0, 1])
     require(data["broken"] == order, "unexpected support order")
     cuts = [(39, 26), (76, 59), (139, 116), (181, 155), (186, 159), (219, 182), (277, 206)]
     expected = [[126+36*i, "rock", mined, gold, 0] for i, (mined, gold) in enumerate(cuts)]
@@ -48,6 +49,6 @@ def validate(data):
 
 if __name__ == "__main__":
     stride = 30 if "RV_ORE_SCOUT" in os.environ else 3
-    gallery.suite(__doc__, TRIALS, 2*TICKS//stride, install, PACKAGE, ["--ore-lab"],
+    gallery.suite(__doc__, MODES, 2*TICKS//stride, install, PACKAGE, ["--ore-lab"],
                   "Ore and roof supports", validate, timeout=420, configurable_port=True,
                   render_all=True, quit_after=None)

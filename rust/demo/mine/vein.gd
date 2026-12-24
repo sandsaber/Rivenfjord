@@ -45,9 +45,10 @@ func _ready() -> void:
 
 
 func _rebuild() -> void:
-	var mesh := mesher.build_mesh(cells,[],{})
-	surface.mesh = mesh
-	collider.shape = mesh.create_trimesh_shape() if mesh else null
+	# Both resources come from the same CPU triangles, including after the last cut.
+	var pair := mesher.build_mesh_with_collision(cells)
+	surface.mesh = pair.get("mesh")
+	collider.shape = pair.get("shape")
 
 
 func extract(hit: Vector3, normal: Vector3) -> int:

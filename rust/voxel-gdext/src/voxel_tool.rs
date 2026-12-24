@@ -1752,7 +1752,7 @@ impl VoxelToolLodTerrainGD {
         for (index, chunk) in chunks.iter().enumerate() {
             // The mesh of the island, built by the terrain's own mesher.
             let materials = [chunk_material(material.as_ref(), chunk.position + shift)];
-            let Some((mesh, vertices)) = crate::terrain::build_mesh_from_voxels(
+            let Some((mesh, surfaces)) = crate::terrain::build_mesh_from_voxels(
                 mesher.as_ref(),
                 &chunk.voxels,
                 Vector3i::zero(),
@@ -1764,6 +1764,10 @@ impl VoxelToolLodTerrainGD {
             };
 
             // One convex hull around the whole island.
+            let vertices: Vec<_> = surfaces
+                .into_iter()
+                .flat_map(crate::terrain::PendingRenderSurface::into_vertices)
+                .collect();
             let points = PackedVector3Array::from(vertices.as_slice());
             let mut shape = ConvexPolygonShape3D::new_gd();
             shape.set_points(&points);

@@ -1780,6 +1780,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 - `_set_opaque_material(material: Material)`
 - `_set_transparent_material(material: Material)`
 - `build_mesh(voxel_buffer: VoxelBuffer, materials: Array, additional_data: Dictionary) -> Mesh`
+- `build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`
 - `build_vertex_count(buffer: VoxelBuffer) -> int`
 - `color_channel_index() -> int`
 - `generate_mesh_from_image(image: Image, voxel_size: float) -> Mesh`
@@ -1814,7 +1815,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 
 **Rivenfjord additions**
 
-`build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `color_channel`, `greedy`
+`build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `color_channel`, `greedy`
 
 
 ### VoxelMesherBlocky

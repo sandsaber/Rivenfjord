@@ -7,6 +7,30 @@ const TARGETS := [Vector2(-.82,1.42),Vector2(-.52,1.64),Vector2(-.18,1.68),Vecto
 const HITS := [444,480,576,612]
 
 
+# Keep the old implementation in the probe only. All variants use the same
+# buffer, aim ray, effects and Jolt world in independent scene launches.
+class TimedVein extends "res://mine/vein.gd":
+	var legacy := false
+	var rebuild_us := 0
+
+	func _rebuild() -> void:
+		var start := Time.get_ticks_usec()
+		if legacy:
+			var mesh := mesher.build_mesh(cells,[],{})
+			surface.mesh = mesh
+			collider.shape = mesh.create_trimesh_shape() if mesh else null
+		else:
+			super()
+		rebuild_us = Time.get_ticks_usec()-start
+
+
+var prime := true
+
+
+func _prime_stope() -> Node3D:
+	return super() if prime else null
+
+
 func _begin() -> void:
 	var port := int(OS.get_environment("RV_GALLERY_PORT")) if OS.has_environment("RV_GALLERY_PORT") else 42910
 	if socket.connect_to_host("127.0.0.1",port)!=OK:
@@ -21,10 +45,19 @@ func _begin() -> void:
 		await get_tree().process_frame
 	var trial := socket.get_u8()
 	var film := socket.get_u8()==1
+	var vein := TimedVein.new()
+	vein.legacy = trial==0
+	prime = trial>=2
+	stope.vein = vein
+	var setup_start := Time.get_ticks_usec()
 	if not await _setup():
 		get_tree().quit(1)
 		return
-	report.trial = ["held","ore","reverse"][trial]
+	report.setup_us = Time.get_ticks_usec()-setup_start
+	report.trial = ["legacy","paired","held","ore","reverse"][trial]
+	report.primed = prime
+	report.readback = vein.legacy
+	report.rebuild_us = []
 	report.solver = get_world_3d().direct_space_state.get_class()
 	report.events = []
 	report.checks = []
@@ -43,11 +76,13 @@ func _begin() -> void:
 	var first := Engine.get_physics_frames()
 	var now := Time.get_ticks_usec()
 	for tick in TICKS:
-		_view(tick,trial==2)
-		if tick in CUTS or (trial>0 and tick in HITS):
+		_view(tick,report.trial=="reverse")
+		if tick in CUTS or (report.trial!="held" and tick in HITS):
 			var start := Time.get_ticks_usec()
 			var action := _strike()
 			report.pick_us.append(Time.get_ticks_usec()-start)
+			if tick in CUTS:
+				report.rebuild_us.append(vein.rebuild_us)
 			if not _strike().is_empty():
 				report.cooldown = false
 			var event := [tick,action,stope.vein.mined,stope.vein.collected,stope.released]

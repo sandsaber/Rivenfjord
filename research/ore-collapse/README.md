@@ -32,6 +32,10 @@ device. The experiment has no server replication or persistent edits.
 
 ## Timing
 
+These are the initial results. The [ore update comparison](../ore-updates/README.md)
+measures the original and revised implementations with the same strikes.
+For the original script and baseline use revision `fc715cee`.
+
 [All runs](results.csv) include a control (`held`), left then right
 (`ore`) and right then left (`reverse`). Each launched a fresh scene.
 The table reports the left-first sequence. Strike times include the

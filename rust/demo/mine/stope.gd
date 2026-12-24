@@ -9,7 +9,7 @@ const POSTS := [-1.85,1.85]
 const ENTRY := Vector3(0,1.62,3.55)
 const SILL := 3.05
 const RUNNERS := 6
-var vein := Vein.new()
+var vein: Vein
 var members: Array[RigidBody3D] = []
 var links := PackedInt32Array()
 var broken := PackedInt32Array()
@@ -101,6 +101,8 @@ func build(works: Works) -> void:
 	_paint = works.paint
 	_strata.shader = preload("res://mine/strata.gdshader")
 	_rng.seed = 419
+	if not vein:
+		vein = Vein.new()
 	vein.position = Vector3(-2.8,.01,-4.18)
 	add_child(vein)
 	for x in POSTS:

@@ -41,6 +41,19 @@ Only this working face and its marked supports take pick damage.
 [Measurements and replay](../../research/ore-collapse/README.md)
 cover mining with both posts in place and breaking them in either order.
 
+### Updating the vein
+
+The game uses `VoxelMesherCubes.build_mesh_with_collision(buffer)` after
+each strike. It returns a dictionary with an ArrayMesh in `mesh` and a
+ConcavePolygonShape3D in `shape`. Both use voxel coordinates. Apply the
+same uniform scale to the mesh and collider. When no surface remains
+the dictionary is empty, so clear both resources.
+
+This Rivenfjord method uses the mesher’s configured material slots.
+It includes transparent faces in collision, matching the old trimesh
+path. It targets static cube meshes. Terrain with LOD transitions uses
+its own collision surface. See the [ore update measurements](../../research/ore-updates/README.md).
+
 ### Carving passages
 
 The [layout](mine/layout.gd) samples the same curves for rails and rock.

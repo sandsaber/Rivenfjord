@@ -262,6 +262,28 @@ func cubes_materials_and_generate_mesh_from_image() -> void:
 			"no-materials build_mesh applies transparent_material to surface 1"
 		)
 
+	# The fast path must retain both slots and the winding used by Godot.
+	for greedy in [true, false]:
+		mesher.set_greedy_meshing_enabled(greedy)
+		var reference: Mesh = mesher.build_mesh(buffer, [], {})
+		var pair: Dictionary = mesher.build_mesh_with_collision(buffer)
+		_ok(pair.get("mesh") is Mesh and pair.get("shape") is ConcavePolygonShape3D,
+			"cube mesh and collider are returned together")
+		if reference and not pair.is_empty():
+			var visual: Mesh = pair.mesh
+			var shape: ConcavePolygonShape3D = pair.shape
+			_ok(visual.get_surface_count() == 2 and visual.surface_get_material(0) == opaque
+				and visual.surface_get_material(1) == transparent, "both materials retained")
+			_ok(reference.get_faces() == visual.get_faces() and shape.get_faces() == reference.get_faces(),
+				"CPU collider matches indexed faces in both slots, greedy=%s" % greedy)
+			for slot in 2:
+				_ok(reference.surface_get_arrays(slot) == visual.surface_get_arrays(slot),
+					"all cube vertex attributes agree in slot %d" % slot)
+	mesher.set_greedy_meshing_enabled(true)
+	var air := VoxelBuffer.new()
+	air.create(6, 6, 6)
+	_ok(mesher.build_mesh_with_collision(air).is_empty(), "empty volume clears mesh and shape")
+
 	# Explicit array wins for the slots it covers; uncovered slots still fall
 	# back to the stored materials (upstream VoxelMesher::build_mesh).
 	var slot0_override := StandardMaterial3D.new()

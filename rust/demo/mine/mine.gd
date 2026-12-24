@@ -129,15 +129,30 @@ func _setup() -> bool:
 	env.glow_intensity = .85
 	env.glow_bloom = .07
 	env.glow_hdr_threshold = 1.
+	# Draw the underground shadow and particle variants while streaming settles.
+	var warmup := _prime_stope()
+	var primed_frames := 0
 	var quiet := 0
 	var built := -1
 	while quiet<20 and Time.get_ticks_msec()<until:
 		await RenderingServer.frame_post_draw
 		if world.exiting:
 			return false
+		# The bridge sees the lamp, supports and overhead shadows from further away.
+		# Prepare their shader variants behind the same cover, without extra frames.
+		if warmup and primed_frames<14:
+			primed_frames += 1
+			if primed_frames in [5,9,13]:
+				var eye := Vector3(-.65,1.7,7.2-(primed_frames-5)*.35)
+				player.place(stope.to_global(eye),stope.to_global(Vector3(0,2.5,0)))
+				_lighting(0.,true)
 		var state: Dictionary = world.terrain.get_statistics()
 		quiet = quiet+1 if built==state.meshes_built and state.render_uploads==0 else 0
 		built = state.meshes_built
+	if warmup:
+		warmup.free()
+		pick.visible = false
+		_home()
 	report = {"trial":"mine","platform":OS.get_name(),"profile":profile,
 		"scale":get_viewport().scaling_3d_scale,"segments":layout.cuts.size()/3,
 		"paths":layout.paths.size(),"metres":works.rail_length,"carts":works.carts,
@@ -145,6 +160,29 @@ func _setup() -> bool:
 		"shadow":lamp.shadow_enabled,"meshes":built,"errors":[],"runs":[]}
 	print("MINE READY ",JSON.stringify(report))
 	return quiet>=20
+
+
+func _prime_stope() -> Node3D:
+	var holder := Node3D.new()
+	add_child(holder)
+	var layer := CanvasLayer.new()
+	holder.add_child(layer)
+	var cover := ColorRect.new()
+	cover.color = Color("0a1922")
+	layer.add_child(cover)
+	cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var title := Label.new()
+	title.text = "Entering the mine…"
+	title.add_theme_font_size_override("font_size",28)
+	layer.add_child(title)
+	title.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_to_stope()
+	pick.visible = true
+	var point := stope.to_global(Vector3(0,1.6,-1.45))
+	for material in [1,2]:
+		Stope.Effects.burst(holder,point,material,.49,18,false,stope.global_basis.z,.35)
+		Stope.Effects.burst(holder,point,material,.44,9,true,stope.global_basis.z,.16)
+	return holder
 
 
 func _mining_ui(layer: CanvasLayer) -> void:

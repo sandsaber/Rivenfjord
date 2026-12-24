@@ -218,6 +218,24 @@ fn custom0_rgba_float_flags() -> ArrayFormat {
 }
 
 impl PendingRenderSurface {
+    pub(crate) fn into_vertices(self) -> Vec<Vector3> {
+        self.vertices
+    }
+
+    /// Expand all material slots in render order without reading back the GPU mesh.
+    /// Only for cube meshes where the visual and collision triangles coincide.
+    pub(crate) fn cube_faces(surfaces: &[Self]) -> Option<PackedVector3Array> {
+        let mut faces = PackedVector3Array::new();
+        faces.resize(surfaces.iter().map(|s| s.indices.len()).sum());
+        let mut target = faces.as_mut_slice().iter_mut();
+        for surface in surfaces {
+            for &index in &surface.indices {
+                *target.next()? = *surface.vertices.get(usize::try_from(index).ok()?)?;
+            }
+        }
+        Some(faces)
+    }
+
     /// Whether the surface carries no triangle.
     pub(crate) fn is_empty(&self) -> bool {
         self.indices.is_empty()
@@ -5344,14 +5362,14 @@ pub(crate) fn array_mesh_from_surfaces(surfaces: &[PendingRenderSurface]) -> Gd<
 
 /// Mesh `voxels` with `mesher` the way upstream's `VoxelMesher.build_mesh`
 /// does: one mesh surface per material slot, taking its material from
-/// `material_at` by material index. Returns the mesh and the positions of its
-/// vertices, or `None` when nothing is triangulated.
+/// `material_at` by material index. Returns the mesh and its indexed CPU surfaces,
+/// or `None` when nothing is triangulated.
 pub(crate) fn build_mesh_from_voxels(
     mesher: &dyn voxel_core::meshers::VoxelMesher,
     voxels: &voxel_core::storage::VoxelBuffer,
     origin_in_voxels: Vector3i,
     material_at: impl Fn(usize) -> Option<Gd<Material>>,
-) -> Option<(Gd<ArrayMesh>, Vec<Vector3>)> {
+) -> Option<(Gd<ArrayMesh>, Vec<PendingRenderSurface>)> {
     let input = voxel_core::meshers::MesherInput::new(voxels, origin_in_voxels, 0);
     let mut output = voxel_core::meshers::MesherOutput::default();
     mesher.build(&mut output, &input);
@@ -5373,11 +5391,7 @@ pub(crate) fn build_mesh_from_voxels(
             array_mesh.surface_set_material(mesh_surface as i32, &material);
         }
     }
-    let vertices = surfaces
-        .iter()
-        .flat_map(|surface| surface.vertices.iter().copied())
-        .collect();
-    Some((array_mesh, vertices))
+    Some((array_mesh, surfaces))
 }
 
 /// The mesh of `surfaces`, or `None` when none carries a triangle.

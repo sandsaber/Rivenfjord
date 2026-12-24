@@ -1351,6 +1351,46 @@ impl VoxelMesherCubesGD {
         voxel_core::meshers::cubes::greedy::PADDING
     }
 
+    /// Build the render mesh and a matching concave collider in voxel units.
+    /// Both material slots participate. Empty input yields an empty dictionary.
+    #[func]
+    fn build_mesh_with_collision(
+        &self,
+        voxel_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+    ) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if self.palette_is_missing() {
+            return result;
+        }
+        let bound = voxel_buffer.bind();
+        let voxels = bound.core_buffer();
+        let size = voxels.size();
+        if size.x <= 2 || size.y <= 2 || size.z <= 2 {
+            return result;
+        }
+        let Some((mesh, surfaces)) = crate::terrain::build_mesh_from_voxels(
+            &self.core_mesher(),
+            voxels,
+            Vector3i::zero(),
+            |slot| match slot {
+                0 => self.opaque_material_resource.clone(),
+                1 => self.transparent_material_resource.clone(),
+                _ => None,
+            },
+        ) else {
+            return result;
+        };
+        drop(bound);
+        let Some(faces) = crate::terrain::PendingRenderSurface::cube_faces(&surfaces) else {
+            return result;
+        };
+        let mut shape = godot::classes::ConcavePolygonShape3D::new_gd();
+        shape.set_faces(&faces);
+        result.set("mesh", &mesh);
+        result.set("shape", &shape);
+        result
+    }
+
     /// Build the cubes mesh of `voxel_buffer` and return its vertex count.
     #[func]
     fn build_vertex_count(&self, buffer: Gd<crate::voxel_buffer::VoxelBufferGD>) -> i64 {

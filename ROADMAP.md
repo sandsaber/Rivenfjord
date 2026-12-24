@@ -251,8 +251,9 @@ devices. Filtering cuts by block sped up the carving test by 6.9–8.7×.
 The [gold working face](research/ore-collapse/README.md) adds a mineable
 voxel seam and two timber supports. The roof survived extraction and
 the loss of either post. Removing both released the crossbeam, six boards
-and 18 rocks on all three devices. The first implementation covers this
-one chamber. The positions of individual rocks vary between runs.
+and 18 rocks on all three devices. The [mesh and collision update](research/ore-updates/README.md)
+now reuses the same CPU triangles and prepares effects while the mine loads.
+Mining covers this one chamber. The positions of individual rocks vary between runs.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
@@ -262,8 +263,8 @@ Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
 carves multiple passages per column in streamed terrain. Use the
-working face for the first water tests. Measure mesh and collision updates
-separately on A16, especially when a strike crosses a block boundary.
+working face for the first water tests. Compare update cost on A16 when a strike crosses
+a block boundary.
 Verify the edited water path across block boundaries after a reload.
 Use the room graph for layout. Derive open passages from the edited rock
 so players can bypass a cave-in by digging a new route.

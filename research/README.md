@@ -35,6 +35,7 @@ and build products stay local.
 | [Assigned exits and two closures](harbour-crossing/README.md) | With 1,000 residents, outbound lanes cut reversals from 77 to zero. Last arrival fell from 91 to 88.5 seconds, but smaller groups could take longer. | Keep street policy in the application and the planner in the independent `riven-crowd` crate. |
 | [Abandoned mine](abandoned-mine/README.md) | All eight routes passed the clearance check on three devices. A16 averaged 58.3 FPS with a peak frame time of 85.3 ms. | Isolate the headlamp and trolley costs before adding collapses and water flow. |
 | [Ore and roof supports](ore-collapse/README.md) | Seven strikes yielded 206 gold cells on all three devices. Both post orders released 18 rocks after the last post broke. | Keep the local support graph. Measure collider rebuilds separately before expanding the seam. |
+| [Ore update cost](ore-updates/README.md) | On A16 the longest frame around a strike fell from 94.71 to 27.07 ms. | Use CPU triangles for cube colliders and prepare underground effects during loading. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a
