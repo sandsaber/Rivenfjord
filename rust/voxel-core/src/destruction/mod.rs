@@ -33,3 +33,4 @@ pub mod support;
 pub mod surface;
 pub mod timber;
 pub mod volume;
+pub mod wet_deck;

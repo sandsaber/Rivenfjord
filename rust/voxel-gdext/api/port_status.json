@@ -1365,6 +1365,11 @@
    "reason": "Experimental baked room contacts with local voxel cuts and publication tickets."
   },
   {
+   "name": "RivenWetDeck",
+   "source_path": "rust/voxel-gdext/src/wet_deck.rs",
+   "reason": "Experimental timber fracture, sediment and water exchange in a bounded channel."
+  },
+  {
    "name": "RivenGrains",
    "source_path": "rust/voxel-gdext/src/grains.rs",
    "reason": "Dry sand and gravel with deterministic proposals and sleeping blocks."

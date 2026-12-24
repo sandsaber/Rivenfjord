@@ -1,0 +1,162 @@
+#[path = "destruction/fixture.rs"]
+mod fixture;
+
+use voxel_core::{
+    destruction::{
+        catalogue::Catalogue,
+        flood,
+        service::Templates,
+        wet_deck::{Deck, Support},
+    },
+    math::Vector3f as V,
+};
+
+fn deck(key: &str, wet: bool, support: Support, braced: bool, active: bool) -> Deck {
+    let base = Templates::default()
+        .prepare(fixture::cube(V::new(2., 0.125, 0.125)), 0.125, 0, false)
+        .unwrap()
+        .0;
+    Deck::new(
+        &base,
+        Catalogue::compile(include_str!("../../demo/mine/timber.json")).unwrap(),
+        key,
+        wet,
+        support,
+        braced,
+        active,
+    )
+    .unwrap()
+}
+
+#[test]
+fn storage_is_not_transmission_and_never_credits_displaced_water() {
+    // At 0.9 / 0.75 m head the beds have identical solid volume.
+    // The dry control uses the same grain inventory with no water.
+    let mut flows = Vec::new();
+    for (bed, void, pass, solid_ml) in [
+        (0., 1., 1., 0),
+        (0.5, 0.4, 0.16, 18750),
+        (0.4, 0.25, 0.035, 18750),
+    ] {
+        let field = [0., bed, 0., 0., 0., bed, 0., 0.];
+        let pores = [[void, pass]; 2];
+        let water = [56250 - solid_ml, 46875 - solid_ml];
+        let wet = flood::porous_step(2, 0.25, &water, &field, 1. / 60., &pores).unwrap();
+        assert_eq!(wet.water.iter().sum::<i64>(), water.iter().sum::<i64>());
+        assert_eq!(water[0] - wet.water[0], wet.flux[0]);
+        let dry = flood::porous_step(2, 0.25, &[0, 0], &field, 1. / 60., &pores).unwrap();
+        assert_eq!(dry.water, [0, 0]);
+        assert_eq!(dry.flux, [0; 8]);
+        let still = flood::porous_step(2, 0.25, &[water[0]; 2], &field, 1. / 60., &pores).unwrap();
+        assert_eq!(still.flux, [0; 8]);
+        assert!((still.surface[0] - 0.9).abs() < 1e-6);
+        println!(
+            "bed {bed} m flow {} ml pore {} ml",
+            wet.flux[0], wet.flux[2]
+        );
+        flows.push(wet.flux[0]);
+    }
+    assert!(flows[0] > flows[1] && flows[0] > flows[2]);
+    assert!(flood::porous_step(1, 0.25, &[5], &[0.; 4], 1. / 60., &[[0.0, 1.]]).is_none());
+    let partial = flood::porous_step(
+        1,
+        0.25,
+        &[6250],
+        &[0., 0.5, 0., 0.],
+        1. / 60.,
+        &[[0.4, 0.08]],
+    )
+    .unwrap();
+    assert!((partial.surface[0] - 0.25).abs() < 1e-6);
+    let sealed = flood::porous_step(
+        2,
+        0.25,
+        &[6250, 0],
+        &[0., 0.5, 0., 0., 0., 0., 0., 0.],
+        1. / 60.,
+        &[[0.4, 0.]; 2],
+    )
+    .unwrap();
+    assert_eq!(sealed.flux, [0; 8]);
+}
+
+#[test]
+fn opposing_currents_reverse_wood_drag_and_water_impulse() {
+    let point = [0.125, 0.3, 0.125, 0., 0., 0., 0.25, 0.0625, 0.25, 7.5];
+    for v in [-1.0, 0., 1.] {
+        let mut f = [0., 0., v, 0.];
+        let forces = flood::couple_debris(1, 0.25, &[25000], &mut f, &point, 1. / 60.).unwrap();
+        assert!(forces[1] > 0.);
+        assert_eq!(forces[0] > 0., v > 0.);
+        assert_eq!(forces[0] < 0., v < 0.);
+        assert!((25. * (v - f[2]) - forces[0] / 60.).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn checkpoint_dense_queue_and_ownership_agree_every_tick() {
+    let mut a = deck("mine:pine", true, Support::Loaded, false, true);
+    let mut b = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut restored = None;
+    let mut released = 0;
+    for tick in 1..=540 {
+        let x = a.step(&[]).unwrap();
+        let y = b.step(&[]).unwrap();
+        assert_eq!(&x[..13], &y[..13]);
+        assert_eq!(&x[14..23], &y[14..23]);
+        assert!(a.same_state(&b));
+        assert_eq!(x[6] + x[8] + x[25], 1344);
+        assert_eq!(x[7] + x[9] + x[26], 1344);
+        if let Some(ref mut c) = restored {
+            let _: Vec<i64> = Deck::step(c, &[]).unwrap();
+            assert!(a.same_state(c));
+        }
+        if tick == 132 {
+            assert_eq!(x[1], 122);
+            assert_eq!(x[10] + x[11], 0);
+            let snap = a.checkpoint().unwrap();
+            restored = Some(snap.resume().unwrap());
+        }
+        if tick == 200 {
+            assert_eq!(x[10] + x[11], 2688);
+        }
+        if tick == 419 {
+            assert_eq!(x[8] + x[9], 0);
+        }
+        if tick == 540 {
+            assert!(x[8] + x[9] > 0 && x[25] + x[26] > 0);
+            released = x[2];
+        }
+    }
+    assert!((201..420).contains(&released));
+    assert!(a.step(&[]).is_none());
+}
+
+#[test]
+fn wet_and_dry_beams_intact_repaired_and_pinned_beds() {
+    for (key, wet, expected) in [
+        ("mine:pine", false, 133),
+        ("mine:pine", true, 122),
+        ("mine:oak", false, 157),
+        ("mine:oak", true, 143),
+    ] {
+        let mut a = deck(key, wet, Support::Loaded, true, true);
+        let mut last = vec![];
+        for _ in 0..540 {
+            last = a.step(&[]).unwrap();
+        }
+        assert_eq!(last[1], expected);
+        assert_eq!(last[2], 0);
+        assert_eq!(last[15], 0);
+        assert!(last[8] + last[9] > 0);
+    }
+    for support in [Support::Intact, Support::Repaired] {
+        let mut a = deck("mine:pine", true, support, false, true);
+        assert!(a.step(&[f32::NAN; 960]).is_none());
+        for tick in 1..=540 {
+            let x = a.step(&[]).unwrap();
+            assert_eq!(x[0], tick);
+            assert_eq!(x[1] + x[2] + x[8] + x[9] + x[10] + x[11], 0);
+        }
+    }
+}

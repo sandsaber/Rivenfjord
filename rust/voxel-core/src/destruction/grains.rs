@@ -47,6 +47,7 @@ pub struct Step {
 
 // Pending bits are unique. A block enters the queue with its first source
 // and leaves when its last source is read. Inactive ticks visit no blocks.
+#[derive(Clone)]
 struct Frontier {
     queued: Vec<u64>,
     blocks: Vec<Vec<usize>>,
@@ -118,6 +119,7 @@ fn mix(mut x: u32) -> u32 {
     x ^ (x >> 16)
 }
 
+#[derive(Clone)]
 pub struct Grid {
     side: usize,
     seed: u32,
@@ -273,6 +275,57 @@ impl Grid {
             }
         }
         out
+    }
+
+    /// Only bottom-connected deposits displace water in the column model.
+    pub(super) fn deposit(&self, x: usize, z: usize) -> [u32; 2] {
+        let c = self.cells[z * self.side + x];
+        let n = c.grains().trailing_ones();
+        let sand = (c.sand & 1u64.checked_shl(n).unwrap_or(0).wrapping_sub(1)).count_ones();
+        [sand, n - sand]
+    }
+
+    /// Remove one surface grain or shift it to a clear neighbouring column.
+    /// The caller selects disjoint pairs, so a transfer cannot move twice.
+    pub(super) fn scoop(&mut self, x: usize, z: usize, direction: i32) -> Option<u8> {
+        let i = z * self.side + x;
+        let c = self.cells[i];
+        let high = 63usize.checked_sub(c.grains().leading_zeros() as usize)?;
+        let bit = 1u64 << high;
+        if c.rock & !(bit - 1) != 0 {
+            return None;
+        }
+        let sand = c.sand & bit != 0;
+        if direction != 0 {
+            let j = neighbour(self.side, i, direction, 0)?;
+            let target = if self.cells[j].occupied() & bit != 0 {
+                // Lift a wet grain by one cell over an equal-height bed.
+                if high == 63 || c.occupied() & (bit << 1) != 0 {
+                    return None;
+                }
+                bit << 1
+            } else {
+                bit
+            };
+            if self.cells[j].occupied() & !(target - 1) != 0 {
+                return None;
+            }
+            if sand {
+                self.cells[j].sand |= target;
+            } else {
+                self.cells[j].gravel |= target;
+            }
+            if let Some(q) = &mut self.active {
+                q.mark(j, target);
+            }
+        }
+        self.cells[i].sand &= !bit;
+        self.cells[i].gravel &= !bit;
+        if let Some(q) = &mut self.active {
+            q.mark(i, bit);
+        }
+        self.settled = false;
+        Some(if sand { SAND } else { GRAVEL })
     }
 
     fn destination(&self, source: usize) -> Option<usize> {

@@ -49,6 +49,7 @@ mod timber;
 mod vox_loader;
 mod voxel_buffer;
 mod voxel_tool;
+mod wet_deck;
 
 use godot::init::{gdextension, ExtensionLibrary, InitStage};
 use godot::obj::Singleton;

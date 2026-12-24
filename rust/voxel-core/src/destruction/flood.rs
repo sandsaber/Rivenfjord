@@ -119,7 +119,7 @@ pub fn grid_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<GridStep> {
-    solve(width, pitch, water, field, seconds, None).map(|(step, _)| step)
+    solve(width, pitch, water, field, seconds, None, None).map(|(step, _)| step)
 }
 
 /// Aligned 2x2 finite volumes over a dense input/output grid. Pass the
@@ -136,7 +136,32 @@ pub fn adaptive_grid_step(
     if detail.len() != water.len() || detail.iter().any(|&v| v > 2) {
         return None;
     }
-    solve(width, pitch, water, field, seconds, Some(detail))
+    solve(width, pitch, water, field, seconds, Some(detail), None)
+}
+
+/// Bed thickness is field[4*i+1]. The first fraction sets water storage
+/// within a deposit. The second scales the open width of a submerged face.
+/// Both clear and pore water share one integer volume per column.
+pub fn porous_step(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+    pores: &[[f32; 2]],
+) -> Option<GridStep> {
+    if pores.len() != water.len()
+        || pores
+            .iter()
+            .any(|&[void, pass]| !(0.05..=1.).contains(&void) || !(0.0..=void).contains(&pass))
+    {
+        return None;
+    }
+    solve(width, pitch, water, field, seconds, None, Some(pores)).map(|(s, _)| s)
+}
+
+fn height(depth: f32, bed: f32, void: f32) -> f32 {
+    depth + (1. - void) * bed.min(depth / void)
 }
 
 fn solve(
@@ -146,6 +171,7 @@ fn solve(
     field: &[f32],
     seconds: f32,
     detail: Option<&[u8]>,
+    pores_by_cell: Option<&[[f32; 2]]>,
 ) -> Option<(GridStep, Vec<u8>)> {
     let n = water.len();
     if !(1..=65536).contains(&n)
@@ -171,7 +197,8 @@ fn solve(
         {
             return None;
         }
-        surface[k] = f[0] + ml as f32 / area_ml;
+        let depth = ml as f32 / area_ml;
+        surface[k] = f[0] + pores_by_cell.map_or(depth, |p| height(depth, f[1], p[i][0]));
     }
     let mut layout = Vec::new();
     let mut blocks = Vec::new();
@@ -266,8 +293,20 @@ fn solve(
             // pass unhindered. The void fraction models unresolved channels.
             let crest = (field[k] + field[k + 1]).max(field[4 * j] + field[4 * j + 1]);
             let submerged = head.min(crest - sill);
-            let pores = 0.08 * submerged;
+            let pass = pores_by_cell.map_or(0.08, |p| {
+                let mut fraction = 1.0_f32;
+                for cell in [i, j] {
+                    if field[4 * cell + 1] > 0. {
+                        fraction = fraction.min(p[cell][1]);
+                    }
+                }
+                fraction
+            });
+            let pores = pass * submerged;
             let open = head - submerged + pores;
+            if open <= 0. {
+                continue;
+            }
             let amount = (velocity.abs() * seconds * pitch * open * 1e6).round() as i64;
             let limit = (water[src] / 4).min((head * area_ml * 0.25) as i64);
             let delta = if src == i {
@@ -288,6 +327,7 @@ fn solve(
     for (i, &ml) in next.iter().enumerate() {
         let k = 4 * i;
         let depth = ml as f32 / area_ml;
+        let depth = pores_by_cell.map_or(depth, |p| height(depth, field[k + 1], p[i][0]));
         surface[k] = field[k].max(0.) + depth;
         surface[k + 1] = depth;
         surface[k + 2] = state[k + 2];

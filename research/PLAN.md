@@ -16,15 +16,16 @@ to run. The order below is a proposal. Public release remains on hold.
 | Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
 | [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Keep it optional until asynchronous publication saves time. |
-| [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately and test a loaded deck over water in 4.4. |
+| [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately from the 4.4 game profiles. |
 | [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Keep ownership and stale-job checks. Measure longer queues before changing the default. |
-| [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. Wet grains remain open. |
+| [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. The 4.4 wet bed needs calibration. |
 | [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | New greedy meshers sample alpha boundaries. Force scalar for comparison. |
 | [R&D 4.2c](rd04-2c-room/README.md) | All four support paths agreed on the room and the independent ground cut. The tile graph cost more than a full scan for four wall cuts. | Keep the graph optional and measure larger structures before dispatch. |
 | [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | The two-argument Godot query caches page sums. Test persistent motion and the native server before changing body frames. |
 | [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | [R&D 4.3](rd04-3-selection/README.md) | The basic model beat full traversal on A16 but lost to fixed local updates in all 12 groups. | Keep the selector opt-in. Screen other consumers separately. |
 | [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in 4.6. |
+| [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Measure the full CPU/GPU path with the same transfers. Restore moving bodies and rejoin in 4.6. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
@@ -33,8 +34,10 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-Next, run the [4.4 wet deck test](rd04-plan.md#granular-experiment).
-Reserve 4.5–4.6 for scheduling and recovery and 4.7 for the combined comparison.
+Next, use the [wet deck](rd04-4-deck/README.md) in 4.5 to compare
+one worker, multiple workers and GPU compute. Count staging, fences,
+readback and render submission. Reserve 4.6 for recovery and 4.7 for
+the combined comparison.
 
 ### 1. Structural failure beyond the last support
 
@@ -95,6 +98,22 @@ in a separate application without Godot. Keep the [C ABI, C++ host,
 Unreal, Unity and Bevy work](../ROADMAP.md#final-integration-work--other-engines)
 at the end. [Godot compatibility](../rust/docs/API_COMPATIBILITY_PLAN.md)
 has its own plan and numbering.
+
+## Final city stress test
+
+After the other research and integration work, stage a fictional nuclear
+blast over the empty voxel city. Use a single scripted game event with
+a stylised flash and an expanding destruction front. Keep the effect in
+game units. Run the same seed with an intact control, then increase the
+number of affected districts and simultaneous failures. Include the
+castle, connected basements and mine.
+
+Track surviving anchors, delayed failures, debris ownership, water balance,
+queued updates, peak memory, server tick time and client frame tails.
+Compare Mac, A16 and S26 Ultra. Restart during the cascade and check a
+late join against the uninterrupted world. Record which subsystem hits
+its budget first, how the engine degrades and whether it recovers.
+This is a future benchmark. It has no measurements yet.
 
 ## Updating the plan
 

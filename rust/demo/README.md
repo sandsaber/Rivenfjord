@@ -92,6 +92,16 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Wet timber deck
+
+The [4.4 sluice](../../research/rd04-4-deck/README.md) compares a
+reinforced deposit and erodible pine and oak trials in the mine.
+From `rust/` with the release extension installed, run
+`python3 scripts/physics/wet_deck_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` for the separate control, checkpoint and timing runs.
+The local benchmark uses its own 60 Hz simulation and the mine timber
+catalogue. The playable mine retains its previous water model.
+
 ### Hybrid harbour room
 
 The [hybrid trial](../../research/rd04-3a-hybrid/README.md) sends the same
