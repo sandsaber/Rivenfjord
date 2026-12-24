@@ -86,6 +86,18 @@ run the S26 test activity had Android's `showWhenLocked` and `turnScreenOn`
 flags. Its scene, native code and algorithms matched the A16 build.
 Treat device differences separately from within-device comparisons.
 
+### S26 Ultra repeat with the standard APK
+
+After the phone was unlocked, we repeated the same two launches and
+12 matched groups using the APK installed on the A16. All correctness
+checks passed again. The median paired write premium was 6 µs per five
+commands. Median owner time went from 9.202 to 8.784 ms and elapsed
+time from 46.376 to 47.293 ms. C won 5 of 12 pairs with a median paired
+gain of −1.27%. Neither run shows a 5% elapsed gain. We cannot attribute
+the change in write cost to the lock screen because the two sessions
+ran at different times in a fixed order. Keep the [repeat measurements](unlocked/measurements.csv)
+and [summary](unlocked/summary.csv) separate from the first session.
+
 ## Adaptive grouping hypothesis
 
 For each consumer, first reject invalid snapshots. A stale input is

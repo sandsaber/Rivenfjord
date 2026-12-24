@@ -1,0 +1,2 @@
+device,A_edits_us,A_rebuild_us,A_busy_us,A_cart_us,A_total_us,B_edits_us,B_rebuild_us,B_busy_us,B_cart_us,B_total_us,C_edits_us,C_rebuild_us,C_busy_us,C_cart_us,C_total_us,A_p95_us,B_p95_us,C_p95_us,write_tax_us,write_equivalent_pct,collect_us,reuse_us,net_us,paired_gain_pct,wins
+S26,44.5,2266.0,9201.5,8315.5,46375.5,47.5,2000.5,7711.0,8378.5,46235.5,48.0,2190.0,8783.5,8341.5,47293.0,8710,8604,8628,6.0,0.26,296.5,-405.0,-577.0,-1.267,5
