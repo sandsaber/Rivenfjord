@@ -30,6 +30,7 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
 | [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
 | [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
+| [R&D 4.7b](rd04-7b-faces/README.md) | Partial publication reduced castle payload by 78.9% and mine payload by 70.0%. The adaptive path missed the A16 elapsed gate. | Separate range count, record count and draw cost before tuning the threshold. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
@@ -38,11 +39,10 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-For 4.7b, measure how much time goes into emitting, copying and
-publishing face instances. Reuse the [4.7a scenes](rd04-7a-transient/README.md).
-Compare full publication, changed ranges and a whole-buffer fallback.
-Hold tracking fixed. Include remapping, buffer growth and fragmentation.
-Check matching faces, materials, restored state and water balance.
+The [face buffer study](rd04-7b-faces/README.md) closes the scheduled
+grid comparisons. Preserve the reference renderer for the next study.
+Keep independent tracking and partial publication separately switchable
+when testing larger streamed worlds.
 
 ### 1. Structural failure beyond the last support
 

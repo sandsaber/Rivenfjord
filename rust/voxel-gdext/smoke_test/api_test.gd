@@ -81,6 +81,9 @@ func _ready() -> void:
 		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
 		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
 		"Coordinated reload preserves the reference field")
+	var patch_faces := selector.coupled_face_update(1,0,true)
+	_ok(patch_faces.get("count",0)==6 and patch_faces.blocks.size()==1
+		and other.coupled_faces_match(patch_faces.blocks[0]), "Initial publication emits all six faces")
 	var one_step := selector.coupled_step(1,PackedInt32Array([0]),8,false)
 	_ok(one_step.size()==19 and one_step[12]==0 and selector.coupled_instances().is_empty()
 		and other.coupled_step(1,PackedInt32Array([0]),0,false).size()==19

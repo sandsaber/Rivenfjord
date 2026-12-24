@@ -50,6 +50,8 @@ update on a grid. Independent readers beat the retained journal on
 CPU time in both scenes. [4.7a](research/rd04-7a-transient/README.md)
 removed history from the shared path. This reduced CPU cost relative
 to the journal but missed the frame target against independent readers.
+[4.7b](research/rd04-7b-faces/README.md) reduced face uploads with a
+compact buffer and validated its active prefix on real hardware.
 [The study](research/adaptive-grouping.md) still needs continuous
 rigid motion. Streamed mine edits and recovery remain open. The standalone host
 and engine bindings come later. Keep the

@@ -65,29 +65,33 @@ pub(crate) fn emit_instances(materials: &[i32], n: usize, masks: &[i32]) -> Opti
         if material.unsigned_abs() > 1 << 24 {
             return None;
         }
-        let center = [
-            (i / n % n) as f32 + 0.5,
-            (i % n) as f32 + 0.5,
-            (i / (n * n)) as f32 + 0.5,
-        ];
         for face in 0..6 {
-            if mask & (1 << face) == 0 {
-                continue;
+            if mask & (1 << face) != 0 {
+                result.extend_from_slice(&face_record(i, face, material, n));
             }
-            let axis = [1, 0, 2][face / 2];
-            let sign = if face % 2 == 0 { -1. } else { 1. };
-            let mut rows = [[0f32; 4]; 3];
-            rows[(axis + 1) % 3][0] = 1.;
-            rows[(axis + 2) % 3][1] = sign;
-            rows[axis][2] = sign;
-            for k in 0..3 {
-                rows[k][3] = center[k] + rows[k][2] * 0.5;
-                result.extend_from_slice(&rows[k]);
-            }
-            result.extend_from_slice(&[i as f32, face as f32, material as f32, n as f32]);
         }
     }
     Some(result)
+}
+
+/// MultiMesh transform followed by the cell, direction, palette and grid side.
+pub(crate) fn face_record(i: usize, face: usize, material: i32, n: usize) -> [f32; 16] {
+    let center = [
+        (i / n % n) as f32 + 0.5,
+        (i % n) as f32 + 0.5,
+        (i / (n * n)) as f32 + 0.5,
+    ];
+    let axis = [1, 0, 2][face / 2];
+    let sign = if face.is_multiple_of(2) { -1. } else { 1. };
+    let mut row = [0.; 16];
+    row[((axis + 1) % 3) * 4] = 1.;
+    row[((axis + 2) % 3) * 4 + 1] = sign;
+    row[axis * 4 + 2] = sign;
+    for k in 0..3 {
+        row[k * 4 + 3] = center[k] + row[k * 4 + 2] * 0.5;
+    }
+    row[12..].copy_from_slice(&[i as f32, face as f32, material as f32, n as f32]);
+    row
 }
 
 #[cfg(test)]

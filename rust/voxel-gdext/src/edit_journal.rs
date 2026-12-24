@@ -46,6 +46,53 @@ impl RivenEditJournalGD {
     }
 
     #[func]
+    fn coupled_face_update(
+        &mut self,
+        expected: i64,
+        capacity: i32,
+        adaptive: bool,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if capacity < 0 {
+            return out;
+        }
+        let start = std::time::Instant::now();
+        let Some(patch) = self
+            .coupled
+            .as_mut()
+            .and_then(|w| w.face_update(expected, capacity as usize, adaptive))
+        else {
+            return out;
+        };
+        let built = start.elapsed().as_nanos() as i64;
+        let mut offsets = PackedInt32Array::new();
+        let mut blocks = Array::<PackedFloat32Array>::new();
+        for r in patch.ranges {
+            offsets.push(r.start as i32);
+            blocks.push(&PackedFloat32Array::from(patch.records[r].as_flattened()));
+        }
+        out.set("count", patch.records.len() as i64);
+        out.set("offsets", &offsets);
+        out.set("blocks", &blocks);
+        out.set("generated", patch.generated as i64);
+        out.set("relocated", patch.relocated as i64);
+        out.set("changed", patch.changed as i64);
+        out.set("runs", patch.runs as i64);
+        out.set("rebuilt", patch.rebuilt);
+        out.set("fallback", patch.fallback);
+        out.set("cache_bytes", patch.cache_bytes as i64);
+        out.set("build_ns", built);
+        out
+    }
+
+    #[func]
+    fn coupled_faces_match(&self, records: PackedFloat32Array) -> bool {
+        self.coupled
+            .as_ref()
+            .is_some_and(|w| w.matches_faces(records.as_slice()))
+    }
+
+    #[func]
     fn coupled_matches(&self, other: Gd<RivenEditJournalGD>) -> bool {
         self.coupled
             .as_ref()

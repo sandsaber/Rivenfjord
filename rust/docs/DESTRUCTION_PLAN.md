@@ -43,6 +43,8 @@ coupled a timber deck, grains and water in a local test.
 after process termination. The [combined grid test](../../research/rd04-7-grouping/README.md)
 kept independent tracking. [4.7a](../../research/rd04-7a-transient/README.md)
 tested a transient alternative with the same grid and draw path.
+[4.7b](../../research/rd04-7b-faces/README.md) reused the grid and
+tested incremental MultiMesh publication on the three devices.
 Continuous rigid motion in the combined
 experiment and streamed mine recovery remain open.
 

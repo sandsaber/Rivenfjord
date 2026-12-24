@@ -91,8 +91,12 @@ the prespecified threshold.
 [4.7a](rd04-7a-transient/README.md) used the same dispatch loop on a
 transient batch. It saved CPU time relative to the journal. Against
 independent readers the change in rendered time varied by scene and
-device. No comparison passed the gate. The experiment leaves open
-whether local publication of face records can help more.
+device. No comparison passed the gate.
+
+[4.7b](rd04-7b-faces/README.md) held tracking fixed and changed how
+face records reach a GPU buffer. Sending ranges reduced payload at
+the cost of more writes and an extra CPU index. The test separated
+record generation, post-draw timing and visual equality.
 
 The [research plan](PLAN.md) tracks that question and the gap between
 the synchronous lattice model and a streamed Jolt world. A literature

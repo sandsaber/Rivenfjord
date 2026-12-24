@@ -106,6 +106,12 @@ use `python3 scripts/physics/transient_lab.py "$(mktemp -d)/MacTiming"`.
 Both timing processes run independent, retained and transient readers.
 A separate invocation with `--film` captures the three policies.
 
+For the [4.7b buffer comparison](../../research/rd04-7b-faces/README.md),
+use `python3 scripts/physics/face_lab.py "$(mktemp -d)/MacTiming"`
+on a hardware renderer. The lab checks the actual GPU prefix against
+a dense reference before timing. Use `--film` in a fresh directory
+for the full, partial and adaptive captures.
+
 ### Wet deck recovery
 
 The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts

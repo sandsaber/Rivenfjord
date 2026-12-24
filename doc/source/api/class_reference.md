@@ -207,6 +207,8 @@ Records atomic palette edits and checks the region revisions read by pending job
 - `accept(slot: int, token: int) -> bool`
 - `apply_palette(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
 - `apply_untracked(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
+- `coupled_face_update(expected: int, capacity: int, adaptive: bool) -> Dictionary`
+- `coupled_faces_match(records: PackedFloat32Array) -> bool`
 - `coupled_instances() -> PackedFloat32Array`
 - `coupled_matches(other: RivenEditJournal) -> bool`
 - `coupled_reset(side: int, gate: int, cells: PackedByteArray) -> bool`

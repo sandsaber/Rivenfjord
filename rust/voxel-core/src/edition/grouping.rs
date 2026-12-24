@@ -1,6 +1,9 @@
 //! Synchronous 4.7 replay. Static support is a six-connected path to
 //! the floor. All free components descend one cell before the next edit.
 //! The combined policies differ only in how they distribute changes.
+mod publication;
+pub use publication::FaceUpdate;
+
 use super::journal::{Change, Journal, FINISH, OCCUPANCY};
 use crate::destruction::{flood, surface};
 use crate::math::Vector3f;
@@ -33,6 +36,7 @@ pub struct World {
     water: [i64; 2],
     log: Journal,
     logged: usize,
+    faces: Option<publication::FaceCache>,
 }
 
 fn sides(n: usize, c: usize) -> impl Iterator<Item = usize> {
@@ -137,6 +141,7 @@ impl World {
             water: INITIAL,
             log: Journal::default(),
             logged: 0,
+            faces: None,
         };
         w.rebuild();
         Some(w)
@@ -296,6 +301,23 @@ impl World {
         let moved = self.moving.len();
         let (changes, contacts) = self.apply(rows);
         let count = changes.len();
+        // A quiet step needs no publication. Only pending work means
+        // the owner skipped a dirty batch and needs a fresh prefix.
+        if self
+            .faces
+            .as_ref()
+            .is_some_and(|cache| !cache.dirty.is_empty())
+        {
+            self.faces = None;
+        }
+        // Recolouring can leave the exposure mask unchanged. Occupancy
+        // changes are handled below, including their six neighbours.
+        if let Some(cache) = &mut self.faces {
+            for change in changes.iter().filter(|ch| ch.mask == FINISH) {
+                let [x, y, z] = change.cell.map(|v| v as usize);
+                cache.dirty.push((z * n + x) * n + y);
+            }
+        }
         let planned = Instant::now();
         let mut marks = Vec::new();
         let mut aperture = false;
@@ -382,6 +404,7 @@ impl World {
         let build = Instant::now();
         let mut touched = 0;
         if mode & G == 0 || count > self.cells.len() / 8 {
+            self.faces = None;
             surface::face_masks(&self.cells, n, &mut self.masks);
             touched = self.cells.len();
         } else {
@@ -390,7 +413,14 @@ impl World {
                 touched += bits.count_ones() as usize;
                 while bits != 0 {
                     let y = bits.trailing_zeros() as usize;
-                    self.masks[c * n + y] = surface::mask_at(&self.cells, n, c % n, y, c / n);
+                    let slot = c * n + y;
+                    let mask = surface::mask_at(&self.cells, n, c % n, y, c / n);
+                    if mask != self.masks[slot] {
+                        if let Some(cache) = &mut self.faces {
+                            cache.dirty.push(slot);
+                        }
+                        self.masks[slot] = mask;
+                    }
                     bits &= bits - 1;
                 }
             }
