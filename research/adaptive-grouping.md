@@ -45,7 +45,7 @@ break-even workloads even if a simpler implementation wins.
 
 ## Adaptive selection
 
-The [4.1 cost model](rd04-1-journal/README.md#adaptive-grouping-hypothesis)
+The [4.1 cost model](adaptive-cost-model.md)
 includes the journal, dependency expansion, dense publication, risk of
 stale jobs and amortised switching cost. Only the journal control has
 been measured in isolation. For 4.3 fit full and local costs separately

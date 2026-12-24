@@ -87,7 +87,7 @@ impl Volume {
             let resistance = if let Some((seed, base)) = pattern {
                 let ink = self.field.paint(i);
                 let id = if ink == 0 { base } else { ink };
-                let local = 0.5 + bond(seed, cell, id, self.base.size) * 0.25;
+                let local = 0.5 + self.bond(seed, cell, id) * 0.25;
                 // Stagger the weak beds of masonry and keep metal's edge
                 // more uniform. The original grid fixes the grain in crops.
                 match id {
@@ -165,16 +165,20 @@ impl Volume {
     }
 }
 
-/// A repeatable bond field in model cells. Timber varies slowly along its
-/// longest axis. Masonry shares small patches along the same bed.
-pub(super) fn bond(seed: u32, p: Vector3i, id: u8, size: Vector3i) -> f32 {
-    let mut group = p / 2;
-    if id == 2 || id == 7 {
-        let axis = v::get_longest_axis(float(size)).as_index();
-        group[axis] = p[axis] / 8;
+impl Volume {
+    /// Use source coordinates and the part's grain even on a cropped fragment.
+    pub(super) fn bond(&self, seed: u32, p: Vector3i, id: u8) -> f32 {
+        let size = self.base.size;
+        let mut group = p / 2;
+        if self.catalogue.has_grain(id) {
+            let axis = self
+                .grain_axis
+                .unwrap_or_else(|| v::get_longest_axis(float(size)).as_index());
+            group[axis] = p[axis] / 8;
+        }
+        let h = hash(seed ^ (id as u32).wrapping_mul(0x9e3779b9) ^ index(group, size) as u32);
+        ((h & 255) as f32 - 127.5) / 64.
     }
-    let h = hash(seed ^ (id as u32).wrapping_mul(0x9e3779b9) ^ index(group, size) as u32);
-    ((h & 255) as f32 - 127.5) / 64.
 }
 
 pub(super) fn hash(mut x: u32) -> u32 {

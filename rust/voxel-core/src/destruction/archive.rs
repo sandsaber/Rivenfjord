@@ -60,14 +60,14 @@ fn write_size(raw: &mut Vec<u8>, p: Vector3i) {
     }
 }
 
-fn pack(magic: &[u8; 4], raw: &[u8]) -> Vec<u8> {
+pub(super) fn pack(magic: &[u8; 4], raw: &[u8]) -> Vec<u8> {
     let mut bytes = magic.to_vec();
     bytes.extend(hash(SEED, raw).to_le_bytes());
     bytes.extend(lz4_flex::compress_prepend_size(raw));
     bytes
 }
 
-fn unpack(magic: &[u8; 4], data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
+pub(super) fn unpack(magic: &[u8; 4], data: &[u8], limit: usize) -> Result<Vec<u8>, &'static str> {
     if data.len() < 16 || data.len() > limit + limit / 255 + 64 || !data.starts_with(magic) {
         return Err(INVALID);
     }
@@ -240,6 +240,7 @@ impl Volume {
         } = header;
         let mut result = Self {
             catalogue: self.catalogue.clone(),
+            grain_axis: self.grain_axis,
             elements,
             base: self.base.clone(),
             offset,

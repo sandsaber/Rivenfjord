@@ -339,6 +339,7 @@ impl Blueprint {
     ) -> Volume {
         Volume {
             catalogue,
+            grain_axis: None,
             elements: Default::default(),
             base: self.clone(),
             offset: Vector3i::zero(),
@@ -359,6 +360,7 @@ impl Blueprint {
 #[derive(Clone, Debug)]
 pub struct Volume {
     pub(super) catalogue: Arc<Catalogue>,
+    pub(super) grain_axis: Option<usize>,
     pub(super) elements: imbl::OrdMap<usize, ElementState>,
     pub(super) base: Arc<Blueprint>,
     pub(super) offset: Vector3i,
@@ -880,6 +882,7 @@ impl Volume {
             self.mark(bounds);
             let mut child = Volume {
                 catalogue: self.catalogue.clone(),
+                grain_axis: self.grain_axis,
                 elements,
                 base: self.base.clone(),
                 offset: self.offset + area.position,

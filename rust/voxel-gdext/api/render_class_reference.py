@@ -34,6 +34,7 @@ VOID = upstream_api.VOID
 # the status line and the manifest's, not this.
 GLOSSES = {
     "RivenCrowdGrid": "Routes pedestrians to shared exits and reserves their next steps on an editable grid.",
+    "RivenTimberBeam": "Loads timber profiles and tests bending, midspan fracture and recovery of a simply supported voxel beam.",
     "RivenEditJournal": "Records atomic palette edits and checks the region revisions read by pending jobs.",
     "RivenDebrisBudget": "Budgets cosmetic debris before launch and advances a fixed 120 Hz clock from elapsed microseconds.",
     "RivenSurfaceScheduler": "Chooses a CPU or GPU rebuild for one surface. Report completed frame timings to adapt the next decision.",
@@ -125,7 +126,7 @@ GLOSSES = {
 # The classes by subject, in the order of the page.
 GROUPS = [
     ("Voxels and data", [
-        "RivenVolume", "RivenEditJournal", "RivenCrowdGrid", "RivenDebrisBudget", "RivenSurfaceScheduler",
+        "RivenVolume", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenDebrisBudget", "RivenSurfaceScheduler",
         "VoxelBuffer", "VoxelFormat", "VoxelColorPalette", "VoxelCompressedData",
         "VoxelBlockSerializer", "VoxelRaycastResult", "VoxelBlockRaycastResult",
         "VoxelDataBlockEnterInfo", "VoxelSaveCompletionTracker", "VoxelTaskIndicator",

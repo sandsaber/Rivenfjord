@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "materials": [
+    {
+      "id": 7, "key": "mine:slate",
+      "physics": {"density_kg_m3": 2400, "capacity_pa": 1800000, "onset_j": 1450, "work_j_m3": 170000, "penetration": 1.6, "pieces_per_m": 2.4}
+    },
+    {
+      "id": 8, "key": "mine:pine",
+      "physics": {"density_kg_m3": 480, "capacity_pa": 600000, "onset_j": 300, "work_j_m3": 55000, "penetration": 2.1, "pieces_per_m": 3.4},
+      "timber": {"parallel_pa": 3000000, "transverse_pa": 1200000, "wet_strength_pct": 75, "wet_mass_pct": 120}
+    },
+    {
+      "id": 9, "key": "mine:oak",
+      "physics": {"density_kg_m3": 720, "capacity_pa": 950000, "onset_j": 450, "work_j_m3": 90000, "penetration": 1.7, "pieces_per_m": 2.8},
+      "timber": {"parallel_pa": 5000000, "transverse_pa": 2000000, "wet_strength_pct": 80, "wet_mass_pct": 120}
+    }
+  ],
+  "reactions": []
+}

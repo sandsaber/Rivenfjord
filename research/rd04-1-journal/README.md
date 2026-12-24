@@ -100,29 +100,8 @@ and [summary](unlocked/summary.csv) separate from the first session.
 
 ## Adaptive grouping hypothesis
 
-For each consumer, first reject invalid snapshots. A stale input is
-never an acceptable approximation. Then compare expected cost over a
-horizon of H updates, with all times in microseconds.
-
-```text
-T_full  = a N
-T_local = J + b + c K + d B + e N + p R + S/H
-K_limit = ((a − e) N − J − b − d B − p R − S/H) / c
-```
-
-N counts candidate cells, K counts cells after expanding dependencies,
-B counts crossed boundaries, J is the incremental journal cost and b is
-fixed dispatch cost. The coefficients a, c, d and e price a full scan,
-local work, boundaries and remaining dense output. A stale job costs R
-with probability p. S is the one-off cost of switching modes. Charge a
-shared journal once when comparing the whole pipeline. If both choices
-already pay J, it cancels in that decision.
-
-For positive c, prefer local work only below the limit and with a margin
-larger than prediction error. A negative limit rules out switching to
-local work under those assumptions. Measure the reverse switch
-separately. Bound H by the predicted time until the next disruptive edit.
-Use measured critical-path time for overlapping jobs.
+The [adaptive cost model](../adaptive-cost-model.md) gives the full
+and local cost equations, the switching threshold and the fitting plan.
 
 As a scale check, the paired write premium divided by A's median rebuild
 time was 2.12% on Mac, 0.42% on A16 and 0.54% on S26 Ultra. These fractions

@@ -3,7 +3,8 @@
 [R&D 4.0](rd04-method/README.md) established the baseline, model
 choices and [experiment protocol](rd04-method/protocol.md).
 [R&D 4.1](rd04-1-journal/README.md) added a shared journal and
-spatial revisions. Next, test timber profiles and use the journal
+spatial revisions. [R&D 4.1a](rd04-1a-timber/README.md) tested separate
+pine and oak profiles. Next, use the journal
 in the [structural and mine tests](PLAN.md#proposed-sequence).
 Leave the combined [paper experiment](adaptive-grouping.md) until those
 scenarios can run independently.
@@ -14,8 +15,8 @@ scenarios can run independently.
 | --- | --- | --- |
 | [4.0 · measured](rd04-method/README.md) | Where should we measure reuse first? | Mesh and shape rebuilding dominated pick time. Test avoiding work and include journal overhead. The 1D gate verified transfer accounting only. |
 | [4.1 · measured](rd04-1-journal/README.md) | Can workers safely share edit history? | The late cut, retry and reload checks passed. The test still rebuilt the whole wall. |
-| 4.1a · next | Can a project define wood species without solver changes? | Load two timber profiles, vary finish and damage independently, then split, save and reload the beam. |
-| 4.2 | Does coordination reduce duplicate work? | Compare independent and shared tracking for meshes, collision and support with the same algorithms. Time from the second stroke to a cart crossing the opening. |
+| [4.1a · measured](rd04-1a-timber/README.md) | Can a project define wood species without solver changes? | Pine and oak failed at different loads. Both retained finish, moisture, damage and grain through a split and reload. |
+| 4.2 · next | Does coordination reduce duplicate work? | Compare independent and shared tracking for meshes, collision and support with the same algorithms. Time from the second stroke to a cart crossing the opening. |
 | 4.2a | Can local grain rules scale to 3D? | Compare a dense reference with sleeping blocks and active cells on the same dry sand and gravel pile. |
 | 4.3 | When is a full pass cheaper? | Vary active area and total volume separately. Include sparse edits, sustained motion and repeated changes to the same block. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
@@ -27,6 +28,12 @@ A region revision locates the edit. Each consumer expands its own
 dependencies. A small cut can release a distant support or connect
 two galleries. Reject stale results, including those built from old
 neighbour revisions. Keep a single owner for each quantity of matter.
+
+For 4.2, consider a cache lookup experiment only if duplicate blocks
+account for measurable work. The core already has [32-bit MurmurHash3
+helpers](../rust/voxel-core/src/hash.rs) from Godot. Compare lookup and
+verification time against a direct read. Verify equal content before
+reuse and keep the spatial revision check at publication.
 
 ## Material mapping
 
@@ -48,10 +55,10 @@ and a test case before enabling a definition.
 | Appearance | Stain, paint or visible grain | Renderer and project assets |
 
 Map a prefab or brush to a material key. Compile family defaults and
-species overrides once. Replace the [timber ID check](../rust/voxel-core/src/destruction/impact.rs)
-with a profile property before testing new species. Changing paint must
-leave mechanics unchanged. Rotating the grain should change only the
-directional response. Keep physical species identity through charring
+species overrides once. The [bond field](../rust/voxel-core/src/destruction/impact.rs)
+uses the timber profile and the grain axis saved with the part. Finish
+changes left the measured capacity unchanged. The [cost model](adaptive-cost-model.md)
+tracks the remaining work for 4.3. Keep physical species identity through charring
 where the model still needs it. Compare equal external loads and record
 the change in self-weight separately.
 

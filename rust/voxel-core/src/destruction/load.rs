@@ -364,7 +364,7 @@ impl Volume {
                 let lever = (x as f32 - center.x) * stress.direction.x
                     + (z as f32 - center.z) * stress.direction.z;
                 let above = p + Vector3i::new(0, 1, 0);
-                let bond = super::impact::bond(seed, p, id, self.size);
+                let bond = self.bond(seed, p + self.offset, id);
                 if above.y < self.size.y
                     && self.field[index(above, self.size)] < 0
                     && ground.is_none_or(|g| !g.embedded(above))

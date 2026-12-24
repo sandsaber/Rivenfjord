@@ -13,7 +13,15 @@ const KEYS: [&str; 6] = [
     "core:glass",
 ];
 const LIMIT: usize = 64;
-const SCHEMA: u8 = 1;
+/// Directional bending limits at the pack's dry reference condition.
+#[derive(Clone, Copy, Debug, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timber {
+    pub parallel_pa: u32,
+    pub transverse_pa: u32,
+    pub wet_strength_pct: u8,
+    pub wet_mass_pct: u8,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +37,7 @@ struct Entry {
     id: u8,
     key: String,
     physics: Material,
+    timber: Option<Timber>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +52,8 @@ struct Reaction {
 pub struct Catalogue {
     keys: Vec<String>,
     profiles: Vec<Material>,
+    timber: Vec<Option<Timber>>,
+    legacy_bonds: bool,
     // At most one deterministic heat rule per input. Water absorbs a pulse.
     rules: Vec<Option<(u8, u8)>>,
     manifest: Vec<u8>,
@@ -58,6 +69,8 @@ impl Catalogue {
         Self {
             keys: KEYS.map(str::to_owned).into(),
             profiles: MATERIALS.to_vec(),
+            timber: vec![None; KEYS.len()],
+            legacy_bonds: true,
             rules: vec![None; KEYS.len()],
             manifest: Vec::new(),
         }
@@ -75,7 +88,7 @@ impl Catalogue {
             return Err("material pack too large");
         }
         let mut pack: Pack = serde_json::from_str(json).map_err(|_| "invalid material pack")?;
-        if pack.schema != SCHEMA
+        if !matches!(pack.schema, 1 | 2)
             || pack.materials.len() + KEYS.len() > LIMIT
             || pack.reactions.len() > LIMIT
         {
@@ -110,6 +123,17 @@ impl Catalogue {
             {
                 return Err("material parameter out of range");
             }
+            if let Some(t) = entry.timber {
+                if pack.schema != 2
+                    || t.transverse_pa == 0
+                    || t.transverse_pa > t.parallel_pa
+                    || !(1..=100).contains(&t.wet_strength_pct)
+                    || t.wet_mass_pct < 100
+                {
+                    return Err("invalid timber profile");
+                }
+            }
+            result.timber.push(entry.timber);
             result.keys.push(entry.key);
             result.profiles.push(m);
             result.rules.push(None);
@@ -125,9 +149,22 @@ impl Catalogue {
         }
         // Canonical table in ID order, including the built-in physical profiles.
         // Compare the actual bytes at connection and load, without hash collisions.
-        result.manifest =
-            serde_json::to_vec(&(SCHEMA, &result.keys, &result.profiles, &result.rules))
-                .map_err(|_| "invalid material manifest")?;
+        result.legacy_bonds = pack.schema == 1;
+        result.manifest = if result.legacy_bonds {
+            serde_json::to_vec(&(pack.schema, &result.keys, &result.profiles, &result.rules))
+        } else {
+            if result.timber.iter().all(Option::is_none) {
+                return Err("schema 2 requires timber profiles");
+            }
+            serde_json::to_vec(&(
+                pack.schema,
+                &result.keys,
+                &result.profiles,
+                &result.rules,
+                &result.timber,
+            ))
+        }
+        .map_err(|_| "invalid material manifest")?;
         Ok(Arc::new(result))
     }
 
@@ -149,6 +186,13 @@ impl Catalogue {
         self.profiles
             .get(usize::try_from(id).ok()?.checked_sub(1)?)
             .copied()
+    }
+    pub fn timber(&self, id: u8) -> Option<Timber> {
+        *self.timber.get(usize::from(id.checked_sub(1)?))?
+    }
+    pub(super) fn has_grain(&self, id: u8) -> bool {
+        // Schema 1 treated extension slot 7 as charred wood in every pack.
+        id == 2 || (self.legacy_bonds && id == 7) || self.timber(id).is_some()
     }
     pub fn density_scale(&self, id: i32) -> Option<f32> {
         Some(self.material(id)?.density_kg_m3 as f32 / REFERENCE_DENSITY as f32)

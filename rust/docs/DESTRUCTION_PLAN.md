@@ -22,8 +22,9 @@ the local mine and water studies. The [adaptive grid](../../research/water-grid/
 remains optional after the CPU comparison. The last completed numbered
 destruction stage is 11.3. [R&D 4.0](../../research/rd04-method/README.md)
 established a baseline. The [4.1 replay](../../research/rd04-1-journal/README.md)
-now checks stale publication and region lifetimes. Next, vary timber
-profiles before changing the capacity of the final support. Streamed
+checks stale publication and region lifetimes. The [4.1a test](../../research/rd04-1a-timber/README.md)
+separates timber strength from finish and tracks grain through a split.
+Next, compare shared and independent tracking in 4.2. Streamed
 mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

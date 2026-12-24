@@ -558,6 +558,11 @@ impl RivenVolumeGD {
     fn volume(&self) -> Option<&Volume> {
         self.current.as_ref().map(|o| &o.volume)
     }
+    pub(crate) fn stock_blueprint(&self) -> Option<Arc<Blueprint>> {
+        let v = self.volume()?;
+        (self.is_ready() && !v.is_fragment() && v.matches_source() && v.element_count() == 0)
+            .then(|| v.blueprint().clone())
+    }
     fn contact_geometry(&self) -> Option<ContactGeometry<'_>> {
         self.volume()
             .map(ContactGeometry::Voxels)

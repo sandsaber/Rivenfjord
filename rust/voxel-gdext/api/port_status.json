@@ -1360,6 +1360,11 @@
    "reason": "Shared pedestrian routes with reserved cells and updated obstacle masks."
   },
   {
+   "name": "RivenTimberBeam",
+   "source_path": "rust/voxel-gdext/src/timber.rs",
+   "reason": "Project-defined timber profiles, bending limits and split checkpoints."
+  },
+  {
    "name": "RivenEditJournal",
    "source_path": "rust/voxel-gdext/src/edit_journal.rs",
    "reason": "Owner-side edit transactions, spatial revisions and publication tickets."

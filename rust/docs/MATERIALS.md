@@ -67,6 +67,43 @@ IDs and a small JSON document. The runtime has no Tony dependency.
   occupied field regardless of collider budget. Splits transfer thermal
   state to the same owner as the original sample.
 
+## Timber packs for rectangular beams
+
+The opt-in [timber lab](../../research/rd04-1a-timber/README.md) loads
+[a separate schema 2 pack](../demo/mine/timber.json). Keep the existing
+Coast pack with its saves. Its schema 1 manifest and the six built-in IDs
+retain their original encoding. Extension IDs are local to a pack.
+Schema 1 keeps the original grain rule for slot 7. In schema 2 an extension
+needs a timber profile for grain, regardless of its ID.
+
+Use the same dense IDs, keys and physical fields as schema 1. Add a
+`timber` object to each wood species. At least one such object is required.
+The bending limits `parallel_pa` and `transverse_pa` are positive integer
+pascals. The transverse value may equal the parallel value or fall below
+it. The wet strength multiplier ranges from 1 to 100 percent, the wet mass
+multiplier from 100 to 255 percent. Standard compression and impact fields
+remain independent. Recompile the catalogue when any of these values change.
+
+In Rust, pass the blueprint, compiled catalogue, species key and grain axis to
+[Beam::new](../voxel-core/src/destruction/timber.rs). In Godot, prepare and
+poll a fresh `RivenVolume`, then call `RivenTimberBeam.configure(source, json)`
+and `begin_beam(key, axis)`. Use a solid rectangular grid along X with an
+even number of columns and at most 262,144 samples including padding.
+Pass 0, 1 or 2 for grain along local X, Y or Z. Set the current finish,
+wet flag and midspan damage percentage with `set_condition` while intact.
+`inspect_beam(true)` reports the original stock mass and bending limit
+with gravity, plus the occupied counts of the current pieces.
+
+`apply_load(newtons, gravity)` returns 1 for a new split, 0 for no change
+and −1 for an invalid request. `save_beam` writes an RVB1 checkpoint.
+Configure a receiver with the same blueprint and pack before calling
+`restore_beam`. RVB1 binds the key, grain and condition to one or two
+RVD2 records and checksums the whole record. The receiver reconstructs
+the permitted partition and checks each decoded field before replacing
+its current beam. The wrapper owns the part metadata. A bare RVD2 crop
+alone cannot reconstruct a beam. This checkpoint stops at the handoff
+to rigid motion and excludes transforms and velocities.
+
 ## Standalone and save compatibility
 
 Use `Catalogue::compile(json)` once per content set. Pass the shared

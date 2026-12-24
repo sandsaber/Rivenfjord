@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Testing timber species
+
+The [timber lab](../../research/rd04-1a-timber/README.md) compares pine and
+oak under identical centre loads in a separate mine gallery. Run
+`python3 scripts/physics/timber_lab.py "$(mktemp -d)/Mac" --film` from
+`rust/` with the current release extension. The launcher supplies the
+capture connection. The [pack](mine/timber.json) controls the limits.
+The playable mine still uses its existing pick and roof rules.
+
 ### Mining gold
 
 Use `bash demo/start.sh res://mine/mine.tscn -- --ore --edit-journal`

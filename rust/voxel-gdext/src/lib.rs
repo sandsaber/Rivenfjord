@@ -43,6 +43,7 @@ mod serialization;
 mod streams;
 mod surface_scheduler;
 mod terrain;
+mod timber;
 mod vox_loader;
 mod voxel_buffer;
 mod voxel_tool;
