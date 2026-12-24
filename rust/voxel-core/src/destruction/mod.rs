@@ -7,6 +7,7 @@ pub mod contact;
 pub mod damage;
 pub mod debris;
 pub mod debris_budget;
+pub mod deck_dispatch;
 mod field;
 pub mod hybrid;
 pub use field::purr;

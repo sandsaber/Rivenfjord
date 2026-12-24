@@ -63,7 +63,8 @@ results from the proposed device experiments.
 | [R&D 4.3 · Algorithm selection](rd04-3-selection/README.md) | The basic policy saved 14.9% against full on A16 but cost 4.4% more than local. | Retain fixed paths and account for feature cost during rollout. |
 | [Engine rollout](rd04-rollout/README.md) | Three devices matched through the sea gate cuts. The S26 frame p95 rose despite a faster build. | Use bounded dispatch, whole-bed sleep and page reuse. Retain the [earlier controls](rd04-rollout/earlier.md). |
 | [R&D 4.3a · Hybrid rooms](rd04-3a-hybrid/README.md) | One expanded wall reproduced the dense doorway. Both editable paths passed a cart and released the loft. | Keep the hybrid experimental. On A16, faster connectivity did not shorten the whole sequence consistently. |
-| [R&D 4.4 · Wet deck](rd04-4-deck/README.md) | Pine failed before oak. Flow carried sediment away before excavation. Dense stepping beat the active queue in 36 pairs. | Keep coupling experimental. Compare scheduling and transfer cost in 4.5. |
+| [R&D 4.4 · Wet deck](rd04-4-deck/README.md) | Pine failed before oak. Flow carried sediment away before excavation. Dense stepping beat the active queue in 36 pairs. | Keep coupling experimental. Restore the rigid bodies alongside water in 4.6. |
+| [R&D 4.5 · CPU and GPU dispatch](rd04-5-dispatch/README.md) | All three devices reproduced the reference. The two-thread and blocking GPU paths lost every paired replay. | Keep direct CPU execution for the small synchronous jobs. Test independent batches and resident output separately. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)

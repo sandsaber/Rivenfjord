@@ -160,3 +160,51 @@ fn wet_and_dry_beams_intact_repaired_and_pinned_beds() {
         }
     }
 }
+
+#[test]
+fn routed_deck_matches_reference_through_break_sleep_erosion_and_dig() {
+    use voxel_core::destruction::deck_dispatch::{Backend, Dispatch, Pair};
+    let mut helper = Pair::start().unwrap();
+    let mut direct = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut packed = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut two = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut calls = [0; 3];
+    for tick in 1..=540 {
+        let r = direct.step(&[]).unwrap();
+        let mut serial = Dispatch::new(Backend::Packed, true);
+        let mut parallel = Dispatch::new(Backend::Two(&mut helper), true);
+        let p = packed.step_with(&[], &mut serial).unwrap();
+        let q = two.step_with(&[], &mut parallel).unwrap();
+        assert_eq!(serial.calls, parallel.calls);
+        assert_eq!(serial.bytes, parallel.bytes);
+        assert_eq!(serial.rejected + parallel.rejected, 0);
+        assert_eq!(&r[..23], &p[..23]);
+        assert_eq!(&r[..23], &q[..23]);
+        assert_eq!(serial.calls[0], u64::from(tick == 122));
+        for (total, n) in calls.iter_mut().zip(parallel.calls) {
+            *total += n;
+        }
+        assert!(direct.same_state(&packed) && direct.same_state(&two));
+        assert_eq!(direct.surface(), two.surface());
+    }
+    assert_eq!(calls, [1, 419, 540]);
+}
+
+#[test]
+fn failed_or_stale_compute_uses_the_packet_reference_and_counts_rejections() {
+    use voxel_core::destruction::deck_dispatch::{Backend, Dispatch, Kernel};
+    let mut control = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut probe = deck("mine:pine", true, Support::Loaded, false, false);
+    let mut wrong = |kind: Kernel, _: &[i32], n: usize| match kind {
+        Kernel::Fracture => None,
+        Kernel::Deposit => Some(vec![0; n - 1]),
+        Kernel::Water => Some(vec![7; n]),
+    };
+    for _ in 0..150 {
+        let mut checked = Dispatch::new(Backend::Compute(&mut wrong), true);
+        probe.step_with(&[], &mut checked).unwrap();
+        control.step(&[]).unwrap();
+        assert_eq!(checked.rejected as u64, checked.calls.iter().sum::<u64>());
+        assert!(probe.same_state(&control));
+    }
+}

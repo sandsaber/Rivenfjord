@@ -2,6 +2,7 @@
 //! The beam owns its physical identity, finish and damage across both crops.
 use super::{
     catalogue::Catalogue,
+    deck_dispatch::{Dispatch, Kernel},
     volume::{position, Blueprint, Mode, Volume},
 };
 use crate::math::{Box3i, Vector3i};
@@ -149,19 +150,41 @@ impl Beam {
         if !force_n.is_finite() || force_n < 0. {
             return Err("invalid load");
         }
+        self.apply_routed(force_n, gravity, None)
+    }
+
+    pub(super) fn apply_routed(
+        &mut self,
+        force_n: f64,
+        gravity: bool,
+        route: Option<&mut Dispatch<'_>>,
+    ) -> Result<bool, &'static str> {
         if !self.parts.is_empty() || force_n < self.capacity(gravity)?.failure_n {
             return Ok(false);
         }
-        self.split()?;
+        self.split(route)?;
         Ok(true)
     }
 
-    fn split(&mut self) -> Result<(), &'static str> {
+    fn split(&mut self, route: Option<&mut Dispatch<'_>>) -> Result<(), &'static str> {
         let mut halves = [Vec::new(), Vec::new()];
         let mid = self.bounds.position.x + self.bounds.size.x / 2;
-        for (i, &sample) in self.stock.field.iter().enumerate() {
-            if sample < 0 {
-                halves[usize::from(position(i, self.stock.size).x >= mid)].push(i as u32);
+        if let Some(worker) = route.filter(|r| r.routed()) {
+            let mut field = vec![self.stock.size.x, self.stock.size.y, mid];
+            field.extend(self.stock.field.iter().map(|&s| i32::from(s)));
+            let labels = worker
+                .run(Kernel::Fracture, field)
+                .ok_or("split dispatch failed")?;
+            for (i, label) in labels.into_iter().enumerate() {
+                if label != 0 {
+                    halves[(label - 1) as usize].push(i as u32);
+                }
+            }
+        } else {
+            for (i, &sample) in self.stock.field.iter().enumerate() {
+                if sample < 0 {
+                    halves[usize::from(position(i, self.stock.size).x >= mid)].push(i as u32);
+                }
             }
         }
         let mut left = self.bounds;
@@ -204,7 +227,7 @@ impl Beam {
         let mut beam = Self::new(base, pack, &s.key, s.axis)?;
         beam.set_condition(s.state)?;
         if s.deltas.len() == 2 {
-            beam.split()?;
+            beam.split(None)?;
         }
         for (expected, bytes) in beam.parts().iter().zip(&s.deltas) {
             let actual = expected.fork_delta(bytes)?;

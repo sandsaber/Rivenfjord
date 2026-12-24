@@ -92,6 +92,17 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### CPU and GPU dispatch
+
+The [dispatch test](../../research/rd04-5-dispatch/README.md) replays
+the wet pine deck through a direct CPU path, two CPU threads and a
+hardware compute device. Install the release extension and put
+`glslc` on PATH. From `rust/`, run
+`python3 scripts/physics/dispatch_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` to audit exact outputs and time the three main paths
+and the serial packet control. The runner compiles the shader into
+a disposable copy of the demo.
+
 ### Wet timber deck
 
 The [4.4 sluice](../../research/rd04-4-deck/README.md) compares a

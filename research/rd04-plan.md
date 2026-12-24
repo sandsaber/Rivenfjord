@@ -37,7 +37,8 @@ Keep it experimental and retain the reference paths.
 **Order of work.** The [engine rollout](rd04-rollout/README.md)
 and [hybrid room comparison](rd04-3a-hybrid/README.md) are complete.
 [4.4](rd04-4-deck/README.md) coupled timber, sediment and water.
-Next, compare CPU and GPU scheduling in 4.5. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
+[4.5](rd04-5-dispatch/README.md) compared three schedules for that
+scene. Next, test recovery during motion in 4.6. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
 The small Rust checks are complete. The numbered trials below remain open
 unless marked measured.
 
@@ -58,8 +59,8 @@ unless marked measured.
 | [Engine rollout · measured](rd04-rollout/README.md) | Which measured improvements can the engine select automatically? | Bound greedy mask and palette work, skip quiet dense beds and reuse mass sums. Preserve forced controls. |
 | [4.3a · measured](rd04-3a-hybrid/README.md) | Can prepared rooms still accept arbitrary cuts? | The hybrid opened the same passage with 1,920 expanded cells. Test live redistribution across changing joints separately. |
 | [4.4 · measured](rd04-4-deck/README.md) | Can fracture, rigid motion, grains and water exchange changes safely? | The game model balanced every ml and grain. Erosion and a separate bypass partially restored flow. Jolt motion remains outside the local checkpoint. |
-| 4.5 · next | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
-| 4.6 | Can a saved or remote world resume during an avalanche? | Compare joint deltas, edited blocks and replay from a snapshot. Restart mid-fall and verify damage, ownership, motion, flow and routes on rejoin. |
+| [4.5 · measured](rd04-5-dispatch/README.md) | Which jobs belong on the CPU or GPU? | Direct CPU execution won every paired replay against two threads and GPU readback. Test independent regions separately. |
+| 4.6 · next | Can a saved or remote world resume during an avalanche? | Compare joint deltas, edited blocks and replay from a snapshot. Restart mid-fall and verify damage, ownership, motion, flow and routes on rejoin. |
 | 4.7 | Does shared tracking improve the whole workload? | Replay the castle and mine on Mac, A16 and S26 Ultra. Compare reference, isolated changes, independent optimisations together and coordinated optimisations together. Report negative results too. |
 
 ## Adaptive selection in 4.3
@@ -137,8 +138,8 @@ the change in self-weight separately.
 The [wet deck](rd04-4-deck/README.md) records the first coupled
 fixture, [controls](rd04-4-deck/protocol.md) and current limits.
 Continue with the dense, sleeping and queued schedules as separate
-controls. Test worker ordering and device transfers in 4.5, then save
-and restore the rigid owners alongside the field in 4.6.
+controls. The [dispatch test](rd04-5-dispatch/README.md) covers worker
+ordering and transfers. Restore rigid owners alongside the field in 4.6.
 
 The [sand-slide sand rule](https://github.com/sandsaber/sand-slide/blob/060e7c0baae585ea9fcdffb73b99c46a6d3d503a/extension/elements/basic/sand.h)
 suggests a cheap local move. The [sand-spoon scheduler](https://github.com/sandsaber/sand-spoon/blob/bc5d387b037d7b3d9b058cbd1617810741e305aa/main/simulation/simulation.gd)

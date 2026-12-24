@@ -1,5 +1,6 @@
 //! Two connected basins with a common floor and a vertical, local-XY pane.
 //! Scan only after edits. Each strip is (bottom, width, height) in metres.
+use super::deck_dispatch::{Dispatch, Kernel};
 use super::volume::{index, Volume};
 use crate::math::{Vector3f, Vector3i};
 
@@ -119,7 +120,7 @@ pub fn grid_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<GridStep> {
-    solve(width, pitch, water, field, seconds, None, None).map(|(step, _)| step)
+    solve(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
 }
 
 /// Aligned 2x2 finite volumes over a dense input/output grid. Pass the
@@ -136,7 +137,16 @@ pub fn adaptive_grid_step(
     if detail.len() != water.len() || detail.iter().any(|&v| v > 2) {
         return None;
     }
-    solve(width, pitch, water, field, seconds, Some(detail), None)
+    solve(
+        width,
+        pitch,
+        water,
+        field,
+        seconds,
+        Some(detail),
+        None,
+        None,
+    )
 }
 
 /// Bed thickness is field[4*i+1]. The first fraction sets water storage
@@ -150,6 +160,18 @@ pub fn porous_step(
     seconds: f32,
     pores: &[[f32; 2]],
 ) -> Option<GridStep> {
+    porous_routed(width, pitch, water, field, seconds, pores, None)
+}
+
+pub(super) fn porous_routed(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+    pores: &[[f32; 2]],
+    route: Option<&mut Dispatch<'_>>,
+) -> Option<GridStep> {
     if pores.len() != water.len()
         || pores
             .iter()
@@ -157,13 +179,24 @@ pub fn porous_step(
     {
         return None;
     }
-    solve(width, pitch, water, field, seconds, None, Some(pores)).map(|(s, _)| s)
+    solve(
+        width,
+        pitch,
+        water,
+        field,
+        seconds,
+        None,
+        Some(pores),
+        route,
+    )
+    .map(|(s, _)| s)
 }
 
 fn height(depth: f32, bed: f32, void: f32) -> f32 {
     depth + (1. - void) * bed.min(depth / void)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn solve(
     width: usize,
     pitch: f32,
@@ -172,6 +205,7 @@ fn solve(
     seconds: f32,
     detail: Option<&[u8]>,
     pores_by_cell: Option<&[[f32; 2]]>,
+    route: Option<&mut Dispatch<'_>>,
 ) -> Option<(GridStep, Vec<u8>)> {
     let n = water.len();
     if !(1..=65536).contains(&n)
@@ -249,7 +283,16 @@ fn solve(
             }
         }
     }
-    let mut next = water.to_vec();
+    // The deck kernel uses signed 32-bit millilitres. Even with four
+    // incoming transfers the bound is well below i32::MAX.
+    let route = route.filter(|r| {
+        r.routed() && width == 32 && n == 512 && water.iter().all(|v| *v <= 50_000_000)
+    });
+    let mut next = if route.is_some() {
+        Vec::new()
+    } else {
+        water.to_vec()
+    };
     let mut state = field.to_vec();
     let mut flux = vec![0; 4 * n];
     for i in 0..n {
@@ -314,12 +357,25 @@ fn solve(
             } else {
                 -amount.min(limit)
             };
-            next[i] -= delta;
-            next[j] += delta;
+            if route.is_none() {
+                next[i] -= delta;
+                next[j] += delta;
+            }
             state[v] = velocity;
             flux[k + axis] = delta;
             flux[v] = (delta as f64 * f64::from(pores / open)).round() as i64;
         }
+    }
+    if let Some(worker) = route {
+        let mut packet = Vec::with_capacity(n * 3);
+        for (i, &ml) in water.iter().enumerate() {
+            packet.extend([ml as i32, flux[4 * i] as i32, flux[4 * i + 1] as i32]);
+        }
+        next = worker
+            .run(Kernel::Water, packet)?
+            .into_iter()
+            .map(i64::from)
+            .collect();
     }
     for i in blocks {
         distribute(i, width, &mut next, &mut state, &mut flux);

@@ -2,6 +2,7 @@
 //! pore water. Each grain belongs to the field, the sump or the excavation tally.
 use super::{
     catalogue::Catalogue,
+    deck_dispatch::{Backend, Dispatch, Kernel},
     flood,
     grains::{Grid, GRAVEL, ROCK, SAND},
     timber::{Beam, Condition},
@@ -114,7 +115,7 @@ impl State {
             forces: vec![],
         };
         for _ in 0..360 {
-            state.water_step()?;
+            state.water_step(None)?;
         }
         Some(state)
     }
@@ -123,8 +124,8 @@ impl State {
         (0..16).map(|z| self.surface[W * z + x]).sum::<f32>() / 16.
     }
 
-    fn water_step(&mut self) -> Option<[i64; 4]> {
-        let next = flood::porous_step(W, CELL, &self.water, &self.field, DT, &self.pores)?;
+    fn water_step(&mut self, route: Option<&mut Dispatch<'_>>) -> Option<[i64; 4]> {
+        let next = flood::porous_routed(W, CELL, &self.water, &self.field, DT, &self.pores, route)?;
         self.field = next.field;
         self.water = next.water;
         let mut totals = [0; 4];
@@ -151,15 +152,32 @@ impl State {
         (self.ledger == self.water.iter().sum::<i64>()).then_some(totals)
     }
 
-    fn deposit(&mut self) -> [i64; 2] {
+    fn deposit(&mut self, worker: &mut Dispatch<'_>) -> Option<[i64; 2]> {
         let mut total = [0; 2];
+        let packed = if worker.routed() {
+            let mut input = Vec::with_capacity(N * 16);
+            for i in 0..N {
+                for dz in 0..2 {
+                    for dx in 0..2 {
+                        input.extend(self.grid.column_words((i % W) * 2 + dx, (i / W) * 2 + dz));
+                    }
+                }
+            }
+            Some(worker.run(Kernel::Deposit, input)?)
+        } else {
+            None
+        };
         for i in 0..N {
             let mut n = [0; 2];
-            for dz in 0..2 {
-                for dx in 0..2 {
-                    let [s, g] = self.grid.deposit((i % W) * 2 + dx, (i / W) * 2 + dz);
-                    n[0] += i64::from(s);
-                    n[1] += i64::from(g);
+            if let Some(words) = &packed {
+                n = [i64::from(words[i] & 65535), i64::from(words[i] >> 16)];
+            } else {
+                for dz in 0..2 {
+                    for dx in 0..2 {
+                        let [s, g] = self.grid.deposit((i % W) * 2 + dx, (i / W) * 2 + dz);
+                        n[0] += i64::from(s);
+                        n[1] += i64::from(g);
+                    }
                 }
             }
             let count = n[0] + n[1];
@@ -169,7 +187,7 @@ impl State {
             total[0] += n[0];
             total[1] += n[1];
         }
-        total
+        Some(total)
     }
 
     fn clear_lane(&mut self) {
@@ -312,6 +330,12 @@ impl Deck {
     }
 
     pub fn step(&mut self, samples: &[f32]) -> Option<Vec<i64>> {
+        self.step_with(samples, &mut Dispatch::new(Backend::Direct, false))
+    }
+
+    /// The caller supplies one synchronous route per tick. The reference
+    /// keeps its original in-place loops and requires no packets.
+    pub fn step_with(&mut self, samples: &[f32], route: &mut Dispatch<'_>) -> Option<Vec<i64>> {
         let s = &mut self.state;
         if s.tick >= 540
             || (!samples.is_empty()
@@ -334,7 +358,7 @@ impl Deck {
         }
         let mut moved = 0;
         let mut visited = 0;
-        if s.broken == 0 && self.beam.apply_load(load, true).ok()? {
+        if s.broken == 0 && self.beam.apply_routed(load, true, Some(route)).ok()? {
             if self.beam.parts().len() != 2
                 || self.beam.parts().iter().any(|p| p.solid_count() != 64)
             {
@@ -358,10 +382,14 @@ impl Deck {
             drift = s.transport();
         }
         let gather = Instant::now();
-        let deposited = if s.broken != 0 { s.deposit() } else { [0, 0] };
+        let deposited = if s.broken != 0 {
+            s.deposit(route)?
+        } else {
+            [0, 0]
+        };
         let regroup = gather.elapsed().as_nanos();
         s.immerse(samples)?;
-        let [inlet, outlet, flux, pore] = s.water_step()?;
+        let [inlet, outlet, flux, pore] = s.water_step(Some(route))?;
         let head = s.mean(9) - s.mean(19);
         // Accumulate excess head only on a real deposit. Reinforcement
         // pins its surface against erosion but still permits seepage.

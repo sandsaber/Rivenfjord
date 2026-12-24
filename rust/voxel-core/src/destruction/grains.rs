@@ -277,6 +277,16 @@ impl Grid {
         out
     }
 
+    pub(super) fn column_words(&self, x: usize, z: usize) -> [i32; 4] {
+        let c = self.cells[z * self.side + x];
+        [
+            c.sand as i32,
+            (c.sand >> 32) as i32,
+            c.gravel as i32,
+            (c.gravel >> 32) as i32,
+        ]
+    }
+
     /// Only bottom-connected deposits displace water in the column model.
     pub(super) fn deposit(&self, x: usize, z: usize) -> [u32; 2] {
         let c = self.cells[z * self.side + x];

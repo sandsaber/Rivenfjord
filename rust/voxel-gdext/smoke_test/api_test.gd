@@ -149,6 +149,9 @@ func _ready() -> void:
 	var wet_deck := RivenWetDeck.new()
 	_ok(wet_deck.step(PackedFloat32Array()).is_empty() and not wet_deck.restore()
 		and wet_deck.particles().is_empty(),"Reject unconfigured wet deck and absent checkpoint")
+	_ok(wet_deck.start_helper() and wet_deck.dispatch_step(PackedFloat32Array(),1,Callable(),false).is_empty()
+		and wet_deck.dispatch_step(PackedFloat32Array(),2,Callable(),true).is_empty(),
+		"Deck helper starts and rejects missing inputs")
 	var grains := RivenGrains.new()
 	_ok(grains.release_pile(16,12,true,1,1,1,2) and grains.step()[0]==0
 		and grains.step()[2]==0 and grains.set_rock(Vector3i(7,2,7),Vector3i.ONE,false)

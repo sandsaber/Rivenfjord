@@ -41,7 +41,10 @@ covers greedy meshes, dry grains, palette changes and repeated mass queries.
 [4.3a](research/rd04-3a-hybrid/README.md) opened and repaired a doorway
 by expanding one bearing. The load controls stayed separate.
 [4.4](research/rd04-4-deck/README.md) coupled a failing deck, wet deposits
-and a water grid. Compare CPU and GPU scheduling next. Keep the
+and a water grid. [4.5](research/rd04-5-dispatch/README.md) kept the
+small synchronous jobs on the CPU after checking two threads and
+hardware compute. Next, restore rigid owners and the grid in 4.6.
+Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end. Streamed mine edits and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and
 engine bindings come later.

@@ -133,10 +133,12 @@ Runs the coupled timber, sediment and water experiment.
 - `bed() -> PackedFloat32Array`
 - `capture() -> bool`
 - `configure(source: RivenVolume, json: String, key: String, wet: bool, support: int, braced: bool, active: bool) -> bool`
+- `dispatch_step(samples: PackedFloat32Array, mode: int, compute: Callable, audit: bool) -> PackedInt64Array`
 - `forces() -> PackedFloat32Array`
 - `particles() -> PackedInt32Array`
 - `restore() -> bool`
 - `same_state(other: RivenWetDeck) -> bool`
+- `start_helper() -> bool`
 - `step(samples: PackedFloat32Array) -> PackedInt64Array`
 - `surface() -> PackedFloat32Array`
 

@@ -25,7 +25,8 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | [R&D 4.3](rd04-3-selection/README.md) | The basic model beat full traversal on A16 but lost to fixed local updates in all 12 groups. | Keep the selector opt-in. Screen other consumers separately. |
 | [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in 4.6. |
-| [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Measure the full CPU/GPU path with the same transfers. Restore moving bodies and rejoin in 4.6. |
+| [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Restore moving bodies and rejoin in 4.6. |
+| [R&D 4.5](rd04-5-dispatch/README.md) | The direct CPU path beat a persistent helper and synchronous GPU dispatch on the 4.4 scene. Batching independent inputs reduced cost per snapshot. | Test genuinely independent wet regions or resident output before changing scheduling. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
@@ -34,10 +35,10 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-Next, use the [wet deck](rd04-4-deck/README.md) in 4.5 to compare
-one worker, multiple workers and GPU compute. Count staging, fences,
-readback and render submission. Reserve 4.6 for recovery and 4.7 for
-the combined comparison.
+Next, restart the [wet deck](rd04-4-deck/README.md) mid-fall in 4.6.
+Restore rigid owners and pending exchanges alongside the field.
+Compare a reconnecting client with continuous authority. Reserve
+4.7 for the combined comparison.
 
 ### 1. Structural failure beyond the last support
 

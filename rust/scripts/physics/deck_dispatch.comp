@@ -1,0 +1,43 @@
+#version 450
+// A single local device queue. Output zero carries the submission ticket.
+layout(local_size_x = 64) in;
+layout(set=0, binding=0, std430) readonly buffer Source { int cells[]; };
+layout(set=0, binding=1, std430) writeonly buffer Target { int results[]; };
+layout(push_constant, std430) uniform Params { uvec4 config; };
+
+uint bottom_run(uint filled) {
+    return filled & ~(filled + 1u);
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= config.y) return;
+    if (i == 0u) results[0] = int(config.z);
+    if (config.x == 0u) {
+        uint x = (i / uint(cells[1])) % uint(cells[0]);
+        results[i+1u] = cells[3u+i] < 0 ? (x < uint(cells[2]) ? 1 : 2) : 0;
+    } else if (config.x == 1u) {
+        // Four vertical columns per coarse cell. Two 32-bit words per
+        // material keep this path portable to devices without shaderInt64.
+        uint sand = 0u, gravel = 0u;
+        for (uint j = 0u; j < 4u; j++) {
+            uint k = i*16u + j*4u;
+            uvec2 s = uvec2(cells[k], cells[k+1u]);
+            uvec2 g = uvec2(cells[k+2u], cells[k+3u]);
+            uvec2 f = s | g;
+            uvec2 mask = uvec2(bottom_run(f.x), f.x == 0xffffffffu ? bottom_run(f.y) : 0u);
+            ivec2 counts = bitCount(s & mask);
+            sand += uint(counts.x + counts.y);
+            counts = bitCount(g & mask);
+            gravel += uint(counts.x + counts.y);
+        }
+        results[i+1u] = int(sand | (gravel << 16u));
+    } else {
+        // Fluxes are oriented +X and +Z. Never read across a row or deck.
+        uint k = 3u*i;
+        int ml = cells[k] - cells[k+1u] - cells[k+2u];
+        if ((i % 32u) != 0u) ml += cells[k-2u];
+        if ((i % 512u) >= 32u) ml += cells[k-94u];
+        results[i+1u] = ml;
+    }
+}
