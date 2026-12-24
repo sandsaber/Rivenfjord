@@ -38,11 +38,18 @@ var clear := 0
 var bypass := 0
 var obstructed := 0
 var error := false
+var adaptive_grid := false
+var detail := PackedByteArray()
+var grid_us := 0
+var _body_cells := PackedInt32Array()
+var _fall_zone := false
+var _jet_zone := false
 
 
 func build(works: Works) -> void:
 	lake = works.pool
 	water.resize(WIDTH*LENGTH)
+	detail.resize(water.size())
 	field.resize(water.size()*4)
 	for z in LENGTH:
 		for x in WIDTH:
@@ -269,6 +276,30 @@ func _inlet(dt: float) -> void:
 	spray.emitting = spray.visible
 
 
+func pin_body_samples(samples: PackedFloat32Array) -> void:
+	for k in range(0,samples.size(),10):
+		var i := floori(samples[k+2]/STEP)*WIDTH+floori(samples[k]/STEP)
+		if i>=0 and i<detail.size() and detail[i]!=1:
+			detail[i] = 1
+			_body_cells.append(i)
+
+
+func _sources() -> void:
+	# Keep the landing zones fine until the last splash returns.
+	var jet := not seal.rows.is_empty() or hybrid.flying[0]>0
+	var falls := hybrid.sluice or hybrid.flying[1]>0
+	if _jet_zone!=jet:
+		_jet_zone = jet
+		for z in 12:
+			for x in range(2,12):
+				detail[z*WIDTH+x] = int(jet)
+	if _fall_zone!=falls:
+		_fall_zone = falls
+		for z in range(12,20):
+			for x in range(12,30):
+				detail[z*WIDTH+x] = int(falls)
+
+
 func advance(dt: float) -> void:
 	cooldown = maxf(0.,cooldown-dt)
 	if error or (seal.rows.is_empty() and not hybrid.sluice and hybrid.diverted==0):
@@ -277,10 +308,23 @@ func advance(dt: float) -> void:
 		_rubble()
 	hybrid.spill(self,dt)
 	_inlet(dt)
+	if adaptive_grid:
+		for i in _body_cells:
+			detail[i] = 0
+		_body_cells.clear()
+		_sources()
 	if rack.mode!="baseline":
 		rack.before_step(self,dt)
 	hybrid.advance(self,dt)
-	var next := RivenVolume.water_grid_step(WIDTH,STEP,water,field,dt)
+	var start := Time.get_ticks_usec()
+	var next: Dictionary
+	if adaptive_grid:
+		next = RivenVolume.water_adaptive_grid_step(WIDTH,STEP,water,field,dt,detail)
+		if not next.is_empty():
+			detail = next.detail
+	else:
+		next = RivenVolume.water_grid_step(WIDTH,STEP,water,field,dt)
+	grid_us = Time.get_ticks_usec()-start
 	if next.is_empty():
 		error = true
 		return

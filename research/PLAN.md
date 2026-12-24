@@ -1,0 +1,88 @@
+# Research plan
+
+The [experiment log](README.md) records completed runs. The
+[roadmap](../ROADMAP.md) covers the whole engine. This page tracks
+which questions the evidence answers and which experiments still need
+to run. The order below is a proposal. Public release remains on hold.
+
+## Current checkpoint
+
+| Work | Evidence | Still open |
+| --- | --- | --- |
+| R&D 1 through 1.12 | [Support repair](rd01-support/README.md), [surface search](rd01-3-surface/README.md), [shared boxes](rd01-4-blocks/README.md), [scheduling](rd01-11a-probes/README.md) and [city recovery](rd01-12-city/README.md) have individual measurements. | Does restored motion change cover, access or damage? Does coordinating the individual algorithms help? |
+| R&D 2 through 2.3 | [Grouped debris](rd02-2-groups/README.md) reduced updates. The [city test](rd02-3-city/README.md) kept local effects separate from authoritative damage. | Frame-time gains did not repeat. Isolate preparation, regrouping and the cost of a second hit. |
+| Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | Test an animated miner, cart, moving lights and a collapse together. Keep destination policy in the application. |
+| R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability after edits. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. | Show that a player can dig through a streamed boundary, alter an escape route, leave and return. |
+| Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
+| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, literature review and independent reproduction are outstanding. |
+
+## Proposed sequence
+
+### 1. Structural failure beyond the last support
+
+Resume [the open work after 11.3](../rust/docs/DESTRUCTION_PLAN.md#after-113).
+Keep the same room mass and test each of the four possible last walls.
+Compare the existing last-support rule with joint capacity under centred
+and off-centre loads. Repeat with a damaged and a repaired bearing.
+Measure the failure load, time, detached mass, doorway clearance and
+outcome after restoring a partially detached room. Test overlapping
+cuts and impacts on moving supports separately.
+
+### 2. A changing mine across streamed blocks
+
+1. Replay the same pick stroke inside a block and across a boundary.
+   Follow the edit through meshing, collision, support and passability.
+   Record the time until a player and a loaded cart can use the opening.
+2. Mine around a pillar, then remove it. Compare roof loss, drill a
+   bypass around rubble and check the upper gallery stays separate until
+   the final layer breaks. Derive water connections from edited rock.
+   The current water grid represents one surface per column.
+3. Save during a second collapse with water in flight. Unload the area,
+   restart and rejoin. Compare viable routes, water in every reservoir,
+   blocked drains, object ownership and damage with an uninterrupted run.
+4. Add the miner, cart, headlamp shadows and moving machinery one at a
+   time. Measure setup and frame tails separately on all three devices.
+
+### 3. Shared change tracking across the engine
+
+Start with a common edit trace and region revisions. Keep separate rules
+for visual coverage, structural connectivity, rigid motion and hydraulic
+connectivity. A change to one does not prove a change to the others.
+
+Run the [paper experiment](adaptive-grouping.md) on both the castle and
+the mine. Compare the detailed reference, each optimisation alone,
+all four independent and all four coordinated. Vary active area while
+holding total volume fixed, then reverse that relationship. Include
+quiet periods, rapid repeated damage and recovery. Set error limits
+before timing. Report where the simpler algorithm wins.
+
+### Parallel questions to retain
+
+- **Water and pressure.** Compare changed columns with a full wall scan
+  at 1, 100 and 1,000 openings using the [flow study](../rust/docs/VOXEL_FLOW_STUDY.md#next-voxel-experiment).
+  Test connected cellars, reverse flow and a blocked drain. For the grid,
+  measure cached classification and avoiding dense output separately.
+- **Network and recovery.** Compare [panel deltas](../rust/docs/AFTER_THE_HARBOUR.md#5-measure-a-panel-aligned-delta)
+  after a skipped update, late join and layout change. Keep the existing
+  keyframe as a control. Evaluate the gameplay impact of pose divergence.
+- **Mobile cost.** Keep [first motion and repeated impacts](../rust/docs/DESTRUCTION_PLAN.md#deferred-mobile-investigations)
+  separate from GPU preparation and sustained frame cost. Measure cache
+  state, temperature and power mode when comparing runs.
+- **Prior work.** Extend the [engine comparison](../rust/docs/CPP_ENGINE_STUDY.md)
+  to non-voxel approaches where useful. Record prior art, differences
+  and failed comparisons before making a claim of novelty.
+
+## Later integration
+
+Demonstrate loading, rendering, editing, collision updates and restore
+in a separate application without Godot. Keep the [C ABI, C++ host,
+Unreal, Unity and Bevy work](../ROADMAP.md#final-integration-work--other-engines)
+at the end. [Godot compatibility](../rust/docs/API_COMPATIBILITY_PLAN.md)
+has its own plan and numbering.
+
+## Updating the plan
+
+After a study, add the reproducible command and outcome to its report,
+link it from the experiment log and update the relevant open question
+here. Record which settings changed by default, which stayed optional
+and what would overturn the decision. Keep captures and device logs local.

@@ -16,6 +16,16 @@ a seeded coast and editable buildings. See the [feature matrix](doc/source/statu
 for integration limits and the [migration report](REPORT.md) for the original
 C++ comparison.
 
+## Research status
+
+The [research plan](research/PLAN.md) tracks completed studies, negative
+results and proposed experiments. The latest mine test covers adaptive
+water resolution. The next proposed structural test returns to joint
+capacity after stage 11.3. Streamed mine edits and recovery are still
+open, as is the combined experiment across geometry, rigid motion,
+fracture and water. The standalone host and engine bindings come later.
+Public release remains on hold.
+
 ## Shattered Coast
 
 Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
@@ -285,6 +295,13 @@ one spillway and three simultaneous falls. Updating only live instances
 cut the requested particle buffer bytes by 54–56% over the route.
 Frame rates changed by less than one FPS. Profile the remaining grid
 and texture work before increasing the particle budget.
+
+The [adaptive water grid](research/water-grid/README.md) merges calm
+2×2 patches and restores fine cells near inlets, rubble and wet fronts.
+The dense buffers and per-step classification still cost CPU time.
+Keep the uniform grid as the default. The slowdown persisted on a
+still 256×256 pool. Test reusing unchanged regions and avoiding dense
+reconstruction separately.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)

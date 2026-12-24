@@ -15,7 +15,14 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Active work · 23 December 2026
+### Active work · 24 December 2026
+
+The [research plan](../../research/PLAN.md) records the handoff from
+the local mine and water studies. The [adaptive grid](../../research/water-grid/README.md)
+remains optional after the CPU comparison. The last completed numbered
+destruction stage is 11.3. The next proposed comparison varies the
+capacity and position of the final support. Streamed mine recovery
+and coordinated grouping across subsystems have not been tested.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

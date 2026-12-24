@@ -119,6 +119,34 @@ pub fn grid_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<GridStep> {
+    solve(width, pitch, water, field, seconds, None).map(|(step, _)| step)
+}
+
+/// Aligned 2x2 finite volumes over a dense input/output grid. Pass the
+/// returned map back on the next step. 0 is fine, 1 pins a cell to fine
+/// resolution and 2 marks a previously merged cell for hysteresis.
+pub fn adaptive_grid_step(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+    detail: &[u8],
+) -> Option<(GridStep, Vec<u8>)> {
+    if detail.len() != water.len() || detail.iter().any(|&v| v > 2) {
+        return None;
+    }
+    solve(width, pitch, water, field, seconds, Some(detail))
+}
+
+fn solve(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+    detail: Option<&[u8]>,
+) -> Option<(GridStep, Vec<u8>)> {
     let n = water.len();
     if !(1..=65536).contains(&n)
         || width == 0
@@ -145,12 +173,65 @@ pub fn grid_step(
         }
         surface[k] = f[0] + ml as f32 / area_ml;
     }
+    let mut layout = Vec::new();
+    let mut blocks = Vec::new();
+    if let Some(previous) = detail {
+        layout = previous.iter().map(|&v| v & 1).collect();
+        let height = n / width;
+        // A one-cell ring protects walls, crests, inflows and wet fronts.
+        for z in (2..height.saturating_sub(2)).step_by(2) {
+            for x in (2..width.saturating_sub(2)).step_by(2) {
+                let i = z * width + x;
+                let cells = [i, i + 1, i + width, i + width + 1];
+                let keep = previous[i] == 2;
+                let speed = if keep { 0.30 } else { 0.20 };
+                let tolerance = if keep { 0.008 } else { 0.004 };
+                let bed = field[4 * i];
+                let quiet = |j: usize| {
+                    let k = 4 * j;
+                    previous[j] != 1
+                        && field[k] == bed
+                        && field[k + 1] == 0.
+                        && water[j] as f32 >= 0.03 * area_ml
+                        && (water[j] - water[i]).abs() as f32 <= tolerance * area_ml
+                        && field[k + 2].abs().max(field[k + 3].abs()) <= speed
+                };
+                if !cells.into_iter().all(quiet)
+                    || ![
+                        i - width,
+                        i - width + 1,
+                        i - 1,
+                        i + 2,
+                        i + width - 1,
+                        i + width + 2,
+                        i + 2 * width,
+                        i + 2 * width + 1,
+                    ]
+                    .into_iter()
+                    .all(quiet)
+                {
+                    continue;
+                }
+                let volume = cells.iter().map(|&j| water[j]).sum::<i64>();
+                let level = bed + volume as f32 / (4. * area_ml);
+                for j in cells {
+                    surface[4 * j] = level;
+                    layout[j] = 2;
+                }
+                blocks.push(i);
+            }
+        }
+    }
     let mut next = water.to_vec();
     let mut state = field.to_vec();
     let mut flux = vec![0; 4 * n];
     for i in 0..n {
         let k = 4 * i;
+        let coarse = !layout.is_empty() && layout[i] == 2;
         for (axis, j) in [(0, i + 1), (1, i + width)] {
+            if coarse && (if axis == 0 { i % width } else { i / width }).is_multiple_of(2) {
+                continue;
+            }
             let v = k + 2 + axis;
             state[v] = 0.;
             if j >= n
@@ -163,7 +244,15 @@ pub fn grid_step(
             let sill = field[k].max(field[4 * j]);
             let a = surface[k].max(sill);
             let b = surface[4 * j].max(sill);
-            let velocity = ((field[v] + 9.81 * seconds / pitch * (a - b)) / (1. + 0.58 * seconds))
+            // Perimeter segments retain fine width. The pressure
+            // gradient uses the distance between volume centres.
+            let distance = if layout.is_empty() {
+                pitch
+            } else {
+                pitch * (1. + 0.5 * (u8::from(coarse) + u8::from(layout[j] == 2)) as f32)
+            };
+            let velocity = ((field[v] + 9.81 * seconds / distance * (a - b))
+                / (1. + 0.58 * seconds))
                 .clamp(-8., 8.);
             let (src, head) = if velocity >= 0. {
                 (i, a - sill)
@@ -193,6 +282,9 @@ pub fn grid_step(
             flux[v] = (delta as f64 * f64::from(pores / open)).round() as i64;
         }
     }
+    for i in blocks {
+        distribute(i, width, &mut next, &mut state, &mut flux);
+    }
     for (i, &ml) in next.iter().enumerate() {
         let k = 4 * i;
         let depth = ml as f32 / area_ml;
@@ -201,17 +293,135 @@ pub fn grid_step(
         surface[k + 2] = state[k + 2];
         surface[k + 3] = state[k + 3];
     }
-    Some(GridStep {
-        water: next,
-        field: state,
-        flux,
-        surface,
-    })
+    Some((
+        GridStep {
+            water: next,
+            field: state,
+            flux,
+            surface,
+        },
+        layout,
+    ))
+}
+
+// Export the shared volume at fine resolution for debris, rendering and
+// probes. Reconstruct the four internal transfers so that any section,
+// even one bisecting a block, accounts for every ml of redistribution.
+fn distribute(i: usize, w: usize, next: &mut [i64], field: &mut [f32], flux: &mut [i64]) {
+    let cells = [i, i + 1, i + w, i + w + 1];
+    let sum = cells.iter().map(|&j| next[j]).sum::<i64>();
+    let mut excess = [0; 4];
+    for (k, j) in cells.into_iter().enumerate() {
+        let share = sum / 4 + i64::from((k as i64) < sum % 4);
+        excess[k] = next[j] - share;
+        next[j] = share;
+    }
+    // Continuity fixes three degrees of freedom. Choose the last to
+    // minimise squared departures from the interpolated perimeter flow.
+    let mut predicted = [0; 4];
+    for (k, (j, axis, stride)) in [(i, 0, 1), (i + w, 0, 1), (i, 1, w), (i + 1, 1, w)]
+        .into_iter()
+        .enumerate()
+    {
+        let face = 4 * j + axis;
+        let offset = 4 * stride;
+        field[face + 2] = 0.5 * (field[face + 2 - offset] + field[face + 2 + offset]);
+        predicted[k] = (flux[face - offset] + flux[face + offset]) / 2;
+    }
+    let [a, b, c, _] = excess;
+    let [top, bottom, left, right] = predicted;
+    let u = (top + a + c - bottom + a - left + right - b) / 4;
+    flux[4 * i] = u;
+    flux[4 * (i + w)] = a + c - u;
+    flux[4 * i + 1] = a - u;
+    flux[4 * (i + 1) + 1] = b + u;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_channel_refines_and_rejoins_without_hidden_section_transfers() {
+        let w = 12;
+        let n = 8 * w;
+        let mut water = vec![100_000; n];
+        let mut field = vec![0.; n * 4];
+        let mut detail = vec![0; n];
+        let mut refined = false;
+        let mut rejoined = false;
+        let mut crossed = [false; 2];
+        for t in 0..1200 {
+            if t == 1 {
+                for row in water.chunks_exact_mut(w) {
+                    row[0] += 50000;
+                    row[w - 1] -= 50000;
+                }
+            }
+            let (r, map) = adaptive_grid_step(w, 0.5, &water, &field, 1. / 60., &detail).unwrap();
+            let middle = 2 * w + 4;
+            if t == 0 {
+                assert_eq!(map[middle], 2);
+                assert_eq!(water, r.water);
+            } else if map[middle] == 0 {
+                refined = true;
+            } else if refined {
+                rejoined = true;
+            }
+            for (k, x) in [4, 5].into_iter().enumerate() {
+                let sent = (0..8).map(|z| r.flux[4 * (z * w + x)]).sum::<i64>();
+                let gained = (0..n)
+                    .filter(|i| i % w > x)
+                    .map(|i| r.water[i] - water[i])
+                    .sum::<i64>();
+                assert_eq!(sent, gained);
+                crossed[k] |= sent != 0 && map[2 * w + x] == 2;
+            }
+            for (i, &before) in water.iter().enumerate() {
+                let mut net = -r.flux[4 * i] - r.flux[4 * i + 1];
+                if i % w > 0 {
+                    net += r.flux[4 * (i - 1)];
+                }
+                if i >= w {
+                    net += r.flux[4 * (i - w) + 1];
+                }
+                assert_eq!(before + net, r.water[i]);
+                assert!(r.water[i] >= 0);
+            }
+            assert_eq!(r.water.iter().sum::<i64>(), n as i64 * 100_000);
+            water = r.water;
+            field = r.field;
+            detail = map;
+        }
+        assert!(refined && rejoined && crossed == [true, true]);
+    }
+
+    #[test]
+    fn obstacles_dry_front_and_pins_break_a_previously_calm_patch() {
+        let mut water = [100_001; 49];
+        let mut field = [0.; 196];
+        let mut hints = [2; 49];
+        let sample = |w: &[i64], f: &[f32], h: &[u8]| {
+            adaptive_grid_step(7, 0.5, w, f, 0.02, h).unwrap().1[16]
+        };
+        assert_eq!(sample(&water, &field, &hints), 2);
+        for channel in 0..4 {
+            field[4 * 15 + channel] = 0.5;
+            assert_eq!(sample(&water, &field, &hints), 0);
+            field[4 * 15 + channel] = 0.;
+        }
+        water[15] = 0;
+        assert_eq!(sample(&water, &field, &hints), 0);
+        field[4 * 15] = -1.;
+        assert_eq!(sample(&water, &field, &hints), 0);
+        field[4 * 15] = 0.;
+        water[15] = 100_001;
+        hints[17] = 1;
+        assert_eq!(sample(&water, &field, &hints), 0);
+        hints[17] = 3;
+        assert!(adaptive_grid_step(7, 0.5, &water, &field, 0.02, &hints).is_none());
+        assert!(adaptive_grid_step(7, 0.5, &water, &field, 0.02, &hints[..48]).is_none());
+    }
 
     #[test]
     fn wet_front_respects_walls_row_ends_and_sills() {

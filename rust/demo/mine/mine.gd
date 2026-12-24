@@ -123,6 +123,8 @@ func _setup() -> bool:
 		drain.hybrid.enabled = false
 	if "--fixed-water" in OS.get_cmdline_user_args():
 		drain.hybrid.adaptive = false
+	if "--adaptive-grid" in OS.get_cmdline_user_args():
+		drain.adaptive_grid = true
 	if "--three-falls" in OS.get_cmdline_user_args():
 		drain.hybrid.triple = true
 	if "--full-upload" in OS.get_cmdline_user_args():
@@ -292,6 +294,8 @@ func _mine_input(delta: float) -> void:
 				readout.text = "Spillway  %s    /    Depth %.2f m" % ["Open" if drain.hybrid.sluice else "Closed",depth]
 			if drain.hybrid.enabled:
 				readout.text += "    /    %d drops" % (drain.hybrid.particles.size()/8)
+			if drain.adaptive_grid:
+				readout.text += "\nAdaptive grid    /    %d one-metre cells" % (drain.detail.count(2)/4)
 			readout.modulate = Color("7de4ee")
 	strike_requested = false
 

@@ -1259,14 +1259,44 @@ impl RivenVolumeGD {
         field: PackedFloat32Array,
         seconds: f32,
     ) -> VarDictionary {
-        let mut out = VarDictionary::new();
-        if let Some(step) = voxel_core::destruction::flood::grid_step(
+        let step = voxel_core::destruction::flood::grid_step(
             width as usize,
             pitch,
             water.as_slice(),
             field.as_slice(),
             seconds,
-        ) {
+        );
+        Self::water_result(step)
+    }
+
+    /// Advance the same grid with optional 2x2 pooling and pinned cells.
+    #[func]
+    fn water_adaptive_grid_step(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        field: PackedFloat32Array,
+        seconds: f32,
+        detail: PackedByteArray,
+    ) -> VarDictionary {
+        let Some((step, layout)) = voxel_core::destruction::flood::adaptive_grid_step(
+            width as usize,
+            pitch,
+            water.as_slice(),
+            field.as_slice(),
+            seconds,
+            detail.as_slice(),
+        ) else {
+            return VarDictionary::new();
+        };
+        let mut out = Self::water_result(Some(step));
+        out.set("detail", &PackedByteArray::from(layout.as_slice()));
+        out
+    }
+
+    fn water_result(step: Option<voxel_core::destruction::flood::GridStep>) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if let Some(step) = step {
             out.set("water", &PackedInt64Array::from(step.water.as_slice()));
             out.set("field", &PackedFloat32Array::from(step.field.as_slice()));
             out.set("flux", &PackedInt64Array::from(step.flux.as_slice()));

@@ -49,5 +49,17 @@ break-even workloads even if a simpler implementation wins.
 operation with little change to total cost. [Group motion](rd02-2-groups/README.md)
 tests the same risk for GPU debris. [Mine routes](rd03-mine/README.md)
 tests how one local edit changes connectivity elsewhere. These studies
-do not establish the combined hypothesis. A literature review and
-independent reproduction should precede any claim of novelty.
+do not establish the combined hypothesis.
+
+[Water parcels](adaptive-water/README.md) reduced live counts and
+[active uploads](water-transfers/README.md) reduced submitted bytes.
+The [adaptive grid](water-grid/README.md) preserved arrival time but
+increased CPU cost even on a large still pool. Keep the uniform grid
+in the reference. Charge classification, redistribution and conversion
+back to host arrays to the coordinated run as well as the independent
+one. Compare the cost of sharing change information separately from
+the effect of grouping itself.
+
+The [research plan](PLAN.md) tracks prerequisite scenarios. The combined
+comparison is still pending. A literature review and independent
+reproduction should precede any claim of novelty.

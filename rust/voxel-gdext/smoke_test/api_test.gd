@@ -41,6 +41,19 @@ func _ready() -> void:
 		and water_grid.surface[5]>0., "Pore transfer debits and credits the same volume")
 	_ok(RivenVolume.water_grid_step(0,1.,PackedInt64Array(),PackedFloat32Array(),1./60.).is_empty(),
 		"Invalid water grid is rejected")
+	var pool := PackedInt64Array()
+	pool.resize(36)
+	pool.fill(100000)
+	var bed := PackedFloat32Array()
+	bed.resize(144)
+	var detail := PackedByteArray()
+	detail.resize(36)
+	var calm := RivenVolume.water_adaptive_grid_step(6,.5,pool,bed,1./60.,detail)
+	_ok(not calm.is_empty() and calm.detail.count(2)==4 and calm.water==pool,
+		"Four calm cells share a volume without changing lake depth")
+	detail[14] = 1
+	var pinned := RivenVolume.water_adaptive_grid_step(6,.5,pool,bed,1./60.,detail)
+	_ok(not pinned.is_empty() and pinned.detail==detail,"A pinned inlet stays fine")
 	var drift := RivenVolume.water_debris_forces(1,1.,PackedInt64Array([1000000]),
 		PackedFloat32Array([0,0,0,2]),PackedFloat32Array([.5,1,.5,0,0,0,.4,.5,1,100]),1./60.)
 	_ok(not drift.is_empty() and drift.forces[2]>0 and drift.field[3]<2

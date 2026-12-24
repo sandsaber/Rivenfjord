@@ -84,6 +84,14 @@ and press G. The three gates share the lake and particle pool. G closes
 them together. Add `--full-upload` to compare writing the whole particle
 buffer against [updating the active range](../../research/water-transfers/README.md).
 
+To compare grid resolution, add `--adaptive-grid` to the launch command.
+For example, from `rust/` run
+`bash demo/start.sh res://mine/mine.tscn -- --flood --three-falls --adaptive-grid`.
+Press G to open the spillways and G again to let the channel settle.
+Watch the one-metre cell count, then press F and breach the lake wall.
+The [grid experiment](../../research/water-grid/README.md) includes the
+resolution maps and CPU costs. The default grid retains 0.5 m cells.
+
 ### Mining gold
 
 Follow the upper vein past the broken track and cross the timber bridge

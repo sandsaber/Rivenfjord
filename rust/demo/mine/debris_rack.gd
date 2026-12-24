@@ -166,6 +166,8 @@ func _forces(drain, dt: float) -> void:
 		drain.error = true
 		return
 	drain.field = result.field
+	if drain.adaptive_grid:
+		drain.pin_body_samples(_samples)
 	drain.hybrid.wake(drain,_samples)
 	var forces: PackedFloat32Array = result.forces
 	for i in _targets.size():
