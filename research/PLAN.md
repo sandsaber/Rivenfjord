@@ -28,7 +28,8 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Check the same conditions during contact and in a streamed mine. |
 | [R&D 4.5](rd04-5-dispatch/README.md) | The direct CPU path beat a persistent helper and synchronous GPU dispatch on the 4.4 scene. Batching independent inputs reduced cost per snapshot. | Test genuinely independent wet regions or resident output before changing scheduling. |
 | [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
-| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
+| [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Measure transient coordination and repeat with continuous bodies, wet sediment and streamed edits. |
+| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
 
@@ -36,10 +37,10 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-Next, run the [combined comparison](adaptive-grouping.md) in 4.7.
-Compare the reference, isolated changes, independent optimisations
-together and coordinated updates on both the castle and mine.
-Keep recovery and material balance checks in each arm.
+For 4.7a, compare a transient change set with independent readers
+and a retained journal. Charge allocation and dependency checks.
+The [4.7 traces](rd04-7-grouping/README.md) provide the controls.
+Keep the recovery and water balance checks in each arm.
 
 ### 1. Structural failure beyond the last support
 
@@ -70,12 +71,11 @@ Start with a common edit trace and region revisions. Keep separate rules
 for visual coverage, structural connectivity, rigid motion and hydraulic
 connectivity. A change to one does not prove a change to the others.
 
-Run the [paper experiment](adaptive-grouping.md) on both the castle and
-the mine. Compare the detailed reference, each optimisation alone,
-all four independent and all four coordinated. Vary active area while
-holding total volume fixed, then reverse that relationship. Include
-quiet periods, rapid repeated damage and recovery. Set error limits
-before timing. Report where the simpler algorithm wins.
+The [first comparison](rd04-7-grouping/README.md) varied block count
+and spread. For the [paper experiment](adaptive-grouping.md), extend
+the same controls to Jolt, granular transport, longer quiet periods,
+edits during streaming and a fresh-process restart. Keep the cost
+of delayed readers separate from synchronous work.
 
 ### Parallel questions to retain
 

@@ -207,6 +207,10 @@ Records atomic palette edits and checks the region revisions read by pending job
 - `accept(slot: int, token: int) -> bool`
 - `apply_palette(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
 - `apply_untracked(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
+- `coupled_instances() -> PackedFloat32Array`
+- `coupled_matches(other: RivenEditJournal) -> bool`
+- `coupled_reset(side: int, gate: int, cells: PackedByteArray) -> bool`
+- `coupled_step(expected: int, edits: PackedInt32Array, arm: int, reload: bool) -> PackedInt64Array`
 - `floor_support(buffer: VoxelBuffer) -> PackedInt32Array`
 - `plan_patch(slot: int, cursor: int, origin: Vector3i, size: Vector3i) -> PackedInt64Array`
 - `request(slot: int, regions: PackedInt32Array) -> int`

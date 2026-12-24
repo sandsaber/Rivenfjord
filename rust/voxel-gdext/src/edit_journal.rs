@@ -1,6 +1,7 @@
 //! Owner-thread adapter. Workers only receive immutable input snapshots.
 use crate::voxel_buffer::VoxelBufferGD;
 use godot::prelude::*;
+use voxel_core::edition::grouping::World;
 use voxel_core::edition::journal::{self, Journal, Stamp};
 use voxel_core::edition::selection::{Calibration, Grid};
 
@@ -9,6 +10,7 @@ use voxel_core::edition::selection::{Calibration, Grid};
 pub struct RivenEditJournalGD {
     log: Journal,
     grid: Option<Grid>,
+    coupled: Option<World>,
     calibration: Calibration,
 }
 
@@ -22,6 +24,43 @@ fn stamp(s: Stamp) -> [i64; 5] {
 
 #[godot_api]
 impl RivenEditJournalGD {
+    #[func]
+    fn coupled_reset(&mut self, side: i32, gate: i32, cells: PackedByteArray) -> bool {
+        self.coupled = World::new(side as usize, gate as usize, cells.as_slice());
+        self.coupled.is_some()
+    }
+
+    #[func]
+    fn coupled_step(
+        &mut self,
+        expected: i64,
+        edits: PackedInt32Array,
+        arm: i32,
+        reload: bool,
+    ) -> PackedInt64Array {
+        self.coupled
+            .as_mut()
+            .and_then(|w| w.step(expected, edits.as_slice(), arm as usize, reload))
+            .map(|r| PackedInt64Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn coupled_matches(&self, other: Gd<RivenEditJournalGD>) -> bool {
+        self.coupled
+            .as_ref()
+            .is_some_and(|w| other.bind().coupled.as_ref().is_some_and(|b| w.matches(b)))
+    }
+
+    #[func]
+    fn coupled_instances(&self) -> PackedFloat32Array {
+        self.coupled
+            .as_ref()
+            .and_then(World::instances)
+            .map(|v| PackedFloat32Array::from(v.as_slice()))
+            .unwrap_or_default()
+    }
+
     /// Bounded synchronous replay, separate from the asynchronous patch cursor.
     #[func]
     fn selection_reset(&mut self, side: i32, cells: PackedByteArray) -> bool {

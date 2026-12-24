@@ -45,9 +45,11 @@ and a water grid. [4.5](research/rd04-5-dispatch/README.md) kept the
 small synchronous jobs on the CPU after checking two threads and
 hardware compute. [4.6](research/rd04-6-recovery/README.md) restored
 the released beams, sediment and water after process termination.
-Next, compare coordinated and independent updates across geometry,
-rigid motion, fracture and water in [4.7](research/adaptive-grouping.md).
-Streamed mine edits and recovery remain open. The standalone host
+[4.7](research/rd04-7-grouping/README.md) measured the combined
+update on a grid. Independent readers beat the retained journal on
+CPU time in both scenes. [The study](research/adaptive-grouping.md)
+still needs a comparison with short-lived change sets and continuous
+rigid motion. Streamed mine edits and recovery remain open. The standalone host
 and engine bindings come later. Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end.
 Public release remains on hold.

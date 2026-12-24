@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Combined update replay
+
+The [4.7 lab](../../research/rd04-7-grouping/README.md) drops a castle
+tower and a mine span. It compares geometry, collision, support and
+water updates under the same grid rule. Install the release extension
+and run `python3 scripts/physics/grouping_lab.py "$(mktemp -d)/MacTiming"`
+from `rust/`. Use a fresh directory with `--film` to capture both scenes
+separately from timing.
+
 ### Wet deck recovery
 
 The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts

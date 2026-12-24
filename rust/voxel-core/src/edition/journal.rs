@@ -77,6 +77,17 @@ impl Journal {
         self.regions.get(&key).copied().unwrap_or_default()
     }
 
+    /// Retained change and revision arrays, excluding allocator and map overhead.
+    pub(super) fn payload_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|e| {
+                e.changes.capacity() * size_of::<Change>()
+                    + e.updates.capacity() * size_of::<Update>()
+            })
+            .sum()
+    }
+
     pub fn sequence(&self) -> i64 {
         self.sequence
     }

@@ -82,6 +82,13 @@ a collection-only arm isolates the cost of the journal. The dry and
 submerged gate controls agree by construction. Testing pore pressure,
 displacement and granular motion together remains open.
 
-The [research plan](PLAN.md) tracks prerequisite scenarios. The combined
-comparison is still pending. A literature review and independent
-reproduction should precede any claim of novelty.
+The [4.7 comparison](rd04-7-grouping/README.md) measured eight policies
+on a castle and a mine. Independent local updates cut CPU time compared
+with full rebuilds. Adding the retained revision journal increased CPU
+time in both scenes on all three devices. No rendered comparison met
+the prespecified threshold. A workflow with several readers of the same
+short-lived change set could have a different result.
+
+The [research plan](PLAN.md) tracks this follow-up and the gap between
+the synchronous lattice model and a streamed Jolt world. A literature
+review and independent reproduction should precede any claim of novelty.

@@ -39,8 +39,9 @@ and [hybrid room comparison](rd04-3a-hybrid/README.md) are complete.
 [4.4](rd04-4-deck/README.md) coupled timber, sediment and water.
 [4.5](rd04-5-dispatch/README.md) compared three schedules for that
 scene. [4.6](rd04-6-recovery/README.md) recovered the same scene
-mid-fall. Next, run the combined [paper experiment](adaptive-grouping.md)
-in 4.7.
+mid-fall. [4.7](rd04-7-grouping/README.md) tested the combined
+[paper hypothesis](adaptive-grouping.md) in a bounded grid replay.
+The proposed 4.7a isolates the cost of retaining change history.
 The small Rust checks are complete. The numbered trials below remain open
 unless marked measured.
 
@@ -63,7 +64,8 @@ unless marked measured.
 | [4.4 · measured](rd04-4-deck/README.md) | Can fracture, rigid motion, grains and water exchange changes safely? | The game model balanced every ml and grain. Erosion and a separate bypass partially restored flow. Jolt motion remains outside the local checkpoint. |
 | [4.5 · measured](rd04-5-dispatch/README.md) | Which jobs belong on the CPU or GPU? | Direct CPU execution won every paired replay against two threads and GPU readback. Test independent regions separately. |
 | [4.6 · measured](rd04-6-recovery/README.md) | Does the coupled scene survive a mid-fall restart and late subscription? | All 408 remaining ticks and all 300 subscriber views matched per device. Test active Jolt contacts and streamed regions separately. |
-| 4.7 · next | Does shared tracking improve the whole workload? | Replay the castle and mine on Mac, A16 and S26 Ultra. Compare reference, isolated changes, independent optimisations together and coordinated optimisations together. Report negative results too. |
+| [4.7 · measured](rd04-7-grouping/README.md) | Does shared tracking improve the whole workload? | No scene met the gate on any device. Keep independent dispatch in the synchronous experiment. |
+| 4.7a · proposed | Does a transient change set beat independent readers? | Reuse the same writer batch without sorting or retaining history for synchronous consumers. Keep the revision journal for delayed readers. Compare against both A and C before wider trials. |
 
 ## Adaptive selection in 4.3
 

@@ -75,6 +75,12 @@ func _ready() -> void:
 	cells[0] = 1
 	_ok(selector.selection_step(0,PackedInt32Array([0]),0).is_empty() and selector.selection_matches(cells)
 		and selector.selection_instances().size()==96, "Stale edit leaves six visible faces")
+	var other := RivenEditJournal.new()
+	_ok(selector.coupled_reset(16, 5, cells) and other.coupled_reset(16, 5, cells)
+		and selector.coupled_step(0, PackedInt32Array([1]), 7, true).size() == 19
+		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
+		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
+		"Coordinated reload preserves the reference field")
 	var cold_mass := room.mass_frame(1,1600.)
 	var warm_mass := room.mass_frame(1,1600.)
 	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor
