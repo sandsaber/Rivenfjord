@@ -28,6 +28,7 @@ mod generators;
 mod grains;
 mod graph_function;
 mod graph_generator;
+mod hybrid;
 mod instance_library;
 mod instancer;
 mod instancer_body;

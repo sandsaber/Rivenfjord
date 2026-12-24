@@ -261,7 +261,10 @@ fn scan_registered_classes() -> Result<BTreeMap<String, String>, String> {
             }
             let registered_name = attribute
                 .split(',')
-                .find_map(|part| part.trim().strip_prefix("rename = "))
+                .find_map(|part| {
+                    let (key, value) = part.split_once('=')?;
+                    (key.trim() == "rename").then(|| value.trim())
+                })
                 .map(str::to_string)
                 .unwrap_or(struct_name);
             let source_path = repository_relative(&path);

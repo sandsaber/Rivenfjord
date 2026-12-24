@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Hybrid harbour room
+
+The [hybrid trial](../../research/rd04-3a-hybrid/README.md) sends the same
+cuts to a joint-only assembly, a dense grid and a hybrid room. From
+`rust/` with the release extension installed, run
+`python3 scripts/physics/hybrid_room_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` for the balanced timing runs, doorway sweeps, delayed
+publication and partial repair replay. This scene runs local Godot Jolt.
+
 ### Sea gate and engine defaults
 
 The [rollout](../../research/rd04-rollout/README.md) compares scalar and

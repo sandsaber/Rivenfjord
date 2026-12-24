@@ -35,9 +35,8 @@ small grids. The basic selector lost to fixed local updates on A16.
 Keep it experimental and retain the reference paths.
 
 **Order of work.** The [engine rollout](rd04-rollout/README.md)
-is complete. Next, compare [baked parts with local
-voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
-interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
+and [hybrid room comparison](rd04-3a-hybrid/README.md) are complete.
+Next, test water and falling solids together in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
 The small Rust checks are complete. The numbered trials below remain open
 unless marked measured.
 
@@ -56,8 +55,8 @@ unless marked measured.
 | [4.2e · measured](rd04-2e-purr/README.md) | When does incremental block lookup repay its metadata? | Warm lookups read fewer bytes. Repeated pages favour direct comparison. The count-only rule missed that case. |
 | [4.3 · measured](rd04-3-selection/README.md) | When is a full pass cheaper? | The oracle's advantage over local was small on A16. The online selector failed the rollout gate. |
 | [Engine rollout · measured](rd04-rollout/README.md) | Which measured improvements can the engine select automatically? | Bound greedy mask and palette work, skip quiet dense beds and reuse mass sums. Preserve forced controls. |
-| [4.3a · next](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
-| 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
+| [4.3a · measured](rd04-3a-hybrid/README.md) | Can prepared rooms still accept arbitrary cuts? | The hybrid opened the same passage with 1,920 expanded cells. Test live redistribution across changing joints separately. |
+| 4.4 · next | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
 | 4.6 | Can a saved or remote world resume during an avalanche? | Compare joint deltas, edited blocks and replay from a snapshot. Restart mid-fall and verify damage, ownership, motion, flow and routes on rejoin. |
 | 4.7 | Does shared tracking improve the whole workload? | Replay the castle and mine on Mac, A16 and S26 Ultra. Compare reference, isolated changes, independent optimisations together and coordinated optimisations together. Report negative results too. |

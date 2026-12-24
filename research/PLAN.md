@@ -24,6 +24,7 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | The two-argument Godot query caches page sums. Test persistent motion and the native server before changing body frames. |
 | [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | [R&D 4.3](rd04-3-selection/README.md) | The basic model beat full traversal on A16 but lost to fixed local updates in all 12 groups. | Keep the selector opt-in. Screen other consumers separately. |
+| [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in 4.6. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
@@ -32,20 +33,16 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-Next, compare
-[baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same
-trace across variants. Reserve 4.4–4.6 for coupling, scheduling and recovery
-and 4.7 for the combined comparison.
+Next, run the [4.4 wet deck test](rd04-plan.md#granular-experiment).
+Reserve 4.5–4.6 for scheduling and recovery and 4.7 for the combined comparison.
 
 ### 1. Structural failure beyond the last support
 
-In 4.3a resume [the open work after 11.3](../rust/docs/DESTRUCTION_PLAN.md#after-113).
-Keep the same room mass and test each of the four possible last walls.
-Compare the existing last-support rule with joint capacity under centred
-and off-centre loads. Repeat with a damaged and a repaired bearing.
-Measure the failure load, time, detached mass, doorway clearance and
-outcome after restoring a partially detached room. Test overlapping
-cuts and impacts on moving supports separately.
+[4.3a](rd04-3a-hybrid/README.md) resumed the [11.3 work](../rust/docs/DESTRUCTION_PLAN.md#after-113).
+It tested the four last walls, stale and overlapping cuts, a moving wall
+and replay from a partially repaired state. The bonded comparison used
+fixed patches. Still open are dynamic stress on irregular sections,
+general rigid ownership after internal splits, and a live server restart.
 
 ### 2. A changing mine across streamed blocks
 

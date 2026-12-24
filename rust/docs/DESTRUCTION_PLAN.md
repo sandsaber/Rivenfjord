@@ -36,7 +36,7 @@ live page sharing and incremental lookup. [4.3](../../research/rd04-3-selection/
 tested cost-based selection for face masks and occupancy. Keep it
 experimental. The [rollout](../../research/rd04-rollout/README.md)
 covers mesh dispatch, grain sleep, mass reuse and bounded palette updates.
-Next, test hybrid rooms in 4.3a. Streamed mine recovery and coordinated grouping across subsystems remain open.
+[4.3a](../../research/rd04-3a-hybrid/README.md) tested hybrid rooms. Next, couple water and solids in 4.4. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.
@@ -321,9 +321,10 @@ needs a baseline, a counterexample and a decision before becoming a default.
 
 The last wall can hold the entire floor in the current room experiment.
 The [baked room](../../research/rd04-2c-room/README.md) supplied the
-upper compound in [4.2d](../../research/rd04-2d-inertia/README.md). In [4.3a](../../research/rd04-models/hybrid.md),
-compare the last-wall rule with joint capacity under an off-centre load
-and after repair. Keep the four possible last walls as controls.
+upper compound in [4.2d](../../research/rd04-2d-inertia/README.md). [4.3a](../../research/rd04-3a-hybrid/README.md)
+compared the four last walls and tested eccentric loading, partial
+damage and repair separately from Jolt motion. Live load transfer
+across a newly cut patch still needs a coupled test.
 The existing editor bake stores an initial field. The castle already
 separates authored members. The proposed assembly asset links these
 two paths while leaving damage, anchors and movement live.

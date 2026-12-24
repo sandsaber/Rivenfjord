@@ -6,12 +6,12 @@ which enables `VoxelGeneratorScript` and `VoxelStreamScript`.
 
 Of 73 classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2),
 the [compatibility report](../status.md#api-compatibility) lists 61 complete,
-5 partial and 7 deferred. This build registers 89 classes,
-including 22 Rivenfjord extensions.
+5 partial and 7 deferred. This build registers 90 classes,
+including 23 Rivenfjord extensions.
 
 ## Find a class
 
-- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
+- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenHybridRoom`](#rivenhybridroom), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
 - **Terrains** [`VoxelTerrain`](#voxelterrain), [`VoxelLodTerrain`](#voxellodterrain), [`VoxelViewer`](#voxelviewer), [`VoxelNode`](#voxelnode), [`VoxelEngine`](#voxelengine), [`VoxelTerrainReplicator`](#voxelterrainreplicator)
 - **Generators** [`VoxelGenerator`](#voxelgenerator), [`VoxelGeneratorFlat`](#voxelgeneratorflat), [`VoxelGeneratorFjord`](#voxelgeneratorfjord), [`VoxelGeneratorWaves`](#voxelgeneratorwaves), [`VoxelGeneratorNoise2D`](#voxelgeneratornoise2d), [`VoxelGeneratorNoise`](#voxelgeneratornoise), [`VoxelGeneratorImage`](#voxelgeneratorimage), [`VoxelGeneratorHeightmap`](#voxelgeneratorheightmap), [`VoxelGeneratorGraph`](#voxelgeneratorgraph), [`VoxelGraphFunction`](#voxelgraphfunction), [`VoxelGeneratorMultipass`](#voxelgeneratormultipass), [`FastNoise2`](#fastnoise2), [`ZN_FastNoiseLite`](#zn_fastnoiselite), [`ZN_FastNoiseLiteGradient`](#zn_fastnoiselitegradient), [`ZN_SpotNoise`](#zn_spotnoise), [`NoisePattern2D`](#noisepattern2d)
 - **Meshers** [`VoxelMesher`](#voxelmesher), [`VoxelMesherTransvoxel`](#voxelmeshertransvoxel), [`VoxelMesherCubes`](#voxelmeshercubes), [`VoxelMesherBlocky`](#voxelmesherblocky)
@@ -120,6 +120,23 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `water_grid_step(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, seconds: float) -> Dictionary`
 - `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`
+
+
+### RivenHybridRoom
+
+Inherits `RefCounted`. **Rivenfjord extension**.
+
+Compares authored seams, dense cells and local cuts on a cell-aligned room.
+
+**Methods**
+
+- `accept(token: int) -> bool`
+- `bake_bounds(bounds: PackedInt32Array) -> int`
+- `bond_controls() -> PackedFloat64Array`
+- `change(revision: int, command: PackedInt32Array) -> PackedInt64Array`
+- `instance(mode: int) -> RivenHybridRoom`
+- `member_boxes(member: int) -> PackedInt32Array`
+- `partition() -> PackedInt32Array`
 
 
 ### RivenGrains

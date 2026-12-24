@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -34,6 +34,15 @@ func _ready() -> void:
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
 
+	var template := RivenHybridRoom.new()
+	var room_bounds := PackedInt32Array([0,0,0,1,2,1, 2,0,0,3,2,1, 0,0,2,1,2,3, 2,0,2,3,2,3, 0,2,0,3,3,3])
+	_ok(template.bake_bounds(room_bounds)>0, "Bake the four supports and deck")
+	var assembly := template.instance(2)
+	var cut := assembly.change(0,PackedInt32Array([1,0,0,0,1,1,1]))
+	var newer := assembly.change(1,PackedInt32Array([0,1]))
+	_ok(cut[3]==16 and newer[2]==1 and not assembly.accept(cut[0]) and assembly.accept(newer[0])
+		and assembly.partition().size()==17 and assembly.member_boxes(0).size()==6,
+		"Superseded room job preserves the pending cut")
 	var room := RivenVolume.new()
 	var panel := BoxMesh.new()
 	_ok(room.prepare(panel,Vector3.ONE,.125,0,false,false,true) and room.poll()==1

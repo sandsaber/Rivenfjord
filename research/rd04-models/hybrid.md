@@ -4,7 +4,7 @@
 before play. Resolve live supports, damage and motion at the time of the
 hit. [4.2c](../rd04-2c-room/README.md) exercised the first room.
 [4.2d](../rd04-2d-inertia/README.md) checked two successive releases.
-Compare complete paths in 4.3a. The [stage list](../rd04-plan.md)
+The [4.3a comparison](../rd04-3a-hybrid/README.md) covers joint releases, local cuts and passage checks. The [stage list](../rd04-plan.md)
 keeps the mine, water and recovery experiments in order.
 
 ## What already exists
@@ -94,6 +94,11 @@ This check exercises an analytic limit and graph reachability only.
 There is no Jolt room solver or load calibration in this test.
 
 ## Proposed experiment
+
+The [room replay](../rd04-3a-hybrid/README.md) covers step 3 for
+cell-aligned boxes. The [load controls](../rd04-3a-hybrid/bonds.md)
+cover fixed rectangular patches in step 4. Applying the bonded model
+to a moving cut surface and restarting the live simulation remain open.
 
 1. **4.2c, tested on a small assembly.** Use the four bearings and upper room
    from 11.3. Give every member a stable ID, parent, local transform,

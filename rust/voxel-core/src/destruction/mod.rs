@@ -1,12 +1,14 @@
 //! Mesh-derived, editable objects. All positions are local metres unless noted.
 pub mod archive;
 pub mod beam;
+pub mod bond_trial;
 pub mod catalogue;
 pub mod contact;
 pub mod damage;
 pub mod debris;
 pub mod debris_budget;
 mod field;
+pub mod hybrid;
 pub use field::purr;
 pub use field::FieldStorage;
 pub mod flight;
