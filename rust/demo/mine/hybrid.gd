@@ -18,16 +18,20 @@ var emitted := PackedInt64Array([0,0,0])
 var returned := PackedInt64Array([0,0,0])
 var flying := PackedInt64Array([0,0,0])
 var particles := PackedFloat32Array()
-var fountain := MeshInstance3D.new()
+var upload := preload("res://mine/parcel_upload.gd").new()
+var triple := false
+var outlets: Array[MeshInstance3D] = []
+var outlet_ml := PackedInt64Array([0,0,0])
+const CENTRES := [7.,4.,10.]
 var batch := MultiMesh.new()
 var foam := PackedFloat32Array()
 var diverted := 0
 var rejected := 0
 var _foam_map: ImageTexture
 var _rng := RandomNumberGenerator.new()
-var _elapsed := 0.
+var _elapsed := PackedFloat32Array([0.,0.,0.])
 var _time := 0.
-var _stopped := 1.
+var _stopped := PackedFloat32Array([1.,1.,1.])
 var _idle := 0
 
 
@@ -35,20 +39,30 @@ func build(drain, works: Works) -> void:
 	_rng.seed = 75123
 	low = drain.get_viewport().scaling_3d_scale<.99
 	budget = 1024 if low else 2048
-	# A raised lake outlet in the side passage, above the bypass rails.
+	for index in CENTRES.size():
+		_build_outlet(drain,works,index)
+	_build_particles(drain)
+
+
+func _build_outlet(drain,works: Works,index: int) -> void:
+	var centre: float = CENTRES[index]
+	var fountain := MeshInstance3D.new()
+	outlets.append(fountain)
 	var a := Art.new()
-	a.box(Vector3(7,2.52,6.04),Vector3(3.13,.26,.56),Works.WOOD)
-	a.box(Vector3(7,3.54,6.11),Vector3(3.16,.33,.36),Works.TAR)
-	a.box(Vector3(7,3.04,6.),Vector3(2.87,.86,.27),Works.IRON)
-	for x in [5.53,8.47]:
+	a.box(Vector3(centre,2.52,6.04),Vector3(2.98,.26,.56),Works.WOOD)
+	a.box(Vector3(centre,3.16,6.34),Vector3(2.82,.32,.18),Works.TAR)
+	a.box(Vector3(centre,3.04,6.),Vector3(2.87,.86,.27),Works.IRON)
+	for x in [centre-1.47,centre+1.47]:
+		if index>0 and absf(x-7.)<2.:
+			continue
 		a.box(Vector3(x,1.88,6.18),Vector3(.28,3.78,.41),Works.WOOD)
 		works._solid(Transform3D(Basis.IDENTITY,Vector3(x,1.88,6.18)),Vector3(.28,3.78,.41),drain)
 		for y in [.48,2.4,3.46]:
 			a.box(Vector3(x,y,6.18),Vector3(.33,.13,.46),Works.BRASS)
 	for i in 12:
-		a.box(Vector3(5.78+i*.22,3.04,6.17),Vector3(.079,.8,.085),Works.STEEL)
+		a.box(Vector3(centre-1.22+i*.22,3.04,6.17),Vector3(.079,.8,.085),Works.STEEL)
 	works._batch(a,drain)
-	works._sign("SPILLWAY   /   04",drain.to_global(Vector3(7,3.54,6.33)),drain.global_basis.z,.0025)
+	works._sign("SPILLWAY   /   0%d"%(4+index),drain.to_global(Vector3(centre,3.16,6.445)),drain.global_basis.z,.0025)
 	var curtain := SurfaceTool.new()
 	curtain.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in 22:
@@ -59,7 +73,7 @@ func build(drain, works: Works) -> void:
 				curtain.set_normal(Vector3.BACK)
 				curtain.add_vertex(Vector3((u-.5)*2.65,0.,0.))
 	fountain.mesh = curtain.commit()
-	fountain.position.x = 7.
+	fountain.position.x = centre
 	fountain.extra_cull_margin = 10.
 	fountain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := ShaderMaterial.new()
@@ -67,6 +81,9 @@ func build(drain, works: Works) -> void:
 	fountain.material_override = mat
 	fountain.visible = false
 	drain.add_child(fountain)
+
+
+func _build_particles(drain) -> void:
 	if not enabled:
 		return
 	foam.resize(drain.water.size())
@@ -91,14 +108,15 @@ func build(drain, works: Works) -> void:
 
 
 func prime(active: bool) -> void:
+	var fountain := outlets[0]
 	fountain.visible = active
 	fountain.material_override.set_shader_parameter("elapsed",1. if active else 0.)
 	if not enabled:
 		return
 	if active:
-		batch.set_instance_transform(0,Transform3D(Basis.IDENTITY,Vector3(10.5,1.5,6.9)))
-		batch.set_instance_custom_data(0,Color(0,1,1,1))
-	batch.visible_instance_count = 1 if active else 0
+		upload.submit(batch,PackedFloat32Array([1,0,0,10.5,0,1,0,1.5,0,0,1,6.9,0,1,1,1]))
+	else:
+		batch.visible_instance_count = 0
 
 
 func _launch(p: Vector3,v: Vector3,ml: int,kind: int) -> bool:
@@ -121,36 +139,47 @@ func jet(p: Vector2, head: float, tail: float, ml: int, i: int, n: int, tick: in
 
 
 func spill(drain,dt: float) -> void:
+	var count := 3 if triple else 1
+	# Rotate priority on each tick when capacity or the lake runs low.
+	for j in count:
+		_pour(drain,dt,(j+drain.tick)%count)
+
+
+func _pour(drain,dt: float,index: int) -> void:
+	var centre: float = CENTRES[index]
+	var fountain := outlets[index]
 	var head: float = drain.store/(drain.AREA*1e6)
-	var bottom: float = drain.depth_at(Vector3(7,0,7.5))
+	var bottom: float = drain.depth_at(Vector3(centre,0,7.5))
 	var wet := minf(.32,head-LIP)
 	var pouring := sluice and wet>0. and bottom<LIP
 	var mat := fountain.material_override as ShaderMaterial
 	if not pouring:
-		_stopped += dt
-		fountain.visible = _stopped<.8
+		_stopped[index] += dt
+		fountain.visible = _stopped[index]<.8
 		if fountain.visible:
-			_elapsed += dt
-			mat.set_shader_parameter("stopped",_stopped)
-			mat.set_shader_parameter("elapsed",_elapsed)
+			_elapsed[index] += dt
+			mat.set_shader_parameter("stopped",_stopped[index])
+			mat.set_shader_parameter("elapsed",_elapsed[index])
 			mat.set_shader_parameter("seconds",_time)
 		else:
-			_elapsed = 0.
+			_elapsed[index] = 0.
 		return
 	fountain.visible = true
-	_stopped = 0.
-	_elapsed += dt
+	_stopped[index] = 0.
+	_elapsed[index] += dt
 	mat.set_shader_parameter("stopped",0.)
 	mat.set_shader_parameter("seconds",_time)
-	mat.set_shader_parameter("elapsed",_elapsed)
+	mat.set_shader_parameter("elapsed",_elapsed[index])
 	mat.set_shader_parameter("bottom",bottom)
 	var rate := .62*2.65*wet*sqrt(19.62*(head-LIP-wet*.5))
 	var ml := mini(roundi(rate*dt*1e6),floori((head-LIP)*drain.AREA*1e6))
 	# Full flow is ballistic here. If no slot is free the lake keeps that share.
 	var count := 9 if low else 18
+	if triple:
+		count = 4 if low else 8
 	for j in count:
 		var share := ml/count+int(j<ml%count)
-		var x := 10.5+2.65*((j+_rng.randf())/count-.5)
+		var x := centre+3.5+2.65*((j+_rng.randf())/count-.5)
 		if enabled:
 			var v := Vector3(_rng.randf_range(-.54,.54),_rng.randf_range(-.2,.3),_rng.randf_range(1.46,2.21))
 			if not _launch(Vector3(x,LIP,6.31),v,share,FALL):
@@ -160,6 +189,7 @@ func spill(drain,dt: float) -> void:
 			drain.water[floori(z/.5)*drain.WIDTH+floori(x/.5)] += share
 		drain.store -= share
 		diverted += share
+		outlet_ml[index] += share
 
 
 func wake(drain,samples: PackedFloat32Array) -> void:
@@ -215,11 +245,7 @@ func advance(drain,dt: float) -> void:
 	drain.field = result.field
 	for kind in 3:
 		returned[kind] += result.landed[kind]
-	var transforms: PackedFloat32Array = result.instances
-	var count := transforms.size()/16
-	transforms.resize(batch.instance_count*16)
-	batch.buffer = transforms
-	batch.visible_instance_count = count
+	upload.submit(batch,result.instances)
 	var image := Image.create_from_data(drain.WIDTH,drain.LENGTH,false,Image.FORMAT_RF,foam.to_byte_array())
 	image.convert(Image.FORMAT_R8)
 	_foam_map.update(image)

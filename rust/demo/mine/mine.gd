@@ -123,6 +123,10 @@ func _setup() -> bool:
 		drain.hybrid.enabled = false
 	if "--fixed-water" in OS.get_cmdline_user_args():
 		drain.hybrid.adaptive = false
+	if "--three-falls" in OS.get_cmdline_user_args():
+		drain.hybrid.triple = true
+	if "--full-upload" in OS.get_cmdline_user_args():
+		drain.hybrid.upload.full = true
 	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)

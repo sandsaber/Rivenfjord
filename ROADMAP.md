@@ -280,6 +280,12 @@ much extra spray heavy impacts create. Keep the fixed mode for
 comparison. Check the same rules on narrow streams and multiple
 simultaneous falls before tuning the budget across devices.
 
+The [water transfer test](research/water-transfers/README.md) compares
+one spillway and three simultaneous falls. Updating only live instances
+cut the requested particle buffer bytes by 54–56% over the route.
+Frame rates changed by less than one FPS. Profile the remaining grid
+and texture work before increasing the particle budget.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface

@@ -40,6 +40,7 @@ and build products stay local.
 | [Timber jams and pressure release](mine-jam/README.md) | Five trapped sleepers cleared the standard rack on each device. On A16 flow rose from 2.77 to 5.15 m³/s. | Keep pressure and contact as separate release conditions. |
 | [Hybrid mine water](hybrid-water/README.md) | The spillway delivered 15.71 m³ on each device. The median water update on A16 rose from 1.51 to 1.85 ms. | Count airborne volume on every step and test saturation separately. |
 | [Adaptive water](adaptive-water/README.md) | During discharge, coherent parcels reduced the mean live count by 24–31%. Frame rate stayed flat or dipped slightly. | Measure update time separately from the particle count. |
+| [Particle buffer updates](water-transfers/README.md) | The active range saved 57–58% of particle update bytes with one waterfall and 31–33% with three. | Skip empty writes and check the hidden tail on the GPU. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

@@ -78,6 +78,12 @@ To compare with immediate delivery to the grid, run
 The [hybrid water test](../../research/hybrid-water/README.md) measures
 flight time, water volume and frame cost in both modes.
 
+For three waterfalls, start with
+`bash demo/start.sh res://mine/mine.tscn -- --flood --three-falls`
+and press G. The three gates share the lake and particle pool. G closes
+them together. Add `--full-upload` to compare writing the whole particle
+buffer against [updating the active range](../../research/water-transfers/README.md).
+
 ### Mining gold
 
 Follow the upper vein past the broken track and cross the timber bridge
