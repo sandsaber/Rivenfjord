@@ -8,7 +8,7 @@ use std::ops::Index;
 use std::sync::Arc;
 
 // Four KiB of distances. Keep material overrides lazy, even on a cut page.
-const PAGE: usize = 2048;
+pub(super) const PAGE: usize = 2048;
 static EMPTY: [i16; PAGE] = [AIR; PAGE];
 
 #[derive(Clone, Debug, Default)]
@@ -31,6 +31,7 @@ pub(super) struct Field {
     len: usize,
     solids: usize,
     pub(super) support: Option<Box<super::support::incremental::Tracker>>,
+    pub(super) moments: Option<Arc<super::inertia::Cache>>,
     pub(super) blocks: Option<Arc<Vec<Box3i>>>,
 }
 
@@ -50,6 +51,7 @@ impl Field {
             len,
             solids: 0,
             support: None,
+            moments: None,
             blocks: None,
         }
     }
@@ -226,6 +228,11 @@ impl Writer<'_> {
             }
         };
         let old = data.sdf[offset];
+        if (old < 0) != (distance < 0) || (old < 0 && data.paint(offset) != ink) {
+            if let Some(cache) = &mut self.field.moments {
+                Arc::make_mut(cache).invalidate(page);
+            }
+        }
         if (old < 0) != (distance < 0) {
             self.field.blocks = None;
             if let Some(tracker) = &mut self.field.support {

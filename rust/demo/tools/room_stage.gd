@@ -93,7 +93,7 @@ func _masonry(size: Vector3) -> ArrayMesh:
 	return a.finish()
 
 
-func setup(bake: Bake) -> void:
+func _harbour() -> void:
 	paint.vertex_color_use_as_albedo = true
 	paint.vertex_color_is_srgb = true
 	var sky := SkyRig.new()
@@ -117,6 +117,10 @@ func setup(bake: Bake) -> void:
 		base.box(Vector3(-9.+i*2.,.36,-8.),Vector3(.35,.91,.35),Art.OAK)
 	base.box(Vector3(4.,.54,-8.),Vector3(26.4,.15,.18),Art.BEAM)
 	_show(self,base.finish())
+
+
+func setup(bake: Bake) -> void:
+	_harbour()
 	var loft := _loft(bake)
 	for instance in 2:
 		var parent := Node3D.new()

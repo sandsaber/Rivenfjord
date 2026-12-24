@@ -1835,6 +1835,30 @@ impl RivenVolumeGD {
             .unwrap_or(-1.)
     }
 
+    /// Central tensor, principal moments and principal-to-model rotation.
+    #[func]
+    fn mass_frame(&mut self, material: i32, density: f32, cached: bool) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if self.pending.is_some() {
+            return out;
+        }
+        if let Some(frame) = self
+            .current
+            .as_mut()
+            .and_then(|o| o.volume.mass_frame(material, density, cached))
+        {
+            let basis = |[a, b, c]: [Vector3f; 3]| Basis::from_rows(gd(a), gd(b), gd(c));
+            out.set("mass_kg", frame.mass_kg);
+            out.set("center", gd(frame.center));
+            out.set("tensor", basis(frame.tensor));
+            out.set("axes", basis(frame.axes));
+            out.set("principal", gd(frame.principal));
+            out.set("scanned", frame.scanned_samples as i64);
+            out.set("cache_bytes", frame.cached_bytes as i64);
+        }
+        out
+    }
+
     /// Relative mass and centroid for an edited structural member.
     #[func]
     fn mass_center(&self, material: i32) -> Vector4 {

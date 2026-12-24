@@ -122,7 +122,9 @@ released samples against the full scan.
 
 ## 3. Mass properties and later candidates
 
-**Section and fragment moments.** The current [material pass](../../rust/voxel-core/src/destruction/damage.rs)
+**Section and fragment moments.** [4.2d](../rd04-2d-inertia/README.md)
+implemented the full tensor and tested the principal frame with Godot
+Jolt. The opt-in solver caches raw moments per field page. The default [material pass](../../rust/voxel-core/src/destruction/damage.rs)
 uses mass-weighted sums and squares. It returns diagonal inertia.
 The [Jolt fracture path](../../rust/voxel-jolt/src/fracture.rs)
 also retains the diagonal in the host frame. Cache block sums of mass,
@@ -169,7 +171,7 @@ recovery from a history gap.
 | Angle of repose | 4.2a, compare dry sand and gravel in a free pile, a tunnel and across a seam | Check both physical plausibility and equality with the dense discrete rule. |
 | Binary greedy meshing | 4.2b, face masks before colour-aware merging | Preserve material, side, transparency and seam rules. Time the entire edit through publication. |
 | Component graph | 4.2c, relabel changed blocks and repair cross-block links | Preserve alternate paths, detached ownership and reload results. Count worst-case graph traversal. |
-| Incremental inertia | 4.2d, compare block moments against a direct sum for mixed stock | Test rotated fragments, zero mass, repeated cuts, near-symmetric axes and a save between cuts. |
+| Incremental inertia | [4.2d](../rd04-2d-inertia/README.md), cached and direct mass frames | Test rotated fragments, zero mass, repeated cuts, near-symmetric axes and a save between cuts. |
 | SDF repair | After 4.3, a narrow-band trial if repeated cuts move the surface or distort gradients | Measure zero-set displacement, contact error and cost against rebuilding the field. |
 | Dual Contouring and QEF | After 4.3, optional sharp-cut study on masonry and crystals against Transvoxel | Check cracks, degenerate normals, feature error and transitions at LOD boundaries before timing. |
 | Screen-space error | 4.5, optional client LOD experiment | Use a bound on geometric deviation. Keep collision, support and authoritative cuts independent of the camera. |

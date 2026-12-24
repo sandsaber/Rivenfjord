@@ -119,6 +119,17 @@ For 4.3 distinguish the volume of affected tiles from the number of
 active seams. Compare maintaining the graph with rebuilding all links.
 Include cold construction, repeated small cuts and the final extraction.
 
+## Mass frame selection
+
+[4.2d](rd04-2d-inertia/README.md) compares two ways to compute the
+same full tensor. Estimate the number of dirty storage pages, the
+number of occupied samples in them and the cost of combining the
+remaining sums. A new crop or a reloaded volume has no warm pages.
+Include the cost of invalidation, private copies on write and the
+probability of another query before choosing to retain the cache.
+The diagonal-only control changes angular response on this fixture
+and must stay outside the equal-quality timing comparison.
+
 ## Dry grain scheduling
 
 The [4.2a release and wake experiment](rd04-2a-grains/README.md)

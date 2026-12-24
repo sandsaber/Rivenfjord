@@ -39,10 +39,16 @@ func _ready() -> void:
 	_ok(room.prepare(panel,Vector3.ONE,.125,0,false,false,true) and room.poll()==1
 		and room.set_hierarchical_support(true) and room.rebuild(false,4,8,1,[]) and room.poll()==1
 		and room.stats().support_cold and room.solid_count()>0, "Tile support keeps a grounded panel")
+	var cold_mass := room.mass_frame(1,1600.,true)
+	var warm_mass := room.mass_frame(1,1600.,true)
+	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor
+		and is_equal_approx(warm_mass.axes.determinant(),1.) and is_equal_approx(warm_mass.mass_kg,1600.),
+		"Mass frame reuses the panel and keeps its principal axes")
 	while room.tiles_left()>0:
 		room.take_tiles(64)
 	_ok(room.rebuild(false,0,8,1,[]) and room.poll()==1 and room.solid_count()==0
 		and room.take_fragments().size()==1, "Removing the floor anchor releases an unchanged panel")
+	_ok(room.mass_frame(1,1600.,true).is_empty(), "Released panel leaves no stale mass")
 	var water_grid := RivenVolume.water_grid_step(1,.5,PackedInt64Array([250000,0]),
 		PackedFloat32Array([0,0,0,0,0,2,0,0]),1./60.)
 	_ok(not water_grid.is_empty() and water_grid.water[0]+water_grid.water[1]==250000

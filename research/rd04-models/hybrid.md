@@ -3,8 +3,8 @@
 **Decision for R&D 4.** Prepare stable parts and their candidate joints
 before play. Resolve live supports, damage and motion at the time of the
 hit. [4.2c](../rd04-2c-room/README.md) exercised the first room.
-Measure mass transfer in 4.2d and
-compare complete paths in 4.3a. The [stage list](../rd04-plan.md)
+[4.2d](../rd04-2d-inertia/README.md) checked two successive releases.
+Compare complete paths in 4.3a. The [stage list](../rd04-plan.md)
 keeps the mine, water and recovery experiments in order.
 
 ## What already exists
@@ -103,7 +103,7 @@ There is no Jolt room solver or load calibration in this test.
    Distinguish candidate contacts from anchors actually present in the
    current terrain. Share immutable data across instances. Edit one of
    two copies and verify the other remains byte-identical.
-2. **4.2d, compare mass properties.** Compute mass, centre and full
+2. **4.2d, tested on a loaded upper room.** Compute mass, centre and full
    second moments in a common frame. A closed consistently oriented
    triangle mesh gives signed volume Σ a·(b×c)/6. Reject open or
    inconsistent meshes for this control. Use [Mirtich's volume integrals](https://people.eecs.berkeley.edu/~jfc/mirtich/massProps.html)

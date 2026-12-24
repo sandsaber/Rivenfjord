@@ -92,6 +92,14 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Fragment inertia
+
+The [inertia lab](../../research/rd04-2d-inertia/README.md) lifts a
+timber loft carrying iron cargo. Two cuts separate it into three moving
+bodies. Run `python3 scripts/physics/inertia_lab.py "$(mktemp -d)/Mac" --film`
+from `rust/` with the release extension for the diagonal and full tensor
+recordings. Omit `--film` to compare direct and cached calculations.
+
 ### Baked harbour room
 
 The [room test](../../research/rd04-2c-room/README.md) shares a prepared

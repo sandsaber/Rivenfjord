@@ -79,6 +79,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
 - `mass_center(material: int) -> Vector4`
+- `mass_frame(material: int, density: float, cached: bool) -> Dictionary`
 - `matches_source() -> bool`
 - `material_at(point: Vector3, substrate: int) -> int`
 - `material_density_scale(material: int) -> float`

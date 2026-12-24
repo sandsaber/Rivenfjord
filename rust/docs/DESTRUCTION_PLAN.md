@@ -29,7 +29,9 @@ and joint publication on the rail wall. [4.2a](../../research/rd04-2a-grains/REA
 checked dry grain motion and wake-up across a block seam. [4.2b](../../research/rd04-2b-packed/README.md)
 measured packed face masks, sparse edits and block lookup. [4.2c](../../research/rd04-2c-room/README.md)
 tested two copies of a baked room, including a loss of ground with the
-geometry intact. Next, compare mass moments in 4.2d and PurrHash in 4.2e. Streamed mine recovery and coordinated grouping across subsystems remain open.
+geometry intact. [4.2d](../../research/rd04-2d-inertia/README.md) compared
+direct and cached mass properties and measured the tensor applied by
+Godot Jolt. Next, evaluate PurrHash in 4.2e. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.
@@ -313,8 +315,8 @@ needs a baseline, a counterexample and a decision before becoming a default.
 ### After 11.3
 
 The last wall can hold the entire floor in the current room experiment.
-Use the [baked room](../../research/rd04-2c-room/README.md) to check
-the moments of its fragments in [4.2d](../../research/rd04-plan.md#stages). In [4.3a](../../research/rd04-models/hybrid.md),
+The [baked room](../../research/rd04-2c-room/README.md) supplied the
+upper compound in [4.2d](../../research/rd04-2d-inertia/README.md). In [4.3a](../../research/rd04-models/hybrid.md),
 compare the last-wall rule with joint capacity under an off-centre load
 and after repair. Keep the four possible last walls as controls.
 The existing editor bake stores an initial field. The castle already

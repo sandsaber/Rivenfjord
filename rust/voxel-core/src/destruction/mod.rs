@@ -13,6 +13,7 @@ pub mod flood;
 pub mod grains;
 pub mod ground;
 mod impact;
+pub mod inertia;
 pub mod landing;
 pub mod load;
 pub mod mesh;
