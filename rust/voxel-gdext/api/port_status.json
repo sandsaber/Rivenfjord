@@ -1360,6 +1360,11 @@
    "reason": "Shared pedestrian routes with reserved cells and updated obstacle masks."
   },
   {
+   "name": "RivenGrains",
+   "source_path": "rust/voxel-gdext/src/grains.rs",
+   "reason": "Dry sand and gravel with deterministic proposals and sleeping blocks."
+  },
+  {
    "name": "RivenTimberBeam",
    "source_path": "rust/voxel-gdext/src/timber.rs",
    "reason": "Project-defined timber profiles, bending limits and split checkpoints."

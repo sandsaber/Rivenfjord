@@ -66,6 +66,18 @@ $$
 D_F = |F_{\mathrm{before}} \triangle F_{\mathrm{after}}|
 $$
 
+For a binary occupancy change $d_x=o_x^{after}-o_x^{before}$, the
+[face identity and proof](rd04-models/README.md#counting-oriented-unit-faces-from-an-edit-alone)
+give an equivalent expression using only the net change set.
+
+$$
+D_F = \sum_{\{x,y\}} |d_x-d_y| = 6m - 2(E_+ + E_-)
+$$
+
+Here $m$ counts changed cells. Count face-neighbour pairs added together
+in $E_+$ and removed together in $E_-$. Cancel repeated edits before
+counting. Include seams and count each pair once.
+
 An edit can replace a surface while leaving its area unchanged. On the
 [rail wall](rd04-2-shared/README.md#exploratory-surface-control) removing
 36 cells changed 96 faces in one cut and 216 in a scattered pattern.
@@ -77,6 +89,26 @@ interfaces. Account for the cost of obtaining the feature. Compare
 against a fit using $K$ and $B$ alone. The count excludes material-only
 changes and does not predict greedy quad counts or remote support loss
 by itself. Keep finish invalidation and structural checks independent.
+
+The [hidden finish and bypass controls](rd04-models/README.md)
+show two failure cases. Test a cheap colour-run count on affected slices
+before mesh construction. For support, compare the connectivity of
+boundary cells and their anchor labels before allowing reuse. A change
+of load or joint capacity still requires a mechanical check even when
+the connected components agree. The [bonded wall control](rd04-models/hybrid.md#one-joint-control)
+holds topology constant and varies damage. Never feed an outcome that
+only becomes available after an operation into its dispatch decision.
+
+## Dry grain scheduling
+
+The [4.2a release and wake experiment](rd04-2a-grains/README.md)
+measures two fixed schedules. Let $A$ and $D$ be the active and dense
+release times, and $a$ and $d$ the corresponding times per quiet tick.
+If $d>a$, an estimated $\max(0,A-D)/(d-a)$ quiet ticks repay the
+initial active overhead. For $d\le a$ there is no idle saving to count.
+Use this as a check on a forecast, with switching cost measured separately.
+A dense implementation can also sleep a whole stationary grid. Include
+that third control before crediting a per-block scheduler with all the gain.
 
 ## How to test the rule
 

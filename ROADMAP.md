@@ -26,10 +26,12 @@ collision results on three devices. The journal remains opt-in.
 [R&D 4.1a](research/rd04-1a-timber/README.md) compared pine and oak
 under the same load. [R&D 4.2](research/rd04-2-shared/README.md) shares
 work selection across mesh, collision and support in the mine experiment.
-Next, test dry sand and gravel in 4.2a and fit the
-[adaptive cost model](research/adaptive-cost-model.md) in 4.3.
-Reuse those controls for granular flow and joint capacity after 11.3. Streamed mine edits
-and recovery remain open. The combined experiment across geometry,
+[4.2a](research/rd04-2a-grains/README.md) checked dry sand and gravel,
+including sleep, wake and slope bias. Next, test packed face masks,
+block connectivity and mass moments in [4.2b–d](research/rd04-plan.md#stages). Prepare one room in
+4.2c. Fit the [adaptive cost model](research/adaptive-cost-model.md)
+in 4.3, then compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
+in 4.3a before the water trial. Streamed mine edits and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and
 engine bindings come later.
 Public release remains on hold.

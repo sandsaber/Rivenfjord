@@ -11,7 +11,9 @@ series and the proposed sequence beyond the water tests.
 
 [R&D 4 plan · Shared change tracking, material profiles and granular flow](rd04-plan.md)
 covers the current series. The [4.0 protocol](rd04-method/protocol.md)
-defines the controls for subsequent measurements.
+defines the controls for subsequent measurements. The [model checks](rd04-models/README.md)
+and [baked fracture study](rd04-models/hybrid.md) separate local analytical
+results from the proposed device experiments.
 
 [Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
 
@@ -53,6 +55,8 @@ defines the controls for subsequent measurements.
 | [R&D 4.1 · Edit journal](rd04-1-journal/README.md) | All three devices rejected stale wall results. Recording five edits added 10–14 µs to the paired write timer. | Keep the journal optional. Measure avoided rebuild work before choosing a switching threshold. |
 | [R&D 4.1a · Timber profiles](rd04-1a-timber/README.md) | The dry pine beam split at 7.3 kN and oak at 12.2 kN on the same ramp. Each released two 64-cell halves. | Keep these as game presets until physical calibration. Revisit wet beams over a channel in 4.4. |
 | [R&D 4.2 · Shared updates](rd04-2-shared/README.md) | A change of finish skipped collider construction. Restoring one footing reconnected 307 cells. | Keep the opt-in path and vary locality before fitting switching costs. |
+| [R&D 4.2a · Dry sand and gravel](rd04-2a-grains/README.md) | Removing a 4 × 4 support woke 16 grains immediately. Active scheduling saved over 99% of idle solver time on both phones. | Retain both schedules. Measure conversion and improve directional symmetry before wet tests. |
+| [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

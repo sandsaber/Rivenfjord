@@ -18,18 +18,22 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Fit the [switching model](adaptive-cost-model.md) in 4.3. |
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately and test a loaded deck over water in 4.4. |
 | [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Vary the size of the affected area independently of the object in 4.3. |
+| [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. Wet grains remain open. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Continue [R&D 4](rd04-plan.md) with the dry grain control
-(4.2a). Use the structural and mine
-scenarios below for 4.3–4.6. Reserve 4.7 for the combined comparison.
-These stages remain open. Use the same change trace to compare them.
+Continue [R&D 4](rd04-plan.md) with bit masks (4.2b),
+local components and a small assembly bake (4.2c), then fragment moments
+(4.2d). The [model controls](rd04-models/README.md) already show why each
+consumer needs its own inputs. Fit switching costs in 4.3 and compare
+[baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same
+trace across variants. Reserve 4.4–4.6 for coupling, scheduling and recovery
+and 4.7 for the combined comparison.
 
 ### 1. Structural failure beyond the last support
 
-Resume [the open work after 11.3](../rust/docs/DESTRUCTION_PLAN.md#after-113).
+In 4.3a resume [the open work after 11.3](../rust/docs/DESTRUCTION_PLAN.md#after-113).
 Keep the same room mass and test each of the four possible last walls.
 Compare the existing last-support rule with joint capacity under centred
 and off-centre loads. Repeat with a damaged and a repaired bearing.

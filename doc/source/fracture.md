@@ -582,6 +582,10 @@ the other end of a bridge. Existing `RVT1` resources and `RVD1` saves
 remain readable. Check [delta compatibility](#heat-water-and-repair)
 before opening a world in an older build.
 
+**Bake source grid** prepares the initial voxel field. It leaves the
+fracture pattern, supporting contacts and motion to the simulation.
+For objects built from several members, see [connected structures](#release-a-connected-structure).
+
 Select the actor in the editor and click **Bake source grid**. Save the
 scene to embed **Prepared Resource**, or save the resource separately as
 a binary `.res` to reuse it. The source mesh is still needed for materials,

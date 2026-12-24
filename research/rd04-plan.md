@@ -5,10 +5,20 @@ choices and [experiment protocol](rd04-method/protocol.md).
 [R&D 4.1](rd04-1-journal/README.md) added a shared journal and
 spatial revisions. [R&D 4.1a](rd04-1a-timber/README.md) tested separate
 pine and oak profiles. [R&D 4.2](rd04-2-shared/README.md) used the same
-journal for mesh, collision and support. Next, compare active cells with
-the dense dry grain reference.
-Leave the combined [paper experiment](adaptive-grouping.md) until those
-scenarios can run independently.
+journal for mesh, collision and support. Its elapsed gains were below
+1% on every device. Keep it optional.
+
+[R&D 4.2a](rd04-2a-grains/README.md) measured dry columns. Active cells
+saved idle work. The stencil still produces directional bias. Keep the
+dense control and revisit the movement rule before coupling grains to water.
+
+**Order of work.** Test packed surface masks next. Before fitting costs
+in 4.3, isolate the [geometry, connectivity and inertia models](rd04-models/README.md)
+and prepare one small room assembly. Then compare [baked parts with local
+voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
+interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
+The small Rust checks are complete. The numbered trials below remain open
+unless marked measured.
 
 ## Stages
 
@@ -18,12 +28,41 @@ scenarios can run independently.
 | [4.1 · measured](rd04-1-journal/README.md) | Can workers safely share edit history? | The late cut, retry and reload checks passed. The test still rebuilt the whole wall. |
 | [4.1a · measured](rd04-1a-timber/README.md) | Can a project define wood species without solver changes? | Pine and oak failed at different loads. Both retained finish, moisture, damage and grain through a split and reload. |
 | [4.2 · measured](rd04-2-shared/README.md) | Does coordination reduce duplicate work? | The five commands required three collider builds instead of four. Keep shared tracking optional. |
-| 4.2a · next | Can local grain rules scale to 3D? | Compare a dense reference with sleeping blocks and active cells on the same dry sand and gravel pile. |
-| 4.3 | When is a full pass cheaper? | Vary active area and total volume separately. Include sparse edits, sustained motion and repeated changes to the same block. |
+| [4.2a · measured](rd04-2a-grains/README.md) | Can local grain rules scale to 3D? | Both schedules agreed. Sleeping blocks avoid idle scans and wake on the first tick. Compare stencil bias and queue cost before selecting a default. |
+| [4.2b · next](rd04-models/README.md#same-edit-different-mesh) | Can packed face masks predict and reduce geometry work? | Compare a sparse edit list, packed Y columns and the current greedy builder. Include seams and a hidden checkerboard. |
+| [4.2c](rd04-models/README.md#same-edit-different-support) | Which local cuts change remote support? | Compare full traversal, parent repair and a graph of local components. Bake one room with stable joint IDs and test edits on two instances. |
+| [4.2d](rd04-models/README.md#3-mass-properties-and-later-candidates) | Can fragments reuse mass calculations? | Compare direct sums, cached block moments and full inertia on rotating mixed-material pieces. Include repeated splits and reload. |
+| [4.3](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
+| [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
-| 4.6 | Can a saved or remote world resume during an avalanche? | Restart and rejoin midway. Compare revisions, material manifests, ownership, flow and remaining routes. |
+| 4.6 | Can a saved or remote world resume during an avalanche? | Compare joint deltas, edited blocks and replay from a snapshot. Restart mid-fall and verify damage, ownership, motion, flow and routes on rejoin. |
 | 4.7 | Does shared tracking improve the whole workload? | Replay the castle and mine on Mac, A16 and S26 Ultra. Compare reference, isolated changes, independent optimisations together and coordinated optimisations together. Report negative results too. |
+
+## Adaptive selection in 4.3
+
+1. **4.3.1 · Traces.** Collect paired measurements on the same edits.
+   Label release, quiet and wake phases separately. Keep the largest
+   held-out structures and devices out of coefficient fitting.
+2. **4.3.2 · Costs.** Fit full and local execution costs per consumer.
+   Include feature extraction, invalidation, conversion and discarded work.
+3. **4.3.3 · Policy.** Reject invalid candidates before comparing costs.
+   Require predicted savings to cover the transition and prediction error.
+4. **4.3.4 · Evaluation.** Compare with fixed policies and the best offline
+   sequence on unseen edits. Test repeated reversals and long quiet spells.
+5. **4.3.5 · Device calibration.** Bound the time spent probing each
+   device. Retain the safe baseline until calibration pays for itself.
+
+## Scope and dependencies
+
+The [candidate list](rd04-models/README.md#where-the-other-candidates-belong)
+keeps SDF repair, sharp geometry and screen-space LOD as targeted follow-ups.
+Defer changes to storage layout, sparse hierarchies, peridynamics and FEM
+until a measured bottleneck or a failed physical control justifies them.
+A losing prototype can remain a reference. No new backend is required
+to start 4.3. Keep the 4.0 protocol and previous measurements unchanged.
+Use the [additional controls](rd04-models/README.md#2-dry-grain-controls-for-42a)
+in fresh trials and record any change to a threshold before timing.
 
 A region revision locates the edit. Each consumer expands its own
 dependencies. A small cut can release a distant support or connect
@@ -77,8 +116,8 @@ guarantee for arbitrary 3D neighbourhoods.
    reproducible order. Reject diagonal leaks through sealed corners.
    Resolve competing destinations before committing moves. Each source
    moves at most once. Compare results across worker counts and schedules.
-3. Check pile symmetry, slope, total mass, boundary seams and time to
-   rest. Compare both idle and avalanche cost. A sleeping pile must wake
+3. Check axial and diagonal spread relative to the initial cylinder,
+   slope, total mass, height change, boundary seams and time to rest. Compare both idle and avalanche cost. A sleeping pile must wake
    when a support disappears. Keep large detached beams as rigid bodies.
 4. For the wet test, feed occupied volume and permeability into the
    [water grid](water-grid/README.md). Conserve water displaced by grains.

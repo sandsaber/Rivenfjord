@@ -25,6 +25,7 @@ mod editor;
 mod editor_data;
 mod engine;
 mod generators;
+mod grains;
 mod graph_function;
 mod graph_generator;
 mod instance_library;

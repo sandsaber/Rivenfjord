@@ -92,6 +92,14 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Dry sand and gravel
+
+The [grain test](../../research/rd04-2a-grains/README.md) opens a hatch
+beneath a sleeping column and compares the dense and active grids every
+tick. From `rust/`, run `python3 scripts/physics/grain_lab.py "$(mktemp -d)/Mac" --film`
+with the current release extension to capture both materials. The lab
+uses a separate gallery. Its dry cells do not affect the playable mine.
+
 ### Testing timber species
 
 The [timber lab](../../research/rd04-1a-timber/README.md) compares pine and

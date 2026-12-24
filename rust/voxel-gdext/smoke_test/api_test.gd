@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -95,6 +95,10 @@ func _ready() -> void:
 		"Pedestrian heads for the assigned destination")
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
+	var grains := RivenGrains.new()
+	_ok(grains.release_pile(16,12,true,1,1,1,2) and grains.step()[0]==0
+		and grains.step()[2]==0 and grains.set_rock(Vector3i(7,2,7),Vector3i.ONE,false)
+		and grains.step()[0]==1 and grains.inventory()[0]==4, "Sleeping sand wakes after a deck cut")
 	var timber := RivenTimberBeam.new()
 	_ok(timber.inspect_beam(true).is_empty() and timber.save_beam().is_empty()
 		and not timber.restore_beam(PackedByteArray()), "Unconfigured timber accepted a snapshot")

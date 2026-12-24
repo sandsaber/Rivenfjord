@@ -52,7 +52,12 @@ measures tracking and reuse on one fixed wall. For 4.3 fit full and local costs 
 per consumer. Compare the selected policy against always-full,
 always-local and an offline best choice on held-out traces. Charge each
 switch and report the gap to the offline choice as well as total time.
-One fixed spatial threshold for all four systems remains unproven.
+The [model checks](rd04-models/README.md) show that the same geometric
+edit size can yield different primitive counts and support outcomes.
+Keep separate validity checks per consumer. In [4.3a](rd04-models/hybrid.md)
+compare prepared pieces with local cuts under the same break rule before
+testing a different stress model. In 4.7 keep the representation, physics
+rule and input trace fixed when measuring coordination.
 
 ## Existing evidence
 

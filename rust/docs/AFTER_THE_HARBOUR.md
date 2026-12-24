@@ -33,6 +33,10 @@ cold pile ahead of an incoming projectile is still open.
 
 ## 2. Let intact rooms fall together
 
+[Stage 11.3](ROOM_COLLAPSE.md) now implements a connected upper room.
+The [next comparison](../../research/rd04-models/hybrid.md) retains that
+control and adds partial joint damage and editable members.
+
 [Epic's Chaos overview](https://dev.epicgames.com/documentation/unreal-engine/destruction-overview)
 describes grouping pieces into a single rigid body and breaking connections
 under strain. Rivenfjord already has compound castle hosts. Try a room
