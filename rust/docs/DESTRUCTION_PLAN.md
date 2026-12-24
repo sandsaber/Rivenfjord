@@ -26,8 +26,9 @@ checks stale publication and region lifetimes. The [4.1a test](../../research/rd
 separates timber strength from finish and tracks grain through a split.
 [R&D 4.2](../../research/rd04-2-shared/README.md) compared independent
 and joint publication on the rail wall. [4.2a](../../research/rd04-2a-grains/README.md)
-checked dry grain motion and wake-up across a block seam. Next, compare
-packed face masks and sparse edit lists in 4.2b. Streamed mine recovery and coordinated grouping across subsystems remain open.
+checked dry grain motion and wake-up across a block seam. [4.2b](../../research/rd04-2b-packed/README.md)
+measured packed face masks, sparse edits and block lookup. Next, compare
+local connectivity with full traversal and bake one room in 4.2c. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

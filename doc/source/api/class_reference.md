@@ -1856,6 +1856,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 - `set_greedy(greedy: bool)`
 - `set_greedy_meshing_enabled(enabled: bool)`
 - `set_material_by_index(id: int, material: Material)`
+- `set_packed_face_masks(enabled: bool)`
 - `set_palette(palette: VoxelColorPalette)`
 
 **Properties**
@@ -1874,7 +1875,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 
 **Rivenfjord additions**
 
-`build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `color_channel`, `greedy`
+`build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `set_packed_face_masks(enabled: bool)`, `color_channel`, `greedy`
 
 
 ### VoxelMesherBlocky

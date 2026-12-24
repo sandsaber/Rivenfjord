@@ -557,6 +557,7 @@ pub struct CubesMesher {
     /// emits one quad per face (the simpler reference path). Greedy is the
     /// C++ default.
     greedy: bool,
+    packed_face_masks: bool,
 }
 
 impl Default for CubesMesher {
@@ -572,6 +573,7 @@ impl CubesMesher {
             palette: crate::meshers::cubes::palette::ColorPalette::default(),
             color_mode: CubesColorMode::default(),
             greedy: true,
+            packed_face_masks: false,
         }
     }
 
@@ -582,6 +584,12 @@ impl CubesMesher {
 
     pub fn with_color_mode(mut self, mode: CubesColorMode) -> Self {
         self.color_mode = mode;
+        self
+    }
+
+    /// Opt in to bit-parallel face culling when greedy merging is enabled.
+    pub fn with_packed_face_masks(mut self, enabled: bool) -> Self {
+        self.packed_face_masks = enabled;
         self
     }
 
@@ -682,7 +690,14 @@ impl VoxelMesher for CubesMesher {
 
         let mut arrays: [crate::meshers::cubes::arrays::CubesArrays; MATERIAL_COUNT] =
             Default::default();
-        if self.greedy {
+        if self.greedy && self.packed_face_masks {
+            crate::meshers::cubes::greedy::build_packed_cubes(
+                &mut arrays,
+                &voxels,
+                block_size,
+                color_func,
+            );
+        } else if self.greedy {
             crate::meshers::cubes::greedy::build_greedy_cubes(
                 &mut arrays,
                 &voxels,

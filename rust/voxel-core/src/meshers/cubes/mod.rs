@@ -15,6 +15,7 @@
 
 pub mod arrays;
 pub mod greedy;
+mod packed;
 pub mod palette;
 pub mod simple;
 

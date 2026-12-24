@@ -89,6 +89,26 @@ pub fn build_greedy_cubes<F>(
 ) where
     F: Fn(u32) -> Color8,
 {
+    build::<false, _>(out, voxels, block_size, color_func);
+}
+
+/// Pack Y columns before culling. Use the same colour, side, winding and
+/// merge order as the scalar builder. Oversized blocks take the scalar path.
+pub fn build_packed_cubes<F: Fn(u32) -> Color8>(
+    out: &mut [CubesArrays; MATERIAL_COUNT],
+    voxels: &[u32],
+    block_size: [i32; 3],
+    color_func: F,
+) {
+    build::<true, _>(out, voxels, block_size, color_func);
+}
+
+fn build<const PACKED: bool, F: Fn(u32) -> Color8>(
+    out: &mut [CubesArrays; MATERIAL_COUNT],
+    voxels: &[u32],
+    block_size: [i32; 3],
+    color_func: F,
+) {
     assert!(
         block_size[0] >= 2 * PADDING
             && block_size[1] >= 2 * PADDING
@@ -96,6 +116,11 @@ pub fn build_greedy_cubes<F>(
         "block too small for padding"
     );
 
+    let columns = if PACKED {
+        super::packed::Columns::new(block_size, voxels, &color_func)
+    } else {
+        None
+    };
     let min_pos = [PADDING; 3];
     let max_pos = [
         block_size[0] - PADDING,
@@ -120,49 +145,72 @@ pub fn build_greedy_cubes<F>(
 
         let mask_size_x = (max_pos[xa] - min_pos[xa]) as usize;
         let mask_size_y = (max_pos[ya] - min_pos[ya]) as usize;
-        let mut mask = vec![MaskValue::default(); mask_size_x * mask_size_y];
+        // Consumed entries return to SIDE_NONE at the end of each merge.
+        let mut mask = vec![
+            MaskValue {
+                color: 0,
+                side: SIDE_NONE
+            };
+            mask_size_x * mask_size_y
+        ];
+        let stride = mask.len().div_ceil(64);
+        let decks = columns.as_ref().map(|packed| packed.decks(za, stride));
 
         // For each deck (slice perpendicular to `za`).
         let d_start = (min_pos[za] - PADDING) as usize;
         let d_end = max_pos[za] as usize;
         for d in d_start..d_end {
-            // Build the mask for this deck.
-            for fy in min_pos[ya]..max_pos[ya] {
-                for fx in min_pos[xa]..max_pos[xa] {
-                    let mut pos = [0usize; 3];
-                    pos[xa] = fx as usize;
-                    pos[ya] = fy as usize;
-                    pos[za] = d;
+            let face = |fx: usize, fy: usize| {
+                let mut pos = [0usize; 3];
+                pos[xa] = fx;
+                pos[ya] = fy;
+                pos[za] = d;
 
-                    let voxel_index = pos[1] + pos[0] * row_size + pos[2] * deck_size;
-                    let raw0 = voxels[voxel_index];
-                    let raw1 = voxels[voxel_index + neighbor_offset[za]];
+                let voxel_index = pos[1] + pos[0] * row_size + pos[2] * deck_size;
+                let raw0 = voxels[voxel_index];
+                let raw1 = voxels[voxel_index + neighbor_offset[za]];
 
-                    let c0 = color_func(raw0);
-                    let c1 = color_func(raw1);
-                    let ai0 = alpha_index(c0);
-                    let ai1 = alpha_index(c1);
+                let c0 = color_func(raw0);
+                let c1 = color_func(raw1);
+                let ai0 = alpha_index(c0);
+                let ai1 = alpha_index(c1);
 
-                    let mv = if ai0 == ai1 {
-                        MaskValue {
-                            color: 0,
-                            side: SIDE_NONE,
-                        }
-                    } else if ai0 > ai1 {
-                        MaskValue {
-                            color: raw0,
-                            side: SIDE_BACK,
-                        }
-                    } else {
-                        MaskValue {
-                            color: raw1,
-                            side: SIDE_FRONT,
-                        }
-                    };
-
-                    let mx = (fx - PADDING) as usize;
-                    let my = (fy - PADDING) as usize;
-                    mask[mx + my * mask_size_x] = mv;
+                if ai0 == ai1 {
+                    MaskValue {
+                        color: 0,
+                        side: SIDE_NONE,
+                    }
+                } else if ai0 > ai1 {
+                    MaskValue {
+                        color: raw0,
+                        side: SIDE_BACK,
+                    }
+                } else {
+                    MaskValue {
+                        color: raw1,
+                        side: SIDE_FRONT,
+                    }
+                }
+            };
+            if let Some(decks) = &decks {
+                let mut any = false;
+                for (word, &flags) in decks[d * stride..(d + 1) * stride].iter().enumerate() {
+                    let mut bits = flags;
+                    while bits != 0 {
+                        let j = word * 64 + bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        mask[j] = face(j % mask_size_x + 1, j / mask_size_x + 1);
+                        any = true;
+                    }
+                }
+                if !any {
+                    continue;
+                }
+            } else {
+                for fy in 0..mask_size_y {
+                    for fx in 0..mask_size_x {
+                        mask[fx + fy * mask_size_x] = face(fx + 1, fy + 1);
+                    }
                 }
             }
 

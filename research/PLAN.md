@@ -19,12 +19,12 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately and test a loaded deck over water in 4.4. |
 | [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Vary the size of the affected area independently of the object in 4.3. |
 | [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. Wet grains remain open. |
+| [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | Test dispatch on unseen structures. Keep the scalar default. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Continue [R&D 4](rd04-plan.md) with bit masks (4.2b),
-local components and a small assembly bake (4.2c), then fragment moments
+Continue [R&D 4](rd04-plan.md) with local components and a small assembly bake (4.2c), then fragment moments
 (4.2d). The [model controls](rd04-models/README.md) already show why each
 consumer needs its own inputs. Fit switching costs in 4.3 and compare
 [baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same

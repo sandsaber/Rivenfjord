@@ -1153,6 +1153,7 @@ pub struct VoxelMesherCubesGD {
     /// compatibility; the canonical `greedy_meshing_enabled` mirrors it.
     color_mode_value: i64,
     greedy_meshing_enabled_value: bool,
+    packed_face_masks: bool,
     opaque_material_resource: Option<Gd<Material>>,
     palette_resource: Option<Gd<VoxelColorPaletteGD>>,
     transparent_material_resource: Option<Gd<Material>>,
@@ -1183,6 +1184,7 @@ impl IResource for VoxelMesherCubesGD {
             color_channel: CHANNEL_COLOR_INDEX,
             color_mode_value: Self::COLOR_RAW,
             greedy_meshing_enabled_value: true,
+            packed_face_masks: false,
             opaque_material_resource: None,
             palette_resource: None,
             transparent_material_resource: None,
@@ -1260,6 +1262,12 @@ impl VoxelMesherCubesGD {
             return;
         }
         self.color_mode_value = mode;
+    }
+
+    /// Runtime-only selection for greedy cube meshes. Simple meshing ignores it.
+    #[func]
+    fn set_packed_face_masks(&mut self, enabled: bool) {
+        self.packed_face_masks = enabled;
     }
 
     /// Whether greedy rectangle merging is enabled. Canonical getter for the
@@ -1543,6 +1551,7 @@ impl VoxelMesherCubesGD {
             ),
             self.core_palette(),
         )
+        .with_packed_face_masks(self.packed_face_masks)
     }
 }
 

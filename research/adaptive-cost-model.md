@@ -99,6 +99,16 @@ the connected components agree. The [bonded wall control](rd04-models/hybrid.md#
 holds topology constant and varies damage. Never feed an outcome that
 only becomes available after an operation into its dispatch decision.
 
+## Surface selection
+
+[4.2b](rd04-2b-packed/README.md) separated counting changed faces from
+building the coloured surface. The 36-cell edits both gave $D_F=96$.
+Their final meshes had 14 and 49 quads. Test whether a sampled fraction
+of neighbour pairs with different opacity classes predicts the cost of
+collecting visible faces. Measure raw colour runs separately for merging.
+Charge for both samples and any mask allocation. Include fragmented
+blocks, where a packed pass can add work, and measure through final draw.
+
 ## Dry grain scheduling
 
 The [4.2a release and wake experiment](rd04-2a-grains/README.md)

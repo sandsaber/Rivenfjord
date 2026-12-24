@@ -12,7 +12,11 @@ journal for mesh, collision and support. Its elapsed gains were below
 saved idle work. The stencil still produces directional bias. Keep the
 dense control and revisit the movement rule before coupling grains to water.
 
-**Order of work.** Test packed surface masks next. Before fitting costs
+[R&D 4.2b](rd04-2b-packed/README.md) compared packed surface masks with
+scalar greedy meshing. The arch benefited more than the isolated shards.
+Keep the existing default and leave block fingerprints out of the mesh path.
+
+**Order of work.** Test local components next. Before fitting costs
 in 4.3, isolate the [geometry, connectivity and inertia models](rd04-models/README.md)
 and prepare one small room assembly. Then compare [baked parts with local
 voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
@@ -29,8 +33,8 @@ unless marked measured.
 | [4.1a · measured](rd04-1a-timber/README.md) | Can a project define wood species without solver changes? | Pine and oak failed at different loads. Both retained finish, moisture, damage and grain through a split and reload. |
 | [4.2 · measured](rd04-2-shared/README.md) | Does coordination reduce duplicate work? | The five commands required three collider builds instead of four. Keep shared tracking optional. |
 | [4.2a · measured](rd04-2a-grains/README.md) | Can local grain rules scale to 3D? | Both schedules agreed. Sleeping blocks avoid idle scans and wake on the first tick. Compare stencil bias and queue cost before selecting a default. |
-| [4.2b · next](rd04-models/README.md#same-edit-different-mesh) | Can packed face masks predict and reduce geometry work? | Compare a sparse edit list, packed Y columns and the current greedy builder. Include seams and a hidden checkerboard. |
-| [4.2c](rd04-models/README.md#same-edit-different-support) | Which local cuts change remote support? | Compare full traversal, parent repair and a graph of local components. Bake one room with stable joint IDs and test edits on two instances. |
+| [4.2b · measured](rd04-2b-packed/README.md) | Can packed face masks predict and reduce geometry work? | A single edit favoured the sparse list. Packed columns reduced arch build times. Equal boundary counts still gave 14 and 49 quads. |
+| [4.2c · next](rd04-models/README.md#same-edit-different-support) | Which local cuts change remote support? | Compare full traversal, parent repair and a graph of local components. Bake one room with stable joint IDs and test edits on two instances. |
 | [4.2d](rd04-models/README.md#3-mass-properties-and-later-candidates) | Can fragments reuse mass calculations? | Compare direct sums, cached block moments and full inertia on rotating mixed-material pieces. Include repeated splits and reload. |
 | [4.3](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
 | [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |

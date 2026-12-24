@@ -52,8 +52,9 @@ material boundaries, transparency and per-face shading.
 in 64-bit words. Shift and AND along Y, compare matching bits in adjacent
 X and Z columns and count each pair once. Carry across the 63/0 seam,
 including negative coordinates. A second check spans 131 rows. The
-test uses ordered maps for clarity. In 4.2b compare persistent masks
-with a sparse list on short edits. Bit-packed
+test uses ordered maps for clarity. [4.2b](../rd04-2b-packed/README.md) compared reusable scratch masks
+with a sorted sparse list and rebuilt the mesher masks on each call.
+Persistent masks across edits remain untested. Bit-packed
 [face culling](https://github.com/cgerikj/binary-greedy-meshing) is an
 existing technique. Include conversion, neighbour reads and maintenance
 when comparing total cost.

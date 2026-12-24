@@ -92,6 +92,15 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Packed face masks
+
+The [arch test](../../research/rd04-2b-packed/README.md) opens a passage,
+checks the cart path with Jolt and restores the wall. From `rust/` with
+the release extension installed, run
+`python3 scripts/physics/packed_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` to time both meshers without capture. The playable mine
+keeps the scalar default.
+
 ### Dry sand and gravel
 
 The [grain test](../../research/rd04-2a-grains/README.md) opens a hatch

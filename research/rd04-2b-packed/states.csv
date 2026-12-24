@@ -1,0 +1,10 @@
+tick,opaque_quads,glass_quads,clear
+0,576,32,False
+60,621,32,False
+117,647,32,False
+138,643,32,False
+159,654,32,True
+180,643,32,True
+201,646,32,True
+222,611,32,True
+393,576,32,False

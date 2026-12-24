@@ -246,6 +246,12 @@ func cubes_materials_and_generate_mesh_from_image() -> void:
 	mesher.set("palette", _make_cubes_palette())
 	mesher.set_color_mode(VoxelMesherCubes.COLOR_MESHER_PALETTE)
 	var buffer: RefCounted = _make_cubes_palette_buffer()
+	var scalar: Dictionary = mesher.build_mesh_with_collision(buffer)
+	mesher.set_packed_face_masks(true)
+	var packed: Dictionary = mesher.build_mesh_with_collision(buffer)
+	_ok(packed.mesh.get_surface_count()==2 and packed.mesh.get_faces()==scalar.mesh.get_faces()
+		and packed.shape.get_faces()==scalar.shape.get_faces(), "Packed cube surfaces and collider agree")
+	mesher.set_packed_face_masks(false)
 
 	# No materials argument: each surface falls back to the mesher's stored
 	# material for its slot.
