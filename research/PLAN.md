@@ -20,12 +20,13 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Vary the size of the affected area independently of the object in 4.3. |
 | [R&D 4.2a](rd04-2a-grains/README.md) | Dense and active dry grains agreed through sleep and wake on all three devices. Both share the same directional bias. | Reduce axis bias and test when to switch schedules. Wet grains remain open. |
 | [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | Test dispatch on unseen structures. Keep the scalar default. |
+| [R&D 4.2c](rd04-2c-room/README.md) | All four support paths agreed on the room and the independent ground cut. The tile graph cost more than a full scan for four wall cuts. | Keep the graph optional and measure larger structures before dispatch. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Continue [R&D 4](rd04-plan.md) with local components and a small assembly bake (4.2c), then fragment moments
-(4.2d). The [model controls](rd04-models/README.md) already show why each
+Continue [R&D 4](rd04-plan.md) with fragment moments (4.2d), then test PurrHash
+for adaptive block lookup and deduplication (4.2e). The [model controls](rd04-models/README.md) already show why each
 consumer needs its own inputs. Fit switching costs in 4.3 and compare
 [baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same
 trace across variants. Reserve 4.4–4.6 for coupling, scheduling and recovery

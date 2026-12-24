@@ -1,0 +1,7 @@
+device,launch,bake_us,load_us,template_bytes,intact_delta_bytes
+Mac,full,5988,1614,12876,514
+Mac,tree,5943,1603,12876,514
+A16,full,83608,8189,12876,514
+A16,tree,46413,3687,12876,514
+S26,full,13550,1522,12876,514
+S26,tree,16821,1479,12876,514

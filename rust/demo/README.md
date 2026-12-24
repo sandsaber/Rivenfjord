@@ -92,6 +92,14 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### Baked harbour room
+
+The [room test](../../research/rd04-2c-room/README.md) shares a prepared
+grid across two buildings. Four wall cuts release the upper room of one
+building. From `rust/` with the release extension installed, run
+`python3 scripts/physics/room_lab.py "$(mktemp -d)/Mac" --film` to capture
+full traversal and tile support. Omit `--film` to measure all four paths.
+
 ### Packed face masks
 
 The [arch test](../../research/rd04-2b-packed/README.md) opens a passage,

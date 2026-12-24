@@ -109,6 +109,16 @@ collecting visible faces. Measure raw colour runs separately for merging.
 Charge for both samples and any mask allocation. Include fragmented
 blocks, where a packed pass can add work, and measure through final draw.
 
+## Support selection
+
+The [baked room](rd04-2c-room/README.md) illustrates two costs of
+hierarchy. Relabelling a notch visits only 3,584 samples, yet connecting
+the resulting components checks 15,496 neighbour pairs on seams.
+A change to the anchor list invalidates every tile in this implementation.
+For 4.3 distinguish the volume of affected tiles from the number of
+active seams. Compare maintaining the graph with rebuilding all links.
+Include cold construction, repeated small cuts and the final extraction.
+
 ## Dry grain scheduling
 
 The [4.2a release and wake experiment](rd04-2a-grains/README.md)

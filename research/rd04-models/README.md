@@ -100,7 +100,9 @@ A changed relation can require a global traversal. Use full reachability
 as a control. The [two-level approach](https://stb.handmade.network/blog/p/1136-connected_components_algorithm)
 has prior art. Compare with [existing path repair](../../rust/voxel-core/src/destruction/support/incremental.rs)
 and [exact block links](../../rust/voxel-core/src/destruction/support/blocks.rs)
-before adding persistent state.
+before adding persistent state. [4.2c](../rd04-2c-room/README.md) now
+replays both cuts through the tile graph and checks the retained and
+released samples against the full scan.
 
 ## 2. Dry grain controls for 4.2a
 

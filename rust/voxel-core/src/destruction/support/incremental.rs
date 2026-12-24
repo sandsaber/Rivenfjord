@@ -2,6 +2,7 @@
 //! its parent. After deletions, only descendants of removed parents can
 //! have lost their paths. Reattach them from intact neighbours or anchors.
 use super::super::volume::{position, Volume};
+use super::hierarchy::Hierarchy;
 use super::{flood, touches_anchor, validate, Box3i, SupportConfig, Vector3i};
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ pub struct SupportWork {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tracker {
     pub(crate) adaptive: bool,
+    pub(crate) hierarchy: Option<Hierarchy>,
     cooldown: u8,
     dense: bool,
     pages: Arc<Vec<Arc<[u8]>>>,
@@ -40,7 +42,7 @@ pub(crate) struct Tracker {
 
 // Opposite neighbours are consecutive pairs. Test the boundaries before
 // following an index so a run cannot wrap into the next column.
-fn neighbours(size: Vector3i, i: u32, mut visit: impl FnMut(u32, u8)) {
+pub(super) fn neighbours(size: Vector3i, i: u32, mut visit: impl FnMut(u32, u8)) {
     let p = position(i as usize, size);
     let stride = size.y as u32;
     let plane = stride * size.x as u32;
@@ -66,7 +68,7 @@ fn neighbours(size: Vector3i, i: u32, mut visit: impl FnMut(u32, u8)) {
 
 impl Tracker {
     pub(crate) fn flip(&mut self, i: usize) {
-        if self.pages.is_empty() {
+        if self.pages.is_empty() && self.hierarchy.as_ref().is_none_or(Hierarchy::empty) {
             return;
         }
         if self.changes.len() == MAX_FLIPS {
@@ -79,6 +81,7 @@ impl Tracker {
     pub(crate) fn reset(&mut self) {
         *self = Self {
             adaptive: self.adaptive,
+            hierarchy: self.hierarchy.as_ref().map(|_| Hierarchy::default()),
             ..Self::default()
         };
     }
@@ -222,6 +225,30 @@ impl Tracker {
             parent_bytes: len,
             ..Default::default()
         };
+        if let Some(tree) = &mut self.hierarchy {
+            let cold = tree.empty()
+                || self.faces != config.faces
+                || self.padding != config.padding
+                || self.anchors != anchors;
+            self.faces = config.faces;
+            self.padding = config.padding;
+            if cold {
+                self.anchors = anchors.to_vec();
+            }
+            self.work.cold = cold;
+            self.work.flips = self.changes.len();
+            let Some(free) = tree.resolve(v, anchors, config, &self.changes, &mut self.work) else {
+                self.fallback("component budget", 0, len);
+                return Ok(None);
+            };
+            self.changes.clear();
+            // The field writer runs without its tracker during extraction.
+            // Re-label those tiles on the next pass, even after a fork.
+            for &i in &free {
+                self.flip(i as usize);
+            }
+            return self.extract_free(v, anchors, config, free);
+        }
         // Dense columns favour the run flood. For sparse fields, budget
         // invalidation by grid size, independent of hardware and timing.
         let limit = if self.adaptive {
@@ -254,6 +281,20 @@ impl Tracker {
             self.fallback("budget", 4, len);
             return Ok(None);
         };
+        for &i in &free {
+            self.set(i, AIR);
+        }
+        self.extract_free(v, anchors, config, free)
+    }
+
+    fn extract_free(
+        &mut self,
+        v: &mut Volume,
+        anchors: &[Box3i],
+        config: SupportConfig,
+        free: Vec<u32>,
+    ) -> Result<Option<Vec<Volume>>, &'static str> {
+        let len = v.size.volume_u64() as usize;
         self.work.detached = free.len();
         if free.is_empty() {
             return Ok(Some(Vec::new()));
@@ -264,7 +305,6 @@ impl Tracker {
         let mut membership = vec![0; len];
         for &i in &free {
             membership[i as usize] = 1;
-            self.set(i, AIR);
         }
         let (report, mut membership) = flood(
             v.size,

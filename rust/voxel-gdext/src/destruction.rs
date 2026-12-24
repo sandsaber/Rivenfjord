@@ -1038,6 +1038,12 @@ impl RivenVolumeGD {
         self.configure_support(enabled, Volume::set_adaptive_support)
     }
 
+    /// Resolve six-connected support through tile components.
+    #[func]
+    fn set_hierarchical_support(&mut self, enabled: bool) -> bool {
+        self.configure_support(enabled, Volume::set_hierarchical_support)
+    }
+
     /// Share a convex box partition between connectivity and collision.
     #[func]
     fn set_block_support(&mut self, enabled: bool) -> bool {

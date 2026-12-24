@@ -692,6 +692,17 @@ impl Volume {
         self.configure_support(enabled, true);
     }
 
+    /// Re-label changed tiles and traverse their six-connected components.
+    pub fn set_hierarchical_support(&mut self, enabled: bool) {
+        self.configure_support(false, false);
+        if enabled {
+            self.field
+                .support
+                .get_or_insert_with(Default::default)
+                .hierarchy = Some(Default::default());
+        }
+    }
+
     /// Use the same exact convex cells for support and box colliders.
     pub fn set_block_support(&mut self, enabled: bool) {
         self.field.support = None;
@@ -711,7 +722,8 @@ impl Volume {
         self.field.blocks = None;
         if enabled {
             let tracker = self.field.support.get_or_insert_with(Default::default);
-            if tracker.adaptive != adaptive {
+            if tracker.adaptive != adaptive || tracker.hierarchy.is_some() {
+                tracker.hierarchy = None;
                 tracker.reset();
                 tracker.adaptive = adaptive;
             }

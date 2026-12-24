@@ -16,9 +16,14 @@ dense control and revisit the movement rule before coupling grains to water.
 scalar greedy meshing. The arch benefited more than the isolated shards.
 Keep the existing default and leave block fingerprints out of the mesh path.
 
-**Order of work.** Test local components next. Before fitting costs
-in 4.3, isolate the [geometry, connectivity and inertia models](rd04-models/README.md)
-and prepare one small room assembly. Then compare [baked parts with local
+[R&D 4.2c](rd04-2c-room/README.md) tested two instances of one baked
+room. The tile graph reconciles local components across block faces.
+Changing the live anchors alone can release an entire structure.
+
+**Order of work.** Test [fragment inertia](rd04-models/README.md) next.
+Use the [4.2b lookup results](rd04-2b-packed/README.md#should-we-hash-blocks)
+as the control for PurrHash in 4.2e. Fit switching costs in 4.3.
+Then compare [baked parts with local
 voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
 interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
 The small Rust checks are complete. The numbered trials below remain open
@@ -34,8 +39,9 @@ unless marked measured.
 | [4.2 · measured](rd04-2-shared/README.md) | Does coordination reduce duplicate work? | The five commands required three collider builds instead of four. Keep shared tracking optional. |
 | [4.2a · measured](rd04-2a-grains/README.md) | Can local grain rules scale to 3D? | Both schedules agreed. Sleeping blocks avoid idle scans and wake on the first tick. Compare stencil bias and queue cost before selecting a default. |
 | [4.2b · measured](rd04-2b-packed/README.md) | Can packed face masks predict and reduce geometry work? | A single edit favoured the sparse list. Packed columns reduced arch build times. Equal boundary counts still gave 14 and 49 quads. |
-| [4.2c · next](rd04-models/README.md#same-edit-different-support) | Which local cuts change remote support? | Compare full traversal, parent repair and a graph of local components. Bake one room with stable joint IDs and test edits on two instances. |
-| [4.2d](rd04-models/README.md#3-mass-properties-and-later-candidates) | Can fragments reuse mass calculations? | Compare direct sums, cached block moments and full inertia on rotating mixed-material pieces. Include repeated splits and reload. |
+| [4.2c · measured](rd04-2c-room/README.md) | Which local cuts change remote support? | Four solvers agreed through wall loss, reload and loss of ground. The tile graph remains optional. |
+| [4.2d · next](rd04-models/README.md#3-mass-properties-and-later-candidates) | Can fragments reuse mass calculations? | Compare direct sums, cached block moments and full inertia on rotating mixed-material pieces. Include repeated splits and reload. |
+| 4.2e · PurrHash | When does incremental block lookup repay its metadata? | Compare direct bytes, Rust DefaultHasher, MurmurHash3 and xxHash3 on real edit traces. Include MeowHash where supported. Test hierarchical updates, SIMD and adaptive dispatch. Charge for index maintenance and memory. Confirm equality with bytes before sharing. |
 | [4.3](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
 | [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |

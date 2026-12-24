@@ -34,6 +34,15 @@ func _ready() -> void:
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
 
+	var room := RivenVolume.new()
+	var panel := BoxMesh.new()
+	_ok(room.prepare(panel,Vector3.ONE,.125,0,false,false,true) and room.poll()==1
+		and room.set_hierarchical_support(true) and room.rebuild(false,4,8,1,[]) and room.poll()==1
+		and room.stats().support_cold and room.solid_count()>0, "Tile support keeps a grounded panel")
+	while room.tiles_left()>0:
+		room.take_tiles(64)
+	_ok(room.rebuild(false,0,8,1,[]) and room.poll()==1 and room.solid_count()==0
+		and room.take_fragments().size()==1, "Removing the floor anchor releases an unchanged panel")
 	var water_grid := RivenVolume.water_grid_step(1,.5,PackedInt64Array([250000,0]),
 		PackedFloat32Array([0,0,0,0,0,2,0,0]),1./60.)
 	_ok(not water_grid.is_empty() and water_grid.water[0]+water_grid.water[1]==250000

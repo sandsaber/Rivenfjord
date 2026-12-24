@@ -64,6 +64,8 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
     let mut full = block();
     let mut local = full.clone();
     local.set_incremental_support(true);
+    let mut tree = full.clone();
+    tree.set_hierarchical_support(true);
     let mut shared = full.clone();
     shared.set_block_support(true);
     let mut adaptive = full.clone();
@@ -90,6 +92,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             let a = full.edit(at, Brush::Sphere(radius), op).unwrap();
             let b = local.edit(at, Brush::Sphere(radius), op).unwrap();
             assert_eq!(a, b);
+            assert_eq!(tree.edit(at, Brush::Sphere(radius), op).unwrap(), a);
             assert_eq!(shared.edit(at, Brush::Sphere(radius), op).unwrap(), a);
             assert_eq!(adaptive.edit(at, Brush::Sphere(radius), op).unwrap(), a);
         }
@@ -101,6 +104,7 @@ fn batched_writes_anchor_changes_and_budget_merges_match_reference() {
             ..Default::default()
         };
         let anchors: &[Box3i] = if step % 13 < 5 { &anchor } else { &[] };
+        check(&mut full.clone(), &mut tree, anchors, config);
         check(&mut full.clone(), &mut shared, anchors, config);
         check(&mut full.clone(), &mut adaptive, anchors, config);
         check(&mut full, &mut local, anchors, config);
@@ -148,15 +152,20 @@ fn supported(mask: u8) -> u8 {
 
 #[test]
 fn all_two_cube_masks_with_opposite_corner_anchors() {
-    check_masks(false);
+    check_masks(Volume::set_incremental_support);
 }
 
 #[test]
 fn block_graph_matches_every_two_cube_transition() {
-    check_masks(true);
+    check_masks(Volume::set_block_support);
 }
 
-fn check_masks(blocks: bool) {
+#[test]
+fn hierarchical_forks_preserve_all_two_cube_transitions() {
+    check_masks(Volume::set_hierarchical_support);
+}
+
+fn check_masks(enable: fn(&mut Volume, bool)) {
     let source = SourceMesh::new(fixture::cube(V::splat(0.25))).unwrap();
     let mut empty = Arc::new(Blueprint::prepare(Arc::new(source), 0.25, 1, false, 7).unwrap())
         .instance(Mode::Cubes);
@@ -171,11 +180,7 @@ fn check_masks(blocks: bool) {
         faces: 0,
         ..Default::default()
     };
-    if blocks {
-        empty.set_block_support(true);
-    } else {
-        empty.set_incremental_support(true);
-    }
+    enable(&mut empty, true);
     let change = |v: &mut Volume, mask: u8| {
         for i in 0..8 {
             let at = cell(i);
@@ -479,4 +484,59 @@ fn too_many_blocks_fall_back_without_joining_across_air() {
     };
     assert_eq!(check(&mut field, &mut shared, &[], config), 4);
     assert!(shared.shared_blocks().is_none());
+}
+
+#[test]
+fn internal_cut_changes_remote_support_without_changing_seams() {
+    let source = SourceMesh::new(fixture::cube(V::new(3., 0.5, 0.5))).unwrap();
+    let mut bridge = Arc::new(Blueprint::prepare(Arc::new(source), 0.125, 0, false, 42).unwrap())
+        .instance(Mode::Cubes);
+    bridge
+        .edit(V::zero(), Brush::Sphere(5.), Operation::Cut)
+        .unwrap();
+    let change = |v: &mut Volume, x, y, op| {
+        let p = v.origin() + V::new(x as f32 + 3., y as f32 + 3., 4.) * 0.125;
+        v.edit(p, Brush::Sphere(0.04), op).unwrap();
+    };
+    for x in 0..48 {
+        change(&mut bridge, x, 0, Operation::Build(1));
+    }
+    for x in 2..=8 {
+        change(&mut bridge, x, 4, Operation::Build(1));
+    }
+    for y in 1..4 {
+        for x in [2, 8] {
+            change(&mut bridge, x, y, Operation::Build(1));
+        }
+    }
+    let anchors = [Box3i::new(I::new(3, 3, 4), I::splat(1))];
+    let cfg = SupportConfig {
+        faces: 0,
+        ..Default::default()
+    };
+    let mut cached = bridge.clone();
+    cached.set_hierarchical_support(true);
+    assert_eq!(check(&mut bridge, &mut cached, &anchors, cfg), 0);
+    let pristine = cached.delta();
+    for (x, n) in [(5, 60), (11, 24)] {
+        let (mut reference, mut local) = (bridge.clone(), cached.clone());
+        for v in [&mut reference, &mut local] {
+            change(v, x, 0, Operation::Cut);
+        }
+        assert_eq!(
+            check(&mut reference, &mut local, &anchors, cfg),
+            usize::from(x == 11)
+        );
+        assert_eq!(local.solid_count(), n);
+        let work = local.support_work().unwrap();
+        assert!(!work.cold && work.fallback.is_none());
+        assert_eq!(work.affected, 16 * 14 * 14);
+        assert_eq!(check(&mut reference, &mut local, &anchors, cfg), 0);
+        let mut reloaded = cached.fork_delta(&local.delta()).unwrap();
+        reloaded.set_hierarchical_support(true);
+        assert_eq!(check(&mut reference, &mut reloaded, &anchors, cfg), 0);
+        assert_eq!(check(&mut reference, &mut local, &[], cfg), 1);
+        assert_eq!(local.solid_count(), 0);
+        assert_eq!(cached.delta(), pristine);
+    }
 }

@@ -2,7 +2,8 @@
 
 **Decision for R&D 4.** Prepare stable parts and their candidate joints
 before play. Resolve live supports, damage and motion at the time of the
-hit. Start with one room in 4.2c, measure mass transfer in 4.2d and
+hit. [4.2c](../rd04-2c-room/README.md) exercised the first room.
+Measure mass transfer in 4.2d and
 compare complete paths in 4.3a. The [stage list](../rd04-plan.md)
 keeps the mine, water and recovery experiments in order.
 
@@ -94,7 +95,7 @@ There is no Jolt room solver or load calibration in this test.
 
 ## Proposed experiment
 
-1. **4.2c, bake a small assembly.** Use the four bearings and upper room
+1. **4.2c, tested on a small assembly.** Use the four bearings and upper room
    from 11.3. Give every member a stable ID, parent, local transform,
    collision proxy, source grid reference and material key. Store joint
    endpoints, contact patch, local frame, section data and intact limits.

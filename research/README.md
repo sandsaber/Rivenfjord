@@ -57,6 +57,7 @@ results from the proposed device experiments.
 | [R&D 4.2 · Shared updates](rd04-2-shared/README.md) | A change of finish skipped collider construction. Restoring one footing reconnected 307 cells. | Keep the opt-in path and vary locality before fitting switching costs. |
 | [R&D 4.2a · Dry sand and gravel](rd04-2a-grains/README.md) | Removing a 4 × 4 support woke 16 grains immediately. Active scheduling saved over 99% of idle solver time on both phones. | Retain both schedules. Measure conversion and improve directional symmetry before wet tests. |
 | [R&D 4.2b · Packed face masks](rd04-2b-packed/README.md) | Rebuilding the mine arch took less CPU time, but the phones saw no reduction in time to final draw. | Keep scalar and packed paths. Check the density of visible faces before choosing one. |
+| [R&D 4.2c · Baked room](rd04-2c-room/README.md) | A two-level graph, path repair, exact boxes and the full flood released the same room after the last wall cut. | Measure fragment inertia next. Compare PurrHash against direct and indexed lookup in 4.2e. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
