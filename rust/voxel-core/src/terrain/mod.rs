@@ -15,7 +15,6 @@ pub mod clipbox_coordinator;
 pub mod collision_sync;
 #[allow(dead_code)] // Dormant Task 6 ledger; VoxelTerrainCore adoption is the next bounded slice.
 pub(super) mod coverage_hold_ledger;
-pub mod crowd_grid;
 pub mod lod_clipbox;
 pub mod lod_octree;
 pub mod publication_gate;

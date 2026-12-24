@@ -45,6 +45,12 @@ func _ready() -> void:
 		"Forecast preserves uncongested routes")
 	_ok(grid.advance_balanced(PackedInt32Array([3,3])).is_empty(),"Reject duplicate pedestrians")
 
+	_ok(grid.configure_routes(3,PackedByteArray([0,0,0,15,15,15]),PackedByteArray([1,0,2,0,0,0])),
+		"Directed routes accept two destinations")
+	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([2]))==PackedInt32Array([5]),
+		"Pedestrian heads for the assigned destination")
+	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
+		"Reject a missing destination")
 	var debris := RivenDebrisBudget.new()
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
 	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")

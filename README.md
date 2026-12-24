@@ -202,7 +202,9 @@ here. Works in progress are welcome too.
 
 The [Rust workspace](rust/) separates the engine-independent
 [`voxel-core`](rust/voxel-core/) from the [Godot bindings](rust/voxel-gdext/).
-Run Cargo from `rust/` to use the pinned toolchain.
+The [pedestrian planner](rust/riven-crowd/) is a separate Rust crate.
+Godot exposes it through `RivenCrowdGrid`. The voxel core has no
+dependency on it. Run Cargo from `rust/` to use the pinned toolchain.
 
 ```sh
 cd rust

@@ -123,8 +123,10 @@ Routes pedestrians to shared exits and reserves their next steps on an editable 
 **Methods**
 
 - `advance(starts: PackedInt32Array) -> PackedInt32Array`
+- `advance_assigned(starts: PackedInt32Array, goals: PackedByteArray) -> PackedInt32Array`
 - `advance_balanced(starts: PackedInt32Array) -> PackedInt32Array`
 - `configure(width: int, blocked: PackedByteArray, exits: PackedInt32Array) -> bool`
+- `configure_routes(width: int, directions: PackedByteArray, goals: PackedByteArray) -> bool`
 
 
 ### RivenDebrisBudget

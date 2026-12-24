@@ -12,6 +12,7 @@ name = "voxel_gdext"
 crate-type = ["cdylib"]   # GDExtensions must be shared libs
 
 [dependencies]
+riven-crowd = { path = "../riven-crowd" }
 voxel-core = { path = "../voxel-core" }
 # Standard padded Base64 for the Godot add-on's JSON snapshots.
 base64 = "0.22.1"

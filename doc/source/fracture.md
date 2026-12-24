@@ -872,20 +872,6 @@ priority. Policy 4 suppresses probes under pressure.
 See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd01-11a-probes/README.md)
 for the cost limits and measurements.
 
-For crowded routes, call `advance_balanced(starts)` in place of
-`advance(starts)`. Both methods accept the same cells and return one
-step. The forecast runs four trial steps using the original policy.
-If it predicts a wait, it adds a cost to busy cells and recalculates
-the routes. It keeps the original reservations if the alternative
-fails to reduce the sum of remaining grid distances.
-
-With half-second steps this gives two seconds of lookahead. The
-forecast cannot anticipate a change in the obstacle mask. Call
-`configure` again when a passage closes. A person may take a longer
-route or arrive later even when the last person arrives sooner.
-See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/harbour-flow/README.md)
-before choosing a policy.
-
 ### Budget local debris bursts
 
 Use one `RivenDebrisBudget` per stream of sequential visual effects.
@@ -930,10 +916,42 @@ Include wall thickness and clearance for the widest pedestrian. Use
    starts. Apply map changes at step boundaries. If an obstacle lands
    on an occupied cell, resolve that overlap before requesting a route.
 
+For crowded routes, call `advance_balanced(starts)` in place of
+`advance(starts)`. Both methods accept the same cells and return one
+step. The forecast runs four trial steps using the original policy.
+If it predicts a wait, it adds a cost to busy cells and recalculates
+the routes. It keeps the original reservations if the alternative
+fails to reduce the sum of remaining grid distances.
+
+With half-second steps this gives two seconds of lookahead. The
+forecast cannot anticipate a change in the obstacle mask. Call
+`configure` again when a passage closes. A person may take a longer
+route or arrive later even when the last person arrives sooner.
+See the [comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/harbour-flow/README.md)
+before choosing a policy.
+
 Walkers move one cell along a grid axis. They can follow a departing
 neighbour in the same direction. A turn reserves the old cell until
-the step ends. Collision checks cover centres on the grid. Characters
-that need stairs, jumps or separate goals need another routing policy.
+the step ends. Collision checks cover centres on the grid. The grid
+covers a single level. Handle stairs and jumps separately.
+
+### Assign destinations and direct traffic
+
+`RivenCrowdGrid` wraps the independent
+[planner](https://github.com/sandsaber/Rivenfjord/tree/master/rust/riven-crowd).
+Call `configure_routes(width, directions, goals)` with two row-major
+`PackedByteArray` values. Set outgoing edges with bits 1 (previous row),
+2 (next row), 4 (left) and 8 (right). Zero blocks an ordinary cell.
+Positive labels in `goals` mark terminals that accept only the assigned
+group. Use consecutive labels starting at 1. The planner supports up
+to 16 groups and 1,048,576 cells across their distance fields.
+
+Pass the current cells and the matching byte labels to
+`advance_assigned(starts, labels)`. This method uses the four-step
+forecast. Keep both arrays in actor order and remove arrivals together.
+An empty result for a nonempty input rejects the whole batch. If a
+closure makes a destination unreachable, adjust the directions or
+resolve the obstruction before retrying.
 
 ### Preserve the finish
 

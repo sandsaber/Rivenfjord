@@ -36,7 +36,7 @@ group earlier need not help the typical pedestrian.
 
 ## Decision rule
 
-The [planner](../../rust/voxel-core/src/terrain/crowd_grid.rs) keeps
+The [planner](../../rust/riven-crowd/src/lib.rs) keeps
 `advance` as the direct policy. `advance_balanced` predicts the next
 four rounds by running the same reservation rules on copies of the
 current positions. Each prediction removes arrivals before the next
@@ -60,7 +60,7 @@ a flat grid, shared destinations and fixed decision intervals.
 ## Other layouts
 
 The harbour helped select the weights. To check how they transfer,
-the [Rust example](../../rust/voxel-core/examples/crowd_routes.rs)
+the [Rust example](../../rust/riven-crowd/examples/crowd_routes.rs)
 uses a different 25 × 21 grid. A three-cell-thick wall has two
 doorways, each one to four cells wide. A fixed permutation fills the
 same five starting rows for all 16 combinations. These [64 control
@@ -121,8 +121,8 @@ In the run function use `scripts/physics/flow_lab.py` as the lab and
 and `--film` option. Replace the final reporting command with these steps.
 
 ```bash
-cargo test --locked -p voxel-core --lib terrain::crowd_grid
-cargo run --locked -p voxel-core --example crowd_routes > "$out/doors.csv"
+cargo test --locked -p riven-crowd
+cargo run --locked -p riven-crowd --example crowd_routes > "$out/doors.csv"
 python3 -m unittest discover -s scripts/tests -p test_flow_lab.py
 python3 scripts/physics/flow_report.py "$out" --save "$out/results.csv" --movie "$out/comparison.mp4"
 ```

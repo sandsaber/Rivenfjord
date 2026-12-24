@@ -39,7 +39,7 @@ half-second step, before anyone has entered them. The obstacle mask
 comes from the known footprint and release event. It does not derive
 arbitrary obstacles from the moving triangles.
 
-The [Rust planner](../../rust/voxel-core/src/terrain/crowd_grid.rs)
+The [Rust planner](../../rust/riven-crowd/src/lib.rs)
 builds one distance field from all exits by breadth-first search.
 It rebuilds the field on closure. Each half-second step processes
 walkers nearest the exits first, breaking ties by input order. They
@@ -108,7 +108,7 @@ out=$(mktemp -d)
 mkdir "$out/fixture"
 tar -xf docs/benchmarks/live-castle/castle.tar.xz -C "$out/fixture"
 cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bin castle_server
-cargo test --locked -p voxel-core --lib terrain::crowd_grid
+cargo test --locked -p riven-crowd
 python3 -m unittest discover -s scripts/tests -p test_nav_lab.py
 export RIVEN_NAV_TRACE="$out/room.json"
 python3 scripts/physics/nav_collapse.py "$out/fixture" "$RIVEN_NAV_TRACE"

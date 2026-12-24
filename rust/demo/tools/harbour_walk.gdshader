@@ -13,6 +13,12 @@ void vertex() {
 	COLOR.rgb = mix(COLOR.rgb/12.92, pow((COLOR.rgb+0.055)/1.055,vec3(2.4)),
 		step(vec3(0.04045),COLOR.rgb));
 	int part = int(round(UV.x));
+	// Optional destination colours for the evacuation study only.
+	if (INSTANCE_CUSTOM.w > 1.5 && (part==0 || part==4 || part==5)) {
+		vec3 dye = INSTANCE_CUSTOM.w<2.5 ? vec3(.79,.09,.04) :
+			(INSTANCE_CUSTOM.w<3.5 ? vec3(.025,.25,.42) : vec3(.9,.49,.038));
+		COLOR.rgb = dye*(.61+COLOR.r*.43);
+	}
 	float side = UV.y;
 	float cycle = seconds * INSTANCE_CUSTOM.x + INSTANCE_CUSTOM.y;
 	float phase = fract(cycle + (side < 0.0 ? 0.5 : 0.0));

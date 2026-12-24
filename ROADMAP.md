@@ -220,8 +220,16 @@ diverted 39 of 100 residents. Last arrival rose from 17 to 29 seconds.
 [Congestion and four-step forecasts](research/harbour-flow/README.md)
 reduced the last arrival for 100 residents from 29 to 18 seconds after
 the closure. Keep the forecast optional. Four of 64 separate doorway
-trials finished one step later. Test a second closure, a changing
-destination and an occupied cell on the edge of a collapse.
+trials finished one step later.
+
+[Two closures and assigned exits](research/harbour-crossing/README.md)
+tested 1 to 1,000 residents with three market destinations. Outbound
+lanes eliminated immediate reversals on this map but slowed smaller
+groups. The [pedestrian planner](rust/riven-crowd/) is a standalone
+Rust crate. Keep destination assignment and crowd experiments outside
+the voxel core. Future engine work should expose changes to passable
+surfaces and support after edits. The application decides how to handle
+an occupied collapse cell or a change of destination.
 
 **Next character tests.** Add moving machinery, wind in foliage and lights with
 shadows in separate passes. Measure the miner's headlamp separately

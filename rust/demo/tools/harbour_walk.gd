@@ -87,21 +87,22 @@ func _model(kind: int) -> ArrayMesh:
 	return mesh
 
 
-func build() -> void:
+func build(capacity := MAX_PEOPLE) -> void:
 	material.shader = WALK
 	for kind in COATS.size():
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.use_custom_data = true
 		mesh.mesh = _model(kind)
-		mesh.instance_count = 1+(MAX_PEOPLE-1-kind)/COATS.size()
+		mesh.instance_count = 1+(capacity-1-kind)/COATS.size()
 		mesh.visible_instance_count = 0
-		mesh.custom_aabb = AABB(Vector3(-11,-.2,-11),Vector3(22,3,22))
+		var span := 33. if capacity>MAX_PEOPLE else 11.
+		mesh.custom_aabb = AABB(Vector3(-span,-.2,-span),Vector3(span*2.,3,span*2.))
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mesh
 		batches.append(mesh)
 		add_child(node)
-	for i in MAX_PEOPLE:
+	for i in capacity:
 		var slot := i*37%MAX_PEOPLE
 		var lane := 0
 		while slot>=LANES[lane]:

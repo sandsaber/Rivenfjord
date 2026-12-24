@@ -1,5 +1,5 @@
 use godot::prelude::*;
-use voxel_core::terrain::crowd_grid::CrowdGrid;
+use riven_crowd::CrowdGrid;
 
 #[derive(GodotClass)]
 #[class(base=RefCounted, init, rename = RivenCrowdGrid)]
@@ -15,6 +15,34 @@ impl RivenCrowdGridGD {
             && self
                 .field
                 .configure(width as usize, blocked.as_slice(), exits.as_slice())
+    }
+
+    #[func]
+    fn configure_routes(
+        &mut self,
+        width: i32,
+        directions: PackedByteArray,
+        goals: PackedByteArray,
+    ) -> bool {
+        width > 0
+            && self
+                .field
+                .configure_routes(width as usize, directions.as_slice(), goals.as_slice())
+    }
+
+    #[func]
+    fn advance_assigned(
+        &mut self,
+        starts: PackedInt32Array,
+        goals: PackedByteArray,
+    ) -> PackedInt32Array {
+        match self
+            .field
+            .advance_assigned(starts.as_slice(), goals.as_slice())
+        {
+            Some(targets) => PackedInt32Array::from(targets.as_slice()),
+            None => PackedInt32Array::new(),
+        }
     }
 
     #[func]

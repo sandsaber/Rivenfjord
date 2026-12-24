@@ -1,0 +1,8 @@
+[package]
+name = "riven-crowd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Grid-based pedestrian routing with shared reservations and congestion forecasts"

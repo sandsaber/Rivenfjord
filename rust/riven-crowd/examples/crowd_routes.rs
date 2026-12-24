@@ -1,6 +1,6 @@
 //! Check how the harbour policy transfers to other doorway widths.
-//! Run from rust/ with cargo run --locked -p voxel-core --example crowd_routes.
-use voxel_core::terrain::crowd_grid::CrowdGrid;
+//! Run from rust/ with cargo run --locked -p riven-crowd --example crowd_routes.
+use riven_crowd::CrowdGrid;
 
 const WIDTH: usize = 25;
 const HEIGHT: usize = 21;

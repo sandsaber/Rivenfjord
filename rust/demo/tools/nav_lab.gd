@@ -41,6 +41,10 @@ func _room() -> void:
 
 
 func _building(seconds: float) -> void:
+	_move_room(seconds,Square.CENTRE,0)
+
+
+func _move_room(seconds: float, base: Vector3, offset: int) -> void:
 	var frame := clampf((seconds-.5)*20.+1.,0.,motion.size()-1.) if falling else 0.
 	var at := floori(frame)
 	for j in 3:
@@ -48,8 +52,8 @@ func _building(seconds: float) -> void:
 		var pose := start.interpolate_with(motion[mini(at+1,motion.size()-1)][j],frame-at)
 		if j<2:
 			pose.basis = pose.basis.scaled_local(Vector3(1.,2.55/2.32,1.))
-		pose.origin += Square.CENTRE
-		panels[j].transform = pose
+		pose.origin += base
+		panels[offset+j].transform = pose
 
 
 func _configure(closed: bool) -> bool:
@@ -78,6 +82,10 @@ func _point(cell: int) -> Vector3:
 	return Vector3(cell%WIDTH-10,0,cell/WIDTH-8)*PITCH
 
 
+func _marker(_index: int) -> float:
+	return 1.
+
+
 func _pose(a: Array, b: Array, fraction: float) -> void:
 	for i in a.size():
 		var mesh: MultiMesh = crowd.batches[i%crowd.batches.size()]
@@ -91,7 +99,7 @@ func _pose(a: Array, b: Array, fraction: float) -> void:
 		var facing := lerp_angle(angles[i],yaw,smoothstep(0.,.45,fraction))
 		var height := crowd.routes[i].w
 		var phase := (distance[i]+fraction*delta.length())/(1.2*height)
-		mesh.set_instance_custom_data(slot,Color(0.,fposmod(phase+i*.618,1.),float(i),1.))
+		mesh.set_instance_custom_data(slot,Color(0.,fposmod(phase+i*.618,1.),float(i),_marker(i)))
 		mesh.set_instance_transform(slot,Transform3D(Basis(Vector3.UP,facing).scaled(Vector3.ONE*height),
 			start+delta*fraction))
 

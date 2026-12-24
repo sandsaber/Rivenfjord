@@ -32,6 +32,7 @@ and build products stay local.
 | [Character animation · Harbour square](harbour-walk/README.md) | With 100 walkers A16 averaged 53.3 FPS. Mac and S26 Ultra stayed near 120 FPS. The terrain reported no new meshes. | Measure navigation and avoidance separately. |
 | [Navigation · Harbour crossing](harbour-routes/README.md) | Of 100 residents, 39 switched from the central passage to a bypass. Last arrival rose from 17 to 29 seconds. | Test congestion costs and a second closure. |
 | [Congestion and prediction](harbour-flow/README.md) | With 100 residents, the last arrival after collapse fell from 29 to 18 seconds. Four separate doorway tests took one step longer. | Keep direct routing available and measure who takes the detours. |
+| [Assigned exits and two closures](harbour-crossing/README.md) | With 1,000 residents, outbound lanes cut reversals from 77 to zero. Last arrival fell from 91 to 88.5 seconds, but smaller groups could take longer. | Keep street policy in the application and the planner in the independent `riven-crowd` crate. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a
