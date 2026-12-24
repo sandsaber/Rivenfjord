@@ -12,12 +12,13 @@ func _begin() -> void:
 		return
 	var film := request.y==1
 	var h := drain.hybrid
-	h.enabled = request.x==1
+	h.enabled = request.x!=0
+	h.adaptive = request.x==2
 	if not await _setup():
 		get_tree().quit(1)
 		return
 	var stride := 30 if OS.has_environment("RV_HYBRID_SCOUT") else 3
-	report.trial = "hybrid" if h.enabled else "grid"
+	report.trial = ["grid","hybrid","adaptive"][request.x]
 	report.solver = get_world_3d().direct_space_state.get_class()
 	report.events = []
 	report.rows = []
@@ -25,6 +26,8 @@ func _begin() -> void:
 	report.water_us = []
 	report.peak_error = 0
 	report.peak = 0
+	report.particle_steps = 0
+	report.fall_steps = 0
 	report.budget = h.budget
 	report.first_drop = -1
 	_view(0)
@@ -70,12 +73,17 @@ func _check(t: int) -> void:
 		total += h.flying[kind]
 		report.peak_error = maxi(report.peak_error,absi(h.emitted[kind]-h.flying[kind]-h.returned[kind]))
 	report.peak_error = maxi(report.peak_error,absi(total-Drain.FULL))
-	report.peak = maxi(report.peak,h.particles.size()/8)
+	var count: int = h.particles.size()/8
+	report.peak = maxi(report.peak,count)
+	report.particle_steps += count
+	if t>=720 and t<1110:
+		report.fall_steps += count
 	if h.returned[1]>0 and report.first_drop<0:
 		report.first_drop = t
 	if t%6==0 or t==STEPS-1:
 		var row := [t,h.particles.size()/8,drain.store,h.diverted,Array(h.flying),Array(h.emitted),
-			Array(h.returned),drain.rack.caught,drain.rack.passed,drain.depth_at(Vector3(0,0,10))]
+			Array(h.returned),drain.rack.caught,drain.rack.passed,drain.depth_at(Vector3(0,0,10)),
+			h.merged,h.split,h.deferred]
 		report.rows.append(row)
 		if t%120==0 or t==STEPS-1:
 			print("HYBRID ",row," error ",report.peak_error)

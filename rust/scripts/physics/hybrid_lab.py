@@ -6,7 +6,7 @@ from rockfall import configure_scene
 from rockfall_report import require
 
 PACKAGE = "org.rivenfjord.hybrid"
-MODES = ("grid", "hybrid")
+MODES = ("grid", "hybrid", "adaptive")
 STEPS = 1200
 
 
@@ -28,7 +28,14 @@ def validate(data):
     require(data["peak_error"] == 0 and [r[0] for r in rows] == [*range(0, STEPS, 6), STEPS-1],
             "lost water or samples")
     previous = [0]*3
-    for t, count, store, spill, flying, emitted, landed, _, _, _ in rows:
+    actions = [0, 0, 0]
+    for t, count, store, spill, flying, emitted, landed, _, _, _, *changes in rows:
+        if data["trial"] == "adaptive":
+            require(len(changes) == 3 and all(a <= b for a, b in zip(actions, changes)),
+                    "missing or decreasing adaptation counters")
+            actions = changes
+        else:
+            require(not any(changes), "control changed particle detail")
         require(0 <= count <= data["peak"] <= data["budget"] <= 2048 and store >= 0, "budget exceeded")
         require(len(flying) == len(emitted) == len(landed) == 3 and min(flying+landed) >= 0
                 and all(previous[k] <= emitted[k] == landed[k]+flying[k] for k in range(3)),
@@ -42,7 +49,15 @@ def validate(data):
             if 720 <= t < data["first_drop"]:
                 require(landed[1] == 0 and flying[1] > 0, "premature waterfall return")
         previous = emitted
-    if data["trial"] == "hybrid":
+    if data["trial"] == "adaptive":
+        require(min(actions[:2]) > 0, "inactive adaptation")
+    if data["trial"] == "adaptive" or "particle_steps" in data:
+        sampled = sum(r[1] for r in rows)
+        fall = sum(r[1] for r in rows if 720 <= r[0] < 1110)
+        require(len(rows[-1]) == 13 and fall <= data["fall_steps"] <= 390*data["peak"]
+                and data["fall_steps"]+sampled-fall <= data["particle_steps"] <= STEPS*data["peak"],
+                "invalid particle totals")
+    if data["trial"] != "grid":
         require(740 < data["first_drop"] < 775 and min(landed) > 0 and flying[1] == 0
                 and data["peak"] > 0, "dry source, delayed return or stuck waterfall")
     else:

@@ -9,7 +9,7 @@ from rockfall_movie import BACKGROUND, GOLD, GREY, TEAL, WHITE, label
 from rockfall_report import require
 
 COLORS = (GOLD, TEAL)
-TITLES = ("Grid", "Grid + particles")
+TITLES = {"grid": "Grid", "hybrid": "Fixed parcels", "adaptive": "Adaptive parcels"}
 
 
 def shot(root, device, mode, tick, size, focus=None):
@@ -28,17 +28,35 @@ def header(draw, title, caption):
     label(draw, (1886, 79), caption, 27, GREY, anchor="rm")
 
 
-def detail(root, tick, films, device, title, focus=None):
+def detail(root, tick, films, modes, device, title, focus=None):
     image = Image.new("RGB", (1920, 1080), BACKGROUND)
     draw = ImageDraw.Draw(image)
     header(draw, title, NAMES[device] + ("     /     Close-up at half speed" if focus else ""))
-    row = films[device, "hybrid"]["rows"][tick//6]
-    for j, mode in enumerate(MODES):
+    adaptive = "adaptive" in modes
+    for j, mode in enumerate(modes):
+        data = films[device, mode]
+        row = data["rows"][tick//6]
         x = 30+j*940
-        label(draw, (x, 155), TITLES[j], 34, COLORS[j], True)
-        note = f"{row[1]:,} in flight" if j else "Direct transfer"
+        label(draw, (x, 155), TITLES[mode], 34, COLORS[j], True)
+        note = f"{row[1]:,} in flight" if mode != "grid" else "Direct transfer"
+        if adaptive:
+            note = f"{tick/60:.2f} s" if tick < 720 else f"Gate +{(tick-720)/60:.2f} s"
         label(draw, (x+896, 155), note, 27, GREY, anchor="rm")
         image.paste(shot(root, device, mode, tick, (920, 518), focus), (x, 192))
+        if adaptive:
+            label(draw, (x, 784), "Active particles", 26, GREY)
+            label(draw, (x+916, 784), f"{row[1]:,} / {data['budget']:,}", 29, COLORS[j], True, "rm")
+            draw.rectangle((x, 827, x+916, 841), "#213c46")
+            if row[1]:
+                draw.rectangle((x, 827, x+round(916*row[1]/data["budget"]), 841), COLORS[j])
+            label(draw, (x, 899), "Water in flight", 26, GREY)
+            label(draw, (x+916, 899), f"{sum(row[4])/1000:,.2f} L", 28, WHITE, True, "rm")
+    if adaptive:
+        note = f"Adaptive totals     /     {row[10]:,} merges     /     {row[11]:,} impact splits"
+        if tick < 720 and row[10] == 0:
+            note = "No matching pairs in the broken jet"
+        label(draw, (960, 1002), note, 29, TEAL, True, "mm")
+        return image
     label(draw, (32, 777), "Water in flight", 28, WHITE, True)
     label(draw, (1885, 777), f"{sum(row[4])/1000:,.2f} L", 31, TEAL, True, "rm")
     for j, name in enumerate(("Wall breach", "Spillway", "Moving debris")):
@@ -54,7 +72,7 @@ def detail(root, tick, films, device, title, focus=None):
     return image
 
 
-def overview(root, rows, films, tick, end):
+def overview(root, rows, films, modes, tick, end):
     image = Image.new("RGB", (1920, 1080), BACKGROUND)
     draw = ImageDraw.Draw(image)
     header(draw, "Water update cost" if end else "From lip to landing",
@@ -62,38 +80,59 @@ def overview(root, rows, films, tick, end):
     for i, device in enumerate(DEVICES):
         x = 26+628*i
         label(draw, (x, 149), NAMES[device], 30, WHITE, True)
-        for j, mode in enumerate(MODES):
+        for j, mode in enumerate(modes):
             y = 183+j*409
             image.paste(shot(root, device, mode, tick, (612, 344)), (x, y))
-            label(draw, (x, y+373), TITLES[j], 25, COLORS[j], True)
+            label(draw, (x, y+373), TITLES[mode], 25, COLORS[j], True)
             if end:
                 r = rows[device, mode]
                 note = f'{r["median_water_us"]/1000:.2f} ms    /    {r["fps"]:.1f} fps'
             else:
                 r = films[device, mode]["rows"][tick//6]
-                note = f"{r[4][1]/1000:,.1f} L in flight" if j else "Direct transfer"
+                if "adaptive" in modes:
+                    note = f"{r[1]:,} in flight"
+                else:
+                    note = f"{r[4][1]/1000:,.1f} L in flight" if j else "Direct transfer"
             label(draw, (x+610, y+373), note, 24, WHITE, anchor="rm")
     foot = ("Median wet update    /    60 Hz simulation    /    75% render scale on A16, 100% on Mac and S26 Ultra"
             if end else "Only spillway parcels counted here    /    Same lake level, camera path and opening schedule at the start")
+    if "adaptive" in modes and not end:
+        foot = "Live particles from all sources    /    The gate opens at the same tick in both runs"
     label(draw, (960, 1031), foot, 24, GREY, anchor="mm")
     return image
 
 
-def frames(root, rows, films):
+def frames(root, rows, films, modes):
+    if "adaptive" in modes:
+        for tick in range(66, 246, 3):
+            yield detail(root, tick, films, modes, "Mac", "Breach spray stays separate"), 1
+        for tick in range(720, 852, 3):
+            yield overview(root, rows, films, modes, tick, False), 2
+        for device, start, stop, title in (
+            ("Mac", 852, 930, "Merging in the falling stream"),
+            ("A16", 930, 1020, "Room for spray on impact"),
+            ("S26", 1020, 1110, "Heavy rebounds split in two"),
+            ("A16", 1110, 1200, "Last drops after the gate closes"),
+        ):
+            for tick in range(start, stop, 3):
+                yield detail(root, tick, films, modes, device, title, (640, 387)), 2
+        for tick in range(825, 945, 3):
+            yield overview(root, rows, films, modes, tick, True), 2
+        return
     for tick in range(0, 720, 3):
         if tick < 258:
-            yield detail(root, tick, films, "Mac", "Breach the lake wall"), 1
+            yield detail(root, tick, films, modes, "Mac", "Breach the lake wall"), 1
         elif tick < 510:
-            yield detail(root, tick, films, "S26", "Spray around the sleepers"), 1
+            yield detail(root, tick, films, modes, "S26", "Spray around the sleepers"), 1
         else:
-            yield detail(root, tick, films, "A16", "The rack gives way"), 1
+            yield detail(root, tick, films, modes, "A16", "The rack gives way"), 1
     for tick in range(720, 879, 3):
-        yield overview(root, rows, films, tick, False), 2
+        yield overview(root, rows, films, modes, tick, False), 2
     for tick in range(879, STEPS, 3):
-        yield detail(root, tick, films, "S26", "Waterfall and rebound", (640, 387)), 2
+        yield detail(root, tick, films, modes, "S26", "Waterfall and rebound", (640, 387)), 2
     for tick in range(825, 945, 3):
-        yield overview(root, rows, films, tick, True), 2
+        yield overview(root, rows, films, modes, tick, True), 2
 
 
-def render(root, movie, rows, films):
-    encode(movie, frames(root, rows, films))
+def render(root, movie, rows, films, adaptive=False):
+    encode(movie, frames(root, rows, films, MODES[1:] if adaptive else MODES[:2]))

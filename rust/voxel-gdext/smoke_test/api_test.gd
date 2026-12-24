@@ -50,6 +50,11 @@ func _ready() -> void:
 		PackedFloat32Array([0]),1./60.)
 	_ok(not flight.is_empty() and flight.flying[1]==500 and flight.water[0]==0
 		and flight.instances.size()==16 and flight.particles[1]<2.,"Ballistic water stays outside the grid until impact")
+	var pair := PackedFloat32Array([.4,2,.5,0,0,0,500,1, .5,2,.5,0,0,0,500,1])
+	var compact := RivenVolume.water_adaptive_step(1,1.,PackedInt64Array([0]),
+		PackedFloat32Array([0,0,0,0]),pair,PackedFloat32Array([0]),1./60.,2)
+	_ok(not compact.is_empty() and compact.merged==1 and compact.flying[1]==1000
+		and compact.instances.size()==16,"Coherent water shares one instance")
 	var fjord := VoxelGeneratorFjord.new()
 	var tunnel := PackedVector3Array([Vector3(-70,-12,-55),Vector3(-50,-12,-55),Vector3(3,5,.3)])
 	_ok(fjord.sdf_at(-60,-10,-55)<0 and fjord.set_passages(tunnel) and fjord.sdf_at(-60,-10,-55)>0,

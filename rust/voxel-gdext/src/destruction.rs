@@ -1289,9 +1289,48 @@ impl RivenVolumeGD {
         foam: PackedFloat32Array,
         seconds: f32,
     ) -> VarDictionary {
+        Self::flight_result(width, pitch, water, field, particles, foam, seconds, None)
+    }
+
+    /// Merge coherent parcels and divide strong rebounds within the slot budget.
+    #[allow(clippy::too_many_arguments)]
+    #[func]
+    fn water_adaptive_step(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        field: PackedFloat32Array,
+        particles: PackedFloat32Array,
+        foam: PackedFloat32Array,
+        seconds: f32,
+        budget: i32,
+    ) -> VarDictionary {
+        Self::flight_result(
+            width,
+            pitch,
+            water,
+            field,
+            particles,
+            foam,
+            seconds,
+            Some(budget as usize),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flight_result(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        field: PackedFloat32Array,
+        particles: PackedFloat32Array,
+        foam: PackedFloat32Array,
+        seconds: f32,
+        budget: Option<usize>,
+    ) -> VarDictionary {
         use voxel_core::destruction::flight;
         let mut out = VarDictionary::new();
-        let Some(r) = flight::advance(
+        let Some(r) = flight::advance_with_budget(
             width as usize,
             pitch,
             water.as_slice(),
@@ -1299,6 +1338,7 @@ impl RivenVolumeGD {
             particles.as_slice(),
             foam.as_slice(),
             seconds,
+            budget,
         ) else {
             return out;
         };
@@ -1322,6 +1362,9 @@ impl RivenVolumeGD {
         out.set("field", &PackedFloat32Array::from(r.field.as_slice()));
         out.set("water", &PackedInt64Array::from(r.water.as_slice()));
         out.set("landed", &PackedInt64Array::from(r.landed.as_slice()));
+        out.set("merged", r.merged as i64);
+        out.set("split", r.split as i64);
+        out.set("deferred", r.deferred as i64);
         out.set("flying", &PackedInt64Array::from(r.flying.as_slice()));
         out
     }

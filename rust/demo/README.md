@@ -67,6 +67,12 @@ then after breaching the lake. Both openings draw from the same lake.
 F returns to the wall. Water from the spillway, some of the breach jet
 and spray from moving debris travel as particles until they land.
 
+Nearby particles from the same source can merge while travelling
+together. A heavy splash can divide on impact. To keep parcel detail
+fixed, run `bash demo/start.sh res://mine/mine.tscn -- --flood --fixed-water`.
+The [adaptive water comparison](../../research/adaptive-water/README.md)
+measures the cost of both modes on the same route.
+
 To compare with immediate delivery to the grid, run
 `bash demo/start.sh res://mine/mine.tscn -- --flood --grid-water`.
 The [hybrid water test](../../research/hybrid-water/README.md) measures

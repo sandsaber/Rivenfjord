@@ -274,6 +274,12 @@ from the spillway landed after 0.58–0.60 seconds in the flooded passage.
 Repeat the jam test across particle budgets before using the hybrid
 result to drive shared gameplay.
 
+The [adaptive water comparison](research/adaptive-water/README.md)
+measures how often coherent parcels can share a trajectory and how
+much extra spray heavy impacts create. Keep the fixed mode for
+comparison. Check the same rules on narrow streams and multiple
+simultaneous falls before tuning the budget across devices.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface

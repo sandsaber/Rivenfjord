@@ -49,3 +49,20 @@ class HybridWater(unittest.TestCase):
         for key, value in (("peak_error", 1), ("peak", 1025), ("trial", "grid"), ("first_drop", 720)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate(dict(fixture(), **{key: value}))
+
+    def test_adaptive_actions_and_totals(self):
+        data = dict(fixture(), trial="adaptive", particle_steps=90, fall_steps=36)
+        for row in data["rows"]:
+            row.extend([int(row[0]>=720), int(row[0]>=756), 0])
+        result = summary("A16", "adaptive", data)
+        self.assertEqual((result["merged"], result["split"], result["fall_ms"]), (1, 1, 600))
+        for change in ({"trial": "hybrid"}, {"particle_steps": 36}, {"fall_steps": 0}):
+            with self.assertRaises(ValueError):
+                validate(dict(data, **change))
+        data["rows"][-1][11] = 0
+        with self.assertRaises(ValueError):
+            validate(data)
+        for row in data["rows"]:
+            row[11] = 0
+        with self.assertRaises(ValueError):
+            validate(data)

@@ -121,6 +121,8 @@ func _setup() -> bool:
 		drain.rack.mode = "braced"
 	if "--grid-water" in OS.get_cmdline_user_args():
 		drain.hybrid.enabled = false
+	if "--fixed-water" in OS.get_cmdline_user_args():
+		drain.hybrid.adaptive = false
 	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)

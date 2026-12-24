@@ -7,6 +7,10 @@ const JET := 0
 const FALL := 1
 const WAKE := 2
 var enabled := true
+var adaptive := true
+var merged := 0
+var split := 0
+var deferred := 0
 var sluice := false
 var budget := 2048
 var low := false
@@ -192,10 +196,18 @@ func advance(drain,dt: float) -> void:
 	if particles.is_empty() and _idle>240:
 		return
 	_idle = _idle+1 if particles.is_empty() else 0
-	var result := RivenVolume.water_flight_step(drain.WIDTH,drain.STEP,drain.water,drain.field,particles,foam,dt)
+	var result: Dictionary
+	if adaptive:
+		result = RivenVolume.water_adaptive_step(drain.WIDTH,drain.STEP,drain.water,drain.field,particles,foam,dt,budget)
+	else:
+		result = RivenVolume.water_flight_step(drain.WIDTH,drain.STEP,drain.water,drain.field,particles,foam,dt)
 	if result.is_empty():
 		drain.error = true
 		return
+	if adaptive:
+		merged += result.merged
+		split += result.split
+		deferred += result.deferred
 	particles = result.particles
 	foam = result.foam
 	flying = result.flying

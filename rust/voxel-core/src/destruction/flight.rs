@@ -11,6 +11,9 @@ pub struct Flight {
     pub foam: Vec<f32>,
     pub landed: [i64; 3],
     pub flying: [i64; 3],
+    pub merged: usize,
+    pub split: usize,
+    pub deferred: usize,
 }
 
 fn cell(x: f32, z: f32, pitch: f32, width: usize, field: &[f32]) -> Option<usize> {
@@ -34,7 +37,46 @@ pub fn advance(
     foam: &[f32],
     dt: f32,
 ) -> Option<Flight> {
+    advance_with_budget(width, pitch, water, field, particles, foam, dt, None)
+}
+
+// Keep the 5% rebound identical in whole ml. Joining two sub-threshold
+// drops or pooling their rounding errors could create extra spray.
+fn merge(a: &mut [f32], b: &[f32; STRIDE], pitch: f32) -> bool {
+    let (left, right) = (a[6] as u32, b[6] as u32);
+    let sum = left + right;
+    if a[7] != b[7]
+        || sum > 24_000
+        || left % 20 + right % 20 >= 20
+        || (a[1] - b[1]).abs() > 0.13
+        || (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2) > (0.6 * pitch).min(0.3).powi(2)
+        || (a[3] - b[3]).powi(2) + (a[4] - b[4]).powi(2) + (a[5] - b[5]).powi(2) > 0.8 * 0.8
+    {
+        return false;
+    }
+    let fraction = right as f32 / sum as f32;
+    for k in 0..6 {
+        a[k] += fraction * (b[k] - a[k]);
+    }
+    a[6] = sum as f32;
+    true
+}
+
+/// A slot budget enables local merging and impact splitting. None keeps
+/// the original fixed parcel step, including the single rebound.
+#[allow(clippy::too_many_arguments)]
+pub fn advance_with_budget(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    particles: &[f32],
+    foam: &[f32],
+    dt: f32,
+    budget: Option<usize>,
+) -> Option<Flight> {
     let n = water.len();
+    let limit = budget.unwrap_or(LIMIT);
     if !(1..=65536).contains(&n)
         || width == 0
         || !n.is_multiple_of(width)
@@ -42,7 +84,8 @@ pub fn advance(
         || !(0.0001..=0.05).contains(&dt)
         || field.len() != 4 * n
         || foam.len() != n
-        || particles.len() > LIMIT * STRIDE
+        || !(1..=LIMIT).contains(&limit)
+        || particles.len() > limit * STRIDE
         || !particles.len().is_multiple_of(STRIDE)
         || water.iter().any(|w| !(0..=1_000_000_000_000).contains(w))
         || field.iter().any(|v| !v.is_finite() || v.abs() > 1e6)
@@ -57,6 +100,9 @@ pub fn advance(
         foam: vec![0.; n],
         landed: [0; 3],
         flying: [0; 3],
+        merged: 0,
+        split: 0,
+        deferred: 0,
     };
     // Foam is only an impact marker. Transport it separately from volume.
     let decay = (-1.9 * dt).exp();
@@ -82,6 +128,10 @@ pub fn advance(
         }
         result.foam[i] = (result.foam[i] + left).min(1.);
     }
+    // One candidate per open column. Store an output offset so that
+    // growing the buffer for spray cannot invalidate a candidate.
+    let mut candidates = budget.map(|_| vec![usize::MAX; n]);
+    let mut spare = limit - particles.len() / STRIDE;
     for p in particles.chunks_exact(STRIDE) {
         if p.iter().any(|v| !v.is_finite())
             || p[1].abs() > 10000.
@@ -98,6 +148,7 @@ pub fn advance(
         let mut ml = p[6] as i64;
         let mut kind = p[7] as usize;
         let source = kind % 3;
+        let mut impact = false;
         let mut i = cell(x, z, pitch, width, field)?;
         let steps = (2. * dt * vx.abs().max(vz.abs()) / pitch).ceil().max(1.) as usize;
         let h = dt / steps as f32;
@@ -141,6 +192,9 @@ pub fn advance(
             result.foam[i] = (result.foam[i] + (deposit as f32).sqrt() * vy.abs() * 0.0014).min(1.);
             ml = rebound;
             if ml > 0 {
+                // Subdivide only a substantial splash. Splitting every fast
+                // drop makes the secondary spray dominate the live count.
+                impact = vy < -3.2 && rebound >= 260;
                 kind += 3;
                 y = surface + 0.055;
                 vy = (-vy * 0.36).min(2.8);
@@ -151,9 +205,45 @@ pub fn advance(
         }
         if ml > 0 {
             result.flying[source] += ml;
-            result
-                .airborne
-                .extend_from_slice(&[x, y, z, vx, vy, vz, ml as f32, kind as f32]);
+            let mut drop = [x, y, z, vx, vy, vz, ml as f32, kind as f32];
+            if let Some(slots) = &mut candidates {
+                if impact {
+                    // Reserve a slot for every unprocessed input. If full,
+                    // keep the entire rebound in a single parcel.
+                    if spare == 0 {
+                        result.deferred += 1;
+                    } else {
+                        let half = ml / 2;
+                        let mut other = drop;
+                        other[6] = half as f32;
+                        drop[6] -= other[6];
+                        // Opposing lateral impulses preserve the parent
+                        // rebound momentum even for an odd number of ml.
+                        let ratio = other[6] / drop[6];
+                        other[3] += 0.85;
+                        drop[3] -= 0.85 * ratio;
+                        result.airborne.extend_from_slice(&other);
+                        result.split += 1;
+                        spare -= 1;
+                    }
+                } else if kind < 3
+                    && ml >= 40
+                    && y > field[4 * i] + result.water[i] as f32 / (pitch * pitch * 1e6) + 0.18
+                {
+                    let offset = slots[i];
+                    if offset != usize::MAX
+                        && merge(&mut result.airborne[offset..offset + STRIDE], &drop, pitch)
+                    {
+                        result.merged += 1;
+                        spare += 1;
+                        continue;
+                    }
+                    slots[i] = result.airborne.len();
+                }
+            }
+            result.airborne.extend_from_slice(&drop);
+        } else {
+            spare += 1;
         }
     }
     Some(result)
@@ -162,6 +252,99 @@ pub fn advance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn adaptive(p: &[f32], limit: usize) -> Flight {
+        advance_with_budget(2, 1., &[0; 2], &[0.; 8], p, &[0.; 2], 1. / 60., Some(limit)).unwrap()
+    }
+
+    #[test]
+    fn coherent_parcels_conserve_volume_centroid_and_velocity() {
+        let p = [
+            0.2, 2., 0.4, 0., 0., 0., 200., 1., 0.4, 2., 0.4, 0.4, 0., 0., 600., 1.,
+        ];
+        let r = adaptive(&p, 2);
+        assert_eq!(
+            (r.merged, r.airborne.len(), r.flying),
+            (1, STRIDE, [0, 800, 0])
+        );
+        assert!((r.airborne[0] - 0.355).abs() < 1e-6);
+        assert!((r.airborne[3] - 0.3).abs() < 1e-6);
+        for (index, value) in [(8, 0.9), (9, 2.4), (11, 1.), (15, 2.), (15, 4.)] {
+            let mut other = p;
+            other[index] = value;
+            assert_eq!(adaptive(&other, 2).merged, 0);
+        }
+        for volume in [20., 59.] {
+            let mut small = p;
+            small[6] = volume;
+            small[14] = volume;
+            assert_eq!(adaptive(&small, 2).merged, 0);
+        }
+    }
+
+    #[test]
+    fn distinct_columns_keep_separate_landing_times_and_volumes() {
+        let mut p = vec![
+            0.99, 1., 0.4, 0., 0., 0., 400., 1., 1.01, 1., 0.4, 0., 0., 0., 600., 1.,
+        ];
+        let field = [0., 0., 0., 0., 0.6, 0., 0., 0.];
+        let mut water = vec![0; 2];
+        for _ in 0..60 {
+            let r = advance_with_budget(2, 1., &water, &field, &p, &[0.; 2], 1. / 60., Some(8))
+                .unwrap();
+            let fixed = advance(2, 1., &water, &field, &p, &[0.; 2], 1. / 60.).unwrap();
+            assert_eq!(r.merged, 0);
+            assert_eq!(r.water, fixed.water);
+            assert_eq!(r.airborne, fixed.airborne);
+            water = r.water;
+            p = r.airborne;
+        }
+        assert!(p.is_empty());
+        assert_eq!(water.iter().sum::<i64>(), 1000);
+    }
+
+    #[test]
+    fn split_preserves_odd_rebound_and_reserves_later_input_slots() {
+        let p = [
+            0.4, 0.01, 0.4, 0., -5., 0., 5220., 1., 0.4, 1., 0.4, 0., 0., 0., 70., 2.,
+        ];
+        let limited = adaptive(&p, 2);
+        let full = adaptive(&p, 3);
+        assert_eq!(
+            (limited.split, limited.deferred, limited.airborne.len()),
+            (0, 1, 2 * STRIDE)
+        );
+        assert_eq!(
+            (full.split, full.deferred, full.airborne.len()),
+            (1, 0, 3 * STRIDE)
+        );
+        assert_eq!(full.water, limited.water);
+        assert_eq!(full.flying, [0, 261, 70]);
+        let (a, b) = full.airborne.split_at(STRIDE);
+        assert_eq!(a[6] + b[6], 261.);
+        assert!(a[3] - b[3] > 1.);
+        assert!((a[3] * a[6] + b[3] * b[6] - 261. * limited.airborne[3]).abs() < 1e-5);
+        let mut next = full;
+        for _ in 0..50 {
+            next = advance_with_budget(
+                2,
+                1.,
+                &next.water,
+                &next.field,
+                &next.airborne,
+                &next.foam,
+                1. / 60.,
+                Some(3),
+            )
+            .unwrap();
+            assert_eq!(
+                next.water.iter().sum::<i64>() + next.flying.iter().sum::<i64>(),
+                5290
+            );
+            assert_eq!(next.split, 0);
+        }
+        assert!(next.airborne.is_empty());
+    }
 
     #[test]
     fn dry_gap_debit_flight_rebound_and_single_return() {
