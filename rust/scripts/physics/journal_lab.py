@@ -13,7 +13,7 @@ def install(demo):
     configure_scene(demo, "res://tools/journal_lab.tscn")
 
 
-def validate(data):
+def validate(data, orders=None):
     require(data["trial"] in MODES, "unexpected journal mode")
     require(data["solver"] == "JoltPhysicsDirectSpaceState3D" and not data["failed"]
             and data["seed"] == 73191 and data["saved_bytes"] == 18*14*4, "fixture failed")
@@ -24,7 +24,8 @@ def validate(data):
         ((384, 1), (1, 2), (36, 3), (20, 4), (0, 4), (1, 5)))], "double credit or revision")
     if data["trial"] == "journal":
         require(data["changed"] == 442 and len(data["regions"]) == 12*16, "incomplete journal")
-    orders = ORDERS if data["trial"] == "baseline" else ORDERS[::-1]
+    if orders is None:
+        orders = ORDERS if data["trial"] == "baseline" else ORDERS[::-1]
     require(len(data["groups"]) == (0 if data["film"] else 6), "wrong timing count")
     for group, order in zip(data["groups"], orders):
         require("".join(row[0] for row in group) == order, "wrong order")

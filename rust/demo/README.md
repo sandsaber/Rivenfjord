@@ -105,7 +105,8 @@ The playable mine still uses its existing pick and roof rules.
 
 Use `bash demo/start.sh res://mine/mine.tscn -- --ore --edit-journal`
 to record accepted strikes and check spatial revisions before installing
-the ore mesh and collider. The [journal replay](../../research/rd04-1-journal/README.md)
+the ore mesh, collider and [floor support counts](../../research/rd04-2-shared/README.md).
+The counts describe the vein. The two wooden posts still control roof failure. The [journal replay](../../research/rd04-1-journal/README.md)
 uses a separate rail wall to force out-of-order results.
 
 Follow the upper vein past the broken track and cross the timber bridge

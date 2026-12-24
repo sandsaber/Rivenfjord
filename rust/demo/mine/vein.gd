@@ -14,7 +14,7 @@ var initial := 0
 var collected := 0
 var mined := 0
 var journal: RivenEditJournal
-var _reads := PackedInt32Array()
+var patch := preload("res://mine/patch.gd").new()
 
 
 func _ready() -> void:
@@ -33,11 +33,7 @@ func _ready() -> void:
 	cells.create(SIZE.x+2,SIZE.y+2,SIZE.z+2)
 	if "--edit-journal" in OS.get_cmdline_user_args():
 		journal = RivenEditJournal.new()
-		# This bounded object uses buffer coordinates, including its halo.
-		for x in ceili((SIZE.x+2)/16.):
-			for y in ceili((SIZE.y+2)/16.):
-				for z in ceili((SIZE.z+2)/16.):
-					_reads.append_array(PackedInt32Array([x,y,z,3]))
+		patch.cursor = -1
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 733
 	for x in SIZE.x:
@@ -55,10 +51,12 @@ func _ready() -> void:
 
 func _rebuild() -> void:
 	# Both resources come from the same CPU triangles, including after the last cut.
-	var ticket := journal.request(0,_reads) if journal else 0
-	var pair := mesher.build_mesh_with_collision(cells)
-	if journal and not journal.accept(0,ticket):
+	if journal:
+		var job := patch.prepare(journal,cells,mesher,Vector3i.ZERO,SIZE+2*Vector3i.ONE,0)
+		if not patch.publish(job,journal,0,surface,collider):
+			push_error("Rejected vein publication")
 		return
+	var pair := mesher.build_mesh_with_collision(cells)
 	surface.mesh = pair.get("mesh")
 	collider.shape = pair.get("shape")
 

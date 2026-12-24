@@ -105,6 +105,13 @@ func _ready() -> void:
 	var changed := journal.apply_palette(wall,Vector3i.ZERO,1,PackedInt32Array([0,0,0,0,1]))
 	_ok(changed==1 and journal.since(0).regions.size()==16 and not journal.accept(1,read)
 		and wall.get_voxel(0,0,0,VoxelBuffer.CHANNEL_COLOR)==1,"Stale occupancy result rejected after edit")
+	var patch := journal.plan_patch(2,-1,Vector3i.ZERO,Vector3i(4,4,4))
+	_ok(patch.size()==3 and patch[2]==7 and journal.accept(2,patch[0]),"Initial patch rebuild")
+	wall.create(4,4,4)
+	wall.set_voxel(1,1,1,1,VoxelBuffer.CHANNEL_COLOR)
+	_ok(journal.apply_palette(wall,Vector3i.ZERO,2,PackedInt32Array([1,1,1,1,2]))==1
+		and journal.plan_patch(2,patch[1],Vector3i.ZERO,Vector3i(4,4,4))[2]==1
+		and RivenEditJournal.floor_support(wall)==PackedInt32Array([1,0,0]),"Finish preserves floor support")
 	var debris := RivenDebrisBudget.new()
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
 	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")

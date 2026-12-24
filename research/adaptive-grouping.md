@@ -47,8 +47,8 @@ break-even workloads even if a simpler implementation wins.
 
 The [4.1 cost model](adaptive-cost-model.md)
 includes the journal, dependency expansion, dense publication, risk of
-stale jobs and amortised switching cost. Only the journal control has
-been measured in isolation. For 4.3 fit full and local costs separately
+stale jobs and amortised switching cost. The [shared update replay](rd04-2-shared/README.md)
+measures tracking and reuse on one fixed wall. For 4.3 fit full and local costs separately
 per consumer. Compare the selected policy against always-full,
 always-local and an offline best choice on held-out traces. Charge each
 switch and report the gap to the offline choice as well as total time.

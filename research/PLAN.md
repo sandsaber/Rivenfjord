@@ -15,14 +15,15 @@ to run. The order below is a proposal. Public release remains on hold.
 | R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability after edits. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. | Show that a player can dig through a streamed boundary, alter an escape route, leave and return. |
 | Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
-| [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Compare actual work avoided in 4.2 and fit the [switching model](adaptive-cost-model.md) in 4.3. |
+| [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Fit the [switching model](adaptive-cost-model.md) in 4.3. |
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately and test a loaded deck over water in 4.4. |
+| [R&D 4.2](rd04-2-shared/README.md) | The journal selects work for a bounded mesh, collider and floor support. A finish edit saved one shape build. | Vary the size of the affected area independently of the object in 4.3. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Continue [R&D 4](rd04-plan.md) with shared edit consumers and dry grains
-(4.2–4.2a) as small standalone cases. Use the structural and mine
+Continue [R&D 4](rd04-plan.md) with the dry grain control
+(4.2a). Use the structural and mine
 scenarios below for 4.3–4.6. Reserve 4.7 for the combined comparison.
 These stages remain open. Use the same change trace to compare them.
 

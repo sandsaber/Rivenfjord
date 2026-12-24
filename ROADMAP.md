@@ -24,7 +24,9 @@ profiled mining and established the controls for water, sand and timber.
 [R&D 4.1](research/rd04-1-journal/README.md) rejected late mesh and
 collision results on three devices. The journal remains opt-in.
 [R&D 4.1a](research/rd04-1a-timber/README.md) compared pine and oak
-under the same load. Next, measure avoided rebuilds in 4.2 and fit the
+under the same load. [R&D 4.2](research/rd04-2-shared/README.md) shares
+work selection across mesh, collision and support in the mine experiment.
+Next, test dry sand and gravel in 4.2a and fit the
 [adaptive cost model](research/adaptive-cost-model.md) in 4.3.
 Reuse those controls for granular flow and joint capacity after 11.3. Streamed mine edits
 and recovery remain open. The combined experiment across geometry,

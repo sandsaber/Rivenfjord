@@ -51,7 +51,8 @@ defines the controls for subsequent measurements.
 | [Adaptive water grid](water-grid/README.md) | The calmest sample used 711 control volumes instead of 864. Depth differed by up to 4.94 mm. Grid steps took 29–33% longer. | Keep the uniform default and test the cost of dense reconstruction. |
 | [R&D 4.0 · Methods and baseline](rd04-method/README.md) | Mesh and shape rebuilding accounted for 95.22% of synchronous pick time in the median Mac process. The 1D gate preserved both inventories. | Target redundant rebuilds first. Use a collection-only control and measure full latency. |
 | [R&D 4.1 · Edit journal](rd04-1-journal/README.md) | All three devices rejected stale wall results. Recording five edits added 10–14 µs to the paired write timer. | Keep the journal optional. Measure avoided rebuild work before choosing a switching threshold. |
-| [R&D 4.1a · Timber profiles](rd04-1a-timber/README.md) | The dry pine beam split at 7.3 kN and oak at 12.2 kN on the same ramp. Each released two 64-cell halves. | Keep these as game presets until physical calibration. Test shared tracking in 4.2. |
+| [R&D 4.1a · Timber profiles](rd04-1a-timber/README.md) | The dry pine beam split at 7.3 kN and oak at 12.2 kN on the same ramp. Each released two 64-cell halves. | Keep these as game presets until physical calibration. Revisit wet beams over a channel in 4.4. |
+| [R&D 4.2 · Shared updates](rd04-2-shared/README.md) | A change of finish skipped collider construction. Restoring one footing reconnected 307 cells. | Keep the opt-in path and vary locality before fitting switching costs. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

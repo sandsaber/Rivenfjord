@@ -10,6 +10,7 @@ pub mod floating_chunks;
 pub mod journal;
 pub mod mesh_sdf;
 pub mod ops;
+pub mod patch;
 pub mod raycast;
 pub mod voxel_tool;
 pub mod voxel_tool_terrain;

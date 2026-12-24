@@ -91,6 +91,30 @@ impl RivenEditJournalGD {
     }
 
     #[func]
+    fn plan_patch(
+        &mut self,
+        slot: i64,
+        cursor: i64,
+        origin: Vector3i,
+        size: Vector3i,
+    ) -> PackedInt64Array {
+        match self.log.plan_patch(slot, cursor, xyz(origin), xyz(size)) {
+            Some(plan) => {
+                PackedInt64Array::from([plan.ticket, plan.cursor, i64::from(plan.work)].as_slice())
+            }
+            None => PackedInt64Array::new(),
+        }
+    }
+
+    #[func]
+    fn floor_support(buffer: Gd<VoxelBufferGD>) -> PackedInt32Array {
+        match voxel_core::edition::patch::floor_support(buffer.bind().core_buffer()) {
+            Some(counts) => PackedInt32Array::from(counts.map(|n| n as i32).as_slice()),
+            None => PackedInt32Array::new(),
+        }
+    }
+
+    #[func]
     fn since(&self, cursor: i64) -> VarDictionary {
         let mut out = VarDictionary::new();
         let Some(events) = self.log.since(cursor) else {

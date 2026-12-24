@@ -149,7 +149,7 @@ pub fn analyze_support_separate_macro_islands(
 
 /// All solid runs are consumed, leaving a zeroed mask the caller can reuse
 /// for gathering fragments without another object-sized allocation.
-pub(super) fn analyze_occupancy(
+pub(crate) fn analyze_occupancy(
     size: Vector3i,
     len: usize,
     anchors: &[Box3i],

@@ -147,6 +147,8 @@ Records atomic palette edits and checks the region revisions read by pending job
 - `accept(slot: int, token: int) -> bool`
 - `apply_palette(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
 - `apply_untracked(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
+- `floor_support(buffer: VoxelBuffer) -> PackedInt32Array`
+- `plan_patch(slot: int, cursor: int, origin: Vector3i, size: Vector3i) -> PackedInt64Array`
 - `request(slot: int, regions: PackedInt32Array) -> int`
 - `residency(tick: int, region: Vector3i, present: bool) -> int`
 - `revision(region: Vector3i) -> PackedInt64Array`

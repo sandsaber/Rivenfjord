@@ -1,4 +1,5 @@
 shader_type spatial;
+uniform bool free_span = false;
 varying vec3 local;
 void vertex() { local = VERTEX; }
 void fragment() {
@@ -8,5 +9,6 @@ void fragment() {
 	vec3 tint = pow(COLOR.rgb,vec3(2.2));
 	ALBEDO = tint * (.81+.19*grain) * (1.-.55*smoothstep(.441,.493,edge));
 	EMISSION = tint*step(.74,max(COLOR.r,COLOR.g))*.66;
+	if (free_span) { EMISSION += vec3(.46,.055,.01); }
 	ROUGHNESS = .78;
 }

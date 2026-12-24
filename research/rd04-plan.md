@@ -4,8 +4,9 @@
 choices and [experiment protocol](rd04-method/protocol.md).
 [R&D 4.1](rd04-1-journal/README.md) added a shared journal and
 spatial revisions. [R&D 4.1a](rd04-1a-timber/README.md) tested separate
-pine and oak profiles. Next, use the journal
-in the [structural and mine tests](PLAN.md#proposed-sequence).
+pine and oak profiles. [R&D 4.2](rd04-2-shared/README.md) used the same
+journal for mesh, collision and support. Next, compare active cells with
+the dense dry grain reference.
 Leave the combined [paper experiment](adaptive-grouping.md) until those
 scenarios can run independently.
 
@@ -16,8 +17,8 @@ scenarios can run independently.
 | [4.0 · measured](rd04-method/README.md) | Where should we measure reuse first? | Mesh and shape rebuilding dominated pick time. Test avoiding work and include journal overhead. The 1D gate verified transfer accounting only. |
 | [4.1 · measured](rd04-1-journal/README.md) | Can workers safely share edit history? | The late cut, retry and reload checks passed. The test still rebuilt the whole wall. |
 | [4.1a · measured](rd04-1a-timber/README.md) | Can a project define wood species without solver changes? | Pine and oak failed at different loads. Both retained finish, moisture, damage and grain through a split and reload. |
-| 4.2 · next | Does coordination reduce duplicate work? | Compare independent and shared tracking for meshes, collision and support with the same algorithms. Time from the second stroke to a cart crossing the opening. |
-| 4.2a | Can local grain rules scale to 3D? | Compare a dense reference with sleeping blocks and active cells on the same dry sand and gravel pile. |
+| [4.2 · measured](rd04-2-shared/README.md) | Does coordination reduce duplicate work? | The five commands required three collider builds instead of four. Keep shared tracking optional. |
+| 4.2a · next | Can local grain rules scale to 3D? | Compare a dense reference with sleeping blocks and active cells on the same dry sand and gravel pile. |
 | 4.3 | When is a full pass cheaper? | Vary active area and total volume separately. Include sparse edits, sustained motion and repeated changes to the same block. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
@@ -29,7 +30,7 @@ dependencies. A small cut can release a distant support or connect
 two galleries. Reject stale results, including those built from old
 neighbour revisions. Keep a single owner for each quantity of matter.
 
-For 4.2, consider a cache lookup experiment only if duplicate blocks
+The 4.2 wall did not establish a need for a content cache. Consider one only if duplicate blocks
 account for measurable work. The core already has [32-bit MurmurHash3
 helpers](../rust/voxel-core/src/hash.rs) from Godot. Compare lookup and
 verification time against a direct read. Verify equal content before

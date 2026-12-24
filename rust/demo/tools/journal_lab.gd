@@ -4,7 +4,7 @@ const Works = preload("res://mine/works.gd")
 const Art = preload("res://tools/town_art.gd")
 const STEPS := 600
 const ORDERS := ["ABC","BCA","CAB","CBA","ACB","BAC"]
-var wall := Wall.new()
+var wall: Wall
 var works := Works.new()
 var camera := Camera3D.new()
 var cart: Node3D
@@ -14,6 +14,8 @@ var marker := Node3D.new()
 
 
 func _ready() -> void:
+	if wall==null:
+		wall = Wall.new()
 	_start.call_deferred()
 
 

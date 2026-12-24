@@ -10,8 +10,8 @@ from mine_report import DEVICES
 from rockfall_report import require
 
 
-def audit(data):
-    validate(data)
+def audit(data, orders=None, read_mask=3):
+    validate(data, orders)
     expected = [(0, True), (1, True), (3, True), (2, False), (5, True), (5, False), (4, False)]
     trace = data["trace"]
     require([(r[0], r[3]) for r in trace if len(r) == 4] == expected, "publication order")
@@ -28,7 +28,7 @@ def audit(data):
     if data["trial"] != "journal":
         return
     require(data["reads"] == [v for x in range(2) for y in (-1, 0) for z in range(2)
-                              for v in (x, y, z, 3)], "missing input or halo")
+                              for v in (x, y, z, read_mask)], "missing input or halo")
     state = {}
     actual = []
     for k in range(0, len(data["regions"]), 16):

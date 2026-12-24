@@ -24,7 +24,9 @@ destruction stage is 11.3. [R&D 4.0](../../research/rd04-method/README.md)
 established a baseline. The [4.1 replay](../../research/rd04-1-journal/README.md)
 checks stale publication and region lifetimes. The [4.1a test](../../research/rd04-1a-timber/README.md)
 separates timber strength from finish and tracks grain through a split.
-Next, compare shared and independent tracking in 4.2. Streamed
+[R&D 4.2](../../research/rd04-2-shared/README.md) compared independent
+and joint publication on the rail wall. Next, compare dry grain updates
+against a dense reference. Streamed
 mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
