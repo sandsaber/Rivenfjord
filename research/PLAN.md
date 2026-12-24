@@ -28,7 +28,8 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Check the same conditions during contact and in a streamed mine. |
 | [R&D 4.5](rd04-5-dispatch/README.md) | The direct CPU path beat a persistent helper and synchronous GPU dispatch on the 4.4 scene. Batching independent inputs reduced cost per snapshot. | Test genuinely independent wet regions or resident output before changing scheduling. |
 | [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
-| [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Measure transient coordination and repeat with continuous bodies, wet sediment and streamed edits. |
+| [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
+| [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
@@ -37,10 +38,11 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-For 4.7a, compare a transient change set with independent readers
-and a retained journal. Charge allocation and dependency checks.
-The [4.7 traces](rd04-7-grouping/README.md) provide the controls.
-Keep the recovery and water balance checks in each arm.
+For 4.7b, measure how much time goes into emitting, copying and
+publishing face instances. Reuse the [4.7a scenes](rd04-7a-transient/README.md).
+Compare full publication, changed ranges and a whole-buffer fallback.
+Hold tracking fixed. Include remapping, buffer growth and fragmentation.
+Check matching faces, materials, restored state and water balance.
 
 ### 1. Structural failure beyond the last support
 

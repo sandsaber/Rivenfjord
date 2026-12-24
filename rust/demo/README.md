@@ -101,6 +101,11 @@ and run `python3 scripts/physics/grouping_lab.py "$(mktemp -d)/MacTiming"`
 from `rust/`. Use a fresh directory with `--film` to capture both scenes
 separately from timing.
 
+For the [4.7a comparison](../../research/rd04-7a-transient/README.md),
+use `python3 scripts/physics/transient_lab.py "$(mktemp -d)/MacTiming"`.
+Both timing processes run independent, retained and transient readers.
+A separate invocation with `--film` captures the three policies.
+
 ### Wet deck recovery
 
 The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts

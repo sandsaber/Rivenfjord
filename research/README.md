@@ -66,7 +66,8 @@ results from the proposed device experiments.
 | [R&D 4.4 · Wet deck](rd04-4-deck/README.md) | Pine failed before oak. Flow carried sediment away before excavation. Dense stepping beat the active queue in 36 pairs. | Keep coupling experimental. Test recovery during active contact. |
 | [R&D 4.5 · CPU and GPU dispatch](rd04-5-dispatch/README.md) | All three devices reproduced the reference. The two-thread and blocking GPU paths lost every paired replay. | Keep direct CPU execution for the small synchronous jobs. Test independent batches and resident output separately. |
 | [R&D 4.6 · Mine recovery](rd04-6-recovery/README.md) | A new process restored 12 falling pieces and replayed six field inputs. The observer matched the reference on all 300 ticks. | Use a full snapshot for this small field. Test recovery during contact separately. |
-| [R&D 4.7 · Combined updates](rd04-7-grouping/README.md) | Independent local updates reduced CPU time. Sharing the retained journal missed the end-to-end gate on all three devices. | Compare an ephemeral change set and repeat with continuous motion. |
+| [R&D 4.7 · Combined updates](rd04-7-grouping/README.md) | Independent local updates reduced CPU time. Sharing the retained journal missed the end-to-end gate on all three devices. | Repeat with continuous motion. |
+| [R&D 4.7a · Transient updates](rd04-7a-transient/README.md) | A single pass avoided retained history. No rendered scene passed the gate against independent readers. | Profile instance publication before changing the default. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)

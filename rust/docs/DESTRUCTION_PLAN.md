@@ -41,7 +41,9 @@ coupled a timber deck, grains and water in a local test.
 [4.5](../../research/rd04-5-dispatch/README.md) measured CPU and GPU costs.
 [4.6](../../research/rd04-6-recovery/README.md) restored the coupled deck
 after process termination. The [combined grid test](../../research/rd04-7-grouping/README.md)
-kept independent tracking. Continuous rigid motion in the combined
+kept independent tracking. [4.7a](../../research/rd04-7a-transient/README.md)
+tested a transient alternative with the same grid and draw path.
+Continuous rigid motion in the combined
 experiment and streamed mine recovery remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

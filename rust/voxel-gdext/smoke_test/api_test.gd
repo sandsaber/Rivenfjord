@@ -81,6 +81,10 @@ func _ready() -> void:
 		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
 		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
 		"Coordinated reload preserves the reference field")
+	var one_step := selector.coupled_step(1,PackedInt32Array([0]),8,false)
+	_ok(one_step.size()==19 and one_step[12]==0 and selector.coupled_instances().is_empty()
+		and other.coupled_step(1,PackedInt32Array([0]),0,false).size()==19
+		and selector.coupled_matches(other), "Transient dispatch consumes a removal once")
 	var cold_mass := room.mass_frame(1,1600.)
 	var warm_mass := room.mass_frame(1,1600.)
 	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor

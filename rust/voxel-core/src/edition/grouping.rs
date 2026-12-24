@@ -1,6 +1,6 @@
 //! Synchronous 4.7 replay. Static support is a six-connected path to
 //! the floor. All free components descend one cell before the next edit.
-//! Only the change dispatch differs between the two combined policies.
+//! The combined policies differ only in how they distribute changes.
 use super::journal::{Change, Journal, FINISH, OCCUPANCY};
 use crate::destruction::{flood, surface};
 use crate::math::Vector3f;
@@ -10,7 +10,10 @@ const G: u8 = 1;
 const P: u8 = 2;
 const F: u8 = 4;
 const W: u8 = 8;
-const POLICIES: [u8; 8] = [0, G, P, F, W, 15, 15, 15];
+const COLLECT: usize = 6;
+const RETAINED: usize = 7;
+const TRANSIENT: usize = 8;
+const POLICIES: [u8; 9] = [0, G, P, F, W, 15, 15, 15, 15];
 const INITIAL: [i64; 2] = [32_000_000, 1_000_000];
 
 fn ns(t: Instant) -> i64 {
@@ -316,28 +319,38 @@ impl World {
         };
         let occupancy = |ch: &&Change| ch.mask & OCCUPANCY != 0;
         let mut journal_ns = 0;
-        let cursor = self.log.sequence();
-        // Fall back to the exact writer batch if a single edit would
-        // exceed journal retention. No consumer may use a partial suffix.
-        let retain = arm >= 6 && count <= 65536 && count != 0;
-        if arm == 7 && retain {
-            let t = Instant::now();
-            self.log.record(tick, changes)?;
-            journal_ns = ns(t);
-            for change in self
-                .log
-                .since(cursor)?
-                .flat_map(|e| &e.changes)
-                .filter(occupancy)
-            {
+        // The two shared paths use exactly the same dependency rules.
+        // Consume one complete writer batch before any output is published.
+        let mut dispatch = |batch: &[Change]| {
+            for change in batch.iter().filter(occupancy) {
                 topology = true;
                 consider(change);
                 let [x, y, z] = change.cell.map(|v| v as usize);
                 self.columns[z * n + x] ^= 1u64 << y;
                 aperture |= wet(change);
             }
+        };
+        // A batch larger than the log capacity still takes the original
+        // independent fallback in the retained policies.
+        let retain = matches!(arm, COLLECT | RETAINED) && (1..=65536).contains(&count);
+        if arm == TRANSIENT {
+            // A lab world can change policies between steps. Its private
+            // history must not survive the transition, even on an idle tick.
+            if self.logged != 0 {
+                self.log = Journal::default();
+                self.logged = 0;
+            }
+            dispatch(&changes);
+        } else if arm == RETAINED && retain {
+            let cursor = self.log.sequence();
+            let t = Instant::now();
+            self.log.record(tick, changes)?;
+            journal_ns = ns(t);
+            for entry in self.log.since(cursor)? {
+                dispatch(&entry.changes);
+            }
         } else {
-            if arm == 6 && retain {
+            if arm == COLLECT && retain {
                 let t = Instant::now();
                 self.log.record(tick, changes.clone())?;
                 journal_ns = ns(t);

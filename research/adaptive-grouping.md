@@ -86,9 +86,14 @@ The [4.7 comparison](rd04-7-grouping/README.md) measured eight policies
 on a castle and a mine. Independent local updates cut CPU time compared
 with full rebuilds. Adding the retained revision journal increased CPU
 time in both scenes on all three devices. No rendered comparison met
-the prespecified threshold. A workflow with several readers of the same
-short-lived change set could have a different result.
+the prespecified threshold.
 
-The [research plan](PLAN.md) tracks this follow-up and the gap between
+[4.7a](rd04-7a-transient/README.md) used the same dispatch loop on a
+transient batch. It saved CPU time relative to the journal. Against
+independent readers the change in rendered time varied by scene and
+device. No comparison passed the gate. The experiment leaves open
+whether local publication of face records can help more.
+
+The [research plan](PLAN.md) tracks that question and the gap between
 the synchronous lattice model and a streamed Jolt world. A literature
 review and independent reproduction should precede any claim of novelty.

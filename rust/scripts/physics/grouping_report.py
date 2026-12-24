@@ -23,8 +23,8 @@ def differences(arms):
     return [b-a, b-c, a-c, 100*(a-c)/a]
 
 
-def decision(group):
-    require(len(group) == 12 and sorted(row[0] for row in group) == sorted(ORDERS*2),
+def decision(group, orders=ORDERS):
+    require(len(group) == 12 and sorted(row[0] for row in group) == sorted(orders*2),
             "expected twelve balanced groups")
     gains = [differences(r[1:4])[-1] for r in group]
     wins = sum(v > 0 for v in gains)

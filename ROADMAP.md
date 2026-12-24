@@ -47,8 +47,10 @@ hardware compute. [4.6](research/rd04-6-recovery/README.md) restored
 the released beams, sediment and water after process termination.
 [4.7](research/rd04-7-grouping/README.md) measured the combined
 update on a grid. Independent readers beat the retained journal on
-CPU time in both scenes. [The study](research/adaptive-grouping.md)
-still needs a comparison with short-lived change sets and continuous
+CPU time in both scenes. [4.7a](research/rd04-7a-transient/README.md)
+removed history from the shared path. This reduced CPU cost relative
+to the journal but missed the frame target against independent readers.
+[The study](research/adaptive-grouping.md) still needs continuous
 rigid motion. Streamed mine edits and recovery remain open. The standalone host
 and engine bindings come later. Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end.

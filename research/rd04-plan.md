@@ -41,7 +41,8 @@ and [hybrid room comparison](rd04-3a-hybrid/README.md) are complete.
 scene. [4.6](rd04-6-recovery/README.md) recovered the same scene
 mid-fall. [4.7](rd04-7-grouping/README.md) tested the combined
 [paper hypothesis](adaptive-grouping.md) in a bounded grid replay.
-The proposed 4.7a isolates the cost of retaining change history.
+[4.7a](rd04-7a-transient/README.md) tested transient dispatch.
+Profile face publication next.
 The small Rust checks are complete. The numbered trials below remain open
 unless marked measured.
 
@@ -65,7 +66,8 @@ unless marked measured.
 | [4.5 · measured](rd04-5-dispatch/README.md) | Which jobs belong on the CPU or GPU? | Direct CPU execution won every paired replay against two threads and GPU readback. Test independent regions separately. |
 | [4.6 · measured](rd04-6-recovery/README.md) | Does the coupled scene survive a mid-fall restart and late subscription? | All 408 remaining ticks and all 300 subscriber views matched per device. Test active Jolt contacts and streamed regions separately. |
 | [4.7 · measured](rd04-7-grouping/README.md) | Does shared tracking improve the whole workload? | No scene met the gate on any device. Keep independent dispatch in the synchronous experiment. |
-| 4.7a · proposed | Does a transient change set beat independent readers? | Reuse the same writer batch without sorting or retaining history for synchronous consumers. Keep the revision journal for delayed readers. Compare against both A and C before wider trials. |
+| [4.7a · measured](rd04-7a-transient/README.md) | Does a transient change set beat independent readers? | No scene reached the rendered gate. Keep the journal available to delayed readers. |
+| 4.7b · proposed | How much does full publication cost for a small edit? | Profile the face buffer, then compare changed ranges with full submission under the same tracking policy. |
 
 ## Adaptive selection in 4.3
 

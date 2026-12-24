@@ -1,13 +1,24 @@
 extends Node3D
 const Trace = preload("res://tools/grouping_trace.gd")
 const Stage = preload("res://tools/grouping_stage.gd")
-const NAMES := ["independent","coordinated"]
-const ORDERS := [[5,6,7],[5,7,6],[6,5,7],[6,7,5],[7,5,6],[7,6,5]]
+const ORDERS := [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]]
+@export var transient_trial := false
+@export var settle_capture := false
+var names := ["independent","coordinated"]
+var capture_arms := [5,7]
+var timed_arms := [5,6,7]
+var audit_arms := [0,1,2,3,4,5,6,7]
 var socket := StreamPeerTCP.new()
 var report := {"failed":false,"groups":[],"frames":[],"audit":[],"cold":[]}
 
 
 func _ready() -> void:
+	if transient_trial:
+		names = ["independent","retained","transient"]
+		timed_arms = [5,7,8]
+		capture_arms = timed_arms
+		audit_arms = [0,5,7,8]
+	report.arms = timed_arms
 	_start.call_deferred()
 
 
@@ -22,7 +33,7 @@ func _audit(trace: Array, scene: bool) -> bool:
 	var worlds := []
 	var outcomes := []
 	var cold := []
-	for arm in 8:
+	for arm in audit_arms:
 		var start := Time.get_ticks_usec()
 		worlds.append(_fresh(trace))
 		cold.append(Time.get_ticks_usec()-start)
@@ -30,8 +41,9 @@ func _audit(trace: Array, scene: bool) -> bool:
 	var ref: RivenEditJournal = worlds[0]
 	for i in trace[3].size():
 		var expected := PackedInt64Array()
-		for arm in 8:
-			var world: RivenEditJournal = worlds[arm]
+		for slot in audit_arms.size():
+			var arm: int = audit_arms[slot]
+			var world: RivenEditJournal = worlds[slot]
 			var row := world.coupled_step(i,trace[3][i],arm,scene and i==Trace.RELOAD)
 			if row.size()!=19:
 				return false
@@ -61,6 +73,12 @@ func _draw(stage: Stage, trace: Array, scene: int, arm: int, film: bool) -> Arra
 	var world := _fresh(trace)
 	stage.draw_faces(world.coupled_instances())
 	stage.show_step(0,1000000)
+	if film and settle_capture:
+		# Diagnostic only. Hold the initial state through eight draws
+		# without advancing the simulation or skipping a captured step.
+		for i in 8:
+			await RenderingServer.frame_post_draw
+			await get_tree().process_frame
 	await get_tree().process_frame
 	var frames := []
 	var start := Time.get_ticks_usec()
@@ -85,7 +103,10 @@ func _draw(stage: Stage, trace: Array, scene: int, arm: int, film: bool) -> Arra
 		else:
 			await RenderingServer.frame_post_draw
 		var done := Time.get_ticks_usec()
-		frames.append([Array(row.slice(0,9)),size,done-before,done-prior])
+		var sample := [Array(row.slice(0,9)),size,done-before,done-prior]
+		if transient_trial:
+			sample.append(row[13])
+		frames.append(sample)
 		prior = done
 		if film:
 			for sub in 3:
@@ -121,12 +142,13 @@ func _measure(traces: Array, trial: int) -> void:
 		var runs := []
 		for k in traces.size():
 			var arms := []
-			arms.resize(8)
-			for offset in 5:
+			var isolated := 0 if transient_trial else 5
+			arms.resize(isolated+timed_arms.size())
+			for offset in isolated:
 				var arm: int = (offset+index+trial)%5
 				arms[arm] = _cpu(traces[k],arm,k<2)
-			for arm in order:
-				arms[arm] = _cpu(traces[k],arm,k<2)
+			for slot in order:
+				arms[isolated+slot] = _cpu(traces[k],timed_arms[slot],k<2)
 			runs.append(arms)
 			await get_tree().process_frame
 		report.groups.append([index,runs,[]])
@@ -134,12 +156,12 @@ func _measure(traces: Array, trial: int) -> void:
 		var stage := Stage.new()
 		add_child(stage)
 		stage.arrange(k==1)
-		for arm in [5,6,7]:
+		for arm in timed_arms:
 			await _draw(stage,traces[k],k,arm,false)
 		for group in report.groups:
 			var times := [[],[],[]]
-			for arm in ORDERS[group[0]]:
-				times[arm-5] = await _draw(stage,traces[k],k,arm,false)
+			for slot in ORDERS[group[0]]:
+				times[slot] = await _draw(stage,traces[k],k,timed_arms[slot],false)
 			group[2].append(times)
 		stage.free()
 		await get_tree().process_frame
@@ -149,7 +171,7 @@ func _start() -> void:
 	var request := await _request()
 	if request.x<0:
 		return
-	report.trial = NAMES[request.x]
+	report.trial = names[request.x]
 	report.platform = OS.get_name()
 	var scenes := [Trace.scene(false),Trace.scene(true)]
 	if request.y==1:
@@ -157,7 +179,7 @@ func _start() -> void:
 			var stage := Stage.new()
 			add_child(stage)
 			stage.arrange(k==1)
-			report.frames.append(await _draw(stage,scenes[k],k,5+2*request.x,true))
+			report.frames.append(await _draw(stage,scenes[k],k,capture_arms[request.x],true))
 			stage.free()
 			await get_tree().process_frame
 	else:

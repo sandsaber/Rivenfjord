@@ -35,8 +35,17 @@ def validate_trace(rows, scene):
                     and rows[10][5:7] == [0, 15] and rows[18][5:7] == [1, 57], "bypass failed")
 
 
-def validate(data):
-    require(not data["failed"] and data["trial"] in MODES, "failed grouping audit")
+def validate_transient(arms):
+    for a, c, t in zip(*(rows for _, rows in arms)):
+        require(a[1] <= 65536, "retained path fell back")
+        require(a[9] == c[9] == t[9] and a[10] == t[10], "work or retained capacity differs")
+        require(not a[12] and not t[12] and (not a[1] or c[10] > t[10]), "history mismatch")
+
+
+def validate(data, *, modes=MODES, transient=False):
+    require(not data["failed"] and data["trial"] in modes, "failed grouping audit")
+    if transient:
+        require(data.get("arms") == [5, 7, 8], "wrong transient policies")
     if data["film"]:
         require(len(data["frames"]) == 2 and not data["groups"], "incomplete capture")
         for i, (_, frames) in enumerate(data["frames"]):
@@ -46,25 +55,30 @@ def validate(data):
     require(len(data["audit"]) == len(data["cold"]) == 7, "missing reference")
     for i, expected in enumerate(data["audit"]):
         validate_trace(expected, i)
-        require(len(data["cold"][i]) == 8 and min(data["cold"][i]) >= 0, "cold start")
+        require(len(data["cold"][i]) == (4 if transient else 8) and min(data["cold"][i]) >= 0, "cold start")
     for _, cpu, draw in data["groups"]:
         require(len(cpu) == 7 and len(draw) == 2, "missing workload")
         for i, arms in enumerate(cpu):
-            require(len(arms) == 8, "missing isolation")
+            require(len(arms) == (3 if transient else 8), "missing isolation")
             expected = data["audit"][i]
             for arm, (total, rows) in enumerate(arms):
                 require(total > 0 and [r[:9] for r in rows] == expected, "simulation drift")
                 require(all(len(r) == 19 and min(r[9:]) >= 0 and r[12] <= r[13] <= r[18]
                             and (r[11] > 0) == (i < 2 and r[0] == 7) for r in rows), "invalid accounting")
-                if arm <= 5:
-                    require(not any(r[12] for r in rows), "unexpected journal")
-            for arm in (6, 7):
-                require([r[9] for r in arms[arm][1]] == [r[9] for r in arms[5][1]]
-                        and sum(r[12] for r in arms[arm][1]) > 0, "different work or missing journal")
+                logged = arm == 1 if transient else arm >= 6
+                require((sum(r[12] for r in rows) > 0) == logged, "unexpected journal activity")
+            if transient:
+                validate_transient(arms)
+            else:
+                for arm in (6, 7):
+                    require([r[9] for r in arms[arm][1]] == [r[9] for r in arms[5][1]], "different work")
             if i < 2:
                 require(len(draw[i]) == 3, "missing render arm")
                 sizes = [f[1] for f in draw[i][0][1]]
                 for total, frames in draw[i]:
+                    if transient:
+                        require(all(len(r) == 5 and 0 <= r[4] <= 1000*(r[2]+1) for r in frames),
+                                "tracking outside rendered step")
                     require([f[0] for f in frames] == expected and [f[1] for f in frames] == sizes
                             and all(r[3] >= r[2] > 0 for r in frames)
                             and total >= sum(r[3] for r in frames), "render drift")
