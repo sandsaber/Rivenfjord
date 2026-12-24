@@ -18,9 +18,10 @@ def install(demo):
 
 def validate(data, *, preview=False):
     require(not data["errors"] and data["trial"] == "mine" and data["paths"] == len(PATHS)
-            and data["segments"] == 107 and 183 < data["metres"] < 184, "wrong layout")
-    require(data["meshes"] > 0 and data["supports"] == 24 and data["carts"] == 5
-            and data["crystals"] == 171 and data["lights"] == 39, "missing mine details")
+            and data["segments"] in (107, 109) and 183 < data["metres"] < 184, "wrong layout")
+    expected = (24, 39) if data["segments"] == 107 else (25, 42)
+    require(data["meshes"] > 0 and (data["supports"], data["lights"]) == expected
+            and data["carts"] == 5 and data["crystals"] == 171, "missing mine details")
     require(data["shadow"] and data["lamp_delta"] > .005, "no visible headlamp response")
     require(data["entry"] > 9 and data["grounded"], "failed to walk through the portal")
     require(data["walk"].keys() == PATHS, "missing route")

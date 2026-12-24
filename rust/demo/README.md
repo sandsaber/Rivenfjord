@@ -19,8 +19,27 @@ Use WASD or the arrow keys to walk, the mouse to look, Shift to run and
 Space to jump. L toggles the headlamp underground. T starts or leaves
 the guided tour. R returns to the portal, H hides the hint and Esc quits.
 On a touch screen, drag on the left to walk or on the right to look.
-Tap the top edge to toggle the tour. The trolley follows its track and
-the lake has a fixed water level. See the [three-device test](../../research/abandoned-mine/README.md).
+Tap the upper right to toggle the tour. The trolley follows its track
+and the lake has a fixed water level. See the [three-device test](../../research/abandoned-mine/README.md).
+
+### Mining gold
+
+Follow the upper vein past the broken track and cross the timber bridge
+to AU 07. Press M or tap the upper left to go straight to the working face.
+From `rust/` you can also start there with
+`bash demo/start.sh res://mine/mine.tscn -- --ore`.
+
+Aim the centre mark at the gold or surrounding rock. Click, hold E or
+tap the lower right to swing the pick. The gold counter counts extracted
+ore cells. Each yellow-banded post takes two hits. Either post can hold
+the roof on its own. Step back before breaking the last one. The falling
+rocks collide with the player and can cover the vein. R returns to the
+portal and M returns to the face without resetting the excavation.
+Start a fresh expedition to restore the vein and posts.
+
+Only this working face and its marked supports take pick damage.
+[Measurements and replay](../../research/ore-collapse/README.md)
+cover mining with both posts in place and breaking them in either order.
 
 ### Carving passages
 

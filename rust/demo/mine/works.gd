@@ -324,7 +324,7 @@ func _portal() -> void:
 	_sign("NORTH KEEP    /    MINE  04",Vector3(-33.20,10.37,-50.5),Vector3.RIGHT,.0042)
 
 
-func _sign(text: String, p: Vector3, normal: Vector3, scale_m: float) -> void:
+func _sign(text: String, p: Vector3, normal: Vector3, scale_m: float) -> Label3D:
 	var label := Label3D.new()
 	label.text = text
 	label.font_size = 66
@@ -334,6 +334,7 @@ func _sign(text: String, p: Vector3, normal: Vector3, scale_m: float) -> void:
 	label.position = p
 	label.rotation.y = atan2(normal.x,normal.z)
 	add_child(label)
+	return label
 
 
 func _junction() -> void:
@@ -425,6 +426,15 @@ func build(layout: Plan) -> void:
 	flame.albedo_color = Color("f6c87d")
 	for id in plan.paths:
 		_track(id)
+	# The old gallery leaves an open fissure just past the broken rails.
+	var bridge := Curve3D.new()
+	bridge.add_point(Vector3(-109,8,-47))
+	bridge.add_point(Plan.STOPE+Vector3.RIGHT*3.)
+	var deck := Art.new()
+	for i in 12:
+		_trestle(deck,bridge,bridge.get_baked_length()*i/12.,bridge.get_baked_length()/12.)
+	_frame(deck,Plan.frame(bridge,4.),0)
+	_batch(deck)
 	_portal()
 	_junction()
 	_lake()
@@ -452,7 +462,7 @@ func build(layout: Plan) -> void:
 	_geode(Vector3(-88.,6.,-45.5),5.35,ICE)
 	_geode(Vector3(-84.,13.4,-48.),2.88,JADE,Vector3.DOWN)
 	_geode(Vector3(-96.,8.65,-54.),3.,VIOLET)
-	_geode(Vector3(-110.,8.,-45.),4.88,Color("ff822f"))
+	_geode(Vector3(-110.,8.,-44.1),4.88,Color("ff822f"))
 	_geode(Vector3(-102.,10.,-59.),2.58,ICE)
 	_geode(Vector3(-98.,12.,-75.),3.8,JADE)
 	_geode(Vector3(-83.9,3.46,-68.),3.16,JADE)

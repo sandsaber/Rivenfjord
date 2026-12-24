@@ -3,6 +3,7 @@ extends RefCounted
 const PORTAL := Vector3(-35,6,-50.5)
 const FORK := Vector3(-63,7.2,-56)
 const VEIN := Vector3(-83,6,-49)
+const STOPE := Vector3(-120,8,-51)
 const SIDING := Vector3(-93,8,-50)
 const JOIN := Vector3(-82.5,3.3,-70.5)
 const PIER := Vector3(-94,2,-73)
@@ -28,6 +29,8 @@ func _init() -> void:
 	_cut(JOIN,JOIN,4.7,6.6,.75)
 	_cut(END,END,4.8,7.5,1.0)
 	_cut(Vector3(-109,8,-46),Vector3(-109,8,-46),4.6,7.8,1.05)
+	_cut(Vector3(-109,8,-47),STOPE+Vector3.RIGHT*3.,2.95,4.7,.32)
+	_cut(STOPE,STOPE+Vector3.RIGHT*3.,4.25,5.75,.28)
 	_cut(LOOKOUT,Vector3(-100,12,-77),4.4,6.8,.94)
 	# A flooded excavation, open into the balcony and the haulage drift.
 	_cut(Vector3(-91,-5,-84),Vector3(-109,-5,-84),8.9,24.,1.4)

@@ -4,6 +4,13 @@ const World = preload("res://world.tscn")
 const Layout = preload("res://mine/layout.gd")
 const Works = preload("res://mine/works.gd")
 const Quality = preload("res://quality.gd")
+const Stope = preload("res://mine/stope.gd")
+const Pick = preload("res://mine/pick.gd")
+var stope := Stope.new()
+var pick := Pick.new()
+var readout: Label
+var aim_mark: Label
+var strike_requested := false
 const START := Vector3(-31.5,7.63,-50.5)
 const TITLES := ["North Keep","The old portal","Lantern hall","Switch No. 4","Haulage drift",
 	"Amethyst vault","The ore seam","High gallery","Flooded hoist","The underground lake"]
@@ -45,11 +52,14 @@ func _begin() -> void:
 	hint.add_theme_color_override("font_outline_color",Color("101523"))
 	hint.add_theme_constant_override("outline_size",7)
 	if OS.has_feature("android"):
-		hint.text = "Left drag   Walk     /     Right drag   Look     /     Tap top   Tour"
+		hint.text = "Left drag   Walk     /     Right drag   Look     /     Tap top left   Ore     /     Top right   Tour     /     Lower right   Strike"
 	else:
-		hint.text = "WASD   Walk     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
+		hint.text = "WASD   Walk     /     Click   Strike     /     M   Ore     /     L   Lamp     /     T   Tour     /     R   Return     /     H   Hide"
+	_mining_ui(layer)
 	active = true
 	_home()
+	if "--ore" in OS.get_cmdline_user_args():
+		_to_stope()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -96,6 +106,13 @@ func _setup() -> bool:
 			node.visible = false
 	add_child(works)
 	works.build(layout)
+	stope.position = Layout.STOPE
+	stope.rotation.y = PI*.5
+	add_child(stope)
+	stope.build(works)
+	camera.add_child(pick)
+	pick.equip(works)
+	pick.visible = false
 	camera.add_child(lamp)
 	lamp.position = Vector3(.16,-.08,-.08)
 	lamp.light_color = Color("ffe6bf")
@@ -128,6 +145,50 @@ func _setup() -> bool:
 		"shadow":lamp.shadow_enabled,"meshes":built,"errors":[],"runs":[]}
 	print("MINE READY ",JSON.stringify(report))
 	return quiet>=20
+
+
+func _mining_ui(layer: CanvasLayer) -> void:
+	readout = Label.new()
+	aim_mark = Label.new()
+	for label in [readout,aim_mark]:
+		layer.add_child(label)
+		label.add_theme_font_size_override("font_size",26)
+		label.add_theme_color_override("font_outline_color",Color("101523"))
+		label.add_theme_constant_override("outline_size",7)
+		label.visible = false
+	readout.position = Vector2(26,65)
+	aim_mark.text = "+"
+	aim_mark.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+
+
+func _to_stope() -> void:
+	touring = false
+	player.place(stope.to_global(Stope.ENTRY),stope.to_global(Vector3(0,1.52,-2)))
+	player.flying = false
+	_lighting(elapsed,true)
+
+
+func _mine_input(delta: float) -> void:
+	var nearby := not touring and camera.global_position.distance_to(Layout.STOPE)<11.
+	pick.visible = nearby
+	readout.visible = nearby
+	aim_mark.visible = nearby
+	if nearby:
+		if strike_requested or Input.is_physical_key_pressed(KEY_E):
+			_strike()
+		pick.pose(delta)
+		var status: String = ["Braced","One prop left","Cave-in"][stope.broken.size()]
+		readout.text = "Gold  %d    /    %s    /    Left %d    Right %d" % [
+			stope.vein.collected,status,stope.health[0],stope.health[1]]
+		readout.modulate = Color("ffc479") if stope.broken.is_empty() else Color("ff8869")
+	strike_requested = false
+
+
+func _strike() -> String:
+	var action := stope.strike(camera.global_position,-camera.global_basis.z)
+	if not action.is_empty():
+		pick.swing = .26
+	return action
 
 
 func _home() -> void:
@@ -224,17 +285,27 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_T: _toggle()
+			KEY_M: _to_stope()
 			KEY_R: _home()
 			KEY_L: light_on = not light_on
 			KEY_H: hint.visible = not hint.visible
 			KEY_ESCAPE:
 				active = false
 				world.stop(0)
+	if not touring and event is InputEventMouseButton and event.pressed \
+			and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION:
+		strike_requested = true
 	if not touring and event is InputEventMouseMotion and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		player.look(event.screen_relative)
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.y<get_viewport().get_visible_rect().size.y*.15:
-			_toggle()
+		var uv: Vector2 = event.position/get_viewport().get_visible_rect().size
+		if event.pressed and uv.y<.15:
+			if uv.x<.5:
+				_to_stope()
+			else:
+				_toggle()
+		elif event.pressed and pick.visible and uv.x>.75 and uv.y>.75:
+			strike_requested = true
 		elif event.pressed and event.position.x<get_viewport().get_visible_rect().size.x*.5:
 			touch_move = event.index
 			touch_origin = event.position
@@ -252,6 +323,7 @@ func _physics_process(delta: float) -> void:
 	if not active:
 		return
 	elapsed += delta
+	_mine_input(delta)
 	if touring:
 		var s := elapsed/SHOT_TIME
 		if s>=TITLES.size():
