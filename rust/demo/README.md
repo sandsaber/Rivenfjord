@@ -42,6 +42,22 @@ F returns to the wall without resetting the lake. Start a new expedition
 to restore the wall, water and supports. The [flooding test](../../research/mine-flood/README.md)
 compares both routes.
 
+### Jamming the rack
+
+Start at the seal with \`bash demo/start.sh res://mine/mine.tscn -- --flood\`.
+Leave both roof posts standing. Open the middle of the wall, then make
+two more through-cuts on either side of the opening. Turn around and
+watch the striped sleepers float toward the four hanging bars.
+The readout shows the load on the pins and the timber count near the
+rack. If the water levels stay close the jam can hold. A large enough
+difference releases the bars. F returns to the seal without repairing them.
+
+For the reinforced control, start a fresh run with
+\`bash demo/start.sh res://mine/mine.tscn -- --flood --braced\`.
+The [timber jam measurements](../../research/mine-jam/README.md)
+compare both pin strengths with an empty rack. The earlier flood probe
+keeps the original setup without the rack for regression testing.
+
 ### Mining gold
 
 Follow the upper vein past the broken track and cross the timber bridge

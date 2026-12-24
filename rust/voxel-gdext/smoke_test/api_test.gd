@@ -41,6 +41,10 @@ func _ready() -> void:
 		and water_grid.surface[5]>0., "Pore transfer debits and credits the same volume")
 	_ok(RivenVolume.water_grid_step(0,1.,PackedInt64Array(),PackedFloat32Array(),1./60.).is_empty(),
 		"Invalid water grid is rejected")
+	var drift := RivenVolume.water_debris_forces(1,1.,PackedInt64Array([1000000]),
+		PackedFloat32Array([0,0,0,2]),PackedFloat32Array([.5,1,.5,0,0,0,.4,.5,1,100]),1./60.)
+	_ok(not drift.is_empty() and drift.forces[2]>0 and drift.field[3]<2
+		and absf(drift.forces[1]-981.)<.001,"Water lifts timber and loses horizontal impulse")
 	var fjord := VoxelGeneratorFjord.new()
 	var tunnel := PackedVector3Array([Vector3(-70,-12,-55),Vector3(-50,-12,-55),Vector3(3,5,.3)])
 	_ok(fjord.sdf_at(-60,-10,-55)<0 and fjord.set_passages(tunnel) and fjord.sdf_at(-60,-10,-55)>0,

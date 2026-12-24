@@ -117,6 +117,8 @@ func _setup() -> bool:
 	drain.position = Layout.DRAIN
 	drain.rotation.y = PI
 	add_child(drain)
+	if "--braced" in OS.get_cmdline_user_args():
+		drain.rack.mode = "braced"
 	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)
@@ -256,6 +258,11 @@ func _mine_input(delta: float) -> void:
 			var depth := drain.depth_at(local)
 			readout.text = "Lake  %s    /    %.2f m³/s    /    Depth %.2f m    /    Props %d" % [
 				state,drain.discharge,depth,2-drain.roof.broken.size()]
+			var rack := drain.rack
+			if rack.caught or rack.released:
+				var condition := "Released" if rack.released else "Rack  %.1f / %.1f kN" % [
+					rack.filtered/1000.,rack.limit/1000.]
+				readout.text += "\n"+condition+"    /    Timbers at rack  %d" % rack.caught
 			readout.modulate = Color("7de4ee")
 	strike_requested = false
 

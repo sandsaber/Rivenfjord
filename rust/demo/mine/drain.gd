@@ -1,5 +1,7 @@
 extends Node3D
 ## Lower mine, local metres from the downstream face of the lake wall.
+const Rack = preload("res://mine/debris_rack.gd")
+var rack := Rack.new()
 const Works = preload("res://mine/works.gd")
 const Art = preload("res://tools/town_art.gd")
 const Seal = preload("res://mine/lake_seal.gd")
@@ -53,6 +55,8 @@ func build(works: Works) -> void:
 	add_child(roof)
 	roof.build(works,true)
 	_gallery(works)
+	if rack.mode!="baseline":
+		rack.build(self,works)
 	_surface()
 
 
@@ -268,6 +272,8 @@ func advance(dt: float) -> void:
 	if roof.released>0 and tick%12==0:
 		_rubble()
 	_inlet(dt)
+	if rack.mode!="baseline":
+		rack.before_step(self,dt)
 	var next := RivenVolume.water_grid_step(WIDTH,STEP,water,field,dt)
 	if next.is_empty():
 		error = true
@@ -275,6 +281,8 @@ func advance(dt: float) -> void:
 	water = next.water
 	field = next.field
 	var flux: PackedInt64Array = next.flux
+	if rack.mode!="baseline":
+		rack.after_step(self,flux,dt)
 	for x in WIDTH:
 		var k := 4*(SECTION*WIDTH+x)
 		if x>=22:

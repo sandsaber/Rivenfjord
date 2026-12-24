@@ -1278,6 +1278,31 @@ impl RivenVolumeGD {
         out
     }
 
+    /// One force per immersed sample plus the grid with drag feedback.
+    #[func]
+    fn water_debris_forces(
+        width: i32,
+        pitch: f32,
+        water: PackedInt64Array,
+        mut field: PackedFloat32Array,
+        samples: PackedFloat32Array,
+        seconds: f32,
+    ) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if let Some(forces) = voxel_core::destruction::flood::couple_debris(
+            width as usize,
+            pitch,
+            water.as_slice(),
+            field.as_mut_slice(),
+            samples.as_slice(),
+            seconds,
+        ) {
+            result.set("forces", &PackedFloat32Array::from(forces.as_slice()));
+            result.set("field", &field);
+        }
+        result
+    }
+
     /// The empty array reports invalid inputs. Zero flow is a valid result.
     #[func]
     fn water_transfer_ml(

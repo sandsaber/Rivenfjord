@@ -37,6 +37,7 @@ and build products stay local.
 | [Ore and roof supports](ore-collapse/README.md) | Seven strikes yielded 206 gold cells on all three devices. Both post orders released 18 rocks after the last post broke. | Keep the local support graph. Measure collider rebuilds separately before expanding the seam. |
 | [Ore update cost](ore-updates/README.md) | On A16 the longest frame around a strike fell from 94.71 to 27.07 ms. | Use CPU triangles for cube colliders and prepare underground effects during loading. |
 | [Mine flood](mine-flood/README.md) | The 21 m gauge reached 5 cm after 11.83 s on clear rails and 17.23–18.35 s with rubble. | Keep separate signed flow counters for the main tunnel and bypass. |
+| [Timber jams and pressure release](mine-jam/README.md) | Five trapped sleepers cleared the standard rack on each device. On A16 flow rose from 2.77 to 5.15 m³/s. | Keep pressure and contact as separate release conditions. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

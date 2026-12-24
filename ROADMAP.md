@@ -260,6 +260,13 @@ a finite lake through an editable wall. A Jolt cave-in delayed the flood
 by 5.4–6.5 seconds at the 21 m gauge. The solver tracks water passing
 through rubble, over it and around it via the bypass.
 
+In the [debris experiment](research/mine-jam/README.md), submerged
+timbers and stones receive buoyancy and drag from the water grid.
+A pile of sleepers held back water until the pressure difference
+released the rack. The same breach left reinforced pins intact.
+Test a wider range of opening sizes and jam positions before using
+these loads for other structures.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
