@@ -2643,9 +2643,27 @@ impl VoxelGeneratorFjord {
     #[func]
     fn set_seed(&mut self, seed: i32) {
         if seed != self.seed {
-            self.field = Arc::new(voxel_core::generators::fjord::Fjord::new(seed));
+            self.field = Arc::new(self.field.reseeded(seed));
             self.seed = seed;
         }
+    }
+
+    #[func]
+    fn set_passages(&mut self, segments: PackedVector3Array) -> bool {
+        if segments.len() > 3 * 256 {
+            return false;
+        }
+        let triples: Vec<_> = segments
+            .as_slice()
+            .iter()
+            .map(|p| [p.x, p.y, p.z])
+            .collect();
+        let Some(field) = voxel_core::generators::fjord::Fjord::with_passages(self.seed, &triples)
+        else {
+            return false;
+        };
+        self.field = Arc::new(field);
+        true
     }
 
     #[func]

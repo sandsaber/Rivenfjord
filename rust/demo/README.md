@@ -6,6 +6,36 @@ stream around the player on `high`, four on `medium` and `low`. A seed
 of 731 keeps the trail, cave mouths and building site in the same places on
 each visit.
 
+## Abandoned mine
+
+From `rust/`, run `bash demo/start.sh res://mine/mine.tscn`. This expedition
+starts on the lower walkway below the castle stairs. It uses a fresh
+directory and leaves the normal coast save alone. Walk around the loaded
+cart, follow the signs to the upper vein or Shaft 7 and look for the
+connecting tunnel at the crystal chamber. The upper gallery overlooks the
+lake. The lower line reaches the hoist.
+
+Use WASD or the arrow keys to walk, the mouse to look, Shift to run and
+Space to jump. L toggles the headlamp underground. T starts or leaves
+the guided tour. R returns to the portal, H hides the hint and Esc quits.
+On a touch screen, drag on the left to walk or on the right to look.
+Tap the top edge to toggle the tour. The trolley follows its track and
+the lake has a fixed water level. See the [three-device test](../../research/abandoned-mine/README.md).
+
+### Carving passages
+
+The [layout](mine/layout.gd) samples the same curves for rails and rock.
+Call `VoxelGeneratorFjord.set_passages()` before assigning the generator
+to terrain. Send up to 256 triples in a `PackedVector3Array`. Each triple
+contains two floor positions and a vector of radius (1.5–64 m), height
+(2–96 m) and wall displacement (0–2 m). Equal endpoints form a chamber.
+A slope needs horizontal extent. Keep X and Z within ±8192 m, the floor
+at or above −35 m and the highest ceiling including displacement at or
+below 108 m. The call replaces the runtime layout on success. Invalid
+input returns false and retains the previous field. An empty array
+clears the passages. Changing the seed retains the layout. Apply the
+layout again on a new generator. Existing terrain blocks keep their data.
+
 ## Language
 
 The first launch uses English regardless of the system locale. Press **Esc**

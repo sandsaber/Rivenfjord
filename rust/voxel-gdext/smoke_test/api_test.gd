@@ -34,6 +34,16 @@ func _ready() -> void:
 			print("  FAIL: ", c, " class NOT registered")
 	_ok(missing == 0, "%d/%d expected classes registered" % [classes.size() - missing, classes.size()])
 
+	var fjord := VoxelGeneratorFjord.new()
+	var tunnel := PackedVector3Array([Vector3(-70,-12,-55),Vector3(-50,-12,-55),Vector3(3,5,.3)])
+	_ok(fjord.sdf_at(-60,-10,-55)<0 and fjord.set_passages(tunnel) and fjord.sdf_at(-60,-10,-55)>0,
+		"Fjord passage cuts solid rock")
+	fjord.seed = 719
+	_ok(not fjord.set_passages(tunnel.slice(1)) and fjord.sdf_at(-60,-10,-55)>0,
+		"Reseeding and invalid edits preserve passages")
+	_ok(fjord.set_passages(PackedVector3Array()) and fjord.sdf_at(-60,-10,-55)<0,
+		"Empty passage list restores the natural field")
+
 	var grid := RivenCrowdGrid.new()
 	_ok(grid.configure(3,PackedByteArray([0,0,0,0,1,0]),PackedInt32Array([1])),
 		"Shared exit field accepts a blocked cell")

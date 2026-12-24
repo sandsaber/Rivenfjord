@@ -33,6 +33,7 @@ and build products stay local.
 | [Navigation · Harbour crossing](harbour-routes/README.md) | Of 100 residents, 39 switched from the central passage to a bypass. Last arrival rose from 17 to 29 seconds. | Test congestion costs and a second closure. |
 | [Congestion and prediction](harbour-flow/README.md) | With 100 residents, the last arrival after collapse fell from 29 to 18 seconds. Four separate doorway tests took one step longer. | Keep direct routing available and measure who takes the detours. |
 | [Assigned exits and two closures](harbour-crossing/README.md) | With 1,000 residents, outbound lanes cut reversals from 77 to zero. Last arrival fell from 91 to 88.5 seconds, but smaller groups could take longer. | Keep street policy in the application and the planner in the independent `riven-crowd` crate. |
+| [Abandoned mine](abandoned-mine/README.md) | All eight routes passed the clearance check on three devices. A16 averaged 58.3 FPS with a peak frame time of 85.3 ms. | Isolate the headlamp and trolley costs before adding collapses and water flow. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

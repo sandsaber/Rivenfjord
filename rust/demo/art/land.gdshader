@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 instance uniform int u_transition_mask = 0;
+uniform bool underground = false;
 uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
 varying vec3 world;
 varying vec3 slope;
@@ -54,6 +55,19 @@ void fragment() {
 	color = mix(color,vec3(.79,.88,.92), snow * smoothstep(.08,.51,n.y));
 	float house = length(max(abs(p.xz)-vec2(4.,3.), vec2(0.)));
 	color *= mix(.5,1.,smoothstep(.0,1.6,house));
+	if (underground) {
+		// Follow the bedding through the walls and the roof of a passage.
+		float bed = p.y*1.83 + dot(p.xz,vec2(.24,-.31)) + 2.4*patches + detail*.32;
+		float layer = fract(floor(bed)*.618);
+		float seam = smoothstep(.015,.095,abs(fract(bed)-.5));
+		float grit = texture(grain,uv*.32).r;
+		vec3 rock = mix(vec3(.067,.080,.12),vec3(.31,.245,.21),layer*.56+patches*.36);
+		rock *= (.60+.48*detail+.30*grit)*(.72+.28*seam);
+		float dust = smoothstep(.6,.95,n.y);
+		color = mix(rock,vec3(.27,.22,.19)*(.65+.65*grit),dust);
+		ROUGHNESS = .65 + .32*detail;
+	} else {
+		ROUGHNESS = 1.;
+	}
 	ALBEDO = color * (.84 + .32*detail);
-	ROUGHNESS = 1.;
 }

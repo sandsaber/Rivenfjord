@@ -1040,6 +1040,7 @@ Seeded signed-distance landscape with a sheltered coastline, ridges and dry cave
 - `get_seed() -> int`
 - `height_at(x: float, z: float) -> float`
 - `sdf_at(x: float, y: float, z: float) -> float`
+- `set_passages(segments: PackedVector3Array) -> bool`
 - `set_seed(seed: int)`
 
 **Properties**

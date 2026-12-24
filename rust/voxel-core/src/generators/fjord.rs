@@ -87,16 +87,130 @@ impl Column {
     }
 }
 
+/// A rounded excavation above a sloping floor. Bounds include the full
+/// displacement and the transition back to the original rock field.
+#[derive(Clone, Copy)]
+struct Passage {
+    start: [f32; 3],
+    delta: [f32; 3],
+    inv_length_sq: f32,
+    profile: [f32; 3],
+    low: [f32; 3],
+    high: [f32; 3],
+}
+
+impl Passage {
+    fn new(start: [f32; 3], end: [f32; 3], profile: [f32; 3]) -> Option<Self> {
+        let [radius, height, roughness] = profile;
+        if !start.iter().chain(&end).all(|c| c.abs() <= 8192.)
+            || !(1.5..=64.).contains(&radius)
+            || !(2.0..=96.).contains(&height)
+            || !(0.0..=2.0).contains(&roughness)
+            || start[1].min(end[1]) < BED
+            || start[1].max(end[1]) + height + roughness > PEAK
+        {
+            return None;
+        }
+        let delta = std::array::from_fn(|i| end[i] - start[i]);
+        let length_sq = delta[0] * delta[0] + delta[2] * delta[2];
+        if length_sq < 0.0001 && delta[1] != 0. {
+            return None;
+        }
+        let margin = radius + roughness + 2.;
+        let low = [
+            start[0].min(end[0]) - margin,
+            start[1].min(end[1]) - 2.,
+            start[2].min(end[2]) - margin,
+        ];
+        let high = [
+            start[0].max(end[0]) + margin,
+            start[1].max(end[1]) + height + roughness + 2.,
+            start[2].max(end[2]) + margin,
+        ];
+        Some(Self {
+            start,
+            delta,
+            profile,
+            low,
+            high,
+            inv_length_sq: 1. / length_sq.max(0.0001),
+        })
+    }
+
+    fn intersects(&self, lo: [f32; 3], hi: [f32; 3]) -> bool {
+        (0..3).all(|i| self.low[i] <= hi[i] && self.high[i] >= lo[i])
+    }
+
+    fn sample(&self, p: [f32; 3], noise: &FastNoiseLite) -> f32 {
+        if !self.intersects(p, p) {
+            return -BAND;
+        }
+        let [x, y, z] = p;
+        let [dx, dy, dz] = self.delta;
+        let u = x - self.start[0];
+        let v = z - self.start[2];
+        let t = ((u * dx + v * dz) * self.inv_length_sq).clamp(0., 1.);
+        let rise = y - (self.start[1] + dy * t);
+        let [radius, height, roughness] = self.profile;
+        let r = length(u - t * dx, v - t * dz);
+        let arch = (rise / height - 0.48).max(0.) / 0.52;
+        let wall = radius * (1. - 0.39 * arch * arch) - r;
+        let edge = wall.min(height - rise);
+        if edge < -2. - roughness || rise < -2. {
+            return -BAND;
+        }
+        let displacement = if roughness > 0. {
+            roughness * noise.get_noise_3d(x * 0.41, y * 0.53, z * 0.41)
+        } else {
+            0.
+        };
+        let cut = rise.min(edge + displacement);
+        // Keep the zero crossing, and leave the field untouched beyond two metres.
+        mix(-BAND, cut, smooth(-2., -0.5, cut))
+    }
+}
+
 /// A continuous coastline with a sheltered starting cove around the origin.
 pub struct Fjord {
     noise: FastNoiseLite,
+    passages: Vec<Passage>,
 }
 
 impl Fjord {
     pub fn new(seed: i32) -> Self {
         let mut noise = FastNoiseLite::with_seed(seed);
         noise.set_frequency(Some(1.0));
-        Self { noise }
+        Self {
+            noise,
+            passages: Vec::new(),
+        }
+    }
+
+    /// Build an immutable field from triples of floor endpoints and profile
+    /// (radius, clearance, displacement). Equal endpoints describe a chamber.
+    pub fn with_passages(seed: i32, triples: &[[f32; 3]]) -> Option<Self> {
+        if triples.len() > 3 * 256 || !triples.len().is_multiple_of(3) {
+            return None;
+        }
+        let mut field = Self::new(seed);
+        for values in triples.chunks_exact(3) {
+            field
+                .passages
+                .push(Passage::new(values[0], values[1], values[2])?);
+        }
+        Some(field)
+    }
+
+    pub fn reseeded(&self, seed: i32) -> Self {
+        let mut field = Self::new(seed);
+        field.passages = self.passages.clone();
+        field
+    }
+
+    fn excavate(&self, base: f32, p: [f32; 3], cuts: &[Passage]) -> f32 {
+        cuts.iter()
+            .fold(base, |sdf, cut| sdf.max(cut.sample(p, &self.noise)))
+            .min(BAND)
     }
 
     fn sample(&self, x: f32, z: f32, scale: f32) -> f32 {
@@ -195,7 +309,7 @@ impl Fjord {
 
     /// Negative in rock, positive in air. Clipped far from the surface.
     pub fn sdf(&self, x: f32, y: f32, z: f32) -> f32 {
-        self.column(x, z).sdf(y)
+        self.excavate(self.column(x, z).sdf(y), [x, y, z], &self.passages)
     }
 
     /// [`sample`](Self::sample) of the four columns `(x[k], z[k])` at one
@@ -379,6 +493,18 @@ impl VoxelGenerator for Fjord {
         // VoxelBuffer traverses ZXY rows with contiguous Y values. Take the
         // columns of a row four at a time and dispatch storage depth once per
         // block.
+        let lo = [origin.x as f32, bottom, origin.z as f32];
+        let hi = [
+            lo[0] + step * size.x as f32,
+            top,
+            lo[2] + step * size.z as f32,
+        ];
+        let cuts: Vec<_> = self
+            .passages
+            .iter()
+            .filter(|cut| cut.intersects(lo, hi))
+            .copied()
+            .collect();
         let depth = input.buffer.channel_depth(SDF);
         // The four columns of the row from the one the current group began
         // at on, taken when the row reaches that column.
@@ -398,10 +524,14 @@ impl VoxelGenerator for Fjord {
                         let xs = [0, 1, 2, 3].map(|k| origin.x as f32 + step * (p.x + k) as f32);
                         group = self.column_4(xs, [world_z; 4]);
                     }
-                    real_to_raw_voxel(
-                        group[(p.x % 4) as usize].sdf(bottom + step * p.y as f32),
-                        depth,
-                    )
+                    let y = bottom + step * p.y as f32;
+                    let original = group[(p.x % 4) as usize].sdf(y);
+                    let value = if cuts.is_empty() {
+                        original
+                    } else {
+                        self.excavate(original, [lo[0] + step * p.x as f32, y, world_z], &cuts)
+                    };
+                    real_to_raw_voxel(value, depth)
                 },
             );
         }
@@ -415,6 +545,49 @@ mod tests {
     use super::*;
     use crate::generators::noise::set_noise_lanes;
     use crate::storage::{ChannelDepth, Compression, VoxelBuffer};
+
+    #[test]
+    fn separate_passages_preserve_the_shelf_and_match_block_samples() {
+        let cuts = [
+            [-83., -16., -59.],
+            [-61., -16., -59.],
+            [3.5, 5., 0.6],
+            [-72., -6., -77.],
+            [-72., -6., -42.],
+            [3., 5., 0.5],
+        ];
+        let map = Fjord::with_passages(731, &cuts).unwrap();
+        for (height, air) in [(-14., true), (-9., false), (-4., true)] {
+            assert_eq!(map.sdf(-72., height, -59.) > 0., air);
+        }
+        for lod in 0..=3 {
+            for x in [-96, -80, -64] {
+                let origin = Vector3i::new(x, -18, -70);
+                let mut block = VoxelBuffer::with_size(Vector3i::new(16, 16, 16));
+                block.set_channel_depth(SDF, ChannelDepth::Bit32);
+                map.generate_block(VoxelQueryData {
+                    buffer: &mut block,
+                    origin_in_voxels: origin,
+                    lod,
+                });
+                for z in 0..16 {
+                    for x in 0..16 {
+                        for y in 0..16 {
+                            let p = origin + Vector3i::new(x << lod, y << lod, z << lod);
+                            assert_eq!(
+                                block.get_voxel_f(x, y, z, SDF),
+                                map.sdf(p.x as f32, p.y as f32, p.z as f32)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(Fjord::with_passages(731, &cuts[1..]).is_none());
+        let mut invalid = cuts;
+        invalid[0][0] = f32::NAN;
+        assert!(Fjord::with_passages(731, &invalid).is_none());
+    }
 
     /// Puts the lanes back as they were when it goes out of scope.
     struct LanesAsTheyWere(bool);

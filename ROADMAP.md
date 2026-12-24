@@ -235,28 +235,28 @@ an occupied collapse cell or a change of destination.
 shadows in separate passes. Measure the miner's headlamp separately
 from crystal emission. Finish with collapse and flooding together.
 
-### Proposed scene · The abandoned mine beneath the castle
+### The abandoned mine beneath the castle
 
-Follow the rails from the castle cellar into a branching mine. Timber
-supports, ore carts and broken track mark the old workings. Glowing
-crystals light a natural cavern where a second route loops back above
-the lower tunnels. A flooded shaft leads past abandoned hoists to an
-underground lake. Leave an ore vein beneath a castle foundation to
-test how far support loss propagates.
+The [playable expedition](rust/demo/README.md#abandoned-mine) starts on
+the walkway at the foot of the castle stairs. Eight connected routes
+cross at two elevations. A headlamp casts shadows, a trolley carries a
+lantern and a timber balcony overlooks the flooded shaft.
+The [first tour](research/abandoned-mine/README.md) checks clearance,
+lighting and frame times on Mac, A16 and S26 Ultra.
 
 [R&D 3 · Crossing mine passages](research/rd03-mine/README.md)
 tested two levels, support loss, a bypass and saved edits on all three
 devices. Filtering cuts by block sped up the carving test by 6.9–8.7×.
 
-**Playable mine.**
+**Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
 noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
-The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) currently
-describes one passage per vertical column. Integrate the two-level
-carving test with streamed terrain.
+The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
+carves multiple passages per column in streamed terrain. Use this
+layout for the first mining and water tests.
 Verify the edited water path across block boundaries after a reload.
 Use the room graph for layout. Derive open passages from the edited rock
 so players can bypass a cave-in by digging a new route.
