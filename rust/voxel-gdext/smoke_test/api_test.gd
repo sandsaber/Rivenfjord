@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -159,6 +159,10 @@ func _ready() -> void:
 		"Pedestrian heads for the assigned destination")
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
+	var mine := RivenMineStream.new()
+	_ok(mine.focus(32,false).size()==3 and mine.page(4).size()==5832
+		and mine.advance(0).size()==14 and mine.restore(mine.snapshot())==1,
+		"Mine terrain, water and damage resume at the same tick")
 	var wet_deck := RivenWetDeck.new()
 	_ok(wet_deck.save_field().is_empty() and wet_deck.load_field(PackedByteArray()) == -1,
 		"a wet deck needs a configured template for recovery")

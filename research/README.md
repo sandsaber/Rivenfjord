@@ -9,6 +9,9 @@ and build products stay local.
 The [R&D 4 results](rd04-results/README.md) include a reproducible check
 of the final comparisons and a list of changes to engine defaults.
 
+[Deep Shift](streamed-mine/README.md) follows the mine from a reservoir
+breach through two collapses, terrain eviction and process recovery.
+
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 
@@ -40,7 +43,7 @@ results from the proposed device experiments.
 | [R&D 2.1 · Real-time debris budgets](rd02-1-realtime/README.md) | At 30 Hz all three devices ran 180 steps in 1.50 s. Each recovered from a 100 ms stall. | Choose detail before each burst. Test grouped motion and overlapping impacts next. |
 | [R&D 2.2 · Shared motion](rd02-2-groups/README.md) | Body updates fell by 36%. Frame time did not improve consistently. | Keep grouping experimental and test 6,912 pieces in the city on A16. |
 | [R&D 2.3 · Local debris in a shared city](rd02-3-city/README.md) | All 261 world snapshots matched with and without effects in the timing pair. A16 reached 29.16 ms p95 during the collapse. | Keep effects local. Investigate Android setup time before enabling them by default. |
-| [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | Test streamed terrain and real flow next. |
+| [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | See the [streamed flooding experiment](streamed-mine/README.md). |
 | [Character animation · Harbour square](harbour-walk/README.md) | With 100 walkers A16 averaged 53.3 FPS. Mac and S26 Ultra stayed near 120 FPS. The terrain reported no new meshes. | Measure navigation and avoidance separately. |
 | [Navigation · Harbour crossing](harbour-routes/README.md) | Of 100 residents, 39 switched from the central passage to a bypass. Last arrival rose from 17 to 29 seconds. | Test congestion costs and a second closure. |
 | [Congestion and prediction](harbour-flow/README.md) | With 100 residents, the last arrival after collapse fell from 29 to 18 seconds. Four separate doorway tests took one step longer. | Keep direct routing available and measure who takes the detours. |

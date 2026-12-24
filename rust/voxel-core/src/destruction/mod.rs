@@ -21,6 +21,7 @@ pub mod inertia;
 pub mod landing;
 pub mod load;
 pub mod mesh;
+pub mod mine;
 mod parallel;
 pub mod publication;
 pub mod rigid;

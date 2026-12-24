@@ -53,8 +53,9 @@ to the journal but missed the frame target against independent readers.
 [4.7b](research/rd04-7b-faces/README.md) reduced face uploads with a
 compact buffer and validated its active prefix on real hardware.
 The [R&D 4 review](research/rd04-results/README.md) records the
-decisions and limitations. Next, test edits and recovery across
-streamed mine blocks. The [combined study](research/adaptive-grouping.md)
+decisions and limitations. [Deep Shift](research/streamed-mine/README.md)
+restored a flooded mine during its second collapse on all three devices.
+The [combined study](research/adaptive-grouping.md)
 still needs continuous rigid motion. The standalone host and engine
 bindings come later. Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end.
@@ -337,6 +338,13 @@ Keep the uniform grid as the default. The slowdown persisted on a
 still 256×256 pool. Test reusing unchanged regions and avoiding dense
 reconstruction separately.
 
+The [streamed mine](research/streamed-mine/README.md) keeps four to six
+of sixteen terrain chunks live. The first cave-in blocked the track and
+a cross-chunk cut diverted water around it. Restarting before and after
+checkpoint publication reproduced the same final state. Loading a new
+band coincided with longer intervals on S26 Ultra. Measure preparation
+and publication separately before enabling background work.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
@@ -344,16 +352,15 @@ noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
-carves multiple passages per column in streamed terrain. Compare update cost
-on A16 when a strike crosses a block boundary.
-Verify the edited water path across block boundaries after a reload.
-Use the room graph for layout. Derive open passages from the edited rock
-so players can bypass a cave-in by digging a new route.
+carves multiple passages per column in streamed terrain. Extend the
+single-surface water test to stacked passages that may flood independently.
+Preserve the dry gallery above a flooded crossing until a vertical cut
+connects them.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections
-of the roof fall. Save a partially flooded gallery and restart during
-a second collapse. Compare the remaining water and escape routes.
+of the roof fall. Replace the two guided spans with free rigid fragments
+and repeat recovery while the debris contacts the ground.
 
 Keep a fixed view as a baseline. Replay the same camera path with and
 without an animated miner, then add a moving cart and a lamp with

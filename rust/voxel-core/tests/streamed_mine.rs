@@ -1,0 +1,123 @@
+use voxel_core::destruction::mine::Mine;
+
+fn update(m: &mut Mine, t: u32) -> Vec<i64> {
+    let brush = match t {
+        12 => Some(([7, 1, 22], [9, 7, 24])),
+        21 => Some(([6, 1, 22], [10, 7, 24])),
+        30 => Some(([7, 1, 31], [9, 7, 33])),
+        42 => Some(([6, 1, 31], [10, 7, 33])),
+        60 => Some(([5, 1, 16], [11, 7, 17])),
+        72 => Some(([5, 1, 15], [11, 7, 17])),
+        120 | 330 => {
+            let z = if t == 120 { 48 } else { 80 };
+            Some(([3, 1, z - 1], [5, 9, z + 1]))
+        }
+        150 | 360 => {
+            let z = if t == 150 { 48 } else { 80 };
+            Some(([11, 1, z - 1], [13, 9, z + 1]))
+        }
+        215 => Some(([15, 1, 36], [16, 8, 44])),
+        240 => Some(([15, 1, 36], [17, 8, 44])),
+        375 => Some(([15, 1, 68], [17, 8, 76])),
+        _ => None,
+    };
+    if let Some((lo, hi)) = brush {
+        assert!(m.dig(lo, hi).unwrap() > 0);
+    }
+    m.advance(t - 1).unwrap()
+}
+
+#[test]
+fn cross_seam_reloads_preserve_both_halos_and_never_partially_apply() {
+    let mut m = Mine::default();
+    m.focus(0, false).unwrap();
+    let before = m.snapshot().unwrap();
+    assert_eq!(m.dig([6, 1, 31], [10, 7, 33]), None);
+    assert_eq!(m.snapshot().unwrap(), before);
+    m.focus(31, false).unwrap();
+    for p in 0..6 {
+        m.page(p).unwrap();
+    }
+    assert_eq!(m.dig([6, 1, 31], [10, 7, 33]), Some(48));
+    assert_eq!(m.dirty(), (1 << 2) | (1 << 4));
+    let west = m.page(2).unwrap();
+    let east = m.page(4).unwrap();
+    assert_eq!(&west[16 * 324..], &east[..648]);
+    m.focus(120, false).unwrap();
+    assert!(m.page(2).is_none());
+    m.focus(32, false).unwrap();
+    assert_eq!(m.page(2).unwrap(), west);
+    assert_eq!(m.page(4).unwrap(), east);
+    assert_eq!(m.dig([6, 1, 31], [10, 7, 33]), Some(0));
+    assert!(m.advance(1).is_none());
+}
+
+#[test]
+fn staggered_post_still_carries_the_roof_until_its_last_bridge_is_cut() {
+    let mut m = Mine::default();
+    m.focus(48, false).unwrap();
+    // Remove one post and keep a path that must cross the seam at mid-height.
+    assert_eq!(m.dig([3, 1, 47], [5, 9, 49]), Some(32));
+    assert_eq!(m.dig([11, 1, 47], [13, 4, 48]), Some(6));
+    assert_eq!(m.dig([11, 5, 48], [13, 9, 49]), Some(8));
+    assert_eq!(m.advance(0).unwrap()[2], 0);
+    let mut peer = Mine::restore(&m.snapshot().unwrap()).unwrap();
+    peer.focus(48, false).unwrap();
+    assert_eq!(peer.dig([11, 4, 47], [13, 5, 48]), Some(2));
+    peer.focus(120, false).unwrap();
+    assert_eq!(peer.advance(1).unwrap()[2], 2);
+    assert_eq!(m.advance(1).unwrap()[2], 0);
+}
+
+#[test]
+fn roof_and_water_continue_out_of_view_and_after_both_crash_boundaries() {
+    let mut m = Mine::default();
+    m.focus(0, true).unwrap();
+    let mut peers = Vec::<Mine>::new();
+    let mut earlier = vec![];
+    let mut bypass = false;
+    for t in 1..=2700 {
+        let row = update(&mut m, t);
+        assert_eq!(row[10..].iter().sum::<i64>(), 53_760_000);
+        if t < 150 {
+            assert_eq!(row[2], 0);
+        }
+        if t < 360 {
+            assert_eq!(row[4], 0);
+        }
+        if t < 240 {
+            assert_eq!(row[7], 0);
+            assert_eq!(row[11..], [0, 0, 0]);
+        }
+        bypass |= row[7] > 0;
+        if t == 1800 {
+            assert!(row[12] > 0);
+        }
+        for peer in &mut peers {
+            peer.focus(if t == 375 { 72 } else { 0 }, false).unwrap();
+            assert_eq!(update(peer, t), row);
+            assert_eq!(m.surface(), peer.surface());
+        }
+        if t == 369 || t == 378 {
+            assert!(row[5] > 0 && row[5] < 3200);
+            let mut chunks = m.snapshot().unwrap();
+            let recovered = Mine::restore(&chunks).unwrap();
+            assert_eq!(recovered.snapshot().unwrap(), chunks);
+            peers.push(recovered);
+            if t == 369 {
+                earlier = chunks;
+            } else {
+                assert!(Mine::restore(&chunks[..15]).is_none());
+                chunks[8] = earlier[8].clone();
+                assert!(Mine::restore(&chunks).is_none());
+                let mut bad = m.snapshot().unwrap();
+                bad[16][5] ^= 1;
+                assert!(Mine::restore(&bad).is_none());
+            }
+        }
+    }
+    assert!(bypass);
+    for peer in peers {
+        assert_eq!(m.snapshot(), peer.snapshot());
+    }
+}

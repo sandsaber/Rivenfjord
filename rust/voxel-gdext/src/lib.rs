@@ -35,6 +35,7 @@ mod instancer_body;
 mod lod_terrain;
 mod mesh_sdf;
 mod meshers;
+mod mine_stream;
 mod modifiers;
 mod multipass;
 mod noise;

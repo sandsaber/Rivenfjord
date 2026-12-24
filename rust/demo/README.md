@@ -112,6 +112,25 @@ on a hardware renderer. The lab checks the actual GPU prefix against
 a dense reference before timing. Use `--film` in a fresh directory
 for the full, partial and adaptive captures.
 
+### Deep Shift
+
+Run `bash demo/start.sh res://mine/shift.tscn` from `rust/`. This separate
+[streamed mine](../../research/streamed-mine/README.md) starts between two
+gold walls. Aim low and strike through both layers to open a water route.
+Turn around and follow the track to cut the timber posts under the stone
+spans. Open the gold side walls for a way around each blockage.
+
+Walk with WASD, look with the mouse and strike with left click or E.
+On touch screens drag on the left to walk, drag on the right to look
+and tap the lower right to strike. The mine saves every five simulated
+seconds. F5 saves immediately and Escape saves before leaving. Returning
+restores the world and starts the player on the entrance track. Closing the window also saves the world.
+
+The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
+profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`
+after building the extension. It deliberately kills two test processes
+to check both sides of checkpoint publication.
+
 ### Wet deck recovery
 
 The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts

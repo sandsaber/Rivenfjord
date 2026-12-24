@@ -45,8 +45,10 @@ kept independent tracking. [4.7a](../../research/rd04-7a-transient/README.md)
 tested a transient alternative with the same grid and draw path.
 [4.7b](../../research/rd04-7b-faces/README.md) reused the grid and
 tested incremental MultiMesh publication on the three devices.
-Continuous rigid motion in the combined
-experiment and streamed mine recovery remain open.
+[Deep Shift](../../research/streamed-mine/README.md) restored streamed
+terrain, two guided spans and a live water field after process loss.
+Next, profile synchronous chunk loads on both phones. Continuous rigid
+motion in the combined experiment and live server rejoin remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.
