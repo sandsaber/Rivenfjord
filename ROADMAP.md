@@ -52,9 +52,11 @@ removed history from the shared path. This reduced CPU cost relative
 to the journal but missed the frame target against independent readers.
 [4.7b](research/rd04-7b-faces/README.md) reduced face uploads with a
 compact buffer and validated its active prefix on real hardware.
-[The study](research/adaptive-grouping.md) still needs continuous
-rigid motion. Streamed mine edits and recovery remain open. The standalone host
-and engine bindings come later. Keep the
+The [R&D 4 review](research/rd04-results/README.md) records the
+decisions and limitations. Next, test edits and recovery across
+streamed mine blocks. The [combined study](research/adaptive-grouping.md)
+still needs continuous rigid motion. The standalone host and engine
+bindings come later. Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end.
 Public release remains on hold.
 

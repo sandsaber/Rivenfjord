@@ -6,6 +6,9 @@ question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
 and build products stay local.
 
+The [R&D 4 results](rd04-results/README.md) include a reproducible check
+of the final comparisons and a list of changes to engine defaults.
+
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 

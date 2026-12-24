@@ -44,8 +44,9 @@ mid-fall. [4.7](rd04-7-grouping/README.md) tested the combined
 [4.7a](rd04-7a-transient/README.md) tested transient dispatch.
 [4.7b](rd04-7b-faces/README.md) measured partial face publication
 and checked the live GPU prefix after every update.
-The small Rust checks are complete. The numbered trials below remain open
-unless marked measured.
+All scheduled trials are measured. The [series review](rd04-results/README.md)
+separates changes to defaults from experimental results and untested
+workloads. The remaining sections record the study design and follow-ups.
 
 ## Stages
 
@@ -198,4 +199,4 @@ follow-up for every excluded or pending path.
    against the baseline. Enable each path where the benefit survives.
    Record regressions and keep the original path elsewhere.
 
-This stage changes engine defaults. Public release remains on hold.
+The rollout changed the defaults listed in the [series review](rd04-results/README.md). Public release remains on hold.

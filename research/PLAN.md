@@ -39,10 +39,11 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-The [face buffer study](rd04-7b-faces/README.md) closes the scheduled
-grid comparisons. Preserve the reference renderer for the next study.
-Keep independent tracking and partial publication separately switchable
-when testing larger streamed worlds.
+The [R&D 4 review](rd04-results/README.md) closes the scheduled grid
+comparisons. Next, exercise the [streamed mine](#2-a-changing-mine-across-streamed-blocks)
+with boundary edits and recovery. Keep independent tracking and
+partial publication separately switchable. Reserve R&D 5 for a measured
+limit in that workload.
 
 ### 1. Structural failure beyond the last support
 
