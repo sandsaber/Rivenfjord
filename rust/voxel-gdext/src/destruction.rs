@@ -997,6 +997,55 @@ impl RivenVolumeGD {
         out
     }
 
+    /// Coalesce byte-identical edit pages across distinct idle instances.
+    #[func]
+    fn share_edit_pages(fields: VarArray, strategy: GString) -> VarDictionary {
+        use voxel_core::destruction::purr::{self, Strategy};
+        let mut out = VarDictionary::new();
+        let mode = match strategy.to_string().as_str() {
+            "direct" => Strategy::Direct,
+            "standard" => Strategy::Standard,
+            "murmur" => Strategy::Murmur,
+            #[cfg(feature = "purr-lab")]
+            "xxh3" => Strategy::Xxh3,
+            "scalar" => Strategy::Scalar,
+            "purr" => Strategy::Purr,
+            "adaptive" => Strategy::Adaptive,
+            _ => return out,
+        };
+        if fields.len() > purr::MAX_FIELDS {
+            return out;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut objects = Vec::new();
+        for field in fields.iter_shared() {
+            let Ok(object) = field.try_to::<Gd<Self>>() else {
+                return out;
+            };
+            if !seen.insert(object.instance_id()) || !object.bind().is_ready() {
+                return out;
+            }
+            objects.push(object);
+        }
+        let mut guards: Vec<_> = objects.iter_mut().map(|o| o.bind_mut()).collect();
+        let mut volumes: Vec<_> = guards
+            .iter_mut()
+            .filter_map(|o| o.current.as_mut().map(|c| &mut c.volume))
+            .collect();
+        let Some(stats) = purr::share(&mut volumes, mode) else {
+            return out;
+        };
+        out.set("pages", stats.pages as i64);
+        out.set("distinct", stats.distinct as i64);
+        out.set("merged", stats.merged as i64);
+        out.set("comparisons", stats.comparisons as i64);
+        out.set("hashed_bytes", stats.hashed_bytes as i64);
+        out.set("leaf_bytes", stats.leaf_bytes as i64);
+        out.set("scratch_bytes", stats.scratch_bytes as i64);
+        out.set("direct", stats.direct);
+        out
+    }
+
     /// Count shared template buffers and private edit pages once per allocation.
     #[func]
     fn field_storage(fields: VarArray) -> VarDictionary {

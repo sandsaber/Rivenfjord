@@ -119,6 +119,17 @@ For 4.3 distinguish the volume of affected tiles from the number of
 active seams. Compare maintaining the graph with rebuilding all links.
 Include cold construction, repeated small cuts and the final extraction.
 
+## Page sharing
+
+[4.2e](rd04-2e-purr/README.md) exposes the difference between live
+pages and distinct candidates. Compare private storage, a small
+direct list and a temporary index. Predict reuse from previous
+batches, the number of dirty stripes and expected time to the next
+write. Include the copy cost when a shared page changes, retained
+keys and peak index storage. A fast miss saves no memory. Test
+changing patterns with no lookahead before choosing a promotion
+threshold or an engine default.
+
 ## Mass frame selection
 
 [4.2d](rd04-2d-inertia/README.md) compares two ways to compute the

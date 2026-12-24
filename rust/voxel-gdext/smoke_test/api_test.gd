@@ -39,6 +39,18 @@ func _ready() -> void:
 	_ok(room.prepare(panel,Vector3.ONE,.125,0,false,false,true) and room.poll()==1
 		and room.set_hierarchical_support(true) and room.rebuild(false,4,8,1,[]) and room.poll()==1
 		and room.stats().support_cold and room.solid_count()>0, "Tile support keeps a grounded panel")
+	var first_page := room.fork_edit()
+	var second_page := room.fork_edit()
+	for field in [first_page,second_page]:
+		field.edit(0,0,Vector3.ZERO,Vector3.ONE*.2,Vector3.ZERO,1,null)
+	var old_delta := second_page.delta()
+	var shared := RivenVolume.share_edit_pages([first_page,second_page],"purr")
+	_ok(shared.get("merged",0)>0 and first_page.delta()==old_delta,
+		"PurrHash shares matching edited pages")
+	first_page.edit(0,0,Vector3.ZERO,Vector3.ONE*.35,Vector3.ZERO,1,null)
+	_ok(second_page.delta()==old_delta and first_page.delta()!=old_delta
+		and RivenVolume.share_edit_pages([first_page,first_page],"purr").is_empty(),
+		"Editing one instance preserves its peer and rejects duplicate handles")
 	var cold_mass := room.mass_frame(1,1600.,true)
 	var warm_mass := room.mass_frame(1,1600.,true)
 	_ok(cold_mass.scanned>0 and warm_mass.scanned==0 and cold_mass.tensor==warm_mass.tensor

@@ -31,7 +31,10 @@ measured packed face masks, sparse edits and block lookup. [4.2c](../../research
 tested two copies of a baked room, including a loss of ground with the
 geometry intact. [4.2d](../../research/rd04-2d-inertia/README.md) compared
 direct and cached mass properties and measured the tensor applied by
-Godot Jolt. Next, evaluate PurrHash in 4.2e. Streamed mine recovery and coordinated grouping across subsystems remain open.
+Godot Jolt. [4.2e](../../research/rd04-2e-purr/README.md) compared
+live page sharing and incremental lookup. Fit the model in 4.3 and
+[roll out successful optimisations](../../research/rd04-plan.md#engine-rollout-after-43)
+before 4.3a. Streamed mine recovery and coordinated grouping across subsystems remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

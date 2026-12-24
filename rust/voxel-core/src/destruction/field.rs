@@ -1,6 +1,7 @@
 //! An editable field inherits distances from a template, or air for a crop.
 //! Snapshots share the page table and detach only pages touched by a write.
 //! Page boundaries follow the on-disk Z-X-Y order and are invisible to tiles.
+pub mod purr;
 use super::samples::Samples;
 use super::volume::{Volume, AIR};
 use crate::math::Box3i;
@@ -16,6 +17,7 @@ struct Page {
     sdf: Box<[i16]>,
     ink: Option<Box<[u8]>>,
     changes: usize,
+    tree: Option<Box<purr::Leaves>>,
 }
 
 impl Page {
@@ -211,6 +213,7 @@ impl Writer<'_> {
                 },
                 ink: None,
                 changes: 0,
+                tree: None,
             },
         }
     }
@@ -228,7 +231,17 @@ impl Writer<'_> {
             }
         };
         let old = data.sdf[offset];
-        if (old < 0) != (distance < 0) || (old < 0 && data.paint(offset) != ink) {
+        let old_ink = data.paint(offset);
+        if let Some(tree) = &mut data.tree {
+            // The first paint allocation also adds zero bytes to every
+            // other leaf. Discard the old key layout in that case.
+            if ink != 0 && data.ink.is_none() {
+                data.tree = None;
+            } else if old != distance || old_ink != ink {
+                tree.touch(offset);
+            }
+        }
+        if (old < 0) != (distance < 0) || (old < 0 && old_ink != ink) {
             if let Some(cache) = &mut self.field.moments {
                 Arc::make_mut(cache).invalidate(page);
             }
@@ -239,7 +252,7 @@ impl Writer<'_> {
                 tracker.flip(i);
             }
         }
-        let changed = original != old || data.paint(offset) != 0;
+        let changed = original != old || old_ink != 0;
         let differs = original != distance || ink != 0;
         self.field.solids = self.field.solids - usize::from(old < 0) + usize::from(distance < 0);
         data.changes = data.changes - usize::from(changed) + usize::from(differs);

@@ -24,10 +24,16 @@ Changing the live anchors alone can release an entire structure.
 integration. The full tensor reached Godot Jolt through principal axes.
 The standalone server and default debris path still use their current frames.
 
-**Order of work.** Test adaptive block lookup next.
-Use the [4.2b lookup results](rd04-2b-packed/README.md#should-we-hash-blocks)
-as the control for PurrHash in 4.2e. Fit switching costs in 4.3.
-Then compare [baked parts with local
+[R&D 4.2e](rd04-2e-purr/README.md) compared direct page search,
+DefaultHasher, MurmurHash3, XXH3, scalar and SIMD PurrHash, and an
+adaptive policy. Keep PurrHash as an engine module until it beats
+the best alternative including metadata maintenance on representative
+workloads and a second project can reproduce the benefit without
+Rivenfjord internals.
+
+**Order of work.** Fit switching costs in 4.3.
+Immediately after 4.3, integrate successful optimisations in the
+[engine rollout](#engine-rollout-after-43). Then compare [baked parts with local
 voxel cuts](rd04-models/hybrid.md) in 4.3a, before water and falling solids
 interact in 4.4. Keep 4.7 for the combined [paper experiment](adaptive-grouping.md).
 The small Rust checks are complete. The numbered trials below remain open
@@ -45,8 +51,9 @@ unless marked measured.
 | [4.2b · measured](rd04-2b-packed/README.md) | Can packed face masks predict and reduce geometry work? | A single edit favoured the sparse list. Packed columns reduced arch build times. Equal boundary counts still gave 14 and 49 quads. |
 | [4.2c · measured](rd04-2c-room/README.md) | Which local cuts change remote support? | Four solvers agreed through wall loss, reload and loss of ground. The tile graph remains optional. |
 | [4.2d · measured](rd04-2d-inertia/README.md) | Can fragments reuse mass calculations? | Page sums matched direct integration through mixed-material cuts and reload. New crops start cold. |
-| 4.2e · PurrHash · next | When does incremental block lookup repay its metadata? | Compare direct bytes, Rust DefaultHasher, MurmurHash3 and xxHash3 on real edit traces. Include MeowHash where supported. Test hierarchical updates, SIMD and adaptive dispatch. Charge for index maintenance and memory. Confirm equality with bytes before sharing. |
-| [4.3](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
+| [4.2e · measured](rd04-2e-purr/README.md) | When does incremental block lookup repay its metadata? | Warm lookups read fewer bytes. Repeated pages favour direct comparison. The count-only rule missed that case. |
+| [4.3 · next](adaptive-cost-model.md) | When is a full pass cheaper? | Fit separate costs per consumer. Compare on unseen structures and charge for inputs, conversion, switching and discarded work. |
+| [After 4.3 · Engine rollout](#engine-rollout-after-43) | Which measured improvements can the engine select automatically? | Account for every successful study. Integrate validated paths, document exclusions, retain a reference switch and verify on all three devices before 4.3a. |
 | [4.3a](rd04-models/hybrid.md#proposed-experiment) | Can prepared rooms still accept arbitrary cuts? | Compare authored joints, a voxel reference and a hybrid on the 11.3 room. Then hold the representation fixed and test eccentric loads, partial damage and repair. |
 | 4.4 | Can fracture, rigid motion, grains and water exchange changes safely? | Break a timber deck over a flowing channel. Measure the resulting blockage and reopen the channel. |
 | 4.5 | Which jobs belong on the CPU or GPU? | Compare one worker, several workers and selected compute passes. Count synchronization, staging, uploads and readbacks. |
@@ -145,3 +152,25 @@ regrouping. Start with sand, gravel and timber. Review powders, liquids,
 gases, heat, combustion, phase changes and other reactions in separate
 batches. Keep game-specific items and actors in content packs or host
 code.
+
+## Engine rollout after 4.3
+
+Before 4.3a, review every successful optimisation in the
+[research index](README.md), including R&D 1–3, the mine and water
+experiments and 4.1–4.2e. Record each path's owner, workload, memory
+cost, evidence, integration status and fallback. Keep a reason and a
+follow-up for every excluded or pending path.
+
+1. Integrate improvements that preserve results into the normal engine
+   entry points. Treat physics corrections such as full inertia separately
+   from choices between equivalent algorithms. Check the native server,
+   Godot, saved state and replay before changing physics defaults.
+2. Use 4.3's measured costs to select workload-dependent paths
+   automatically. Include conversion, invalidation and switching. Keep
+   forced modes for regression tests and an immediate rollback.
+3. Replay held-out workloads on Mac, A16 and S26 Ultra. Compare correctness,
+   p95 and worst frame, retained memory and steady-state throughput
+   against the baseline. Enable each path where the benefit survives.
+   Record regressions and keep the original path elsewhere.
+
+This stage changes engine defaults. Public release remains on hold.

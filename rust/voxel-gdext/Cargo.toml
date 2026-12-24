@@ -24,6 +24,7 @@ serde_json = "1"
 
 [features]
 default = []
+purr-lab = ["voxel-core/purr-lab"]
 # Optional native codec. Keep the default portable, as in voxel-core.
 zstd = ["voxel-core/zstd"]
 # VoxelGeneratorScript and VoxelStreamScript call their GDScript callbacks on the

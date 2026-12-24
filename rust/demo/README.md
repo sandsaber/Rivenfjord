@@ -92,6 +92,14 @@ Watch the one-metre cell count, then press F and breach the lake wall.
 The [grid experiment](../../research/water-grid/README.md) includes the
 resolution maps and CPU costs. The default grid retains 0.5 m cells.
 
+### PurrHash
+
+The [five-panel test](../../research/rd04-2e-purr/README.md) compares
+independent and shared edit pages. From `rust/`, install the release
+extension with the `purr-lab` feature and run
+`python3 scripts/physics/purr_lab.py "$(mktemp -d)/Mac" --film`.
+Omit `--film` to benchmark the eight strategies, including XXH3.
+
 ### Fragment inertia
 
 The [inertia lab](../../research/rd04-2d-inertia/README.md) lifts a

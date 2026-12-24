@@ -22,13 +22,15 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.2b](rd04-2b-packed/README.md) | Packed face masks reduced arch build time on all three devices. Both paths produced the same arrays and Jolt clearance. | Test dispatch on unseen structures. Keep the scalar default. |
 | [R&D 4.2c](rd04-2c-room/README.md) | All four support paths agreed on the room and the independent ground cut. The tile graph cost more than a full scan for four wall cuts. | Keep the graph optional and measure larger structures before dispatch. |
 | [R&D 4.2d](rd04-2d-inertia/README.md) | Direct and cached mass frames agreed. Jolt reproduced the full tensor on rotating fragments of the harbour room. | Keep the cache opt-in. Test persistent motion and the native server separately before rollout. |
+| [R&D 4.2e](rd04-2e-purr/README.md) | Five carved panels shared three pages. Direct comparison remained competitive on repeated content. | Measure the number of distinct candidates and the probability of a hit. Keep PurrHash in the engine for now. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | The coordinated experiment, broader prior-art review and independent reproduction are outstanding. |
 
 ## Proposed sequence
 
-Continue [R&D 4](rd04-plan.md) by testing PurrHash
-for adaptive block lookup and deduplication (4.2e). The [model controls](rd04-models/README.md) already show why each
-consumer needs its own inputs. Fit switching costs in 4.3 and compare
+Continue [R&D 4](rd04-plan.md) with the switching model in 4.3.
+The [model controls](rd04-models/README.md) show why each consumer
+needs its own inputs. [Integrate successful optimisations](rd04-plan.md#engine-rollout-after-43)
+after 4.3, then compare
 [baked and editable rooms](rd04-models/hybrid.md) in 4.3a. Use the same
 trace across variants. Reserve 4.4–4.6 for coupling, scheduling and recovery
 and 4.7 for the combined comparison.

@@ -104,6 +104,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `set_incremental_support(enabled: bool) -> bool`
 - `set_mode(mode: int) -> bool`
 - `set_simplify_cuts(enabled: bool) -> bool`
+- `share_edit_pages(fields: Array, strategy: String) -> Dictionary`
 - `solid_count() -> int`
 - `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`
 - `stage_publication(authored_release: bool, shape_budget: int, substrate: int, density: float, skin: float) -> bool`

@@ -31,10 +31,11 @@ including sleep, wake and slope bias. [4.2b](research/rd04-2b-packed/README.md)
 reduced mesh build time for the mine arch. Keep the packed path optional.
 [4.2c](research/rd04-2c-room/README.md) tested a baked harbour room
 and local support components. [4.2d](research/rd04-2d-inertia/README.md)
-checked mixed-material inertia through two cuts in flight. Next,
-evaluate PurrHash for voxel block reuse in
-[4.2e](research/rd04-plan.md#stages). Fit the [adaptive cost model](research/adaptive-cost-model.md)
-in 4.3, then compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
+checked mixed-material inertia through two cuts in flight.
+[4.2e](research/rd04-2e-purr/README.md) measured page sharing with
+PurrHash. Fit the [adaptive cost model](research/adaptive-cost-model.md)
+in 4.3. [Integrate successful optimisations](research/rd04-plan.md#engine-rollout-after-43)
+before 4.3a, then compare [baked joints and arbitrary cuts](research/rd04-models/hybrid.md)
 in 4.3a before the water trial. Streamed mine edits and recovery remain open. The combined experiment across geometry,
 rigid motion, fracture and water follows. The standalone host and
 engine bindings come later.

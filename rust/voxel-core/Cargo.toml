@@ -56,12 +56,16 @@ zstd = { version = "0.13", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Reference implementation for the opt-in page lookup experiment.
+twox-hash = { version = "2.1", default-features = false, features = ["std", "xxhash3_64"], optional = true }
+
 [dev-dependencies]
 # Criterion is used only by benches; declared here so `cargo bench` resolves it.
 criterion = "0.5"
 
 [features]
 default = []
+purr-lab = ["dep:twox-hash"]
 # Enable debug allocation counters (mirrors C++ StdDefaultAllocatorCounters).
 # Off by default to avoid atomic overhead in hot paths.
 alloc-counters = []
