@@ -10,19 +10,30 @@ to run. The order below is a proposal. Public release remains on hold.
 | Stage | Status | Exit check |
 | --- | --- | --- |
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
-| B · Dynamic world | [B1](cave-water/README.md) and [B2](rift-eviction/README.md) measured, [B3 next](#next-goal) | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
+| B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
+| Repository history | [Next](../ROADMAP.md#separate-maintenance-task--upstream-history) | Keep the Rivenfjord commits and merges on top of one attributed source import. Verify the archive, revision links and compatibility checks before replacing the published branch. |
 | C · Combined research | Planned | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**B3 · Moving through the mine.** Start with a fixed route through
-the same streaming boundaries. Add an animated miner, a loaded cart,
-moving machinery and a lamp separately, then repeat during a collapse.
-Compare the same camera track with and without animation. Check route
-clearance, ground contact and the cost of changing obstacles. Record
-physics time, terrain activation and frame tails on all three devices.
-Keep destination policy in the application and rendering policy in Godot.
+**Repository maintenance.** Repeat the [upstream history rehearsal](../ROADMAP.md#separate-maintenance-task--upstream-history)
+with B3 included. Preserve project authorship, licences, the old commit map
+and a verified backup. Review revision links and repeat the clean-clone
+checks before changing the published branch.
+
+The next engine study is **C**. Use one trace of cuts across a loaded
+support and compare full, independent and coordinated updates. Check
+connectivity, contacts and water volume before comparing costs.
+
+### B3 haul road
+
+[Haul Road](mine-haul/README.md) compares a fixed pose with walking,
+then adds a loaded cart, lift gate and headlamp. The observer crosses
+three page boundaries even when the cart stops. A moving gate with
+its collision disabled isolates the cause of the first stop. A second
+sweep checks clearance after both supports break. Keep rail motion
+and lighting in the demo. Test rerouting separately.
 
 ### B2 recovery checks
 
@@ -62,7 +73,7 @@ For current defaults and scene boundaries see the
 | --- | --- | --- |
 | R&D 1 through 1.12 | [Support repair](rd01-support/README.md), [surface search](rd01-3-surface/README.md), [shared boxes](rd01-4-blocks/README.md), [scheduling](rd01-11a-probes/README.md) and [city recovery](rd01-12-city/README.md) have individual measurements. | Does restored motion change cover, access or damage? Does coordinating the individual algorithms help? |
 | R&D 2 through 2.3 | [Grouped debris](rd02-2-groups/README.md) reduced updates. The [city test](rd02-3-city/README.md) kept local effects separate from authoritative damage. | Frame-time gains did not repeat. Isolate preparation, regrouping and the cost of a second hit. |
-| Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | Test an animated miner, cart, moving lights and a collapse together. Keep destination policy in the application. |
+| Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | B3 stops at the fallen span. Test a bypass next. Keep destination policy in the application. |
 | R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. [Deep Shift](streamed-mine/README.md) checked a bypass across a chunk boundary and restored the edited world. | [Rift](cave-water/README.md) covered overlapping elevations. Repeat with the animated miner and cart. |
 | Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Keep the uniform grid. [Underflow](mine-levels/README.md) recovered water in flight and the [Jolt server](mine-rejoin/README.md) restored a fixed gallery. B2 recovers one archived region. Water exchange between independently sleeping regions remains open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
@@ -93,8 +104,8 @@ For current defaults and scene boundaries see the
 
 ## Proposed sequence
 
-The numbers identify research tracks. Continue the [mine](#next-goal)
-in track 2 with moving equipment and a miner. Track 1 retains
+The numbers identify research tracks. Track 2 includes the
+[haul road](mine-haul/README.md). Track 1 retains
 the structural work left after 11.3. Track 3 needs a combined workload
 before we can assess the paper hypothesis.
 
@@ -152,11 +163,14 @@ resident and uses two fixed edits.
 1. Retain the [streamed cave water test](cave-water/README.md) as a control.
 2. Keep the [two-restart audit](rift-eviction/README.md) as the control
    for damage, ownership, shaft connectivity and water.
-3. Add a moving miner, loaded cart and machinery one at a time. Compare
-   setup and frame tails on all three devices.
+3. Keep the [haul road](mine-haul/README.md) controls for contact,
+   ground support and the cost of changing obstacles.
 
 Keep intermediate A16 render scales, shadows and frame pacing in the
-Godot integration backlog. They are separate from the core water work.
+Godot integration backlog. Repeat B3 with the lamp off, on and casting
+shadows in alternating order. On A16 the three passes had 26, 129 and
+153 intervals above 25 ms out of 600. Measure presentation times before
+changing defaults.
 
 ### 3. Combined evaluation of shared change tracking
 
@@ -188,7 +202,7 @@ of delayed readers separate from synchronous work.
 
 ## Ideas to revisit
 
-These are candidates for experiments. B3 is next. Preserve a
+These are candidates for experiments. Preserve a
 rejected idea here when a different workload could change the decision.
 
 | Stage | Question to retain | Decisive check |
@@ -197,7 +211,7 @@ rejected idea here when a different workload could change the decision.
 | B1 follow-up | Synchronous page activation | S26 Ultra crossing p95 rose from 9.32 to 19.80 ms. Separate graph expansion, mesh construction, shape activation and scenery. Repeat with prefetch and the same camera. |
 | B1 follow-up | Pressure and hydraulic shortcuts | Keep the measured sealed pool and full gallery. Test reverse flow and a blocked vent. Compare exact masks with changed-column summaries at 1, 100 and 1,000 openings. |
 | B2 follow-up | [Snapshot deltas](../rust/docs/AFTER_THE_HARBOUR.md#5-measure-a-panel-aligned-delta), duplicate input and contact replay | Skip a delta, change the layout and crash twice while chunks change owners. Compare late controllers and observers against a full snapshot on every accepted tick. |
-| B3 | Animation, loaded carts, moving lamps and crowds | Add one cost at a time during collapse. Reuse the separate [planner](../rust/riven-crowd/) for closures and rerouting. Keep shadows and display tuning in Godot. |
+| B3 follow-up | Moving loads and crowds | Route a second miner around the stopped cart. Reuse the separate [planner](../rust/riven-crowd/) for closures and rerouting. Keep shadows and display tuning in Godot. |
 | C | [Baked members with local cuts](rd04-models/hybrid.md), arbitrary blade profiles, erosion and graph Voronoi | Derive the new contact patch, update load and inertia, split ownership and repair. Check the same cut after a restart. Compare with dense cuts. |
 | C | [Materials](rd04-plan.md#material-mapping), species and reactions | Keep a reference inventory of matter, effects, reactions and entities. Compile only the enabled subset. Test grain direction, moisture, char, joint strength and pack migration. |
 | C | [Sand and gravel](rd04-plan.md#granular-experiment) with water and erosion | Compare worker schedules, corner leaks, slope bias, wet deposits, displacement and reopening under pressure. Track both inventories. |
@@ -206,9 +220,8 @@ rejected idea here when a different workload could change the decision.
 | C | [Engine comparisons](../rust/docs/CPP_ENGINE_STUDY.md) and non-voxel approaches | Check previous work on contact filtering, sparse sharing, stress graphs and runtime mesh cutting before writing a paper. Retain negative results and require independent reproduction. |
 | D | [PurrHash extraction](PURRHASH.md) | Repeat cold and warm comparisons on a second project. Keep exact page comparison and benchmark the full operation before a crate or repository split. |
 
-Keep [upstream history](../ROADMAP.md#separate-maintenance-task--upstream-history)
-and [Godot compatibility](../rust/docs/API_COMPATIBILITY_PLAN.md) separate
-from A–D. Neither changes with a research milestone.
+The history task leaves the [Godot compatibility plan](../rust/docs/API_COMPATIBILITY_PLAN.md)
+and the pinned upstream revision unchanged.
 
 ## Later integration
 

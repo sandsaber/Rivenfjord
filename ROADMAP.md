@@ -31,8 +31,8 @@ rendering host and engine bindings.
 [B1](research/cave-water/README.md) connected stacked chambers through
 a cut across two pages, then restored the falling water. The
 [B2 comparison](research/rift-eviction/README.md) restored a Jolt region
-after two process deaths. The [next goal](research/PLAN.md#next-goal)
-adds a moving miner, loaded cart and machinery. The [mine guide](doc/source/mine.md)
+after two process deaths. [B3](research/mine-haul/README.md) checked
+footing and cart clearance through a moving gate and a roof fall. The [mine guide](doc/source/mine.md)
 shows which features run today. The [research plan](research/PLAN.md)
 tracks completed studies, negative results and proposed experiments.
 
@@ -403,11 +403,11 @@ the first pass, then remove it on the second and check which sections
 of the roof fall. Extend the bounded stone and timber replay to those
 irregular fragments after unloading and reloading the region.
 
-Keep a fixed view as a baseline. Replay the same camera path with and
-without an animated miner, then add a moving cart and a lamp with
-shadows one at a time. Compare median and p95 frame times on Mac,
-Galaxy A16 and S26 Ultra. Record terrain streaming and physics time
-separately, especially during the collapse.
+[Haul Road](research/mine-haul/README.md) isolated animation, cart
+motion, the gate, lamp shadows and the collapse on a straight track.
+Use it as a control for a blocked junction with a working bypass.
+The [next step](research/PLAN.md#next-goal) covers repository history
+before the combined engine study.
 
 <a id="r9--canonical-api-compatibility"></a>
 
@@ -419,15 +419,27 @@ The previous heading was R9.
 
 ### Separate maintenance task · Upstream history
 
-Assess retiring the inherited Godot Voxel history separately from the
-decision about future API compatibility. No history rewrite or compatibility
-change is part of R&D 4. Inventory the pinned objects used by the
-[API comparison](rust/voxel-gdext/api/compare_upstream.py) and
-[property extractor](rust/voxel-gdext/api/upstream_properties.py),
-C++ parity fixtures, revision links and historical benchmark commands.
-Preserve [credits](CREDITS.md), licence notices and an independent recovery
-copy. Prove a fresh clone can fetch the reference and repeat the checks
-before proposing any change to published history.
+After B3, separate Rivenfjord development from the inherited Godot Voxel
+commit graph. Keep one explicitly attributed import of the original
+source tree so the first Rust change still shows only the port. Preserve
+the [credits](CREDITS.md), [licence notices](LICENSE.md), project commits,
+merge topology and original authorship.
+
+The local rehearsal after B2 replaced 4,961 inherited commits with one
+import. All 750 subsequent commits, including 14 merges, matched the
+original records after substituting parent IDs. A fresh clone fetched
+the [pinned C++ reference](rust/cpp-baseline/README.md#get-the-pinned-sources)
+separately. The API comparison and regenerated fixtures matched the
+control clone on the same host. Three regenerated files differed from
+the checked-in fixtures in both clones.
+
+Before publication, repeat the rehearsal at the then-current head.
+Verify an independent full backup and keep an old-to-new commit map.
+Review revision links and historical benchmark commands, update the
+history description in the credits, and repeat the clean-clone tests.
+Check the remote head and branch protection, coordinate the change with
+other clones and verify the resulting branch. The rehearsal leaves the
+published history intact.
 
 ## Delivered milestones
 

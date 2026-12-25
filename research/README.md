@@ -36,6 +36,8 @@ plug, a restart and eviction of both sides of the shaft.
 region on contact, catches up from its checkpoint and admits a delayed
 controller and a late observer. A second stop tests an unacknowledged
 plug before the controller drills again.
+[B3 · Haul Road](mine-haul/README.md) tests the miner, cart, gate
+and headlamp on the same streaming route with and without a roof fall.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

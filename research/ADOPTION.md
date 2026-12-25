@@ -95,6 +95,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | --- | --- | --- |
 | [B1](cave-water/README.md) | Scene | [Rift](../rust/demo/mine/cave.gd) pages dense rock and Jolt shapes over a persistent hydraulic graph. The B2 server drops its entire region when viewers leave. |
 | [B2](rift-eviction/README.md) | Trial | [Native Rift authority](../rust/voxel-jolt/src/bin/rift_server/main.rs) resumes from two committed cuts and catches up after eviction. Keep arbitrary commands, WAN transport and unbounded replay separate. |
+| [B3](mine-haul/README.md) | Scene | [Haul Road](../rust/demo/mine/haul.gd) sweeps a loaded cart against a gate and a falling span. Keep route choice and lamp shadows in the demo. |
 
 ## Keeping the register current
 

@@ -13,7 +13,7 @@ var routes: Array[Vector4] = []
 var active := 0
 
 
-func _model(kind: int) -> ArrayMesh:
+func _model(kind: int, miner := false) -> ArrayMesh:
 	var art := Art.new()
 	var coat := Color(COATS[kind])
 	var hair := Color(HAIR[kind])
@@ -75,7 +75,18 @@ func _model(kind: int) -> ArrayMesh:
 	else:
 		art.box(Vector3(0,1.60,.19),Vector3(.085,.018,.02),Color("8b4637"))
 		art.box(Vector3(0,1.686,-.24),Vector3(.216,.195,.16),hair)
-	if kind in [0,1,4]:
+	if miner:
+		art.box(Vector3(0,1.94,0),Vector3(.48,.16,.46),accent)
+		art.box(Vector3(0,2.035,0),Vector3(.39,.07,.37),accent)
+		art.box(Vector3(0,1.87,.03),Vector3(.54,.045,.58),accent)
+		art.box(Vector3(0,1.92,0),Vector3(.49,.07,.47),iron)
+		art.box(Vector3(0,1.94,.26),Vector3(.15,.15,.08),Art.GOLD)
+		art.box(Vector3(0,1.94,.31),Vector3(.11,.11,.04),wool)
+		art._surface.set_uv(Vector2.ZERO)
+		art.spar(Vector3(-.25,.78,-.36),Vector3(.29,1.69,-.36),.055,Art.OAK)
+		art.spar(Vector3(.04,1.78,-.36),Vector3(.48,1.52,-.36),.085,iron)
+		art.spar(Vector3(.48,1.52,-.36),Vector3(.56,1.37,-.36),.045,Color('bbc5d2'))
+	elif kind in [0,1,4]:
 		art.box(Vector3(0,1.90,0),Vector3(.48,.125,.47),coat.darkened(.17))
 		art.box(Vector3(0,1.995,-.018),Vector3(.398,.098,.38),coat)
 		art.box(Vector3(0,1.858,.225),Vector3(.41,.049,.17),coat.darkened(.24))

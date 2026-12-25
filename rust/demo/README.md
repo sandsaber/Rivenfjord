@@ -118,6 +118,14 @@ on a hardware renderer. The lab checks the actual GPU prefix against
 a dense reference before timing. Use `--film` in a fresh directory
 for the full, partial and adaptive captures.
 
+### Haul Road
+
+From `rust/`, run `bash demo/start.sh res://mine/haul.tscn`. The cart
+starts automatically. Press Space before the first cut to keep the roof
+intact or pass `-- --intact` at launch. R restarts and Esc exits.
+The [B3 study](../../research/mine-haul/README.md) uses the same scene
+logic with a fixed clock and separate timing and capture passes.
+
 ### Rift
 
 From `rust/`, run `bash demo/start.sh res://mine/cave.tscn`. Press Space to
