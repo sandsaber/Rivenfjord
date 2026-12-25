@@ -408,8 +408,9 @@ motion, the gate, lamp shadows and the collapse on a straight track.
 Use it as a control for a blocked junction with a working bypass.
 [C1](research/c1-mine/README.md) cut page rebuilds from 176 to 21
 with either local policy. [C2](research/c2-arch/README.md) verified a
-stepped arch with seven moving fragments. The [next study](research/PLAN.md#next-goal)
-tests wet sand and gravel at a constriction.
+stepped arch with seven moving fragments. [C3](research/c3-sluice/README.md)
+tracked erosion and a hydraulic restriction across a field reload. The
+[next study](research/PLAN.md#next-goal) evaluates adaptive scheduling.
 
 <a id="r9--canonical-api-compatibility"></a>
 

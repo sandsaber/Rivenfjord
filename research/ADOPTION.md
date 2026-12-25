@@ -98,6 +98,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [B3](mine-haul/README.md) | Scene | [Haul Road](../rust/demo/mine/haul.gd) sweeps a loaded cart against a gate and a falling span. Keep route choice and lamp shadows in the demo. |
 | [C1](c1-mine/README.md) | Trial | [Mine edits](../rust/voxel-core/src/destruction/mine.rs) can replay the same cuts with separate or fused consumers. Keep the direct dig path for play. |
 | [C2](c2-arch/README.md) | Trial | [Arch replay](../rust/demo/tools/member_cut.gd) combines a baked support graph, a profile cut and moving Jolt fragments. Keep the synchronous slice experimental. |
+| [C3](c3-sluice/README.md) | Trial | [Sluice](../rust/demo/tools/sluice_lab.gd) replays two gates and wet sediment. Retain dense stepping and compare field bits before relying on cross-device replay. |
 
 ## Keeping the register current
 

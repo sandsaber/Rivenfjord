@@ -43,6 +43,8 @@ shared updates across a wet collapse. The water and Jolt probes agreed
 on all three devices.
 [C2 · Stepped arch](c2-arch/README.md) compares a local cut in a baked
 wall with dense connectivity and two ways to split the removed material.
+[C3 · Sluice](c3-sluice/README.md) tracks erosion and water storage
+after timber failure, gate movement and excavation.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
