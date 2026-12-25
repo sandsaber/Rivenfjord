@@ -694,6 +694,94 @@ The order of the opening stage, who did what and under what rules.
     the round and by read-only checks under
     [Checks of round 2](#checks-of-round-2).
 
+### The rule of round 3, written before measuring
+
+**Written before the first measurement of round 3, and not after it.**
+The scenario handed this rule to the scribe with the task of writing it
+down, before it ran one bench or one probe of the round — that is the
+scenario's word. What the scribe checked itself, reading only: the tree
+was `a71e8a9` and clean when the scribe began; no file
+`facts/round-3.md` existed; under `rust/target/criterion` no file is
+newer than 16:58:51 of 2026-12-25, and the demo's library is of 16:55:59
+— both before master was merged for the round (`dd516cb`, 18:22). The
+scenario commits and pushes this record as its next step and measures
+after it, and it tells the scribe that will record the end of the round
+not to rewrite this section afterwards (the draft, `:2419-2425`,
+`:2861`).
+
+**The rule**, as the scenario gave it — in English here, with its numbers
+as it gave them:
+
+1. **A measuring change** — counters, timers, new rows of a bench —
+   stays in the tree when the quick checks are green and an independent
+   reviewer has not found that it measures something else, or distorts
+   the measurement itself. On K it is compared with the base: if the
+   price of a loaded block or of a built mesh has moved by more than
+   **1.5 %**, the instrument distorts, and that is written down.
+2. **A speed-up becomes the path by default** when all five hold: (a)
+   the quick checks are green, and the smoke run of Godot is green after
+   the change; (b) the median of three runs on each target row is not
+   above **0.90** of the base of the same tree; (c) the control rows are
+   within **1.5 %**, and no row that is not a target is dearer by more
+   than **2 %**; (d) on K, by the median of three runs, no phase takes
+   longer than the base by more than one frame (**16.7 ms**), and the
+   median of the edits is not worse than the base by more than two
+   frames; (e) an independent confirmer has given *keep*, or *rework*
+   after whose repairs (a) is green again.
+3. **The thresholds are the scenario's**, set before the measurement and
+   not changed after it. The owner may change them; then the decisions
+   are reviewed again by the new numbers, and that is written down. In
+   rounds 1 and 2 there was no value: the condition about the whole check
+   was met by the scenario's word, and both records of round 2 say so
+   ([5.2](5.2-fjord-column.md#round-2-after-this-section-was-written),
+   [5.3](5.3-transitions.md#round-2-what-is-not-verified)).
+4. **Every number a decision rests on lies in the file of facts
+   verbatim**: the PROBE lines of all three runs, the criterion lines of
+   all the runs, the outcome of the whole check — with the tree (HEAD)
+   and the flags. The scenario keeps that file itself, no model taking
+   part: it appends to it what the commands printed. The file of round 3
+   is [`facts/round-3.md`](facts/round-3.md).
+5. **Every accepted change passes the smoke run before the push**; the
+   whole check runs at the end of the round, before the closing record.
+
+**Where the values are.** In the scenario's draft,
+`.zcode/workflow-drafts/poc-new-math-seed.dwf.ts` — ignored by git and on
+this machine alone, as for round 2
+([Round 2: the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run))
+— set once for the round: `R3_ADOPT_BELOW = 0.9`, `R3_MACHINE_DRIFT =
+0.015`, `R3_NO_REGRESSION = 0.02` (`:2112-2114`); the frame is `16.7` in
+the comparison of the phases (`:2296`) and the two frames a `2` in that
+of the edits (`:2301`). The quick checks are the four of round 2
+(`:991-996`); the smoke run is
+`rust/voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks`
+(`:2146`). **The code this run executes was not compared with the
+draft**: the one file under `.zcode/workflow-runs/` for this run, of
+17:32, holds no round 3. The line numbers are the draft's.
+
+**What the draft holds beside the rule.** Four places where it does
+more, or less, than the rule says — written down now, before anything is
+measured, so that a decision of the round can be read against both:
+
+- **A fourth threshold, which the rule does not name.** The prototype of
+  the uniform mesh block is made only when the share of uniform mesh
+  blocks at the arrival on K is at least 25 % — `R3_UNIFORM_SHARE = 0.25`
+  (`:2115`, `:2693`).
+- **On K, a run that did not pass fails the change**, beside the rule's
+  medians (`:2292`); and a measuring change is taken out when fewer than
+  three of its runs on K pass (`:2580`, `:2601-2609`).
+- **The confirmer's verdict gates less than (e) says.** Only *rework*
+  with objections sends the engineer back (`:2777-2784`). On *drop* the
+  draft goes on to the smoke run, the commit and the push
+  (`:2786-2791`). **By the rule a *drop* keeps the change from the
+  default; by the draft it does not.**
+- **The file of facts holds less than point 4 says.** The PROBE lines
+  are there verbatim, all three runs (`:2222-2224`), and so is the HEAD
+  the library of each probe was built from (`:2210-2211`). A criterion
+  entry is not a line of each run: it is the median over the runs and
+  the row of the last one (`:1591-1614`). The entry of the whole check
+  is its command and its summary line, and no HEAD (`:2847`). How to
+  read the file is in its own introduction.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
