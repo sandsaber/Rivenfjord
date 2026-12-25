@@ -1,0 +1,4 @@
+device,version,role,states,lost,joined,attempts,film_gap_us,max_pose_error_m
+Mac,4.8,1,300,203,204,1,466100,0.0
+A16,4.7.1,2,300,203,204,3,468703,0.0
+S26,4.7.1,3,300,203,204,6,468589,0.0

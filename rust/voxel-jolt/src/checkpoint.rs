@@ -175,6 +175,37 @@ impl Checkpoint {
         read(path, MAGIC)
     }
 
+    /// Advance a private world from its contact-free base. The owner validates
+    /// scene identity and supplies the accepted inputs for each fixed step.
+    /// Return the original solver with its warm contacts only after the entire
+    /// checkpoint, including the owner's payload, matches the durable target.
+    pub fn replay_verified<T>(
+        &self,
+        mut world: T,
+        expected_tick: u64,
+        max_steps: u64,
+        server: impl Fn(&T) -> &Server,
+        mut advance: impl FnMut(&mut T, u64) -> Result<()>,
+        payload: impl FnOnce(&T) -> Result<Value>,
+    ) -> Result<T> {
+        let start = server(&world).tick();
+        if self.compact
+            || self.tick != expected_tick
+            || start > self.tick
+            || self.tick - start > max_steps
+        {
+            return Err("invalid replay window".into());
+        }
+        for tick in start..self.tick {
+            advance(&mut world, tick)?;
+            if server(&world).tick() != tick + 1 {
+                return Err("replay did not advance one fixed step".into());
+            }
+        }
+        self.verify_replay(server(&world), &payload(&world)?)?;
+        Ok(world)
+    }
+
     /// Verify a bounded replay without replacing its live solver or contact cache.
     /// The caller reconstructs the game payload independently from the base and inputs.
     pub fn verify_replay(&self, server: &Server, district: &Value) -> Result<()> {
@@ -266,6 +297,35 @@ mod tests {
     use super::*;
     use serde_json::json;
     use voxel_core::destruction::rigid::Key;
+
+    #[test]
+    fn replay_rejects_bad_boundaries_and_partial_steps() -> Result<()> {
+        let mut target = Server::new(1, 1)?;
+        target.step()?;
+        let checkpoint = target.checkpoint(&json!("same"))?;
+        let attempt = |tick, max, steps, label: &str| {
+            checkpoint.replay_verified(
+                Server::new(1, 1)?,
+                tick,
+                max,
+                |s| s,
+                |s, _| {
+                    for _ in 0..steps {
+                        s.step()?;
+                    }
+                    Ok(())
+                },
+                |_| Ok(json!(label)),
+            )
+        };
+        assert!(attempt(2, 2, 1, "same").is_err());
+        assert!(attempt(1, 0, 1, "same").is_err());
+        assert!(attempt(1, 1, 0, "same").is_err());
+        assert!(attempt(1, 1, 2, "same").is_err());
+        assert!(attempt(1, 1, 1, "other").is_err());
+        assert_eq!(attempt(1, 1, 1, "same")?.tick(), 1);
+        Ok(())
+    }
 
     #[test]
     fn interrupted_publication_preserves_exactly_one_generation() -> Result<()> {

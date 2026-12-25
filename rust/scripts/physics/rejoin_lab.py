@@ -53,10 +53,10 @@ def client(args, device, role, serial, trial):
 
 
 @contextmanager
-def authority(mode, folder, count):
+def authority(mode, folder, count, server=SERVER, world=WORLD):
     port = PORT+int(mode == "resume")
     with (folder/(mode+".log")).open("wb") as stream:
-        process = subprocess.Popen([SERVER, mode, folder, str(port), str(count), str(WORLD)],
+        process = subprocess.Popen([server, mode, folder, str(port), str(count), str(world)],
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
             yield process
@@ -79,13 +79,13 @@ def await_file(process, marker, futures):
     raise TimeoutError("no published contact")
 
 
-def run(args, peers, trial):
+def run(args, peers, trial, *, server=SERVER, world=WORLD, launch=client):
     folder = args.output/trial
     folder.mkdir(parents=True)
     count = len(peers)
     with ThreadPoolExecutor(max_workers=count) as pool:
-        with authority("reference" if trial == "reference" else "stop", folder, count) as process:
-            jobs = [pool.submit(client, args, device, i, serial, trial)
+        with authority("reference" if trial == "reference" else "stop", folder, count, server, world) as process:
+            jobs = [pool.submit(launch, args, device, i, serial, trial)
                     for i,(device, serial) in enumerate(peers, 1)]
             if trial == "restart":
                 await_file(process, folder/"parked", jobs)
@@ -93,7 +93,7 @@ def run(args, peers, trial):
                 require(process.wait(timeout=10) == -9, "no SIGKILL")
                 started = time.monotonic()
                 time.sleep(.4)
-                with authority("resume", folder, count) as replacement:
+                with authority("resume", folder, count, server, world) as replacement:
                     require(replacement.pid != process.pid, "missing new authority")
                     (folder/"stop.json").write_text(json.dumps({
                         "signal": 9, "fresh_process": True, "launch_delay_ms": round((time.monotonic()-started)*1000)}))
@@ -103,7 +103,7 @@ def run(args, peers, trial):
         for job in jobs:
             job.result()
     if trial == "restart":
-        with authority("cold", folder, 0) as cold:
+        with authority("cold", folder, 0, server, world) as cold:
             require(cold.wait(timeout=30) == 0, "cold control failed")
 
 

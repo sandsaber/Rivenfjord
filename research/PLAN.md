@@ -15,16 +15,22 @@ to run. The order below is a proposal. Public release remains on hold.
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
-| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
+| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured, [E5](e5-rejoin/README.md) verified | Share support paths, changes and recovery across the existing hosts. Keep rigid ownership with the authority. |
 
 ## Next goal
 
-**E5 · Proposed · Authoritative bridge collapse and reconnection.**
-Repeat the E4 crossing with the native Jolt server owning the released
-sections and cart. Restore during the fall. Reconnect a client and
-compare body ownership and poses to an uninterrupted server. Include
-clients with different engine versions to check which motion needs
-authoritative updates.
+**Proposed · Check the standalone engine boundary.** Use an existing
+voxel edit to trace which parts of loading, editing, remeshing, collision
+and saving a new Rust host can call without any demo code. Document
+the smallest complete path. Address a missing engine operation only
+if the example demonstrates the gap. Keep external bindings in
+[later integration](#later-integration).
+
+[E5](e5-rejoin/README.md) closes the bridge comparison. One Jolt process
+owned the cart and 18 sections. Three clients on two Godot versions
+rejoined at step 204. The shared recovery check now runs on the bridge,
+Underflow and Rift. The live castle has a different two-slot loader.
+A future migration needs a replay base and an ordered input history.
 
 [E4](e4-bridge/README.md) measured pressure and longitudinal moment
 on the middle span. The damaged bearing held 5 t and failed under 10 t

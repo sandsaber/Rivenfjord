@@ -86,6 +86,23 @@ fn cook_compound(members: &[Member]) -> Result<(Shape, usize)> {
     Ok((Shape::new_compound(&children)?, parts.len()))
 }
 
+/// Match a uniform compound's centre and model-axis moments to its collision
+/// geometry. The portable Body format stores only the diagonal inertia.
+pub fn fit_compound_mass(body: &mut Body) -> Result<()> {
+    let (shape, _) = cook_compound(&body.members)?;
+    let props = shape.mass_properties();
+    if !(props.mass > 0. && body.mass.is_finite() && body.mass > 0.) {
+        return Err("invalid compound mass".into());
+    }
+    let inertia = [0, 1, 2].map(|i| props.inertia[i][i] * (body.mass / props.mass));
+    if inertia.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return Err("invalid compound inertia".into());
+    }
+    body.center = shape.center_of_mass().into();
+    body.inertia = inertia;
+    Ok(())
+}
+
 fn prepare(body: &Body) -> Result<(Shape, Shape, BodySettings, usize)> {
     // The pilot has the two collision classes used by the castle. Refuse
     // other masks instead of silently turning their collisions back on.

@@ -1,11 +1,10 @@
 extends "res://mine/levels.gd"
 ## The mine authority owns motion, both cuts, the water field and contact damage.
 ## Only the camera and checkpoint display run locally.
-const PORT := 42924
 const START := 120
 const END := 600
 var socket := StreamPeerTCP.new()
-var authority := StreamPeerTCP.new()
+var link := preload("res://tools/rejoin_link.gd").new()
 var actor := 0
 var identity := 0
 var epoch := 0
@@ -24,43 +23,7 @@ func _ready() -> void:
 
 
 func _open(next_epoch: int) -> bool:
-	var until := Time.get_ticks_msec()+15000
-	while Time.get_ticks_msec()<until:
-		authority = StreamPeerTCP.new()
-		if authority.connect_to_host("127.0.0.1",PORT+next_epoch-1)==OK:
-			while authority.get_status()==StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec()<until:
-				authority.poll()
-				await get_tree().process_frame
-			if authority.get_status()==StreamPeerTCP.STATUS_CONNECTED:
-				authority.set_no_delay(true)
-				for value in [actor,identity,epoch,frame_tick,pending_seq]:
-					authority.put_u32(value)
-				return true
-		await get_tree().create_timer(.08).timeout
-	return false
-
-
-func _read_packet() -> PackedByteArray:
-	var until := Time.get_ticks_msec()+90000
-	var size := 0
-	while Time.get_ticks_msec()<until:
-		authority.poll()
-		if authority.get_status()!=StreamPeerTCP.STATUS_CONNECTED:
-			return PackedByteArray()
-		if size==0 and authority.get_available_bytes()>=8:
-			var version := authority.get_u32()
-			size = authority.get_u32()
-			if version!=1+report.drops or size<20 or size>2000000:
-				failed = true
-				return PackedByteArray()
-		if size>0 and authority.get_available_bytes()>=size:
-			var value := authority.get_data(size)
-			if value[0]==OK:
-				return value[1]
-			return PackedByteArray()
-		await get_tree().process_frame
-	failed = true
-	return PackedByteArray()
+	return await link.open(next_epoch, actor, identity, epoch, frame_tick, pending_seq)
 
 
 func _fragment(id: int) -> Node3D:
@@ -162,6 +125,7 @@ func _photo(at: int) -> void:
 
 
 func _run(restart: bool) -> bool:
+	add_child(link)
 	if not _setup():
 		return false
 	var layer := CanvasLayer.new()
@@ -175,9 +139,9 @@ func _run(restart: bool) -> bool:
 		return false
 	var lost := 0
 	while frame_tick<END:
-		var bytes := await _read_packet()
+		var bytes := await link.read_packet(1+report.drops)
 		if bytes.is_empty():
-			if failed or not restart or frame_tick<=180 or epoch!=1 or report.gap_us>0:
+			if link.failed or failed or not restart or frame_tick<=180 or epoch!=1 or report.gap_us>0:
 				return false
 			if lost==0:
 				lost = Time.get_ticks_usec()
@@ -209,8 +173,7 @@ func _run(restart: bool) -> bool:
 		if actor==1 and frame_tick in [180,360]:
 			cmd = 1 if frame_tick==180 else 2
 			pending_seq = cmd
-		for word in [epoch,frame_tick,cmd]:
-			authority.put_u32(word)
+		link.acknowledge(epoch, frame_tick, cmd)
 		await get_tree().physics_frame
 	return last_ack==2 and pending_seq==0 and report.drops==int(restart)
 

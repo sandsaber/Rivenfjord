@@ -39,9 +39,11 @@ restores the attached set in the mine and town.
 [E3](../../research/e3-contacts/README.md) follows the loss of contact
 patches while both members survive.
 [E4](../../research/e4-bridge/README.md) measures how a moving cart
-loads the two seats of a damaged arch. The
-[next proposed check](../../research/PLAN.md#next-goal) moves the
-falling sections to the authoritative server and reconnects a client.
+loads the two seats of a damaged arch.
+[E5](../../research/e5-rejoin/README.md) moves all 19 bodies to a
+single Jolt server. The replacement verifies a replay before the clients
+resume. The [next proposed check](../../research/PLAN.md#next-goal)
+returns to the standalone voxel API.
 
 ### Completed work and open questions
 

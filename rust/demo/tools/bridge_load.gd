@@ -274,18 +274,32 @@ func _crossing() -> bool:
 	return true
 
 
-func _run() -> void:
+func _bridge_view(t: int) -> void:
+	var move := smoothstep(0., 220., t)
+	var down := smoothstep(165., 278., t)
+	var focus := DECK + Vector3(-1.2 + 2.4 * move, -.95 - 4.75 * down, 0)
+	camera.position = focus + Vector3(-7. + 10. * move, 10.2 - 3.5 * move + down * 2., 11.6 + 4. * down)
+	camera.look_at(focus)
+
+
+func _bridge_connect() -> bool:
 	var port := int(OS.get_environment("RV_GALLERY_PORT")) if OS.has_environment("RV_GALLERY_PORT") else 42910
 	if socket.connect_to_host("127.0.0.1", port) != OK:
 		get_tree().quit(2)
-		return
+		return false
 	var until := Time.get_ticks_msec() + 12000
 	while socket.get_status() != StreamPeerTCP.STATUS_CONNECTED or socket.get_available_bytes() < 2:
 		socket.poll()
 		if Time.get_ticks_msec() > until:
 			get_tree().quit(2)
-			return
+			return false
 		await get_tree().process_frame
+	return true
+
+
+func _run() -> void:
+	if not await _bridge_connect():
+		return
 	trial = ROUTES[socket.get_u8()]
 	film = socket.get_u8() == 1
 	Engine.max_physics_steps_per_frame = 1
@@ -302,11 +316,7 @@ func _run() -> void:
 			push_error("Invalid bridge state at tick %d" % tick)
 			get_tree().quit(2)
 			return
-		var move := smoothstep(0., 220., t)
-		var down := smoothstep(165., 278., t)
-		var focus := DECK + Vector3(-1.2 + 2.4 * move, -.95 - 4.75 * down, 0)
-		camera.position = focus + Vector3(-7. + 10. * move, 10.2 - 3.5 * move + down * 2., 11.6 + 4. * down)
-		camera.look_at(focus)
+		_bridge_view(t)
 		report.drop.append(roundi((DECK.y - stones[9].position.y) * 1000.))
 		if film and t % 2 == 0:
 			if OS.get_name() == "macOS":

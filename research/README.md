@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[E5](e5-rejoin/README.md) restarts a Jolt process while a bridge is
+falling. All three clients rejoined on the next step. The bridge,
+Underflow and Rift now share the check before replayed state goes live.
+
 [E4](e4-bridge/README.md) measures both reactions under a moving cart.
 A damaged seat carries 5 t and fails under 10 t. The comparison includes
 a field reload and a separate check across Godot versions.

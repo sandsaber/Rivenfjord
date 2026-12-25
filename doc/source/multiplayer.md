@@ -15,11 +15,32 @@ uses two in-process recipients. A networked game supplies the transport.
 | --- | --- | --- |
 | Did the right peer receive the terrain change? | [Headless example](demos/server.md) | Two peers in one Rust process. |
 | Can another process interpret a changed material? | [Material replay](setup/standalone.md#replay-a-material-change) | A local TCP connection and two matching catalogues. |
+| Can clients on different Godot versions follow one fall? | [Bridge recovery](#bridge-recovery) | One native authority and three render clients. |
 | Can clients rejoin after an impact? | [Contact recovery](#mine-contact-recovery) | An authoritative Jolt process and test clients. |
 | Can an empty region leave memory during a flood? | [Rift recovery](#rift-recovery-during-eviction) | Eviction and reconstruction with scripted inputs. |
 
 The [playable mine scenes](mine.md) run locally. Their normal launch
 commands do not start a multiplayer server.
+
+## Bridge recovery
+
+The [bridge experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/e5-rejoin/README.md)
+runs the load calculation and rigid simulation on a standalone Rust
+server. Godot keeps each local replica frozen and applies the received
+poses. Clients hold the last confirmed step when the server disconnects.
+
+The bridge, mine and Rift use
+[`Checkpoint::replay_verified`](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-jolt/src/checkpoint.rs).
+The caller prepares a private world from a trusted base, validates the
+world and input history, and supplies one fixed step at a time. The
+helper bounds the number of steps and checks the clock after each one.
+Only a complete match with the saved checkpoint returns the live solver.
+Keep that solver to retain its contacts.
+
+This path requires reproducible inputs and a compatible server build.
+The live castle uses a separate two-slot recovery policy. The gallery
+driver uses trusted loopback sockets and waits for every client at each
+step. Its capture times include rendering and an intentional restart delay.
 
 ## Mine contact recovery
 
