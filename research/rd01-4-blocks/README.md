@@ -51,7 +51,7 @@ runs. They do not establish lockstep network simulation.
 
 ## What the two builds do
 
-The baseline is R&D 1.3 at `ba5d020d` with adaptive support enabled.
+The baseline is R&D 1.3 at `b40f9c95a` with adaptive support enabled.
 After each edit the test requests compound boxes separately. The new
 path uses `RivenVolume.set_block_support(true)` on the prepared volume.
 It shares the exact partition between these two operations. The
@@ -149,7 +149,7 @@ python3 -m unittest discover -s scripts/tests -p test_block_report.py
 ```
 
 For fresh data, use the [R&D 1.2 build and capture instructions](../rd01-2-projection/README.md#reproduce).
-Change the archive revision to `ba5d020d` and keep this checkout's
+Change the archive revision to `b40f9c95a` and keep this checkout's
 scripts for both binaries. Add `--blocks` to every call of
 `projection_lab.py`, including export and device runs. The extra
 repeat film is optional. Replace the final reporting command with

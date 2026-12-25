@@ -102,6 +102,11 @@ impl Server {
         self.impacts.enabled = true;
     }
 
+    /// Contact episodes observed during the last completed damage-enabled step.
+    pub fn contacts(&self) -> impl Iterator<Item = (Owner, Owner)> + '_ {
+        self.impacts.touching.iter().copied()
+    }
+
     pub fn damage(&self) -> impl Iterator<Item = &Damage> {
         self.impacts.damage.values()
     }

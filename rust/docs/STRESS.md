@@ -91,9 +91,9 @@ are testable before contact. Subsequent solver trajectories can vary.
 Use the [capture instructions](../../doc/source/shattered-coast.md#leave-a-bearing-intact)
 from `rust/`. For a reference, use the same external capture script
 with the older demo and its matching library and append `--reference`.
-The camera recording compares the stage 3 checkout `0b5bc2b8` with
-the working tree leading to `95496456`. The binaries report their
-build bases `fab2b7e2` and `4fda5130`. The measurements include their
+The camera recording compares the stage 3 checkout `ca5895411` with
+the working tree leading to `fa764cc64`. The binaries report their
+build bases `40ed84b90` and `38ea22e49`. The measurements include their
 digests. The later script cleanup clears stale bookkeeping after an
 empty ground result or the last assessment slice.
 

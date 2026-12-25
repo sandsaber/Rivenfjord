@@ -42,7 +42,7 @@ Each cut started on a fresh moving block with a reused pool. The timer
 excludes setup and the deliberate delay used in the film. The Mac used
 Godot 4.8 on an M5 Pro, Metal for capture and headless for these timings.
 The SM-A166B used Godot 4.7.1 with Vulkan throughout. Both used Jolt and
-native builds from `14b887a3` with the stage 9.4 scripts.
+native builds from `19f655338` with the stage 9.4 scripts.
 
 | Measured interval | Mac p50 | Mac p99 | A16 p50 | A16 p99 |
 |---|---:|---:|---:|---:|

@@ -77,7 +77,7 @@ four were replaced and one ended without publication. Of 40 pair reports,
 12 were accepted, 15 were weaker than a previous report, 11 were replaced
 and two were stale. No trace overflowed. All runs preserved the initial
 four contact records, 20 direct pieces, source sample counts and ordered
-structural transfers. The native revision was `3d2299f6`.
+structural transfers. The native revision was `5c1301f7b`.
 
 **The motion and timing check still exits nonzero.** The Mac baseline
 film and its repeat ended at 0.565 and 0.989 m. The Mac filtered repeat

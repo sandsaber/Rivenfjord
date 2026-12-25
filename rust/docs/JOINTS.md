@@ -40,7 +40,7 @@ break later.
 
 ## Regression results
 
-The base was `0f7b7715`. Release binaries were built from its working tree
+The base was `4c0036c4e`. Release binaries were built from its working tree
 before the follow-up commit. Use the [castle commands](DESTRUCTION_PLAN.md#measure-the-castle)
 and `cargo test --locked -p voxel-core --test destruction_joints` from
 `rust/`. The final `jointEndJ` and `jointEndG` matrices ran at 60 physics

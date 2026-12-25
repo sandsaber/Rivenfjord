@@ -15,7 +15,13 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Active work · 24 December 2026
+### Active work
+
+[Stage A](../../research/stage-a/README.md) transferred the mine's
+CPU collision path to scaled colour-grid tiles. The
+[adoption register](../../research/ADOPTION.md) lists the current
+consumers and the [A–D plan](../../research/PLAN.md#delivery-sequence)
+keeps the remaining integration work separate from numbered studies.
 
 The [research plan](../../research/PLAN.md) records the handoff from
 the local mine and water studies. The [adaptive grid](../../research/water-grid/README.md)
@@ -50,9 +56,21 @@ terrain, two guided spans and a live water field after process loss.
 The [prefetch run](../../research/mine-prefetch/README.md) reduced work
 at chunk boundaries and retained synchronous fallback.
 [Chunk activation](../../research/mine-activation/README.md) warms shapes
-in a separate physics space and reuses stationary scenery. A16 display
-pacing still needs a first-person test. Continuous rigid
-motion in the combined experiment and live server rejoin remain open.
+in a separate physics space and reuses stationary scenery. The
+[first-person pacing test](../../research/mine-pacing/README.md) found
+a large A16 response to 3D render scale.
+[Underflow](../../research/mine-levels/README.md) recovers water in
+transit between three fixed galleries. Its
+[contact restart](../../research/mine-rejoin/README.md) replays the
+native Jolt world through a confirmed collision and serves three
+reconnecting clients. [B1](../../research/cave-water/README.md) derives cavities from
+editable rock and streams dense pages. [B2](../../research/rift-eviction/README.md)
+recovered the Jolt world through eviction and two process deaths. [B3](../../research/mine-haul/README.md)
+checks a walking miner and a loaded cart against a moving gate and a
+falling roof. [C1](../../research/c1-mine/README.md) verifies matching
+terrain, clearance and water when a support breaks above a moving flow.
+The [research plan](../../research/PLAN.md#next-goal)
+tracks the remaining work.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.
@@ -79,7 +97,7 @@ track the open engineering checks below. Keep captures and raw logs local.
 **Public release is on hold until the project owner explicitly resumes it.**
 The [engine comparison and spire experiment](VOXEL_ENGINE_COMPARISON.md)
 record the basis for stage 9.1. The original motion limits still apply.
-The stage 8.8 source checkpoint is `f7a59eb3`. No release tag was created.
+The stage 8.8 source checkpoint is `cc46e718f`. No release tag was created.
 
 **Stage 10.5 brings castle impacts into the town.**
 The [harbour impact](LIVE_IMPACT.md) uses the same 126 sites. Only
@@ -239,13 +257,13 @@ original movement gates.
 
 | Revision | What changed | Consequence for this plan |
 | --- | --- | --- |
-| `5aadcd97` | Historical M5 Pro benchmark and source baseline for the [castle review](CASTLE_MOTION.md). | Preserve this reference for like-for-like measurements. The original north wall sill rose 1.977 m in one 60 Hz tick while moving down. |
-| `351a2fca`, `9f2dfe7b` | The build script tracks Git metadata in regular and linked worktrees and supplies an explicit fallback. | Verify the binary's embedded revision and record the dirty state. A hash alone cannot identify uncommitted changes. |
-| `af370eb3`, `01dcea69` | The [Linux release build notes](INTEGRATION.md) explain the rustc weak-binding warning. | Treat the documented warning separately from link failures. No linker changes are needed for this work. |
-| `c46dd86d`, `464f26a8`, `47dc2382` | The Godot driver adds shutdown recovery, handles Git ownership during the build and stops interrupted checks. | Reuse the 21st check. Add separate coverage for destruction transactions interrupted during a failed save. |
-| `f4e92f3e`, `c24ca175` | Standalone guide and motion plan published after the fast-forward to `47dc2382`. | Run headless Rust checks and real Godot integration checks independently. |
+| `73b3a9b14` | Historical M5 Pro benchmark and source baseline for the [castle review](CASTLE_MOTION.md). | Preserve this reference for like-for-like measurements. The original north wall sill rose 1.977 m in one 60 Hz tick while moving down. |
+| `56b196611`, `62537b5f7` | The build script tracks Git metadata in regular and linked worktrees and supplies an explicit fallback. | Verify the binary's embedded revision and record the dirty state. A hash alone cannot identify uncommitted changes. |
+| `a72c790fe`, `6f8b7dae1` | The [Linux release build notes](INTEGRATION.md) explain the rustc weak-binding warning. | Treat the documented warning separately from link failures. No linker changes are needed for this work. |
+| `05d330d36`, `07f7b2ccc`, `9114f897b` | The Godot driver adds shutdown recovery, handles Git ownership during the build and stops interrupted checks. | Reuse the 21st check. Add separate coverage for destruction transactions interrupted during a failed save. |
+| `1a404dd6a`, `94db4be62` | Standalone guide and motion plan published after the fast-forward to `9114f897b`. | Run headless Rust checks and real Godot integration checks independently. |
 
-The seven commits between `5aadcd97` and `47dc2382` changed build,
+The seven commits between `73b3a9b14` and `9114f897b` changed build,
 verification and documentation files. They changed neither the destruction
 algorithms nor the demo. They do not resolve the observed jump. The
 [14 December checkpoint](COAST_CHECKPOINT.md) and [release gate](RELEASE_GATE.md)

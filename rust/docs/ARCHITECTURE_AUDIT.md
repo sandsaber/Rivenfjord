@@ -240,7 +240,7 @@ moved with them. Godot names and serialized properties remain unchanged.
 ## Performance experiments
 
 The [uncapped pre-change route](benchmarks/fjord-before.json) at
-`b5ff919e` recorded median GPU times of 0.685 and 0.674 ms at 1080p,
+`6f5eed247` recorded median GPU times of 0.685 and 0.674 ms at 1080p,
 and 2.114 and 2.129 ms at 4K on the Radeon 8060S. The two 1080p runs
 also had individual frame times of 18.272 and 14.488 ms. These are
 terrain-route observations. The new fortress, object edits and collapse

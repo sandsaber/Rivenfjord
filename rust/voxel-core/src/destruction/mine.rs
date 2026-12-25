@@ -68,6 +68,21 @@ struct Header {
     pages: Vec<u64>,
 }
 
+/// Update policy for one accepted brush. Mesh and collision share a padded page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MineUpdate {
+    Full,
+    Independent,
+    Shared,
+}
+
+#[derive(Clone, Copy)]
+struct CutColumn {
+    x: u8,
+    z: u8,
+    levels: u16,
+}
+
 pub struct Mine {
     tick: u32,
     cuts: Cuts,
@@ -79,6 +94,7 @@ pub struct Mine {
     surface: Vec<f32>,
     resident: u16,
     dirty: u16,
+    pending_support: u8,
 }
 
 impl Default for Mine {
@@ -94,6 +110,7 @@ impl Default for Mine {
             surface: vec![0.; N * 4],
             resident: 0,
             dirty: 0,
+            pending_support: 0,
         };
         for z in 1..15 {
             for x in 3..13 {
@@ -218,6 +235,21 @@ impl Mine {
     /// A cut is atomic across the loaded pages. Do not edit half a brush
     /// at an unloaded seam or count its rewards twice after a retry.
     pub fn dig(&mut self, lo: [usize; 3], hi: [usize; 3]) -> Option<usize> {
+        self.cut(lo, hi, None)
+    }
+
+    /// Compare rebuilding every resident page with independent or fused
+    /// readers of the same column changes. The regular dig API stays direct.
+    pub fn dig_tracked(
+        &mut self,
+        lo: [usize; 3],
+        hi: [usize; 3],
+        policy: MineUpdate,
+    ) -> Option<usize> {
+        self.cut(lo, hi, Some(policy))
+    }
+
+    fn cut(&mut self, lo: [usize; 3], hi: [usize; 3], policy: Option<MineUpdate>) -> Option<usize> {
         if hi[0] > WIDTH || hi[1] > 16 || hi[2] > LENGTH || (0..3).any(|i| hi[i] <= lo[i]) {
             return None;
         }
@@ -229,29 +261,96 @@ impl Mine {
             }
         }
         let mut removed = 0;
+        let mut changes = Vec::new();
         for z in lo[2]..hi[2] {
             for x in lo[0]..hi[0] {
+                let mut levels = 0u16;
                 for y in lo[1]..hi[1] {
                     let (p, i) = address(x, y, z);
-                    if original(x, y, z) < 7 || !self.cuts[p].insert(i) {
-                        continue;
+                    if original(x, y, z) >= 7 && self.cuts[p].insert(i) {
+                        levels |= 1 << y;
+                        removed += 1;
                     }
-                    removed += 1;
-                    for zz in z.saturating_sub(1)..=(z + 1).min(LENGTH - 1) {
-                        for xx in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
-                            let neighbor = address(xx, y, zz).0;
-                            self.tickets[neighbor] = 0;
-                            self.dirty |= 1 << neighbor;
-                        }
+                }
+                if levels == 0 {
+                    continue;
+                }
+                let column = CutColumn {
+                    x: x as u8,
+                    z: z as u8,
+                    levels,
+                };
+                match policy {
+                    None => {
+                        self.invalidate_page(column);
+                        self.open_bed(column);
+                        self.pending_support = 0b11;
                     }
+                    Some(MineUpdate::Full) => (),
+                    Some(_) => changes.push(column),
                 }
             }
         }
-        self.dirty &= self.resident;
-        if removed > 0 {
-            self.refresh();
+        if removed == 0 {
+            return Some(0);
         }
+        match policy {
+            Some(MineUpdate::Full) => {
+                self.tickets.fill(0);
+                self.dirty = self.resident;
+                self.refresh();
+                self.pending_support = 0b11;
+            }
+            Some(MineUpdate::Independent) => {
+                for &c in &changes {
+                    self.invalidate_page(c);
+                }
+                for &c in &changes {
+                    self.check_post(c);
+                }
+                for &c in &changes {
+                    self.open_bed(c);
+                }
+            }
+            Some(MineUpdate::Shared) => {
+                for c in changes {
+                    self.invalidate_page(c);
+                    self.check_post(c);
+                    self.open_bed(c);
+                }
+            }
+            None => (),
+        }
+        self.dirty &= self.resident;
         Some(removed)
+    }
+
+    fn invalidate_page(&mut self, c: CutColumn) {
+        let (x, z) = (usize::from(c.x), usize::from(c.z));
+        // Include non-resident halo neighbours with preparation in flight.
+        for zz in z.saturating_sub(1)..=(z + 1).min(LENGTH - 1) {
+            for xx in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
+                let neighbor = address(xx, 0, zz).0;
+                self.tickets[neighbor] = 0;
+                self.dirty |= 1 << neighbor;
+            }
+        }
+    }
+
+    fn open_bed(&mut self, c: CutColumn) {
+        if c.levels & (1 << 1) != 0 {
+            self.field[4 * (usize::from(c.z) * WIDTH + usize::from(c.x))] = 0.;
+        }
+    }
+
+    fn check_post(&mut self, c: CutColumn) {
+        if matches!(c.x, 3 | 4 | 11 | 12) {
+            for (id, z) in ROOFS.into_iter().enumerate() {
+                if (z - 1..=z).contains(&usize::from(c.z)) {
+                    self.pending_support |= 1 << id;
+                }
+            }
+        }
     }
 
     fn refresh(&mut self) {
@@ -306,8 +405,11 @@ impl Mine {
             return None;
         }
         self.tick = self.tick.checked_add(1)?;
+        // Edits can change support only once, but motion and flow continue
+        // through quiet ticks. A restored checkpoint already validated both spans.
+        let pending = std::mem::take(&mut self.pending_support);
         for (id, z) in ROOFS.into_iter().enumerate() {
-            if self.released[id] == 0 && !self.supported(z) {
+            if pending & (1 << id) != 0 && self.released[id] == 0 && !self.supported(z) {
                 self.released[id] = self.tick;
             }
             let crest = (2000 - self.height(id)).max(0) as f32 * 0.001;

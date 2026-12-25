@@ -43,7 +43,7 @@ a late commit.
 The [9.1 fixture](PHYSICS_REPLAY.md) runs its own local Jolt simulation
 on each device. Both use a 60 Hz simulation, low profile and 1280 × 720
 capture. Mac ran Godot 4.8 with Metal, Galaxy A16 ran Godot 4.7.1 with
-Vulkan. The native revision was `4a8b718d`. Rust voxel worker counts
+Vulkan. The native revision was `220a0ac1b`. Rust voxel worker counts
 were one and four. The Jolt thread configuration stayed unchanged.
 The timing variants ran sequentially. USB frame capture affects wall
 time, so these results do not establish uncaptured FPS.

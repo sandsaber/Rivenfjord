@@ -9,11 +9,15 @@ The [playable Linux demo](https://github.com/sandsaber/Rivenfjord/tree/master/ru
 uses four or five levels of detail to stream a seeded coast, with terrain editing,
 collision and saves.
 
+The [mine guide](mine.md) lists scene options, engine defaults and
+experiments. The [research plan](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md)
+tracks open questions separately from compatibility with upstream Godot classes.
+
 ## API compatibility
 
 The [compatibility manifest](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/api/port_status.json)
 tracks the public API of [Zylann/godot_voxel at `44ef4bf1`](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2).
-On 2026-12-13, its 73 classes break down as follows.
+The manifest covers 73 upstream classes.
 
 | Status | Classes | Meaning |
 |---|---:|---|
@@ -25,7 +29,8 @@ Rivenfjord also provides classes outside that list, including
 `VoxelGeneratorFjord`, `RivenVolume` and `VoxelTerrainReplicator`. The
 [class reference](api/class_reference.md) shows the registered API with
 script callbacks enabled. The [roadmap](https://github.com/sandsaber/Rivenfjord/blob/master/ROADMAP.md)
-lists each remaining exception and the scope of milestones R1–R9.
+lists milestones R1–R8. The [compatibility plan](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/API_COMPATIBILITY_PLAN.md)
+tracks remaining work under API-A, API-B and API-C.
 
 ## Feature matrix
 
@@ -77,8 +82,9 @@ lists each remaining exception and the scope of milestones R1–R9.
 |---|---|
 | [Core tests](https://github.com/sandsaber/Rivenfjord/tree/master/rust/voxel-core/tests) | End-to-end terrain pipeline, LOD reference model, allocation checks and concurrent edits. C++ fixtures cover regular Transvoxel meshes, lookup tables and FastNoiseLite samples. |
 | [Manifest tests](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/tests/port_status.rs) and [API comparison](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/api/compare_upstream.py) | The tests validate class entries and test references. The comparator checks a Godot dump against the pinned API, including property order, hints and defaults. |
-| [Godot smoke driver](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/smoke_test/run_smoke_test.sh) | The default build runs 19 headless scenes. `--script-callbacks` enables the twentieth. `--render` adds a Forward+ framebuffer check requiring a display and Vulkan. |
-| [Integration guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/INTEGRATION.md) | The same Linux x86-64 add-ons and demo ZIPs passed checks on Godot 4.7.2 and 4.8. Android arm64 and x86-64 have NDK r30 cross-build evidence. Android device loading and the Windows, macOS and iOS extension builds remain unverified here. |
+| [Godot smoke driver](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-gdext/smoke_test/run_smoke_test.sh) | The driver runs 20 headless scenes by default and 21 with `--script-callbacks`. Running as root skips the shutdown failure test. `--render` adds a Forward+ framebuffer check requiring a display and Vulkan. |
+| [Integration guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/INTEGRATION.md) | The same Linux x86-64 add-ons and demo ZIPs passed checks on Godot 4.7.2 and 4.8. Android arm64 and x86-64 have NDK r30 cross-build evidence. |
+| [Mine contact recovery](multiplayer.md#mine-contact-recovery) | Godot 4.8 on Mac and 4.7.1 on Galaxy A16 and S26 Ultra rejoined a local Rust server. This run covers those clients only. Windows, iOS and Android x86-64 need separate runtime checks. |
 | [Shattered Coast measurements](performance.md#rendering-the-fortress) | On Godot 4.8, exploration and wall editing each completed once in the reserved window. A GPU reset interrupted collapse. The separate shared-load series completed all six trials. Repeatability and long Radeon stability remain open. |
 | [Runtime follow-up](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/runtime/README.md) | CPU preparation, material and collision continuity, interrupted writes, repeated district loading and software-rendered streaming checks. |
 | [Earlier demo stress report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/RIVENFJORD.md#packaged-destructible-object-check) | The extracted demo sustained 120 FPS at 1920 × 1080 on the Radeon 8060S for 120 seconds through Xwayland. The p99 frame time was 9.164 ms. The process exited normally. Native Wayland exit stalls are documented in the report. |

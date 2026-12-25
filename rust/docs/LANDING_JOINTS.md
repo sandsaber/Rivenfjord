@@ -30,7 +30,7 @@ changed both mass and capacity. The weak joint trial isolates strength.
 Each device ran seven fresh local Jolt simulations with capture and
 seven without it. The Mac used an M5 Pro, Metal and Godot 4.8. The
 Galaxy A16 SM-A166B used Vulkan and Godot 4.7.1. Both builds started
-from `df3d791b` with the stage 9.3 changes. Each run covered 210 ticks
+from `6ec8b5c6a` with the stage 9.3 changes. Each run covered 210 ticks
 at 60 Hz. The film pairs actual 1280 × 720 frames every second tick.
 Mac repeats ran headless. Capture changes wall time.
 

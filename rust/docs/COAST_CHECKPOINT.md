@@ -9,9 +9,9 @@ different GPU can reveal portability problems. Only a physical Radeon
 
 | Checkpoint | Evidence |
 |---|---|
-| [e503e49f](https://github.com/sandsaber/Rivenfjord/tree/e503e49f066125229e7f821ab282ac760a1dcd41) | Native code and demo used for the Linux packages. Smooth and blocky edits, runtime mesh conversion, six material profiles, support failure, editable moving fragments, checkpoints and district reloads are implemented. See the [actor guide](../../doc/source/fracture.md) and [remaining limits](../../ROADMAP.md#shattered-coast). |
-| [1ac5166f](https://github.com/sandsaber/Rivenfjord/tree/1ac5166fd735eb4aa25455ae704ff2f58e201082) | [Runtime evidence](benchmarks/runtime/README.md) includes eight software Vulkan workloads, three Jolt checks and a separate 607.6 s headless test with 73 save/restore cycles, 2,679 edits and 6,110 completed jobs. These runs do not establish hardware FPS or long-term GPU stability. |
-| [89cc8059](https://github.com/sandsaber/Rivenfjord/tree/89cc805962328ee20dcb2b2436d6cfe273a64dc1) | Benchmark supervisor with independent sensor logs and interruption records. All 43 runner and reporting tests passed. The native code and demo are unchanged since the package build. |
+| [db003d062](https://github.com/sandsaber/Rivenfjord/tree/db003d062c4309bdb80b1c80010ab286b1d81258) | Native code and demo used for the Linux packages. Smooth and blocky edits, runtime mesh conversion, six material profiles, support failure, editable moving fragments, checkpoints and district reloads are implemented. See the [actor guide](../../doc/source/fracture.md) and [remaining limits](../../ROADMAP.md#shattered-coast). |
+| [35db0766d](https://github.com/sandsaber/Rivenfjord/tree/35db0766d90cb6b0297498fff612d535c60cb308) | [Runtime evidence](benchmarks/runtime/README.md) includes eight software Vulkan workloads, three Jolt checks and a separate 607.6 s headless test with 73 save/restore cycles, 2,679 edits and 6,110 completed jobs. These runs do not establish hardware FPS or long-term GPU stability. |
+| [e6cec44fb](https://github.com/sandsaber/Rivenfjord/tree/e6cec44fbc1de145c62bbe764b63f695abe1abfd) | Benchmark supervisor with independent sensor logs and interruption records. All 43 runner and reporting tests passed. The native code and demo are unchanged since the package build. |
 
 The Linux packages passed functional checks on Godot 4.7.2 and 4.8 with
 Godot Physics and Jolt. The Rust workspace passed 2,930 default and 2,932
@@ -32,7 +32,7 @@ revision below. If you already have the transferred source, skip the clone.
 ```sh
 git clone https://github.com/sandsaber/Rivenfjord.git
 cd Rivenfjord
-git switch --detach 89cc805962328ee20dcb2b2436d6cfe273a64dc1
+git switch --detach e6cec44fbc1de145c62bbe764b63f695abe1abfd
 cd rust
 ```
 

@@ -1,0 +1,4 @@
+device,last_tick,joined_tick,cursor_frames,connection_attempts,disconnect_to_applied_us,film_gap_us,pending_action,initial_epoch,final_epoch
+Mac,229,230,481,1,500967,542750,1,1,2
+A16,229,230,481,3,506908,562040,0,1,2
+S26,229,230,481,7,513594,537795,0,1,2

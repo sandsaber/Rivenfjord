@@ -4,7 +4,7 @@
 
 **The A16 frame target remains open.** Use the same render scale, 60 Hz
 physics, observation window and input count on both sides. All timing
-rows are individual runs. The reference is `1ae05598`. The demo changes
+rows are individual runs. The reference is `6ff7bd0b8`. The demo changes
 in this pass use the same release extension as the reference.
 
 ## What held up the first release

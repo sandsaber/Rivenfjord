@@ -40,7 +40,7 @@ def configure_scene(demo, scene):
     project.write_text(config.replace("res://world.tscn", scene))
 
 
-def export(godot, output, installer=install, package=PACKAGE, title="Rivenfjord 9.1", options=OPTIONS):
+def export(godot, output, installer=install, package=PACKAGE, title="Rivenfjord 9.1", options=OPTIONS, *, engine_args=ENGINE):
     sys.path.insert(0, str(SCRIPTS))
     bench = runpy.run_path(str(SCRIPTS/"benchmark-android.py"))
     setup = SimpleNamespace(
@@ -57,7 +57,7 @@ def export(godot, output, installer=install, package=PACKAGE, title="Rivenfjord 
         config = bench["setting"](preset.read_text(), "permissions/internet", "true")
         preset.write_text(bench["setting"](config, "package/name", title))
         subprocess.run([godot, "--headless", "--path", demo, "--import"], check=True)
-        bench["export"](setup, demo, folder/"export.log", options, engine_args=ENGINE)
+        bench["export"](setup, demo, folder/"export.log", options, engine_args=engine_args)
         shutil.copyfile(folder/"rivenfjord.apk", output)
 
 

@@ -6,8 +6,15 @@ question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
 and build products stay local.
 
+The [adoption register](ADOPTION.md) tracks defaults, options, playable
+scenes and separate trials. [Stage A](stage-a/README.md) compares scaled
+tile collision and stacked water on three devices. The
+[delivery sequence](PLAN.md#delivery-sequence) records stages B–D.
+
 The [R&D 4 results](rd04-results/README.md) include a reproducible check
 of the final comparisons and a list of changes to engine defaults.
+See the [mine guide](../doc/source/mine.md) for playable entry points,
+optional switches and the scope of each default.
 
 [Deep Shift](streamed-mine/README.md) follows the mine from a reservoir
 breach through two collapses, terrain eviction and process recovery.
@@ -15,12 +22,37 @@ The [prefetch test](mine-prefetch/README.md) times the same route with
 one Rust worker and up to two detached chunks.
 The [activation study](mine-activation/README.md) separates the cost of
 terrain shapes, static fixtures and lights as each chunk enters the scene.
+The [frame pacing study](mine-pacing/README.md) compares actual presentation
+times, GPU waits and VSync readback on the first-person route.
+[Underflow](mine-levels/README.md) checks two cuttable rock floors and
+tracks water through three galleries, including a restart during a fall.
+The [contact restart](mine-rejoin/README.md) compares a cold Jolt load
+and a verified replay while three Godot clients reconnect.
+
+[B1 · Rift](cave-water/README.md) derives connections from arbitrary
+rock and air voxels. Its two round trips check water after a
+plug, a restart and eviction of both sides of the shaft.
+[B2 · Server recovery](rift-eviction/README.md) drops the authoritative
+region on contact, catches up from its checkpoint and admits a delayed
+controller and a late observer. A second stop tests an unacknowledged
+plug before the controller drills again.
+[B3 · Haul Road](mine-haul/README.md) tests the miner, cart, gate
+and headlamp on the same streaming route with and without a roof fall.
+[C1 · Flooded gallery](c1-mine/README.md) compares full, independent and
+shared updates across a wet collapse. The water and Jolt probes agreed
+on all three devices.
+[C2 · Stepped arch](c2-arch/README.md) compares a local cut in a baked
+wall with dense connectivity and two ways to split the removed material.
+[C3 · Sluice](c3-sluice/README.md) tracks erosion and water storage
+after timber failure, gate movement and excavation.
+[C4 · Policy selection](c4-policy/README.md) tests a cost model on two
+held-out workloads against fixed policies and hindsight.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 
 [R&D 4 plan · Shared change tracking, material profiles and granular flow](rd04-plan.md)
-covers the current series. The [4.0 protocol](rd04-method/protocol.md)
+covers the completed series. The [4.0 protocol](rd04-method/protocol.md)
 defines the controls for subsequent measurements. The [model checks](rd04-models/README.md)
 and [baked fracture study](rd04-models/hybrid.md) separate local analytical
 results from the proposed device experiments.

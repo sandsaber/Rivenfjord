@@ -149,8 +149,8 @@ func _tile(origin: Vector3i) -> void:
 			var limit := origin + padded
 			limit[axis] = begin[axis] + 1
 			voxels.copy_channel_from_area(_buffer, begin, limit, Vector3i.ZERO, CHANNEL)
-	var geometry := _mesher.build_mesh(voxels, [], {})
-	if not geometry or geometry.get_surface_count() == 0:
+	var pair := _build_pair(voxels)
+	if pair.is_empty():
 		if origin in _visuals:
 			_visuals[origin].mesh = null
 			_colliders[origin].shape = null
@@ -165,7 +165,9 @@ func _tile(origin: Vector3i) -> void:
 		_body.add_child(collider)
 		_visuals[origin] = mesh
 		_colliders[origin] = collider
-	_visuals[origin].mesh = geometry
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(Transform3D.IDENTITY.scaled(Vector3.ONE * _pitch) * geometry.get_faces())
-	_colliders[origin].shape = shape
+	_visuals[origin].mesh = pair.mesh
+	_colliders[origin].shape = pair.shape
+
+
+func _build_pair(voxels: VoxelBuffer) -> Dictionary:
+	return _mesher.build_mesh_with_collision(voxels, _pitch)

@@ -1,5 +1,9 @@
 # Shattered Coast measurements
 
+The [revision table](revisions.tsv) maps the IDs in the original measurement
+files to the same source trees after the history migration. Artifact
+checksums and recorded measurements retain their original values.
+
 For fixed-step standalone servers see the [native physics comparison](../NATIVE_PHYSICS.md),
 [shared fixtures](native-physics/fixtures.tar.xz) and [results](native-physics/results.json).
 
@@ -9,7 +13,7 @@ intervals, uncapped or at the frame cap of a workload. A fixed simulation
 step is used only for recording
 [the animation](../../../doc/source/images/shattered/collapse.webp).
 
-The [Godot 4.8 report](godot-4.8/README.md) covers the `2d7b2509` Linux
+The [Godot 4.8 report](godot-4.8/README.md) covers the `17f1c06e5` Linux
 release at 1920 × 1080. It records individual runs, frame-time tails,
 brush latency and physical collapses. The [runtime checks](runtime/README.md)
 cover the updated sampler, checkpoint writer, mesh materials, streaming
@@ -26,7 +30,7 @@ screen before its colliders are built, and the demo draws the shaders of a
 publication while it loads. A cut on the wall is seen 16.6 ms after its
 request at a cap of 60, where the first measurement had 33.2 ms.
 
-The [third measurement](teardown-3/README.md) is the record of `79fee0ff`:
+The [third measurement](teardown-3/README.md) is the record of `d624076f1`:
 the collider of a cut is built in the frame that shows it, and the sixth goal
 is measured on the GPU. The script that judges `endurance` passes twenty
 loops, and resident memory rises 22 MiB in them without coming down. The
@@ -35,7 +39,7 @@ the storage of the measurement and the arenas of glibc, nothing live — in the
 [guide](../COAST_BENCH.md#where-the-rise-of-the-third-measurement-is).
 
 The [fourth measurement](teardown-4/README.md) is the newest: the standing
-on the final build of the third part, `e51ebf9e`. The six goals hold as they
+on the final build of the third part, `1ea637414`. The six goals hold as they
 held. Resident memory, judged without the storage of the measurement, rose
 0.12 MiB a loop in twenty. The rows that moved since the third moved with
 the day or were a tail's, and none of them is shown to come from the build:
@@ -47,7 +51,7 @@ lanes run again that evening, each after the host had calmed, are beside
 them and give the same standing.
 
 The [arena limit record](arena-limit/README.md) answers one question on
-`a3a0e292`: what `MALLOC_ARENA_MAX=2` costs, in the frame and in the jobs
+`2afef62dd`: what `MALLOC_ARENA_MAX=2` costs, in the frame and in the jobs
 on the workers, by the protocol of the goals, two trials to a side. RSS
 stands 148.5 to 166.8 MiB lower with the limit and flat over twenty
 loops; without a cap p99 is 1.5 to 8.9% longer, a capped trial has more
@@ -67,8 +71,8 @@ the parity of the lanes on the device, and three workloads at two
 profiles of the demo.
 
 The Godot 4.7.2 tables below remain tied to the earlier archive at
-`54b2881f`. Three GPU resets interrupted 4.7.2 trials, including a later
-endurance test of `98d6c9b2`. A further reset interrupted a 4.8 trial.
+`124b67c21`. Three GPU resets interrupted 4.7.2 trials, including a later
+endurance test of `36db2bac8`. A further reset interrupted a 4.8 trial.
 
 **Desktop load was uncontrolled.** Other Godot work was reported on
 the same host. The original runs did not log concurrent Godot processes,
@@ -123,7 +127,7 @@ fortress, where the renderer submitted fewer objects.
 
 The unchanged 60-second travel route includes different scenery after
 adding the fortress. The two-run median for the original world at
-`b5ff919e` was 937.1, 714.2 and 414.0 FPS at 1080p, 1440p and 2160p.
+`6f5eed247` was 937.1, 714.2 and 414.0 FPS at 1080p, 1440p and 2160p.
 The single completed pass per resolution with the fortress reached
 839.1, 659.8 and 393.8 FPS. This measures the cost of the expanded world.
 The [paired trials](optimization/report.md) below compare the same
@@ -146,7 +150,7 @@ fortress before and after optimization.
   The original cabin and the new structural objects retain different
   editing systems. The district reserves its actual footprint in the
   vegetation generator.
-- The tested archive was built from `54b2881f`. Its native library SHA-256
+- The tested archive was built from `124b67c21`. Its native library SHA-256
   is `a9f31ac4faa09ef777eaa9bc296944ba997d1203c525aeeef77fbec58fa0e9d6`.
   Default runs use Godot Physics. Jolt is selected explicitly for the
   separate backend comparison.
@@ -246,7 +250,7 @@ The matrix stopped before the second legacy pass at 1440p and 2160p.
 ### Interrupted endurance test
 
 The next hardware trial used the default Godot Physics archive
-at `98d6c9b2`, Smooth mode and 1920 × 1080. The launcher requested 600
+at `36db2bac8`, Smooth mode and 1920 × 1080. The launcher requested 600
 seconds with a two-second warm-up, VSync off and no frame cap. Godot
 reported a playable world in 660.822 ms and began the endurance workload.
 
@@ -293,7 +297,7 @@ below has it in the form of the one above.
 ### Interrupted arena limit trial
 
 The trial was the `endurance` workload of the
-[arena limit record](arena-limit/README.md) on `a3a0e292`: Smooth mode,
+[arena limit record](arena-limit/README.md) on `2afef62dd`: Smooth mode,
 1920 × 1080, on a private headless gamescope, `MALLOC_ARENA_MAX=2` in
 the launch environment, the first of the two trials of 600 seconds with
 the limit that the record planned. The launcher requested 600 seconds

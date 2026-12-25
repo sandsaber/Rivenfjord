@@ -16,10 +16,27 @@ a seeded coast and editable buildings. See the [feature matrix](doc/source/statu
 for integration limits and the [migration report](REPORT.md) for the original
 C++ comparison.
 
+## Delivery sequence
+
+The [A–D plan](research/PLAN.md#delivery-sequence) keeps the next
+milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
+together. [Stage A](research/stage-a/README.md) consolidated cube
+collision and water updates. The [adoption register](research/ADOPTION.md)
+links each study to its consumer. Stage B covers the mutable world,
+C tests the combined research hypothesis and D brings up a separate
+rendering host and engine bindings.
+
 ## Research status
 
-The [research plan](research/PLAN.md) tracks completed studies, negative
-results and proposed experiments. [R&D 4.0](research/rd04-method/README.md)
+[B1](research/cave-water/README.md) connected stacked chambers through
+a cut across two pages, then restored the falling water. The
+[B2 comparison](research/rift-eviction/README.md) restored a Jolt region
+after two process deaths. [B3](research/mine-haul/README.md) checked
+footing and cart clearance through a moving gate and a roof fall. The [mine guide](doc/source/mine.md)
+shows which features run today. The [research plan](research/PLAN.md)
+tracks completed studies, negative results and proposed experiments.
+
+[R&D 4.0](research/rd04-method/README.md)
 profiled mining and established the controls for water, sand and timber.
 [R&D 4.1](research/rd04-1-journal/README.md) rejected late mesh and
 collision results on three devices. The journal remains opt-in.
@@ -349,7 +366,25 @@ the scene. S26 Ultra had fewer slow crossings.
 [Early activation](research/mine-activation/README.md) warms Jolt shapes
 outside the playable world and reuses stationary scenery. On Galaxy A16,
 crossing work fell by 41% while the interval p95 stayed near 33.5 ms.
-Measure frame presentation and physics pacing on a sustained walk next.
+The [presentation study](research/mine-pacing/README.md) measured
+43.00 fps during a walk on the 90 Hz A16. Half-scale 3D reached
+59.70 fps. Keep Swappy and the current quality settings. Leave mobile
+rendering policy to the Godot integration.
+
+[Underflow](research/mine-levels/README.md) connects three stacked
+galleries through two cuttable floors. Each gallery advances its own
+water grid. Recovery includes water falling between floors.
+The [mine contact restart](research/mine-rejoin/README.md) restores
+the Jolt solver by replaying from a contact-free checkpoint. All three
+clients rejoined the same local authority before a second cut.
+
+[Rift](research/cave-water/README.md) keeps a sparse graph of void
+cells while the host pages rock meshes, collision and scenery. The
+lower chamber filled to its ceiling on tick 549. The neighbouring
+pocket stayed dry. The [B2 server](research/rift-eviction/README.md)
+released the complete region after a stone hit a beam. The Mac retried
+both unacknowledged edits, Galaxy A16 received every tick and S26 Ultra
+joined from a complete snapshot.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
@@ -358,21 +393,26 @@ noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
-carves multiple passages per column in streamed terrain. Extend the
-single-surface water test to stacked passages that may flood independently.
-Preserve the dry gallery above a flooded crossing until a vertical cut
-connects them.
+carves multiple passages per column in streamed terrain.
+A [Rust test](rust/voxel-core/tests/cave_water.rs) feeds two
+crossing Fjord passages into the bounded Rift solver. Measure the cost
+of retaining hydraulic state outside the viewing window on larger maps.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections
-of the roof fall. Replace the two guided spans with free rigid fragments
-and repeat recovery while the debris contacts the ground.
+of the roof fall. Extend the bounded stone and timber replay to those
+irregular fragments after unloading and reloading the region.
 
-Keep a fixed view as a baseline. Replay the same camera path with and
-without an animated miner, then add a moving cart and a lamp with
-shadows one at a time. Compare median and p95 frame times on Mac,
-Galaxy A16 and S26 Ultra. Record terrain streaming and physics time
-separately, especially during the collapse.
+[Haul Road](research/mine-haul/README.md) isolated animation, cart
+motion, the gate, lamp shadows and the collapse on a straight track.
+Use it as a control for a blocked junction with a working bypass.
+[C1](research/c1-mine/README.md) cut page rebuilds from 176 to 21
+with either local policy. [C2](research/c2-arch/README.md) verified a
+stepped arch with seven moving fragments. [C3](research/c3-sluice/README.md)
+tracked erosion and a hydraulic restriction across a field reload.
+[C4](research/c4-policy/README.md) found no consistent advantage over
+fixed local updates. The [next study](research/PLAN.md#next-goal) adds
+falling structures and rendering.
 
 <a id="r9--canonical-api-compatibility"></a>
 
@@ -384,15 +424,23 @@ The previous heading was R9.
 
 ### Separate maintenance task · Upstream history
 
-Assess retiring the inherited Godot Voxel history separately from the
-decision about future API compatibility. No history rewrite or compatibility
-change is part of R&D 4. Inventory the pinned objects used by the
-[API comparison](rust/voxel-gdext/api/compare_upstream.py) and
-[property extractor](rust/voxel-gdext/api/upstream_properties.py),
-C++ parity fixtures, revision links and historical benchmark commands.
-Preserve [credits](CREDITS.md), licence notices and an independent recovery
-copy. Prove a fresh clone can fetch the reference and repeat the checks
-before proposing any change to published history.
+Rivenfjord starts with one [attributed import](CREDITS.md) of the tree
+that preceded the first Rust change. The original project retains its
+4,961 commits upstream. The migration preserved all 751 Rivenfjord commits
+on master through B3, including 14 merges. Only parent IDs changed inside
+those commits. The [licence notices](LICENSE.md) are unchanged.
+
+The source import and the [pinned C++ reference](rust/cpp-baseline/README.md#get-the-pinned-sources)
+serve different purposes. A clean clone fetched the reference separately.
+The API comparison and regenerated fixtures matched a control clone on
+the same host. Three regenerated files differed from the checked-in
+fixtures in both clones.
+
+Historical benchmark reports retain the IDs they recorded. Use the
+[revision table](rust/docs/benchmarks/revisions.tsv) to find the
+corresponding commits. For an existing checkout, preserve local work
+before switching to a fresh clone. Merging an old branch directly would
+restore the inherited history.
 
 ## Delivered milestones
 

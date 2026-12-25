@@ -5,15 +5,84 @@ The [experiment log](README.md) records completed runs. The
 which questions the evidence answers and which experiments still need
 to run. The order below is a proposal. Public release remains on hold.
 
+## Delivery sequence
+
+| Stage | Status | Exit check |
+| --- | --- | --- |
+| A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
+| B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
+| Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
+| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md) and [C4](c4-policy/README.md) measured, C5 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
+| D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+
+## Next goal
+
+**C5 · Combined evaluation.** Repeat the fixed and adaptive comparisons
+with a falling tower and a mine collapse. Replay a mid-fall reload,
+a blocked opening and a second hit. Check the paper hypothesis against
+the full reference and the independent local baseline.
+
+| Stage | Experiment | Decision |
+| --- | --- | --- |
+| [C1](c1-mine/README.md) | Three update policies for the same support cuts, collapse and lake breach | Both local policies rebuilt 21 pages versus 176. The isolated dispatch timings do not establish a winner. |
+| [C2](c2-arch/README.md) | Cut through baked members with irregular blades. Compare a local split with a dense cut and a seeded Voronoi split. | The hybrid and dense partitions matched. Keep checking moving debris even after a clear sweep. |
+| [C3](c3-sluice/README.md) | Mix wet sand and gravel with water at a constriction. Break the plug, then reopen the drain. | The active schedule matched dense results. Trace the first Mac water discrepancy at tick 279 before claiming identical saves. |
+| [C4](c4-policy/README.md) | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Calibrating on a slab beat full scans but failed against both fixed local policies on the bridge and distributed edits. |
+| C5 | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | Report uncertainty, failures and crossover points for the [paper hypothesis](adaptive-grouping.md). Decide whether the evidence warrants a paper. |
+
+The R&D 5 branch studies kernel costs separately. Keep its baseline
+independent until the same inputs can be replayed on both branches.
+
+### B3 haul road
+
+[Haul Road](mine-haul/README.md) compares a fixed pose with walking,
+then adds a loaded cart, lift gate and headlamp. The observer crosses
+three page boundaries even when the cart stops. A moving gate with
+its collision disabled isolates the cause of the first stop. A second
+sweep checks clearance after both supports break. Keep rail motion
+and lighting in the demo. Test rerouting separately.
+
+### B2 recovery checks
+
+[The native Rift server](rift-eviction/README.md) combined the
+[B1 cave](cave-water/README.md) with [contact replay](mine-rejoin/README.md).
+The first stop followed a stone hitting a beam as the last viewers left.
+The second followed a committed plug. The controller retried both edits.
+The late observer joined at tick 156. The 361 authoritative states agreed
+with the resident control. A longer command stream, concurrent regions,
+cross-region body migration and unreliable delivery remain open.
+
+### B1 acceptance checks
+
+[Deep Shift](streamed-mine/README.md) streams terrain over one water grid.
+[Underflow](mine-levels/README.md) keeps three fixed floors. [Rift](cave-water/README.md)
+derives cavities from editable voxels. The checks below apply to its
+bounded cutaway. Hydraulic state stays in memory during terrain eviction.
+
+1. Stack two passages at the same horizontal coordinates. Keep the lower
+   one dry while a layer of rock remains. Check a separate pool throughout.
+2. Cut through a chunk boundary, open a spill path and block it again.
+   Fill the receiving passage to its ceiling. Account for excess water
+   upstream or along an open outlet. Check the volume in each passage
+   and in transit on every tick.
+3. Unload and revisit the edited area. Restart while water is falling.
+   Compare connectivity, edits, water balance and arrival ticks against
+   an uninterrupted, fully resident run with the same inputs.
+4. On Mac, Galaxy A16 and S26 Ultra, record simulation time, frame p95
+   at crossings and peak resident memory separately from video capture.
+
+For current defaults and scene boundaries see the
+[integration guide](../doc/source/mine.md).
+
 ## Current checkpoint
 
 | Work | Evidence | Still open |
 | --- | --- | --- |
 | R&D 1 through 1.12 | [Support repair](rd01-support/README.md), [surface search](rd01-3-surface/README.md), [shared boxes](rd01-4-blocks/README.md), [scheduling](rd01-11a-probes/README.md) and [city recovery](rd01-12-city/README.md) have individual measurements. | Does restored motion change cover, access or damage? Does coordinating the individual algorithms help? |
 | R&D 2 through 2.3 | [Grouped debris](rd02-2-groups/README.md) reduced updates. The [city test](rd02-3-city/README.md) kept local effects separate from authoritative damage. | Frame-time gains did not repeat. Isolate preparation, regrouping and the cost of a second hit. |
-| Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | Test an animated miner, cart, moving lights and a collapse together. Keep destination policy in the application. |
-| R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability after edits. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. | Show that a player can dig through a streamed boundary, alter an escape route, leave and return. |
-| Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Fewer particles and smaller writes did not establish faster frames. The adaptive grid is slower in the measured cases. Mine water recovery and shared authority remain open. |
+| Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | B3 stops at the fallen span. Test a bypass next. Keep destination policy in the application. |
+| R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. [Deep Shift](streamed-mine/README.md) checked a bypass across a chunk boundary and restored the edited world. | [Rift](cave-water/README.md) covered overlapping elevations. Repeat with the animated miner and cart. |
+| Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Keep the uniform grid. [Underflow](mine-levels/README.md) recovered water in flight and the [Jolt server](mine-rejoin/README.md) restored a fixed gallery. B2 recovers one archived region. Water exchange between independently sleeping regions remains open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
 | [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Keep it optional until asynchronous publication saves time. |
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately from the 4.4 game profiles. |
@@ -27,17 +96,26 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.3a](rd04-3a-hybrid/README.md) | The hybrid and dense room agreed through cuts, repair, replay and release. A separate [bearing test](rd04-3a-hybrid/bonds.md) checked eccentric load, shear and repair on all four walls. | Connect changing patches to live load transfer, measure publication on A16 and restore moving bodies in the hybrid room. |
 | [R&D 4.4](rd04-4-deck/README.md) | Wet timber split, deposits throttled flow, and pressure-driven transport partially reopened the channel. The dense schedule won every paired timing. | Check the same conditions during contact and in a streamed mine. |
 | [R&D 4.5](rd04-5-dispatch/README.md) | The direct CPU path beat a persistent helper and synchronous GPU dispatch on the 4.4 scene. Batching independent inputs reduced cost per snapshot. | Test genuinely independent wet regions or resident output before changing scheduling. |
-| [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
+| [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Extend the [mine contact replay](mine-rejoin/README.md) to the coupled deck. Test late players with control and packet loss. |
 | [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
-| [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
+| [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | See 4.7b for partial publication. Investigate the small mobile image differences. |
 | [R&D 4.7b](rd04-7b-faces/README.md) | Partial publication reduced castle payload by 78.9% and mine payload by 70.0%. The adaptive path missed the A16 elapsed gate. | Separate range count, record count and draw cost before tuning the threshold. |
 | [Deep Shift](streamed-mine/README.md) | Local process recovery reproduced the resident world with four to six live chunks and two falling spans. | See the [prefetch timings](mine-prefetch/README.md). |
 | [Mine prefetch](mine-prefetch/README.md) | Preparing the next band cut main-thread work at crossings. A16 interval p95 stayed near 33.5 ms. | See [chunk activation](mine-activation/README.md). |
-| [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | Measure presented frames on A16 and limit unused warmups. |
+| [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | See [frame pacing](mine-pacing/README.md). |
+| [Mine frame pacing](mine-pacing/README.md) | A16 presented 43.00 fps at full 3D scale and 59.70 at half scale. Disabling Swappy increased queue delay. | Keep pacing enabled. Rendering policy belongs to the Godot integration. |
+| [Underflow](mine-levels/README.md) | Three independent volumes and two waterfalls preserved all 100,800 L across a process restart. | [Rift](cave-water/README.md) derives volumes from geometry. Test sealed vents separately. |
+| [Mine contact restart](mine-rejoin/README.md) | Three live clients resumed a stone-on-timber collision with no missing ticks or duplicate cuts. | See B2 for eviction. A longer input log still needs a replay budget. |
+| [Rift eviction](rift-eviction/README.md) | Two process deaths, a delayed retry and a late join preserved all 361 authoritative states. | Bound catch-up work and test migration between independently loaded regions. |
 | [R&D 5](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and at the end of each round; of the round's own check no log was written, but the tail of its output is kept in the journal of the scenario's run, and after the history was rewritten the check ran again from a cold build, with its log. The [metric](rd05-new-math/5.1-measure.md) times a block with transition faces, a task on the worker and the blocks of a phase. In the second round two changes became defaults, each by a rule of the scenario's own — in its code, not in the repository; the endpoint E1 + E2 judged nothing: the [column of the Fjord](rd05-new-math/5.2-fjord-column.md) on lanes took the engine's path's place — 44.7 % under its arm in one binary at Bit16, and on the emulated weak machine a load cheaper in all twelve pairs, by each phase's median 26.5–29.9 % a block, a frame off the teleport and none elsewhere — and the [transition passes](rd05-new-math/5.3-transitions.md) — the price of the hint on a block of uniform faces from 13.887 to 3.602 µs, all of it from one line of `#[inline]`. Measured only where there are no passages. | Which hypothesis is prototyped next is not decided. The endpoint's threshold has no value, so the endpoint has judged nothing; whether the scenario's own rules are to stand in its place is the owner's question. Not measured: blocks crossed by a passage, ARM, Apple Silicon and WASM, Bit8 and Bit64, Bit32 — the depth of the demo — on a bench, the return's own gain; the passes' before and after were two sessions, and the regular kernel's guards did not run after. Nothing ran on a real weak device, and what the worker's thread does outside its tasks on K is still not timed. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
+
+The numbers identify research tracks. Track 2 includes the
+[haul road](mine-haul/README.md). Track 1 retains
+the structural work left after 11.3. Track 3 needs a combined workload
+before we can assess the paper hypothesis.
 
 The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions.
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
@@ -55,7 +133,8 @@ limit in that workload.
 It tested the four last walls, stale and overlapping cuts, a moving wall
 and replay from a partially repaired state. The bonded comparison used
 fixed patches. Still open are dynamic stress on irregular sections,
-general rigid ownership after internal splits, and a live server restart.
+general rigid ownership after internal splits and a live server restart
+with the hybrid room in motion.
 
 ### 2. A changing mine across streamed blocks
 
@@ -73,16 +152,33 @@ the cost of activating meshes, colliders and lights.
 attachment as the largest cost. The playable scene now warms one shape
 at a time and reuses static scenery on return visits.
 
-1. Measure actual presentation times and physics callbacks during a
-   sustained first-person walk on A16. Compare an idle view, movement
-   inside one band and repeated crossings. Count unused warmups and
-   measure retained memory before increasing either cache.
-2. Connect stacked galleries only after breaking the floor. Keep the
-   upper level dry until the opening warrants flow between levels.
-3. Restart during rigid contact and rejoin from another client. Check
-   ownership, routes, damage and water after unloading the region.
-4. Add a moving miner, loaded cart, lamp shadows and machinery one at
-   a time. Compare setup and frame tails on all three devices.
+[Presentation timestamps](mine-pacing/README.md) now cover the idle
+view and an eight-second walk, including five loading steps. At 90 Hz
+the typical full-scale A16 frame lasted two refreshes. The 33 ms tail
+corresponded to three. Leave the default 3D scale unchanged.
+
+[Underflow](mine-levels/README.md) tested separate water grids, a dry
+middle gallery and two perforated slabs. The saved world includes
+water in transit. [Rift](cave-water/README.md) filled an irregular
+gallery to the roof, kept the sealed pocket dry and restored a waterfall
+on three devices. The bounded pressure rule assumes vented air.
+
+[Contact recovery](mine-rejoin/README.md) killed the native server
+during a confirmed stone and timber collision. The controller and two
+observers rejoined at the next tick. The experiment keeps the region
+resident and uses two fixed edits.
+
+1. Retain the [streamed cave water test](cave-water/README.md) as a control.
+2. Keep the [two-restart audit](rift-eviction/README.md) as the control
+   for damage, ownership, shaft connectivity and water.
+3. Keep the [haul road](mine-haul/README.md) controls for contact,
+   ground support and the cost of changing obstacles.
+
+Keep intermediate A16 render scales, shadows and frame pacing in the
+Godot integration backlog. Repeat B3 with the lamp off, on and casting
+shadows in alternating order. On A16 the three passes had 26, 129 and
+153 intervals above 25 ms out of 600. Measure presentation times before
+changing defaults.
 
 ### 3. Combined evaluation of shared change tracking
 
@@ -112,6 +208,29 @@ of delayed readers separate from synchronous work.
   to non-voxel approaches where useful. Record prior art, differences
   and failed comparisons before making a claim of novelty.
 
+## Ideas to revisit
+
+These are candidates for experiments. Preserve a
+rejected idea here when a different workload could change the decision.
+
+| Stage | Question to retain | Decisive check |
+| --- | --- | --- |
+| B1 follow-up | Branching mine templates, crossing tunnels, crystals and rail clearance | Roughen rock after reserving the cart envelope. Keep the entrance, junctions and passage seed fixed. Compare reachable routes before and after a blocked drain. |
+| B1 follow-up | Synchronous page activation | S26 Ultra crossing p95 rose from 9.32 to 19.80 ms. Separate graph expansion, mesh construction, shape activation and scenery. Repeat with prefetch and the same camera. |
+| B1 follow-up | Pressure and hydraulic shortcuts | Keep the measured sealed pool and full gallery. Test reverse flow and a blocked vent. Compare exact masks with changed-column summaries at 1, 100 and 1,000 openings. |
+| B2 follow-up | [Snapshot deltas](../rust/docs/AFTER_THE_HARBOUR.md#5-measure-a-panel-aligned-delta), duplicate input and contact replay | Skip a delta, change the layout and crash twice while chunks change owners. Compare late controllers and observers against a full snapshot on every accepted tick. |
+| B3 follow-up | Moving loads and crowds | Route a second miner around the stopped cart. Reuse the separate [planner](../rust/riven-crowd/) for closures and rerouting. Keep shadows and display tuning in Godot. |
+| C | [Baked members with local cuts](rd04-models/hybrid.md), arbitrary blade profiles, erosion and graph Voronoi | Derive the new contact patch, update load and inertia, split ownership and repair. Check the same cut after a restart. Compare with dense cuts. |
+| C | [Materials](rd04-plan.md#material-mapping), species and reactions | Keep a reference inventory of matter, effects, reactions and entities. Compile only the enabled subset. Test grain direction, moisture, char, joint strength and pack migration. |
+| C | [Sand and gravel](rd04-plan.md#granular-experiment) with water and erosion | Compare worker schedules, corner leaks, slope bias, wet deposits, displacement and reopening under pressure. Track both inventories. |
+| C | Large swarms and grouped debris | Separate represented voxels, active bodies, motion groups and submitted geometry. Test splitting on a second hit and distant region persistence. Keep external scale claims out of engine measurements. |
+| C | [Common adaptive model](adaptive-grouping.md) and [switching cost](adaptive-cost-model.md) | Compare isolated and combined gains. Charge actual uploads, queueing, regrouping and recovery. Vary active area independently of total size. Start R&D 5 only for a measured limit. |
+| C | [Engine comparisons](../rust/docs/CPP_ENGINE_STUDY.md) and non-voxel approaches | Check previous work on contact filtering, sparse sharing, stress graphs and runtime mesh cutting before writing a paper. Retain negative results and require independent reproduction. |
+| D | [PurrHash extraction](PURRHASH.md) | Repeat cold and warm comparisons on a second project. Keep exact page comparison and benchmark the full operation before a crate or repository split. |
+
+The history task leaves the [Godot compatibility plan](../rust/docs/API_COMPATIBILITY_PLAN.md)
+and the pinned upstream revision unchanged.
+
 ## Later integration
 
 Demonstrate loading, rendering, editing, collision updates and restore
@@ -140,5 +259,7 @@ This is a future benchmark. It has no measurements yet.
 
 After a study, add the reproducible command and outcome to its report,
 link it from the experiment log and update the relevant open question
-here. Record which settings changed by default, which stayed optional
-and what would overturn the decision. Keep captures and device logs local.
+here. When a finding changes behaviour, update the relevant user guide
+with its entry point, default, limits and reference mode. For an experiment
+that stays separate, record the missing evidence in its report. Keep
+captures and device logs local.

@@ -3,8 +3,8 @@
 These tests use the same Ryzen AI Max+ 395 host, Linux x86-64, Rust
 1.96.1 and Godot 4.7.2. The later compatibility checks also cover
 Godot 4.8. The [original Radeon tables](../README.md) refer to the
-earlier release at `54b2881f`. The [Godot 4.8 measurements](../godot-4.8/README.md)
-cover `2d7b2509` at 1080p. The cause of the four in-trial
+earlier release at `124b67c21`. The [Godot 4.8 measurements](../godot-4.8/README.md)
+cover `17f1c06e5` at 1080p. The cause of the four in-trial
 [system GPU resets](../README.md#device-interruptions) remains unresolved.
 The tests here cover CPU preparation, storage, streaming and software
 rendering. Keep them separate from hardware frame-rate comparisons.
@@ -25,7 +25,7 @@ keeps that version too and builds with material 4 inside a 0.25 m sphere.
 It then loads the saved delta on a fresh instance. The restored record
 must match byte for byte.
 
-| Operation | Dense field at `38d48fdf` | Edit pages at `2d7b2509` |
+| Operation | Dense field at `0ce6b0ce8` | Edit pages at `17f1c06e5` |
 |---|---:|---:|
 | Create the instance | 1,048,616 B | 0 B |
 | Cut | 2,097,336 B | 87,296 B |
@@ -62,8 +62,8 @@ and mesh attributes. Use a standard-precision Linux x86-64 build.
 bash /path/to/Rivenfjord/start.sh --headless --script "$PWD/scripts/check-volume-replay.gd"
 ```
 
-The reference comes from `98d6c9b2` on Godot 4.7.2. The default and
-Jolt archives at `2d7b2509` matched all six sequences on Godot 4.7.2 and
+The reference comes from `36db2bac8` on Godot 4.7.2. The default and
+Jolt archives at `17f1c06e5` matched all six sequences on Godot 4.7.2 and
 4.8, covering 144 commands, 36 fragments and 485,316 emitted triangles per
 run. The test checks the inputs to physics. It does not compare the
 trajectories of different solvers. A separate 1920 × 720 software Vulkan
@@ -75,7 +75,7 @@ for pixel. On 4.8 the cut counts matched, with small rendering differences.
 ![Exact and periodically sampled pending payload](../../../../doc/source/images/performance/worker-queues.svg)
 
 The [eight raw reports](worker-windows.zip) and [summary CSV](../../../../doc/source/measurements/worker-queues.csv)
-cover the standard release demo at [`e503e49f`](https://github.com/sandsaber/Rivenfjord/tree/e503e49f066125229e7f821ab282ac760a1dcd41).
+cover the standard release demo at [`db003d062`](https://github.com/sandsaber/Rivenfjord/tree/db003d062c4309bdb80b1c80010ab286b1d81258).
 Each route started in a fresh Godot 4.8 process with the Godot Physics
 backend, Smooth mode, 1280 × 720, a two-second warm-up, VSync off and
 no FPS cap. A private Xvfb display ran the Vulkan Mobile renderer on
@@ -111,7 +111,7 @@ work counters.
 
 The [bake probe](../../../scripts/bench-object-bake.gd) ran in four pairs
 of fresh headless Godot 4.8 processes, alternating order between
-`47aa938a` and `e503e49f`. All 120 templates per process had the same
+`b1292b953` and `db003d062`. All 120 templates per process had the same
 source scale, sample and solid counts, cache decisions and binary hashes.
 The [eight recordings](worker-bakes.zip) give these summed wall intervals
 from request through successful poll. They exclude serialization and
@@ -167,8 +167,8 @@ The [raw observations](../../../../doc/source/measurements/impact-colliders.csv)
 are nanoseconds per batch. Each process reports the median of 11 groups
 of 100 batches. Both series ran the baseline first in each pair with
 the process pinned to logical CPU 10 on the same Linux host. The baseline
-uses the collider from `12f473c7` with the timing fixture added. The new
-implementation in `a8a9360e` checks all three axes for gaps during a
+uses the collider from `f6837b58b` with the timing fixture added. The new
+implementation in `3cfa0b7ef` checks all three axes for gaps during a
 single pass over the occupancy mask. It shares that mask with island
 analysis. That trades a small scratch buffer for fewer field reads.
 
@@ -198,7 +198,7 @@ runs. The pile settled in different configurations on the two backends.
 | Jolt Physics | 309.52 ms | 0.563 ms | 0.724 ms | 3.915 ms |
 
 Five process pairs alternated backend order using the same library at
-`0fd6c0b3` and an isolated save folder per trial. Each plotted point is
+`a805185d8` and an isolated save folder per trial. Each plotted point is
 the median of 75 intervals from 15 consecutive ticks across five runs.
 The intervals include scene processing and data collection. Initial
 preparation and mesh installation finished before timing began. The
@@ -238,7 +238,7 @@ a quarter of the faces. It falls back to a median split on skewed input.
 Distance-only queries skip the nearest point's texture weights.
 
 Five pairs of release processes ran in alternating order. The before and
-after runtime sources correspond to `77dfbab1` and `8659b038` respectively.
+after runtime sources correspond to `6101ed6e1` and `0a1a6d77b` respectively.
 The records identify the actual binaries by SHA-256. Across 1,200 calls,
 the serialized grids matched byte for byte for every corresponding input.
 Median process CPU time per 120 calls fell from 7.41 to 5.16 seconds.
@@ -257,8 +257,8 @@ cat "$data/godot/app_userdata/Rivenfjord/object-bake.json"
 A separate [four-worker test](../../../voxel-core/tests/destruction_service.rs)
 started four cold requests for the same 56³ box together. Sharing the
 in-flight bake reduced median elapsed time from 30.06 to 9.49 ms and CPU
-time from 118.67 to 30.99 ms. This compares `623a9b41` and the change in
-`01e57b4b`, with three warm-up processes and 21 alternating pairs.
+time from 118.67 to 30.99 ms. This compares `8a08571ca` and the change in
+`7058962f9`, with three warm-up processes and 21 alternating pairs.
 The timings include process startup. Other CPU work could overlap this test.
 
 ## Repeated saves and district reloads
@@ -275,7 +275,7 @@ orphan nodes at any checkpoint.
 Both used the same release library and game scripts except for
 `archive.gd`. The first run used the original worker pool. The second
 used the persistent writer and verified temporary file from the
-`34001c58` change, before the final slot parity check was added.
+`46ef1b2e9` change, before the final slot parity check was added.
 The single writer reuses temporary serialization space across saves.
 
 | Median over 20 cycles | First 20 | Cycles 111–130 | Last 20 |
@@ -293,7 +293,7 @@ CSV files include RSS, high-water mark, swap and direct mappings. The
 harness itself retains per-cycle records. The test shows reduced retention
 in this workload. It cannot exclude a leak over longer play sessions.
 
-The longer headless workload on `0fd6c0b3` completed 72 checkpoints
+The longer headless workload on `a805185d8` completed 72 checkpoints
 and 2,552 wall strokes in 602.91 seconds. Each cycle read its committed
 debris, unloaded the district, checked the restored wall and drained
 the pool. Every sample had 1,876 nodes, 1,424 terrain blocks, zero orphan
@@ -372,7 +372,7 @@ The scenario's old totals still produced a success marker. The external
 runner rejected the run on the engine errors. The isolated system also
 had no DRM directory, which the sampler now checks before reading.
 
-The [reentry fix](https://github.com/sandsaber/Rivenfjord/commit/45194212)
+The [reentry fix](https://github.com/sandsaber/Rivenfjord/commit/59b75855d)
 keeps coarse collision data ready and assigns a fresh revision to a changed
 payload. A focused release test failed on the old library and passed three
 times after the fix. Four more runs varied the time given to workers
@@ -380,7 +380,7 @@ between submissions. The [automated route](../../../demo/tools/coverage_check.gd
 includes two irregular circuits and a final teleport. It requires fresh
 terrain and active visual and collision coverage at the destination.
 
-The retry with the fix and [per-circuit checks](https://github.com/sandsaber/Rivenfjord/commit/e7ced7dc)
+The retry with the fix and [per-circuit checks](https://github.com/sandsaber/Rivenfjord/commit/4f464cb86)
 completed 20 circuits in 600.20 s without logged errors. It recorded
 234,686 loads, 234,980 unloads, 99,736 mesh builds, 63 cuts, 63 repairs
 and 20 district unloads. No orphan nodes were sampled. RSS peaked at
@@ -388,7 +388,7 @@ and 20 district unloads. No orphan nodes were sampled. RSS peaked at
 during the last three circuits. Build jobs were active. The late fall
 in RSS does not demonstrate a reduction in live memory.
 
-The Jolt run at `0fd6c0b3` completed 20 circuits in 600.07 seconds. It
+The Jolt run at `a805185d8` completed 20 circuits in 600.07 seconds. It
 loaded 224,894 blocks, unloaded 224,868 and built 91,669 meshes, with
 54 cuts and 53 repairs. No coverage errors or orphan nodes appeared.
 The host was also building libraries, so the two software runs cannot
@@ -397,7 +397,7 @@ per-circuit CSV for each attempt, including the rejected one.
 
 ## Distribution checks
 
-The `2d7b2509` build targets the Godot 4.7 API with godot-rust 0.5.6.
+The `17f1c06e5` build targets the Godot 4.7 API with godot-rust 0.5.6.
 The [compatibility notes](../../INTEGRATION.md#opening-a-47-project-in-godot-48)
 cover the startup failure with older bindings. The current FastNoise2
 image path follows the running engine's conversion to byte channels.
@@ -423,12 +423,12 @@ disable hot reload. The default library SHA-256 was
 
 ### Earlier distribution
 
-The two Linux demo ZIPs built from `98d6c9b2` contain the same native
+The two Linux demo ZIPs built from `36db2bac8` contain the same native
 library and scripts. Only `project.godot` differs. The packager checked
 the same actions on both backends, including mesh import, wall edits,
 debris, short writes, camera travel and process restart. The 64-body
 physics test and two long follow-up tests above used the earlier
-`0fd6c0b3` build. Its Linux shared library and the `98d6c9b2` binary differ
+`a805185d8` build. Its Linux shared library and the `36db2bac8` binary differ
 only in the embedded commit and ELF build identifiers.
 
 That release's workspace test runs passed 2,894 tests with default features

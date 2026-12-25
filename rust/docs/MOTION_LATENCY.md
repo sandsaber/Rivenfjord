@@ -29,7 +29,7 @@ cuts without prior aim, so that variant was dropped.
 
 Godot 4.8, Jolt, Apple M5 Pro, Metal, high profile, 1920 × 1080,
 60 FPS cap, default display synchronization. Both projects used the
-same release extension built at `e97d9909`. The reference used that
+same release extension built at `e41451b89`. The reference used that
 revision's demo and the same probe. Seed 731, layout 3, no template
 warmup. The phone was unavailable. These figures apply to this desktop
 route only.
@@ -92,7 +92,7 @@ for the reference and the matching library for the host. On macOS:
 
 ```sh
 work=$(mktemp -d)
-git archive e97d9909 demo | tar -xf - -C "$work"
+git archive e41451b89 demo | tar -xf - -C "$work"
 cp -R demo/bin demo/.godot "$work/demo/"
 cp demo/tools/motion_latency.gd "$work/demo/tools/"
 for project in demo "$work/demo" "$work/demo" demo demo "$work/demo"; do

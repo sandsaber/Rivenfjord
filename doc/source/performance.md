@@ -8,7 +8,7 @@ a pile of loose masonry stress different parts of the engine.
 ## Rendering the fortress
 
 The [Godot 4.8 measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/godot-4.8/README.md)
-use the release at `2d7b2509` with Godot Physics, Vulkan Mobile and Smooth
+use the release at `17f1c06e5` with Godot Physics, Vulkan Mobile and Smooth
 surfaces. Each route runs at 1920 × 1080 for 36 seconds after warm-up.
 The Radeon 8060S rendered uncapped with VSync off.
 
@@ -32,7 +32,7 @@ second pass or during the reserved window. The cause is unknown.
 ### Earlier resolution comparison
 
 The hardware measurements below used the Radeon 8060S, Mesa RADV 26.3.2,
-Vulkan Mobile, Xwayland, seed 731 and revision `54b2881f`. The demo kept
+Vulkan Mobile, Xwayland, seed 731 and revision `124b67c21`. The demo kept
 five terrain levels and a view distance of 192. VSync and the frame cap were
 off. Each row gives the median of two average frame rates and two p99
 frame times, plus the slowest rolling second across both runs.
@@ -60,10 +60,10 @@ includes the frame-time distribution and the cost of adding the fortress.
     CPU, material, storage and streaming changes and excludes software Vulkan.
 
 The third interruption occurred during a ten-minute 1080p Smooth test of
-the default Linux archive at `98d6c9b2`. About 324 seconds after launching
+the default Linux archive at `36db2bac8`. About 324 seconds after launching
 the test script, AMDGPU reported a graphics queue timeout. The monitor
 stopped the test. Godot wrote no final report. The later short trials
-on `2d7b2509` still leave long-term Radeon stability unverified.
+on `17f1c06e5` still leave long-term Radeon stability unverified.
 The [incident record](measurements/radeon-endurance.json) contains the
 launch arguments, checksums and kernel timeline. The
 [40 host samples](measurements/radeon-endurance.csv) cover only the interval

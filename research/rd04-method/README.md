@@ -14,7 +14,7 @@ implementation. This stage leaves the runtime, saves and defaults alone.
 ## Where the time went
 
 Three fresh Godot 4.8 processes ran the existing [ore route](../../rust/demo/tools/ore_lab.gd)
-on an M5 Pro, release extension at `bbecc794`, high profile, 1280 × 720,
+on an M5 Pro, release extension at `0fca5dd7b`, high profile, 1280 × 720,
 one 60 Hz simulation tick per frame, no recording. Each run removed 277
 cells, credited 206 gold cells and released 25 bodies after the last post
 broke. All 18 rocks fell and the passage ended blocked. The independent

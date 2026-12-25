@@ -14,7 +14,7 @@ the world locally. A standalone Rust process on the Mac ran Jolt.
 The two desktop ZIPs contain the playable project and a native extension.
 Godot, the multiplayer server and the Android test client are separate.
 
-The native binaries report `9090e048163acc5c8220bc60cce4cafaabe4397d`.
+The native binaries report `dd3726042750a87aef881f7a17bf823572e2b0de`.
 Stage 8.8 changes the packaging and regression scripts and updates the
 optional Rapier dependency tree. It leaves client and Jolt gameplay code
 unchanged. The SHA-256 values identify the exact tested archives. Rebuild

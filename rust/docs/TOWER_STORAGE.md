@@ -67,7 +67,7 @@ These are single uncaptured runs except for the median of 32 brush edits.
 The scene drains each impact synchronously to align the recordings. The
 first impact includes cold effects. The Mac used Metal for recording and
 headless Godot 4.8 for repeats. The Galaxy A16 SM-A166B used Godot 4.7.1
-and Vulkan throughout. Both builds started from `dc548785` with these changes.
+and Vulkan throughout. Both builds started from `d7d4a5b6d` with these changes.
 
 | Milliseconds | Mac dense | Mac shared | A16 dense | A16 shared |
 |---|---:|---:|---:|---:|

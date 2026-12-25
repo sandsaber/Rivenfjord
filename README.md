@@ -13,6 +13,11 @@ splits destructible objects into fragments. Use `voxel-core` directly in
 a Rust application or load `voxel-gdext` in **Godot 4.7+** to work with
 scenes, rendering and rigid bodies.
 
+The [mine guide](doc/source/mine.md) covers ore extraction, cave-ins,
+streamed terrain and flooding between floors. It distinguishes engine
+defaults from scene options. The [research register](research/ADOPTION.md)
+links each experiment to its implementation and remaining checks.
+
 ## Run without Godot
 
 From the repository root, run the [server example](rust/voxel-core/examples/headless_server.rs)

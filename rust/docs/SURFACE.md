@@ -4,7 +4,7 @@
 
 **Rebuilding a cut surface got faster on both devices. Tuning stops
 at this checkpoint.** The Galaxy A16 still misses the frame p99 target and response
-varies between waves. The reference is `12d45279`. The new libraries
+varies between waves. The reference is `9a75f7f1b`. The new libraries
 were built with the source changes in the working tree. Their embedded
 revision still names the reference. The data file identifies each binary
 by its SHA-256 digest.

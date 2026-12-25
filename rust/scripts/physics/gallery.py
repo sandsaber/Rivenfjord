@@ -78,7 +78,7 @@ def receive(conn, folder, trial, film, trials=TRIALS, frames=360, timeout=100, *
 
 
 def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKAGE, options=OPTIONS, check=validate,
-        *, profile=None, interrupt=False, quit_after=650, timeout=100, rendered=False, receiver=None):
+        *, profile=None, interrupt=False, quit_after=650, timeout=100, rendered=False, receiver=None, realtime=False):
     folder = args.output/trial
     folder.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, socket.socket() as listener:
@@ -99,10 +99,11 @@ def run(args, trial, trials=TRIALS, frames=360, installer=install, package=PACKA
                 shutil.copytree(rockfall.ROOT/"demo", demo, ignore=shutil.ignore_patterns(".godot", "*.uid", "*.import"))
                 installer(demo)
                 with (folder/"godot.log").open("w") as log:
-                    proc = subprocess.Popen(["bash", "start.sh", "--disable-vsync" if args.film or rendered else "--headless",
+                    display = [] if realtime else ["--disable-vsync" if args.film or rendered else "--headless"]
+                    proc = subprocess.Popen(["bash", "start.sh", *display,
                                              "--resolution", "1280x720",
                                              *(["--quit-after", str(quit_after)] if quit_after else []),
-                                             *rockfall.ENGINE,
+                                             *([] if realtime else rockfall.ENGINE),
                                              "--", *options], cwd=demo, stdout=log, stderr=subprocess.STDOUT,
                                             env=dict(os.environ, HOME=str(profile or work), GODOT=args.godot,
                                                      RV_GALLERY_PORT=str(port),

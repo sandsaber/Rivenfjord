@@ -19,7 +19,7 @@ records the migration decisions and the measurements behind them.
 |---|---|---|
 | 2026-07-03 to 2026-07-06 | Phase 0 pilot | Regular-cell Transvoxel geometry matched the C++ fixtures. Rust met the pilot performance target and produced mobile cross-builds. |
 | 2026-08-03 | M1–M4 migration review | The Rust runtime replaced the C++ module. The review recorded workspace tests, lint and formatting checks, a release build, Godot 4.7 loading and an Android arm64 cross-build. API coverage was still partial. |
-| 2026-12-13 | [Terrain and demo merge](https://github.com/sandsaber/Rivenfjord/commit/885a3ee10cd970d5c47dd5bcdaad77b9e1f9ae57) | The engine supports live mesh grid changes, clipbox and octree streaming, and persistent instance layers in memory. The [Linux demo](rust/demo/README.md) exercises the seeded fjord generator, terrain edits, collision and saves. |
+| 2026-12-13 | [Terrain and demo merge](https://github.com/sandsaber/Rivenfjord/commit/f41cc597e232d1914e9b007e47ad3ac9a1016bb2) | The engine supports live mesh grid changes, clipbox and octree streaming, and persistent instance layers in memory. The [Linux demo](rust/demo/README.md) exercises the seeded fjord generator, terrain edits, collision and saves. |
 
 The migration review counted registered classes and tests. Neither count
 establishes compatibility. Today the [manifest](rust/voxel-gdext/api/port_status.json)

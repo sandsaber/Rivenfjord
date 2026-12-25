@@ -6,6 +6,12 @@ stream around the player on `high`, four on `medium` and `low`. A seed
 of 731 keeps the trail, cave mouths and building site in the same places on
 each visit.
 
+## Comparing updates
+
+See the [mine guide](../../doc/source/mine.md#compare-update-policies)
+for the shared `--reference-updates` switch and the [Stage A replay](../../research/stage-a/README.md)
+for scaled tile collision and stacked water on three devices.
+
 ## Abandoned mine
 
 From `rust/`, run `bash demo/start.sh res://mine/mine.tscn`. This expedition
@@ -112,6 +118,59 @@ on a hardware renderer. The lab checks the actual GPU prefix against
 a dense reference before timing. Use `--film` in a fresh directory
 for the full, partial and adaptive captures.
 
+### Haul Road
+
+From `rust/`, run `bash demo/start.sh res://mine/haul.tscn`. The cart
+starts automatically. Press Space before the first cut to keep the roof
+intact or pass `-- --intact` at launch. R restarts and Esc exits.
+The [B3 study](../../research/mine-haul/README.md) uses the same scene
+logic with a fixed clock and separate timing and capture passes.
+
+### Rift
+
+From `rust/`, run `bash demo/start.sh res://mine/cave.tscn`. Press Space to
+open the shaft, B to plug it, then Space to flood the chamber. Use the
+arrow keys to leave and revisit the shaft. See the [interactive controls](../../doc/source/mine.md#rift)
+and [B1 measurements](../../research/cave-water/README.md). Rift and
+Underflow have separate saves.
+
+The [B2 pilot](../../research/rift-eviction/README.md) runs Rift with a
+native Jolt server, a delayed controller and a late observer. It uses
+a disposable output directory. With the release extension in `demo/bin`,
+run these commands from `rust/` for the one-client version. The driver
+deliberately kills two child servers after checkpoint publication.
+
+```bash
+cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bin rift_server
+python3 scripts/physics/eviction_lab.py "$(mktemp -d)/run"
+```
+
+### Underflow
+
+Run `bash demo/start.sh res://mine/levels.tscn` from `rust/`.
+In the cutaway, click or tap the top floor twice at the same spot.
+One hit removes half a metre of rock. The second cuts through.
+Open the middle floor farther along the gallery and watch water
+travel to the next shaft. The bottom slab stays intact.
+
+Press 1, 2 or 3 to enter a gallery. Use WASD, the mouse and left click
+to move, look and strike. Tab returns to the cutaway. F5 saves the
+world and Escape saves before leaving. The scene also saves every
+five simulation seconds to `user://underflow`. It keeps its own save
+separate from Deep Shift.
+
+The [comparison](../../research/mine-levels/README.md) uses a disposable
+profile and checks a process restart before the first water lands.
+
+The [contact restart](../../research/mine-rejoin/README.md) uses
+a standalone Rust Jolt server and read-only physics views. From `rust/`,
+build `cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bin mine_server`.
+With the release extension in `demo/bin`, run
+`python3 scripts/physics/rejoin_lab.py "$(mktemp -d)/mine"` for a single
+Mac client. The driver deliberately kills its own server process after
+a committed collision. The three-client protocol uses local TCP and
+USB forwarding and stays separate from the playable save.
+
 ### Deep Shift
 
 Run `bash demo/start.sh res://mine/shift.tscn` from `rust/`. This separate
@@ -140,6 +199,12 @@ next band. The playable version also warms Jolt shapes in an isolated
 space, retains up to four scenery groups and checks the last two shapes
 for exact reuse. The walk test checks the floor before and after each
 transition.
+
+The [frame pacing lab](../../research/mine-pacing/README.md) uses real
+time and a separate process per walk. It measures the game surface
+on Android and attaches a test-only Metal observer on Mac. Run
+`python3 scripts/physics/present_lab.py "$(mktemp -d)/MacTiming"`
+from `rust/` for the four Mac controls. Keep the output private.
 
 The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
 profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`

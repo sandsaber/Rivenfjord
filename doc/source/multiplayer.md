@@ -9,6 +9,46 @@ A [standalone Rust host](setup/standalone.md) can use `ReplicationServer`
 and `ReplicationClient` directly. They handle block snapshots. The example
 uses two in-process recipients. A networked game supplies the transport.
 
+## Mine contact recovery
+
+The [mine server experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-rejoin/README.md)
+runs a separate Rust Jolt process with one controller and two observers.
+The [interactive Underflow scene](mine.md) uses its own local save.
+
+The test driver stops the server after it saves a stone hitting a beam,
+before it acknowledges the cut. Reloading poses alone reproduced the
+impact frame but changed the next step. The replacement server instead
+replays from a contact-free checkpoint, compares the complete impact
+state and keeps the solver that produced the match.
+
+The Mac controller retried its pending cut once without duplicating
+debris. It and both Android observers resumed at tick 230 after tick
+229. All 481 world payloads per client matched the uninterrupted run.
+This test uses two scripted cuts, a resident map, a single-threaded
+server and acknowledgements from every client on local TCP.
+
+## Rift recovery during eviction
+
+The separate [Rift pilot](https://github.com/sandsaber/Rivenfjord/blob/master/research/rift-eviction/README.md)
+runs the [cave](mine.md#rift) on a native Rust server. The first
+checkpoint records a stone hitting a beam as the last viewers leave.
+The server releases the Jolt world and the hydraulic graph. While the
+region is absent, clients receive a clock and command acknowledgements.
+The server reconstructs the missing steps before sending a full view
+to returning players and a new observer.
+
+The second checkpoint records the closed shaft before the controller
+receives its acknowledgement. On both reconnects, the server validates
+the world, previous connection epoch, cursor and pending command.
+A retry of an accepted operation returns the saved acknowledgement.
+A third operation opens the shaft again.
+
+This experiment assumes three fixed commands, a trusted local transport
+and one simulation owner. The single-player Rift save and live castle
+protocol remain separate. The test stops the process after a complete
+write. It does not cover a damaged disk, free-form inputs, crossing
+between two active regions or a wide-area network.
+
 ## Live castle
 
 Mac and Galaxy A16 can join before the collapse or after a restart.

@@ -2,9 +2,9 @@
 
 20 December 2026 · Apple M5 Pro · 18 hardware threads · 64 GiB · macOS arm64 · Godot 4.8 stable · Rust 1.96.1
 
-The review covers 74 commits from `3ad7bca4` to `fe8dc618`. The fixes and
-localizations were committed as [d7a1a057](https://github.com/sandsaber/Rivenfjord/commit/d7a1a0570847c9b876fc47c5fff2f9d9eecb7792).
-The test builds embedded `fe8dc618` because the changes were still in the
+The review covers 74 commits from `a15b451a5` to `1d568cade`. The fixes and
+localizations were committed as [dfb9e8457](https://github.com/sandsaber/Rivenfjord/commit/dfb9e8457ff6624053083fb89537e75eb001ecd5).
+The test builds embedded `1d568cade` because the changes were still in the
 working tree during measurement. Save and recovery checks used fresh worlds.
 
 ## Findings and checks

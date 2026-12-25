@@ -46,7 +46,7 @@ open door and furnishings. Older builds cannot load a layout 3 district.
 
 ## Checks on 21 December 2026
 
-The release extension was built from `6ae8a62a` with demo changes in
+The release extension was built from `1c0da5619` with demo changes in
 the working tree. Godot 4.8 on Apple M5 Pro ran both Jolt and Godot
 Physics. The fixed-step fixtures checked the five climbs, hollow voxel
 fields, a desk cut and a masonry breach through restore, the seeded
@@ -66,7 +66,7 @@ Both engines passed the normal uncapped checkpoint and world damage
 commands. With an extra `--max-fps 60`, the checkpoint probe could
 submit an additional stroke. In the capped Godot Physics yard run the
 watered post also lost material, and the drop did not always cut the
-ground. These failures reproduced with the previous demo at `6ae8a62a`.
+ground. These failures reproduced with the previous demo at `1c0da5619`.
 They remain open. The Android and Linux packages were not tested.
 
 ## Reproduce

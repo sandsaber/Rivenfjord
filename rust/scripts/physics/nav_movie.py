@@ -125,9 +125,9 @@ def render(root,movie,table):
     encode(movie,gallery(root,table))
 
 
-def encode(movie,frames):
+def encode(movie,frames, *, fps=FPS):
     cmd = ["ffmpeg","-v","error","-n","-f","rawvideo","-pix_fmt","rgb24","-s","1920x1080",
-           "-framerate",str(FPS),"-i","-","-c:v","libx264","-crf","17","-pix_fmt","yuv420p",
+           "-framerate",str(fps),"-i","-","-c:v","libx264","-crf","17","-pix_fmt","yuv420p",
            "-movflags","+faststart",str(movie)]
     with subprocess.Popen(cmd,stdin=subprocess.PIPE) as encoder:
         for image,copies in frames:

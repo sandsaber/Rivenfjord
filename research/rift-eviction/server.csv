@@ -1,0 +1,3 @@
+tick,signal,checkpoint_bytes,save_and_drop_us,startup_replay_us,return_with_audit_us
+112,9,209456,9166,7634,34937
+211,9,210912,8757,12248,

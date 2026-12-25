@@ -1,0 +1,6 @@
+device,first_tick,receipts,lost_tick,resumed_tick,pending,disconnect_to_packet_us,final_epoch
+Mac,0,349,111,124,1,1055850,3
+Mac,0,349,210,211,2,481790,3
+A16,0,361,111,112,0,577356,3
+A16,0,361,210,211,0,477016,3
+S26,156,205,210,211,0,481011,3

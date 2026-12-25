@@ -175,6 +175,18 @@ impl Checkpoint {
         read(path, MAGIC)
     }
 
+    /// Verify a bounded replay without replacing its live solver or contact cache.
+    /// The caller reconstructs the game payload independently from the base and inputs.
+    pub fn verify_replay(&self, server: &Server, district: &Value) -> Result<()> {
+        if self.compact
+            || self.tick != server.tick
+            || serde_json::to_vec(self)? != serde_json::to_vec(&server.checkpoint(district)?)?
+        {
+            return Err("replayed Jolt checkpoint diverged".into());
+        }
+        Ok(())
+    }
+
     pub fn district(&self) -> &Value {
         &self.district
     }

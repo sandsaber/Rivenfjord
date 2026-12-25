@@ -16,6 +16,7 @@ mod blocky_types;
 // builds.
 #[cfg(test)]
 mod build_git;
+mod cave;
 mod crowd_grid;
 mod debris_budget;
 mod debug_draw;
@@ -35,6 +36,7 @@ mod instancer_body;
 mod lod_terrain;
 mod mesh_sdf;
 mod meshers;
+mod mine_levels;
 mod mine_stream;
 mod modifiers;
 mod multipass;

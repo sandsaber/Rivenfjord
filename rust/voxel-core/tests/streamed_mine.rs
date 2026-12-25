@@ -182,3 +182,26 @@ fn pending_work_never_changes_a_save_or_blocks_destruction() {
         assert_eq!(m.snapshot(), before);
     }
 }
+
+#[test]
+fn incremental_bed_matches_full_reconstruction_after_each_cut() {
+    let mut mine = Mine::default();
+    mine.focus(0, true).unwrap();
+    // Above the water grid, across a seam, then through the reservoir.
+    for (tick, (lo, hi)) in [
+        ([6, 2, 31], [10, 7, 33]),
+        ([6, 1, 31], [10, 7, 33]),
+        ([5, 1, 15], [11, 7, 17]),
+        ([15, 1, 36], [17, 8, 44]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(mine.dig(lo, hi).unwrap() > 0);
+        assert_eq!(mine.dig(lo, hi), Some(0));
+        // Restore rechecks every bed value against the authoritative cut set.
+        let mut rebuilt = Mine::restore(&mine.snapshot().unwrap()).unwrap();
+        assert_eq!(mine.advance(tick as u32), rebuilt.advance(tick as u32));
+        assert_eq!(mine.surface(), rebuilt.surface());
+    }
+}

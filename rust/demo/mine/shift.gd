@@ -23,8 +23,9 @@ var failed := false
 var clock := 0
 var last := PackedInt64Array()
 var manual := false
-var prefetch_enabled := true
-var early_activation := true
+var updates := preload("res://mine/update_policy.gd").new()
+var prefetch_enabled := updates.prefetch
+var early_activation := updates.warm_shapes
 const SCENERY_LIMIT := 4
 var scenery := {}
 var reused := 0
@@ -187,18 +188,19 @@ func _rebuild(id: int) -> bool:
 	cells.create(18,18,18)
 	if not cells.set_channel_from_byte_array(COLOR,bytes):
 		return false
-	var pair := mesher.build_mesh_with_collision(cells)
+	# Check the halo before building a collider. An immediate reversal
+	# can reuse the cooked shape without constructing a replacement.
+	var pair: Dictionary
+	if last_shapes.has(id) and last_shapes[id].bytes==bytes:
+		pair = {"mesh":mesher.build_mesh(cells,[],{}), "shape":last_shapes[id].shape}
+		shape_hits += 1
+	else:
+		pair = mesher.build_mesh_with_collision(cells)
 	if not pair.get("mesh") or not pair.get("shape"):
 		return false
 	body.set_meta("cells",cells)
 	body.get_child(0).mesh = pair.mesh
-	# Reversing immediately can outrun prediction. Only reuse a cooked
-	# shape when all cells, including the halo, still match.
-	if last_shapes.has(id) and last_shapes[id].bytes==bytes:
-		body.get_child(1).shape = last_shapes[id].shape
-		shape_hits += 1
-	else:
-		body.get_child(1).shape = pair.shape
+	body.get_child(1).shape = pair.shape
 	rebuilt += 1
 	return true
 

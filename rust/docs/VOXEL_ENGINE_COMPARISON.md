@@ -8,7 +8,7 @@ fails when the last load path is cut.
 
 ## Scope and evidence
 
-This review compares [Rivenfjord f7a59eb3](https://github.com/sandsaber/Rivenfjord/tree/f7a59eb3ec36a788aec04c9740763c050188a2c2),
+This review compares [Rivenfjord cc46e718f](https://github.com/sandsaber/Rivenfjord/tree/cc46e718f4a1cc9b3ec669887cadb941e1f61f91),
 [Joakim Carlsson's Voxel 8500a96e](https://github.com/JoakimCarlsson/voxel/tree/8500a96e016086ecbcad718634e0a88721506d93) and
 [Migael Strydom's VoxelPhase 833d9a66](https://github.com/migaelstrydom/VoxelPhase/tree/833d9a66bcf52e034a410596d367cc519d2972df). External code links pin
 the inspected revisions. Only Rivenfjord ran here. The other engines'

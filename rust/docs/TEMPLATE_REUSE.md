@@ -46,7 +46,7 @@ disk access and can require a mesh readback on a rendered device.
 
 ## Matched trials
 
-Start from `f4c41afa`. All native libraries for the follow-up were
+Start from `de35fcc5d`. All native libraries for the follow-up were
 built from the modified tree before commit and report that base revision.
 The Android build used NDK 28.2, Godot 4.7.1, the release template,
 Jolt, the low profile and a 2340 × 1080 viewport. The Mac used 3456 × 2168

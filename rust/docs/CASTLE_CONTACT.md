@@ -2,7 +2,7 @@
 
 [Stage 1](DESTRUCTION_PLAN.md#1-terrain-masonry-and-handoff-geometry) covers
 a footing, its terrain and its immediate neighbours. The geometry and
-fixtures are in `07e903b0`. The [older investigation](CASTLE_MOTION.md)
+fixtures are in `a6b1c9713`. The [older investigation](CASTLE_MOTION.md)
 records the original 1.977 m upward step. Its camera left some ground
 collision outside the active region, so that recording cannot serve as a
 controlled timing baseline.
@@ -10,8 +10,8 @@ controlled timing baseline.
 ## Setup
 
 The measurements below used a local release build of `voxel-gdext` with
-the stage 1 changes on `5bbaf5a2` before committing. The embedded revision
-was `5bbaf5a21800eaee50bfdfe41457d608fccf9017`. The macOS library's SHA-256
+the stage 1 changes on `cc159cb50` before committing. The embedded revision
+was `cc159cb508aa191a307aa1253f318b619377a5ae`. The macOS library's SHA-256
 was `d66584d776aa33c22735bc7645f7464f002b49d46053cc11f36ad415e5928d47`.
 The two demo copies shared that library, the medium profile and the
 same authored layout. The source copy reported
@@ -143,7 +143,7 @@ passed. Each backend passed 16 demo scenarios. Both Jolt rockfall runs
 passed. ThreadSanitizer and the dependency advisory audit were skipped.
 
 After committing the implementation, a fresh release build reported
-`07e903b00bdce222d0a306bd0ace1a9fb63effbd`. The two live ground tests
+`a6b1c9713c045ed149d6a1fa01a72389c0ab96fa`. The two live ground tests
 and eight additional long runs (footing, tower, bridge and ten supports
 on each backend) passed. These checks are independent of the matrix
 above. The next documentation commit changes no runtime code.

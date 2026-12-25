@@ -6,12 +6,12 @@ which enables `VoxelGeneratorScript` and `VoxelStreamScript`.
 
 Of 73 classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2),
 the [compatibility report](../status.md#api-compatibility) lists 61 complete,
-5 partial and 7 deferred. This build registers 92 classes,
-including 25 Rivenfjord extensions.
+5 partial and 7 deferred. This build registers 94 classes,
+including 27 Rivenfjord extensions.
 
 ## Find a class
 
-- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenMineStream`](#rivenminestream), [`RivenWetDeck`](#rivenwetdeck), [`RivenHybridRoom`](#rivenhybridroom), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
+- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenCaveWater`](#rivencavewater), [`RivenMineLevels`](#rivenminelevels), [`RivenMineStream`](#rivenminestream), [`RivenWetDeck`](#rivenwetdeck), [`RivenHybridRoom`](#rivenhybridroom), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
 - **Terrains** [`VoxelTerrain`](#voxelterrain), [`VoxelLodTerrain`](#voxellodterrain), [`VoxelViewer`](#voxelviewer), [`VoxelNode`](#voxelnode), [`VoxelEngine`](#voxelengine), [`VoxelTerrainReplicator`](#voxelterrainreplicator)
 - **Generators** [`VoxelGenerator`](#voxelgenerator), [`VoxelGeneratorFlat`](#voxelgeneratorflat), [`VoxelGeneratorFjord`](#voxelgeneratorfjord), [`VoxelGeneratorWaves`](#voxelgeneratorwaves), [`VoxelGeneratorNoise2D`](#voxelgeneratornoise2d), [`VoxelGeneratorNoise`](#voxelgeneratornoise), [`VoxelGeneratorImage`](#voxelgeneratorimage), [`VoxelGeneratorHeightmap`](#voxelgeneratorheightmap), [`VoxelGeneratorGraph`](#voxelgeneratorgraph), [`VoxelGraphFunction`](#voxelgraphfunction), [`VoxelGeneratorMultipass`](#voxelgeneratormultipass), [`FastNoise2`](#fastnoise2), [`ZN_FastNoiseLite`](#zn_fastnoiselite), [`ZN_FastNoiseLiteGradient`](#zn_fastnoiselitegradient), [`ZN_SpotNoise`](#zn_spotnoise), [`NoisePattern2D`](#noisepattern2d)
 - **Meshers** [`VoxelMesher`](#voxelmesher), [`VoxelMesherTransvoxel`](#voxelmeshertransvoxel), [`VoxelMesherCubes`](#voxelmeshercubes), [`VoxelMesherBlocky`](#voxelmesherblocky)
@@ -122,6 +122,44 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `worker_stats() -> Dictionary`
 
 
+### RivenCaveWater
+
+Inherits `RefCounted`. **Rivenfjord extension**.
+
+Simulates water in editable voxel cavities and exports padded rock pages.
+
+**Methods**
+
+- `advance(expected: int) -> int`
+- `columns(start: int, end: int) -> PackedFloat32Array`
+- `configure(size: Vector3i, cells: PackedInt32Array) -> bool`
+- `dimensions() -> Vector3i`
+- `edit(lo: Vector3i, hi: Vector3i, rock: bool) -> int`
+- `measure(lo: Vector3i, hi: Vector3i) -> PackedInt64Array`
+- `page(id: int) -> PackedByteArray`
+- `region(cell: Vector3i) -> int`
+- `regions() -> int`
+- `restore(bytes: PackedByteArray) -> int`
+- `snapshot() -> PackedByteArray`
+
+
+### RivenMineLevels
+
+Inherits `RefCounted`. **Rivenfjord extension**.
+
+Transfers water between stacked galleries through holes cut in two-layer rock floors.
+
+**Methods**
+
+- `advance(expected: int, reference: bool) -> PackedInt64Array`
+- `parcels() -> PackedInt64Array`
+- `restore(bytes: PackedByteArray) -> int`
+- `slab(level: int) -> PackedByteArray`
+- `snapshot() -> PackedByteArray`
+- `strike(level: int, cell: Vector2i, size: Vector2i) -> int`
+- `water_surface(level: int) -> PackedFloat32Array`
+
+
 ### RivenMineStream
 
 Inherits `RefCounted`. **Rivenfjord extension**.
@@ -133,6 +171,7 @@ Streams mine chunks and restores cuts, roof motion and water from a common check
 - `advance(expected: int) -> PackedInt64Array`
 - `claim_page(id: int, ticket: int) -> bool`
 - `dig(lo: Vector3i, hi: Vector3i) -> int`
+- `dig_tracked(lo: Vector3i, hi: Vector3i, policy: int) -> int`
 - `dirty_pages() -> int`
 - `focus(z: int, all: bool) -> PackedInt32Array`
 - `page(id: int) -> PackedByteArray`
@@ -1916,7 +1955,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 - `_set_opaque_material(material: Material)`
 - `_set_transparent_material(material: Material)`
 - `build_mesh(voxel_buffer: VoxelBuffer, materials: Array, additional_data: Dictionary) -> Mesh`
-- `build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`
+- `build_mesh_with_collision(voxel_buffer: VoxelBuffer, collision_pitch: float) -> Dictionary`
 - `build_vertex_count(buffer: VoxelBuffer) -> int`
 - `color_channel_index() -> int`
 - `generate_mesh_from_image(image: Image, voxel_size: float) -> Mesh`
@@ -1952,7 +1991,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 
 **Rivenfjord additions**
 
-`build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `set_packed_face_masks(enabled: bool)`, `color_channel`, `greedy`
+`build_mesh_with_collision(voxel_buffer: VoxelBuffer, collision_pitch: float) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `set_packed_face_masks(enabled: bool)`, `color_channel`, `greedy`
 
 
 ### VoxelMesherBlocky

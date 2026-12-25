@@ -16,19 +16,19 @@ Ryzen AI Max+ 395, Radeon 8060S, Mesa 26.3.2 RADV, Linux 7.3.9, Godot
 `powersave`. Every trial ran in a new process on a private headless
 gamescope with a private data folder, 1920 × 1080 in Smooth mode, two
 seconds of warm-up, through `scripts/benchmark-coast.py --watch-amdgpu`.
-The build is `a3a0e292`: demo SHA-256
+The build is `2afef62dd`: demo SHA-256
 `f6d5c8f1f821eec61a3b5e36d11ba8b89d9a9b6f678b01af791e6808c87b04f6`,
 native library SHA-256
 `983255eff1d16989d37d17b134b9b1c82f18d2c44908cf5fb539ed92104616a1`, in
 every trial. The day is 19 December 2026, from 14:39 to 16:02 EET.
 
 The five endurance trials that the reset left ran on 20 December 2026,
-from 01:21 to 02:25 EET, on the tree of `9d0b167d`: demo SHA-256
+from 01:21 to 02:25 EET, on the tree of `0e5dfbffc`: demo SHA-256
 `f8ff16975582159e8ab927080336ad124adb75e1cecabee1fad57c834681997a`,
-which is the demo of `850e8037`, and native library SHA-256
+which is the demo of `b1c6f6ef9`, and native library SHA-256
 `153b7264e45d2267eae66a3eae7cb2854879802c6a88bc210717ebf7d649e900`,
 built on 19 December at 22:46. The core and the binding of that library
-are those of `1990e2f9`; `850e8037` differs from them by the refusal of a
+are those of `70a05dada`; `b1c6f6ef9` differs from them by the refusal of a
 `.vox` file whose root has id −1, which the workload does not reach. Each
 of the five was launched with the desktop locked and a one-minute load
 average of 1.5 or less.
@@ -44,7 +44,7 @@ so does the first record of its trace.
   of without-then-with. The report of the checkout's meter counts the
   frames over 16.67 ms only, which at a cap of 60 is half of the frames;
   this lane ran on a copy of the demo whose meter counts the frames over
-  18 and 25 ms as well. The copy is the checkout of `a3a0e292` with
+  18 and 25 ms as well. The copy is the checkout of `2afef62dd` with
   `capped/meter.patch` applied, five lines of `tools/coast_bench_metrics.gd`
   that add the two counters and nothing else; applied to the checkout,
   the patch gives the demo hash of these reports,
@@ -185,7 +185,7 @@ the three before the reset it was at 63 °C and 66 to 67%.
 | `host.csv` | One row a second inside each trial: the load average, the busy cores of the machine, of the trial and of the rest, and whether a Godot of another session existed. No name of another program is in it. The rows of 20 December come from other readings than those of 19 December, as the protocol says. |
 | `uncapped/measurements.zip` | 22 trials: report, console log, trace and GPU readings. The three under `replaced/` are the first batch of `save`, whose second trial with the limit another session's Godot stopped; the batch was run again, and the workload's four trials without the limit and two with it are both batches. The two stopped attempts are under `stopped/`, without a report. |
 | `capped/measurements.zip` | 20 trials of the capped lane, on the copy of the demo. |
-| `capped/meter.patch` | The whole difference of that copy from the checkout of `a3a0e292`: a unified diff of `tools/coast_bench_metrics.gd` that adds two counters, the frames over 18 and 25 ms. |
+| `capped/meter.patch` | The whole difference of that copy from the checkout of `2afef62dd`: a unified diff of `tools/coast_bench_metrics.gd` that adds two counters, the frames over 18 and 25 ms. |
 | `endurance/measurements.zip` | Eight completed trials with the verdict of `endurance-growth.py` beside each report, and the stopped trial. The verdicts are also beside the archive. |
 
 ## What the workers paid
@@ -245,7 +245,7 @@ print(digest.hexdigest())
 EOF
 ```
 
-On the checkout of `a3a0e292` the copy sums to
+On the checkout of `2afef62dd` the copy sums to
 `e4b49b6700ab35ebe8af33bf39f0936775dd7dc33407a19119875b33aba060db`; on
 another build the patch may not apply, and a trial says so by its hash.
 

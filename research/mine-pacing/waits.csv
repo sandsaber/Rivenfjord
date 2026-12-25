@@ -1,0 +1,35 @@
+mode,event,count,median_us,p95_us,max_us
+native,QueuePresentKHR,292,1370,1913,2811
+native,AcquireNextImageKHR,292,250,351,507
+native,swappy_present,291,17110,28050,31519
+native,wait_until_per_present,291,15259,26833,29312
+native,gpu_completion,291,15885,21202,24534
+native,Swappy: GPU frame time,291,23015,25905,29956
+native,Swappy: CPU frame time,292,5602,7075,24117
+off,QueuePresentKHR,293,1350,1717,2282
+off,AcquireNextImageKHR,292,240,270,562
+off,swappy_present,292,16972,29675,35956
+off,wait_until_per_present,292,15230,27879,34602
+off,gpu_completion,292,14792,21976,24812
+off,Swappy: GPU frame time,292,23107,26013,27944
+off,Swappy: CPU frame time,292,5528,7028,22189
+half,AcquireNextImageKHR,406,212,304,429
+half,swappy_present,406,13817,21390,27432
+half,wait_until_per_present,406,12728,20009,25445
+half,QueuePresentKHR,406,1131,1487,2148
+half,Swappy: GPU frame time,405,16215,17718,19138
+half,gpu_completion,404,9174,14198,17380
+half,Swappy: CPU frame time,404,4776,7695,20332
+repeat,QueuePresentKHR,293,1343,1683,2043
+repeat,AcquireNextImageKHR,293,249,339,384
+repeat,swappy_present,292,17124,29227,34337
+repeat,wait_until_per_present,292,15362,27516,32663
+repeat,Swappy: GPU frame time,292,22986,25964,28220
+repeat,gpu_completion,293,15634,21595,25623
+repeat,Swappy: CPU frame time,293,5512,7257,18246
+raw_native,AcquireNextImageKHR,295,242,323,1283
+raw_native,QueuePresentKHR,294,17577,21251,24337
+raw_native,gpu_completion,294,22516,25389,27017
+raw_off,AcquireNextImageKHR,295,215,287,806
+raw_off,QueuePresentKHR,294,18144,21427,23289
+raw_off,gpu_completion,294,22650,25340,26652

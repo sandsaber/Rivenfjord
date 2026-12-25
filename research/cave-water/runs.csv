@@ -1,0 +1,7 @@
+device,mode,ticks,median_two_steps_us,p95_two_steps_us,interval_p95_us,boundary_p95_us,peak_pages,evictions,rss_samples,sampled_peak_rss_kib
+Mac,resident,600,102.0,119,7380,7034,6,0,14,479792
+Mac,stream,600,100.0,118,7103,7021,4,10,9,300288
+A16,resident,600,613.0,1014,25690,26958,6,0,46,371560
+A16,stream,600,595.0,1024,26266,28067,4,10,26,328032
+S26,resident,600,363.0,650,8785,9320,6,0,25,391276
+S26,stream,600,355.0,537,11384,19800,4,10,14,339572
