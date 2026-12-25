@@ -15,6 +15,8 @@ The [prefetch test](mine-prefetch/README.md) times the same route with
 one Rust worker and up to two detached chunks.
 The [activation study](mine-activation/README.md) separates the cost of
 terrain shapes, static fixtures and lights as each chunk enters the scene.
+The [frame pacing study](mine-pacing/README.md) compares actual presentation
+times, GPU waits and VSync readback on the first-person route.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

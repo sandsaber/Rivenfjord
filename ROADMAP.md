@@ -349,7 +349,10 @@ the scene. S26 Ultra had fewer slow crossings.
 [Early activation](research/mine-activation/README.md) warms Jolt shapes
 outside the playable world and reuses stationary scenery. On Galaxy A16,
 crossing work fell by 41% while the interval p95 stayed near 33.5 ms.
-Measure frame presentation and physics pacing on a sustained walk next.
+The [presentation study](research/mine-pacing/README.md) measured
+43.00 fps during a walk on the 90 Hz A16. Half-scale 3D reached
+59.70 fps. Keep Swappy and the current quality settings. Test intermediate
+scales and visual quality before choosing a mobile rendering policy.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)

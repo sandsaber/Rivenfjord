@@ -141,6 +141,12 @@ space, retains up to four scenery groups and checks the last two shapes
 for exact reuse. The walk test checks the floor before and after each
 transition.
 
+The [frame pacing lab](../../research/mine-pacing/README.md) uses real
+time and a separate process per walk. It measures the game surface
+on Android and attaches a test-only Metal observer on Mac. Run
+`python3 scripts/physics/present_lab.py "$(mktemp -d)/MacTiming"`
+from `rust/` for the four Mac controls. Keep the output private.
+
 The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
 profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`
 after building the extension. It deliberately kills two test processes

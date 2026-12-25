@@ -50,8 +50,9 @@ terrain, two guided spans and a live water field after process loss.
 The [prefetch run](../../research/mine-prefetch/README.md) reduced work
 at chunk boundaries and retained synchronous fallback.
 [Chunk activation](../../research/mine-activation/README.md) warms shapes
-in a separate physics space and reuses stationary scenery. A16 display
-pacing still needs a first-person test. Continuous rigid
+in a separate physics space and reuses stationary scenery. The
+[first-person pacing test](../../research/mine-pacing/README.md) found
+a large A16 response to 3D render scale. Continuous rigid
 motion in the combined experiment and live server rejoin remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
