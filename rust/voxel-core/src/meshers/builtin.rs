@@ -37,6 +37,28 @@ thread_local! {
     static TRANSVOXEL_SAMPLE_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only switch of the early-out on an empty regular mesh. While it
+    /// is set, the six transition passes run on an empty regular mesh, as
+    /// they did before the early-out.
+    static TRANSITIONS_ON_EMPTY_REGULAR_MESH: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Tests only: whether the six transition passes run on an empty regular
+/// mesh, the path before the early-out.
+#[cfg(test)]
+fn force_transitions_on_empty_regular_mesh(enabled: bool) {
+    TRANSITIONS_ON_EMPTY_REGULAR_MESH.with(|switch| switch.set(enabled));
+}
+
+/// Tests only: a cache no block was built through, as a thread of the mesher
+/// starts with one.
+#[cfg(test)]
+fn reset_transvoxel_cache() {
+    TRANSVOXEL_CACHE.with(|cache| *cache.borrow_mut() = Cache::default());
+}
+
 /// Resolved, depth-dispatched SDF sampler over a materialised [`ChannelData`].
 ///
 /// This is the **fallback adapter** used when a monomorphized typed input
@@ -133,6 +155,10 @@ impl<'a> RegularMesherInput for VoxelBufferTransvoxelInput<'a> {
         self.size
     }
 
+    /// The transition passes read their early-out samples through this
+    /// adapter, nine per cell. Inlined, the read is the slice index and the
+    /// decode of its depth, and not a call a cell waits on.
+    #[inline]
     fn sample_f32(&self, data_index: usize) -> f32 {
         #[cfg(test)]
         TRANSVOXEL_SAMPLE_COUNT.with(|samples| samples.set(samples.get() + 1));
@@ -154,6 +180,26 @@ fn checked_regular_collision_prefix_ends(
         i32::try_from(vertex_count).ok()?,
         i32::try_from(index_count).ok()?,
     ))
+}
+
+/// Whether the transition passes are left out because the regular mesh is
+/// empty: no vertex or no index, read before the mesh is simplified, where
+/// the reference returns (`VoxelMesherTransvoxel::build`,
+/// `voxel_mesher_transvoxel.cpp:326-333` at the pinned revision).
+///
+/// The port goes on and emits its empty surface; it leaves out only the six
+/// passes, which would add nothing to it. A regular cell that is not of one
+/// sign always creates a vertex and emits a triangle, so an empty regular
+/// mesh means every cell of the regular grid is of one sign. Every sample a
+/// transition cell reads is a corner of a regular cell, on the plane one
+/// voxel inside a face, so each of its 3 × 3 patches is of one sign too.
+#[inline]
+fn regular_mesh_is_empty(arrays: &MeshArrays) -> bool {
+    let empty = arrays.vertices.is_empty() || arrays.indices.is_empty();
+    // Tests may run the passes on an empty regular mesh all the same.
+    #[cfg(test)]
+    let empty = empty && !TRANSITIONS_ON_EMPTY_REGULAR_MESH.with(|switch| switch.get());
+    empty
 }
 
 /// Per-type SDF sample → float conversion. Mirrors C++ `sdf_as_float` overloads
@@ -418,6 +464,10 @@ impl TransvoxelMesher {
                 );
             }
 
+            // Where the reference returns from an empty regular mesh: before
+            // the simplification, which can empty a mesh that was not empty.
+            let empty_regular_mesh = regular_mesh_is_empty(arrays);
+
             if let Some(settings) = self.mesh_optimization {
                 simplify_regular_mesh(arrays, settings);
             }
@@ -434,7 +484,7 @@ impl TransvoxelMesher {
                 })
                 .flatten();
 
-            if input.lod_hint && self.transitions_enabled {
+            if !empty_regular_mesh && input.lod_hint && self.transitions_enabled {
                 for direction in 0..SIDE_COUNT {
                     build_transition_mesh_with_textures(
                         &transvoxel_input,
@@ -502,9 +552,11 @@ impl VoxelMesher for TransvoxelMesher {
             output.collision_surface.submesh_vertex_end = vertex_end;
             output.collision_surface.submesh_index_end = index_end;
         }
-        // Even an empty transvoxel run produces a surface (zero triangles);
-        // match C++ which always emits the surface and lets the caller drop
-        // empty ones.
+        // An empty run produces a surface with no triangle all the same: the
+        // port emits it where the reference returns without one on an empty
+        // regular mesh (`voxel_mesher_transvoxel.cpp:326-333` at the pinned
+        // revision), and the mesh task takes such an output for empty
+        // (`MesherOutput::is_empty`, `classify_payload` in `mesh_block_task`).
         output
             .surfaces
             .push(Surface::new(SurfaceArrays::Transvoxel(arrays), 0));
@@ -1033,9 +1085,11 @@ mod tests {
         CubesMesher, MeshArrays, TintMode, TransvoxelMesher, TRANSVOXEL_SAMPLE_COUNT,
     };
     use crate::constants::cube_tables::{Side, CORNER_POSITION, SIDE_CORNERS, SIDE_QUAD_TRIANGLES};
-    use crate::math::{Vector2f, Vector3f, Vector3i};
+    use crate::math::{Box3i, Vector2f, Vector3f, Vector3i};
     use crate::meshers::blocky::baked_library::{BakedLibrary, BakedModel};
     use crate::meshers::blocky::SideSurface;
+    use crate::meshers::transvoxel::structures::LodAttrib;
+    use crate::meshers::transvoxel::texturing::TexturingMode;
     use crate::meshers::transvoxel::{MAX_PADDING, MIN_PADDING};
     use crate::meshers::{MesherInput, MesherOutput, SurfaceArrays, VoxelMesher};
     use crate::storage::{ChannelDepth, ChannelId, VoxelBuffer, VoxelFormat};
@@ -1469,6 +1523,915 @@ mod tests {
                 && y < padded_extent
                 && z < padded_extent
         }));
+    }
+
+    // ------------------------------------------------------------------
+    // The transition passes of a block built with `lod_hint`
+    // ------------------------------------------------------------------
+
+    /// Deterministic random values, so that the random blocks of the stream
+    /// are the same in every run and in every build of the crate.
+    struct StreamRandom(u64);
+
+    impl StreamRandom {
+        fn next_u32(&mut self) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 32) as u32
+        }
+
+        /// A value in `0..bound`.
+        fn below(&mut self, bound: u32) -> u32 {
+            self.next_u32() % bound
+        }
+
+        /// A value in `[-1, 1)`.
+        fn signed(&mut self) -> f32 {
+            (self.next_u32() >> 8) as f32 * (2.0 / 16_777_216.0) - 1.0
+        }
+
+        /// A value in `[lo, hi)`.
+        fn between(&mut self, lo: f32, hi: f32) -> f32 {
+            lo + (hi - lo) * (self.signed() + 1.0) * 0.5
+        }
+    }
+
+    /// One block of the stream: its voxels, and what the mesher is given for
+    /// them. `empty_regular_mesh` is the class the block is of: the early-out
+    /// is about a block whose regular mesh has no vertex and no index.
+    struct StreamBlock {
+        name: String,
+        voxels: VoxelBuffer,
+        texturing: TexturingMode,
+        ignore_air: bool,
+        lod_index: u8,
+        edge_clamp_margin: f32,
+        mesh_optimization: Option<(f32, f32)>,
+        collision_hint: bool,
+        empty_regular_mesh: bool,
+    }
+
+    /// What one build of the stream gives: the five arrays, and where the
+    /// collision prefix of the regular mesh ends in them.
+    struct StreamMesh {
+        arrays: MeshArrays,
+        collision: (i32, i32),
+    }
+
+    impl StreamBlock {
+        fn new(name: &str, voxels: VoxelBuffer, empty_regular_mesh: bool) -> Self {
+            Self {
+                name: name.to_string(),
+                voxels,
+                texturing: TexturingMode::None,
+                ignore_air: false,
+                lod_index: 0,
+                edge_clamp_margin: 0.0,
+                mesh_optimization: None,
+                collision_hint: false,
+                empty_regular_mesh,
+            }
+        }
+
+        /// Mesh the block in `mode`, after values that differ from voxel to
+        /// voxel are written into the channels the mode reads.
+        fn textured(
+            mut self,
+            mode: TexturingMode,
+            ignore_air: bool,
+            random: &mut StreamRandom,
+        ) -> Self {
+            write_stream_textures(&mut self.voxels, mode, random);
+            self.texturing = mode;
+            self.ignore_air = ignore_air;
+            self.name.push_str(match (mode, ignore_air) {
+                (TexturingMode::Mixel4S4, true) => "_mixel4_air",
+                (TexturingMode::Mixel4S4, false) => "_mixel4",
+                (TexturingMode::SingleS4, _) => "_single",
+                _ => "_untextured",
+            });
+            self
+        }
+
+        /// Mesh the block in `mode` over its texture channels as they are,
+        /// each of one value.
+        fn textured_of_one_value(mut self, mode: TexturingMode) -> Self {
+            if mode == TexturingMode::SingleS4 {
+                self.voxels
+                    .set_channel_depth(ChannelId::Indices.index(), ChannelDepth::Bit8);
+            }
+            self.texturing = mode;
+            self.name.push_str("_textures_of_one_value");
+            self
+        }
+
+        fn at_lod(mut self, lod_index: u8) -> Self {
+            self.lod_index = lod_index;
+            self.name.push_str(&format!("_lod{lod_index}"));
+            self
+        }
+
+        fn with_margin(mut self, edge_clamp_margin: f32) -> Self {
+            self.edge_clamp_margin = edge_clamp_margin;
+            self.name.push_str("_margin");
+            self
+        }
+
+        fn optimized(mut self, target_ratio: f32, error_threshold: f32) -> Self {
+            self.mesh_optimization = Some((target_ratio, error_threshold));
+            self.name.push_str("_optimized");
+            self
+        }
+
+        fn with_collision(mut self) -> Self {
+            self.collision_hint = true;
+            self.name.push_str("_collision");
+            self
+        }
+    }
+
+    /// Build one block through the mesher's cache of the current thread, with
+    /// the hint of a variable-LOD context when `lod_hint`.
+    fn build_stream_block(block: &StreamBlock, lod_hint: bool) -> StreamMesh {
+        let mut input = MesherInput::new(&block.voxels, Vector3i::zero(), block.lod_index);
+        input.lod_hint = lod_hint;
+        input.collision_hint = block.collision_hint;
+        let mut mesher = TransvoxelMesher::new()
+            .with_edge_clamp_margin(block.edge_clamp_margin)
+            .with_texturing(block.texturing, block.ignore_air);
+        if let Some((target_ratio, error_threshold)) = block.mesh_optimization {
+            mesher = mesher.with_mesh_optimization(target_ratio, error_threshold);
+        }
+        let mut output = MesherOutput::default();
+        mesher.build(&mut output, &input);
+        assert_eq!(output.surfaces.len(), 1, "{}: one surface", block.name);
+        let arrays = match output.surfaces.swap_remove(0).arrays {
+            SurfaceArrays::Transvoxel(arrays) => arrays,
+            _ => panic!("{}: not a transvoxel surface", block.name),
+        };
+        StreamMesh {
+            arrays,
+            collision: (
+                output.collision_surface.submesh_vertex_end,
+                output.collision_surface.submesh_index_end,
+            ),
+        }
+    }
+
+    /// A padded block of `inner³` voxels (16 give the 19 a data block of the
+    /// terrain has with its padding, 32 give a 35), whose SDF channel is of
+    /// `depth` and holds `sample(x, y, z)` in padded coordinates.
+    fn sdf_block(
+        inner: i32,
+        depth: ChannelDepth,
+        mut sample: impl FnMut(i32, i32, i32) -> f32,
+    ) -> VoxelBuffer {
+        let padded = inner + MIN_PADDING + MAX_PADDING;
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(padded));
+        let mut format = VoxelFormat::new();
+        let sdf = ChannelId::Sdf.index();
+        format.depths[sdf] = depth;
+        format.configure_buffer(&mut voxels);
+        for z in 0..padded {
+            for x in 0..padded {
+                for y in 0..padded {
+                    voxels.set_voxel_f(sample(x, y, z), x, y, z, sdf);
+                }
+            }
+        }
+        voxels
+    }
+
+    /// The SDF of a ball of `radius` about the centre of the inner block, as
+    /// [`sphere_buffer`] holds it.
+    fn sphere_field(inner: i32, radius: f32) -> impl Fn(i32, i32, i32) -> f32 {
+        move |x, y, z| {
+            let centre = inner as f32 * 0.5;
+            let dx = (x - MIN_PADDING) as f32 - centre;
+            let dy = (y - MIN_PADDING) as f32 - centre;
+            let dz = (z - MIN_PADDING) as f32 - centre;
+            (dx * dx + dy * dy + dz * dz).sqrt() - radius
+        }
+    }
+
+    /// A plane through the centre of the inner block, tilted alike on the
+    /// three axes, so that it crosses every face.
+    fn tilted_plane_field(inner: i32) -> impl Fn(i32, i32, i32) -> f32 {
+        let offset = 3.0 * (inner as f32 * 0.5 + 1.0);
+        move |x, y, z| ((x + y + z) as f32 - offset) * (1.0 / 3.0f32).sqrt()
+    }
+
+    /// The seed the fjord resource of the demo starts with.
+    const STREAM_FJORD_SEED: i32 = 731;
+
+    /// A data block of the fjord of the demo with the halo a mesh task gathers
+    /// around it: the block and its 26 neighbours, each generated where its
+    /// 16³ lies, a voxel where the mesher reads one.
+    fn fjord_block(position: Vector3i, depth: ChannelDepth) -> VoxelBuffer {
+        use crate::generators::base::{VoxelGenerator, VoxelQueryData};
+        const DATA: i32 = 16;
+        let sdf = ChannelId::Sdf.index();
+        let fjord = crate::generators::fjord::Fjord::new(STREAM_FJORD_SEED);
+        let mut format = VoxelFormat::new();
+        format.depths[sdf] = depth;
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(DATA + MIN_PADDING + MAX_PADDING));
+        format.configure_buffer(&mut voxels);
+        let padded = voxels.size();
+        let mut data = VoxelBuffer::with_size(Vector3i::splat(DATA));
+        for offset in Box3i::new(Vector3i::splat(-1), Vector3i::splat(3)).iter_cells_zxy() {
+            format.configure_buffer(&mut data);
+            fjord.generate_block(VoxelQueryData {
+                buffer: &mut data,
+                origin_in_voxels: (position + offset) * DATA,
+                lod: 0,
+            });
+            for z in 0..DATA {
+                for x in 0..DATA {
+                    for y in 0..DATA {
+                        let at = offset * DATA
+                            + Vector3i::new(x + MIN_PADDING, y + MIN_PADDING, z + MIN_PADDING);
+                        if (0..padded.x).contains(&at.x)
+                            && (0..padded.y).contains(&at.y)
+                            && (0..padded.z).contains(&at.z)
+                        {
+                            voxels.set_voxel(data.get_voxel(x, y, z, sdf), at.x, at.y, at.z, sdf);
+                        }
+                    }
+                }
+            }
+        }
+        voxels
+    }
+
+    /// Write values that differ from voxel to voxel into the channels `mode`
+    /// reads, so that its selection has something to select.
+    fn write_stream_textures(
+        voxels: &mut VoxelBuffer,
+        mode: TexturingMode,
+        random: &mut StreamRandom,
+    ) {
+        let size = voxels.size();
+        match mode {
+            TexturingMode::SingleS4 => {
+                let indices = ChannelId::Indices.index();
+                voxels.set_channel_depth(indices, ChannelDepth::Bit8);
+                for z in 0..size.z {
+                    for x in 0..size.x {
+                        for y in 0..size.y {
+                            let index = random.below(6) as u8;
+                            voxels.set_voxel(u64::from(index), x, y, z, indices);
+                        }
+                    }
+                }
+            }
+            TexturingMode::Mixel4S4 => {
+                use crate::storage::mixel4::{
+                    encode_indices_to_packed_u16, encode_weights_to_packed_u16_lossy,
+                };
+                let indices = ChannelId::Indices.index();
+                let weights = ChannelId::Weights.index();
+                for z in 0..size.z {
+                    for x in 0..size.x {
+                        for y in 0..size.y {
+                            let first = random.below(13) as u8;
+                            let packed_indices = encode_indices_to_packed_u16(
+                                first,
+                                first + 1,
+                                first + 2,
+                                first + 3,
+                            );
+                            let mut nibble = || random.below(16) as u8;
+                            let packed_weights = encode_weights_to_packed_u16_lossy(
+                                nibble() << 4,
+                                nibble() << 4,
+                                nibble() << 4,
+                                nibble() << 4,
+                            );
+                            voxels.set_voxel(u64::from(packed_indices), x, y, z, indices);
+                            voxels.set_voxel(u64::from(packed_weights), x, y, z, weights);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A field of six waves of random direction, frequency and phase, a few
+    /// voxels of amplitude each: a surface that crosses the block where it
+    /// will, and every face of it.
+    fn random_field(random: &mut StreamRandom) -> impl Fn(i32, i32, i32) -> f32 {
+        let mut waves = Vec::new();
+        for _ in 0..6 {
+            waves.push((
+                [
+                    random.signed() * 0.5,
+                    random.signed() * 0.5,
+                    random.signed() * 0.5,
+                ],
+                random.between(1.0, 5.0),
+                random.signed() * std::f32::consts::PI,
+            ));
+        }
+        move |x, y, z| {
+            waves
+                .iter()
+                .map(|&(direction, amplitude, phase)| {
+                    let [dx, dy, dz] = direction;
+                    amplitude * (dx * x as f32 + dy * y as f32 + dz * z as f32 + phase).sin()
+                })
+                .sum::<f32>()
+        }
+    }
+
+    /// The blocks of the stream, in the order the mesher sees them: dense ones
+    /// without a surface and ones whose surface is in the padding only (their
+    /// regular mesh is empty), ones with active transition cells, random 16-bit
+    /// SDF, 19 and 35 wide, untextured, Mixel4 S4 and Single S4, at four depths.
+    fn stream_blocks() -> Vec<StreamBlock> {
+        use ChannelDepth::{Bit16, Bit32, Bit64, Bit8};
+        use TexturingMode::{Mixel4S4, SingleS4};
+        let mut random = StreamRandom(0x5eed_1234_5678_0001);
+        let mut blocks = Vec::new();
+
+        // Dense blocks of no surface, and yet not of one value.
+        for (inner, depth, tag) in [
+            (16, Bit16, "s16"),
+            (16, Bit32, "f32"),
+            (16, Bit8, "s8"),
+            (16, Bit64, "f64"),
+            (32, Bit16, "s16"),
+            (32, Bit32, "f32"),
+        ] {
+            let rock = |x: i32, y: i32, z: i32| 1.0 + 0.02 * (x + y + z) as f32;
+            let air = |x: i32, y: i32, z: i32| -1.0 - 0.02 * (x + y + z) as f32;
+            let rock = StreamBlock::new(
+                &format!("dense_rock_{tag}_{inner}"),
+                sdf_block(inner, depth, rock),
+                true,
+            );
+            let air = StreamBlock::new(
+                &format!("dense_air_{tag}_{inner}"),
+                sdf_block(inner, depth, air),
+                true,
+            );
+            let pair: [StreamBlock; 2] = match (inner, tag) {
+                (16, "s16") => [rock.textured(Mixel4S4, false, &mut random), air],
+                (16, "f32") => [rock, air.textured(SingleS4, false, &mut random)],
+                (16, "s8") => [rock.textured(SingleS4, false, &mut random), air],
+                (16, "f64") => [rock, air.textured(Mixel4S4, true, &mut random)],
+                (32, "s16") => [rock, air.textured(Mixel4S4, false, &mut random)],
+                _ => [rock.textured(Mixel4S4, true, &mut random), air.at_lod(1)],
+            };
+            blocks.extend(pair);
+        }
+        // Zeros of the two signs at random: the mesher negates each to a zero
+        // again, and no zero is below the isolevel.
+        blocks.push(StreamBlock::new(
+            "dense_zeros_of_two_signs_f32_16",
+            sdf_block(
+                16,
+                Bit32,
+                |_, _, _| {
+                    if random.below(2) == 0 {
+                        0.0
+                    } else {
+                        -0.0
+                    }
+                },
+            ),
+            true,
+        ));
+
+        // The two blocks of the fjord the benches mesh: the dense one under
+        // the lawn, and the one its ground crosses.
+        for (position, name, empty) in [
+            (Vector3i::new(0, -1, 0), "fjord_dense", true),
+            (Vector3i::zero(), "fjord_surface", false),
+        ] {
+            let make = |depth| fjord_block(position, depth);
+            let plain = |tag: &str, depth, empty| {
+                StreamBlock::new(&format!("{name}_{tag}"), make(depth), empty)
+            };
+            let four: [StreamBlock; 4] = if empty {
+                [
+                    plain("f32", Bit32, true),
+                    plain("f32", Bit32, true).textured(Mixel4S4, false, &mut random),
+                    plain("f32", Bit32, true).textured(SingleS4, false, &mut random),
+                    plain("s16", Bit16, true).with_collision(),
+                ]
+            } else {
+                [
+                    plain("f32", Bit32, false),
+                    plain("f32", Bit32, false).textured(Mixel4S4, false, &mut random),
+                    plain("f32", Bit32, false).textured(Mixel4S4, true, &mut random),
+                    plain("s16", Bit16, false)
+                        .textured(SingleS4, false, &mut random)
+                        .at_lod(1),
+                ]
+            };
+            blocks.extend(four);
+        }
+
+        // Blocks whose surface is in the padding only: the regular mesh is
+        // empty, and no transition cell reads the padding.
+        let last = (16 + MIN_PADDING) as f32;
+        let wide_last = (32 + MIN_PADDING) as f32;
+        blocks.extend([
+            StreamBlock::new(
+                "padding_plane_xmin_f32_16",
+                sdf_block(16, Bit32, |x, _, _| x as f32 - 0.5),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_plane_xmax_s16_16",
+                sdf_block(16, Bit16, |x, _, _| last + 0.5 - x as f32),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_ball_near_corner_s16_16",
+                sdf_block(16, Bit16, |x, y, z| {
+                    ((x * x + y * y + z * z) as f32).sqrt() - 1.2
+                }),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_ball_far_corner_f32_16",
+                sdf_block(16, Bit32, |x, y, z| {
+                    let dx = x as f32 - (last + 1.0);
+                    let dy = y as f32 - (last + 1.0);
+                    let dz = z as f32 - (last + 1.0);
+                    (dx * dx + dy * dy + dz * dz).sqrt() - 1.5
+                }),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_plane_ymin_s16_32",
+                sdf_block(32, Bit16, |_, y, _| y as f32 - 0.5),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_plane_zmax_f32_32",
+                sdf_block(32, Bit32, |_, _, z| wide_last + 0.5 - z as f32),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_plane_xmax_s16_16",
+                sdf_block(16, Bit16, |x, _, _| last + 0.5 - x as f32),
+                true,
+            )
+            .textured(Mixel4S4, false, &mut random),
+            StreamBlock::new(
+                "padding_plane_ymin_f32_16",
+                sdf_block(16, Bit32, |_, y, _| y as f32 - 0.5),
+                true,
+            )
+            .textured(SingleS4, false, &mut random),
+            // Zeros of the two signs, and no other sample: the mesher negates
+            // each to a zero, and neither zero is below the isolevel.
+            StreamBlock::new(
+                "padding_zeros_f32_16",
+                sdf_block(16, Bit32, |x, _, _| if x == 0 { -0.0 } else { 0.0 }),
+                true,
+            ),
+            StreamBlock::new(
+                "padding_nan_plane_f32_16",
+                sdf_block(16, Bit32, |x, _, _| if x == 0 { f32::NAN } else { 1.0 }),
+                true,
+            )
+            .with_collision()
+            .optimized(0.5, 0.2),
+            // The block `padding_only` of `block_task_bench` meshes, sample
+            // for sample: a plane half a voxel outside the −X side of the
+            // block, in 16-bit SDF, with the rock on the inside of it.
+            StreamBlock::new(
+                "padding_plane_of_the_bench_s16_16",
+                sdf_block(16, Bit16, |x, _, _| 0.5 - x as f32),
+                true,
+            ),
+        ]);
+
+        // Blocks with a regular mesh. A ball of radius 12 at the centre of 16
+        // crosses all six faces; one of radius 6 stays inside, so its six
+        // faces are of one sign while its regular mesh is not empty.
+        blocks.extend([
+            StreamBlock::new(
+                "active_sphere_r12_f32_16",
+                sdf_block(16, Bit32, sphere_field(16, 12.0)),
+                false,
+            ),
+            StreamBlock::new(
+                "active_sphere_r12_s16_16",
+                sdf_block(16, Bit16, sphere_field(16, 12.0)),
+                false,
+            )
+            .textured(Mixel4S4, false, &mut random),
+            StreamBlock::new(
+                "active_sphere_r12_s8_16",
+                sdf_block(16, Bit8, sphere_field(16, 12.0)),
+                false,
+            )
+            .textured(SingleS4, false, &mut random),
+            StreamBlock::new(
+                "active_sphere_r12_f64_16",
+                sdf_block(16, Bit64, sphere_field(16, 12.0)),
+                false,
+            ),
+            StreamBlock::new(
+                "active_sphere_r24_s16_32",
+                sdf_block(32, Bit16, sphere_field(32, 24.0)),
+                false,
+            ),
+            StreamBlock::new(
+                "active_sphere_r24_f32_32",
+                sdf_block(32, Bit32, sphere_field(32, 24.0)),
+                false,
+            )
+            .textured(Mixel4S4, true, &mut random),
+            StreamBlock::new(
+                "active_sphere_r24_s16_32",
+                sdf_block(32, Bit16, sphere_field(32, 24.0)),
+                false,
+            )
+            .textured(SingleS4, false, &mut random)
+            .at_lod(2),
+            StreamBlock::new(
+                "active_sphere_inside_r6_f32_16",
+                sdf_block(16, Bit32, sphere_field(16, 6.0)),
+                false,
+            ),
+            StreamBlock::new(
+                "active_sphere_inside_r6_s16_32",
+                sdf_block(32, Bit16, sphere_field(32, 12.0)),
+                false,
+            )
+            .textured(Mixel4S4, false, &mut random),
+            StreamBlock::new(
+                "active_sphere_inside_r12_f32_32",
+                sdf_block(32, Bit32, sphere_field(32, 12.0)),
+                false,
+            )
+            .textured(SingleS4, false, &mut random),
+            StreamBlock::new(
+                "active_ground_f32_16",
+                sdf_block(16, Bit32, |_, y, _| y as f32 - 7.5),
+                false,
+            ),
+            StreamBlock::new(
+                "active_ground_s16_16",
+                sdf_block(16, Bit16, |_, y, _| y as f32 - 7.5),
+                false,
+            )
+            .at_lod(1),
+            StreamBlock::new(
+                "active_tilted_plane_s16_16",
+                sdf_block(16, Bit16, tilted_plane_field(16)),
+                false,
+            )
+            .with_margin(0.02),
+            StreamBlock::new(
+                "active_tilted_plane_s16_16",
+                sdf_block(16, Bit16, tilted_plane_field(16)),
+                false,
+            )
+            .optimized(0.5, 0.2)
+            .with_collision(),
+            StreamBlock::new(
+                "active_tilted_plane_f32_32",
+                sdf_block(32, Bit32, tilted_plane_field(32)),
+                false,
+            )
+            .textured(Mixel4S4, false, &mut random),
+            StreamBlock::new(
+                "active_tilted_plane_s16_32",
+                sdf_block(32, Bit16, tilted_plane_field(32)),
+                false,
+            )
+            .optimized(0.5, 0.2)
+            .with_collision()
+            .at_lod(1),
+            // A plane of zero samples through the block. The mesher negates a
+            // zero to `-0.0`, which is not below the isolevel: the plane is of
+            // the side before it, and the surface lies one sample past it.
+            StreamBlock::new(
+                "active_zero_plane_s16_16",
+                sdf_block(16, Bit16, |x, _, _| (x - 8) as f32),
+                false,
+            ),
+            // The same on the first corner of the regular grid: the surface
+            // lies between that corner and the next, so the regular mesh is
+            // not empty.
+            StreamBlock::new(
+                "active_zero_plane_on_first_corner_s16_16",
+                sdf_block(16, Bit16, |x, _, _| (x - 1) as f32),
+                false,
+            ),
+            StreamBlock::new(
+                "active_nan_beside_a_face_f32_16",
+                sdf_block(16, Bit32, |x, y, z| {
+                    if x == 0 {
+                        f32::NAN
+                    } else {
+                        sphere_field(16, 12.0)(x, y, z)
+                    }
+                }),
+                false,
+            ),
+            StreamBlock::new(
+                "active_nan_ball_f32_16",
+                sdf_block(16, Bit32, |x, y, z| {
+                    if sphere_field(16, 5.0)(x, y, z) < 0.0 {
+                        f32::NAN
+                    } else {
+                        1.0
+                    }
+                }),
+                false,
+            ),
+        ]);
+
+        // Random 16-bit SDF: a smooth field, and then raw noise, in which
+        // nearly every cell is active.
+        for seed in 1..=24 {
+            let inner = if seed % 2 == 0 { 32 } else { 16 };
+            let block = StreamBlock::new(
+                &format!("random_smooth_s16_{seed}_{inner}"),
+                sdf_block(inner, Bit16, random_field(&mut random)),
+                false,
+            );
+            let block = match seed % 3 {
+                0 => block.textured(Mixel4S4, seed % 2 == 0, &mut random),
+                1 => block.textured(SingleS4, false, &mut random),
+                _ => block,
+            };
+            let block = match seed % 4 {
+                1 => block.at_lod(1),
+                2 => block.optimized(0.5, 0.2),
+                3 => block.with_collision().with_margin(0.02),
+                _ => block,
+            };
+            blocks.push(block);
+        }
+        for seed in 1..=8 {
+            let inner = if seed % 2 == 0 { 32 } else { 16 };
+            let sdf = ChannelId::Sdf.index();
+            let mut voxels = sdf_block(inner, Bit16, |_, _, _| 0.0);
+            let size = voxels.size();
+            for z in 0..size.z {
+                for x in 0..size.x {
+                    for y in 0..size.y {
+                        voxels.set_voxel(u64::from(random.next_u32() as u16), x, y, z, sdf);
+                    }
+                }
+            }
+            let block =
+                StreamBlock::new(&format!("random_noise_s16_{seed}_{inner}"), voxels, false);
+            blocks.push(match seed % 3 {
+                1 => block.textured(SingleS4, false, &mut random),
+                2 => block.textured(Mixel4S4, true, &mut random),
+                _ => block,
+            });
+        }
+        for seed in 1..=4 {
+            let block = StreamBlock::new(
+                &format!("random_smooth_s8_{seed}_16"),
+                sdf_block(16, Bit8, random_field(&mut random)),
+                false,
+            );
+            blocks.push(
+                block
+                    .textured_of_one_value(if seed % 2 == 0 { SingleS4 } else { Mixel4S4 })
+                    .with_collision(),
+            );
+        }
+        blocks
+    }
+
+    /// The bits of the positions of an array of vectors.
+    fn position_bits(values: &[Vector3f]) -> Vec<u32> {
+        values
+            .iter()
+            .flat_map(|value| [value.x.to_bits(), value.y.to_bits(), value.z.to_bits()])
+            .collect()
+    }
+
+    /// The bits of the LOD data: the secondary position, the three masks and
+    /// the padding byte of every entry.
+    fn lod_bits(attribs: &[LodAttrib]) -> Vec<u32> {
+        attribs
+            .iter()
+            .flat_map(|attrib| {
+                [
+                    attrib.secondary_position.x.to_bits(),
+                    attrib.secondary_position.y.to_bits(),
+                    attrib.secondary_position.z.to_bits(),
+                    u32::from(attrib.cell_border_mask),
+                    u32::from(attrib.vertex_border_mask),
+                    u32::from(attrib.transition),
+                    u32::from(attrib._pad),
+                ]
+            })
+            .collect()
+    }
+
+    /// Where two slices differ: at their length, or at the first value of one
+    /// that is not the other's.
+    fn first_difference<T: PartialEq>(a: &[T], b: &[T]) -> Option<usize> {
+        if a.len() != b.len() {
+            return Some(a.len().min(b.len()));
+        }
+        a.iter().zip(b).position(|(x, y)| x != y)
+    }
+
+    fn assert_same_words(array: &str, a: &[u32], b: &[u32], what: &str) {
+        let difference = first_difference(a, b);
+        assert!(
+            difference.is_none(),
+            "{what}: {array} differ at {difference:?}, {} against {}",
+            a.len(),
+            b.len()
+        );
+    }
+
+    /// Two meshes of one block are the same, array by array, in their bits.
+    fn assert_same_stream_mesh(a: &StreamMesh, b: &StreamMesh, what: &str) {
+        let (a, b) = (&a.arrays, &b.arrays);
+        assert_same_words(
+            "vertices",
+            &position_bits(&a.vertices),
+            &position_bits(&b.vertices),
+            what,
+        );
+        assert_same_words(
+            "normals",
+            &position_bits(&a.normals),
+            &position_bits(&b.normals),
+            what,
+        );
+        assert_same_words(
+            "lod_data",
+            &lod_bits(&a.lod_data),
+            &lod_bits(&b.lod_data),
+            what,
+        );
+        assert_same_words(
+            "indices",
+            &a.indices
+                .iter()
+                .map(|&index| index as u32)
+                .collect::<Vec<_>>(),
+            &b.indices
+                .iter()
+                .map(|&index| index as u32)
+                .collect::<Vec<_>>(),
+            what,
+        );
+        assert_same_words(
+            "texture_data",
+            &a.texture_data
+                .iter()
+                .flat_map(|pair| pair.iter().copied())
+                .collect::<Vec<_>>(),
+            &b.texture_data
+                .iter()
+                .flat_map(|pair| pair.iter().copied())
+                .collect::<Vec<_>>(),
+            what,
+        );
+    }
+
+    fn assert_same_collision(a: &StreamMesh, b: &StreamMesh, what: &str) {
+        assert_eq!(
+            a.collision, b.collision,
+            "{what}: the collision prefix differs"
+        );
+    }
+
+    /// The six passes run on an empty regular mesh, as before the early-out,
+    /// until this is dropped.
+    struct ForcedTransitions;
+
+    impl ForcedTransitions {
+        fn new() -> Self {
+            super::force_transitions_on_empty_regular_mesh(true);
+            Self
+        }
+    }
+
+    impl Drop for ForcedTransitions {
+        fn drop(&mut self) {
+            super::force_transitions_on_empty_regular_mesh(false);
+        }
+    }
+
+    /// Build one block, and how many samples the mesher read to do it.
+    fn sampled_stream_build(block: &StreamBlock, lod_hint: bool) -> (usize, StreamMesh) {
+        TRANSVOXEL_SAMPLE_COUNT.with(|samples| samples.set(0));
+        let mesh = build_stream_block(block, lod_hint);
+        (TRANSVOXEL_SAMPLE_COUNT.with(|samples| samples.get()), mesh)
+    }
+
+    /// The early-out on an empty regular mesh. There the six passes are left
+    /// out, and the arrays are what the passes left them when they ran: they
+    /// read the nine samples of each of their cells and found no surface. On
+    /// a block whose regular mesh is not empty they run as before, and read
+    /// what they read.
+    #[test]
+    fn transvoxel_empty_regular_mesh_leaves_out_the_six_transition_passes() {
+        let blocks = stream_blocks();
+        let (mut empty, mut crossed) = (0, 0);
+        for block in &blocks {
+            let (plain_samples, plain) = sampled_stream_build(block, false);
+            assert_eq!(
+                plain.arrays.indices.is_empty(),
+                block.empty_regular_mesh,
+                "{}: not of the class it is listed in",
+                block.name
+            );
+
+            let (early_out_samples, early_out) = sampled_stream_build(block, true);
+            let (passes_samples, passes) = {
+                let _forced = ForcedTransitions::new();
+                sampled_stream_build(block, true)
+            };
+            let what = format!("{}: the early-out against the passes", block.name);
+            assert_same_stream_mesh(&early_out, &passes, &what);
+            assert_same_collision(&early_out, &passes, &what);
+
+            if block.empty_regular_mesh {
+                empty += 1;
+                assert!(
+                    early_out.arrays.vertices.is_empty()
+                        && early_out.arrays.indices.is_empty()
+                        && early_out.arrays.texture_data.is_empty(),
+                    "{}: the empty regular mesh gained arrays",
+                    block.name
+                );
+                // 8 × 8 cells of nine samples on each face of a 19-wide block,
+                // 16 × 16 on each face of a 35-wide one.
+                let cells_of_a_face = (((block.voxels.size().x - 3) / 2) as usize).pow(2);
+                assert_eq!(
+                    passes_samples - early_out_samples,
+                    6 * cells_of_a_face * 9,
+                    "{}: the samples the six passes read for nothing",
+                    block.name
+                );
+                assert_eq!(
+                    early_out_samples, plain_samples,
+                    "{}: the early-out still reads a sample for the passes",
+                    block.name
+                );
+            } else {
+                assert_eq!(
+                    passes_samples, early_out_samples,
+                    "{}: the passes do not run on a regular mesh that is not empty",
+                    block.name
+                );
+                crossed +=
+                    usize::from(early_out.arrays.vertices.len() > plain.arrays.vertices.len());
+            }
+        }
+        assert!(empty >= 16, "{empty} blocks of an empty regular mesh");
+        assert!(
+            crossed >= 16,
+            "{crossed} blocks whose faces the passes add vertices to"
+        );
+    }
+
+    /// Blocks built in a row with the hint, through the one cache the mesher
+    /// keeps for its thread, give the arrays the same block gives through a
+    /// cache no block was built through: 19 and 35 wide, at four depths,
+    /// untextured, Mixel4 S4 and Single S4, dense without a surface, with the
+    /// surface in the padding only, and with active transition cells.
+    #[test]
+    fn transvoxel_lod_hint_stream_through_one_cache_matches_a_fresh_cache() {
+        let blocks = stream_blocks();
+        assert!(blocks.len() >= 64, "{} blocks in the stream", blocks.len());
+        let forward: Vec<StreamMesh> = blocks
+            .iter()
+            .map(|block| build_stream_block(block, true))
+            .collect();
+        let backward: Vec<StreamMesh> = blocks
+            .iter()
+            .rev()
+            .map(|block| build_stream_block(block, true))
+            .collect();
+        for ((block, forward), backward) in blocks.iter().zip(&forward).zip(backward.iter().rev()) {
+            super::reset_transvoxel_cache();
+            let fresh = build_stream_block(block, true);
+            assert_same_stream_mesh(
+                forward,
+                &fresh,
+                &format!("{}: the stream against a fresh cache", block.name),
+            );
+            assert_same_stream_mesh(
+                backward,
+                &fresh,
+                &format!("{}: the stream backwards against a fresh cache", block.name),
+            );
+        }
     }
 
     /// Build a small VoxelBuffer filled with a single solid voxel type in the

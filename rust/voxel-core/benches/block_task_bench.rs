@@ -27,8 +27,11 @@
 //!   levels: `sphere_16_halo_lod_hint`; `sphere_r12_halo[_lod_hint]`, a
 //!   sphere of radius 12 that crosses all six faces of its block;
 //!   `fjord_16_halo[_lod_hint]`, a block of level 0 of the demo's fjord that
-//!   its ground crosses; and `fjord_16_dense_halo`, the block under it, all
-//!   rock and no surface.
+//!   its ground crosses; `fjord_16_dense_halo[_lod_hint]`, the block under
+//!   it, all rock and no surface; and `padding_only[_lod_hint]`, a block of
+//!   rock whose surface is half a voxel outside it, in the padding only. The
+//!   names are those the record gives the last one, in
+//!   `research/rd05-new-math/hypotheses/meshing-transition-raw-sign-typed.md`.
 //! - `block_task/mt` — N worker threads meshing blocks round-robin from the
 //!   in-bounds block range (asserting every task does real work), to show
 //!   multi-threaded throughput scaling (the retired `rust/pilot` Wave-1 DoD:
@@ -113,6 +116,36 @@ impl VoxelGenerator for SphereSdfGenerator {
     }
 }
 
+/// The SDF of the padding-only source at world `x`: the distance to a plane
+/// half a voxel outside the −X side of the block at the origin, with the rock
+/// on the negative side of it. The block is rock throughout and, its values
+/// falling away from the plane, not of one value; the padding on that side is
+/// air, so the surface of the block is in its padding only.
+fn padding_plane_sdf(world_x: i32) -> f32 {
+    -(world_x as f32 + 0.5)
+}
+
+/// The generator of the padding-only source: the same plane at the world
+/// position of every voxel, for what no resident block holds.
+struct PaddingPlaneGenerator;
+
+impl VoxelGenerator for PaddingPlaneGenerator {
+    fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
+        let channel = ChannelId::Sdf.index();
+        let origin_x = input.origin_in_voxels.x;
+        let size = input.buffer.size();
+        for z in 0..size.z {
+            for x in 0..size.x {
+                let d = padding_plane_sdf(origin_x + x);
+                for y in 0..size.y {
+                    input.buffer.set_voxel_f(d, x, y, z, channel);
+                }
+            }
+        }
+        GenResult::default()
+    }
+}
+
 /// Which data blocks are resident before a task gathers a block.
 #[derive(Clone, Copy)]
 enum Resident {
@@ -148,6 +181,13 @@ const FJORD_SURFACE_BLOCK: Vector3i = Vector3i::new(0, 0, 0);
 /// not a buffer of one value, only one without a surface.
 const FJORD_DENSE_BLOCK: Vector3i = Vector3i::new(0, -1, 0);
 
+/// The block the padding-only source meshes: the block at the origin, which
+/// its plane leaves half a voxel outside on the −X side. Of one sign from its
+/// first sample on, and not of one value; with air in the padding on that
+/// side, so that the task gathers a buffer that is not uniform and has no
+/// regular cell crossing.
+const PADDING_ONLY_BLOCK: Vector3i = Vector3i::new(0, 0, 0);
+
 /// One buffer of a block of the bench: the periodic generator's sphere of
 /// `radius` for that block, in the format the bench began with.
 fn sphere_block_buffer(block_size: i32, radius: f32) -> VoxelBuffer {
@@ -177,6 +217,10 @@ enum Source {
     /// The periodic sphere of `radius` about the centre of every block, in
     /// 16-bit SDF.
     Sphere { block_size: i32, radius: f32 },
+    /// A plane half a voxel outside the −X side of the block at the origin,
+    /// in 16-bit SDF ([`padding_plane_sdf`]): the block is rock throughout,
+    /// and the padding on that side is air.
+    PaddingPlane { block_size: i32 },
     /// The fjord of the demo at level 0, in 32-bit SDF: the depth a terrain
     /// starts from when it is given no format (`resolve_core_format` in
     /// `voxel-gdext/src/terrain.rs`), which is the demo's. (`meshers_bench`
@@ -195,9 +239,16 @@ impl Source {
         }
     }
 
+    /// The block at the origin with its surface half a voxel outside its −X
+    /// side: the padding-only block of the group.
+    fn padding_plane(block_size: i32) -> Self {
+        Self::PaddingPlane { block_size }
+    }
+
     fn block_size(&self) -> i32 {
         match self {
             Self::Sphere { block_size, .. } => *block_size,
+            Self::PaddingPlane { block_size } => *block_size,
             Self::Fjord { block_size, .. } => *block_size,
         }
     }
@@ -222,16 +273,32 @@ impl Source {
                 };
                 Arc::new(generator)
             }
+            Self::PaddingPlane { .. } => Arc::new(PaddingPlaneGenerator),
             Self::Fjord { fjord, .. } => fjord.clone(),
         }
     }
 
     /// One data block at `position`, in the format of the bench. The fjord
-    /// fills one as the load task of a terrain does: at the origin of the
-    /// block in voxels, a voxel a sample.
+    /// and the padding plane fill one at the origin of the block in voxels, a
+    /// voxel a sample.
     fn block_buffer(&self, position: Vector3i) -> VoxelBuffer {
         match self {
             Self::Sphere { block_size, radius } => sphere_block_buffer(*block_size, *radius),
+            Self::PaddingPlane { block_size } => {
+                let block_size = *block_size;
+                let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(block_size));
+                self.format().configure_buffer(&mut block_buf);
+                let sdf = ChannelId::Sdf.index();
+                for z in 0..block_size {
+                    for x in 0..block_size {
+                        let d = padding_plane_sdf(position.x * block_size + x);
+                        for y in 0..block_size {
+                            block_buf.set_voxel_f(d, x, y, z, sdf);
+                        }
+                    }
+                }
+                block_buf
+            }
             Self::Fjord { block_size, fjord } => {
                 let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(*block_size));
                 self.format().configure_buffer(&mut block_buf);
@@ -476,20 +543,61 @@ fn bench_block_task_single(c: &mut Criterion) {
     }
 
     // The dense block gives no mesh, and neither does the padding the task
-    // gathers with it: what is timed is the task finding that out.
+    // gathers with it: what is timed is the task finding that out. A terrain
+    // of several levels gives the task of such a block the hint too, so the
+    // pair tells what the hint costs a block without a surface.
     let (data, meshing_dep) = setup(&fjord, FJORD_DENSE_BLOCK, Resident::Halo);
     let pool = Arc::new(MeshArraysPool::new());
-    let verts = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, false);
-    assert_eq!(
-        verts, 0,
-        "the dense block of the fjord gives {verts} vertices"
-    );
-    group.bench_function("fjord_16_dense_halo", |b| {
-        b.iter(|| {
-            let n = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, false);
-            std::hint::black_box(n);
+    for lod_hint in [false, true] {
+        let verts = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, lod_hint);
+        assert_eq!(
+            verts, 0,
+            "the dense block of the fjord gives {verts} vertices with the hint set to {lod_hint}"
+        );
+    }
+    for (id, lod_hint) in [
+        ("fjord_16_dense_halo", false),
+        ("fjord_16_dense_halo_lod_hint", true),
+    ] {
+        group.bench_function(id, |b| {
+            b.iter(|| {
+                let n = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, lod_hint);
+                std::hint::black_box(n);
+            });
         });
-    });
+    }
+
+    // The padding-only block: rock throughout, with its surface half a voxel
+    // outside its −X side, in the padding the task gathers with it. Its
+    // regular mesh is empty and none of its transition cells crosses, so the
+    // hint adds no vertex: the pair tells what the hint costs a block whose
+    // surface is in the padding only.
+    let padding_only = Source::padding_plane(block_size);
+    let (air, one_value) = padding_only.air([PADDING_ONLY_BLOCK]);
+    assert_eq!(air, 0, "the padding-only block has air in it");
+    assert!(!one_value, "the padding-only block is of one value");
+    let (air, _) = padding_only.air([PADDING_ONLY_BLOCK + Vector3i::new(-1, 0, 0)]);
+    assert_eq!(
+        air, voxels,
+        "the block past the plane of the padding-only block is not all air"
+    );
+    let (data, meshing_dep) = setup(&padding_only, PADDING_ONLY_BLOCK, Resident::Halo);
+    let pool = Arc::new(MeshArraysPool::new());
+    for lod_hint in [false, true] {
+        let verts = mesh_one_block(&data, &meshing_dep, &pool, PADDING_ONLY_BLOCK, lod_hint);
+        assert_eq!(
+            verts, 0,
+            "the padding-only block gives {verts} vertices with the hint set to {lod_hint}"
+        );
+    }
+    for (id, lod_hint) in [("padding_only", false), ("padding_only_lod_hint", true)] {
+        group.bench_function(id, |b| {
+            b.iter(|| {
+                let n = mesh_one_block(&data, &meshing_dep, &pool, PADDING_ONLY_BLOCK, lod_hint);
+                std::hint::black_box(n);
+            });
+        });
+    }
     group.finish();
 }
 
