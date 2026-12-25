@@ -119,5 +119,5 @@ bash riven-host/capture_android.sh "$OUT/$LABEL" "$DEVICE"
 
 Finally, run `python3 scripts/physics/host_report.py "$OUT" --save "$OUT/report" --movie "$OUT/three-devices.mp4"`
 with Pillow and FFmpeg. Keep captures and APKs local. The
-[next proposed test](../PLAN.md#next-goal) crosses a streamed page
+[D2 comparison](../d2-stream/README.md) crosses a streamed page
 boundary and checks smaller and larger clearance probes after reentry.

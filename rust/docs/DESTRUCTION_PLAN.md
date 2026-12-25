@@ -20,8 +20,10 @@ this page run from `rust/` unless stated otherwise.
 Use the [demo gallery](../../doc/source/demos/index.md) for playable
 scenes and the [engineering index](README.md) for individual reports.
 [D1](../../research/d1-host/README.md) checked a standalone Rust
-renderer against the rail wall in Godot. The [next proposed check](../../research/PLAN.md#next-goal)
-crosses a streamed page boundary and tests collision after reentry.
+renderer against the rail wall in Godot. [D2](../../research/d2-stream/README.md)
+checked two streamed boundaries and both passage sizes after reentry
+and restart. The [next proposed check](../../research/PLAN.md#next-goal)
+covers asynchronous preparation and edits during travel.
 
 ### Completed work and open questions
 

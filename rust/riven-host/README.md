@@ -1,6 +1,7 @@
-# Haulage 04 · Independent Rust host
+# Independent Rust host
 
-This application opens one saved rail wall, meshes it through
+Choose Deep Shift for a streamed mine or Haulage 04 for a single wall.
+The application reads a saved world, meshes it through
 `voxel-core`, draws the gallery with wgpu and tests a straight cart
 sweep. It has its own Cargo workspace, window, GPU resources, input
 and save files. Building and running the application requires no Godot
@@ -8,7 +9,26 @@ installation, GDExtension or Jolt library.
 
 ![Cart passing through the edited gallery](../../doc/source/images/demos/standalone.jpg)
 
-## Desktop
+## Deep Shift
+
+From `rust/riven-host/` on macOS, run `cargo run --locked --release -- mine`.
+Use **W/S** or **Up/Down** to move four cells along the track. Press
+**Space** or click for the next preset cut. The view returns to the
+work face. The narrow rail opening admits a miner. Widen it for the
+cart, repeat the cut, then open the side tunnel. Leave the area and
+come back. Press **R** to reopen the world or **Esc** to exit.
+
+The host alternates between `.d1/mine/shift.0` and `shift.1` and
+rebuilds the view from the newest valid save. To start over without
+losing the previous mine, run `cargo run --locked --release -- mine "$(mktemp -d)"`.
+Only the D2 route at ticks 27–46 is supported. Use a separate test folder.
+
+[stream.rs](src/stream.rs) loads dense pages, builds matching render and
+collision data and checks two fixed sweeps per tunnel. [checkpoint.rs](src/checkpoint.rs)
+reads and writes the Deep Shift record layout. The [D2 comparison](../../research/d2-stream/README.md)
+checks both against an all-resident route and a Godot reference.
+
+## Haulage 04 on desktop
 
 From `rust/riven-host/` on a Mac with Rust and Xcode command line tools,
 run the following commands. Cargo uses the toolchain pinned in `rust/`.
@@ -41,10 +61,25 @@ Point `ANDROID_HOME` at the SDK. Use `ANDROID_NDK_HOME` and
 ```sh
 bash android.sh
 adb -s "$DEVICE" install --no-streaming target/host.apk
+```
+
+The default mode opens Haulage 04. Tap once per edit. To select Deep Shift,
+run these commands after installation and before launching the activity.
+
+```sh
+adb -s "$DEVICE" shell run-as org.rivenfjord.host mkdir -p files
+adb -s "$DEVICE" shell "run-as org.rivenfjord.host sh -c 'echo mine > files/mode'"
+```
+
+Launch the selected scene.
+
+```sh
 adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivity
 ```
 
-Tap once per edit. Android stores the wall under the app's private
+In Deep Shift, tap the left or right quarter to travel one band. Tap the middle to
+advance the cut. Use `play` instead of `mine` to select the wall again.
+Android stores the world under the app's private
 files directory. The APK contains a NativeActivity and an arm64 Rust
 library. It is debuggable, uses an ephemeral development key and
 requests no network access. Rebuilding generates a different key.
@@ -56,7 +91,9 @@ absent. `bash capture_android.sh "$OUT" "$DEVICE"` installs the test APK,
 runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
-## Code map
+Append `mine` to the capture command for the D2 comparison.
+
+## Haulage 04 code map
 
 - [wall.rs](src/wall.rs) applies validated palette writes and builds
   matching geometry and collision from one voxel buffer. Each edit

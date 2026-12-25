@@ -1,0 +1,7 @@
+device,backend,mode,peak_vertex_bytes,builds,evictions,redraw_median_us,redraw_p95_us,max_crossing_ns,max_edit_ns
+Mac,Metal-offscreen,resident,3357840,28,0,16666.0,18295,,7583541
+Mac,Metal-offscreen,stream,1301040,42,18,16662.0,18208,719875,7511750
+A16,Vulkan,resident,3357840,28,0,16670.0,16946,,8533038
+A16,Vulkan,stream,1301040,42,18,16665.5,17185,4130961,8989385
+S26,Vulkan,resident,3357840,28,0,16665.0,16710,,9044427
+S26,Vulkan,stream,1301040,42,18,16665.0,16733,2557292,10139687

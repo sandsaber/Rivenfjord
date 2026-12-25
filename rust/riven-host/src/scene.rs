@@ -199,6 +199,12 @@ pub fn gallery() -> Vec<Vertex> {
             }
         }
     }
+    cart(&mut m);
+    m.vertices
+}
+
+fn cart(m: &mut Model) {
+    let metal = 0x304257;
     m.kind = 4.;
     m.block(v(0., 0.185, 0.), v(0.6, 0.08, 0.78), metal);
     for i in 0..4 {
@@ -239,7 +245,6 @@ pub fn gallery() -> Vec<Vertex> {
             0x444051,
         );
     }
-    m.vertices
 }
 
 #[repr(C)]
@@ -263,5 +268,133 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
         motion: [cart, t, step as f32, 0.],
+    }
+}
+
+use crate::stream::{route, Chunk, Gallery};
+use voxel_core::destruction::mine::STEP;
+
+pub fn chunk(id: usize, page: &Chunk) -> Vec<Vertex> {
+    let mut m = Model::default();
+    let a = &page.mesh;
+    m.vertices.extend(a.indices.iter().map(|&idx| {
+        let i = idx as usize;
+        let (p, n, c) = (a.positions[i], a.normals[i], a.colors[i]);
+        Vertex::new(
+            v(p.x, p.y, p.z) * STEP + page.origin,
+            v(n.x, n.y, n.z),
+            v(c.r, c.g, c.b),
+            1.,
+        )
+    }));
+    if id == 4 {
+        cart(&mut m);
+        m.kind = 0.;
+    }
+    let band = id / 2;
+    if id % 2 == 1 && !(2..6).contains(&band) {
+        return m.vertices;
+    }
+    let x = page.origin.x + 3.2;
+    let z = page.origin.z + 3.2;
+    let wood = 0x9b5935;
+    let iron = 0x35405a;
+    for s in [-1., 1.] {
+        let edge = x + s * 1.83;
+        m.block(v(x + s * 0.61, 0.154, z), v(0.085, 0.095, 6.4), 0xc6b4a1);
+        // Keep the cross gallery clear between the two tracks.
+        if matches!(band, 2 | 4 | 5) && (s > 0.) == id.is_multiple_of(2) {
+            continue;
+        }
+        m.block(v(edge, 2., z), v(0.21, 4., 0.27), wood);
+        m.box_rot(
+            v(edge - s * 0.44, 3.32, z),
+            v(0.16, 1.42, 0.17),
+            Quat::from_rotation_z(s * 0.76),
+            0xca854a,
+        );
+        for y in [0.24, 2.52, 3.66] {
+            m.block(v(edge, y, z), v(0.256, 0.155, 0.31), iron);
+            m.block(v(edge, y, z - 0.16), Vec3::splat(0.05), 0xc08c4b);
+        }
+        let lamp = v(edge - s * 0.28, 2.42, z + 0.19);
+        m.block(lamp + v(0.14 * s, 0.21, 0.), v(0.44, 0.05, 0.08), iron);
+        for h in [-0.19, 0.19] {
+            m.block(lamp + Vec3::Y * h, v(0.23, 0.06, 0.23), iron);
+        }
+        m.kind = 2.;
+        m.block(lamp, v(0.19, 0.33, 0.19), 0xffcf77);
+        m.kind = 0.;
+    }
+    for j in 0..8 {
+        m.block(
+            v(x, 0.049, z - 2.8 + j as f32 * 0.8),
+            v(1.86, 0.104, 0.23),
+            0x935633,
+        );
+    }
+    m.block(v(x, 3.99, z), v(4.16, 0.31, 0.33), wood);
+    m.kind = 3.;
+    for j in 0..8 {
+        let a = j as f32;
+        let p = v(x - 1.64 + 0.18 * (a * 2.7).sin(), 0.05, z + 1.17 + 0.13 * a);
+        m.shard(
+            p,
+            0.57 + 0.51 * (1. + (a * 4.83).cos()),
+            0.27 * a.sin(),
+            [0x4aeced, 0xbc7fff, 0x68a6ff][id % 3],
+        );
+    }
+    m.vertices
+}
+
+pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
+    let t = frame as f32;
+    let ramp = |a: f32, b: f32| {
+        let u = ((t - a) / (b - a)).clamp(0., 1.);
+        u * u * (3. - 2. * u)
+    };
+    let z = if manual {
+        world.centre as f32
+    } else {
+        route(frame)
+    } * STEP;
+    let side = if manual {
+        f32::from(world.centre == 40)
+    } else {
+        ramp(80., 101.) - ramp(128., 149.)
+    };
+    let fly = if manual {
+        f32::from(!matches!(world.centre, 32 | 40))
+    } else {
+        ramp(132., 154.) - ramp(201., 224.)
+    };
+    let pan = if manual {
+        0.
+    } else {
+        0.37 * (t * 0.046).sin() * (1. - ramp(60., 80.))
+    };
+    let mut eye = v(3.52 + pan, 2.51, z - 2.96).lerp(v(2.97, 1.6, z + 0.28), side);
+    let mut aim = v(3.2, 1.38, z).lerp(v(6.4, 1.25, z), side);
+    let orbit = ramp(145., 206.);
+    eye = eye.lerp(v(19. - 7. * orbit, 16.5, z - 11.), fly);
+    aim = aim.lerp(v(6.4, 0.7, z), fly);
+    let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.045, 90.)
+        * Mat4::look_at_rh(eye, aim, Vec3::Y);
+    View {
+        matrix: matrix.to_cols_array(),
+        eye: eye.extend(1.).to_array(),
+        motion: [
+            z,
+            t,
+            fly,
+            if world.passage(false, true) == Some(false) {
+                10.38
+            } else if manual {
+                18.2
+            } else {
+                10.38 + 7.82 * ramp(64., 95.)
+            },
+        ],
     }
 }

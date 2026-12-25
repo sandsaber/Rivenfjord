@@ -45,7 +45,7 @@ cargo run --locked -p voxel-core --example material_replay
 
 The [Rust integration guide](../setup/standalone.md) describes the
 dependencies and what your host needs to provide. For an interactive
-window outside Godot, try [Haulage 04 in Rust](standalone.md).
+window outside Godot, try [Haulage 04 in Rust](standalone.md#haulage-04-in-rust).
 
 ---
 

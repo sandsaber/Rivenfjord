@@ -7,15 +7,26 @@ package=org.rivenfjord.host
 apk="$(dirname "$0")/target/host.apk"
 test -f "$apk"
 mkdir -p "$out"
-test ! -e "$out/record" && test ! -e "$out/time" || exit 1
+case "${3:-wall}" in
+    wall) modes=(time record resume); folders=(record time) ;;
+    mine) modes=(resident-time mine-time resident mine-record mine-resume)
+          folders=(stream resident stream-time resident-time) ;;
+    *) echo "Choose wall or mine" >&2; exit 1 ;;
+esac
+for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
 installed=$(phone shell pm list packages "$package")
 if [[ -n "$installed" ]]; then echo "Test package already installed" >&2; exit 1; fi
 phone install --no-streaming "$apk"
 trap 'phone uninstall "$package"' EXIT
 phone shell run-as "$package" mkdir -p files
-for mode in time record resume; do
+for mode in "${modes[@]}"; do
     case "$mode" in
+        resident-time) end=resident-time/done ;;
+        mine-time) end=stream-time/done ;;
+        resident) end=resident/done ;;
+        mine-record) end=stream/saved ;;
+        mine-resume) end=stream/done ;;
         time) end=time/done ;;
         record) end=record/saved ;;
         resume) end=record/done ;;
@@ -39,4 +50,4 @@ for mode in time record resume; do
     echo "$mode complete"
 done
 phone shell am force-stop "$package"
-phone exec-out run-as "$package" tar -C files -cf - record time | tar -xf - -C "$out"
+phone exec-out run-as "$package" tar -C files -cf - "${folders[@]}" | tar -xf - -C "$out"

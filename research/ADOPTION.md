@@ -107,6 +107,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [C5](c5-combined/README.md) | Trial | [Rendered replay](../rust/demo/tools/combined_lab.gd) reconstructs the passage and support from RCG1 in another process. Keep the selector experimental. |
 | [C6](c6-rollout/README.md) | Scene | [Deep Shift and Haul Road](../rust/demo/mine/shift.gd) request roof events and surface data. Audit scenes retain full diagnostics. |
 | [D1](d1-host/README.md) | Scene | [Rust host](../rust/riven-host/src/lib.rs) renders a single block and checks collision through a cart sweep. The surrounding gallery is application geometry. |
+| [D2](d2-stream/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) streams dense chunks, rebuilds both sides of each cut and restores the edited world. |
 
 ## Keeping the register current
 

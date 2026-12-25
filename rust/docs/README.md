@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Stream the mine in Rust | [Deep Shift](../riven-host/README.md#deep-shift) | [Two seams, eviction and restart](../../research/d2-stream/README.md) |
 | Draw a wall in a Rust window | [Haulage 04](../riven-host/README.md) | [Cell, mesh, motion query and reload checks](../../research/d1-host/README.md) |
 | Run a Rust server or tool | [Headless integration](HEADLESS.md) | [Two simulated peers and a reload](../../doc/source/demos/server.md) |
 | Use the Godot extension | [Build and install](INTEGRATION.md) | [Class coverage](API_COMPATIBILITY_PLAN.md) and [smoke tests](../../doc/source/contributing.md) |

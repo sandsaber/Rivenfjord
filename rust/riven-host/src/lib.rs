@@ -1,5 +1,7 @@
+mod checkpoint;
 mod gpu;
 mod scene;
+mod stream;
 mod wall;
 
 use gpu::Renderer;
@@ -9,6 +11,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use stream::Gallery;
 use wall::Wall;
 use winit::{
     application::ApplicationHandler,
@@ -30,10 +33,16 @@ enum Mode {
     Time,
 }
 
+pub(crate) enum World {
+    Wall(Box<Wall>),
+    Mine(Box<Gallery>),
+}
+
 struct Host {
     gpu: Option<Renderer>,
     frame: u32,
-    wall: Wall,
+    world: World,
+    trace: String,
     dir: PathBuf,
     mode: Mode,
     offscreen: bool,
@@ -53,7 +62,13 @@ impl Host {
             "record" => (Mode::Record, "record"),
             "resume" => (Mode::Resume, "record"),
             "time" => (Mode::Time, "time"),
-            _ => return Err("expected play, record, resume or time".into()),
+            "mine" => (Mode::Play, "mine"),
+            "mine-record" => (Mode::Record, "stream"),
+            "mine-resume" => (Mode::Resume, "stream"),
+            "mine-time" => (Mode::Time, "stream-time"),
+            "resident" => (Mode::Record, "resident"),
+            "resident-time" => (Mode::Time, "resident-time"),
+            _ => return Err("unknown host mode".into()),
         };
         let dir = root.join(folder);
         let path = dir.join("wall.rv");
@@ -66,18 +81,43 @@ impl Host {
             }
             Mode::Resume => (),
         }
-        if mode != Mode::Resume && !path.try_exists()? {
-            Wall::fresh()?.save(&path)?;
-        }
-        let wall = Wall::load(&path)?;
-        if mode == Mode::Resume && wall.step != 5 {
-            return Err("wrong checkpoint".into());
-        }
-        let frame = if mode == Mode::Resume { 180 } else { 0 };
-        let cart = if wall.step == 5 { 1.7 } else { -2.44 };
+        let (world, frame, cart) = if matches!(folder, "play" | "record" | "time") {
+            if mode != Mode::Resume && !path.try_exists()? {
+                Wall::fresh()?.save(&path)?;
+            }
+            let wall = Wall::load(&path)?;
+            if mode == Mode::Resume && wall.step != 5 {
+                return Err("wrong wall checkpoint".into());
+            }
+            let cart = if wall.step == 5 { 1.7 } else { -2.44 };
+            (
+                World::Wall(Box::new(wall)),
+                if mode == Mode::Resume { 180 } else { 0 },
+                cart,
+            )
+        } else {
+            let seed = root.join("seed.0");
+            if matches!(mode, Mode::Record | Mode::Time) && seed.try_exists()? {
+                fs::copy(seed, dir.join("shift.0"))?;
+            }
+            let mine = Gallery::open(&dir, folder.starts_with("resident"), mode == Mode::Resume)?;
+            if mode == Mode::Resume && mine.tick() != 45 {
+                return Err("wrong mine checkpoint".into());
+            }
+            (
+                World::Mine(Box::new(mine)),
+                if mode == Mode::Resume {
+                    stream::RESTART
+                } else {
+                    0
+                },
+                0.,
+            )
+        };
         Ok(Self {
             gpu: None,
-            wall,
+            world,
+            trace: String::new(),
             dir,
             frame,
             mode,
@@ -99,19 +139,33 @@ impl Host {
     }
 
     fn action(&mut self, reload: bool) -> Result<()> {
+        let wall = match &mut self.world {
+            World::Mine(m) => {
+                if reload {
+                    **m = Gallery::open(&self.dir, m.full, true)?;
+                    if let Some(g) = self.gpu.as_mut() {
+                        g.clear_chunks();
+                    }
+                } else {
+                    m.next_cut(&self.dir)?;
+                }
+                return Ok(());
+            }
+            World::Wall(w) => w.as_mut(),
+        };
         let path = self.dir.join("wall.rv");
         if reload {
-            self.wall = Wall::load(&path)?;
+            *wall = Wall::load(&path)?;
             self.dirty = true;
-        } else if self.wall.step == 5 {
-            self.wall = Wall::fresh()?;
+        } else if wall.step == 5 {
+            *wall = Wall::fresh()?;
             self.cart = -2.44;
             self.dirty = true;
         } else {
-            self.dirty |= self.wall.advance()?;
+            self.dirty |= wall.advance()?;
         }
         if !reload {
-            self.wall.save(&path)?;
+            wall.save(&path)?;
         }
         Ok(())
     }
@@ -136,7 +190,11 @@ impl Host {
                 .as_secs_f32()
                 < 1.5
         {
-            gpu.draw(target, scene::view(0., self.cart, 0), None)?;
+            let view = match &self.world {
+                World::Wall(_) => scene::view(0., self.cart, 0),
+                World::Mine(m) => scene::deep_view(m, 0, false),
+            };
+            gpu.draw(target, view, None)?;
             return Ok(false);
         }
         let delta = self.last.map(|t| now.duration_since(t));
@@ -148,59 +206,102 @@ impl Host {
                 self.intervals.push(d.as_micros());
             }
         }
-        if self.mode != Mode::Play && STEPS.contains(&i) {
-            if (1..180).contains(&i) {
-                self.action(false)?;
-            }
-            if i == 180 && self.mode == Mode::Time {
-                self.action(true)?;
-            }
-            if record {
-                fs::write(self.dir.join(format!("{i}.cells")), self.wall.cells())?;
-                fs::write(self.dir.join(format!("{i}.tri")), self.wall.triangles())?;
-                fs::write(
-                    self.dir.join(format!("{i}.clear")),
-                    if self.wall.clear() { "open" } else { "blocked" },
-                )?;
-            }
+        if matches!(self.world, World::Wall(_))
+            && self.mode != Mode::Play
+            && STEPS.contains(&i)
+            && i > 0
+        {
+            self.action(i == 180)?;
         }
         let gpu = self.gpu.as_mut().ok_or("missing renderer")?;
-        if self.dirty {
-            gpu.replace_wall(&self.wall);
-            self.dirty = false;
-        }
-        let t = if self.mode == Mode::Play {
-            if self.wall.clear() {
-                self.cart = (self.cart + delta.unwrap_or_default().as_secs_f32() * 1.55).min(1.7);
+        let (view, restart, end) = match &mut self.world {
+            World::Wall(wall) => {
+                if STEPS.contains(&i) && record {
+                    fs::write(self.dir.join(format!("{i}.cells")), wall.cells())?;
+                    fs::write(self.dir.join(format!("{i}.tri")), wall.triangles())?;
+                    fs::write(
+                        self.dir.join(format!("{i}.clear")),
+                        if wall.clear() { "open" } else { "blocked" },
+                    )?;
+                }
+                if self.dirty {
+                    gpu.replace_wall(wall);
+                    self.dirty = false;
+                }
+                let t = if self.mode == Mode::Play {
+                    if wall.clear() {
+                        self.cart =
+                            (self.cart + delta.unwrap_or_default().as_secs_f32() * 1.55).min(1.7);
+                    }
+                    if wall.step >= 3 {
+                        330.
+                    } else {
+                        120.
+                    }
+                } else {
+                    let t = i as f32 * 3.;
+                    if wall.clear() {
+                        let u = ((t - 292.) / 155.).clamp(0., 1.);
+                        self.cart = -2.44 + 4.14 * u * u * (3. - 2. * u);
+                    }
+                    t
+                };
+                (scene::view(t, self.cart, wall.step), 180, 200)
             }
-            if self.wall.step >= 3 {
-                330.
-            } else {
-                120.
+            World::Mine(m) => {
+                let start = Instant::now();
+                if self.mode != Mode::Play {
+                    if i == stream::RESTART && self.mode == Mode::Time && !m.full {
+                        **m = Gallery::open(&self.dir, false, true)?;
+                        gpu.clear_chunks();
+                    }
+                    m.replay(i, &self.dir, record)?;
+                }
+                let changed = m.changed;
+                gpu.sync_chunks(m)?;
+                if self.mode != Mode::Play {
+                    self.trace.push_str(&format!(
+                        "{i},{},{},{changed},{},{},{},{}\n",
+                        m.tick(),
+                        m.resident,
+                        m.rebuilt,
+                        m.evicted,
+                        gpu.page_bytes(),
+                        start.elapsed().as_nanos()
+                    ));
+                }
+                (
+                    scene::deep_view(m, i, self.mode == Mode::Play),
+                    if m.full {
+                        stream::LENGTH + 1
+                    } else {
+                        stream::RESTART
+                    },
+                    stream::LENGTH,
+                )
             }
-        } else {
-            let t = i as f32 * 3.;
-            if self.wall.clear() {
-                let u = ((t - 292.) / 155.).clamp(0., 1.);
-                self.cart = -2.44 + 4.14 * u * u * (3. - 2. * u);
-            }
-            t
         };
         let shot = record.then(|| self.dir.join(format!("{i:04}.jpg")));
-        gpu.draw(
-            target,
-            scene::view(t, self.cart, self.wall.step),
-            shot.as_deref(),
-        )?;
+        gpu.draw(target, view, shot.as_deref())?;
         if self.mode == Mode::Play {
             return Ok(false);
         }
         self.frame += 1;
-        if self.mode == Mode::Record && self.frame == 180 {
+        if matches!(self.world, World::Mine(_))
+            && (self.frame == end || (self.mode == Mode::Record && self.frame == restart))
+        {
+            let name = if self.mode == Mode::Resume {
+                "resume.csv"
+            } else {
+                "pages.csv"
+            };
+            fs::write(self.dir.join(name), &self.trace)?;
+        }
+        if self.mode == Mode::Record && self.frame == restart {
             fs::write(self.dir.join("saved"), &gpu.backend)?;
             return Ok(true);
         }
-        if self.frame == 200 {
+        if self.frame == end {
             if self.mode == Mode::Time {
                 let times = self
                     .intervals
@@ -232,7 +333,11 @@ impl ApplicationHandler for Host {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Rivenfjord  /  Haulage 04  •  Space or tap to edit  •  R to reload")
+            .with_title(if matches!(self.world, World::Mine(_)) {
+                "Rivenfjord  /  Deep Shift  •  W and S to travel  •  Space to cut  •  R to reload"
+            } else {
+                "Rivenfjord  /  Haulage 04  •  Space or tap to edit  •  R to reload"
+            })
             .with_inner_size(LogicalSize::new(1088., 612.));
         let result = el
             .create_window(attrs)
@@ -240,7 +345,7 @@ impl ApplicationHandler for Host {
             .and_then(|window| {
                 pollster::block_on(Renderer::new(
                     Arc::new(window),
-                    &self.wall,
+                    &self.world,
                     matches!(self.mode, Mode::Record | Mode::Resume),
                 ))
             });
@@ -248,6 +353,13 @@ impl ApplicationHandler for Host {
             Ok(mut gpu) => {
                 if self.offscreen {
                     gpu.backend.push_str("-offscreen");
+                }
+                if let World::Mine(m) = &mut self.world {
+                    m.changed = m.resident;
+                    if let Err(e) = gpu.sync_chunks(m) {
+                        self.fail(el, e);
+                        return;
+                    }
                 }
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
@@ -267,6 +379,38 @@ impl ApplicationHandler for Host {
         let Some(gpu) = &mut self.gpu else { return };
         if gpu.window.id() != id {
             return;
+        }
+        if let World::Mine(m) = &mut self.world {
+            if self.mode == Mode::Play {
+                let travel = match &event {
+                    WindowEvent::KeyboardInput { event: k, .. }
+                        if k.state == ElementState::Pressed =>
+                    {
+                        match k.physical_key {
+                            PhysicalKey::Code(KeyCode::KeyW | KeyCode::ArrowUp) => 4,
+                            PhysicalKey::Code(KeyCode::KeyS | KeyCode::ArrowDown) => -4,
+                            _ => 0,
+                        }
+                    }
+                    WindowEvent::Touch(t) if t.phase == TouchPhase::Started => {
+                        let u = t.location.x / f64::from(gpu.window.inner_size().width);
+                        if u < 0.25 {
+                            -16
+                        } else if u > 0.75 {
+                            16
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 0,
+                };
+                if travel != 0 {
+                    if let Err(e) = m.travel(travel) {
+                        self.fail(el, e.into());
+                    }
+                    return;
+                }
+            }
         }
         let reload = match event {
             WindowEvent::CloseRequested => return el.exit(),
@@ -313,7 +457,7 @@ impl ApplicationHandler for Host {
             _ => return,
         };
         if self.mode == Mode::Play {
-            if !reload && self.wall.step == 4 && self.cart < 1.35 {
+            if !reload && matches!(&self.world,World::Wall(w) if w.step==4) && self.cart < 1.35 {
                 return;
             }
             if let Err(e) = self.action(reload) {

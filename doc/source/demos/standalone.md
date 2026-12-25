@@ -1,16 +1,40 @@
-# Haulage 04 in Rust
+# Deep Shift and Haulage 04 in Rust
+
+Both scenes use wgpu and the Rust core directly. On macOS, install Rust
+through rustup and the Xcode command line tools. The commands below start
+at the repository root.
+
+## Deep Shift
+
+![A cart enters the rail cut at a chunk boundary](../images/demos/stream.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- mine
+```
+
+1. Press **Space** twice. A miner fits through the opening but the cart
+   needs more room. Press again to widen it.
+2. Repeat the cut. The host keeps the same mesh. The next two cuts open
+   the side passage across a second chunk boundary.
+3. Hold **W** to travel down the track. Use **S** to return. The overview
+   shows exactly which chunks are loaded. The close views appear at the
+   rail and side crossings.
+4. Press **R** or reopen the application. Check the rail opening and make
+   the final cut above it.
+
+For a new mine, pass a fresh folder after `mine`. The app keeps two
+save slots and loads the newest valid one. It restores the edited world
+and resets the camera. The [D2 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md)
+checks both passages against Godot and Jolt. For water, falling roofs
+and the full playable route, open [Deep Shift in Godot](deep-shift.md).
+
+## Haulage 04 in Rust
 
 The rail wall has two layers of stone. Cut through the first and the
 cart still stops. Clear the second and it can reach the crystals.
-This small scene runs directly on the Rust voxel core with a wgpu
-renderer. There is no Godot runtime in the application.
 
 ![A cart enters the opening under the 04 sign in the Rust renderer](../images/demos/standalone.jpg)
-
-## Open the gallery
-
-On macOS, install Rust through rustup and the Xcode command line tools.
-From the repository root, run
 
 ```sh
 cd rust/riven-host
@@ -22,7 +46,7 @@ Choose `cargo run --locked --release -- play "$(mktemp -d)"` from that
 directory to try a fresh world. For Android, use the
 [arm64 test build](https://github.com/sandsaber/Rivenfjord/blob/master/rust/riven-host/README.md#android-arm64).
 
-## Advance the cut
+### Advance the cut
 
 Click, press **Space**, or tap on Android. Each input advances a fixed
 sequence, so you can compare the exact same cuts across devices.
@@ -40,13 +64,12 @@ Wait until the cart passes before repairing. **R** reloads on desktop.
 Close the application and open it again to see the last edit.
 Advance once more after the repair to start over.
 
-## What this checks
+### What this checks
 
 The [D1 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d1-host/README.md)
 checks the wall against Godot and a Jolt box sweep. The surrounding
 timbers, lighting and cart are drawn separately in each renderer.
 The Rust scene uses a fixed camera path in recordings and a preset view
 for each part of the manual sequence. It loads a single voxel block.
-For a larger streamed scene, try [Deep Shift](deep-shift.md).
 
 [All demos](index.md) · [Rust without a window](server.md) · [Architecture](../concepts/architecture.md)

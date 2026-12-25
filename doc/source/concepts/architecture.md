@@ -30,6 +30,13 @@ the rectangles used for a straight cart sweep. On reload, it constructs
 both again from saved voxels. Lighting and the surrounding mine belong
 to the application. The Rust host has no dependency on the Godot binding.
 
+[Deep Shift in Rust](../demos/standalone.md#deep-shift) keeps the sparse
+mine state while dense chunks enter and leave the view. A cut at a
+boundary can change a neighbouring chunk’s padding. The host rebuilds
+each affected mesh and its collision rectangles before drawing. It drops
+the corresponding wgpu buffer when the chunk leaves the active set.
+Loading a save reconstructs the chunks around the rail crossing.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

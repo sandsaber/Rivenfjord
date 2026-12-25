@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| ".d1".into());
     if args.next().is_some() {
-        return Err("usage: riven-host [play|record|resume|time] [directory]".into());
+        return Err("usage: riven-host [play|mine|record|resume|time|mine-record|mine-resume|mine-time|resident|resident-time] [directory]".into());
     }
     riven_host::run(winit::event_loop::EventLoop::new()?, &root, &mode)
 }

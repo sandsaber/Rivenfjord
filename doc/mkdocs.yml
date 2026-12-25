@@ -66,7 +66,7 @@ nav:
       - Haul Road: demos/haul-road.md
       - Underflow: demos/underflow.md
       - Rift: demos/rift.md
-      - Haulage 04 in Rust: demos/standalone.md
+      - Rust host: demos/standalone.md
       - Headless server: demos/server.md
   - Getting started:
       - Use Rust without Godot: setup/standalone.md

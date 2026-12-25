@@ -65,20 +65,24 @@ fn edit(buffer: &mut VoxelBuffer, step: u8) -> io::Result<usize> {
 }
 
 fn mesh(buffer: &VoxelBuffer) -> io::Result<CubesArrays> {
+    palette_mesh(
+        buffer,
+        &[
+            0x545569u32,
+            0x797590,
+            0x655d72,
+            0x787185,
+            0x4b5367,
+            0x606279,
+            0xe89633,
+            0x23dac6,
+        ],
+    )
+}
+
+pub(crate) fn palette_mesh(buffer: &VoxelBuffer, colors: &[u32]) -> io::Result<CubesArrays> {
     let mut palette = ColorPalette::default();
-    for (i, c) in [
-        0x545569u32,
-        0x797590,
-        0x655d72,
-        0x787185,
-        0x4b5367,
-        0x606279,
-        0xe89633,
-        0x23dac6,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, &c) in colors.iter().enumerate() {
         palette.set_color8(
             i as u8 + 1,
             Color8::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 255),
@@ -97,9 +101,31 @@ fn mesh(buffer: &VoxelBuffer) -> io::Result<CubesArrays> {
 
 // Each greedy quad is an axis-aligned rectangle. Its two triangles
 // cover their shared bounds exactly. This is specific to cube meshes.
-struct Quad {
-    lo: Vec3,
-    hi: Vec3,
+pub(crate) struct Quad {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+pub(crate) fn rectangles(mesh: &CubesArrays, pitch: f32, origin: Vec3) -> io::Result<Vec<Quad>> {
+    if !mesh.indices.len().is_multiple_of(6) {
+        return Err(invalid());
+    }
+    let mut faces = Vec::new();
+    for indices in mesh.indices.chunks_exact(6) {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for &i in indices {
+            let p = mesh.positions[i as usize];
+            let p = Vec3::new(p.x, p.y, p.z) * pitch + origin;
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        if (hi - lo).cmpeq(Vec3::ZERO).bitmask().count_ones() != 1 {
+            return Err(invalid());
+        }
+        faces.push(Quad { lo, hi });
+    }
+    Ok(faces)
 }
 
 pub struct Wall {
@@ -112,24 +138,7 @@ pub struct Wall {
 impl Wall {
     fn build(cells: VoxelBuffer, step: u8) -> io::Result<Self> {
         let mesh = mesh(&cells)?;
-        if !mesh.indices.len().is_multiple_of(6) {
-            return Err(invalid());
-        }
-        let mut faces = Vec::new();
-        for indices in mesh.indices.chunks_exact(6) {
-            let mut lo = Vec3::splat(f32::INFINITY);
-            let mut hi = -lo;
-            for &i in indices {
-                let p = mesh.positions[i as usize];
-                let p = Vec3::new(p.x, p.y, p.z) * 0.2 - Vec3::new(1.6, 0., 0.2);
-                lo = lo.min(p);
-                hi = hi.max(p);
-            }
-            if (hi - lo).cmpeq(Vec3::ZERO).bitmask().count_ones() != 1 {
-                return Err(invalid());
-            }
-            faces.push(Quad { lo, hi });
-        }
+        let faces = rectangles(&mesh, 0.2, Vec3::new(-1.6, 0., -0.2))?;
         Ok(Self {
             cells,
             step,

@@ -9,7 +9,9 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
-[D1](d1-host/README.md) compares a native Rust window and Android
+[D2](d2-stream/README.md) compares a fully loaded Rust mine with a
+moving window of chunks. It checks cuts across both axes, clearance
+after eviction and recovery in another process. [D1](d1-host/README.md) compares a native Rust window and Android
 activity with the existing Godot rail wall. The comparison covers
 one saved block, two cuts, a repeated edit, repair and process restart.
 

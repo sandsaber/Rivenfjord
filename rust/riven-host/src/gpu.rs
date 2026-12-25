@@ -1,8 +1,10 @@
 use crate::{
     scene::{self, Vertex, View},
+    stream::Gallery,
     wall::Wall,
+    World,
 };
-use std::{io, path::Path, sync::Arc};
+use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 use wgpu::{util::DeviceExt, *};
 use winit::window::Window;
 
@@ -30,8 +32,7 @@ pub struct Renderer {
     color: TextureView,
     depth: TextureView,
     readback: Option<Buffer>,
-    gallery: Buffer,
-    wall: Buffer,
+    buffers: BTreeMap<usize, Buffer>,
 }
 
 fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
@@ -82,7 +83,7 @@ fn upload(device: &Device, vertices: &[Vertex]) -> Buffer {
 }
 
 impl Renderer {
-    pub async fn new(window: Arc<Window>, world: &Wall, record: bool) -> Result<Self> {
+    pub async fn new(window: Arc<Window>, world: &World, record: bool) -> Result<Self> {
         let instance = Instance::default();
         let surface = instance.create_surface(window.clone())?;
         let adapter = instance
@@ -135,7 +136,11 @@ impl Renderer {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let scene = pipeline(&device, include_str!("gallery.wgsl"), FORMAT, true);
+        let shader = match world {
+            World::Wall(_) => include_str!("gallery.wgsl"),
+            World::Mine(_) => include_str!("deep.wgsl"),
+        };
+        let scene = pipeline(&device, shader, FORMAT, true);
         let display = pipeline(&device, include_str!("present.wgsl"), config.format, false);
         let camera = device.create_bind_group(&BindGroupDescriptor {
             label: None,
@@ -164,8 +169,11 @@ impl Renderer {
                 },
             ],
         });
-        let gallery = upload(&device, &scene::gallery());
-        let wall = upload(&device, &scene::masonry(world));
+        let mut buffers = BTreeMap::new();
+        if let World::Wall(w) = world {
+            buffers.insert(0, upload(&device, &scene::gallery()));
+            buffers.insert(1, upload(&device, &scene::masonry(w)));
+        }
         let readback = record.then(|| {
             device.create_buffer(&BufferDescriptor {
                 label: None,
@@ -190,13 +198,39 @@ impl Renderer {
             color,
             depth,
             readback,
-            gallery,
-            wall,
+            buffers,
         })
     }
 
     pub fn replace_wall(&mut self, world: &Wall) {
-        self.wall = upload(&self.device, &scene::masonry(world));
+        self.buffers
+            .insert(1, upload(&self.device, &scene::masonry(world)));
+    }
+
+    pub fn clear_chunks(&mut self) {
+        self.buffers.clear();
+    }
+
+    pub fn page_bytes(&self) -> u64 {
+        self.buffers.values().map(Buffer::size).sum()
+    }
+
+    pub fn sync_chunks(&mut self, m: &mut Gallery) -> Result<()> {
+        if m.changed == 0 {
+            return Ok(());
+        }
+        self.buffers.retain(|id, _| m.resident & (1 << id) != 0);
+        for (&id, chunk) in &m.chunks {
+            if m.changed & (1 << id) != 0 {
+                self.buffers
+                    .insert(id, upload(&self.device, &scene::chunk(id, chunk)));
+            }
+        }
+        m.changed = 0;
+        if self.buffers.keys().ne(m.chunks.keys()) {
+            return Err("GPU page set diverged from collision".into());
+        }
+        Ok(())
     }
 
     pub fn resize(&mut self) {
@@ -223,7 +257,12 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
-                    load: LoadOp::Clear(Color::BLACK),
+                    load: LoadOp::Clear(Color {
+                        r: 0.035,
+                        g: 0.053,
+                        b: 0.095,
+                        a: 1.,
+                    }),
                     store: StoreOp::Store,
                 },
             })
@@ -243,7 +282,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.scene);
             pass.set_bind_group(0, &self.camera, &[]);
-            for b in [&self.gallery, &self.wall] {
+            for b in self.buffers.values() {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..(b.size() / size_of::<Vertex>() as u64) as u32, 0..1);
             }

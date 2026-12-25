@@ -80,6 +80,12 @@ cd rust/riven-host
 cargo run --locked --release
 ```
 
+For [Deep Shift](rust/riven-host/README.md#deep-shift), run
+`cargo run --locked --release -- mine` in the same directory.
+Cut across two chunk boundaries, move away with **W** and return
+with **S**. [The three-device test](research/d2-stream/README.md)
+kept 4–6 chunks loaded and reduced peak vertex buffer size by 61.3%.
+
 [Android test build](rust/riven-host/README.md#android-arm64) · [Godot and Rust comparison](research/d1-host/README.md)
 
 ### Terminal example
