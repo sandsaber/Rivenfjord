@@ -1,0 +1,1545 @@
+# R&D 5 · More voxels a frame on a weak machine
+
+Opening record of 2026-12-25 on `poc_new_math_formula`. What stands at this
+minute: a base that passed the check with three optional steps skipped, what
+one block of each kind of work costs on this machine today and what the
+paging costs on the emulated weak machine K, a survey written from the code
+and the committed records, and fifteen hypotheses that came through a
+skeptical screening — one to keep, thirteen worth a changed version, one to
+drop. Nothing is prototyped, no default changes, and **which hypotheses to
+prototype is not decided**.
+
+Names used in this note:
+
+- **The run** is the scripted workflow that opened the study. It synced the
+  branch, ran the check, ran the nine bench targets and the stream probe,
+  and had the survey and the hypotheses written and screened.
+- **The run's record** is the list of facts the run handed to the scribe
+  with the task of writing this note: the base commit, the verdict of the
+  check, the Criterion table, the four probe runs, the list of the survey
+  notes, and the hypotheses as one JSON with their verdicts, confidences
+  and changed versions. It is not a file in the repository. Its tables are
+  copied into [Baseline](#baseline) and its verdicts, confidences and
+  changed versions into [Hypotheses](#hypotheses); nowhere else are they
+  kept.
+- **The survey** is the set of read-only notes under `survey/`, one to an
+  area.
+- **The notes** are the fifteen hypothesis notes under `hypotheses/`: a
+  claim by one author and, appended to it, a screening by another.
+- **The skeptics** are the authors of the screenings — the *Screening*
+  section of a note: its objections, its gain estimate, its decisive
+  experiment and its verdict.
+- **The scribe** wrote this note and the lines of the experiment log and
+  the plan, and ran only the read-only checks listed under
+  [Commands](#commands).
+
+## Question
+
+What keeps the engine from holding more voxels in one frame on a weak
+machine, and which change buys the most of it for the least risk?
+
+- **A frame** is the 16.67 ms of 60 frames a second. The stream probe runs
+  under `--max-fps 60` and refuses another cap
+  (`rust/demo/tools/stream_probe.gd:124`).
+- **A weak machine** is two things here. **K** is the release gate's
+  emulation: one CPU on two cores from a systemd scope (`CPUQuota=100%`,
+  `MemoryMax=2G`, `taskset -c 0-1`) around a Godot that renders nothing. In
+  it the demo takes the `low` profile and its pool has one thread
+  (`rust/docs/RELEASE_GATE.md:10-17`, `:224-228`). K shows what the paging
+  costs on one thread and nothing of a weak GPU, slow memory, a throttling
+  phone or a seeking drive (`rust/docs/RELEASE_GATE.md:14-17`). The one
+  real weak device on record, a Galaxy A16, is bound by its GPU
+  ([measures](survey/measures.md), Summary).
+- **The measure is not settled.** No probe, benchmark or workload of the
+  repository prints how many samples a frame loads, meshes or re-meshes; the
+  survey could only derive a count by joining two records
+  ([measures](survey/measures.md), Summary and *What is missing*). What is
+  measured is time: a probe phase's time to calm, its worst frame, its
+  frames over 18 and 25 ms (`rust/docs/COAST_BENCH.md:389-392`), and the
+  time of one block at each stage of the pipeline.
+- **The endpoint is not frozen.** The experiment log (`research/README.md`)
+  says the [4.0 protocol](../rd04-method/protocol.md) defines the controls
+  for subsequent measurements, and the protocol asks to freeze the controls,
+  the workload and the primary endpoint before a candidate runs
+  (`research/rd04-method/protocol.md:6-7`). For this study the endpoint is
+  an open item under [Next](#next).
+
+The survey took six areas of the engine — generation, meshing, storage,
+paging, destruction and the Godot boundary — one note on the measures and
+the open leads, and one on prior art. The hypotheses fall in four of the
+areas — generation, meshing, paging and destruction — and none in storage
+or at the Godot boundary.
+
+## Baseline
+
+### The tree
+
+| What | Value | How it is known |
+| --- | --- | --- |
+| Branch | `poc_new_math_formula` | `git rev-parse --abbrev-ref HEAD` |
+| Base commit | `97a074e5de71b8cde50401aa01c1115fd862be37` | `git rev-parse HEAD` |
+| Sync with master | a fast-forward to `origin/master` that brought in 1 commit of master | `git reflog`: `merge origin/master: Fast-forward`, 2026-12-25 00:59:04 +0200; `git rev-list --count 5d7ee930..97a074e5` → `1`; `git merge-base --is-ancestor 5d7ee930 97a074e5` → exit 0 |
+| `master` and `origin/master` | `5d7ee930` (the tip at the clone) and `97a074e5` | `git for-each-ref refs/heads/master refs/remotes/origin/master` |
+| Working tree | before this note: only the untracked `research/rd05-new-math/`. After it: that directory and two modified files, `research/README.md` and `research/PLAN.md`. None of it is committed. | `git status --short` |
+
+The tip of the branch is the tip of `origin/master`: the branch has no
+commit of its own. What the master commit brought is inventoried in
+[master-changes](survey/master-changes.md): one production file,
+`rust/voxel-core/src/edition/grouping.rs`, and nothing under `generators/`,
+`meshers/`, `terrain/`, `storage/`, `streams/` or `tasks/`. The sync changed
+none of the code the benchmarks below time.
+
+### The full check
+
+`scripts/verify.sh --with-godot` on the base gave **`verify: OK, 12 steps
+run, 3 skipped`**: the twelve steps that ran passed, and three that run
+only under a flag the run did not give were left out. It is the run's
+result; the scribe did not run it again. The log the run kept outside the
+repository (`/tmp/rivenfjord-verify-warm.log`, local, not committed) ends
+with the three steps it left out — the API dumps and comparison
+(`--with-api` not given), the ThreadSanitizer tests (`--with-tsan` not
+given) and `cargo audit` (`--with-audit` not given) — then `verify: OK, 12
+steps run, 3 skipped` and `verify rc=0 01:07:15`; its line 8829 has the
+smoke test passing on the commit the library was built from, `97a074e5…`.
+The script moves into `rust/` itself (`rust/scripts/verify.sh:38`), so
+`rust/scripts/verify.sh --with-godot` from the root of the repository is
+the guide's `scripts/verify.sh --with-godot` from `rust/` (`AGENTS.md:108`).
+
+### Cost of one block, this machine, today
+
+Criterion, lower — median — upper, in the unit of the row. The machine is
+an AMD Ryzen AI Max+ 395 with 32 threads (`lscpu`); the Godot on it reports
+`4.8.stable.arch_linux.6b1d9928d` (`godot --version`). The run marks three
+targets as noisy while it measured them; what that means, which rows it
+touches and what follows from it is under
+[Where the numbers come from](#where-the-numbers-come-from).
+
+| Benchmark id | Unit | Lower | Median | Upper |
+| --- | --- | ---: | ---: | ---: |
+| `transvoxel/regular/sphere_16` | µs | 25.942 | 25.946 | 25.949 |
+| `transvoxel/regular/sphere_32` | µs | 139.75 | 139.78 | 139.81 |
+| `transvoxel/regular/sphere_64` | ms | 1.0320 | 1.0323 | 1.0326 |
+| `mesh_block/single/sphere_16` | µs | 34.980 | 34.991 | 35.007 |
+| `mesh_block/multi/sphere_16/32` | µs | 473.68 | 475.89 | 478.16 |
+| `block_task/single/sphere_16` | µs | 42.498 | 42.509 | 42.521 |
+| `block_task/single/sphere_16_halo` | µs | 29.102 | 29.109 | 29.118 |
+| `block_task/parts/generate_16` | µs | 13.095 | 13.102 | 13.112 |
+| `block_task/parts/gather_16` | µs | 15.651 | 15.692 | 15.754 |
+| `graph/single/ground_16_no_noise3d` | µs | 9.5029 | 9.5808 | 9.6603 |
+| `graph/single/ground_16_fbm` | µs | 112.87 | 112.91 | 112.94 |
+| `graph/single/ground_16_fbm_no_noise3d` | µs | 9.4663 | 9.4891 | 9.5128 |
+| `graph/parts/noise3d_16_lanes` | µs | 30.138 | 30.141 | 30.144 |
+| `generators/simple_noise_16` | µs | 52.706 | 52.719 | 52.732 |
+| `generators/parts/fjord_noise_16` | µs | 22.838 | 22.854 | 22.881 |
+| `noise_lanes/crate_api/2d_block` | µs | 35.327 | 35.337 | 35.347 |
+| `noise_lanes/lanes_4/2d_block` | µs | 16.702 | 16.705 | 16.708 |
+| `noise_lanes/crate_api/2d_fjord` | µs | 35.279 | 35.288 | 35.299 |
+| `noise_lanes/lanes_4/2d_fjord` | µs | 16.699 | 16.702 | 16.705 |
+| `noise_lanes/crate_api/2d_random_signs` | µs | 31.376 | 31.381 | 31.389 |
+| `noise_lanes/lanes_4/2d_random_signs` | µs | 16.700 | 16.703 | 16.706 |
+| `noise_lanes/crate_api/3d_block` | µs | 72.524 | 72.545 | 72.565 |
+| `noise_lanes/lanes_4/3d_block` | µs | 30.033 | 30.035 | 30.037 |
+| `noise_lanes/crate_api/3d_block_at_origin` | µs | 65.643 | 65.752 | 65.918 |
+| `noise_lanes/lanes_4/3d_block_at_origin` | µs | 30.039 | 30.041 | 30.043 |
+| `noise_lanes/crate_api/3d_random_signs` | µs | 69.618 | 69.696 | 69.865 |
+| `noise_lanes/lanes_4/3d_random_signs` | µs | 30.028 | 30.034 | 30.040 |
+| `noise_lanes/crate_api/2d_fbm_block` | µs | 116.64 | 116.70 | 116.78 |
+| `noise_lanes/lanes_4/2d_fbm_block` | µs | 46.726 | 46.731 | 46.736 |
+| `noise_lanes/crate_api/3d_fbm_block` | µs | 223.53 | 223.57 | 223.61 |
+| `noise_lanes/lanes_4/3d_fbm_block` | µs | 86.335 | 86.401 | 86.476 |
+| `noise_lanes/crate_api/3d_fbm_5_block` | µs | 356.11 | 356.31 | 356.65 |
+| `noise_lanes/lanes_4/3d_fbm_5_block` | µs | 140.66 | 140.69 | 140.74 |
+| `noise_lanes/crate_api/3d_ridged_block` | µs | 227.04 | 227.07 | 227.10 |
+| `noise_lanes/lanes_4/3d_ridged_block` | µs | 86.874 | 87.331 | 87.882 |
+| `noise_lanes/crate_api/3d_pingpong_block` | µs | 251.93 | 252.47 | 253.17 |
+| `noise_lanes/lanes_4/3d_pingpong_block` | µs | 91.282 | 91.289 | 91.294 |
+| `noise_lanes/crate_api/3d_block_improve_xy` | µs | 81.141 | 81.219 | 81.334 |
+| `noise_lanes/lanes_4/3d_block_improve_xy` | µs | 29.955 | 29.958 | 29.962 |
+| `noise_lanes/crate_api/3d_block_improve_xz` | µs | 79.104 | 79.217 | 79.377 |
+| `noise_lanes/lanes_4/3d_block_improve_xz` | µs | 30.210 | 30.212 | 30.214 |
+| `meshers/blocky/lodge_library` | µs | 59.524 | 59.807 | 60.261 |
+| `meshers/transvoxel/fjord_lod1` | µs | 45.442 | 45.702 | 46.006 |
+| `meshers/transvoxel/fjord_lod2` | µs | 41.570 | 41.723 | 41.900 |
+| `meshers/transvoxel/fjord_lod3` | µs | 40.934 | 41.008 | 41.105 |
+| `streams/region_block/save_block_lz4` | µs | 12.935 | 12.976 | 13.036 |
+| `streams/region_block/load_block_lz4` | µs | 1.4492 | 1.4494 | 1.4495 |
+| `streams/region_4/save_all_lz4` | µs | 607.73 | 610.90 | 614.84 |
+| `streams/region_4/load_all_lz4` | µs | 129.26 | 129.43 | 129.57 |
+| `streams/block_codec/serialize_compress_lz4` | µs | 4.9719 | 4.9725 | 4.9733 |
+| `streams/block_codec/decompress_deserialize_lz4` | µs | 1.0471 | 1.0474 | 1.0478 |
+| `variable_lod/steady_state_tick/3-LOD converged` | ns | 421.29 | 423.93 | 427.38 |
+| `variable_lod/steady_state_tick/3-LOD converged, timings on` | ns | 642.85 | 645.71 | 648.97 |
+| `variable_lod/octree_motion_same_frontier` | µs | 5.0583 | 5.1423 | 5.2445 |
+| `variable_lod/enter_burst_tick/3-LOD first tick` | ms | 1.4374 | 1.4504 | 1.4645 |
+| `packed_array/voxel_access/set_voxel 16³ block` | µs | 2.6994 | 2.7038 | 2.7093 |
+| `packed_array/voxel_access/fill 16³ block` | ns | 67.526 | 67.620 | 67.714 |
+| `packed_array/voxel_access/get_voxel_f 16³ block` | µs | 2.2700 | 2.2717 | 2.2734 |
+| `buffer_lifecycle/create + fill + compress + decompress` | ns | 155.63 | 155.89 | 156.16 |
+
+### The stream probe
+
+The [stream probe](../../rust/demo/tools/stream_probe.gd) under
+`--max-fps 60`, as the guide's section
+[Probe the paging without rendering](../../rust/docs/COAST_BENCH.md#probe-the-paging-without-rendering)
+gives it: three runs on K (the scope, `--threads=1`), then one on the whole
+machine with eight threads.
+
+**The profile of the whole-machine run is not recorded.** In the scope the
+demo's `auto` is `low` (`rust/docs/COAST_BENCH.md:434-436`). Without
+`--profile` the probe takes the profile the machine picks for itself
+(`rust/demo/tools/stream_probe.gd:143-144`, `:148`), and a machine that
+gives the process as many threads as `high` asks and as much memory is
+`high` unless the name of its adapter caps it
+(`rust/demo/quality.gd:97-101`, `:140-145`, `:69-70`, `:115-123`). `high`
+streams more than `low`: one level more, a longer view distance and
+colliders on one level more (`rust/demo/quality.gd:39-46`). The line of the
+run, which prints `profile=`
+(`rust/demo/tools/stream_probe.gd:343`), was not kept and the run's command
+is not recorded, so this is a reading of the code. It agrees with the
+guide's table of the profiles on an older build
+(`rust/docs/COAST_BENCH.md:612-619`): its row of `high` without the scope
+is the one this run resembles, its row of `low` is not. **So the last row of
+the table most likely shows another machine under another load. It cannot
+be set against the three rows of K until it is run again with
+`--profile=low`.**
+
+Each phase cell is *time to calm / worst frame / frames over 25 ms*. The
+run reports all four as passed — by its word; the scribe saw no log. The
+guide's rule is exit status 0, one `PROBE` line each for `arrival`,
+`teleport`, `flight` and `back` with `max_fps=60`, ten `PROBE edit` lines
+and neither `SCRIPT ERROR` nor `ERROR` (`rust/docs/COAST_BENCH.md:468-470`).
+
+| Run | Result | Arrival | Teleport | Flight | Step back | A stroke, frames |
+| --- | --- | --- | --- | --- | --- | --- |
+| K, run 1 | passed | 100.2 ms / 17.1 ms / 0 | 82.9 ms / 17 ms / 0 | 0 ms / 17.3 ms / 0 | 66.4 ms / 16.8 ms / 0 | 2, in each of the ten |
+| K, run 2 | passed | 117.3 ms / 17 ms / 0 | 99.6 ms / 17.1 ms / 0 | 0 ms / 17.4 ms / 0 | 66.4 ms / 16.8 ms / 0 | 2, in each of the ten |
+| K, run 3 | passed | 100.3 ms / 17.2 ms / 0 | 99.5 ms / 16.8 ms / 0 | 0 ms / 17.5 ms / 0 | 66.4 ms / 16.8 ms / 0 | 2, in each of the ten |
+| The whole machine, eight threads | passed | 150.4 ms / 17.3 ms / 0 | 116.4 ms / 17.3 ms / 0 | 0 ms / 17.5 ms / 0 | 66.4 ms / 17 ms / 0 | 2, in each of the ten |
+
+What the table says, and no more:
+
+- On K no frame went over 25 ms and the worst was 16.8–17.5 ms; the flight
+  left the pool nothing to finish; the step back calmed in 66.4 ms; every
+  stroke showed in 2 frames.
+- K's three runs differ by one frame at the arrival (117.3 − 100.2 = 17.1 ms
+  against the 16.67 of a frame) and at the teleport (99.6 − 82.9 = 16.7 ms).
+  A time to calm on K moves by a frame or not at all.
+- The whole machine with eight threads took longer than K to calm at the
+  arrival (150.4 against 100.2–117.3 ms) and the teleport (116.4 against
+  82.9–99.6 ms), and the same time as K in the flight (0 ms) and the step
+  back (66.4 ms). It is one run, and if its profile was `high`, as the code
+  and the guide's table suggest, the longer calm is that of another load,
+  not of the machine.
+
+### Where the numbers come from
+
+The two tables are the run's record. The scribe measured nothing, and it
+could not tie the tables to files in every case:
+
+- **Criterion.** The saved results of Criterion,
+  `rust/target/criterion/<group>/<id>/new/estimates.json`, hold another
+  series of the same ids, written 2026-12-25 01:33–01:40 by the nine bench
+  binaries built at 01:31 (`ls rust/target/release/deps`). The medians of
+  the two differ by 0.00–3.36 %; the largest are
+  `variable_lod/octree_motion_same_frontier` (5.1423 in the table, 4.9696
+  saved) and `graph/single/ground_16_no_noise3d` (9.5808 against 9.4253).
+  So the table and the saved series are two runs; which run the table is,
+  and the filters and times it was run with, are not in what this note was
+  written from. The saved series holds 75 ids — the 59 of the table and 16
+  more, among them `generators/fjord_16` (30.05 µs, 30.042–30.056): the
+  generator of the demo (`rust/demo/world.gd:48`), absent from the table,
+  and the "before" of four notes — field-separable-column-memo,
+  field-column-run-fill, silicon-fjord-column-lanes and
+  paging-stream-miss-negative-cache.
+- **The guide's bench commands do not give the table.** The six commands
+  the guide lists, copied under [The benches](#the-benches), call five
+  targets (`transvoxel_bench`, `block_task_bench`, `graph_bench`,
+  `generator_bench` and `noise_lanes_bench`) with filters that take fewer
+  ids of them than the table holds. The rows of the other four targets
+  (`mesh_block_bench`, `meshers_bench`, `streams_bench`,
+  `variable_lod_bench`) have no command in the guide.
+- **Noisy.** The run's remark names three targets — `transvoxel_bench`,
+  `block_task_bench` and `graph_bench` — and says nothing more: not how
+  noisy, nor in which id, nor against what. That is all the record holds.
+  The rows concerned are the eleven of the groups `transvoxel/*`,
+  `block_task/*` and `graph/*`, by a count of the table. At least six notes
+  take the "before" of an estimate from rows of these groups:
+  silicon-sign-words-skip, meshing-transition-raw-sign-typed,
+  meshing-regular-rawsign-gradmemo and silicon-transition-typed-stamped-cache
+  (the `block_task/*` rows and `transvoxel/regular/sphere_16`),
+  paging-inline-remesh-slice (`block_task/single/sphere_16_halo`) and
+  field-lane-graph-rows (`graph/single/*`). **What the noise does to their
+  estimates is not established**: the run recorded no spread and no repeat,
+  and the only other series, the saved one, differs from the table by the
+  range above.
+- **The probe.** The lines of the four runs were not kept as a file the
+  scribe could find (a search of `/tmp` for `PROBE build=` and
+  `PROBE arrival` finds only an earlier copy of a hypothesis note). They are
+  known from the run's record, without the `profile=` each line carries and
+  without the publication times. The library the demo loads,
+  `rust/demo/bin/libvoxel_gdext.so`, is of 01:01, and no source of
+  `voxel-core` or `voxel-gdext` is newer than it — the guide's check
+  (`rust/docs/COAST_BENCH.md:449`).
+- **Not re-run.** The scribe ran no `cargo` and no probe; what it ran is
+  under [Checks run for this note](#checks-run-for-this-note).
+
+## Method
+
+The order of the opening stage, who did what and under what rules.
+
+1. **Sync and check** (the run). The branch was fast-forwarded to
+   `origin/master` and the check ran on the result, with `--with-godot`:
+   [Baseline](#baseline).
+2. **Measure the base** (the run). Criterion over the nine bench targets of
+   `voxel-core` (`rust/voxel-core/Cargo.toml:78-129`), then the stream
+   probe: three runs on K, one on the whole machine with eight threads.
+3. **Survey** (read-only). Seven notes on the areas and the measures and one
+   on prior art, as the run lists them — a ninth on disk,
+   [master-changes](survey/master-changes.md), inventories the commit the
+   sync brought — under one rule: nothing built, run or measured — no
+   `cargo`, no Godot, no script of the repository; every number quoted from
+   a committed record with its build and its machine, or recomputed from
+   quoted numbers by a command the note lists (`survey/measures.md:3-9`,
+   `survey/prior-art.md:3-9`).
+4. **Hypotheses.** Fifteen notes, each with a claim, a derivation, a cost
+   model, an experiment, a correctness section, prior art and a list of
+   what is not verified. Their headers carry the same rule: nothing was
+   built or run.
+5. **Screening by skeptics.** Each note was read against the code, the saved
+   measurements and — where it mattered — the disassembly of the bench
+   binaries and stand-alone models outside the repository. Each verdict is
+   *keep* (to prototype), *rework* (worth a changed version) or *drop* (not
+   worth it), with a confidence. Each screening says of itself that it
+   built and ran nothing of the repository: every estimate of theirs is a
+   recount, a model, a replica built and timed outside the repository, or a
+   reading of a binary, and each note says which.
+6. **This record** (the scribe). Written from the run's facts and from
+   reading the notes. It ran only read-only checks, listed under
+   [Commands](#commands).
+
+### How correctness is checked
+
+- **Of the base.** The check passed — its twelve steps that ran; three were
+  skipped ([The full check](#the-full-check)). It is the only correctness
+  result of this stage that was executed.
+- **Of a prototype — not yet run.** Every hypothesis holds one invariant:
+  the output is the same bits as today's — every raw voxel for the
+  generators, every array for the meshers, every vertex for the projection —
+  and names the tests that hold it today (each note's *Correctness*
+  section). The skeptics found several of those lists short and named what
+  to add: an
+  identity test through `TransvoxelMesher::build` on one buffer, because the
+  goldens call the free kernel and never reach the path the new words would
+  be built in
+  ([silicon-sign-words-skip](hypotheses/silicon-sign-words-skip.md)); a
+  block oracle for the Fjord at Bit16 — the default depth of the SDF channel
+  (`rust/voxel-core/src/storage/voxel_buffer.rs:176`), assigned at
+  `rust/voxel-core/src/storage/voxel_format.rs:86`, and the depth the bench
+  measures (`rust/voxel-core/benches/generator_bench.rs:35`) — where the
+  named end-to-end test is blind to the change
+  ([silicon-fjord-column-lanes](hypotheses/silicon-fjord-column-lanes.md),
+  [field-column-run-fill](hypotheses/field-column-run-fill.md)); the three
+  margins of the mesher and a non-cubic tile
+  ([meshing-regular-rawsign-gradmemo](hypotheses/meshing-regular-rawsign-gradmemo.md)).
+- **The repository's rules** a prototype must keep: no `unsafe` in
+  `voxel-core` production code, clippy and `cargo fmt` clean, the ratchet of
+  `unwrap` and `expect` (`AGENTS.md:357-368`); the logic in `voxel-core`
+  with a thin `#[func]` in `voxel-gdext` (`AGENTS.md:369-370`); checkpoint
+  recovery, viewer reentry and the quality check when publication or
+  streaming changes (`AGENTS.md:385-388`); a TSan test for each new table
+  shared between threads, which the notes ask for and `AGENTS.md:146` names
+  the place of.
+
+### What failed, or could not be done
+
+- Nothing is prototyped. No hypothesis has a candidate, a measurement of
+  its own or a verdict from a run.
+- The survey and the screening measured nothing, by their rules. Their
+  figures are quotes from older builds or arithmetic; the numbers measured
+  today are the two tables of [Baseline](#baseline).
+- `transvoxel_bench`, `block_task_bench` and `graph_bench` were noisy while
+  the run measured them, to an extent the record does not say. Eleven rows
+  of the Criterion table are theirs, and the "before" of at least six notes
+  is taken from those rows
+  ([Where the numbers come from](#where-the-numbers-come-from)).
+- The Criterion table could not be tied to the saved files, and the lines of
+  the probe were not kept
+  ([Where the numbers come from](#where-the-numbers-come-from)).
+- The profile of the whole-machine run is not recorded; by the code and by
+  the guide's older table it was most likely `high`, so that row is another
+  load and says nothing of K
+  ([The stream probe](#the-stream-probe)).
+- What limits the base on K at `low` — the owner thread or the pool's
+  thread — is not known on the base: the survey's answers are of older
+  builds and disagree in what they measure
+  ([Survey](#survey)).
+- No bench sets `lod_hint`: none of today's benchmarks times a block with
+  transition faces, the block a variable-LOD terrain gives a task. The three
+  benches leave it false or call the kernel directly
+  (`rust/voxel-core/benches/meshers_bench.rs:216-219`,
+  `rust/voxel-core/benches/block_task_bench.rs:198`,
+  `rust/voxel-core/benches/transvoxel_bench.rs:101`); a terrain sets it from
+  its kind (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:16905`), the
+  two counting methods of the binding take it from a script
+  (`rust/voxel-gdext/src/meshers.rs:565`, `:583`); the survey says the same
+  (`survey/meshing.md:67`).
+- Nothing ran on a real weak device: K is an emulation
+  (`rust/docs/RELEASE_GATE.md:10-17`).
+- What no measure covers, by the survey: a count of samples a frame, a time
+  per kind of task in a running terrain, numbers on a slow core, the main
+  thread outside publication, the stream's miss path, slow memory
+  ([measures](survey/measures.md), *What is missing*).
+- The guide does not name the registration of the extension that the probe
+  needs from a fresh checkout, and the run started cargo from the root of
+  the repository rather than from `rust/`. Both are written out under
+  [What the run did beyond the guide's lines](#what-the-run-did-beyond-the-guides-lines).
+- The skeptics' models and scripts are outside the repository
+  (`/tmp/rd05_field`, `/tmp/skeptic_*`, `/tmp/silicon_checks` at the time of
+  writing): their results are quoted in the notes, their code is not kept
+  with them, and none of their models was re-run by the scribe.
+- What a verdict's confidence means is written in seven notes, is defined
+  in the run's record alone for one, and is defined nowhere for the other
+  seven; the numbers are not one scale
+  ([Hypotheses](#hypotheses)).
+
+## Survey
+
+Read-only. Each note says of itself that every number in it is quoted from
+a committed record with its build and its machine, or recomputed by a
+command the note lists; the scribe read the notes and did not check that.
+What each covers and what it found; the numbers are in the notes.
+
+| Note | Covers | What it found |
+| --- | --- | --- |
+| [generation](survey/generation.md) | The generators of `voxel-core`: the Fjord of the demo, the compiled graph, the simple `Noise`; the lane kernels of the noise | Three generators share the field. What bounds the voxels a frame is the CPU of one pool thread, not memory and not the main thread. Only the noise kernel has a number on a weak core, and no measurement says how long generation takes inside a running terrain. |
+| [meshing](survey/meshing.md) | The block task: the gather, the regular kernel, the transition passes, the publication on the main thread, the cubes and blocky meshers | Per mesh block the dearest article is the publication on the main thread, which is not in `meshers/`; on the worker the kernel is the block, surrounded by calls no bench times. A stroke rebuilds whole blocks at every level and shows in two frames. |
+| [storage](survey/storage.md) | The save path, the allocator, the edit path on the owner thread, the codec chain, the maps and their locks, the gather buffer, the resident meshes, the pages of the destruction fields | In a steady frame storage is a small share of the owner thread. It binds in the I/O of the save path, in the owner thread on an edit and in memory, and none of the three is measured on slow hardware. |
+| [paging](survey/paging.md) | Publication on the owner thread, the worker's block work, the owner's tick, the task runner, the stream's miss, task priority | On K the owner thread limits a burst. The worker's work at an arrival is mostly data generation — counted, not measured. Nothing measured says what slow memory, a slow drive or a weak GPU cost. |
+| [destruction](survey/destruction.md) | The tile rebuild, the support flood, the brush on the main thread, the memory traffic of a stroke | The limiter is CPU on one thread, memory traffic is second and the main thread third. The area is priced on the desktop and on one weak phone. |
+| [binding](survey/binding.md) | The Godot boundary: the copies of a block's arrays, the collider, the budgets, the node a block, the renderer on an integrated GPU | Every voxel reaches Godot through one main-thread path and the collider is its dear part. The binding does not limit the arrival on K at `low`; on the Galaxy A16 the limit is the renderer. The binding is measured only headless and only as a total. |
+| [measures](survey/measures.md) | What the repository measures today, the arithmetic of K's frame, what is missing and the cheapest way to get it, the open leads and the decisions on record | The area is measured in time, not in voxels. On K the terrain fits its frame at the demo's loads; what has a price there is the main thread and the structure of the update, and the worker's single thread becomes the limit at `high` or on a little core. Every number of the older records is of an older build. |
+| [prior-art](survey/prior-art.md) | What is published on storing an SDF, finding the surface, generating the field, streaming and updates, and the cost of voxel engines | Twenty-one techniques with the source's numbers and conditions, a cross-check against the repository's own engine reviews, and the gaps: no CPU figure for an editable sparse SDF, no bound on the slope of 3D OpenSimplex2, no published SIMD noise on ARM, no Android budget for streaming. |
+| [master-changes](survey/master-changes.md) — on disk, not in the run's list | The commit the sync brought | One production file, `edition/grouping.rs`; nothing under the paths the benchmarks time. |
+
+**What limits K at `low`: the notes answer differently, and this note does
+not settle it.** [paging](survey/paging.md) says the owner thread is what
+limits a burst — its worst update is spent publishing — while in a steady
+flight the single pool thread keeps up.
+[generation](survey/generation.md) says that what bounds the voxels a frame
+is the CPU of one pool thread, not memory and not the main thread.
+[measures](survey/measures.md) says that at `low` the terrain fits its frame
+and what has a price there is the main thread and the structure of the
+update, the worker's single thread having room at `low` and becoming the
+limit at `high` or on a little core. Read together, the three speak of three
+different things — the worst frame of a burst, the sustained generation of
+blocks, and the time to calm — but that reading is the scribe's, not a
+finding. All three rest on records of the older builds `75eb5f78` and
+`fe8dc618` ([measures](survey/measures.md), Summary), and the lines of the
+base's own probe, which print the publication times and the profile
+(`rust/demo/tools/stream_probe.gd:343`), were not kept. **On the base the
+answer is: not known.** Until it is, a hypothesis that buys time on the
+worker — the generation notes, the meshing notes, the note on the stream's
+miss — can be shown to help only where the pool's thread is the limit, and
+one that buys time on the owner or a frame of structure — the two other
+paging notes — only where the owner or the structure is.
+
+## Hypotheses
+
+Fifteen notes after the skeptics, in the order of the run's record.
+*Expected gain* is the note's own claim and *skeptic's estimate* the number
+the screening reached by its own count; **neither was measured**. Both are
+for this machine unless a device is named.
+
+**The "before" of a row is the number its note or its screening used, and
+the notes used two series.** The survey and the notes were written while
+the saved series of 01:33–01:40 was on disk and the run's table was in the
+record, and each author took what was at hand: `graph/single/ground_16_no_noise3d`
+is 9.4253 in its row and 9.5808 in
+[Baseline](#cost-of-one-block-this-machine-today), `ground_16_fbm` 112.85
+against 112.91, `meshers/blocky/lodge_library` 59.807 in both against
+59.457 saved, and `generators/fjord_16` is in the saved series alone. Which
+of the two series is the base is not decided ([Next](#next)); a gain in a
+row is a ratio to the "before" of that row.
+
+The verdict is the run's: *keep* — to prototype; *rework* — worth a changed
+version; *drop* — not worth it. It is not a rank by the size of the gain:
+in some rows the skeptic's estimate is larger than the note's own claim
+(field-separable-column-memo on one thread, silicon-transition-typed-stamped-cache),
+and what the verdict says is whether the note as written is worth building.
+Even the one *keep* keeps its claim and changes its experiment. The column
+*Skeptic's change* says in short what each screening would change; the full
+sentence opens the note's block below.
+
+*Confidence* is the skeptic's number as the run recorded it. **It is not
+one scale.** Most of the notes that state it say "confidence that an
+experiment shows a real gain", two say something else, one is defined in
+the run's record alone, and seven are defined nowhere. The list under the
+table says which; a number can be read only with its line there, and
+cannot be set against another note's.
+
+| Id | Claim | Area | Expected gain (the note) | Skeptic's estimate | Skeptic's change | Verdict | Confidence | Note |
+| --- | --- | --- | --- | --- | --- | --- | ---: | --- |
+| field-separable-column-memo | The Fjord's column does not read y: memoize groups of four columns in a table the pool's workers share, and fill a block wholly outside the band with ±24 without the voxel loop | generation | Arrival generation at `low`: 31.73 → 18.0–24.0 ms (1.32–1.76×); a new `generators/fjord_16_stack6` 180.3 → 113–151 µs (1.19–1.59×); a pool bench of 216 blocks 406 → 255–360 µs | 31.8 → 15.0–19.9 ms (1.59–2.12×) on one thread or four workers; 16.0–20.7 ms (1.53–1.98×) on eight; 18.8–22.8 ms (1.40–1.69×) on sixteen; the constant fill alone 25.1–26.8 ms (1.19–1.26×) at any count; K's frame most likely unchanged | The constant fill first and on its own, compared in f64; the memo judged in the pool in the terrain's order at 1, 8 and 16 workers | rework | 0.75 | [note](hypotheses/field-separable-column-memo.md) |
+| field-column-run-fill | Fjord, `Noise` and the heightmap loop write one SDF value a voxel through the generic call; fill a Y-column as one typed run, the function and the quantizer on four lanes | generation | `generators/simple_noise_16` 52.72 → 32.1–34.1 µs (1.54–1.64×); `generators/fjord_16` 30.05 → 13.4–18.4 µs (1.63–2.24×) | `simple_noise_16` 34.8–37.2 µs (1.42–1.51×), or 43.2 µs (1.22×) if the kernel costs more in place; `fjord_16` 13.6–18.8 µs (1.60–2.21×) | One A/B in one binary and one run, with a state that computes and does not write; `wide`'s min and max; the switch for the benches only | rework | 0.75 | [note](hypotheses/field-column-run-fill.md) |
+| field-lane-graph-rows | Outside its noise a graph block is a scalar pass per node per row, a `to_vec` per output and a `set_voxel_f` per voxel; four lanes, the scratch handed over, a typed writer | generation | `graph/single/ground_16_no_noise3d` 9.4253 → 5.7–7.5 µs after the writer alone (1.26–1.66×) and 2.8–4.6 µs after all three (2.0–3.4×); `ground_16` 43.60 → 37.0–38.8 µs; `ground_16_fbm` 112.85 → 106.2–108.1 µs | After step A 4.2–6.4 µs (1.5–2.2×); with the quantizer on lanes 3.4–5.9 µs (1.6–2.7×); all together 2.6–4.8 µs (2.0–3.6×); `ground_16` 38.4–40.6 µs, `ground_16_fbm` 107.7–109.9 µs | Step A, the typed writer, as it is; step B reduced to the end of `to_vec`, the lanes on the branching kinds and the ports resolved at compile time | rework | 0.7 | [note](hypotheses/field-lane-graph-rows.md) |
+| meshing-transition-raw-sign-typed | Six transition passes of a non-uniform block: return on an empty regular mesh (the order of the C++), raw signs on a typed input, reset only the visited cells; the output bit for bit | meshing | A new `block_task/single/sphere_16_halo_lod_hint`: 3.7–7.7 µs of passes → at most 1 µs a block; a block with passes 32.8–36.8 → about 30.1 µs; on K 0.56–1.17 ms of the 100.2 ms arrival | 4.5–6.2 µs before and 0.5–0.95 µs after: 3.6–5.7 µs a block, −10…−16 % of the block with `lod_hint`; on K 0.55–0.87 ms of 100.2 ms (0.5–0.9 %) | Keep the return and the typed input; replace the 64-cell reset by the reference's layout, a 289-cell reset or per-cell tags; add a block with active transition cells and one whose surface is in the padding only | rework | 0.75 | [note](hypotheses/meshing-transition-raw-sign-typed.md) |
+| meshing-regular-rawsign-gradmemo | The regular kernel decodes each sample it looks at: raw signs for the skip with lazy decodes (A), one gradient a corner (B), corner signs as 17-bit words (C) | meshing | Decodes on the bench sphere 27 040 → 8 384 (−69 %) at 16³ and 175 424 → 38 080 (−78 %) at 32³; `block_task/single/sphere_16_halo` 29.109 → 26.8–20.0 µs (−8…−31 %); on K 0.35–1.38 ms of 100.2 ms | `sphere_16_halo` 27.6–26.2 µs, which the screening labels −5…−12 % (its endpoints and its label do not close: 29.109 − 3.5 is 25.6), for A + B; C −10…−30 % of the kernel if its loop costs what its 61 instructions say; on K 0.23–0.53 ms (0.2–0.5 %) | C first, on both depths; B after it with a key of the layer; the old-against-new test at three margins and on a non-cubic block; a dense block without a surface added to the bench | rework | 0.4 | [note](hypotheses/meshing-regular-rawsign-gradmemo.md) |
+| meshing-blocky-exposed-words | The blocky mesher visits every interior voxel with six neighbour reads; Y-column words of the culling models, eroded by six neighbours, leave only the voxels with a face to visit | meshing | `meshers/blocky/lodge_library` 59.807 µs = 5 832 voxels × 10.25 ns; with 1 792 buried voxels −29…−65 %, with 1 000 −13…−35 %, with 300 −1…−5 %; the note's pass line is −15 % (50.8 µs) | −20 % ± 5 on the bench's block (45–51 µs of 59.807), 9–15 µs a block, from a C model of the loop | A class of one model instead of a flag of the library; the words only when the column fits one `u32`; the gain read as −20 % ± 5 beside the reserving of the output arrays | rework | 0.72 | [note](hypotheses/meshing-blocky-exposed-words.md) |
+| paging-inline-remesh-slice | A mesh task the pool cannot run before the next frame runs on the owner thread inside the frame's slice and is applied in the same update through the direct-upload path | paging | K's arrival 100.2 / 117.3 / 100.3 → 83.5 / 100.6 / 83.6 ms (one frame less); the teleport 82.9 / 99.6 / 99.5 → 66.2 / 82.9 / 82.8 ms; a stroke 2 → 1 frame | As written no change: in the last update of an arrival the queue is empty and the rule sends to the pool. Without the condition −16.7 ms with probability ≈0.55–0.65 and +16.7 ms with ≈0.2–0.35 on K; a stroke 33.0–33.3 → 16.7 ms (−49 %) if every mesh task an edit asked for runs inline | Inline without a condition on the queue, only for the mesh tasks an edit asked for, inside `mesh_upload_budget` and under `catch_unwind`; the arrival only before the plan request, and only after a trace | rework | 0.35 | [note](hypotheses/paging-inline-remesh-slice.md) |
+| paging-plan-same-tick | When the pool is empty, the owner waits for the plan it just asked the planner (at most W = min(4000 µs, F − e − R)) and commits and dispatches it in the same update | paging | The first loads dispatched about 2.68 ms into the arrival's update instead of 16.67 ms — 14.0 ms earlier, a frame less with probability 84 %; the same "minus one frame" as the row above | The first dispatch moves from update 2 to update 1 for certain, 13.3–15.9 ms earlier; a frame less on K is 0…−16 ms of 100.2 ms, which by nine recorded arrivals 80–95 % of runs see if their ends are spread evenly and 0–75 % if they gather at the border; the whole machine not estimated | The mechanism as proposed, with a test that holds in a debug build, a setter so the probe can switch it on, and the update of the first dispatch as the measure instead of `calm_ms` (the note); to wait only when the last plan of its kind cost less than half the maximum (the run's record alone) | rework | 0.45 | [note](hypotheses/paging-plan-same-tick.md) |
+| paging-stream-miss-negative-cache | A region-files stream remembers the absences it already paid for — no meta yet, no such region file — and answers a miss without I/O | paging | On K's arrival 216 × 4.02 + 888 × 2.26 = 2.87 ms of system calls, 2.9 % of 100.2 ms (at most about 5.7 ms, 5.7 %); in flight 57–100 µs a frame; after it under 0.1 µs a miss | A miss on K's path is 22 system calls at LOD > 0 and 36 at LOD 0 — 3.7–4.3 and 5.9–6.8 µs on tmpfs; 4.5–5.3 ms of calls on an arrival; in `calm_ms` and `worst_ms` on K the expected gain is zero | An absent region as a tombstone in the existing region cache, shared by the streams of the process and forgotten where an open file is read again; one `stat` of the directory instead of a timer | rework | 0.3 | [note](hypotheses/paging-stream-miss-negative-cache.md) |
+| destruction-projection-memo | `SourceMesh::project_with` is pure in its inputs but its projector is made per tile; memoize it per source across tiles and rebuilds, for covered sources | destruction | From the record of R&D 1.3, at h = 0.72: the A16 house 112.1 → 38.3 ms an edit (2.92×), the bridge 20.3 → 9.4 ms (2.15×); the Mac house 27.1 → 9.4 ms (2.89×); the S26 Ultra house 32.7 → 13.5 ms (2.43×) | With a hit at 250 ns: the A16 house 112.1 → 64.0 ms (1.75×) at h = 0.5, 40.5 ms (2.77×) at 0.72, 29.8 ms (3.76×) at 0.82; the bridge 20.3 → 14.5 / 10.6 / 8.9 ms (1.40× / 1.91× / 2.29×); 1.5× needs h ≥ 0.40 on the house and ≥ 0.55 on the bridge | One table per process, sharded, under one byte budget with partial eviction; the key holds the source, the pitch and `outward`; the value only the fields `emit` reads | rework | 0.6 | [note](hypotheses/destruction-projection-memo.md) |
+| destruction-cubic-box-collider | A cubic volume collides by one concave shape cooked from triangles; install the exact greedy box partition of its solid cells as a compound of boxes, falling back to the triangles above 1 024 boxes | destruction | The ore probe's `mesh_shape_ms`: Galaxy A16 17.236 ms, Mac 5.106 ms, S26 Ultra 11.809 ms. The model at 1 µs a box gives 0.49 ms (35× on the A16, 10.4× on the Mac), at 5 µs 1.25 ms (13.8× / 4.1×), at 16 µs 3.34 ms (5.2× / 1.5×) | As proposed, a commit per box: the A16 about 3–8 ms (2–5×), the Mac 1–3.5 ms (1.5–5×); with one commit about 0.5–2.5 ms on the A16 (7–30×). The rival that keeps one shape and merges the collision mesh without colour gives about 6.4 ms on the A16 (2.6×), 1.8 ms on the Mac, 4.35 ms on the S26 Ultra | Install in one commit, the body out of the space and the scale in the box; time the install apart from the mesh; count with the greedy mesher; the merged collision mesh as the bar to beat | rework | 0.6 | [note](hypotheses/destruction-cubic-box-collider.md) |
+| destruction-subshape-tile-collider | Split a tile's collision triangles into sub-shapes over regions of cells and re-cook after an edit only those the edit reached | destruction | A16 edit workload, Collider p50 10.9 → 8.9 / 7.7 / 6.9 ms with k = 8 and 6.9 / 4.5 / 2.9 ms with k = 64 | 10.9 → 10.2–10.7 ms in the likely case (the screening writes −2…6 %; by the times it is a fall of about two to six per cent), 7.5–8.0 ms at best; at k = 64 a net loss of 29–366 ms a stroke; K unchanged; the desktop 2.1–2.2 → about 2.0–2.2 ms; `edit_to_collider` unchanged in frames | None: dropped | drop | 0.1 | [note](hypotheses/destruction-subshape-tile-collider.md) |
+| silicon-sign-words-skip | Sign words of the gathered SDF skip the inactive cells, a block with no crossing (before the scan and the six passes) and a face of one sign | meshing | `transvoxel/regular/sphere_16` 25.94 → 17.5–22.4 µs (−14…−33 %); `block_task/single/sphere_16_halo` 29.10 → 20.6–25.6 µs; `fjord_lod1/2/3` → 36.8–41.8 / 32.9–37.9 / 32.4–37.4 µs; 642 → 743–955 kernel blocks a frame on one thread | `sphere_16` 25.94 → 17.8–21.4 µs (−17…−31 %, the middle about −24 %); `sphere_16_halo` 29.11 → 21.0–24.6 µs (−15…−28 %); `fjord_lod1/2/3` → 37.6–41.2 / 33.6–37.2 / 32.9–36.5 µs if their scan is the sphere's (the screening writes −10…−18 %, which fits `fjord_lod1`; the lower ends of `fjord_lod2` and `fjord_lod3` are about a fifth below their before), −6…−21 % at 20–40 % active cells | Keep the row skip and the block return for mesh blocks of side 32 or less, the words sized from the buffer; the face skip out of the first pass; the block return timed with `lod_hint`; an identity test through `TransvoxelMesher::build` first | rework | 0.7 | [note](hypotheses/silicon-sign-words-skip.md) |
+| silicon-transition-typed-stamped-cache | The transition pass takes its input by type; the reuse caches hold 64 cells and are stamped, not filled | meshing | 5–10 µs a block today (0.77–1.53 µs of fills, 4.0–8.0 µs of calls) = +17…+34 % of `sphere_16_halo` (29.10 µs); about 0.8 µs after; 437–504 → 557 such blocks a frame on one thread | About 13.9 µs a block with uniform faces today (calls ≈ 10.6, 2D fills ≈ 1.05, decks 0.14) and 2.1–2.4 µs after: a gain of ≈ 11.5–11.8 µs a block, 27 % of the block with faces; in all 3–12 µs, best 11.5 | The typed pass — or one line of `#[inline]` first — and a stamp on the 2D table alone with the whole-cell reset; the 64-cell index out, the regular decks out; judged by µs saved in one session | rework | 0.8 | [note](hypotheses/silicon-transition-typed-stamped-cache.md) |
+| silicon-fjord-column-lanes | `Fjord::generate_block` fills a block a column at a time on four lanes — sixteen columns as four arrays from four `column_4` calls, the SDF and the quantizer on lanes, one eight-byte store — instead of a voxel at a time through a closure | generation | `generators/fjord_16` 30.05 → 13.7–17.2 µs (−43…−55 %); one thread a frame 555 → 969–1216 blocks; the arrival on K (1 272 data blocks) 38.2 → 17.4–21.9 ms of worker time | 30.05 → 13.5–18.0 µs (−40…−55 %), the centre about 15.5 µs (−48 %); a scalar control on a typed slice about 22.5–24.2 µs; K 17.2–22.9 ms of worker time, the time to calm not derived | The claim as it is; the experiment with Step 0 out, a scalar control in and an oracle of the block at Bit16 in | keep | 0.8 | [note](hypotheses/silicon-fjord-column-lanes.md) |
+
+**What the confidence is, note by note.**
+
+- *The note says "confidence that an experiment shows a real gain":*
+  destruction-subshape-tile-collider (0.1),
+  meshing-regular-rawsign-gradmemo (0.4, "as written"),
+  paging-stream-miss-negative-cache (0.3) and
+  silicon-transition-typed-stamped-cache (0.8, "that a real gain shows").
+- *The note says it of something else:* field-lane-graph-rows — 0.7 "that
+  a measurement shows a real gain", high for its step A and low for its
+  step B as written; silicon-fjord-column-lanes — 0.8 "that the bench
+  shows a gain past the confirmation line"; silicon-sign-words-skip — 0.7
+  "that `sphere_16` falls by 10 per cent or more", and about 0.15 "that the
+  K probe can see the change at all".
+- *The run's record alone says it:* destruction-cubic-box-collider — 0.6
+  for the changed version, about 0.4 for the experiment as written.
+- *Nobody says it:* field-separable-column-memo (0.75),
+  field-column-run-fill (0.75), meshing-transition-raw-sign-typed (0.75),
+  meshing-blocky-exposed-words (0.72), paging-inline-remesh-slice (0.35),
+  paging-plan-same-tick (0.45), destruction-projection-memo (0.6).
+
+**The prefix `silicon-`.** Three ids carry it: silicon-sign-words-skip,
+silicon-transition-typed-stamped-cache and silicon-fjord-column-lanes.
+Neither the notes nor the run's record say what it names. What the three
+share is one lens — memory layout, cache lines and vector lanes, the third
+line of each note — and one directory of checks, `/tmp/silicon_checks`. It
+does not mean Apple Silicon: all three list "anything on a phone, on K, or
+on Apple Silicon" as not verified
+(`hypotheses/silicon-fjord-column-lanes.md:254`), and on Apple Silicon the
+lanes are off by default (`rust/voxel-core/src/generators/noise.rs:30-38`).
+
+**The blocks an arrival loads on K, and what their generation costs
+today.** Three counts stand in the rows, and none was measured on the base:
+
+- 1 104 loads — the count of the Galaxy A16's record, which the survey does
+  not establish for K (`survey/measures.md:545-547`). The row of
+  paging-stream-miss-negative-cache splits it into 216 loads at LOD 0 and
+  888 at the other levels.
+- 1 056 — the blocks of that count that lie in the band and are sampled
+  today (`hypotheses/field-separable-column-memo.md:237`); the note prices
+  the arrival's generation at that count times the saved median of
+  `generators/fjord_16`, which gives its 31.73 ms. Its screening, with the
+  right stride, makes them 729 sampled and 327 filled by the constant fill
+  (`hypotheses/field-separable-column-memo.md:835-838`); its 31.8 ms is
+  that same sum with the 48 blocks outside the band added, as the scribe
+  recomputed it from the screening's formula (`:841`) — the screening does
+  not say so itself.
+- 1 272 — counted from the documented boxes of the five-level terrain, an
+  upper estimate for `low`, "a count, not a measurement"
+  (`survey/paging.md:108-115`); silicon-fjord-column-lanes prices the same
+  generation at that count times the same median, which gives its 38.2 ms
+  (`hypotheses/silicon-fjord-column-lanes.md:132`).
+
+**Words the objections use.** Each note has its own vocabulary; these are
+the words the lists below borrow from it.
+
+*The paging of a terrain*
+
+- *The owner thread* runs a terrain's update once a frame — in the demo the
+  main thread. *The pool* is the terrain's task runner with its worker
+  threads; on K it has one. *A plan* is the LOD planner's decision of what
+  to load and unload, made on *the planner*, a thread of its own.
+- `lod_hint` — the flag that says a block belongs to a variable-LOD terrain
+  and so needs *the transition passes*, the six passes that close its seams
+  to coarser neighbours. *The kernel* is the regular part of the
+  transvoxel mesher, *the regular mesh* the triangles of the block's own
+  cells, *the gather* the building of the padded block a mesh task is
+  given.
+- *The return* (meshing-transition-raw-sign-typed) — its first change: to
+  return before the transition passes when the regular mesh is empty.
+- *A deck* — one of the two arrays of the kernel's reuse cache, chosen by
+  the parity of z
+  (`rust/voxel-core/src/meshers/transvoxel/structures.rs:151-156`); *the
+  2D table* is the transition pass's reuse cache, one array sized by the
+  face (`rust/voxel-core/src/meshers/transvoxel/structures.rs:202-209`).
+  *Stamped* (silicon-transition-typed-stamped-cache) — marked with the
+  number of the current build or face instead of being filled with
+  defaults. *T_tr* — the time of the six transition passes of a block;
+  never measured.
+- *The sign words* — the gathered SDF as bits, one bit a sample, a word a
+  row. *A buried voxel* (meshing-blocky-exposed-words) — a modelled voxel
+  whose six neighbours cull it, so that it emits nothing.
+
+*The field*
+
+- *The band* — the heights between the Fjord's floor and ceiling, where its
+  field is not constant; a block wholly above or below it is one value.
+  *The constant fill* (field-separable-column-memo; the note calls it "the
+  verdict") — its second change: filling such a block with ±24 without the
+  voxel loop. *A footprint* — the (x, z) square that a vertical stack of
+  data blocks shares. *A hit, a miss* — a block that finds its footprint's
+  columns in the shared table, and one that computes them.
+- *A* — the price of a block's column arithmetic, which a hit skips; not
+  measured, the model takes a range of it. *L_h* — the price of a hit: a
+  read lock and the probes of the shared table. *L_m* — the extra price of
+  the first block of a footprint: the write lock and the inserts.
+- *The writer* (field-lane-graph-rows) — the loop that stores a computed
+  SDF into the buffer, one `set_voxel_f` a voxel. *Step A* there — the
+  writer through a typed slice of the channel; *step B* — the rows on
+  lanes and the end of `to_vec`, the copy of a row the graph runtime makes
+  per output. These are not the A, B and C of
+  meshing-regular-rawsign-gradmemo: *A* there — raw signs for the skip with
+  lazy decodes; *B* — one gradient a corner; *C* — corner signs as 17-bit
+  words. *Step 1, step 4* of that note — its first step, the f32 block
+  against the Bit16 block, and its fourth, the re-timing of the
+  `fjord_lod` benches.
+- *Step 0* (silicon-fjord-column-lanes) — the first step of its experiment,
+  the timing of the closure on constant columns.
+- *The rule* (paging-inline-remesh-slice) — its condition: a mesh task runs
+  on the owner when the pool cannot finish it before the next frame.
+- *W* (paging-plan-same-tick) — the longest the owner waits for a plan: the
+  least of a fixed maximum and what remains of the frame.
+- *T_probe* (paging-stream-miss-negative-cache) — the time during which an
+  absence is answered from memory before the disk is probed again.
+
+*Destruction*
+
+- *A tile* — a cube of cells of a destructible volume that is rebuilt whole
+  after an edit. *The halo* — the cells around a cut whose triangle can
+  change: a cell's triangle reads the samples from one cell before it to
+  two after it on each axis, and a cut changes samples up to two cells
+  beyond the brush.
+- *The lab* (destruction-projection-memo) — the experiment the note
+  proposes: the support lab (`rust/demo/tools/support_lab.gd`) run by its
+  script (`rust/scripts/physics/projection_lab.py`). *The house, the
+  bridge* — the two models of R&D 1.3's record
+  (`research/rd01-3-surface/measurements.csv`) whose edit times it quotes.
+  *Play-like conditions* — an edit sequence like the game's, not the same
+  sequence repeated warm. *h* — the share of a dirty tile's triangles that
+  lie outside the edit's halo. *Covered* — a source mesh whose faces cover
+  the volume.
+- *The ore probe* (destruction-cubic-box-collider) — the ore lab
+  (`rust/demo/tools/ore_lab.gd`), whose `mesh_shape_ms` the note quotes
+  from `research/ore-updates/results.csv`. *The vein* — the ore vein of the
+  mine (`rust/demo/mine/vein.gd`), a cubic volume.
+- *An actor* (destruction-subshape-tile-collider) — a destructible object
+  of the add-on; the colliders of all its tiles hang on one body
+  (`rust/demo/addons/rivenfjord/fracture_tiles.gd:119-124`). *The district,
+  the walls* — the fortress walls of the demo's district
+  (`rust/demo/fortress/citadel.gd`). *k, s, φ* — the number of sub-shapes a
+  tile is split into, the side of a region in cells, and the share of the
+  collider's cooking that grows with the levels of the tree Jolt builds
+  over the triangles. *Stage 0, stage 1* — its first step, the timing of
+  one shape's cooking and adding, and the change itself.
+
+Every figure in the lists that follow which comes from a disassembly of a
+bench binary, a replica, a C model or a count of system calls is the
+skeptic's, made with code outside the repository (under `/tmp` at the time
+of writing): the note names the file, the repository keeps none. The main
+objections of each screening follow, in the order of the table; each block
+opens with the screening's changed version, and the full list is in the
+note's *Objections* section.
+
+**field-separable-column-memo — rework.** *Changed version:* keep the
+mechanics — the memo and the constant fill, the same bits — but judge the
+constant fill first and on its own, its comparison in f64; judge the memo in
+the pool in the terrain's posting order at 1, 8 and 16 workers, with the
+hits the screening's model expects and not the note's; and split the claim
+of gain by the number of workers
+(`hypotheses/field-separable-column-memo.md:899-926`).
+
+- The note's model read the wrong columns: it stepped 16 << lod where the
+  generator steps 1 << lod
+  (`rust/voxel-core/src/generators/fjord.rs:484`, `:513`, `:524`). With the
+  right stride the constant fill clears 327 of the 1 056 blocks in the band
+  and 729 are sampled, not 120; the error was in the hypothesis's favour.
+- The 83.5 % hit rate is one thread's. The terrain posts its loads in
+  (lod, x, y, z) order and the runner takes the oldest first, so with
+  several workers the blocks of a stack are in flight together and a memo
+  entry exists only once its block has finished: 555 memo hits among the 729
+  sampled blocks at one or four workers, 487 at eight, 254–308 at sixteen,
+  the machine's default pool. A thread-local table would give 15.3 %.
+- The pool bench's 180 hits cannot be reached in the terrain's order (25–26
+  there); its row would be decided by the order the author of the bench
+  happens to pick.
+- The constant fill's f32 comparison is not what is proven: for a height
+  that is the first f32 above 104 and a bottom of 128 the condition holds
+  while `Column::sdf` gives y − height = 23.9999924, two ulp short at Bit32.
+  Compare in f64.
+- The prices A, L_h and L_m are measured by no bench; a cleared block costs
+  64 probes for max(height), not 0.4 µs. The gain is generator CPU; on K the
+  arrival stays at 100.2 ms unless A is at least 5.2–9.1 µs, and only then
+  falls by one frame, to 83.3 ms.
+- Smaller: `generators/fjord_16` fills one and the same block each iteration
+  (`rust/voxel-core/benches/generator_bench.rs:86-88`), so after the change
+  it would time the warm path alone; a poisoned lock must be taken back with
+  `unwrap_or_else(PoisonError::into_inner)`, or every later block panics.
+
+**field-column-run-fill — rework.** *Changed version:* fill the column as
+one typed run in the three generators as proposed, but decide by an A/B
+inside one binary and one run, with a third state that computes and does
+not write, the Fjord and `Noise` together, against thresholds relative to
+the measured path; take `wide`'s `min` and `max`; the switch serves the
+benches, and the existing Bit32 tests hold correctness
+(`hypotheses/field-column-run-fill.md:484-514`).
+
+- The split "22.58 µs = the loop and `set_voxel_f`" is a subtraction, and
+  the one check available is against it: at the FBM node of a graph the
+  kernel costs 19.7 % more in place than in its own bench.
+- What remains after the change is not priced by the note — about 75
+  instructions per group of four rows outside the kernels — so
+  32.1–34.1 µs for `simple_noise_16` is out of reach; 34.8–37.2 is the
+  estimate.
+- The lanes' min and max are not the scalar's: `f32::min` ignores a NaN in
+  either operand, `cmp_lt().blend()` does not. `wide::f32x4::min` and
+  `max` match and cost three operations on SSE.
+- The scope is narrower than "generation": the graph generator writes by the
+  same path (`rust/voxel-core/src/generators/graph/generator_graph.rs:865-880`)
+  and is the subject of field-lane-graph-rows.
+- The end-to-end 31.73 → 4.7–9.3 ms is a product of two unverified
+  projections, and K's worst frames sit on the vsync budget, so no change of
+  a frame is to be expected there.
+- One machine, one ISA (Zen 5, SSE); on Apple Silicon the lanes are off by
+  default (`rust/voxel-core/src/generators/noise.rs:30-38`) and nothing is
+  estimated for ARM. The switch is not needed for correctness: the
+  generators are already held to the scalar definitions bit for bit on
+  Bit32.
+
+**field-lane-graph-rows — rework.** *Changed version:* step A as it stands
+— the writer through a typed slice, then the quantizer on lanes; step B
+narrowed to what stands of it — the end of `to_vec` and the lanes on the
+branching kinds only, the lanes on the arithmetic rows having fallen —
+and, outside the note, the ports resolved into slots at compile time
+(`hypotheses/field-lane-graph-rows.md:673-680`).
+
+- The rows are already vectorized: in the saved bench binary — read by
+  objdump, not executed — Add, Subtract, Multiply, SdfPlane, Min, Max, Sqrt
+  and Output* run eight values at a time, and lanes on them give nothing.
+  Only the branching kinds — Divide, Select, SdfTorus, Smoothstep — are
+  scalar.
+- The writer is the larger part: 46 instructions and two indirect jumps a
+  voxel, 53–68 % of the block against the note's 3.96–4.45 µs, which would
+  need more instructions retired a cycle than an x86 can.
+- `CompiledGraph::column` is missed: a call that is not inlined, with a
+  HashMap search per input port per row — 52 calls a block, 0.8–1.3 µs, an
+  estimate. `to_vec` is real but small, 0.5–1.4 µs.
+- The experiment of step B cannot confirm its own claim: its thresholds are
+  reachable by step A alone or lie within the noise of `row_16`.
+- Where the gain is eaten: only the sections that cross the isosurface reach
+  the writer, and with one 3D noise the block gains about 1.1×. The demo
+  does not use the graph (`rust/demo/world.gd:48`).
+
+**meshing-transition-raw-sign-typed — rework.** *Changed version:* keep the
+return before the passes — written before `simplify_regular_mesh` — and the
+typed input whose signs are read from the raw samples; replace the reset of
+64 cells by the reference's layout of 38 cells, a reset of 289 cells or
+per-cell tags compared at every read; add to the bench a block with active
+transition cells and one whose surface is in the padding only
+(`hypotheses/meshing-transition-raw-sign-typed.md:488-492`).
+
+- "Reset the 64 cells a face visits" counts the writes and forgets the
+  reads, which are at even coordinates
+  (`rust/voxel-core/src/meshers/transvoxel/transition.rs:527-530`): the
+  exact set is 289 cells, four fifths of today's reset, so the bit-exact
+  change saves a fifth of it. Found beside it: the reuse between transition
+  cells never hits, in the port or in the reference, so each shared edge
+  carries two vertices in one point.
+- The block of the experiment has a non-empty regular mesh, so the return
+  never fires, and all its cells are uniform, so the typed input is never
+  measured on an active cell. The block that is not uniform and carries no
+  surface — where the return saves everything — is in no bench.
+- The reference's cache is two decks of 19 cells a face, 38 in all; the port
+  holds 361. The inflated reset is a regression of the port, and "reset only
+  what was touched" is the reference's design, not a novelty.
+- K will not show it: 0.55–0.87 ms of an arrival that three runs spread over
+  100.2–117.3 ms.
+- The return must go before `simplify_regular_mesh`, which can empty a
+  non-empty mesh; the correctness list lacks the Bit32 and Bit64 predicates,
+  two sizes on one thread and mixed sample depths.
+
+**meshing-regular-rawsign-gradmemo — rework.** *Changed version:* C first —
+the sign words with the lazy column decode — on both sample depths; B after
+it, its tag carrying the layer; the old-against-new test at the three
+margins and on a non-cubic block; in the same bench a pair of dense blocks
+without a surface and an input whose decode is a doubled multiplication,
+which price the ceiling of A and C and the way around the division
+(`hypotheses/meshing-regular-rawsign-gradmemo.md:401-403`).
+
+- The upper half of the model is excluded by the base:
+  `block_task/single/sphere_16_halo` (29.109 µs) minus
+  `transvoxel/regular/sphere_16` (25.946 µs) is 3.163 µs, of which 2.590 is
+  the gather itself (`block_task/parts/gather_16` 15.692 µs minus
+  `block_task/parts/generate_16` 13.102 µs); so all the decodes together
+  cost 1–4.5 µs at most.
+- The decodes are packed — read by the skeptic in a disassembly of the saved
+  bench binary, which was not executed: the Bit16 loop converts a column
+  with one gather, one `cvtdq2ps` and one `divps`. A division can hide under
+  the 54 (Bit16) or 61 (f32) instructions of an inactive cell. If it does,
+  the note's first step says "refuted" without A having been tried: that
+  step compares the f32 block with the Bit16 block, not A with today's code.
+- C is the larger and more certain item, does not depend on the price of the
+  division, works on both depths, and the note leaves it for last, to be
+  tried "only if A and B confirmed"
+  (`hypotheses/meshing-regular-rawsign-gradmemo.md:208`) — though the step
+  that confirms or refutes A and B turns on that price alone (`:190-194`),
+  which C does not share.
+- The memo as described returns a gradient of z + 2 for the same (x, y): it
+  needs a key of the layer.
+- Correctness at three margins (0.0 in the goldens and the benches, 0.02 the
+  default of Godot, 0.01 in destruction —
+  `rust/voxel-core/src/destruction/mesh.rs:113`), the fourth caller of the
+  kernel (the same file, on tiles that are not cubes) and other sizes of a
+  mesh block are not covered. No bench times a dense block without a
+  surface, though 288 of 448 mesh tasks end so.
+- The decision would be read on Zen 5, where a division is 2.5 cycles
+  (uops.info, quoted in the note); on a Cortex-A55 its hazard is 10 (Arm's
+  guide, quoted in the note). A daily drift of 1–3 % is the size of the
+  threshold of step 4 unless base and candidate run in alternating rounds.
+
+**meshing-blocky-exposed-words — rework.** *Changed version:* keep the words
+and the erosion; the condition of the switch becomes a class of one model,
+fixed at the bake, instead of a flag of the library; the words are taken only
+when the column fits one `u32` and the block is small enough for the stack;
+the gain is read as −20 % ± 5 beside the pooling or reserving of the six
+output arrays, which the survey asks for first; the experiment opens with an
+all-solid and an all-air block, which give the price of a buried voxel with
+today's code (`hypotheses/meshing-blocky-exposed-words.md:458-476`).
+
+- A buried voxel costs 6.0–6.6 ns in a C model of the loop written outside
+  the repository (`/tmp/skeptic_blocky/model.c`), not 12–24; the
+  walk of visibility is a sixth of the bench, and the other 85 % — emitting
+  the faces into six arrays that start empty — is untouched. The gain is
+  −20 % ± 5, not −33…−68 %.
+- The counts the note calls unknown are known for the block of the bench
+  (2 496 modelled, 1 872 buried, 968 faces), and a relief always has about
+  three quarters of its substance buried, so the count is not what decides.
+- A flag of pairwise culling for the whole library is the wrong key — one
+  slab beside the cubes switches it off for all — and its check is
+  quadratic at the bake. A class of one model, fixed at the bake from what
+  the bake already has, is mutually culling by construction.
+- There is no condition on the size of the block: a shift of 32 or more
+  panics in a debug build. Where it loses: a block without buried voxels
+  pays the pass for nothing, and the bench runs without collision.
+- A lever of the same size sits beside it: reserving the six output arrays
+  before the walk also gives −20 %, and both together −42…−43 %.
+
+**paging-inline-remesh-slice — rework.** *Changed version:* the stroke alone
+— inline without any condition on the queue, only the meshes an edit asked
+for, inside the count budget and under `catch_unwind`; the arrival only if a
+trace confirms its premise, and only with the inline before the plan
+request, so that its acceptances join the request of their update
+(`hypotheses/paging-inline-remesh-slice.md:526-536`).
+
+- The rule refuses in the update where the gain lies: when the last loads
+  are applied the queue is empty, `remaining_task_count()` is 0
+  (`rust/voxel-core/src/tasks/threaded_task_runner.rs:448-451`), and the
+  rule sends the mesh to the pool as today. The same condition — the state
+  of the queue — cuts the stroke at rest and the proposed unit test.
+- The gain is in `meshes_built`, not on screen: an accepted inline mesh is
+  asked for by the plan of the next update, so in both schemes the ground is
+  requested in k + 1 and shown in k + 2. `calm_ms` would drop a frame the
+  player does not see.
+- The cost model prices a sphere; the demo meshes the Fjord, whose kernel is
+  dearer: 7.9–8.2 ms on the owner over an arrival, the largest wave about
+  the whole slice.
+- The premise — the last update of an arrival carries meshes only, over an
+  empty pool — has no trace behind it. The whole machine with eight threads
+  took longer than K to calm at the arrival, the opposite of the model, and
+  the note lists that row as unexplained. The profile of that run is not
+  recorded, and by the code it was most likely `high`, a larger load
+  ([The stream probe](#the-stream-probe)), so it is not yet a comparison of
+  like with like.
+- The direct path applies without a tag and outside `mesh_upload_budget`;
+  inline, a panicking mesher would unwind through `try_process` into the
+  binding, and `rust/voxel-core/src/terrain/voxel_terrain_core.rs` holds no
+  `catch_unwind` (`grep -c catch_unwind` on it gives 0). The mean time of a
+  task and the time left of a frame exist as inputs nowhere, and the checks
+  `AGENTS.md` asks for a change of streaming are not named.
+
+**paging-plan-same-tick — rework.** *Changed version:* the mechanism as the
+note proposes it, with three changes of method — a unit test that holds in
+a debug build and on a loaded host; a setter in the binding, so that the
+probe can switch the wait on; and the measure read from what a frame does
+not cut: the blocks loaded, the meshes built and the tasks pending, a tick
+at a time, over the first ticks of the arrival and the teleport. A working
+change shows there as the pool's first rise and the first staged loads at
+tick 2 instead of 3, in every run; `calm_ms` is a report, not the test
+(`hypotheses/paging-plan-same-tick.md:433-457`). The run's record adds a
+condition — to wait only when the last plan of its kind cost less than half
+the maximum — which the note does not carry.
+
+- The measure is cut to frames and the shift is smaller than a frame:
+  `calm_ms` drops one frame only if the last mesh completes before a boundary
+  one frame earlier than today, and the change moves that completion by less
+  than a frame. The percentages of the row answer four questions. The note's
+  84 % is its own prediction, on the assumption that the end of the arrival
+  is spread evenly over its frame. The screening's 80–95 % and 0–75 % are
+  the shares of runs in which the calm would drop a frame if the last mesh
+  completes evenly in the window it ends in today, or if the completions
+  gather just under the frame boundary — by the nine recorded arrivals of
+  the row, this base's three runs of the probe and the rest on the older
+  build `75eb5f78` (`rust/docs/RELEASE_GATE.md:244-247`). Its 0–87 % is the
+  share of three-run series in which the note's own rule of confirmation —
+  "at most 83.5 ms in every run" — would pass a change that works. And its
+  rule of refutation — "unchanged in all three" — is an outcome a working
+  change produces in nearly every series on the clustered reading
+  (`hypotheses/paging-plan-same-tick.md:71-75`, `:289-303`).
+- The gain exists only where a plan costs less than W: 0.8–3.4 ms on this
+  core. K is a fast core under a quota, so the experiment tries the
+  favourable case alone.
+- The unit test fails where the repository's verify gate runs it, in a debug
+  build (`rust/scripts/verify.sh:115` is `cargo test --locked --workspace`);
+  the note's command adds `--release`. The list of tests "green by name"
+  never runs the new path while the field is 0, and one of them changes
+  meaning above 0.
+- The probe cannot switch it on: the default is 0 and there is no setter, so
+  a `#[func]` in the binding and a redrawn
+  `doc/source/api/class_reference.md` are needed.
+- W is not as claimed: the core knows no start of a frame, and the wait
+  would be taken on many updates with an empty pool, where today the plan
+  runs beside the frame. What is certain is that today a request is sent and
+  `Ok(None)` returned (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:393-403`).
+
+**paging-stream-miss-negative-cache — rework.** *Changed version:* remember
+an absence exactly, not for a time. An absent region becomes a tombstone in
+the existing region cache under its own mutex, which a save overwrites and
+a probe re-checks before it inserts; it is shared by the streams of the
+process as their handles are; it is forgotten where an open file is read
+again (`WorldWriter::acquire`) and on flush; and where another process may
+have ended an absence, one `stat` of the directory validates the memory
+instead of a timer (`hypotheses/paging-stream-miss-negative-cache.md:475-483`).
+
+- The model counts the wrong calls and misses one: when the parent does not
+  resolve there is no `metadata` and no open, but `pin_physical_forest`,
+  called before the early return for a saved meta
+  (`rust/voxel-core/src/streams/region/region_files_stream.rs:1140-1142`),
+  pays one more failed canonicalize on every call. On K's path a miss is 22
+  system calls at LOD > 0 and 36 at LOD 0 — the skeptic's count under
+  `ptrace`, by a C program outside the repository that was removed after —
+  and 3.7–4.3 and 5.9–6.8 µs on tmpfs, where the probe's world also lies.
+- "One process writes" holds per instance of the stream, not per process:
+  the handles are shared, the new set would not be. A block that another
+  stream of the process saved is answered NotFound until T_probe, and its
+  check of format is bypassed.
+- A probe that overlapped the first save inserts a stale absence over it —
+  by a reading of the code the existing test
+  `loads_racing_the_first_save_into_a_missing_directory_all_finish` would
+  fail. In a saved world the memory lives until a flush, not "at most
+  T_probe", and taking the world (`WorldWriter::acquire`) does not clear it.
+- A second consumer on the main thread — `StreamProbe::is_stored`, which
+  decides what a modifier may regenerate — is not counted. The miss is paid
+  for every block that was never edited, not only in a fresh world.
+- The experiment measures another state of the directory and a shallower
+  path than K's, with thresholds that may not fire, and K cannot tell the
+  difference. The gain is CPU time on the pool thread — 4.5–5.3 ms of
+  system calls on an arrival — and it shows in a frame only where the pool
+  is the limit.
+
+**destruction-projection-memo — rework.** *Changed version:* keep the memo,
+but the table is one per process, keyed by the source mesh and the pitch and
+sharded by hash under one byte budget; the strokes of the lab do not repeat,
+so that no run profits from the triangles of another; the run is where its
+tooling works, or a core test without Godot; and a test under
+ThreadSanitizer covers the shared table
+(`hypotheses/destruction-projection-memo.md:629-653`).
+
+- The lab repeats one sequence on warm forks that share one
+  `Arc<Blueprint>`: every triangle hits, the changed ones too, so the lab
+  would show about 10.6× on the A16 house where play-like conditions give
+  2.8×, and the rule "a hit share under 0.3" can never fire.
+- `thread_local!` is the wrong place: the helpers are spawned per call and
+  the jobs of the game go to a pool of up to four threads, so the tables
+  warm separately. The table must be one per process, with a TSan test.
+- The key by `Blueprint::identity` ignores pitch and UV2: one mesh at two
+  pitches would get the attributes of the other.
+- The commands do not run as written on Linux (the library is installed
+  under the name of macOS; the gallery refuses a trace of another platform).
+  The limit of memory is compared with models that have the memo off — one
+  covered house fills it on its first rebuild — and the price of a hit is
+  too low: the skeptic's C probe of a table lookup outside the repository
+  (`memo_bench.c`, printed in the note) gives 25–88 ns at 0.3–66 MiB of
+  table on this desktop, and a phone has no cache of that size.
+- The gain is time of the worker: the main thread still copies, builds and
+  cooks per tile. The walls of the district are probably not covered and
+  gain nothing.
+
+**destruction-cubic-box-collider — rework.** *Changed version:* keep the
+exact box partition, but price the install first in a probe of its own —
+the body taken out of the space while the boxes are added and put back
+after, the scale in the size of the box rather than in its transform; split
+the base into mesh and shapes; count the triangles with the greedy mesher
+the vein uses; and install the boxes in one commit, against the merged
+collision mesh without colour as the bar they must beat
+(`hypotheses/destruction-cubic-box-collider.md:576-601`). The confidence of
+the row, 0.6, is for this version; for the experiment as written the run's
+record says about 0.4, and the note says nothing of it.
+
+- Installing a box at a time is quadratic: each `body_add_shape` on a body
+  that is in the space makes Jolt rebuild the compound — the repository
+  says so at `rust/demo/addons/rivenfjord/fracture_tiles.gd:207-208` — with
+  18 721 visits of a sub-shape at n = 193. Its constant is measured by
+  nothing and is the size of the gain.
+- The count of triangles is 17 % high: the vein runs the greedy cubes
+  mesher, which merges the faces of one colour — about 4 276 triangles and
+  193 boxes, not 5 140 and 190.
+- The base is neither split nor stable: `rebuild_us` times the whole
+  rebuild, and the same code gives 13.4–17.2 ms between the trials on the
+  A16. The "nearest figure" for the price of a box, the `collision_us` of
+  R&D 1.4, times queries of boxes, not installs.
+- Test 1 checks the simple mesher, not the greedy one the vein uses, so "the
+  same quads bit for bit" is not what it proves, and the guards it names do
+  not guard the change.
+- The cheapest rival is not weighed: keep one concave shape and merge the
+  collision mesh without colour — about 1 616 triangles, ≈ 2.6× on the A16
+  with the form of the collider unchanged. The boxes must beat that to
+  justify a new form.
+
+**destruction-subshape-tile-collider — drop.** *Changed version:* none —
+dropped. What would overturn the screening is one probe on the phone, its
+three parts together or none
+(`hypotheses/destruction-subshape-tile-collider.md:527-542`).
+
+- The tiles of an actor hang on one body, and every operation on a shape
+  rebuilds the whole compound: re-cooking one tile costs 2k commits of
+  O(N·k) — 0.35–3.5 ms a tile at k = 8 and 22–220 ms at k = 64, against
+  5–54 µs today.
+- The anchor on K is wrong three times — it is the row of another budget,
+  its worst update is the stream's, and the colliders are at most a fifth of
+  it — and stage 1 does not touch the path that the strokes of K take.
+- No stroke of the demo has locality once the halo is counted: the smallest
+  brush dirties 89–100 % of the regions at s = 8. The share that the levels
+  of the tree buy is about 0.30–0.32 by a static count of Jolt, under the
+  note's own threshold of 0.4.
+- The criteria of stage 0 contradict the note's own model (0.60 cannot be
+  reached at φ = 1), and the core of the desktop is neither an A78 nor an
+  A55.
+- The figure of the A16 is not what the player waits for: the colliders are
+  deferred by tiles across frames and the frame is bound by the GPU, so
+  `edit_to_collider` would not change. The checks miss where the scheme
+  breaks: an error of one cell leaves a stale shape, and the reload and the
+  first publication of a tile are absent.
+
+**silicon-sign-words-skip — rework.** *Changed version:* keep the row skip
+and the block return, for mesh blocks of side 32 or less with the words
+sized from the buffer; leave the face skip out of the first pass; time the
+block return with `lod_hint` set; and add an identity test through
+`TransvoxelMesher::build` before trusting the goldens
+(`hypotheses/silicon-sign-words-skip.md:552-555`).
+
+- No bench sets `lod_hint` (`rust/voxel-core/benches/meshers_bench.rs:216-219`,
+  `rust/voxel-core/benches/block_task_bench.rs:198`,
+  `rust/voxel-core/benches/transvoxel_bench.rs:101`); a terrain sets it only
+  where it is a variable-LOD one
+  (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:16905`), and two
+  counting methods of the binding take it from a script
+  (`rust/voxel-gdext/src/meshers.rs:565`, `:583`); the six transition
+  passes run only under it
+  (`rust/voxel-core/src/meshers/builtin.rs:437-448`). Two of the three
+  uses — the return before the passes and the skip of a face — are never
+  timed.
+- The goldens and the tests of the kernel call the free function on their
+  own input; the words would be built where only `TransvoxelMesher::build`
+  goes. The goldens would pass at a wrong skip.
+- The constants hold for a mesh block of 16 only: the literal mask marks
+  1 588 of the 3 176 active cells of the 32³ sphere as inactive. The words
+  must be sized from the buffer, or the kernel kept.
+- The division is not a separate price on Bit16 — the skeptic read the
+  loops in the disassembly of the saved bench binary, and a division fits
+  under the instructions of a cell — so the gain is the same on both depths.
+  The tables cost 0.35–1.5 µs and buy nothing where the signs alternate: a
+  field with 99 % of its cells active loses 1–6 % (counted by the skeptic's
+  scripts outside the repository, `/tmp/skeptic_checks/verify_words.py`,
+  `gain.py` and `mix.py`).
+- The share of a frame is small and measured by nothing: 0.7–1.2 ms of
+  worker time over an arrival, plus 0.7–2.9 ms if the positions without a
+  mesh are not uniform. "642 → 743–955 blocks a frame" is the throughput of
+  the kernel, not of a frame.
+
+**silicon-transition-typed-stamped-cache — rework.** *Changed version:* keep
+the typed pass — or try first the one line of `#[inline]` on the adapter,
+which the replica says may be enough — and a stamp on the 2D table alone,
+with the whole cell reset at its first touch of a face and a read valid only
+for the cells that face touched; the 64-cell index out, and the regular
+decks out of the change; judge by µs saved inside one session, not by a
+ratio to an unmeasured `T_tr`; and add the differential test through one
+reused cache, with texturing
+(`hypotheses/silicon-transition-typed-stamped-cache.md:529-535`).
+
+- "64 cells" is a quarter of the cells the pass touches, and the compact
+  index proposed changes the output: a read at an even coordinate can return
+  the vertex of the neighbour instead of creating one.
+- The calls are not virtual — the compiler devirtualized them; what costs is
+  a call that is not inlined, feeding a short chain of compares and a
+  branch. A replica built by the skeptic outside the repository with `rustc`
+  (`/tmp/skeptic_rustc_probe/probe.rs`; not the repository's code and not
+  its bench), run on this machine: 2.10–2.14 µs a uniform face in the form
+  of the binary, 0.65–0.76 without the chain, 0.37 typed, 0.32 with
+  `#[inline]` on the adapter, 0.25 on a raw sign. The one line of `#[inline]`
+  is worth trying first.
+- The stamp as written reads the vertices of other meshes: a write touches
+  one slot of a cell and the other slots keep old indices; the cache is
+  thread-local, and no named test runs two different blocks through one
+  cache.
+- Stamping the regular decks saves 0.14 µs of a 29.10 µs block and adds a
+  branch to the kernel that the fixed-LOD `VoxelTerrain` runs too; no arm of
+  the experiment runs the benches of the kernel again after it.
+- The experiment takes its base from the record of another session and
+  judges by a share of a `T_tr` that nobody measured; only uniform faces on
+  one desktop are measured.
+
+**silicon-fjord-column-lanes — keep.** *Changed version:* the claim as it
+is; the experiment with step 0 out — the disassembly already settles its
+premise — a scalar control on a typed slice in, and an oracle of a block at
+Bit16, the depth the demo runs and the bench measures, in
+(`hypotheses/silicon-fjord-column-lanes.md:479-483`).
+
+- The mechanism differs from the note's and is stronger: the closure is not
+  inlined — `generate_block` calls it per voxel, 104 instructions and a
+  408-byte frame a voxel, by the skeptic's disassembly of the saved
+  `generator_bench` binary — with the fix-ups of NaN that LLVM emits for
+  `f32::min` and `max`.
+- Step 0 measures the wrong thing: with constant columns the closure may be
+  inlined and the loop vectorized, so its rule "under 5 µs ⇒ empty" can bury
+  a true premise.
+- A scalar loop over a typed slice, with no lane, removes about 60 of the 104
+  instructions: 22.5–24.2 µs. The experiment needs that control; the share of
+  the lanes alone is 6–9 µs.
+- The end-to-end test the note names is blind to the change, since both its
+  fillings go through the one `generate_block`. Bit16 — the depth the demo
+  runs and the bench measures — has no oracle of a block; one is required.
+- Partial groups are not specified, and the tests use widths of 1 to 9 and a
+  9 × 17 × 7 block. A block crossed by a passage keeps `excavate` per voxel.
+  The figures of K are worker time; nothing was estimated for a phone or
+  Apple Silicon.
+
+## Next
+
+**Not decided:** which hypotheses get a prototype, in what order, and
+against which endpoint. Nobody has chosen yet, and this note takes no side.
+
+### What the decision has in front of it
+
+1. **The verdicts, as the run gave them — not a rank.** One *keep* —
+   silicon-fjord-column-lanes. Thirteen *rework* —
+   field-separable-column-memo, field-column-run-fill,
+   field-lane-graph-rows, meshing-transition-raw-sign-typed,
+   meshing-regular-rawsign-gradmemo, meshing-blocky-exposed-words,
+   paging-inline-remesh-slice, paging-plan-same-tick,
+   paging-stream-miss-negative-cache, destruction-projection-memo,
+   destruction-cubic-box-collider, silicon-sign-words-skip and
+   silicon-transition-typed-stamped-cache. One *drop* —
+   destruction-subshape-tile-collider. The confidence numbers are not one
+   scale and cannot order them ([Hypotheses](#hypotheses)); the changed
+   version each screening proposes is the first sentence of its block there.
+2. **What the notes ask to exist before a prototype is measured.** The notes
+   do not share one list; these are theirs, by name.
+   - A bench with `lod_hint` set — none exists today
+     (`survey/meshing.md:67`): meshing-transition-raw-sign-typed,
+     silicon-sign-words-skip, silicon-transition-typed-stamped-cache. And a
+     block that is not uniform but carries no surface:
+     meshing-transition-raw-sign-typed, silicon-sign-words-skip.
+   - Base and candidate in one build and one session: field-column-run-fill,
+     silicon-fjord-column-lanes, silicon-transition-typed-stamped-cache. In
+     alternating rounds, where the expected gain is near the daily drift
+     (`rust/scripts/bench_align_series.py`, named by
+     `rust/docs/RELEASE_GATE.md:685-688`): meshing-regular-rawsign-gradmemo,
+     meshing-transition-raw-sign-typed.
+   - An oracle of correctness that reaches the changed path: an identity
+     test through `TransvoxelMesher::build` (silicon-sign-words-skip), a
+     Fjord block at Bit16 (silicon-fjord-column-lanes), a column planted at
+     Bit32 (field-separable-column-memo).
+   - A figure the probe does not print today: the update of the first
+     dispatch and the blocks loaded a tick (paging-plan-same-tick); the
+     update of the first visible block (paging-inline-remesh-slice); the
+     time a load spends in the stream (paging-stream-miss-negative-cache);
+     the price of installing a box (destruction-cubic-box-collider).
+3. **What a frame on K is expected to do, by the notes' own models — none
+   of it measured.**
+   - *No change of a frame at `low`:* the gain is time of the worker, which
+     a frame on K at `low` does not show — field-separable-column-memo (a
+     frame less only if the price A is at least 5.2–9.1 µs),
+     field-column-run-fill, meshing-transition-raw-sign-typed,
+     meshing-regular-rawsign-gradmemo, silicon-sign-words-skip,
+     silicon-transition-typed-stamped-cache, paging-stream-miss-negative-cache.
+   - *Not on the path of K's probe at all:* field-lane-graph-rows (the demo
+     does not use the graph generator, `rust/demo/world.gd:48`),
+     meshing-blocky-exposed-words (the Fjord is meshed by transvoxel,
+     `hypotheses/meshing-blocky-exposed-words.md:131-132`), and the three
+     destruction notes (the probe does not exercise the add-on: no line of
+     `rust/demo/tools/stream_probe.gd` names it).
+   - *A frame claimed, and doubted:* paging-inline-remesh-slice — a stroke
+     in one frame instead of two for its changed version, and a frame less
+     of `calm_ms` at the arrival that, by the screening, the player does
+     not see; paging-plan-same-tick — a frame less of `calm_ms` or
+     nothing, and no record tells which.
+   - *Not derived:* silicon-fjord-column-lanes gives the worker time it
+     saves and not the time to calm
+     (`hypotheses/silicon-fjord-column-lanes.md:485-487`).
+4. **The measures the survey found missing**, cheapest first
+   ([measures](survey/measures.md), *The missing measure, set the cheapest
+   way*, `:340-360`): `blocks_loaded` and `meshes_built` on the `PROBE`
+   line, a time per kind of task on the worker, the per-block benches on a
+   little core, the main thread outside publication.
+5. **The endpoint of R&D 5 and the rule that decides a gain**, to freeze
+   before a candidate runs (`research/rd04-method/protocol.md:6-7`). What
+   the notes propose to judge by, where they say it: the update of the first
+   dispatch (paging-plan-same-tick), µs saved in one session
+   (silicon-transition-typed-stamped-cache), the time of a task on the
+   worker (`survey/measures.md:351-357`), the fields of the probe.
+6. **What the opening leaves loose:** the series of the Criterion table is
+   not identified against the saved files; the profile of the whole-machine
+   run is not recorded; the scripts of the screening are outside the
+   repository; of the fifteen confidences one is defined in the run's
+   record alone and seven nowhere; the numbering of the prototypes
+   (5.1, 5.2, …) is not assigned.
+
+### The owner's questions
+
+Put to this note after a first reading. Where the record answers, the answer
+is here with its source; where it does not, the line says so.
+
+- **Which prototype starts first, how long does the work take, and what
+  does it risk?** — *No answer yet.* Nothing was estimated for time or
+  risk. Each note's *Decisive experiment* says what it would run, and none
+  of them was run.
+- **What will a player see, by what endpoint is it judged, and when is the
+  endpoint frozen?** — *Partly.* By the notes' models a player on a machine
+  like K at `low` sees nothing of the generation, meshing and stream
+  changes (item 3); the two paging notes claim a frame of `calm_ms`, and
+  paging-inline-remesh-slice says itself that such a frame is not one the
+  player sees, while paging-plan-same-tick says that no record tells
+  whether it happens. The endpoint is not frozen: the 4.0 protocol fixes
+  the controls of a measurement
+  (`research/rd04-method/protocol.md:6-7`), and R&D 5's own endpoint is
+  still to be chosen (item 5).
+- **How many voxels a frame does the base move, and what is the target?**
+  — *No number on the base, and no target for voxels a frame.* No probe or
+  benchmark prints samples a frame; the survey derives one for the arrival
+  by joining two records of older builds (`survey/measures.md:31-37`, the
+  builds named at `:48-50`). On record are two other open targets, as the
+  survey lists them (`survey/measures.md:395-398`, `:428-429`): the owner
+  lifted the target there was on the block of meshing
+  (`rust/docs/RELEASE_GATE.md:703-705`), and "The A16 frame target remains
+  open" (`rust/docs/BURST.md:5`).
+- **Under which profile did the whole machine run?** — *Not recorded; most
+  likely `high`*, by the code and by the guide's table
+  ([The stream probe](#the-stream-probe)). A re-run with `--profile=low`
+  would settle it. That starts Godot, which the scribe may not; whether to
+  run it is the owner's decision.
+- **What limits K at `low`?** — *Not known on the base.* The notes answer
+  differently — the owner thread, the CPU of the one pool thread, or the
+  main thread and the structure of the update ([Survey](#survey)) — and
+  all of them read runs of older builds. A re-run of the probe that keeps
+  its lines, with a time a task on the worker (item 4), would answer it.
+- **Where are the raw outputs — the probe's lines, the bench output, the
+  skeptics' scripts?** — *Not in the repository.* The probe's lines of the
+  run were not kept. The Criterion files of the saved series are under
+  `rust/target/criterion`, a build product. The skeptics' scratch
+  directories were under `/tmp`, and most were still there when this was
+  written ([Checks run for this note](#checks-run-for-this-note)).
+  Copying any of it into the repository is the owner's decision; this note
+  changed no file but the three it names.
+- **Which Criterion series is the base — this note's table or the saved
+  files?** — *Not decided.* The table is the run's record, and the notes
+  took their "before" from both
+  ([Where the numbers come from](#where-the-numbers-come-from)). A re-run
+  of the nine bench targets that keeps its output would give one series to
+  set both against.
+- **Has anything run on a real weak device?** — *No.* On the Galaxy A16,
+  the only real weak device with a record, the frame is bound by the GPU
+  before any voxel work (`survey/measures.md:297-299`,
+  `rust/docs/benchmarks/android-1/README.md:88-89`), on older builds. None
+  of the fifteen notes touches the renderer: the *Area* column of the table
+  holds generation, meshing, paging and destruction alone.
+- **When is a gain proven — is there one rule?** — *No common rule.* Each
+  note's *Decisive experiment* sets its own line, and the skeptics moved
+  several of them. The controls of the 4.0 protocol are the standing
+  proposal (`research/rd04-method/protocol.md:6-7`). A gain read inside
+  the run-to-run spread of a bench is not established
+  ([Where the numbers come from](#where-the-numbers-come-from)).
+- **Is the check of the base complete, with three steps skipped?** — *The
+  twelve steps that ran passed; three were skipped*
+  ([The full check](#the-full-check)). One of the three matters for the
+  prototypes: TSan, for the notes that add state shared between threads —
+  field-separable-column-memo (a table the pool's workers share),
+  paging-stream-miss-negative-cache (absences shared by the streams of a
+  process), destruction-projection-memo (a table per process, whose
+  screening asks for a ThreadSanitizer test,
+  `hypotheses/destruction-projection-memo.md:653`).
+  `scripts/verify.sh --with-tsan` needs the nightly toolchain
+  (`AGENTS.md:110`, `:146`); running it is the scenario's or the owner's
+  decision.
+- **Should the guide be corrected — the registration the probe needs from
+  a fresh checkout?** — *Not decided; the owner's decision.* The steps are
+  in `rust/demo/start.sh:32-36` and in no bench guide:
+  `rust/docs/COAST_BENCH.md:441-466` gives the probe's commands without
+  them. The scribe changed no file outside this research.
+- **The one keep, silicon-fjord-column-lanes — is it where to start?**
+  — *Not decided.* What the record says: its gain is time of the worker,
+  and the time to calm on K after the change was not derived
+  (`hypotheses/silicon-fjord-column-lanes.md:485-487`); its experiment is
+  changed (step 0 out, a scalar control in, an oracle at Bit16 in); its
+  0.8 is the skeptic's confidence "that the bench shows a gain past the
+  confirmation line", not that a frame improves.
+- **Is the work committed?** — *No.* On `poc_new_math_formula` the
+  directory of this note is untracked and `research/README.md` and
+  `research/PLAN.md` are modified in the working tree. The local `master`
+  is one commit behind `origin/master`
+  (`git rev-list --count master..origin/master` gives 1). Committing is
+  the owner's decision; the scribe commits, pushes and stashes nothing.
+
+## Commands
+
+Paths are from the root of the repository unless a block says otherwise.
+What is verbatim from the guide has its line; what was assembled from the
+guide's sentences says so.
+
+### The tree
+
+Read-only; run by the scribe on 2026-12-25.
+
+```sh
+git rev-parse HEAD; git rev-parse --abbrev-ref HEAD
+# 97a074e5de71b8cde50401aa01c1115fd862be37
+# poc_new_math_formula
+git rev-list --count 5d7ee930..97a074e5                    # 1
+git merge-base --is-ancestor 5d7ee930 97a074e5; echo "exit $?"   # exit 0
+git for-each-ref refs/heads/master refs/remotes/origin/master
+# … refs/heads/master 5d7ee930cd09b8bd6697027d4a4aa5201dd67d86 …
+# … refs/remotes/origin/master 97a074e5de71b8cde50401aa01c1115fd862be37 …
+git reflog -3 --date=iso
+# 97a074e5 HEAD@{2026-12-25 00:59:04 +0200}: merge origin/master: Fast-forward
+# 5d7ee930 HEAD@{2026-12-25 00:34:35 +0200}: checkout: moving from master to poc_new_math_formula
+# 5d7ee930 HEAD@{2026-12-25 00:33:13 +0200}: clone: from https://github.com/sandsaber/Rivenfjord
+git status --short                                        # after this note was written:
+#  M research/PLAN.md
+#  M research/README.md
+# ?? research/rd05-new-math/
+```
+
+### The full check of the base
+
+The run started it from the root of the repository; its log times
+`rust/scripts/verify.sh --with-godot`. The guide's form is
+`scripts/verify.sh --with-godot` from `rust/` (`AGENTS.md:108`). The script
+moves into `rust/` itself (`rust/scripts/verify.sh:38`).
+
+```sh
+rust/scripts/verify.sh --with-godot
+# …
+# [skip] API dumps and comparison: --with-api not given
+# [skip] ThreadSanitizer tests: --with-tsan not given
+# [skip] cargo audit: --with-audit not given
+# verify: OK, 12 steps run, 3 skipped
+```
+
+### What the run did beyond the guide's lines
+
+Two things the run did before the probe and the benches ran. The first is a
+step the guide leaves out; the second is the guide's own rule, kept in
+another form.
+
+1. **Register the extension before the probe.** The guide's command starts
+   `godot` directly on `rust/demo`
+   (`rust/docs/COAST_BENCH.md:459-466`), and its prerequisite names building
+   and copying the library alone (`rust/docs/COAST_BENCH.md:441-450`). From
+   a fresh checkout `.godot/` does not exist — it is ignored
+   (`rust/demo/.gitignore:1`) — and the script that launches the demo
+   registers the extension first
+   (`rust/demo/start.sh:32-36`): `mkdir -p .godot`, then the line
+   `res://voxel.gdextension` in `.godot/extension_list.cfg`, because GDScript
+   resolves the names of the native classes before it parses the first
+   scene. The file on this machine holds that one line and was written at
+   00:57. From the root, the script's two steps with the path of the root in
+   them (not run by the scribe: the file was already there):
+
+   ```sh
+   mkdir -p rust/demo/.godot
+   grep -Fxq 'res://voxel.gdextension' rust/demo/.godot/extension_list.cfg 2>/dev/null \
+       || printf '%s\n' 'res://voxel.gdextension' >> rust/demo/.godot/extension_list.cfg
+   cat rust/demo/.godot/extension_list.cfg     # res://voxel.gdextension
+   ```
+
+   The library goes where `rust/demo/voxel.gdextension:7` names it for
+   Linux, `res://bin/libvoxel_gdext.so`:
+
+   ```sh
+   cd rust
+   cargo build --locked --release -p voxel-gdext
+   install -m 755 target/release/libvoxel_gdext.so demo/bin/libvoxel_gdext.so
+   find voxel-core/src voxel-gdext/src -newer demo/bin/libvoxel_gdext.so | wc -l   # 0
+   ```
+
+   (`rust/docs/COAST_BENCH.md:446-450`; the last line is the scribe's run of
+   the guide's check.)
+
+2. **Run cargo under the pinned toolchain — not a gap of the guide.** The
+   guide gives its commands from `rust/` (`rust/docs/COAST_BENCH.md:441-444`),
+   and `AGENTS.md` says why: from anywhere else cargo does not see
+   `rust/rust-toolchain.toml` and builds with another compiler
+   (`AGENTS.md:87-89`; the pin is `channel = "1.96.1"` at
+   `rust/rust-toolchain.toml:2`). The run started cargo from the root of
+   the repository as `env -C rust cargo …`, which puts it in `rust/` all the
+   same. The build directory records the pinned one:
+   `rust/target/.rustc_info.json` holds `rustc 1.96.1 (31fca3adb 2026-06-26)`.
+   Every cargo line below is the guide's, run from `rust/`, or the same line
+   behind `env -C rust` from the root.
+
+### The benches
+
+The guide's commands, from `rust/`
+(`rust/docs/RELEASE_GATE.md:82-84`, `:118`, `:143-144`). They name five of
+the crate's nine bench targets — `transvoxel_bench`, `block_task_bench`,
+`graph_bench`, `generator_bench` and `noise_lanes_bench` — and not
+`mesh_block_bench`, `variable_lod_bench`, `meshers_bench` and
+`streams_bench`:
+
+```sh
+cargo bench --locked -p voxel-core --bench transvoxel_bench -- sphere_16 --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench block_task_bench -- 'single/sphere_16$' --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench block_task_bench -- parts --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench graph_bench -- 'single/ground_16(_fbm)?$' --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench generator_bench -- 'generators/fjord_16$' --warm-up-time 1 --measurement-time 3
+cargo bench --locked -p voxel-core --bench noise_lanes_bench --warm-up-time 1 --measurement-time 3
+```
+
+The table of Baseline holds ids of all nine targets
+(`rust/voxel-core/Cargo.toml:78-129`). The filters and the times the run
+used for the whole of it are not in what this note was written from; a
+target runs whole by `cargo bench --locked -p voxel-core --bench <target>`,
+which is the guide's line without a filter — the scribe's extension of the
+guide's form, not a command the run is known to have used. An id carries
+its group in its name (`transvoxel/regular/sphere_16`,
+`block_task/single/sphere_16_halo`, `meshers/blocky/lodge_library`), and
+Criterion's directory joins the group with an underscore. To read the three
+numbers of an id from what Criterion saved (nanoseconds; the scribe's line):
+
+```sh
+cd rust && python3 -I - <<'EOF'
+import json
+e = json.load(open('target/criterion/graph_single/ground_16_no_noise3d/new/estimates.json'))['median']
+print(e['confidence_interval']['lower_bound'], e['point_estimate'], e['confidence_interval']['upper_bound'])
+EOF
+```
+
+### The stream probe
+
+From the root of the repository, after the library is built, copied and
+registered. K is the guide's command
+(`rust/docs/COAST_BENCH.md:459-466`; the same at
+`rust/docs/RELEASE_GATE.md:230-237` with `--budget-msec=0`):
+
+```sh
+d=$(mktemp -d)
+timeout 240 env XDG_DATA_HOME="$d" systemd-run --user --scope --quiet \
+    -p CPUQuota=100% -p MemoryMax=2G taskset -c 0-1 \
+    godot --headless --max-fps 60 --path rust/demo \
+    --script tools/stream_probe.gd -- --budget=0 --threads=1 --edit
+rm -rf "$d"
+```
+
+Three times for the rows of K. The whole machine is the guide's sentence —
+"run the probe with `--edit`, `--threads=8` and without the scope too"
+(`rust/docs/COAST_BENCH.md:476-477`) — in the guide's own command; the
+scribe assembled the line, the run's exact one is not recorded:
+
+```sh
+d=$(mktemp -d)
+timeout 240 env XDG_DATA_HOME="$d" \
+    godot --headless --max-fps 60 --path rust/demo \
+    --script tools/stream_probe.gd -- --budget=0 --threads=8 --edit
+rm -rf "$d"
+```
+
+It passes when the exit status is 0 and the log has a `PROBE` line each for
+`arrival`, `teleport`, `flight` and `back` with `max_fps=60`, ten lines of
+`PROBE edit`, and neither `SCRIPT ERROR` nor `ERROR`
+(`rust/docs/COAST_BENCH.md:468-470`).
+
+### Checks run for this note
+
+Read-only, by the scribe; none of them builds or measures. All but the one
+call of Godot were run again for the second reading of the note, after the
+objections of the reader, and printed what is written beside them.
+
+```sh
+lscpu | grep -E '^(Model name|CPU\(s\)|CPU max MHz)'
+# CPU(s): 32 / Model name: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S / CPU max MHz: 5187,5000
+godot --version                                   # 4.8.stable.arch_linux.6b1d9928d — the one call of Godot
+tail -n 6 /tmp/rivenfjord-verify-warm.log
+# [skip] API dumps and comparison: --with-api not given
+# [skip] ThreadSanitizer tests: --with-tsan not given
+# [skip] cargo audit: --with-audit not given
+# verify: OK, 12 steps run, 3 skipped
+# rust/scripts/verify.sh --with-godot  2205,39s user 92,17s system 400% cpu 9:33,76 total
+# verify rc=0 01:07:15
+sed -n '8829p' /tmp/rivenfjord-verify-warm.log
+# PASS: and the commit it was built from, 40 hex digits … : 97a074e5de71b8cde50401aa01c1115fd862be37
+ls -la --time-style=long-iso rust/target/release/deps | grep -E '_bench-[0-9a-f]+$'   # nine binaries, 01:31
+grep -o 'rustc 1\.96\.1 (31fca3adb 2026-06-26)' rust/target/.rustc_info.json
+ls -la --time-style=long-iso rust/demo/.godot rust/demo/bin
+# extension_list.cfg, 24 bytes, 00:57; libvoxel_gdext.so, 01:01
+(cd rust && find voxel-core/src voxel-gdext/src -newer demo/bin/libvoxel_gdext.so | wc -l)   # 0
+timeout 90 grep -r -l -E 'PROBE (build=|arrival)' /tmp --include='*.log' --include='*.txt' --include='*.out' --include='*.md'
+# /tmp/rd05_field/h1_before_patch.md — the only file; no log of the probe runs
+(cd research/rd05-new-math && ls hypotheses | wc -l && ls survey | wc -l)   # 15, 9
+ls -d /tmp/rd05* /tmp/skeptic* /tmp/silicon* /tmp/prior-art-pdfs 2>/dev/null
+# prior-art-pdfs rd05-calc rd05_field rd05_meshing_model rd05-scratch silicon_checks
+# skeptic_blocky skeptic_calc skeptic_checks skeptic_fcfr skeptic_gj_godot skeptic_h1
+# skeptic_rustc_probe skeptic_src skeptic_tv_Z0nzCx skeptic_web — all still there at the second reading
+find rust/target/criterion -path '*/new/estimates.json' | wc -l             # 75
+```
+
+The sums the objections quote, each recomputed by `python3 -I`:
+
+```python
+print(729 + 327)                                   # 1056 — the blocks of the band, sampled and filled by the constant fill
+print(round(1056 * 30.05 / 1000, 2))               # 31.73 — the ms of field-separable-column-memo
+print(round(1056 * 30.05 / 1000 + 48 * 0.0005, 1)) # 31.8 — the screening's figure, with the blocks outside the band
+print(round(1272 * 30.05 / 1000, 1))               # 38.2 — the ms of silicon-fjord-column-lanes
+print(round(29.109 - 25.946, 3), round(15.692 - 13.102, 3))   # 3.163 2.59 — the µs of meshing-regular-rawsign-gradmemo
+print(round((1 - 2.7 / 16.67) * 100))              # 84 — the per cent of paging-plan-same-tick
+```
+
+The table of Criterion against the saved series, from `rust/`; the script
+reads the table of this note and prints the smallest and the largest
+difference of the medians:
+
+```sh
+python3 -I - <<'EOF'
+import json, os, re
+table = open('../research/rd05-new-math/README.md', encoding='utf-8').read()
+rows = re.findall(r'^\| `([^`]+)` \| (ns|µs|ms) \| [\d.]+ \| ([\d.]+) \| [\d.]+ \|$', table, re.M)
+scale = {'ns': 1.0, 'µs': 1e3, 'ms': 1e6}      # a row's unit, in nanoseconds
+saved = 'target/criterion/%s/new/estimates.json'
+diffs = []
+for ident, unit, median in rows:
+    # Criterion's directory: the group joined by "_", or the id as written
+    path = next((p for p in (saved % ident.replace('/', '_', 1), saved % ident) if os.path.exists(p)), None)
+    if path is None:
+        print('no saved file for', ident); continue
+    m = json.load(open(path))['median']['point_estimate']     # nanoseconds
+    diffs.append((abs(m / scale[unit] - float(median)) / float(median) * 100.0, ident))
+diffs.sort()
+print('rows in the table:', len(rows), '| with a saved file:', len(diffs))
+print('smallest difference: %.2f %% (%s)' % diffs[0])
+print('largest difference: %.2f %% (%s)' % diffs[-1])
+EOF
+# rows in the table: 59 | with a saved file: 59
+# smallest difference: 0.00 % (noise_lanes/lanes_4/3d_block)
+# largest difference: 3.36 % (variable_lod/octree_motion_same_frontier)
+```
+
+The 75 saved ids are counted by
+`find rust/target/criterion -path '*/new/estimates.json' | wc -l`, which
+prints 75; the 16 that are not in the table are `block_task/mt/*`,
+`generators/fjord_16`, `graph/parts/analysis_16`, `graph/parts/noise3d_16`,
+`graph/parts/row_16`, `graph/single/ground_16`, `graph/threads/*` and
+`meshers/cubes/*`.

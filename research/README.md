@@ -15,6 +15,16 @@ defines the controls for subsequent measurements. The [model checks](rd04-models
 and [baked fracture study](rd04-models/hybrid.md) separate local analytical
 results from the proposed device experiments.
 
+[R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md)
+opens the next series on `poc_new_math_formula`: a base at `97a074e5` that
+passed the check with three optional steps skipped, what one block costs on
+one machine and what the paging costs on the emulated weak machine, a
+[survey](rd05-new-math/README.md#survey) written from the code and the
+committed records, and fifteen
+[hypotheses](rd05-new-math/README.md#hypotheses) after a skeptical
+screening. Nothing is prototyped, nothing of a candidate is measured, and
+no default changes.
+
 [Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
 
 | Study | Finding | Decision |
@@ -69,6 +79,7 @@ results from the proposed device experiments.
 | [R&D 4.7 · Combined updates](rd04-7-grouping/README.md) | Independent local updates reduced CPU time. Sharing the retained journal missed the end-to-end gate on all three devices. | Repeat with continuous motion. |
 | [R&D 4.7a · Transient updates](rd04-7a-transient/README.md) | A single pass avoided retained history. No rendered scene passed the gate against independent readers. | Profile instance publication before changing the default. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
+| [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base at `97a074e5` passed the check with three optional steps skipped. On the emulated weak machine the arrival calms in 100.2–117.3 ms with no frame over 25 ms, and a stroke shows in 2 frames. Of fifteen hypotheses the screening keeps one, reworks thirteen and drops one; none was measured. | Nothing is measured of a candidate. Decide which hypotheses to prototype and freeze the endpoint first. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

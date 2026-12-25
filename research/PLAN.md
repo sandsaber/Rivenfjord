@@ -30,6 +30,7 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
 | [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
 | [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
+| [R&D 5](rd05-new-math/README.md) | The base at `97a074e5` passed the check with three optional steps skipped. What one block costs on one machine and the paging on the emulated weak machine have their first numbers. The [survey](rd05-new-math/README.md#survey) and fifteen screened [hypotheses](rd05-new-math/README.md#hypotheses) are written down; none of them was measured. | Which hypotheses to prototype is not decided. No measure counts samples a frame, nothing ran on a real weak device, and the endpoint is not frozen. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
