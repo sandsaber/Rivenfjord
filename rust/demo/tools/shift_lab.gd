@@ -41,6 +41,7 @@ func _activate(node: Node3D) -> void:
 
 
 func _ready() -> void:
+	report_flow = true
 	_start.call_deferred()
 
 

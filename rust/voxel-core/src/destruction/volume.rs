@@ -346,13 +346,21 @@ impl Blueprint {
             size: self.size,
             field: Field::from_source(&self.samples, self.solids),
             fragment: false,
-            block_support: false,
+            support_mode: SupportMode::Fresh,
             simplify_cuts: false,
             mode,
             dirty: BTreeSet::new(),
             revision: 0,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SupportMode {
+    Fresh,
+    Repeated,
+    Explicit,
+    Blocks,
 }
 
 /// A worker can hold an immutable snapshot while the main thread applies
@@ -367,7 +375,7 @@ pub struct Volume {
     pub(super) size: Vector3i,
     pub(super) field: Field,
     pub(super) fragment: bool,
-    pub(super) block_support: bool,
+    pub(super) support_mode: SupportMode,
     pub(super) simplify_cuts: bool,
     pub(super) mode: Mode,
     pub(super) dirty: BTreeSet<[i32; 3]>,
@@ -706,7 +714,11 @@ impl Volume {
     /// Use the same exact convex cells for support and box colliders.
     pub fn set_block_support(&mut self, enabled: bool) {
         self.field.support = None;
-        self.block_support = enabled;
+        self.support_mode = if enabled {
+            SupportMode::Blocks
+        } else {
+            SupportMode::Explicit
+        };
         if !enabled {
             self.field.blocks = None;
         }
@@ -718,7 +730,7 @@ impl Volume {
     }
 
     fn configure_support(&mut self, enabled: bool, adaptive: bool) {
-        self.block_support = false;
+        self.support_mode = SupportMode::Explicit;
         self.field.blocks = None;
         if enabled {
             let tracker = self.field.support.get_or_insert_with(Default::default);
@@ -767,13 +779,36 @@ impl Volume {
             self.base.padding
         };
         config.keep_largest |= self.fragment;
-        if self.block_support && ground.is_none() && config.max_fragments > 0 {
+        let anchored = ground.is_none() && !config.keep_largest && config.max_fragments > 0;
+        // A one-shot fracture never needs a persistent parent map. Admit
+        // repeated queries only on bounded, sparse, anchored structures.
+        if matches!(
+            self.support_mode,
+            SupportMode::Fresh | SupportMode::Repeated
+        ) {
+            let samples = self.size.volume_u64() as usize;
+            if !anchored || (config.faces == 0 && anchors.is_empty()) || samples > 512 * 1024 {
+                self.support_mode = SupportMode::Fresh;
+                self.field.support = None;
+            } else if self.support_mode == SupportMode::Fresh {
+                self.support_mode = SupportMode::Repeated;
+            } else if self.field.support.is_none() {
+                // Let the tracker remember dense inputs even while it has no
+                // parent pages. Otherwise a wide cut can bypass hysteresis.
+                self.field
+                    .support
+                    .get_or_insert_with(Default::default)
+                    .adaptive = true;
+            }
+        }
+        if self.support_mode == SupportMode::Blocks && ground.is_none() && config.max_fragments > 0
+        {
             if let Some(parts) = self.detach_blocks(anchors, config)? {
                 return Ok((parts, 0));
             }
         }
         if let Some(mut tracker) = self.field.support.take() {
-            if ground.is_none() && !config.keep_largest && config.max_fragments > 0 {
+            if anchored {
                 // Extraction mutates the field. The tracker has already removed
                 // these islands, so keep it outside the writer until commit.
                 let result = tracker.detach(self, anchors, config);
@@ -901,7 +936,7 @@ impl Volume {
                 size: area.size,
                 field,
                 fragment: true,
-                block_support: false,
+                support_mode: SupportMode::Fresh,
                 simplify_cuts: self.simplify_cuts,
                 mode: self.mode,
                 dirty: BTreeSet::new(),

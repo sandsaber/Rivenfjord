@@ -17,6 +17,8 @@ The [mine guide](doc/source/mine.md) covers ore extraction, cave-ins,
 streamed terrain and flooding between floors. It distinguishes engine
 defaults from scene options. The [research register](research/ADOPTION.md)
 links each experiment to its implementation and remaining checks.
+[Before and after C6](research/c6-rollout/README.md) compares repeated
+tower cuts and mine updates on desktop and Android.
 
 ## Run without Godot
 

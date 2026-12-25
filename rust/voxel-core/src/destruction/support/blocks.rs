@@ -149,7 +149,7 @@ impl Volume {
         }
         self.field.blocks = Some(Arc::new(parent));
         for (child, crop) in children.iter_mut().zip(crops) {
-            child.block_support = true;
+            child.support_mode = super::super::volume::SupportMode::Blocks;
             child.field.blocks = Some(Arc::new(crop));
         }
         Ok(Some(children))

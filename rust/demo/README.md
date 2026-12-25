@@ -11,6 +11,11 @@ each visit.
 See the [mine guide](../../doc/source/mine.md#compare-update-policies)
 for the shared `--reference-updates` switch and the [Stage A replay](../../research/stage-a/README.md)
 for scaled tile collision and stacked water on three devices.
+[C6](../../research/c6-rollout/README.md) compares the previous and
+current libraries using the regular tower and mine update paths.
+Run `godot --headless --path demo --script res://tools/rollin_check.gd`
+from `rust/` after installing the current library to check automatic
+support on four structures and compare wet deck state.
 
 ## Abandoned mine
 

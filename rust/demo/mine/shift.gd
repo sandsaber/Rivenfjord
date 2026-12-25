@@ -21,6 +21,7 @@ var evicted := 0
 var rebuilt := 0
 var failed := false
 var clock := 0
+var report_flow := false
 var last := PackedInt64Array()
 var manual := false
 var updates := preload("res://mine/update_policy.gd").new()
@@ -379,9 +380,9 @@ func _display() -> void:
 
 
 func _step() -> bool:
-	last = mine.advance(clock)
+	last = mine.advance(clock) if report_flow else mine.advance_play(clock)
 	clock += 1
-	return last.size()==14 and last[0]==clock
+	return last.size()==(14 if report_flow else 6) and last[0]==clock
 
 
 var waiting := 0.

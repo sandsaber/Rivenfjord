@@ -1,6 +1,10 @@
 # R&D 1.1 · Choosing a voxel support pass
 
-**Decision.** Keep adaptive support opt-in. Across the four sequences,
+[C6](../c6-rollout/README.md) later enabled bounded adaptive support
+for repeated anchored queries. The measurements below use the original
+explicit policies.
+
+**Decision at 1.1.** Keep adaptive support opt-in. Across the four sequences,
 it took less support time than either fixed policy on each device.
 The two indexed modes were close on the tower. The new policy mainly
 avoided expensive local searches after cuts through load-bearing walls

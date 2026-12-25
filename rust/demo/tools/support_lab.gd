@@ -174,9 +174,15 @@ func _run() -> void:
 	film = socket.get_u8()==1
 	trial = "incremental" if incremental else "full"
 	report = {"platform":OS.get_name(),"trial":trial,"stages":[],"runs":[],"errors":[]}
+	await _exercise()
+	_send(-1,JSON.stringify(report).to_utf8_buffer())
+	await get_tree().process_frame
+	get_tree().quit(int(not report.errors.is_empty()))
+
+
+func _exercise() -> void:
 	if not _fixture():
 		_error("Tower preparation failed")
-		get_tree().quit(2)
 		return
 	await get_tree().process_frame
 	if film:
@@ -193,6 +199,3 @@ func _run() -> void:
 			await get_tree().process_frame
 	else:
 		_measure()
-	_send(-1,JSON.stringify(report).to_utf8_buffer())
-	await get_tree().process_frame
-	get_tree().quit(int(not report.errors.is_empty()))

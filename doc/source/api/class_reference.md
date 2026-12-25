@@ -169,6 +169,7 @@ Streams mine chunks and restores cuts, roof motion and water from a common check
 **Methods**
 
 - `advance(expected: int) -> PackedInt64Array`
+- `advance_play(expected: int) -> PackedInt64Array`
 - `claim_page(id: int, ticket: int) -> bool`
 - `dig(lo: Vector3i, hi: Vector3i) -> int`
 - `dig_tracked(lo: Vector3i, hi: Vector3i, policy: int) -> int`
@@ -267,11 +268,14 @@ Records atomic palette edits and checks the region revisions read by pending job
 - `accept(slot: int, token: int) -> bool`
 - `apply_palette(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
 - `apply_untracked(buffer: VoxelBuffer, origin: Vector3i, tick: int, rows: PackedInt32Array) -> int`
+- `coupled_checkpoint() -> PackedByteArray`
 - `coupled_face_update(expected: int, capacity: int, adaptive: bool) -> Dictionary`
 - `coupled_faces_match(records: PackedFloat32Array) -> bool`
 - `coupled_instances() -> PackedFloat32Array`
 - `coupled_matches(other: RivenEditJournal) -> bool`
+- `coupled_passage() -> PackedByteArray`
 - `coupled_reset(side: int, gate: int, cells: PackedByteArray) -> bool`
+- `coupled_restore(data: PackedByteArray) -> int`
 - `coupled_step(expected: int, edits: PackedInt32Array, arm: int, reload: bool) -> PackedInt64Array`
 - `floor_support(buffer: VoxelBuffer) -> PackedInt32Array`
 - `plan_patch(slot: int, cursor: int, origin: Vector3i, size: Vector3i) -> PackedInt64Array`

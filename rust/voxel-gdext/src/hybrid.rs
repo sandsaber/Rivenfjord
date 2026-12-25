@@ -27,7 +27,7 @@ impl HybridRoom {
     }
 
     #[func]
-    fn instance(&self, mode: i32) -> Option<Gd<Self>> {
+    fn instance(&self, #[opt(default = 2)] mode: i32) -> Option<Gd<Self>> {
         let path = match mode {
             0 => Path::Authored,
             1 => Path::Voxel,

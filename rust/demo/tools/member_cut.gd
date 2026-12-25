@@ -31,7 +31,7 @@ func _restore_room(mode: int, bytes: PackedByteArray) -> RivenHybridRoom:
 
 func _graphs() -> void:
 	var dense := asset.instance(1)
-	var local := asset.instance(2)
+	var local := asset.instance()
 	for i in CUTS.size():
 		var a := _apply(dense,i)
 		var b := _apply(local,i)

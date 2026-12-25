@@ -14,6 +14,7 @@ fn block() -> Volume {
 }
 
 fn check(full: &mut Volume, local: &mut Volume, anchors: &[Box3i], config: SupportConfig) -> usize {
+    full.set_incremental_support(false);
     let a = full.detach(anchors, config).unwrap();
     let b = local.detach(anchors, config).unwrap();
     assert_eq!(a.len(), b.len());
@@ -538,5 +539,45 @@ fn internal_cut_changes_remote_support_without_changing_seams() {
         assert_eq!(check(&mut reference, &mut local, &[], cfg), 1);
         assert_eq!(local.solid_count(), 0);
         assert_eq!(cached.delta(), pristine);
+    }
+}
+
+#[test]
+fn repeated_sparse_queries_index_only_until_an_explicit_override() {
+    let c = SupportConfig::default();
+    let mut full = block();
+    for x in [-1.25, 1.25] {
+        full.edit(
+            V::new(x, 0., 0.),
+            Brush::Box(V::new(0.82, 3., 2.)),
+            Operation::Cut,
+        )
+        .unwrap();
+    }
+    let mut auto = full.clone();
+    check(&mut full, &mut auto, &[], c);
+    assert!(auto.support_work().is_none());
+    check(&mut full, &mut auto, &[], c);
+    assert!(auto.support_work().unwrap().cold);
+    check(&mut full, &mut auto, &[], c);
+    assert_eq!(auto.support_work().unwrap().affected, 0);
+    for v in [&mut auto, &mut full] {
+        v.edit(V::zero(), Brush::Box(V::new(2., 0.12, 2.)), Operation::Cut)
+            .unwrap();
+    }
+    assert_eq!(check(&mut full, &mut auto, &[], c), 1);
+    auto.set_adaptive_support(false);
+    for _ in 0..3 {
+        check(&mut full, &mut auto, &[], c);
+        assert!(auto.support_work().is_none());
+    }
+    let mut dense = block();
+    dense.detach(&[], c).unwrap();
+    assert!(dense.support_work().is_none());
+    for _ in 0..2 {
+        dense.detach(&[], c).unwrap();
+        let stats = dense.support_work().unwrap();
+        assert_eq!(stats.fallback, Some("dense"));
+        assert_eq!(stats.parent_bytes, 0);
     }
 }

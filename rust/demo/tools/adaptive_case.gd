@@ -1,5 +1,5 @@
 extends "res://tools/support_lab.gd"
-## One fresh scene per geometry. All three support modes share these strokes.
+## One fresh scene per geometry. All support modes share these strokes.
 const Art = preload("res://tools/town_art.gd")
 const EDITS := [18,24,30,36,42,48,54,60,66,72,78,84,92,100,108,116,124]
 var fixture := ""
@@ -8,6 +8,10 @@ var fixture := ""
 func _ready() -> void:
 	# The suite owns the clock and the transport.
 	pass
+
+
+func _mode(v: RivenVolume) -> bool:
+	return trial=="default" or super._mode(v)
 
 
 func start(kind: String, mode: String) -> bool:
