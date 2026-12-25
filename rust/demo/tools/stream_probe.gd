@@ -70,12 +70,57 @@ extends SceneTree
 ## `left` when its block is no longer shown at the finest level and no mesh has
 ## changed. A terrain that does not calm down fails the probe with a
 ## `PROBE stalled` line, which names what its pool kept running.
+## `--sweep=<speeds>` flies a ladder of speeds after the standing phases and,
+## with `--edit`, the strokes: a step for each speed as the flag gives it and
+## in that order, a number above zero in digits and a point. The viewer is
+## put at `SWEEP_START`, the terrain calms down with no line, and the flight
+## goes `FLIGHT_FRAMES` frames with the step `STEP * speed` a frame, to a
+## `PROBE sweep speed=<s>` line with the fields of `flight` in their order,
+## so that its `calm_ms` is the tail after the last frame of the flight.
+## Without the flag the probe flies no ladder, and the step of the viewer is
+## `STEP`.
+## `--trace=<file>` keeps a line to a frame of each phase in a file, and
+## prints nothing the more to stdout. The file is opened where the probe
+## begins, an older one written over, and closed before the probe quits or is
+## ended where it stands. A phase that has a `PROBE` line gives a line to a
+## frame: `arrival`, `teleport` and `back` to every frame of the phase, and
+## `flight` and a step of the ladder, `sweep<speed>` with the speed as its
+## line writes it, to every tenth frame from the tenth. A phase without a
+## line gives none: the settles of `--edit`, their flight too, and the
+## settle a step of the ladder begins with. The line is `TRACE <phase>` and
+## then, in this order and each a whole number, `f`, `dt_us`, `main_us`,
+## `physics_us`, `pending`, `loaded`, `meshed`, `task_us`, `parked_us`,
+## `dispatch_us`, `publish_us`, `collider_us`, `array_us` and `queue_max`,
+## each as `name=<n>`.
+## `f` is the number of the frame from the start of the phase, from 1, and
+## `dt_us` the time from the frame of the phase before it, traced or not, `0`
+## in the first. `main_us` and `physics_us` are what
+## `Performance.get_monitor` gives for `Performance.TIME_PROCESS` and
+## `Performance.TIME_PHYSICS_PROCESS` as the frame is traced, in
+## microseconds. Godot 4.8 sets the two about once a second, each to the
+## longest frame and the longest physics step of the second before, and keeps
+## them `0` until its first second is over: they are not the time of the
+## frame before. `pending` is `VoxelEngine.get_pending_count()`, the tasks
+## the terrains have waiting or running. `loaded`, `meshed`, `task_us`,
+## `parked_us` and `dispatch_us` are `blocks_loaded`, `meshes_built`,
+## `runner_task_usec`, `runner_parked_usec` and `runner_dispatch_usec` of the
+## statistics as the frame reads them: what the terrain counted from its
+## beginning, and not the share of the phase the `PROBE` lines print.
+## `publish_us`, `collider_us` and `array_us` are what the last update spent
+## on its publication and on the colliders and the meshes of it:
+## `time_process_update_responses`, `publish_collider_usec` and
+## `publish_array_usec`. `queue_max` is the most tasks that waited at once in
+## the queue of the pool since that update began. A terrain turns the timers
+## of its updates on by the first read of its statistics, so the first frame
+## of the `arrival` gives zeroes for the times of an update.
 const Quality := preload("res://quality.gd")
 const HOME := Vector3(11, 24, 20)
 const FAR := Vector3(1024, 8, 1024)
 const STEP := Vector3(0, 0, -4)
 ## The step back: four chunks of the finest level, less than the flight went.
 const BACK := Vector3(0, 0, 64)
+## Where every step of the ladder starts, at rest.
+const SWEEP_START := HOME + Vector3(0, 0, 8000)
 const FLIGHT_FRAMES := 300
 const QUIET_USEC := 500_000
 const SETTLE_USEC := 60_000_000
@@ -114,6 +159,13 @@ var choice := "auto"
 var profile := ""
 var edits := false
 var retaining := true
+# The file of the trace, open while --trace= is given.
+var trace: FileAccess
+var trace_path := ""
+# The speeds of --sweep=, as the flag gives them.
+var ladder := PackedStringArray()
+# What the step of the viewer is multiplied by: a step of the ladder sets it, and it is 1 outside.
+var speed := 1.0
 var failed := false
 var stalled := false
 var built := 0
@@ -130,6 +182,7 @@ func _initialize() -> void:
 # waits for that pool, so the process is ended where it stands.
 func _watchdog() -> void:
 	push_error("stream_probe: not finished in %d seconds" % WATCH_SEC)
+	_close_trace()
 	OS.kill(OS.get_process_id())
 
 
@@ -148,8 +201,18 @@ func _arguments() -> bool:
 			choice = arg.trim_prefix(Quality.ARGUMENT)
 		elif arg.begins_with("--retain-geometry=") and value in ["0", "1"]:
 			retaining = value == "1"
+		# The path is the rest of the argument, with any `=` in it.
+		elif arg.begins_with("--trace=") and arg.length() > len("--trace="):
+			trace_path = arg.trim_prefix("--trace=")
+		elif arg.begins_with("--sweep="):
+			var speeds := arg.trim_prefix("--sweep=").split(",")
+			for step in speeds:
+				if not _is_speed(step):
+					push_error("stream_probe: '%s' in --sweep= is not a number above zero, in digits and a point" % step)
+					return false
+			ladder = speeds
 		else:
-			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1 or --edit" % arg)
+			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1, --edit, --trace=FILE or --sweep=S,S" % arg)
 			return false
 	if Engine.max_fps != 60:
 		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
@@ -158,11 +221,27 @@ func _arguments() -> bool:
 	return true
 
 
+# Whether `text` is a speed of the ladder: a number above zero, finite and
+# written in digits and one point at most, so that the line of its step names
+# it as the flag gives it.
+func _is_speed(text: String) -> bool:
+	if not text.is_valid_float() or text.contains("e") or text.contains("E") or text.contains("+") or text.contains("-"):
+		return false
+	var number := float(text)
+	return is_finite(number) and number > 0.0
+
+
 func _run() -> void:
 	create_timer(WATCH_SEC).timeout.connect(_watchdog)
 	if not _arguments():
 		quit(1)
 		return
+	if not trace_path.is_empty():
+		trace = FileAccess.open(trace_path, FileAccess.WRITE)
+		if trace == null:
+			push_error("stream_probe: cannot open %s for the trace: %s" % [trace_path, error_string(FileAccess.get_open_error())])
+			quit(1)
+			return
 	terrain = VoxelLodTerrain.new()
 	viewer = VoxelViewer.new()
 	var field := VoxelGeneratorFjord.new()
@@ -185,15 +264,15 @@ func _run() -> void:
 	viewer.position = HOME
 	terrain.add_child(viewer)
 	root.add_child(terrain)
-	_report("arrival", await _settle())
+	_report("arrival", await _settle(false, false, "arrival"))
 	viewer.position = FAR
-	_report("teleport", await _settle())
-	_report("flight", await _settle(true))
+	_report("teleport", await _settle(false, false, "teleport"))
+	_report("flight", await _settle(true, false, "flight"))
 	# Back the way it came: the blocks the flight passed stay a while around
 	# the viewer, and a terrain that kept no geometry of their meshes builds
 	# them again as they are asked for again.
 	viewer.position += BACK
-	_report("back", await _settle())
+	_report("back", await _settle(false, false, "back"))
 	if edits:
 		tool = terrain.get_voxel_tool()
 		tool.channel = VoxelBuffer.CHANNEL_SDF
@@ -204,19 +283,29 @@ func _run() -> void:
 			await _settle()
 		await _settle(true, true)
 	tool = null
+	# The ladder: every step starts from a calm terrain at one point, and flies from there.
+	for step in ladder:
+		viewer.position = SWEEP_START
+		await _settle()
+		speed = float(step)
+		_report("sweep speed=%s" % step, await _settle(true, false, "sweep" + step))
+		speed = 1.0
 	if stalled:
 		# Such a terrain cannot be shut down either.
+		_close_trace()
 		OS.kill(OS.get_process_id())
+	_close_trace()
 	terrain.queue_free()
 	await process_frame
 	quit(1 if failed else 0)
 
 
 # Frames until the pool is empty and no mesh has come for QUIET_USEC, the
-# viewer flying STEP a frame for FLIGHT_FRAMES frames when `flying`. A flying
-# phase with `editing` strokes at the viewer from frame STROKE_FIRST on, every
-# STROKE_EVERY frames.
-func _settle(flying := false, editing := false) -> Dictionary:
+# viewer flying STEP * speed a frame, STEP outside the ladder, for
+# FLIGHT_FRAMES frames when `flying`. A flying phase with `editing` strokes at
+# the viewer from frame STROKE_FIRST on, every STROKE_EVERY frames. A phase
+# `traced` names gives its frames to the trace.
+func _settle(flying := false, editing := false, traced := "") -> Dictionary:
 	var now := Time.get_ticks_usec()
 	var moving := FLIGHT_FRAMES if flying else 0
 	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
@@ -224,9 +313,13 @@ func _settle(flying := false, editing := false) -> Dictionary:
 		"publish": 0, "publish_sum": 0, "ops": 0,
 		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0,
 		"parked": 0, "dispatch": 0, "runner_task": 0, "queue_max": 0,
-		"collider": 0, "collider_max": 0, "free": 0, "free_max": 0, "array": 0, "array_max": 0}
+		"collider": 0, "collider_max": 0, "free": 0, "free_max": 0, "array": 0, "array_max": 0,
+		"trace": traced}
 	while _tick(p):
 		await process_frame
+	# What the phase wrote to the trace is on the disk once the phase is over.
+	if trace != null:
+		trace.flush()
 	for stroke in strokes:
 		# Not shown, and the pool is empty. Left is one whose block the flight
 		# has left behind at a coarser level; the others changed no mesh at all.
@@ -255,15 +348,17 @@ func _settle(flying := false, editing := false) -> Dictionary:
 # One frame of a phase, at its start. Returns false once the phase is over.
 func _tick(p: Dictionary) -> bool:
 	var now := Time.get_ticks_usec()
+	# The time from the previous frame of the phase, which the first has none of.
+	var interval := 0
 	if p.frame > 0:
-		var interval: int = now - p.last
+		interval = now - p.last
 		p.worst = maxi(p.worst, interval)
 		p.over18 += int(interval > 18000)
 		p.over25 += int(interval > 25000)
 	p.last = now
 	p.frame += 1
 	if p.frame <= p.moving:
-		viewer.position += STEP
+		viewer.position += STEP * speed
 		p.moved = now
 	var probe := Time.get_ticks_usec()
 	if p.editing and p.frame >= STROKE_FIRST and (p.frame - STROKE_FIRST) % STROKE_EVERY == 0 \
@@ -279,7 +374,8 @@ func _tick(p: Dictionary) -> bool:
 			_print_stroke(stroke)
 	# Reading the statistics keeps the timers of the terrain on.
 	var statistics: Dictionary = terrain.get_statistics()
-	if VoxelEngine.get_pending_count() > 0 or _meshes_moved(statistics):
+	var pending := VoxelEngine.get_pending_count()
+	if pending > 0 or _meshes_moved(statistics):
 		p.busy = now
 	# What the last update spent publishing its meshes and colliders.
 	var publish: int = statistics["time_process_update_responses"]
@@ -305,7 +401,27 @@ func _tick(p: Dictionary) -> bool:
 		p.dispatch = int(statistics["runner_dispatch_usec"])
 		p.runner_task = int(statistics["runner_task_usec"])
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
+	# The trace takes a line of every frame of a standing phase, and of every tenth frame of a flying one.
+	if trace != null and not p.trace.is_empty() and (p.moving == 0 or p.frame % 10 == 0):
+		_trace(p.trace, p.frame, interval, pending, statistics)
 	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
+
+
+# A line to the trace for a frame: what the frame took from the one before, what
+# the engine measured, and what the statistics give as the frame read them. The
+# counters are the terrain's since its beginning, and the times of the last update.
+func _trace(phase: String, frame: int, interval: int, pending: int, statistics: Dictionary) -> void:
+	var main_us := roundi(Performance.get_monitor(Performance.TIME_PROCESS) * 1_000_000.0)
+	var physics_us := roundi(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1_000_000.0)
+	if not trace.store_line("TRACE %s f=%d dt_us=%d main_us=%d physics_us=%d pending=%d loaded=%d meshed=%d task_us=%d parked_us=%d dispatch_us=%d publish_us=%d collider_us=%d array_us=%d queue_max=%d" % [
+			phase, frame, interval, main_us, physics_us, pending, int(statistics["blocks_loaded"]), int(statistics["meshes_built"]),
+			int(statistics["runner_task_usec"]), int(statistics["runner_parked_usec"]), int(statistics["runner_dispatch_usec"]),
+			int(statistics["time_process_update_responses"]), int(statistics["publish_collider_usec"]), int(statistics["publish_array_usec"]),
+			int(statistics["queue_max"])]):
+		# A trace that cannot be written is closed there, and the probe fails.
+		push_error("stream_probe: the trace %s could not be written: %s" % [trace_path, error_string(trace.get_error())])
+		failed = true
+		_close_trace()
 
 
 # The mesh blocks the terrain holds and the meshes it applied since the last frame.
@@ -416,3 +532,11 @@ func _print_stroke(stroke: Stroke) -> void:
 		"none" if stroke.mode.is_empty() else stroke.mode, int(stroke.editable), stroke.outside,
 		int(stroke.left), stroke.frames, stroke.msec,
 		int(statistics["stream_starved_updates"]), int(statistics["longest_stream_starved_run"])])
+
+
+# The trace file closed, which puts what was written on the disk: before the
+# probe quits, and before it is ended where it stands.
+func _close_trace() -> void:
+	if trace != null:
+		trace.close()
+		trace = null
