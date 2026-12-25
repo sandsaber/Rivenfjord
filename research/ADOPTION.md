@@ -109,6 +109,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D1](d1-host/README.md) | Scene | [Rust host](../rust/riven-host/src/lib.rs) renders a single block and checks collision through a cart sweep. The surrounding gallery is application geometry. |
 | [D2](d2-stream/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) streams dense chunks, rebuilds both sides of each cut and restores the edited world. |
 | [D3](d3-prefetch/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) prefetches the next band. Stale or missing candidates fall back to synchronous builds. |
+| [D4](d4-aim/README.md) | Scene | [Free dig](../rust/riven-host/src/aim.rs) targets the first solid cell and saves every accepted stroke in a separate world. |
 
 ## Keeping the register current
 

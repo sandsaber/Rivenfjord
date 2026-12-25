@@ -2,6 +2,7 @@ struct View {
     projection: mat4x4f,
     eye: vec4f,
     motion: vec4f,
+    selected: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 struct Varying {
@@ -14,6 +15,7 @@ struct Varying {
 
 @vertex
 fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) kind:f32)->Varying{
+    if kind==5.0 {return Varying(vec4f(p,1.0),p,n,c,kind);}
     var at = p;
     if kind==4.0 { at = p*1.86+vec3f(3.2,0.08,view.motion.w); }
     return Varying(view.projection*vec4f(at,1.0),at,n,c,kind);
@@ -21,6 +23,16 @@ fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3
 
 @fragment
 fn fs(input:Varying)->@location(0) vec4f {
+    if input.kind==5.0 {
+        let delta=abs(input.clip.xy-vec2f(640.0,360.0));
+        let arm=max(delta.x,delta.y);
+        let width=min(delta.x,delta.y);
+        if arm<2.0 || (arm>5.0 && arm<15.0+9.0*view.motion.y && width<2.5) {
+            let ink=select(vec3f(1.0),vec3f(0.26,1.0,0.88),view.selected.x>=0.0);
+            return vec4f(select(vec3f(0.03),ink,width<1.5),1.0);
+        }
+        discard;
+    }
     let n=normalize(input.n);
     let p=input.p;
     let local=p.xz-6.4*floor(p.xz/6.4)-3.2;
@@ -57,5 +69,18 @@ fn fs(input:Varying)->@location(0) vec4f {
     let uv=input.clip.xy/vec2f(1280.0,720.0)-0.5;
     c*=1.08-0.56*dot(uv,uv);
     let fog=smoothstep(5.5+fly*21.0,14.0+fly*36.0,d);
-    return vec4f(mix(c,vec3f(0.052,0.081,0.151),fog),1.0);
+    c=mix(c,vec3f(0.052,0.081,0.151),fog);
+    if view.selected.w>0.0 {
+        c*=1.0+0.12*view.motion.y;
+        if input.kind==1.0 {
+            let hash=fract(dot(floor((p-0.002*n)*2.5),vec3f(0.317,0.835,0.529)));
+            c*=0.86+0.21*hash;
+        }
+        let cell=(p-0.002*n)*2.5+vec3f(0.0,1.0,0.0);
+        if input.kind==1.0 && all(floor(cell)==view.selected.xyz) {
+            let edge=min(fract(cell),1.0-fract(cell))+abs(n);
+            c=mix(c,vec3f(0.26,1.0,0.88),0.14+0.8*(1.0-smoothstep(0.02,0.045,min(edge.x,min(edge.y,edge.z)))));
+        }
+    }
+    return vec4f(c,1.0);
 }

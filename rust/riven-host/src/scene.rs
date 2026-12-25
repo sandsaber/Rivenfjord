@@ -253,6 +253,7 @@ pub struct View {
     matrix: [f32; 16],
     eye: [f32; 4],
     motion: [f32; 4],
+    target: [f32; 4],
 }
 
 pub fn view(t: f32, cart: f32, step: u8) -> View {
@@ -268,6 +269,7 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
         motion: [cart, t, step as f32, 0.],
+        target: [0.; 4],
     }
 }
 
@@ -348,6 +350,32 @@ pub fn chunk(id: usize, page: &Chunk) -> Vec<Vertex> {
     m.vertices
 }
 
+// A small screen-space quad keeps the sight visible even over empty space.
+pub fn sight() -> [Vertex; 6] {
+    [
+        (-1., -1.),
+        (1., -1.),
+        (1., 1.),
+        (-1., -1.),
+        (1., 1.),
+        (-1., 1.),
+    ]
+    .map(|(x, y)| Vertex::new(v(x * 0.05, y * 0.08, 0.), Vec3::Z, Vec3::ONE, 5.))
+}
+
+pub fn player_view(eye: Vec3, look: Vec3, target: Option<[usize; 3]>, flash: f32) -> View {
+    let eye = (eye - Vec3::Y) * STEP;
+    let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.025, 90.)
+        * Mat4::look_to_rh(eye, look, Vec3::Y);
+    let at = target.map_or([-1.; 3], |xyz| xyz.map(|i| i as f32));
+    View {
+        matrix: matrix.to_cols_array(),
+        eye: eye.extend(1.).to_array(),
+        motion: [0., flash, 0., -20.],
+        target: [at[0], at[1], at[2], 1.],
+    }
+}
+
 pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     let t = frame as f32;
     let ramp = |a: f32, b: f32| {
@@ -384,6 +412,7 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     View {
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
+        target: [0.; 4],
         motion: [
             z,
             t,

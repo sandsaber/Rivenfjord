@@ -1,8 +1,31 @@
-# Deep Shift and Haulage 04 in Rust
+# Dig and explore in Rust
 
-Both scenes use wgpu and the Rust core directly. On macOS, install Rust
+The host uses wgpu and the Rust core directly. On macOS, install Rust
 through rustup and the Xcode command line tools. The commands below start
 at the repository root.
+
+## Free dig
+
+![The sight points at the layer behind the first strike](../images/demos/dig.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- dig
+```
+
+Drag to aim at the rail wall. Right-click to remove one cell. The
+green outline now marks the next layer. Click or press **Space** to
+widen the hole. Walk through with **WASD**, turn toward the rock
+beside the tracks and dig there too. The floor stays intact.
+
+On [Android](https://github.com/sandsaber/Rivenfjord/blob/master/rust/riven-host/README.md#android-arm64),
+drag to turn. Tap the middle to cut or its upper quarter for a single
+voxel. Tap near the right edge to advance and the left edge to back up.
+
+Each successful strike saves the mine. Press **R** or reopen the
+application to return to the start with your cuts intact. The
+[D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
+follows the same rays on three devices.
 
 ## Deep Shift
 

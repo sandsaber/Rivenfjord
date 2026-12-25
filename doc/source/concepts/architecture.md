@@ -41,6 +41,12 @@ host checks the ticket before activating the mesh, collider and GPU
 buffer. Loading a save drops all predictions and reconstructs the
 chunks around the rail crossing.
 
+[Free Dig](../demos/standalone.md#free-dig) traces the centre ray
+through the loaded grid. The first solid stops the ray. The core
+validates the whole brush before removing any material. A page with
+natural rock edits uses `RMP2`. Pages containing only gate and support
+edits still use `RMP1`. The two modes have separate save directories.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

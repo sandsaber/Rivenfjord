@@ -53,8 +53,8 @@ a way to check the result. The screenshots come from Rivenfjord runs.
   Drill across a page boundary. Seal the shaft and leave one pool isolated.
 - [![A cart enters the crystal gallery in the Rust renderer](../images/demos/standalone.jpg)](standalone.md)
   *Rust*
-  **[Deep Shift and Haulage 04 in Rust](standalone.md)**
-  Stream the mine or cut through a single rail wall without Godot.
+  **[Dig and explore in Rust](standalone.md)**
+  Aim at a voxel, widen a passage and reopen the saved mine without Godot.
 - [![Example terminal output from the headless server](../images/demos/server.svg)](server.md)
   *Rust*
   **[Headless server](server.md)**
@@ -90,7 +90,7 @@ For your own project, follow the [add-on installation guide](../setup/loading_in
 | Fjord and Shattered Coast | The same world loads, including fortress damage. Use `-- --interiors` for another persistent world. |
 | Mine expedition, gold vein and lake breach | The expedition starts fresh. Moving between sites in one session keeps your changes. |
 | Haul Road | The cart starts a fresh run. |
-| Deep Shift in Rust | Two slots preserve edits when chunks unload and the process exits. |
+| Free Dig and Deep Shift in Rust | Separate pairs of save slots preserve edits when chunks unload and the process exits. |
 | Haulage 04 in Rust | A local block file restores the wall and the edit cursor. |
 | Deep Shift, Underflow and Rift | Each has its own persistent save. Follow the [save guide](../streams.md#demo-saves) to keep an untouched copy. |
 

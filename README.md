@@ -80,6 +80,12 @@ cd rust/riven-host
 cargo run --locked --release
 ```
 
+For [Free Dig](rust/riven-host/README.md#free-dig), run
+`cargo run --locked --release -- dig`. Drag to aim, right-click to
+remove one voxel or press **Space** for a wider cut. **WASD** moves
+the camera. [The same edits survived a restart](research/d4-aim/README.md)
+on Mac, Galaxy A16 and Galaxy S26 Ultra.
+
 For [Deep Shift](rust/riven-host/README.md#deep-shift), run
 `cargo run --locked --release -- mine` in the same directory.
 Cut across two chunk boundaries, move away with **W** and return

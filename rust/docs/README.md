@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Dig by aiming in Rust | [Free dig](../riven-host/README.md#free-dig) | [Ray hits, edit times and saves](../../research/d4-aim/README.md) |
 | Prepare chunks ahead of travel | [Rust mine](../riven-host/src/stream.rs) | [Reversals, stale neighbours and memory](../../research/d3-prefetch/README.md) |
 | Stream the mine in Rust | [Deep Shift](../riven-host/README.md#deep-shift) | [Two seams, eviction and restart](../../research/d2-stream/README.md) |
 | Draw a wall in a Rust window | [Haulage 04](../riven-host/README.md) | [Cell, mesh, motion query and reload checks](../../research/d1-host/README.md) |

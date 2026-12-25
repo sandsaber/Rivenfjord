@@ -23,9 +23,9 @@ scenes and the [engineering index](README.md) for individual reports.
 renderer against the rail wall in Godot. [D2](../../research/d2-stream/README.md)
 checked two streamed boundaries and both passage sizes after reentry
 and restart. [D3](../../research/d3-prefetch/README.md) added asynchronous
-preparation and checked invalidation on a returning chunk. The
-[next proposed check](../../research/PLAN.md#next-goal) covers cuts
-aimed from the camera.
+preparation and checked invalidation on a returning chunk. [D4](../../research/d4-aim/README.md)
+checks camera-directed cuts and recovery. The [next proposed check](../../research/PLAN.md#next-goal)
+moves saves off the render thread.
 
 ### Completed work and open questions
 

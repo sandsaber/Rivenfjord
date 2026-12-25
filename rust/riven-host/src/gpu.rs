@@ -35,6 +35,7 @@ pub struct Renderer {
     buffers: BTreeMap<usize, Buffer>,
     staged: BTreeMap<usize, (i64, Buffer)>,
     pub reused: usize,
+    sight: Option<Buffer>,
 }
 
 fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
@@ -201,6 +202,7 @@ impl Renderer {
             depth,
             readback,
             buffers,
+            sight: None,
             staged: BTreeMap::new(),
             reused: 0,
         })
@@ -209,6 +211,10 @@ impl Renderer {
     pub fn replace_wall(&mut self, world: &Wall) {
         self.buffers
             .insert(1, upload(&self.device, &scene::masonry(world)));
+    }
+
+    pub fn enable_sight(&mut self) {
+        self.sight = Some(upload(&self.device, &scene::sight()));
     }
 
     pub fn clear_chunks(&mut self) {
@@ -316,6 +322,10 @@ impl Renderer {
             for b in self.buffers.values() {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..(b.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(sight) = &self.sight {
+                pass.set_vertex_buffer(0, sight.slice(..));
+                pass.draw(0..6, 0..1);
             }
         }
         if let Some(target) = &target {

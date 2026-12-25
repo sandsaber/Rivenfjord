@@ -9,6 +9,8 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[D4](d4-aim/README.md) checks player-directed cuts through rock and
+two chunk boundaries. It measures editing and saving separately.
 [D3](d3-prefetch/README.md) measures directional prefetch through turns,
 repeated cuts and restart. It includes the cost of preparing buffers
 between crossings. [D2](d2-stream/README.md) compares a fully loaded Rust mine with a

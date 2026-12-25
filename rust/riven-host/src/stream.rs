@@ -122,7 +122,12 @@ fn route(frame: u32, reversals: bool) -> f32 {
 }
 
 impl Gallery {
+    #[cfg(test)]
     pub fn open(dir: &Path, full: bool, resume: bool) -> io::Result<Self> {
+        Self::load(dir, full, resume, false)
+    }
+
+    pub fn load(dir: &Path, full: bool, resume: bool, free: bool) -> io::Result<Self> {
         let saved = checkpoint::load(dir)?;
         if saved.is_none() && !resume {
             let mut m = Mine::default();
@@ -138,7 +143,7 @@ impl Gallery {
             saved
         }
         .ok_or_else(invalid)?;
-        if !(27..=46).contains(&mine.tick()) {
+        if mine.tick() < 27 || (!free && mine.tick() > 46) {
             return Err(invalid());
         }
         let mut world = Self {
@@ -154,7 +159,7 @@ impl Gallery {
             rebuilt: 0,
             evicted: 0,
         };
-        world.focus(32)?;
+        world.focus(if free { 25 } else { 32 })?;
         Ok(world)
     }
 
@@ -171,7 +176,7 @@ impl Gallery {
         Ok(())
     }
 
-    fn focus(&mut self, centre: usize) -> io::Result<()> {
+    pub fn focus(&mut self, centre: usize) -> io::Result<()> {
         let [drop, _, resident] = self.mine.focus(centre, self.full).ok_or_else(invalid)?;
         if centre != self.centre {
             self.ahead.direction = (centre as i32 - self.centre as i32).signum();
@@ -239,10 +244,47 @@ impl Gallery {
         while self.tick() < tick {
             step(&mut self.mine)?;
         }
+        self.commit(dir).map(|_| ())
+    }
+
+    pub fn target(&self, eye: Vec3, look: Vec3) -> Option<[usize; 3]> {
+        self.mine.pick(eye.to_array(), look.to_array(), 16.)
+    }
+
+    pub fn strike(
+        &mut self,
+        at: [usize; 3],
+        precision: bool,
+        dir: &Path,
+    ) -> io::Result<(usize, u128)> {
+        let Some(count) = self.mine.excavate(at, precision) else {
+            return Ok((0, 0));
+        };
+        if count > 0 {
+            self.mine.advance_play(self.tick()).ok_or_else(invalid)?;
+            return Ok((count, self.commit(dir)?));
+        }
+        Ok((0, 0))
+    }
+
+    pub fn walkable(&self, p: Vec3) -> bool {
+        if p.x < 0. || p.z < 0. || p.x >= 32. || p.z >= 128. {
+            return false;
+        }
+        let (x, z) = (p.x as usize, p.z as usize);
+        let id = (z / 16) * 2 + x / 16;
+        let base = ((z % 16 + 1) * 18 + x % 16 + 1) * 18;
+        self.chunks
+            .get(&id)
+            .is_some_and(|c| c.cells[base + 2..=base + 6].iter().all(|v| *v == 0))
+    }
+
+    fn commit(&mut self, dir: &Path) -> io::Result<u128> {
         self.publish()?;
+        let start = std::time::Instant::now();
         checkpoint::save(dir, &self.mine, 1 - self.slot)?;
         self.slot = 1 - self.slot;
-        Ok(())
+        Ok(start.elapsed().as_nanos())
     }
 
     pub fn next_cut(&mut self, dir: &Path) -> io::Result<()> {
@@ -326,7 +368,7 @@ impl Gallery {
         digest.finalize()
     }
 
-    fn audit(&self, dir: &Path, frame: u32) -> io::Result<()> {
+    pub fn audit(&self, dir: &Path, frame: u32) -> io::Result<()> {
         let mut bytes = Vec::new();
         for id in [2, 4, 5] {
             let page = self.chunks.get(&id).ok_or_else(invalid)?;

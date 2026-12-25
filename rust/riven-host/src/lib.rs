@@ -1,3 +1,4 @@
+mod aim;
 mod checkpoint;
 mod gpu;
 mod scene;
@@ -46,6 +47,7 @@ enum Streaming {
 }
 
 struct Host {
+    player: Option<aim::Player>,
     streaming: Streaming,
     gpu: Option<Renderer>,
     frame: u32,
@@ -65,12 +67,19 @@ struct Host {
 
 impl Host {
     fn new(root: &Path, mode: &str) -> Result<Self> {
+        let player = matches!(mode, "dig" | "dig-record" | "dig-resume" | "dig-time")
+            .then(aim::Player::default);
         let streaming = match mode {
+            _ if player.is_some() => Streaming::Prefetch,
             "mine" | "ahead" | "ahead-time" | "ahead-resume" => Streaming::Prefetch,
             "mine-sync" | "sync" | "sync-time" | "sync-resume" => Streaming::Sync,
             _ => Streaming::Original,
         };
         let (mode, folder) = match mode {
+            "dig" => (Mode::Play, "dig"),
+            "dig-record" => (Mode::Record, "aim"),
+            "dig-resume" => (Mode::Resume, "aim"),
+            "dig-time" => (Mode::Time, "aim-time"),
             "play" => (Mode::Play, "play"),
             "record" => (Mode::Record, "record"),
             "resume" => (Mode::Resume, "record"),
@@ -116,11 +125,17 @@ impl Host {
             )
         } else {
             let seed = root.join("seed.0");
-            if matches!(mode, Mode::Record | Mode::Time) && seed.try_exists()? {
+            if player.is_none() && matches!(mode, Mode::Record | Mode::Time) && seed.try_exists()? {
                 fs::copy(seed, dir.join("shift.0"))?;
             }
-            let mine = Gallery::open(&dir, folder.starts_with("resident"), mode == Mode::Resume)?;
-            if mode == Mode::Resume && mine.tick() != 45 {
+            let mine = Gallery::load(
+                &dir,
+                folder.starts_with("resident"),
+                mode == Mode::Resume,
+                player.is_some(),
+            )?;
+            let expected = if player.is_some() { 38 } else { 45 };
+            if mode == Mode::Resume && mine.tick() != expected {
                 return Err("wrong mine checkpoint".into());
             }
             (
@@ -134,6 +149,7 @@ impl Host {
             )
         };
         Ok(Self {
+            player,
             streaming,
             gpu: None,
             world,
@@ -162,7 +178,10 @@ impl Host {
         let wall = match &mut self.world {
             World::Mine(m) => {
                 if reload {
-                    **m = Gallery::open(&self.dir, m.full, true)?;
+                    **m = Gallery::load(&self.dir, m.full, true, self.player.is_some())?;
+                    if let Some(player) = &mut self.player {
+                        *player = aim::Player::default();
+                    }
                     if let Some(g) = self.gpu.as_mut() {
                         g.clear_chunks();
                     }
@@ -270,12 +289,17 @@ impl Host {
             }
             World::Mine(m) => {
                 let start = Instant::now();
+                let mut stroke = aim::Stroke::default();
                 if self.mode != Mode::Play {
                     if i == stream::RESTART && self.mode == Mode::Time && !m.full {
-                        **m = Gallery::open(&self.dir, false, true)?;
+                        **m = Gallery::load(&self.dir, false, true, self.player.is_some())?;
                         gpu.clear_chunks();
                     }
-                    m.replay(i, &self.dir, record, self.streaming != Streaming::Original)?;
+                    if let Some(player) = &mut self.player {
+                        stroke = player.replay(m, i, &self.dir)?;
+                    } else {
+                        m.replay(i, &self.dir, record, self.streaming != Streaming::Original)?;
+                    }
                 }
                 if self.streaming == Streaming::Prefetch {
                     m.prepare()?;
@@ -304,10 +328,23 @@ impl Host {
                             if record { m.fingerprint() } else { 0 }
                         ));
                     }
+                    if self.player.is_some() {
+                        let [x, y, z] = stroke.at.unwrap_or([0; 3]);
+                        self.trace.push_str(&format!(
+                            ",{x},{y},{z},{},{},{}",
+                            stroke.removed, stroke.elapsed, stroke.save_ns
+                        ));
+                        if record && (stroke.elapsed > 0 || matches!(i, 0 | 225 | 240)) {
+                            m.audit(&self.dir, i)?;
+                        }
+                    }
                     self.trace.push('\n');
                 }
                 (
-                    scene::deep_view(m, i, self.mode == Mode::Play),
+                    match &mut self.player {
+                        Some(player) => player.view(m),
+                        None => scene::deep_view(m, i, self.mode == Mode::Play),
+                    },
                     if m.full {
                         stream::LENGTH + 1
                     } else {
@@ -370,7 +407,9 @@ impl ApplicationHandler for Host {
         }
         let attrs = Window::default_attributes()
             .with_visible(!self.offscreen)
-            .with_title(if matches!(self.world, World::Mine(_)) {
+            .with_title(if self.player.is_some() {
+                "Rivenfjord  /  Free dig  •  Drag to aim  •  Click to mine  •  WASD to move  •  R to reload"
+            } else if matches!(self.world, World::Mine(_)) {
                 "Rivenfjord  /  Deep Shift  •  W and S to travel  •  Space to cut  •  R to reload"
             } else {
                 "Rivenfjord  /  Haulage 04  •  Space or tap to edit  •  R to reload"
@@ -388,6 +427,9 @@ impl ApplicationHandler for Host {
             });
         match result {
             Ok(mut gpu) => {
+                if self.player.is_some() {
+                    gpu.enable_sight();
+                }
                 if self.offscreen {
                     gpu.backend.push_str("-offscreen");
                 }
@@ -418,7 +460,18 @@ impl ApplicationHandler for Host {
             return;
         }
         if let World::Mine(m) = &mut self.world {
-            if self.mode == Mode::Play {
+            if self.mode == Mode::Play && self.player.is_some() {
+                if let Some(player) = &mut self.player {
+                    match player.input(&event, gpu.window.inner_size(), m, &self.dir) {
+                        Ok(true) => return,
+                        Ok(false) => (),
+                        Err(e) => {
+                            self.fail(el, e.into());
+                            return;
+                        }
+                    }
+                }
+            } else if self.mode == Mode::Play {
                 let travel = match &event {
                     WindowEvent::KeyboardInput { event: k, .. }
                         if k.state == ElementState::Pressed =>

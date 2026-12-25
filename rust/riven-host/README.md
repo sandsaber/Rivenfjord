@@ -1,6 +1,7 @@
 # Independent Rust host
 
-Choose Deep Shift for a streamed mine or Haulage 04 for a single wall.
+Choose Free Dig for camera-directed edits, Deep Shift for preset cuts
+or Haulage 04 for a single wall.
 The application reads a saved world, meshes it through
 `voxel-core`, draws the gallery with wgpu and tests a straight cart
 sweep. It has its own Cargo workspace, window, GPU resources, input
@@ -8,6 +9,20 @@ and save files. Building and running the application requires no Godot
 installation, GDExtension or Jolt library.
 
 ![Cart passing through the edited gallery](../../doc/source/images/demos/standalone.jpg)
+
+## Free dig
+
+From `rust/riven-host/` on macOS, run `cargo run --locked --release -- dig`.
+Drag to aim and release to stop turning. The centre sight turns green
+over a diggable voxel within 6.4 m. Click or press **Space** for a
+3 × 3 × 3 brush. Right-click for a single cell. Move with **WASD**.
+**R** reloads the newest valid save and returns to the starting view.
+**Esc** exits. A missed shot leaves both save slots unchanged.
+
+Use `cargo run --locked --release -- dig "$(mktemp -d)"` to start fresh
+without touching `.d1/dig/`. Keep its saves separate from the scripted
+mine. The [D4 report](../../research/d4-aim/README.md) covers rock
+records, streaming and the cost of each synchronous save.
 
 ## Deep Shift
 
@@ -70,12 +85,12 @@ bash android.sh
 adb -s "$DEVICE" install --no-streaming target/host.apk
 ```
 
-The default mode opens Haulage 04. Tap once per edit. To select Deep Shift,
+The default mode opens Haulage 04. Tap once per edit. To select Free Dig,
 run these commands after installation and before launching the activity.
 
 ```sh
 adb -s "$DEVICE" shell run-as org.rivenfjord.host mkdir -p files
-adb -s "$DEVICE" shell "run-as org.rivenfjord.host sh -c 'echo mine > files/mode'"
+adb -s "$DEVICE" shell "run-as org.rivenfjord.host sh -c 'echo dig > files/mode'"
 ```
 
 Launch the selected scene.
@@ -84,7 +99,12 @@ Launch the selected scene.
 adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivity
 ```
 
-In Deep Shift, tap the left or right quarter to travel one band. Tap the middle to
+In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
+of the middle area for a single cell. Tap the outer 18% on the left
+to step back or on the right to move forward.
+
+Use `mine` in place of `dig` for Deep Shift. In Deep Shift, tap the left
+or right quarter to travel one band. Tap the middle to
 advance the cut. Use `play` instead of `mine` to select the wall again.
 Android stores the world under the app's private
 files directory. The APK contains a NativeActivity and an arm64 Rust
@@ -98,7 +118,7 @@ absent. `bash capture_android.sh "$OUT" "$DEVICE"` installs the test APK,
 runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
-Append `mine` to the capture command for the D2 comparison.
+Append `mine` to the capture command for D2 or `dig` for D4.
 
 ## Haulage 04 code map
 

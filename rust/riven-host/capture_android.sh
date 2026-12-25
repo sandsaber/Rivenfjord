@@ -8,6 +8,7 @@ apk="$(dirname "$0")/target/host.apk"
 test -f "$apk"
 mkdir -p "$out"
 case "${3:-wall}" in
+    dig) modes=(dig-time dig-record dig-resume); folders=(aim aim-time) ;;
     wall) modes=(time record resume); folders=(record time) ;;
     mine) modes=(resident-time mine-time resident mine-record mine-resume)
           folders=(stream resident stream-time resident-time) ;;
@@ -15,7 +16,7 @@ case "${3:-wall}" in
               folders=(sync ahead sync-time ahead-time) ;;
     prefetch-reverse) modes=(ahead-time sync-time)
                       folders=(ahead-time sync-time) ;;
-    *) echo "Choose wall, mine, prefetch or prefetch-reverse" >&2; exit 1 ;;
+    *) echo "Choose wall, mine, dig, prefetch or prefetch-reverse" >&2; exit 1 ;;
 esac
 for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
@@ -29,6 +30,9 @@ for mode in "${modes[@]}"; do
         sync-time|ahead-time|resident-time) end="$mode/done" ;;
         sync|ahead) end="$mode/saved" ;;
         sync-resume|ahead-resume) end="${mode%-resume}/done" ;;
+        dig-time) end=aim-time/done ;;
+        dig-record) end=aim/saved ;;
+        dig-resume) end=aim/done ;;
         mine-time) end=stream-time/done ;;
         resident) end=resident/done ;;
         mine-record) end=stream/saved ;;

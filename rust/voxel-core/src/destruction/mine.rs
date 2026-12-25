@@ -235,7 +235,7 @@ impl Mine {
     /// A cut is atomic across the loaded pages. Do not edit half a brush
     /// at an unloaded seam or count its rewards twice after a retry.
     pub fn dig(&mut self, lo: [usize; 3], hi: [usize; 3]) -> Option<usize> {
-        self.cut(lo, hi, None)
+        self.cut(lo, hi, None, 7)
     }
 
     /// Compare rebuilding every resident page with independent or fused
@@ -246,10 +246,73 @@ impl Mine {
         hi: [usize; 3],
         policy: MineUpdate,
     ) -> Option<usize> {
-        self.cut(lo, hi, Some(policy))
+        self.cut(lo, hi, Some(policy), 7)
     }
 
-    fn cut(&mut self, lo: [usize; 3], hi: [usize; 3], policy: Option<MineUpdate>) -> Option<usize> {
+    /// First diggable cell along a ray in grid coordinates. The bed and
+    /// absent pages stop the ray. A camera inside a solid cannot dig through it.
+    pub fn pick(&self, origin: [f32; 3], direction: [f32; 3], range: f32) -> Option<[usize; 3]> {
+        use crate::{edition::raycast::voxel_raycast, math::Vector3f};
+        if !range.is_finite() || range <= 0. || !origin.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let length = direction.iter().map(|d| d * d).sum::<f32>().sqrt();
+        if !length.is_finite() || length == 0. {
+            return None;
+        }
+        let [x, y, z] = origin;
+        let [dx, dy, dz] = direction.map(|d| d / length);
+        let sample = |x: usize, y: usize, z: usize| {
+            (x < WIDTH && y < 16 && z < LENGTH && self.resident & (1 << address(x, y, z).0) != 0)
+                .then(|| self.cell(x, y, z))
+        };
+        // At an integer boundary DDA starts in the cell on the travel side.
+        let start = std::array::from_fn::<_, 3, _>(|i| {
+            let v = origin[i];
+            (v.floor() as i32).saturating_sub(i32::from(v.fract() == 0. && direction[i] < 0.))
+                as usize
+        });
+        if sample(start[0], start[1], start[2])? != 0 {
+            return None;
+        }
+        let hit = voxel_raycast(
+            Vector3f::new(x, y, z),
+            Vector3f::new(dx, dy, dz),
+            range,
+            |state| {
+                let p = state.position;
+                sample(p.x as usize, p.y as usize, p.z as usize) != Some(0)
+            },
+        )?
+        .position;
+        let [x, y, z] = [hit.x as usize, hit.y as usize, hit.z as usize];
+        (sample(x, y, z)? > 1).then_some([x, y, z])
+    }
+
+    /// The free brush can remove natural rock as well as gates and supports.
+    /// Reject the whole stroke if any part lies outside resident terrain.
+    pub fn excavate(&mut self, at: [usize; 3], precision: bool) -> Option<usize> {
+        let [x, y, z] = at;
+        if x >= WIDTH || y >= 16 || z >= LENGTH || self.cell(x, y, z) <= 1 {
+            return None;
+        }
+        let r = usize::from(!precision);
+        let lo = at.map(|v| v.saturating_sub(r));
+        let hi = [
+            (x + r + 1).min(WIDTH),
+            (y + r + 1).min(16),
+            (z + r + 1).min(LENGTH),
+        ];
+        self.cut(lo, hi, None, 2)
+    }
+
+    fn cut(
+        &mut self,
+        lo: [usize; 3],
+        hi: [usize; 3],
+        policy: Option<MineUpdate>,
+        minimum: u8,
+    ) -> Option<usize> {
         if hi[0] > WIDTH || hi[1] > 16 || hi[2] > LENGTH || (0..3).any(|i| hi[i] <= lo[i]) {
             return None;
         }
@@ -267,7 +330,7 @@ impl Mine {
                 let mut levels = 0u16;
                 for y in lo[1]..hi[1] {
                     let (p, i) = address(x, y, z);
-                    if original(x, y, z) >= 7 && self.cuts[p].insert(i) {
+                    if original(x, y, z) >= minimum && self.cuts[p].insert(i) {
                         levels |= 1 << y;
                         removed += 1;
                     }
@@ -489,7 +552,9 @@ impl Mine {
             for &i in cuts {
                 raw.extend(i.to_le_bytes());
             }
-            parts.push(archive::pack(b"RMP1", &raw));
+            // Preserve legacy bytes for pages that contain only scripted materials.
+            let rock = cuts.iter().any(|&i| original_at(page, i as usize) < 7);
+            parts.push(archive::pack(if rock { b"RMP2" } else { b"RMP1" }, &raw));
         }
         let header = Header {
             tick: self.tick,
@@ -526,7 +591,8 @@ impl Mine {
             if fingerprint(page) != header.pages[id] {
                 return None;
             }
-            let raw = archive::unpack(b"RMP1", page, 8197).ok()?;
+            let rock = page.starts_with(b"RMP2");
+            let raw = archive::unpack(if rock { b"RMP2" } else { b"RMP1" }, page, 8197).ok()?;
             if raw.len() < 5
                 || raw[..4] != mine.tick.to_le_bytes()
                 || raw[4] as usize != id
@@ -538,7 +604,7 @@ impl Mine {
                 let index = u16::from_le_bytes([pair[0], pair[1]]);
                 let i = index as usize;
                 if i >= 4096
-                    || original(id % 2 * 16 + i / 16 % 16, i % 16, id / 2 * 16 + i / 256) < 7
+                    || original_at(id, i) < if rock { 2 } else { 7 }
                     || !mine.cuts[id].insert(index)
                 {
                     return None;
@@ -569,9 +635,13 @@ type Cuts = [BTreeSet<u16>; PAGES];
 // Never serialize tickets. A restored world cannot adopt an old host node.
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
+fn original_at(id: usize, i: usize) -> u8 {
+    original(id % 2 * 16 + i / 16 % 16, i % 16, id / 2 * 16 + i / 256)
+}
+
 fn cell(cuts: &Cuts, x: usize, y: usize, z: usize) -> u8 {
     let id = original(x, y, z);
-    if id >= 7 {
+    if id > 1 {
         let (page, index) = address(x, y, z);
         if cuts[page].contains(&index) {
             return 0;
