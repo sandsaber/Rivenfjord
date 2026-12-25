@@ -126,24 +126,32 @@ def walk(godot, output):
 def series(args):
     """Two counterbalanced pairs, then both recovery boundaries with prefetch."""
     root = args.output
+    control = 1 if args.activation else 0
+    candidate = control+1
     with tempfile.TemporaryDirectory() as profile:
-        def run(folder, mode, ahead):
+        def run(folder, mode, policy):
             args.output = root/folder
-            choices = ("",)*len(MODES)+MODES if ahead else MODES
+            choices = ("",)*(len(MODES)*policy)+MODES
             n = 126 if mode in CRASH else 300-START.get(mode, 0)//3
             gallery.run(args, mode, choices, n*2, install, PACKAGE, OPTIONS, validate, profile=profile,
                         interrupt=mode in CRASH, quit_after=9000, timeout=360, rendered=True)
             data = json.loads((args.output/mode/"trace.json").read_text())
-            require(data["prefetch"] == ahead, "wrong streaming policy")
+            require(data["prefetch"] == (policy >= 1) and data["early"] == (policy in (2, 4))
+                    and data["split"] == (policy >= 3), "wrong streaming policy")
             return data
 
-        reference = run("sync", "stream", False)
+        reference = run("sync", "stream", control)
         for folder in (["ahead"] if args.film else ["ahead", "ahead2", "sync2"]):
-            trial = run(folder, "stream", folder.startswith("ahead"))
+            trial = run(folder, "stream", candidate if folder.startswith("ahead") else control)
             require(trial["live"] == reference["live"] and trial["markers"] == reference["markers"],
                     "streaming state drift")
         if not args.film:
-            recovery = {mode: run("recovery", mode, mode != "resident") for mode in MODES if mode != "stream"}
+            if args.activation:
+                for name, policy in (("probe_before", 3), ("probe_after", 4)):
+                    probe = run(name, "stream", policy)
+                    require(probe["live"] == reference["live"], "diagnostic drift")
+            recovery = {mode: run("recovery", mode, 0 if mode == "resident" else candidate)
+                        for mode in MODES if mode != "stream"}
             compare(dict(recovery, stream=reference))
 
 
@@ -157,7 +165,9 @@ def main():
     group.add_argument("--export", action="store_true")
     parser.add_argument("--listen-port", type=int, default=42910)
     parser.add_argument("--film", action="store_true")
-    parser.add_argument("--prefetch", action="store_true")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--prefetch", action="store_true")
+    experiment.add_argument("--activation", action="store_true")
     args = parser.parse_args()
     if args.walk:
         walk(args.godot, args.output)
@@ -167,7 +177,7 @@ def main():
             parser.error("Choose a fresh APK path")
         export(args.godot, args.output, install, PACKAGE, "Deep Shift", OPTIONS)
         return
-    if args.prefetch:
+    if args.prefetch or args.activation:
         series(args)
         return
     with tempfile.TemporaryDirectory() as profile:

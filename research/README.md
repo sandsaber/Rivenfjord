@@ -13,6 +13,8 @@ of the final comparisons and a list of changes to engine defaults.
 breach through two collapses, terrain eviction and process recovery.
 The [prefetch test](mine-prefetch/README.md) times the same route with
 one Rust worker and up to two detached chunks.
+The [activation study](mine-activation/README.md) separates the cost of
+terrain shapes, static fixtures and lights as each chunk enters the scene.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

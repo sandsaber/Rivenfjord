@@ -48,8 +48,10 @@ tested incremental MultiMesh publication on the three devices.
 [Deep Shift](../../research/streamed-mine/README.md) restored streamed
 terrain, two guided spans and a live water field after process loss.
 The [prefetch run](../../research/mine-prefetch/README.md) reduced work
-at chunk boundaries and retained synchronous fallback. Test scene
-activation and frame pacing on A16 next. Continuous rigid
+at chunk boundaries and retained synchronous fallback.
+[Chunk activation](../../research/mine-activation/README.md) warms shapes
+in a separate physics space and reuses stationary scenery. A16 display
+pacing still needs a first-person test. Continuous rigid
 motion in the combined experiment and live server rejoin remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

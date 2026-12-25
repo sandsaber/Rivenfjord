@@ -71,16 +71,33 @@ func _walk() -> void:
 	scene.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 
 
+func _floor_hit(scene) -> Dictionary:
+	# Aim inside page 5, away from a triangle edge. Ignore parked carts.
+	var point := Vector3(9.78,1.3,15.31)
+	var ray := PhysicsRayQueryParameters3D.create(point,point-Vector3.UP*2.,2)
+	return scene.get_world_3d().direct_space_state.intersect_ray(ray)
+
+
+func _attached(scene) -> bool:
+	var hit := _floor_hit(scene)
+	var body: StaticBody3D = scene.pages[5].get_child(0)
+	return not hit.is_empty() and hit.rid==body.get_rid() and absf(hit.position.y)<.001
+
+
 func _seam(scene) -> bool:
 	# Leave the next two pages detached. Change only the halo of page 4.
 	if not scene._sync(0,false):
 		return false
+	var warmed: int = scene.warmed
 	for i in 120:
 		if not scene._sync(1,false):
 			return false
-		if scene.staged.has(4) and scene.staged.has(5):
+		if scene.warmed==warmed+2:
 			break
 		await physics_frame
+	await physics_frame
+	if scene.warmed!=warmed+2 or not _floor_hit(scene).is_empty():
+		return false
 	if scene.staged.size()!=2 or scene.mine.dig(Vector3i(6,1,31),Vector3i(7,7,33))!=-1:
 		return false
 	if scene.mine.dig(Vector3i(6,1,31),Vector3i(7,7,32))!=6:
@@ -88,6 +105,22 @@ func _seam(scene) -> bool:
 	var hits: int = scene.hits
 	var rejected: int = scene.rejected
 	if not scene._sync(16,false) or scene.hits!=hits+1 or scene.rejected!=rejected+1:
+		return false
+	await physics_frame
+	if not _attached(scene):
+		return false
+	# Immediately reverse. Only page 5 can reuse its last collision shape.
+	var old_shape: Shape3D = scene.pages[5].get_child(0).get_child(1).shape
+	var old_hits: int = scene.shape_hits
+	if not scene._sync(0,false):
+		return false
+	await physics_frame
+	if not _floor_hit(scene).is_empty() or scene.mine.dig(Vector3i(5,1,31),Vector3i(6,7,32))!=6:
+		return false
+	if not scene._sync(16,false) or scene.shape_hits!=old_hits+1:
+		return false
+	await physics_frame
+	if not _attached(scene) or scene.pages[5].get_child(0).get_child(1).shape!=old_shape:
 		return false
 	var ref := RivenMineStream.new()
 	if ref.restore(scene.mine.snapshot())!=scene.clock:

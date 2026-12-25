@@ -24,6 +24,16 @@ var clock := 0
 var last := PackedInt64Array()
 var manual := false
 var prefetch_enabled := true
+var early_activation := true
+const SCENERY_LIMIT := 4
+var scenery := {}
+var reused := 0
+var warmed := 0
+var warm_us := 0
+var attach_us := 0
+var warm_world: World3D
+var last_shapes := {}
+var shape_hits := 0
 var staged := {}
 var last_z := -1
 var direction := 0
@@ -182,7 +192,13 @@ func _rebuild(id: int) -> bool:
 		return false
 	body.set_meta("cells",cells)
 	body.get_child(0).mesh = pair.mesh
-	body.get_child(1).shape = pair.shape
+	# Reversing immediately can outrun prediction. Only reuse a cooked
+	# shape when all cells, including the halo, still match.
+	if last_shapes.has(id) and last_shapes[id].bytes==bytes:
+		body.get_child(1).shape = last_shapes[id].shape
+		shape_hits += 1
+	else:
+		body.get_child(1).shape = pair.shape
 	rebuilt += 1
 	return true
 
@@ -200,15 +216,50 @@ func _chunk(id: int) -> Node3D:
 	body.add_child(surface)
 	body.add_child(shape)
 	var start := Time.get_ticks_usec()
-	_dress(id,node)
+	if scenery.has(id):
+		node.add_child(scenery[id])
+		scenery.erase(id)
+		reused += 1
+	else:
+		_dress(id,node)
 	scenery_us += Time.get_ticks_usec()-start
 	return node
 
 
+func _retire(id: int, node: Node3D) -> void:
+	# A fixed gallery seed determines the rails, static carts and lamps.
+	# Discard terrain and any moving span even on an immediate reversal.
+	if early_activation and node.get_child_count()>1:
+		var host := node.get_child(1)
+		if not host.has_meta("span"):
+			node.remove_child(host)
+			if scenery.size()>=SCENERY_LIMIT:
+				var oldest: int = scenery.keys()[0]
+				scenery[oldest].free()
+				scenery.erase(oldest)
+			scenery[id] = host
+	node.free()
+
+
 func _exit_tree() -> void:
-	for node in staged.values():
-		node.free()
-	staged.clear()
+	for cache in [staged,scenery]:
+		for node in cache.values():
+			node.free()
+		cache.clear()
+	warm_world = null
+	last_shapes.clear()
+
+
+func _warm(body: StaticBody3D) -> void:
+	var start := Time.get_ticks_usec()
+	if not warm_world:
+		warm_world = World3D.new()
+	# Trigger the first Jolt shape build outside the player's physics space.
+	PhysicsServer3D.body_set_space(body.get_rid(),warm_world.space)
+	PhysicsServer3D.body_set_space(body.get_rid(),RID())
+	body.set_meta("warmed",true)
+	warmed += 1
+	warm_us += Time.get_ticks_usec()-start
 
 
 func _ahead(z: int) -> void:
@@ -219,7 +270,7 @@ func _ahead(z: int) -> void:
 	var target := 2*band if direction!=0 and band>=0 and band<8 else -2
 	for id in staged.keys():
 		if id!=target and id!=target+1:
-			staged[id].free()
+			_retire(id,staged[id])
 			staged.erase(id)
 	# Install at most one detached page per step. Only the Rust worker
 	# touches its snapshot. The scene and its resources stay on this thread.
@@ -236,11 +287,22 @@ func _ahead(z: int) -> void:
 		node.set_meta("ticket",result.ticket)
 		staged[result.id] = node
 		prepared += 1
+	elif early_activation:
+		# Use a different step for cooking and for building decorations.
+		for node in staged.values():
+			var body: StaticBody3D = node.get_child(0)
+			if not body.has_meta("warmed"):
+				_warm(body)
+				break
 	if target>=0:
 		for id in [target,target+1]:
 			if not staged.has(id):
 				mine.prefetch(id,mesher)
 				break
+
+
+func _activate(node: Node3D) -> void:
+	add_child(node)
 
 
 func _sync(z: int, full: bool) -> bool:
@@ -249,12 +311,17 @@ func _sync(z: int, full: bool) -> bool:
 	if mask.size()!=3:
 		return false
 	resident = mask[2]
+	var outgoing := {}
 	for id in 16:
 		if mask[0]&(1<<id):
 			for i in 2:
 				if id==CUTS[i]/8:
 					roofs.erase(i)
-			pages[id].free()
+			if early_activation and outgoing.size()<2:
+				var body: StaticBody3D = pages[id].get_child(0)
+				outgoing[id] = {"shape":body.get_child(1).shape,
+					"bytes":body.get_meta("cells").get_channel_as_byte_array(COLOR)}
+			_retire(id,pages[id])
 			pages.erase(id)
 			evicted += 1
 		if mask[1]&(1<<id):
@@ -271,7 +338,9 @@ func _sync(z: int, full: bool) -> bool:
 			if not node:
 				node = _chunk(id)
 			pages[id] = node
-			add_child(node)
+			var attach := Time.get_ticks_usec()
+			_activate(node)
+			attach_us += Time.get_ticks_usec()-attach
 			for i in 2:
 				if id==CUTS[i]/8:
 					roofs[i] = node.get_child(1).get_meta("span")
@@ -280,6 +349,8 @@ func _sync(z: int, full: bool) -> bool:
 	if not _publish():
 		return false
 	terrain_us += Time.get_ticks_usec()-start
+	if mask[0] or mask[1]:
+		last_shapes = outgoing
 	if prefetch_enabled and not full:
 		start = Time.get_ticks_usec()
 		_ahead(z)

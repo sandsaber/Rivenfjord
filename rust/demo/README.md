@@ -134,6 +134,13 @@ policies in alternating order, run
 from `rust/`. Use `--walk` alone in a fresh directory to check the
 player route and a stale neighbour after a seam edit.
 
+The [activation comparison](../../research/mine-activation/README.md)
+uses `--activation` in place of `--prefetch`. Both versions prepare the
+next band. The playable version also warms Jolt shapes in an isolated
+space, retains up to four scenery groups and checks the last two shapes
+for exact reuse. The walk test checks the floor before and after each
+transition.
+
 The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
 profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`
 after building the extension. It deliberately kills two test processes

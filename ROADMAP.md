@@ -345,9 +345,11 @@ checkpoint publication reproduced the same final state.
 The [prefetch comparison](research/mine-prefetch/README.md) moved
 voxel generation and meshing to a Rust worker. Deep Shift prepares
 at most two detached chunks and rechecks edits before adding them to
-the scene. S26 Ultra had fewer slow crossings. On A16, investigate
-the remaining wait between physics callbacks and the cost of adding
-colliders, lights and carts to the scene.
+the scene. S26 Ultra had fewer slow crossings.
+[Early activation](research/mine-activation/README.md) warms Jolt shapes
+outside the playable world and reuses stationary scenery. On Galaxy A16,
+crossing work fell by 41% while the interval p95 stayed near 33.5 ms.
+Measure frame presentation and physics pacing on a sustained walk next.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)

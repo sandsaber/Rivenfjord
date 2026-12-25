@@ -5,7 +5,39 @@ const END := 1800
 const STOP := 378
 const PREVIOUS := 369
 var socket := StreamPeerTCP.new()
-var report := {"paging":[],"failed":false,"live":[],"frames":[],"probes":[],"saves":[],"markers":{}}
+var report := {"activation":[],"paging":[],"failed":false,"live":[],"frames":[],"probes":[],"saves":[],"markers":{}}
+
+
+var split_probe := false
+var costs := [0,0,0,0]
+
+func _activate(node: Node3D) -> void:
+	if not split_probe:
+		super._activate(node)
+		return
+	# Split only in a diagnostic pass. Timed runs attach the intact subtree.
+	var body := node.get_child(0)
+	var shape := body.get_child(1)
+	body.remove_child(shape)
+	var host = node.get_child(1) if node.get_child_count()>1 else null
+	if host:
+		node.remove_child(host)
+		for lamp in host.lamps:
+			host.remove_child(lamp)
+	var start := Time.get_ticks_usec()
+	add_child(node)
+	costs[0] += Time.get_ticks_usec()-start
+	start = Time.get_ticks_usec()
+	body.add_child(shape)
+	costs[1] += Time.get_ticks_usec()-start
+	if host:
+		start = Time.get_ticks_usec()
+		node.add_child(host)
+		costs[2] += Time.get_ticks_usec()-start
+		start = Time.get_ticks_usec()
+		for lamp in host.lamps:
+			host.add_child(lamp)
+		costs[3] += Time.get_ticks_usec()-start
 
 
 func _ready() -> void:
@@ -120,7 +152,9 @@ func _run(mode: int, film: bool) -> bool:
 		var steps := 3 if clock<450 else 9
 		var goal := clock+steps
 		var centre := _centre(goal)
+		costs = [0,0,0,0]
 		var counters := [hits,prepared,rejected,staging_us,scenery_us,terrain_us]
+		var before := [warmed,warm_us,reused,attach_us,shape_hits]
 		var fresh := loaded
 		var old := evicted
 		var rebuilds := rebuilt
@@ -129,6 +163,8 @@ func _run(mode: int, film: bool) -> bool:
 		var sync_us := Time.get_ticks_usec()-begin
 		report.paging.append([goal,hits-counters[0],prepared-counters[1],rejected-counters[2],
 			staging_us-counters[3],scenery_us-counters[4],terrain_us-counters[5],sync_us,staged.size()])
+		report.activation.append([goal,warmed-before[0],warm_us-before[1],reused-before[2],
+			attach_us-before[3],scenery.size(),shape_hits-before[4]]+costs)
 		for j in steps:
 			var count := _cut(clock+1)
 			if count<0 or (count>0 and not _publish()) or not _step():
@@ -188,7 +224,12 @@ func _start() -> void:
 	var request := await _request()
 	if request.x<0:
 		return
-	prefetch_enabled = request.x>=MODES.size()
+	var policy := request.x/MODES.size()
+	prefetch_enabled = policy>=1
+	early_activation = policy in [2,4]
+	split_probe = policy in [3,4]
+	report.early = early_activation
+	report.split = split_probe
 	request.x %= MODES.size()
 	report.prefetch = prefetch_enabled
 	report.trial = MODES[request.x]
