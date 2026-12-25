@@ -92,6 +92,12 @@ a pair of timber supports. Cut both and watch the track close.
 [The three-device comparison](research/d6-roofs/README.md) reopens
 the mine halfway through the fall.
 
+Run `cargo run --locked --release -- flood "$(mktemp -d)"` and press
+**Space** to breach the underground lake. [The flood comparison](research/d7-flood/README.md)
+tracks 53.76 m³ of water through the collapse and a restart.
+
+![Water flowing under the falling roof in the Rust host](doc/source/images/demos/free-flood.jpg)
+
 For [Deep Shift](rust/riven-host/README.md#deep-shift), run
 `cargo run --locked --release -- mine` in the same directory.
 Cut across two chunk boundaries, move away with **W** and return

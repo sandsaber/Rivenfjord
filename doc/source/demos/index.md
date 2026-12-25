@@ -54,7 +54,7 @@ a way to check the result. The screenshots come from Rivenfjord runs.
 - [![A cart enters the crystal gallery in the Rust renderer](../images/demos/standalone.jpg)](standalone.md)
   *Rust*
   **[Dig and explore in Rust](standalone.md)**
-  Cut the timber posts and reload a falling roof without Godot.
+  Breach the lake and reload the flooded mine during a collapse.
 - [![Example terminal output from the headless server](../images/demos/server.svg)](server.md)
   *Rust*
   **[Headless server](server.md)**

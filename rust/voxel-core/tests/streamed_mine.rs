@@ -246,3 +246,112 @@ fn free_dig_last_timber_path_releases_once_and_survives_eviction() {
         assert_eq!(m.page(page), restored.page(page));
     }
 }
+
+#[test]
+fn flood_keeps_its_surface_on_reload_and_a_fallen_span_changes_the_flow() {
+    fn volumes(m: &Mine) -> [i64; 4] {
+        let mut sums = [0; 4];
+        for (i, &ml) in m.water_ml().iter().enumerate() {
+            let region = if i / 32 < 15 {
+                0
+            } else if i % 32 >= 16 {
+                3
+            } else if i / 32 < 48 {
+                1
+            } else {
+                2
+            };
+            sums[region] += ml;
+        }
+        sums
+    }
+
+    let mut open = Mine::default();
+    let mut blocked = Mine::default();
+    for world in [&mut open, &mut blocked] {
+        assert_eq!(
+            world.surface()[4 * (32 + 3) + 1],
+            384_000.0 / (0.4 * 0.4 * 1e6)
+        );
+        assert_eq!(
+            world.surface(),
+            Mine::restore(&world.snapshot().unwrap()).unwrap().surface()
+        );
+        world.focus(32, true).unwrap();
+    }
+    let mut restored = None;
+    // The D7 sight lines select these cells before each 30 Hz update.
+    for t in 1..=873 {
+        let hit = match t {
+            28 => Some([7, 2, 16]),
+            45 => Some([9, 2, 16]),
+            105 => Some([7, 5, 31]),
+            121 => Some([9, 5, 31]),
+            137 => Some([7, 2, 31]),
+            153 => Some([9, 2, 31]),
+            235 => Some([4, 4, 47]),
+            283 => Some([11, 4, 47]),
+            402 => Some([15, 2, 39]),
+            438 => Some([15, 5, 39]),
+            _ => None,
+        };
+        let step = |world: &mut Mine, break_last: bool| {
+            match t {
+                12 => {
+                    world.dig([7, 1, 22], [9, 7, 24]).unwrap();
+                }
+                21 => {
+                    world.dig([6, 1, 22], [10, 7, 24]).unwrap();
+                }
+                _ => {
+                    if let Some(cell) = hit {
+                        if t != 283 || break_last {
+                            assert!(world.excavate(cell, false).unwrap() > 0);
+                        }
+                    }
+                }
+            }
+            world.advance_free(t - 1).unwrap();
+            assert_eq!(world.water_ml().iter().sum::<i64>(), 53_760_000);
+        };
+        step(&mut open, false);
+        step(&mut blocked, true);
+        if t < 283 {
+            assert_eq!(open.water_ml(), blocked.water_ml());
+        }
+        if t < 28 {
+            assert!(!blocked.has_outflow());
+        }
+        if t < 402 {
+            assert_eq!(volumes(&blocked)[3], 0);
+        }
+        if let Some(peer) = &mut restored {
+            step(peer, true);
+            assert_eq!(peer.water_ml(), blocked.water_ml());
+            assert_eq!(peer.surface(), blocked.surface());
+        }
+        if matches!(t, 299 | 308 | 589) {
+            assert!(blocked
+                .surface()
+                .chunks_exact(4)
+                .any(|s| s[1] > 0. && (s[2] != 0. || s[3] != 0.)));
+            let snapshot = blocked.freeze().encode().unwrap();
+            let mut peer = Mine::restore(&snapshot).unwrap();
+            assert_eq!(peer.tick(), t);
+            assert_eq!(peer.roofs(), blocked.roofs());
+            assert_eq!(
+                bytemuck::cast_slice::<f32, u8>(peer.surface()),
+                bytemuck::cast_slice::<f32, u8>(blocked.surface())
+            );
+            peer.focus(if t == 589 { 112 } else { 40 }, false).unwrap();
+            restored = Some(peer);
+        }
+    }
+    assert_eq!(blocked.snapshot(), restored.unwrap().snapshot());
+    let control = volumes(&open);
+    let debris = volumes(&blocked);
+    println!("Last post intact {control:?}, fallen span {debris:?}");
+    assert_eq!(open.roofs()[0].release, 0);
+    assert_eq!(blocked.roofs()[0].release, 283);
+    assert!(control[2] > debris[2] && debris[3] > control[3]);
+}

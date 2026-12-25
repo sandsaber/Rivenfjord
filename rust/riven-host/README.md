@@ -32,6 +32,28 @@ mine. The [D4 report](../../research/d4-aim/README.md) covers rock
 records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
 measures main-thread cost and background completion separately.
 
+## Flood the mine
+
+From `rust/riven-host/`, start by the reservoir with a fresh save.
+
+```bash
+WORLD="$(mktemp -d)"
+cargo run --locked --release -- flood "$WORLD"
+```
+
+Press **Space** once to breach the wall at floor level. Turn around,
+walk through the opening behind you and cut the next rail wall down
+to the floor. Follow the tracks to the timber posts. Break both, then
+open the side wall near the junction to divert the water. Use **R**
+to reload. Reuse `"$WORLD"` to open the same mine on the next launch.
+The `flood`, `roof` and `dig` starting views share a save folder.
+
+Water keeps moving at 30 Hz after the breach, including outside the
+loaded area. Water-only updates queue a save every simulated second.
+The green bar confirms the last submitted generation. An abrupt stop
+can lose more recent flow. Normal exit and reload save the latest state.
+The [D7 report](../../research/d7-flood/README.md) covers the comparison.
+
 ## Falling roofs
 
 Run `cargo run --locked --release -- roof "$(mktemp -d)"` from
@@ -121,7 +143,8 @@ Launch the selected scene.
 adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivity
 ```
 
-Use `roof` in place of `dig` to start near the timber posts.
+Use `roof` in place of `dig` to start near the timber posts or `flood`
+to face the reservoir.
 In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
 of the middle area for a single cell. Tap the outer 18% on the left
 to step back or on the right to move forward.

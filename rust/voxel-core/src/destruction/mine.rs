@@ -160,6 +160,7 @@ impl Default for Mine {
             }
         }
         mine.refresh();
+        mine.project_water();
         mine
     }
 }
@@ -174,6 +175,23 @@ impl Mine {
     pub fn tick(&self) -> u32 {
         self.tick
     }
+    fn project_water(&mut self) {
+        flood::project_surface(STEP, &self.water, &self.field, &mut self.surface);
+    }
+
+    /// Integer millilitres in row-major XZ order, including unloaded cells.
+    pub fn water_ml(&self) -> &[i64] {
+        &self.water
+    }
+
+    /// A wet cell outside the initial pool keeps the flow clock active.
+    pub fn has_outflow(&self) -> bool {
+        self.water
+            .iter()
+            .enumerate()
+            .any(|(i, &ml)| ml > 0 && (i / WIDTH >= 15 || !(3..13).contains(&(i % WIDTH))))
+    }
+
     pub fn surface(&self) -> &[f32] {
         &self.surface
     }
@@ -709,6 +727,7 @@ impl Mine {
                 return None;
             }
         }
+        mine.project_water();
         Some(mine)
     }
 }

@@ -30,6 +30,25 @@ and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 
+## Flood the mine
+
+![Water reaching the falling roof above the rails](../images/demos/free-flood.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- flood "$(mktemp -d)"
+```
+
+Press **Space** or tap the middle of the Android screen in `flood` mode.
+Water escapes through the lower opening. Turn around and clear the
+rail wall down to the floor. Cut both timber posts, then open the side
+passage. Water can seep through the rubble and take the alternate route.
+
+The [D7 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d7-flood/README.md)
+restarts the application while the roof falls. Flow continues after
+the span lands. Water-only changes save once per simulated second.
+Use **R** or a normal exit to save the most recent flow.
+
 ## Falling roofs
 
 ![A timber beam and stone span falling across the rails](../images/demos/roof.jpg)
@@ -76,7 +95,7 @@ Use `mine-sync` in place of `mine` to compare the same save without
 For a new mine, pass a fresh folder after `mine`. The app keeps two
 save slots and loads the newest valid one. It restores the edited world
 and resets the camera. The [D2 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md)
-checks both passages against Godot and Jolt. For water and the full playable route, open [Deep Shift in Godot](deep-shift.md).
+checks both passages against Godot and Jolt. For the full Godot route, open [Deep Shift in Godot](deep-shift.md).
 
 ## Haulage 04 in Rust
 

@@ -50,7 +50,8 @@ enum Streaming {
 struct Host {
     crash_replay: bool,
     roof_replay: bool,
-    start_at_roof: bool,
+    spawn: fn() -> aim::Player,
+    flood_replay: bool,
     player: Option<aim::Player>,
     streaming: Streaming,
     gpu: Option<Renderer>,
@@ -73,18 +74,19 @@ impl Host {
     fn new(root: &Path, mode: &str) -> Result<Self> {
         let crash_replay = matches!(mode, "save-crash" | "save-recover");
         let roof_replay = mode.starts_with("roof-");
-        let start_at_roof = mode == "roof";
-        let background =
-            roof_replay || start_at_roof || crash_replay || matches!(mode, "save-time" | "dig");
+        let flood_replay = mode.starts_with("flood-");
+        let spawn: fn() -> aim::Player = match mode {
+            "roof" => aim::Player::at_roof,
+            "flood" => aim::Player::at_lake,
+            _ => aim::Player::default,
+        };
+        let background = roof_replay
+            || flood_replay
+            || crash_replay
+            || matches!(mode, "save-time" | "dig" | "roof" | "flood");
         let player = (background
             || matches!(mode, "dig-sync" | "dig-record" | "dig-resume" | "dig-time"))
-        .then(|| {
-            if start_at_roof {
-                aim::Player::at_roof()
-            } else {
-                aim::Player::default()
-            }
-        });
+        .then(spawn);
         let streaming = match mode {
             _ if player.is_some() => Streaming::Prefetch,
             "mine" | "ahead" | "ahead-time" | "ahead-resume" => Streaming::Prefetch,
@@ -92,7 +94,12 @@ impl Host {
             _ => Streaming::Original,
         };
         let (mode, folder) = match mode {
-            "dig" | "dig-sync" | "roof" => (Mode::Play, "dig"),
+            "dig" | "dig-sync" | "roof" | "flood" => (Mode::Play, "dig"),
+            "flood-control" => (Mode::Record, "flood-full"),
+            "flood-record" => (Mode::Record, "flood"),
+            "flood-resume" => (Mode::Resume, "flood"),
+            "flood-time" => (Mode::Time, "flood-time"),
+            "flood-full-time" => (Mode::Time, "flood-full-time"),
             "roof-control" => (Mode::Record, "roof-full"),
             "roof-record" => (Mode::Record, "roof"),
             "roof-resume" => (Mode::Resume, "roof"),
@@ -161,17 +168,21 @@ impl Host {
             }
             let mut mine = Gallery::load(
                 &dir,
-                folder.starts_with("resident") || folder.starts_with("roof-full"),
+                folder.starts_with("resident")
+                    || folder.starts_with("roof-full")
+                    || folder.starts_with("flood-full"),
                 mode == Mode::Resume,
                 player.is_some(),
             )?;
             if background {
                 mine.enable_writer(&dir, crash_replay && mode == Mode::Record)?;
             }
-            if start_at_roof {
-                mine.focus(56)?;
+            if let Some(player) = &player {
+                mine.focus(player.centre())?;
             }
-            let expected = if roof_replay {
+            let expected = if flood_replay {
+                299
+            } else if roof_replay {
                 44
             } else if crash_replay {
                 37
@@ -186,7 +197,9 @@ impl Host {
             (
                 World::Mine(Box::new(mine)),
                 if mode == Mode::Resume {
-                    if roof_replay {
+                    if flood_replay {
+                        160
+                    } else if roof_replay {
                         74
                     } else if crash_replay {
                         152
@@ -202,7 +215,8 @@ impl Host {
         Ok(Self {
             crash_replay,
             roof_replay,
-            start_at_roof,
+            spawn,
+            flood_replay,
             player,
             streaming,
             gpu: None,
@@ -254,12 +268,8 @@ impl Host {
                     // the restored pose before accumulating another step.
                     self.last = None;
                     if let Some(player) = &mut self.player {
-                        *player = if self.start_at_roof {
-                            m.focus(56)?;
-                            aim::Player::at_roof()
-                        } else {
-                            aim::Player::default()
-                        };
+                        *player = (self.spawn)();
+                        m.focus(player.centre())?;
                     }
                     if let Some(g) = self.gpu.as_mut() {
                         g.clear_chunks();
@@ -375,15 +385,20 @@ impl Host {
                 let start = Instant::now();
                 let mut stroke = aim::Stroke::default();
                 if self.mode == Mode::Play && self.player.is_some() {
-                    m.update_fall(delta.unwrap_or_default(), &self.dir)?;
-                } else if self.roof_replay {
-                    if i == 74 && self.mode == Mode::Time && !m.full {
+                    m.update_physics(delta.unwrap_or_default(), &self.dir)?;
+                } else if self.roof_replay || self.flood_replay {
+                    let resume = if self.flood_replay { 160 } else { 74 };
+                    if i == resume && self.mode == Mode::Time && !m.full {
                         m.reload(&self.dir, true)?;
                         gpu.clear_chunks();
                     }
                     let player = self.player.as_mut().ok_or("missing replay camera")?;
-                    stroke = player.roof_replay(m, i, &self.dir)?;
-                    if i == 73 && record {
+                    stroke = if self.flood_replay {
+                        player.flood_replay(m, i, &self.dir)?
+                    } else {
+                        player.roof_replay(m, i, &self.dir)?
+                    };
+                    if i + 1 == resume && record {
                         m.flush(&self.dir)?;
                     }
                 } else if self.mode != Mode::Play {
@@ -444,7 +459,7 @@ impl Host {
                             self.trace
                                 .push_str(&format!(",{},{}", writer.confirmed, writer.latency_ns));
                         }
-                        if self.roof_replay {
+                        if self.roof_replay || self.flood_replay {
                             for (id, r) in m.roofs().iter().enumerate() {
                                 let clear = |cart| m.roof_passage(id, cart).map_or(-1, i32::from);
                                 self.trace.push_str(&format!(
@@ -454,6 +469,12 @@ impl Host {
                                     clear(false),
                                     clear(true)
                                 ));
+                            }
+                            if self.flood_replay {
+                                let [pool, west, south, east] = m.water_regions();
+                                let crc = crc32fast::hash(bytemuck::cast_slice(m.surface()));
+                                self.trace
+                                    .push_str(&format!(",{pool},{west},{south},{east},{crc}"));
                             }
                             if record {
                                 m.audit_roof(&self.dir, i)?;
@@ -475,14 +496,18 @@ impl Host {
                     },
                     if self.crash_replay {
                         152
+                    } else if self.flood_replay && !m.full {
+                        160
                     } else if self.roof_replay && !m.full {
                         74
                     } else if m.full {
-                        stream::LENGTH + 1
+                        u32::MAX
                     } else {
                         stream::RESTART
                     },
-                    if self.roof_replay {
+                    if self.flood_replay {
+                        312
+                    } else if self.roof_replay {
                         204
                     } else {
                         stream::LENGTH
@@ -669,7 +694,11 @@ impl ApplicationHandler for Host {
                             // A queued presentation can return long before scanout.
                             // Pace normal draws and drop missed deadlines instead of bursting.
                             let period = Duration::from_secs_f64(
-                                1. / if self.roof_replay { 30. } else { 60. },
+                                1. / if self.roof_replay || self.flood_replay {
+                                    30.
+                                } else {
+                                    60.
+                                },
                             );
                             let mut next = self.next_frame.unwrap_or(start) + period;
                             if next <= start {

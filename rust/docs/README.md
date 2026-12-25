@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Breach the reservoir in Rust | [Free Dig flood](../riven-host/README.md#flood-the-mine) | [Volume, diversion and recovery](../../research/d7-flood/README.md) |
 | Drop a roof and restore it mid-fall | [Free Dig roofs](../riven-host/README.md#falling-roofs) | [Motion, clearance and reentry](../../research/d6-roofs/README.md) |
 | Recover a background save | [Free Dig writer](../riven-host/src/writer.rs) | [Timing, interrupted writes and recovery](../../research/d5-saves/README.md) |
 | Dig by aiming in Rust | [Free dig](../riven-host/README.md#free-dig) | [Ray hits, edit times and saves](../../research/d4-aim/README.md) |

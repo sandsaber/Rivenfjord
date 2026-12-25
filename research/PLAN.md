@@ -14,15 +14,18 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md) and [D6](d6-roofs/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md) and [D7](d7-flood/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**D7 · Flooding in Free Dig (proposed).** Open the reservoir with the
-camera brush and draw the existing hydraulic surface in the Rust host.
-Keep the flow running after the roof lands and while its chunks are
-absent. Check water volume, flow around the fallen span and recovery
-during a breach against the continuous control on three devices.
+**D8 · Floating debris in Free Dig (proposed).** Carry loose timber
+through the breach. Compare flow past a fixed obstruction with moving
+debris, test a jam and its release, then restore both motion and water
+during a blockage. Check water balance and frame costs on three devices.
+
+[D7](d7-flood/README.md) restored water and a falling roof on tick 299.
+The collapse left 2.37 m³ more water in the side gallery at tick 873.
+Keep tracking reload time separately. The A16 reload update took 25.23 ms.
 
 [D6](d6-roofs/README.md) matched the resident control at all 204 frames
 on each device. The first span resumed at 1.974 m. The second landed

@@ -80,6 +80,8 @@ pub struct Gallery {
     mine: Mine,
     pub pending_cut: bool,
     clock: u128,
+    pub queued_tick: u32,
+    flooding: bool,
     pub writer: Option<crate::writer::Writer>,
     slot: usize,
     pub chunks: BTreeMap<usize, Chunk>,
@@ -150,6 +152,8 @@ impl Gallery {
             return Err(invalid());
         }
         let mut world = Self {
+            queued_tick: mine.tick(),
+            flooding: free && mine.has_outflow(),
             mine,
             pending_cut: false,
             clock: 0,
@@ -261,24 +265,58 @@ impl Gallery {
         self.roofs().iter().any(|r| r.falling())
     }
 
-    pub fn roof_step(&mut self, dir: &Path) -> io::Result<()> {
-        if self.falling() || self.pending_cut {
+    pub fn surface(&self) -> &[f32] {
+        self.mine.surface()
+    }
+
+    pub fn water_regions(&self) -> [i64; 4] {
+        let mut volumes = [0; 4];
+        for (i, &ml) in self.mine.water_ml().iter().enumerate() {
+            let z = i / 32;
+            let region = if z < 15 {
+                0
+            } else if i % 32 >= 16 {
+                3
+            } else if z < 48 {
+                1
+            } else {
+                2
+            };
+            volumes[region] += ml;
+        }
+        volumes
+    }
+
+    fn active(&self) -> bool {
+        self.flooding || self.falling()
+    }
+
+    pub fn physics_step(&mut self, dir: &Path) -> io::Result<()> {
+        if self.active() || self.pending_cut {
+            let save = self.falling() || self.pending_cut;
             self.mine.advance_free(self.tick()).ok_or_else(invalid)?;
+            if self.pending_cut {
+                self.flooding |= self.mine.has_outflow();
+            }
             self.pending_cut = false;
-            self.commit(dir)?;
+            // Keep the edit and roof guarantees, checkpoint water-only motion
+            // once per simulated second and drain the remainder on close.
+            if save || self.tick() - self.queued_tick >= 30 {
+                self.commit(dir)?;
+            }
         }
         Ok(())
     }
 
-    pub fn update_fall(&mut self, delta: std::time::Duration, dir: &Path) -> io::Result<()> {
+    pub fn update_physics(&mut self, delta: std::time::Duration, dir: &Path) -> io::Result<()> {
         // Keep the fractional remainder. Input during motion belongs to
         // the next fixed step and cannot advance time a second time.
         self.clock += delta.as_nanos() * 30;
-        while self.falling() && self.clock >= 1_000_000_000 {
+        while self.active() && self.clock >= 1_000_000_000 {
             self.clock -= 1_000_000_000;
-            self.roof_step(dir)?;
+            self.physics_step(dir)?;
         }
-        if !self.falling() {
+        if !self.active() {
             self.clock = 0;
         }
         Ok(())
@@ -339,11 +377,12 @@ impl Gallery {
             return Ok((0, 0));
         };
         if count > 0 {
-            if self.falling() {
+            if self.active() {
                 self.pending_cut = true;
                 return Ok((count, 0));
             }
             self.mine.advance_free(self.tick()).ok_or_else(invalid)?;
+            self.flooding = self.mine.has_outflow();
             return Ok((count, self.commit(dir)?));
         }
         Ok((0, 0))
@@ -385,7 +424,10 @@ impl Gallery {
 
     pub fn flush(&mut self, dir: &Path) -> io::Result<()> {
         if self.pending_cut {
-            self.roof_step(dir)?;
+            self.physics_step(dir)?;
+        }
+        if self.tick() != self.queued_tick {
+            self.commit(dir)?;
         }
         if let Some(writer) = &mut self.writer {
             writer.flush(&self.mine)?;
@@ -412,6 +454,7 @@ impl Gallery {
             checkpoint::save(dir, &self.mine, 1 - self.slot)?;
             self.slot = 1 - self.slot;
         }
+        self.queued_tick = self.tick();
         Ok(start.elapsed().as_nanos())
     }
 
@@ -580,9 +623,13 @@ mod tests {
         }
         assert!(world.pending_cut);
         assert_eq!(world.tick(), 29);
-        world.update_fall(Duration::from_millis(32), &dir).unwrap();
+        world
+            .update_physics(Duration::from_millis(32), &dir)
+            .unwrap();
         assert_eq!(world.tick(), 29);
-        world.update_fall(Duration::from_millis(468), &dir).unwrap();
+        world
+            .update_physics(Duration::from_millis(468), &dir)
+            .unwrap();
         assert_eq!(world.tick(), 44);
         assert_eq!(world.roofs()[0].bottom_mm, 1974);
         assert!(world.walkable(vec3(8., 4.8, 48.)));
@@ -594,7 +641,7 @@ mod tests {
             assert_eq!(world.roof_passage(0, cart), Some(true));
         }
         world
-            .update_fall(Duration::from_nanos(33_333_334), &dir)
+            .update_physics(Duration::from_nanos(33_333_334), &dir)
             .unwrap();
         assert_eq!(world.roofs()[0].bottom_mm, 1805);
         for cart in [true, false] {
@@ -604,7 +651,7 @@ mod tests {
         world.focus(116).unwrap();
         assert!(!world.roof_loaded(0));
         assert_eq!(world.roof_passage(0, false), None);
-        world.update_fall(Duration::from_secs(2), &dir).unwrap();
+        world.update_physics(Duration::from_secs(2), &dir).unwrap();
         assert_eq!(world.tick(), 54);
         assert_eq!(world.roofs()[0].bottom_mm, 0);
         world.focus(56).unwrap();
@@ -613,6 +660,38 @@ mod tests {
         world.flush(&dir).unwrap();
         drop(world);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn idle_water_is_checkpointed_and_survives_reload_between_autosaves() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("riven-lake-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut world = Gallery::load(&dir, false, false, true).unwrap();
+        world.enable_writer(&dir, false).unwrap();
+        world.update_physics(Duration::from_secs(2), &dir).unwrap();
+        assert_eq!(world.tick(), 27);
+        world.strike([7, 2, 16], false, &dir).unwrap();
+        assert_eq!(world.tick(), 28);
+        world.focus(112).unwrap();
+        world
+            .update_physics(Duration::from_millis(1500), &dir)
+            .unwrap();
+        assert_eq!(world.queued_tick, 58);
+        assert_eq!(world.tick(), 73);
+        let before = world.mine.snapshot().unwrap();
+        let wet = world.surface().to_vec();
+        world.reload(&dir, true).unwrap();
+        assert_eq!(world.tick(), 73);
+        assert_eq!(world.mine.snapshot().unwrap(), before);
+        assert_eq!(world.surface(), wet);
+        world.update_physics(Duration::from_secs(1), &dir).unwrap();
+        assert_eq!(world.tick(), 103);
+        assert_ne!(world.surface(), wet);
+        assert_eq!(world.water_regions().iter().sum::<i64>(), 53_760_000);
+        world.flush(&dir).unwrap();
+        drop(world);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn wait_for_band(gallery: &mut Gallery) {

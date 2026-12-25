@@ -38,6 +38,18 @@ impl Default for Player {
 }
 
 impl Player {
+    pub fn centre(&self) -> usize {
+        self.eye.z as usize
+    }
+
+    pub fn at_lake() -> Self {
+        Self {
+            eye: vec3(8.25, 4.8, 21.25),
+            look: vec3(-0.75, -2.5, -4.25).normalize(),
+            ..Self::default()
+        }
+    }
+
     pub fn at_roof() -> Self {
         Self {
             eye: vec3(8., 4.8, 56.5),
@@ -56,7 +68,7 @@ impl Player {
         let target = gallery.target(self.eye, self.look);
         let status = match &gallery.writer {
             Some(w) if w.failure.is_some() => -1.,
-            Some(w) if w.confirmed != gallery.tick() || gallery.pending_cut => 1.,
+            Some(w) if w.confirmed != gallery.queued_tick || gallery.pending_cut => 1.,
             Some(_) => 2.,
             None => 0.,
         };
@@ -67,7 +79,15 @@ impl Player {
                 -32.
             }
         });
-        let view = scene::player_view(self.eye, self.look, target, self.flash, status, roofs);
+        let view = scene::player_view(
+            self.eye,
+            self.look,
+            target,
+            self.flash,
+            status,
+            roofs,
+            gallery.tick(),
+        );
         self.flash = (self.flash - 0.15).max(0.);
         view
     }
@@ -198,6 +218,71 @@ impl Player {
         Ok(true)
     }
 
+    /// Gallery and camera coordinates are in cells. The replay uses the
+    /// interactive ray and brush, with extra 30 Hz steps between shots.
+    pub fn flood_replay(
+        &mut self,
+        gallery: &mut Gallery,
+        i: u32,
+        dir: &Path,
+    ) -> io::Result<Stroke> {
+        let ramp = |start: f32, end: f32| {
+            let t = ((i as f32 - start) / (end - start)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let side = ramp(207., 230.) - ramp(279., 299.);
+        let z = 21.25
+            + 4. * ramp(27., 48.)
+            + 14.25 * ramp(82., 109.)
+            + 52. * (ramp(230., 253.) - ramp(261., 279.));
+        self.eye = vec3(8.25 + 15.5 * side, 4.8, z);
+        gallery.focus(z as usize)?;
+        let mut ray = vec3(
+            -0.75 + 2. * ramp(18., 24.) - 2. * ramp(26., 32.),
+            -2.5 + 3. * ramp(25., 31.),
+            -4.25,
+        );
+        if i >= 32 {
+            let turn = std::f32::consts::PI * (1. - ramp(32., 51.));
+            ray = vec3(5.75 * turn.sin(), 0.7, 5.75 * turn.cos());
+            ray.x += -0.75 + 2. * ramp(56., 62.) - 2. * ramp(64., 70.) + 2. * ramp(72., 78.);
+            ray.y -= 3. * ramp(64., 70.);
+        }
+        if i >= 80 {
+            ray = ray.lerp(vec3(0., -2.8, 7.5), ramp(80., 97.));
+            ray = ray.lerp(vec3(-4., -0.5, 7.5), ramp(101., 119.));
+            ray.x += 7.5 * ramp(122., 142.);
+            ray = ray.lerp(vec3(0., 0.6, 7.5), ramp(144., 154.));
+            ray.y -= 2.6 * ramp(161., 176.);
+            ray = ray.lerp(vec3(6.75, -2.5, 0.), ramp(178., 193.));
+            ray.y += 3.1 * ramp(195., 202.);
+            ray = ray.lerp(vec3(0., -2.5, 7.), ramp(214., 233.));
+            let yaw = std::f32::consts::PI
+                * (ramp(249., 266.) + 0.5 * ramp(268., 279.) + 0.5 * ramp(290., 302.));
+            if i >= 249 {
+                ray = vec3(7. * yaw.sin(), -3., 7. * yaw.cos());
+            }
+        }
+        self.look = ray.normalize();
+        let stroke = if matches!(i, 16 | 25 | 55 | 63 | 71 | 79 | 120 | 144 | 194 | 203) {
+            self.strike(gallery, false, dir)?
+        } else {
+            Stroke::default()
+        };
+        // The breach itself advances one tick. Hold the checkpoint pose
+        // before continuing to integrate the saved face velocities.
+        let steps = match i {
+            0..=16 | 160 => 0,
+            17..=144 => 2,
+            145..=170 => 1,
+            _ => 4,
+        };
+        for _ in 0..steps {
+            gallery.physics_step(dir)?;
+        }
+        Ok(stroke)
+    }
+
     // The control and restarted runs sample the same camera. Frame 74
     // repeats the checkpoint before either simulation advances again.
     pub fn roof_replay(
@@ -232,7 +317,7 @@ impl Player {
             return self.strike(gallery, false, dir);
         }
         if frame != 74 {
-            gallery.roof_step(dir)?;
+            gallery.physics_step(dir)?;
         }
         Ok(Stroke::default())
     }

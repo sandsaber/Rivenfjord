@@ -432,6 +432,7 @@ pub fn player_view(
     flash: f32,
     status: f32,
     roofs: [f32; 2],
+    tick: u32,
 ) -> View {
     let eye = (eye - Vec3::Y) * STEP;
     let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.025, 90.)
@@ -442,7 +443,7 @@ pub fn player_view(
         eye: eye.extend(1.).to_array(),
         motion: [status, flash, 0., -20.],
         target: [at[0], at[1], at[2], 1.],
-        roofs: [roofs[0], roofs[1], 0., 0.],
+        roofs: [roofs[0], roofs[1], tick as f32 / 30., 0.],
     }
 }
 

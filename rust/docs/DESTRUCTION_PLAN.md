@@ -26,9 +26,9 @@ and restart. [D3](../../research/d3-prefetch/README.md) added asynchronous
 preparation and checked invalidation on a returning chunk. [D4](../../research/d4-aim/README.md)
 checks camera-directed cuts and recovery. [D5](../../research/d5-saves/README.md)
 moves saves off the render thread. [D6](../../research/d6-roofs/README.md)
-checks roof motion during travel and reload. The
-[next proposed check](../../research/PLAN.md#next-goal) covers water
-flow around the fallen roof in Free Dig.
+checks roof motion during travel and reload. [D7](../../research/d7-flood/README.md)
+checks flooding and simultaneous roof recovery. The [next proposed
+check](../../research/PLAN.md#next-goal) covers moving debris in the flow.
 
 ### Completed work and open questions
 

@@ -59,6 +59,13 @@ walking checks, clearance sweeps and the picking ray. The mine keeps
 advancing the fall at 30 Hz after the supporting chunks leave the
 active set. Cuts during motion share the next physics step.
 
+[Flooding](../demos/standalone.md#flood-the-mine) keeps the 32 × 128
+hydraulic grid active across chunk boundaries. The host uploads one
+64 KiB buffer of elevations, depths and face velocities per changed
+rendered tick. The shader draws only the resident bands. On reload,
+the core reconstructs all four components from saved volumes and
+velocities without advancing the simulation.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed
