@@ -107,6 +107,12 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [C5](c5-combined/README.md) | Trial | [Rendered replay](../rust/demo/tools/combined_lab.gd) reconstructs the passage and support from RCG1 in another process. Keep the selector experimental. |
 | [C6](c6-rollout/README.md) | Scene | [Deep Shift and Haul Road](../rust/demo/mine/shift.gd) request roof events and surface data. Audit scenes retain full diagnostics. |
 
+## Paging on a weak machine
+
+| Study | Scope | Consumer and decision |
+| --- | --- | --- |
+| [R&D 5](rd05-new-math/README.md) | Default | [Fjord](../rust/voxel-core/src/generators/fjord.rs) fills a block by column on lanes, and the smooth mesher (`meshers/builtin.rs`) returns before the transition passes of a block without a regular mesh. The study is open: measure where the worker of a weak machine waits before any further kernel change. |
+
 ## Keeping the register current
 
 Add a row with the report, scope, real consumer and fallback or next test.
