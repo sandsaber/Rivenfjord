@@ -253,6 +253,10 @@ pub struct View {
     matrix: [f32; 16],
     eye: [f32; 4],
     motion: [f32; 4],
+    target: [f32; 4],
+    roofs: [f32; 4],
+    ties: [[f32; 4]; 4],
+    pieces: [[[f32; 4]; 3]; 28],
 }
 
 pub fn view(t: f32, cart: f32, step: u8) -> View {
@@ -265,9 +269,13 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
     let focus = v(0., 1.09 - 0.46 * u, 0.);
     let projection = Mat4::perspective_rh(56f32.to_radians(), 16. / 9., 0.035, 30.);
     View {
+        ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
+        roofs: [0.; 4],
         motion: [cart, t, step as f32, 0.],
+        target: [0.; 4],
     }
 }
 
@@ -348,6 +356,188 @@ pub fn chunk(id: usize, page: &Chunk) -> Vec<Vertex> {
     m.vertices
 }
 
+// A small screen-space quad keeps the sight visible even over empty space.
+pub fn sight() -> [Vertex; 6] {
+    [
+        (-1., -1.),
+        (1., -1.),
+        (1., 1.),
+        (-1., -1.),
+        (1., 1.),
+        (-1., 1.),
+    ]
+    .map(|(x, y)| Vertex::new(v(x * 0.05, y * 0.08, 0.), Vec3::Z, Vec3::ONE, 5.))
+}
+
+// Both spans share an immutable buffer. The vertex shader receives
+// the same lower-face heights used by movement and clearance queries.
+pub fn spans() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for (id, plane) in voxel_core::destruction::mine::ROOFS.into_iter().enumerate() {
+        let z = plane as f32 * STEP;
+        // Stationary crown around the opening, with no solid below the
+        // height of the cuttable rock. The loose span moves independently.
+        m.kind = 8. + id as f32;
+        m.block(v(3.2, 5.55, z), v(8., 0.6, 12.8), 0x302a40);
+        for side in [-1., 1.] {
+            for j in 0..16 {
+                let x = 3.2 + side * 2.50;
+                let depth = z - 6. + j as f32 * 0.8;
+                let height = 2.64 + 0.12 * ((j * 7 + id) % 4) as f32;
+                m.block(
+                    v(x, 5.4 - height * 0.5, depth),
+                    v(0.94, height, 0.798),
+                    0x51465f,
+                );
+            }
+            for j in 0..10 {
+                let x = 1.4 + j as f32 * 0.4;
+                let height = 1.1 + 0.12 * ((j * 3 + id) % 4) as f32;
+                m.block(
+                    v(x, 5.3 - height * 0.5, z + side * 3.6),
+                    v(0.398, height, 5.6),
+                    0x50445a,
+                );
+            }
+        }
+        m.kind = 6. + id as f32;
+        for side in [-1., 1.] {
+            let beam = z + side * 0.61;
+            m.block(v(3.2, 0.15, beam), v(4., 0.3, 0.31), 0x93542b);
+            for x in [1.6, 2.8, 3.6, 4.8] {
+                m.block(v(x, 0.15, beam), v(0.17, 0.31, 0.34), 0x384353);
+                m.block(v(x, 0.16, beam + side * 0.18), Vec3::splat(0.066), 0xf3b568);
+            }
+            for i in 0..10 {
+                let x = 1.4 + i as f32 * 0.4;
+                let h = 0.93 + 0.12 * ((i * 7 + id) % 6) as f32;
+                if side < 0. {
+                    m.block(v(x, 0.37, z), v(0.389, 0.14, 1.58), 0xc4814b);
+                }
+                for layer in 0..3 {
+                    let d = h / 3.;
+                    let tone = [0x807185, 0x645c71, 0x887786, 0x6a6279][(i + layer * 3 + id) % 4];
+                    m.block(
+                        v(x, 0.44 + d * (layer as f32 + 0.5), z + side * 0.4),
+                        v(0.395, d - 0.007, 0.79),
+                        tone,
+                    );
+                }
+            }
+        }
+    }
+    m.vertices
+}
+
+pub fn fragments() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for i in 0..voxel_core::destruction::mine::drift::MAX_PIECES {
+        m.kind = 20. + i as f32;
+        m.block(Vec3::ZERO, v(1., 0.38, 0.38), [0xe89642, 0xba602b][i % 2]);
+        for x in [-0.39, 0.39] {
+            m.block(v(x, 0., 0.), v(0.06, 0.397, 0.397), 0x433846);
+            m.block(v(x, 0.2, 0.), v(0.03, 0.01, 0.06), 0xfaba56);
+        }
+    }
+    m.vertices
+}
+
+impl View {
+    pub fn fragments(
+        &mut self,
+        drift: &voxel_core::destruction::mine::drift::Drift,
+        resident: u16,
+    ) {
+        for (slot, b) in self.pieces.iter_mut().zip(&drift.beams) {
+            let p = b.centre;
+            let page = (p.z / 6.4) as u32 * 2 + (p.x / 6.4) as u32;
+            if resident & (1 << page) != 0 {
+                *slot = [
+                    [p.x, p.y, p.z, b.len_m()],
+                    [b.axis.x, b.axis.y, b.axis.z, 0.],
+                    [b.up.x, b.up.y, b.up.z, 0.],
+                ];
+            }
+        }
+    }
+
+    pub fn timber(
+        &mut self,
+        rack: &voxel_core::destruction::mine::timber::Rack,
+        tick: u32,
+        resident: u16,
+    ) {
+        self.ties = rack.ties.map(|tie| {
+            let loaded = resident & (1 << (2 * (tie.z / 6400))) != 0;
+            [
+                tie.z as f32 * 0.001,
+                if loaded { tie.y as f32 * 0.001 } else { -32. },
+                0.,
+                0.,
+            ]
+        });
+        self.roofs[3] = if resident & 4 == 0 {
+            -1.
+        } else if rack.released == 0 {
+            0.
+        } else {
+            ((tick - rack.released + 1) as f32 / 6.).min(1.)
+        };
+    }
+}
+
+pub fn timber() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for i in 0..4 {
+        m.kind = 10. + i as f32;
+        m.block(
+            v(3.2, 0., 0.),
+            v(1.44, 0.27, 0.27),
+            [0xe18b35, 0xa7551e, 0xfcac46, 0xca732b][i],
+        );
+        for x in [2.67, 3.73] {
+            m.block(v(x, 0., 0.), v(0.095, 0.28, 0.28), 0x3c393c);
+            m.block(v(x, 0.142, 0.), v(0.05, 0.022, 0.05), 0xffcf86);
+        }
+    }
+    m.kind = 14.;
+    for x in [2.55, 2.88, 3.52, 3.85] {
+        m.block(v(x, 0.86, 8.845), v(0.065, 1.72, 0.09), 0x373743);
+        m.block(v(x, 1.68, 8.845), v(0.094, 0.15, 0.11), 0xeeae53);
+    }
+    for y in [0.24, 1.19] {
+        m.block(v(3.2, y, 8.92), v(1.59, 0.105, 0.1), 0x5b4851);
+        for x in [2.55, 3.85] {
+            m.block(v(x, y, 8.98), Vec3::splat(0.072), 0xffb452);
+        }
+    }
+    m.vertices
+}
+
+pub fn player_view(
+    eye: Vec3,
+    look: Vec3,
+    target: Option<[usize; 3]>,
+    flash: f32,
+    status: f32,
+    roofs: [f32; 2],
+    tick: u32,
+) -> View {
+    let eye = (eye - Vec3::Y) * STEP;
+    let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.025, 90.)
+        * Mat4::look_to_rh(eye, look, Vec3::Y);
+    let at = target.map_or([-1.; 3], |xyz| xyz.map(|i| i as f32));
+    View {
+        ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
+        matrix: matrix.to_cols_array(),
+        eye: eye.extend(1.).to_array(),
+        motion: [status, flash, 0., -20.],
+        target: [at[0], at[1], at[2], 1.],
+        roofs: [roofs[0], roofs[1], tick as f32 / 30., 0.],
+    }
+}
+
 pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     let t = frame as f32;
     let ramp = |a: f32, b: f32| {
@@ -382,8 +572,12 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.045, 90.)
         * Mat4::look_at_rh(eye, aim, Vec3::Y);
     View {
+        ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
+        target: [0.; 4],
+        roofs: [0.; 4],
         motion: [
             z,
             t,

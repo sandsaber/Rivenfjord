@@ -23,9 +23,25 @@ scenes and the [engineering index](README.md) for individual reports.
 renderer against the rail wall in Godot. [D2](../../research/d2-stream/README.md)
 checked two streamed boundaries and both passage sizes after reentry
 and restart. [D3](../../research/d3-prefetch/README.md) added asynchronous
-preparation and checked invalidation on a returning chunk. The
-[next proposed check](../../research/PLAN.md#next-goal) covers cuts
-aimed from the camera.
+preparation and checked invalidation on a returning chunk. [D4](../../research/d4-aim/README.md)
+checks camera-directed cuts and recovery. [D5](../../research/d5-saves/README.md)
+moves saves off the render thread. [D6](../../research/d6-roofs/README.md)
+checks roof motion during travel and reload. [D7](../../research/d7-flood/README.md)
+checks flooding and simultaneous roof recovery. [D8](../../research/d8-timber/README.md)
+restores a jam and checks pressure release against a fixed grille.
+[D9](../../research/d9-drift/README.md) releases rotating timber from
+a cut frame and measures the flow lost to a jam. [D10](../../research/d10-twin/README.md)
+restores a second blockage and checks safe terrain reuse.
+[E1](../../research/e1-support/README.md) uses the same Rust search
+for mine supports, castle contact paths and town walls.
+[E2](../../research/e2-retry/README.md) handles repeat cuts and
+restores the attached set in the mine and town.
+[E3](../../research/e3-contacts/README.md) follows the loss of contact
+patches while both members survive.
+[E4](../../research/e4-bridge/README.md) measures how a moving cart
+loads the two seats of a damaged arch. The
+[next proposed check](../../research/PLAN.md#next-goal) moves the
+falling sections to the authoritative server and reconnects a client.
 
 ### Completed work and open questions
 

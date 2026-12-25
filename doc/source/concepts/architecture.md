@@ -41,6 +41,76 @@ host checks the ticket before activating the mesh, collider and GPU
 buffer. Loading a save drops all predictions and reconstructs the
 chunks around the rail crossing.
 
+[Free Dig](../demos/standalone.md#free-dig) traces the centre ray
+through the loaded grid. The first solid stops the ray. The core
+validates the whole brush before removing any material. A page with
+natural rock edits uses `RMP2`. Pages containing only gate and support
+edits still use `RMP1`. The two modes have separate save directories.
+
+Free Dig copies the mine state after a hit. One worker encodes and writes
+the snapshot while the host accepts more edits. A newer full snapshot
+can replace the waiting one. The writer rotates slots only after success.
+The sight distinguishes the visible tick from the last confirmed save.
+Reload and normal shutdown wait for the newest tick.
+
+[Falling roofs](../demos/standalone.md#falling-roofs) use the saved
+release tick and world tick. The same lower face drives the shader,
+walking checks, clearance sweeps and the picking ray. The mine keeps
+advancing the fall at 30 Hz after the supporting chunks leave the
+active set. Cuts during motion share the next physics step.
+
+[Flooding](../demos/standalone.md#flood-the-mine) keeps the 32 × 128
+hydraulic grid active across chunk boundaries. The host uploads one
+64 KiB buffer of elevations, depths and face velocities per changed
+rendered tick. The shader draws only the resident bands. On reload,
+the core reconstructs all four components from saved volumes and
+velocities without advancing the simulation.
+
+[Timber jam](../demos/standalone.md#timber-jam) adds four guided beams.
+Drag changes both beam motion and water velocity. A contact chain raises
+the local crest. The pins fail when both instantaneous and filtered
+loads exceed the limit with at least two beams caught. The checkpoint
+stores the filter alongside beam poses, velocities and the release tick.
+
+[Broken supports](../demos/standalone.md#broken-supports) tracks which
+cells in each timber frame still connect to a foot. Unsupported runs
+leave the voxel mesh and enter the water simulation as rotating bodies.
+Their submerged sections restrict flow. The contact counter observes
+whether wood spans the gap without forcing it to stay there.
+
+[Two gaps](../demos/standalone.md#two-gaps) tracks which beams touch
+both sides of each gap through a connected chain. On an interactive
+reload the host validates the newest candidate first. It compares all
+18³ cells of each resident page, including its halo, before reusing a
+mesh and its collision. Pending uploads survive the swap. The host
+discards speculative buffers and refreshes the water surface even if
+the restored tick matches the previous one.
+
+## Structural support across hosts
+
+The [Rust support API](../setup/standalone.md#trace-structural-support)
+answers a reachability question. Can a surviving foundation reach a
+member through active links? The mine builds reciprocal links between
+face neighbours. The castle builds directed links from measured contact
+patches. A harbour room keeps a separate logical member for the upper
+storey even if its physics representation has multiple panels.
+
+For fixed structures with up to 64 members,
+[SupportState](../setup/standalone.md#repeat-a-cut) distinguishes a direct
+hit from the loss of the last path to a foundation. The host restores
+moving bodies separately and scopes delayed commands to the same instance.
+
+The [castle replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/e3-contacts/README.md)
+keeps the posts in the graph and cuts away their tops. A changed
+interface invalidates earlier work even when the remaining contacts
+still carry the entire roof. The district checks the contact revision
+before publishing colliders and moving bodies together.
+
+[The portability audit](https://github.com/sandsaber/Rivenfjord/blob/master/research/e1-support/README.md)
+identifies which cuts, release rules and recovery checks remain specific
+to each host. Force distribution and material failure have their own
+solvers.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

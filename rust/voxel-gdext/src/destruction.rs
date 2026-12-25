@@ -21,9 +21,10 @@ use voxel_core::destruction::{
     publication::{CutBatch, PendingTiles, TileBacklog},
     service::{BakeSource, Templates, Workers},
     source::SourceMesh,
-    stress::{bearing_loads, Bearing, Load},
+    stress::{bearing_loads, span_response, Bearing, Load, Seat},
     support::{
-        joint_components, support_graph, SupportConfig, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+        contact_change, joint_components, SupportConfig, SupportLayout, MAX_SUPPORT_LINKS,
+        MAX_SUPPORT_NODES,
     },
     volume::{BakePlan, Blueprint, Brush, Exposure, Mode, Operation, Volume},
 };
@@ -924,6 +925,12 @@ impl RivenVolumeGD {
                 Variant::nil()
             }
         }
+    }
+    #[func]
+    fn matches_source_in(&self, area: Aabb) -> bool {
+        self.volume().is_some_and(|v| {
+            v.matches_source_in(core(area.position), core(area.position + area.size))
+        })
     }
     #[func]
     fn contact_lost(&self, area: Aabb) -> bool {
@@ -1968,6 +1975,57 @@ impl RivenVolumeGD {
             .unwrap_or_default()
     }
 
+    /// Seats store world centroids and areas. Loads store world points and kg.
+    #[func]
+    fn span_reactions(
+        seats: PackedVector4Array,
+        materials: Vector2i,
+        loads: PackedVector4Array,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if seats.len() != 2 || loads.len() > MAX_SUPPORT_NODES {
+            return out;
+        }
+        let seat = |index: usize, id: i32| {
+            let v = seats.as_slice()[index];
+            Some(Seat {
+                point: Vector3f::new(v.x, v.y, v.z),
+                area: v.w,
+                capacity_pa: voxel_core::destruction::damage::Material::from_id(id)?.capacity_pa,
+            })
+        };
+        let (Some(a), Some(b)) = (seat(0, materials.x), seat(1, materials.y)) else {
+            return out;
+        };
+        let applied: Vec<_> = loads
+            .as_slice()
+            .iter()
+            .map(|p| Load {
+                point: Vector3f::new(p.x, p.y, p.z),
+                kg: p.w,
+            })
+            .collect();
+        if let Ok(result) = span_response([a, b], &applied) {
+            out.set(
+                "forces_n",
+                &PackedFloat64Array::from(result.forces_n.as_slice()),
+            );
+            out.set(
+                "pressure_pa",
+                &PackedFloat64Array::from(result.pressure_pa.as_slice()),
+            );
+            out.set(
+                "overloaded",
+                Vector2i::new(
+                    i32::from(result.overloaded[0]),
+                    i32::from(result.overloaded[1]),
+                ),
+            );
+            out.set("unbalanced_nm", result.unbalanced_nm);
+        }
+        out
+    }
+
     /// Evaluate one landing of a uniform span. Each seam is (local X, remaining strength).
     #[func]
     fn landing_joints(
@@ -2286,34 +2344,71 @@ impl RivenVolumeGD {
         self.publish(v.fork_delta(bytes.as_slice()).map(Output::new))
     }
     #[func]
+    fn contact_waves(
+        node_count: i32,
+        foundations: PackedInt32Array,
+        before: PackedInt32Array,
+        absent_before: PackedInt32Array,
+        after: PackedInt32Array,
+        absent_after: PackedInt32Array,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let (Some(old), Some(new)) = (support_edges(before), support_edges(after)) else {
+            return out;
+        };
+        if let Ok(change) = contact_change(
+            node_count as usize,
+            &support_nodes(foundations),
+            &old,
+            &support_nodes(absent_before),
+            &new,
+            &support_nodes(absent_after),
+        ) {
+            out.set("collapse", &support_arrays(change.collapse));
+            out.set("released", &support_arrays(change.released));
+        }
+        out
+    }
+
+    #[func]
     fn support_waves(
         node_count: i32,
         foundations: PackedInt32Array,
         links: PackedInt32Array,
         removed: PackedInt32Array,
     ) -> VarArray {
-        let mut out = VarArray::new();
-        if !links.len().is_multiple_of(2) {
-            return out;
-        }
-        let nodes =
-            |a: PackedInt32Array| a.as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
-        let pairs: Vec<_> = links
+        let Some(pairs) = support_edges(links) else {
+            return VarArray::new();
+        };
+        SupportLayout::new(node_count as usize, &pairs)
+            .and_then(|layout| layout.analyze(&support_nodes(foundations), &support_nodes(removed)))
+            .map(|graph| support_arrays(graph.collapse))
+            .unwrap_or_default()
+    }
+}
+
+fn support_nodes(input: PackedInt32Array) -> Vec<usize> {
+    input.as_slice().iter().map(|&i| i as usize).collect()
+}
+
+fn support_edges(input: PackedInt32Array) -> Option<Vec<(usize, usize)>> {
+    if !input.len().is_multiple_of(2) || input.len() / 2 > MAX_SUPPORT_LINKS {
+        return None;
+    }
+    Some(
+        input
             .as_slice()
             .chunks_exact(2)
             .map(|p| (p[0] as usize, p[1] as usize))
-            .collect();
-        if let Ok(graph) = support_graph(
-            node_count as usize,
-            &nodes(foundations),
-            &pairs,
-            &nodes(removed),
-        ) {
-            for wave in graph.collapse {
-                let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
-                out.push(&ids.to_variant());
-            }
-        }
-        out
+            .collect(),
+    )
+}
+
+fn support_arrays(waves: Vec<Vec<usize>>) -> VarArray {
+    let mut out = VarArray::new();
+    for wave in waves {
+        let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
+        out.push(&ids.to_variant());
     }
+    out
 }

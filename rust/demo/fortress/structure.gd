@@ -25,6 +25,8 @@ class Preview:
 	var removed := {}
 	var patches := {}
 	var groups: Array = []
+	var released: Array = []
+	var revision: RefCounted
 	var ready := false
 
 var ids := PackedStringArray()
@@ -40,6 +42,13 @@ var _sources := {}
 var _footprint := {}
 var _states := {}
 var _preview: Preview
+# Object identity scopes pending work to this instance and publication.
+# Rebuilding the same links on load must still invalidate old commands.
+var _revision := RefCounted.new()
+
+
+func contact_revision() -> RefCounted:
+	return _revision
 
 
 # JSON decodes numbers as floats. A missing tag in an existing district
@@ -77,6 +86,7 @@ func _mesh_changed(id: String, instance: int) -> void:
 
 func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 	discard_preview()
+	_revision = RefCounted.new()
 	ids.clear()
 	foundations.clear()
 	_index.clear()
@@ -128,6 +138,7 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 
 func clear() -> void:
 	discard_preview()
+	_revision = RefCounted.new()
 	_relative_masses = _original.duplicate()
 	_removed.clear()
 	_states = _cold.duplicate()
@@ -166,8 +177,24 @@ func _measure_patch(edge: Dictionary, states: Dictionary, removed: Dictionary) -
 	var to: Array = states.get(to_id, _states[to_id])
 	if not from[0] or not to[0]:
 		return null
+	# Switching a thin untouched bearing from triangles to a sampled field
+	# can open a numerical gap. Include the contact lattice's outer samples.
+	var bounds := region.grow(2.5 * CONTACT_PITCH)
+	from = _contact_state(from_id, from, bounds)
+	to = _contact_state(to_id, to, bounds)
 	return from[0].measure_contact(to[0], from[1], to[1], Vector2i(from[2], to[2]),
 		region, CONTACT_PITCH)
+
+
+func _contact_state(id: String, state: Array, bounds: AABB) -> Array:
+	var original: Array = _cold[id]
+	if is_same(state, original):
+		return original
+	var pose: Transform3D = state[1]
+	if _sources.has(id) and pose == original[1] and state[2] == original[2] \
+			and state[0].matches_source_in(pose.affine_inverse() * bounds):
+		return original
+	return state
 
 
 func _measure(edge: Dictionary) -> void:
@@ -178,6 +205,7 @@ func _measure(edge: Dictionary) -> void:
 
 func update_contacts(id: String, actor: Node3D) -> void:
 	discard_preview()
+	_revision = RefCounted.new()
 	_install(id, actor)
 	for link in _by_piece.get(id, []):
 		_measure(_links[link])
@@ -196,7 +224,7 @@ func _signature(actor: Variant) -> Array:
 
 
 func _matches_preview(changes: Dictionary) -> bool:
-	if not _preview or changes.size() != _preview.signatures.size():
+	if not _preview or _preview.revision != _revision or changes.size() != _preview.signatures.size():
 		return false
 	for id in changes:
 		if not _preview.signatures.has(id) or _signature(changes[id]) != _preview.signatures[id]:
@@ -206,6 +234,7 @@ func _matches_preview(changes: Dictionary) -> bool:
 
 func _begin_preview(changes: Dictionary) -> bool:
 	var preview := Preview.new()
+	preview.revision = _revision
 	preview.masses = _relative_masses.duplicate()
 	preview.removed = _removed.duplicate()
 	var touched := {}
@@ -231,7 +260,9 @@ func _begin_preview(changes: Dictionary) -> bool:
 ## incident edges, each once, after all root snapshots have been captured.
 ## A positive budget yields between fields and edges; a nonpositive budget
 ## finishes synchronously. Reads of the committed graph remain valid.
-func stage_preview(changes: Dictionary, budget_us: int) -> bool:
+func stage_preview(changes: Dictionary, budget_us: int, expected: RefCounted = null) -> bool:
+	if expected and expected != _revision:
+		return false
 	var start := Time.get_ticks_usec()
 	if _preview and not _matches_preview(changes):
 		discard_preview()
@@ -264,7 +295,16 @@ func stage_preview(changes: Dictionary, budget_us: int) -> bool:
 		_preview.link_cursor += 1
 		if budget_us > 0 and Time.get_ticks_usec() - start >= budget_us:
 			return false
-	_preview.groups = _groups_for(_preview.masses, _preview.removed, _preview.patches)
+	var links := _surviving_links_for(_preview.masses, _preview.patches)
+	var change := RivenVolume.contact_waves(ids.size(), foundations,
+		_surviving_links(), _removed_indices(_removed), links, _removed_indices(_preview.removed))
+	if change.is_empty():
+		discard_preview()
+		return false
+	_preview.released = change.released
+	# Reconcile pending work as well as fresh losses. Restored debris already
+	# has empty source fields and cannot be reserved a second time.
+	_preview.groups = _groups_from(_preview.masses, _preview.removed, links, change.collapse)
 	_preview.ready = true
 	return true
 
@@ -275,6 +315,13 @@ func preview_groups(changes: Dictionary) -> Array:
 	if not stage_preview(changes, 0):
 		return []
 	return _preview.groups.duplicate(true)
+
+
+## Ordered waves of newly disconnected members, before body grouping.
+func preview_releases(changes: Dictionary) -> Array:
+	if not preview_ready(changes):
+		return []
+	return _preview.released.duplicate(true)
 
 
 ## Validate the ready proposal immediately before reserving the physics swap
@@ -295,6 +342,8 @@ func commit_preview(changes: Dictionary) -> bool:
 		_links[link].patches = _preview.patches[link]
 	_relative_masses = _preview.masses
 	_removed = _preview.removed
+	if not _preview.roots.is_empty():
+		_revision = RefCounted.new()
 	discard_preview()
 	return true
 
@@ -335,6 +384,46 @@ func reactions(density: float) -> Dictionary:
 	return result
 
 
+## Snapshot two individual seats and the weight carried by this span.
+## Loads on adjacent spans sharing the same pier belong to other joints.
+func span_inputs(id: String, density: float) -> Dictionary:
+	if not _index.has(id) or _removed.has(id) or not is_finite(density) or density <= 0.0:
+		return {}
+	var at: int = _index[id]
+	var beds := PackedVector4Array()
+	var supports := PackedStringArray()
+	var materials := PackedInt32Array()
+	for link in _by_piece.get(id, []):
+		var edge := _links[link]
+		if edge.to != at or edge.patches.is_empty():
+			continue
+		if edge.patches.size() != 1:
+			return {}
+		var patch: Dictionary = edge.patches[0]
+		var p: Vector3 = patch.centroid
+		beds.append(Vector4(p.x, p.y, p.z, patch.area))
+		supports.append(ids[edge.from])
+		materials.append(patch.from_material)
+	if beds.size() != 2 or supports[0] == supports[1]:
+		return {}
+	var imposed := reactions(density)
+	if not imposed.has(id):
+		return {}
+	var center: Vector3 = _states[id][3]
+	var own := Vector4(center.x, center.y, center.z, _relative_masses[at] * density)
+	return {"revision": _revision, "supports": supports, "seats": beds,
+		"materials": Vector2i(materials[0], materials[1]),
+		"loads": PackedVector4Array([own, imposed[id]])}
+
+
+func span_reactions(inputs: Dictionary, moving: Vector4) -> Dictionary:
+	if inputs.get("revision") != _revision:
+		return {}
+	var loads: PackedVector4Array = inputs.loads.duplicate()
+	loads.append(moving)
+	return RivenVolume.span_reactions(inputs.seats, inputs.materials, loads)
+
+
 func carried(density: float) -> Dictionary:
 	var result := reactions(density)
 	for id in result:
@@ -342,11 +431,15 @@ func carried(density: float) -> Dictionary:
 	return result
 
 
-func _waves_for(links: PackedInt32Array, gone: Dictionary) -> Array:
+func _removed_indices(gone: Dictionary) -> PackedInt32Array:
 	var removed := PackedInt32Array()
 	for id in gone:
 		removed.append(_index[id])
-	return RivenVolume.support_waves(ids.size(), foundations, links, removed)
+	return removed
+
+
+func _waves_for(links: PackedInt32Array, gone: Dictionary) -> Array:
+	return RivenVolume.support_waves(ids.size(), foundations, links, _removed_indices(gone))
 
 
 func waves() -> Array:
@@ -403,14 +496,15 @@ func release_sets(roots: Array) -> Array:
 ## Connected components across all unsupported waves, following surviving
 ## links in either direction. A gone actor never joins two falling islands.
 func unsupported_groups() -> Array:
-	return _groups_for(_relative_masses, _removed, {})
+	var links := _surviving_links()
+	return _groups_from(_relative_masses, _removed, links, _waves_for(links, _removed))
 
 
-func _groups_for(masses: PackedFloat32Array, removed: Dictionary, patches: Dictionary) -> Array:
+func _groups_from(masses: PackedFloat32Array, removed: Dictionary, links: PackedInt32Array,
+		schedule: Array) -> Array:
 	var remaining := {}
 	var adjacent := {}
-	var links := _surviving_links_for(masses, patches)
-	for wave: PackedInt32Array in _waves_for(links, removed):
+	for wave: PackedInt32Array in schedule:
 		for i in wave:
 			if masses[i] > 0 and not removed.has(ids[i]):
 				remaining[i] = true

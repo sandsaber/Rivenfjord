@@ -35,9 +35,28 @@ pub struct Renderer {
     buffers: BTreeMap<usize, Buffer>,
     staged: BTreeMap<usize, (i64, Buffer)>,
     pub reused: usize,
+    sight: Option<Buffer>,
+    spans: Option<Buffer>,
+    timber: Option<Buffer>,
+    water: Option<Water>,
 }
 
-fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
+struct Water {
+    pipeline: RenderPipeline,
+    group: BindGroup,
+    levels: Buffer,
+    tick: Option<u32>,
+    cells: std::ops::Range<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Scene,
+    Water,
+    Display,
+}
+
+fn pipeline(device: &Device, code: &str, format: TextureFormat, pass: Pass) -> RenderPipeline {
     let module = device.create_shader_module(ShaderModuleDescriptor {
         label: None,
         source: ShaderSource::Wgsl(code.into()),
@@ -54,12 +73,12 @@ fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) 
             module: &module,
             entry_point: Some("vs"),
             compilation_options: Default::default(),
-            buffers: if geometry { &layout } else { &[] },
+            buffers: if pass == Pass::Scene { &layout } else { &[] },
         },
         primitive: Default::default(),
-        depth_stencil: geometry.then_some(DepthStencilState {
+        depth_stencil: (pass != Pass::Display).then_some(DepthStencilState {
             format: TextureFormat::Depth32Float,
-            depth_write_enabled: Some(true),
+            depth_write_enabled: Some(pass == Pass::Scene),
             depth_compare: Some(CompareFunction::Less),
             stencil: Default::default(),
             bias: Default::default(),
@@ -69,7 +88,11 @@ fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) 
             module: &module,
             entry_point: Some(if format.is_srgb() { "srgb" } else { "fs" }),
             compilation_options: Default::default(),
-            targets: &[Some(format.into())],
+            targets: &[Some(ColorTargetState {
+                format,
+                blend: (pass == Pass::Water).then_some(BlendState::ALPHA_BLENDING),
+                write_mask: ColorWrites::ALL,
+            })],
         }),
         multiview_mask: None,
         cache: None,
@@ -142,8 +165,13 @@ impl Renderer {
             World::Wall(_) => include_str!("gallery.wgsl"),
             World::Mine(_) => include_str!("deep.wgsl"),
         };
-        let scene = pipeline(&device, shader, FORMAT, true);
-        let display = pipeline(&device, include_str!("present.wgsl"), config.format, false);
+        let scene = pipeline(&device, shader, FORMAT, Pass::Scene);
+        let display = pipeline(
+            &device,
+            include_str!("present.wgsl"),
+            config.format,
+            Pass::Display,
+        );
         let camera = device.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &scene.get_bind_group_layout(0),
@@ -176,6 +204,11 @@ impl Renderer {
             buffers.insert(0, upload(&device, &scene::gallery()));
             buffers.insert(1, upload(&device, &scene::masonry(w)));
         }
+        let timber = match world {
+            World::Mine(m) if m.rack().is_some() => Some(upload(&device, &scene::timber())),
+            World::Mine(m) if m.drift().is_some() => Some(upload(&device, &scene::fragments())),
+            _ => None,
+        };
         let readback = record.then(|| {
             device.create_buffer(&BufferDescriptor {
                 label: None,
@@ -201,6 +234,10 @@ impl Renderer {
             depth,
             readback,
             buffers,
+            sight: None,
+            spans: None,
+            timber,
+            water: None,
             staged: BTreeMap::new(),
             reused: 0,
         })
@@ -211,9 +248,54 @@ impl Renderer {
             .insert(1, upload(&self.device, &scene::masonry(world)));
     }
 
+    pub fn enable_sight(&mut self) {
+        let water = pipeline(
+            &self.device,
+            include_str!("water.wgsl"),
+            FORMAT,
+            Pass::Water,
+        );
+        let levels = self.device.create_buffer(&BufferDescriptor {
+            label: Some("mine water"),
+            size: 32 * 128 * 16,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = self.device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &water.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniforms.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: levels.as_entire_binding(),
+                },
+            ],
+        });
+        self.water = Some(Water {
+            pipeline: water,
+            group,
+            levels,
+            tick: None,
+            cells: 0..0,
+        });
+        self.spans = Some(upload(&self.device, &scene::spans()));
+        self.sight = Some(upload(&self.device, &scene::sight()));
+    }
+
     pub fn clear_chunks(&mut self) {
         self.buffers.clear();
+        self.invalidate_world();
+    }
+
+    pub fn invalidate_world(&mut self) {
         self.staged.clear();
+        if let Some(w) = &mut self.water {
+            w.tick = None;
+        }
         self.reused = 0;
     }
 
@@ -226,9 +308,20 @@ impl Renderer {
     }
 
     pub fn sync_chunks(&mut self, m: &mut Gallery) -> Result<()> {
+        if let Some(w) = &mut self.water {
+            // Both X chunks of each contiguous 16-row band travel together.
+            let first = m.resident.trailing_zeros() / 2;
+            let end = 8 - m.resident.leading_zeros() / 2;
+            w.cells = first * 512..end * 512;
+            if w.tick != Some(m.tick()) {
+                self.queue
+                    .write_buffer(&w.levels, 0, bytemuck::cast_slice(m.surface()));
+                w.tick = Some(m.tick());
+            }
+        }
         self.buffers.retain(|id, _| m.resident & (1 << id) != 0);
         for (&id, chunk) in &m.chunks {
-            if m.changed & (1 << id) != 0 {
+            if m.changed & (1 << id) != 0 || !self.buffers.contains_key(&id) {
                 let buffer = match self.staged.remove(&id) {
                     Some((ticket, buffer)) if ticket == chunk.ticket => {
                         self.reused += 1;
@@ -316,6 +409,23 @@ impl Renderer {
             for b in self.buffers.values() {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..(b.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(spans) = &self.spans {
+                pass.set_vertex_buffer(0, spans.slice(..));
+                pass.draw(0..(spans.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(buffer) = &self.timber {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..(buffer.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(sight) = &self.sight {
+                pass.set_vertex_buffer(0, sight.slice(..));
+                pass.draw(0..6, 0..1);
+            }
+            if let Some(w) = &self.water {
+                pass.set_pipeline(&w.pipeline);
+                pass.set_bind_group(0, &w.group, &[]);
+                pass.draw(0..6, w.cells.clone());
             }
         }
         if let Some(target) = &target {

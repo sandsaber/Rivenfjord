@@ -30,8 +30,24 @@ The [demo gallery](doc/source/demos/index.md) and
 its implementation and measurements. [D1](research/d1-host/README.md)
 matched the Godot control on Mac, A16 and S26 Ultra. [D2](research/d2-stream/README.md)
 verified two edited seams after eviction and restart. [D3](research/d3-prefetch/README.md)
-stages the next two chunks and rejects invalidated meshes. **D4 is proposed**
-for player-directed cuts in the Rust mine. Bindings come later.
+stages the next two chunks and rejects invalidated meshes. [D4](research/d4-aim/README.md)
+adds free digging and restores the player's cuts. [D5](research/d5-saves/README.md)
+saves in the background and checks recovery during a write. [D6](research/d6-roofs/README.md)
+restores a falling span and checks passage after the roof lands.
+[D7](research/d7-flood/README.md) restores a moving flood and the
+roof together. [D8](research/d8-timber/README.md) restores a timber jam
+before pressure breaks the pins. [D9](research/d9-drift/README.md)
+checks freely rotating timber and a blockage caused by the opening
+itself. [D10](research/d10-twin/README.md) restores a second blockage
+and reuses validated terrain across reloads. [E1](research/e1-support/README.md)
+shares a Rust support graph across the mine, castle and harbour town.
+[E2](research/e2-retry/README.md) handles repeated cuts and restores
+falling beams and damaged rooms without releasing them twice.
+[E3](research/e3-contacts/README.md) tracks changing contacts on the
+189-member castle and checks the order of the falling roof sections.
+[E4](research/e4-bridge/README.md) measures the reactions on two bridge
+seats and checks the load that brings down the middle span.
+Bindings come later.
 Public release remains on hold.
 
 ## Research status
@@ -425,7 +441,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) tests cuts aimed from the camera.
+The [next proposed step](research/PLAN.md#next-goal) tests server ownership of the falling bridge and client reconnection.
 
 <a id="r9--canonical-api-compatibility"></a>
 

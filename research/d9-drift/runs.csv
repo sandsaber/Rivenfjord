@@ -1,0 +1,7 @@
+device,mode,update_median_ns,update_p95_ns,reload_ns
+Mac,drift-time,135458,276042,11435083
+Mac,drift-wide-time,205250,273667,12296416
+A16,drift-time,743423,981539,28285539
+A16,drift-wide-time,692154,959653,17142077
+S26,drift-time,505417,738438,20533177
+S26,drift-wide-time,467760,661719,20824375

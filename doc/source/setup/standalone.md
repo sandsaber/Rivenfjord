@@ -67,6 +67,94 @@ extension. Cargo ignores patches in dependency manifests. Check
 the vendored copy. The [standalone guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/HEADLESS.md#depending-on-the-core)
 also shows how to pin both dependencies to one Git revision.
 
+## Trace structural support
+
+From `rust/`, run the [standalone example](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/examples/support_paths.rs).
+
+```sh
+cargo run --locked -p voxel-core --example support_paths
+```
+
+The example removes two columns carrying a landing and a rail.
+It also checks an eight-layer voxel post. Both use
+`voxel_core::destruction::support::SupportLayout`.
+
+```rust
+use voxel_core::destruction::support::{SupportError, SupportLayout};
+
+fn check() -> Result<(), SupportError> {
+    let layout = SupportLayout::new(4, &[(0, 2), (1, 2), (2, 3)])?;
+    let roots = [0, 1];
+    let partial = layout.supported(&roots, &[0])?;
+    assert_eq!(partial, [false, true, true, true]);
+
+    let lost = layout.analyze(&roots, &[0, 1])?;
+    assert_eq!(lost.collapse, [vec![2], vec![3]]);
+    Ok(())
+}
+```
+
+An edge `(a, b)` lets a carry b. Add the reverse edge only when the
+relationship works both ways. Removed members carry no load and do
+not appear in collapse waves. Each query takes the complete removed
+set. Reuse the layout as long as the contacts stay the same.
+
+For up to 64 members, `supported_mask(foundations, removed)` uses
+one bit per member and allocates no heap memory during a query.
+`SupportLayout::grid([nx, ny, nz])` connects face neighbours in both
+directions. The index is `x + nx * (y + ny * z)`. A layout accepts
+up to 65,536 members and 1,048,576 links. Use the existing dense
+fragment algorithms for larger volumes.
+
+### Repeat a cut
+
+For a fixed layout of up to 64 members, start with
+`layout.state(foundations, absent)?`. Keep the revision from when the
+player chose a target. Pass it to `state.cut(expected, members)?` with
+a bit mask of the original targets. A stale revision fails before any
+change. At the current revision, hitting an empty cell returns two empty
+masks.
+
+Use `removed` for the direct hits and `released_ids()` for neighbours
+that lost their last support. Restore the saved cuts with `layout.state`
+and load the bodies from that same save. Replay no release events.
+The revision identifies the attached set within a single destructive
+lifetime. Start a new host generation if you repair or replace the object.
+
+The [E2 replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/e2-retry/README.md)
+shows this sequence on a falling beam and tests a delayed Jolt wall cut.
+
+### Change the contacts themselves
+
+Use `voxel_core::destruction::support::contact_change` when an edit can
+break a joint without removing either endpoint. Supply the same member
+indices and foundations for both snapshots. Each snapshot supplies its
+active directed edges and absent members. One surviving patch keeps a
+link active. Pass an empty edge list when all joints have failed.
+
+`released` lists newly unsupported members in wave order. `collapse`
+includes earlier losses still waiting for handoff. Reconcile this list
+with current body ownership before creating bodies. Advance your contact
+revision on a changed patch even if the released list is empty. On load,
+rebuild the contacts from saved fields and reject work from the previous
+world instance.
+
+### Move a load across a span
+
+Call `voxel_core::destruction::stress::span_response` with two `Seat`
+values and a slice of `Load` values. Each seat specifies a contact
+centroid in metres, an area in m² and a pressure limit in Pa. Include
+the span's own mass, the loads it carries and each moving load once.
+For shared piers, pass only the loads on this span.
+
+The result gives forces in newtons, pressure at each seat and the
+longitudinal moment that would remain after an overloaded seat failed.
+Check both overload flags. Losing both seats means free fall even when
+the reported moment is zero. The host decides whether to crush a seat
+and when to transfer bodies to physics. See the
+[bridge experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/e4-bridge/README.md)
+for the assumptions and measured limits.
+
 ## What the host supplies
 
 | Task | Provided by the core | Provided by the host |

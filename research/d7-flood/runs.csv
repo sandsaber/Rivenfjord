@@ -1,0 +1,7 @@
+device,mode,update_median_ns,update_p95_ns,reload_ns
+Mac,flood-full,156667,332583,
+Mac,flood,211458,439167,12069750
+A16,flood-full,720346,1634923,
+A16,flood,884770,2270461,25232154
+S26,flood-full,527761,1214323,
+S26,flood,602084,1591406,13657239

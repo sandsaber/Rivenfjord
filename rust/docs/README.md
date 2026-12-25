@@ -10,6 +10,17 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Move a cart over a damaged arch | [Span reactions](../voxel-core/src/destruction/stress.rs) | [Bridge loads and recovery](../../research/e4-bridge/README.md) |
+| Change bearings on Raven tower | [Castle contacts](../voxel-core/src/destruction/support/contacts.rs) | [Full and local measurements](../../research/e3-contacts/README.md) |
+| Retry a cut after a restart | [Support changes](../voxel-core/src/destruction/support/change.rs) | [Mine replay and Jolt room recovery](../../research/e2-retry/README.md) |
+| Check structural support in Rust | [Example](../voxel-core/examples/support_paths.rs) | [Portability audit and three-device comparison](../../research/e1-support/README.md) |
+| Restore a second blockage | [Two gaps](../riven-host/README.md#two-gaps) | [Contact and reload timings](../../research/d10-twin/README.md) |
+| Release beams from cut supports | [Broken supports](../riven-host/README.md#broken-supports) | [Rotation, contact and flow](../../research/d9-drift/README.md) |
+| Restore a jam before it breaks | [Timber jam](../riven-host/README.md#timber-jam) | [Pressure, release and recovery](../../research/d8-timber/README.md) |
+| Breach the reservoir in Rust | [Free Dig flood](../riven-host/README.md#flood-the-mine) | [Volume, diversion and recovery](../../research/d7-flood/README.md) |
+| Drop a roof and restore it mid-fall | [Free Dig roofs](../riven-host/README.md#falling-roofs) | [Motion, clearance and reentry](../../research/d6-roofs/README.md) |
+| Recover a background save | [Free Dig writer](../riven-host/src/writer.rs) | [Timing, interrupted writes and recovery](../../research/d5-saves/README.md) |
+| Dig by aiming in Rust | [Free dig](../riven-host/README.md#free-dig) | [Ray hits, edit times and saves](../../research/d4-aim/README.md) |
 | Prepare chunks ahead of travel | [Rust mine](../riven-host/src/stream.rs) | [Reversals, stale neighbours and memory](../../research/d3-prefetch/README.md) |
 | Stream the mine in Rust | [Deep Shift](../riven-host/README.md#deep-shift) | [Two seams, eviction and restart](../../research/d2-stream/README.md) |
 | Draw a wall in a Rust window | [Haulage 04](../riven-host/README.md) | [Cell, mesh, motion query and reload checks](../../research/d1-host/README.md) |

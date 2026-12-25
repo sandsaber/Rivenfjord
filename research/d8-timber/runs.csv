@@ -1,0 +1,7 @@
+device,mode,update_median_ns,update_p95_ns,reload_ns
+Mac,jam-time,160416,207916,11560208
+Mac,jam-fixed-time,106792,206208,13925625
+A16,jam-time,545346,975808,25361269
+A16,jam-fixed-time,538500,1211038,20668807
+S26,jam-time,368854,775053,18703541
+S26,jam-fixed-time,369271,731302,19320573

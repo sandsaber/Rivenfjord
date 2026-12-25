@@ -109,6 +109,17 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D1](d1-host/README.md) | Scene | [Rust host](../rust/riven-host/src/lib.rs) renders a single block and checks collision through a cart sweep. The surrounding gallery is application geometry. |
 | [D2](d2-stream/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) streams dense chunks, rebuilds both sides of each cut and restores the edited world. |
 | [D3](d3-prefetch/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) prefetches the next band. Stale or missing candidates fall back to synchronous builds. |
+| [D4](d4-aim/README.md) | Scene | [Free dig](../rust/riven-host/src/aim.rs) targets the first solid cell and keeps player edits in a separate world. |
+| [D5](d5-saves/README.md) | Scene | [Free Dig writer](../rust/riven-host/src/writer.rs) saves in the background. Use `dig-sync` for the synchronous path. |
+| [D6](d6-roofs/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) uses the saved release tick for roof motion, picking and passage after reentry. |
+| [D7](d7-flood/README.md) | Scene | [Rust flood renderer](../rust/riven-host/src/water.wgsl) draws the shared hydraulic field over resident chunks. Free Dig restores the surface before advancing. |
+| [D8](d8-timber/README.md) | Scene | [Guided timber](../rust/voxel-core/src/destruction/mine/timber.rs) exchanges momentum with mine water in `jam`. Fixed pins keep the obstruction in the control. |
+| [D9](d9-drift/README.md) | Scene | [Support fragments](../rust/voxel-core/src/destruction/mine/drift.rs) rotate and obstruct the flow in `drift`. The control removes only timber from the same checkpoint. |
+| [D10](d10-twin/README.md) | Scene | [Rust host](../rust/riven-host/src/stream.rs) reloads unchanged chunks after checking all halo cells. Keep full regeneration as the timing control. |
+| [E1](e1-support/README.md) | Default | [SupportLayout](../rust/voxel-core/src/destruction/support/graph.rs) resolves paths in the mine, citadel and Jolt rooms. Each caller still chooses its bodies and release policy. |
+| [E2](e2-retry/README.md) | Default | [SupportState](../rust/voxel-core/src/destruction/support/change.rs) separates direct cuts from lost support in timber rows and Jolt rooms. The castle keeps ordered collapse waves. |
+| [E3](e3-contacts/README.md) | Default | [Castle graph](../rust/demo/fortress/structure.gd) validates contact revisions and separates new losses from pending releases. Compare with full contact sampling. |
+| [E4](e4-bridge/README.md) | Scene | [Bridge crossing](../rust/demo/tools/bridge_load.gd) applies a moving load to two measured seats. The playable district keeps its existing section failure rules. |
 
 ## Paging on a weak machine
 

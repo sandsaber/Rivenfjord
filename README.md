@@ -39,6 +39,16 @@ Four impacts transfer 33,833 solid samples into moving debris.
 The fifth stone hits a loose roof. Follow the [rockfall walkthrough](doc/source/shattered-coast.md#record-the-rockfall)
 or see how [heat and water change timber strength](doc/source/demos/materials.md).
 
+The [Rust support API](doc/source/setup/standalone.md#trace-structural-support)
+checks what stays attached after a cut. The [portability audit](research/e1-support/README.md)
+compares the same cuts in the mine, Raven tower and a harbour house
+before and after the change. The [restart comparison](research/e2-retry/README.md)
+follows a falling beam across a process restart and shows what happens
+when an old hit arrives after the save. On [Raven tower](research/e3-contacts/README.md),
+four cuts break the roof contacts while leaving the posts standing.
+The [bridge crossing](research/e4-bridge/README.md) shows why the
+same damaged span can carry a 5 t cart and collapse under 10 t.
+
 ## Run the demos
 
 On macOS or Linux, install [Rust, a native linker and Godot 4.7+](doc/source/setup/building.md#prerequisites).
@@ -79,6 +89,36 @@ The cart waits until the passage clears. **R** reloads your last edit.
 cd rust/riven-host
 cargo run --locked --release
 ```
+
+For [Free Dig](rust/riven-host/README.md#free-dig), run
+`cargo run --locked --release -- dig`. Drag to aim, right-click to
+remove one voxel or press **Space** for a wider cut. **WASD** moves
+the camera. The bar under the sight turns green when the background
+save finishes. [See which edits survive an interrupted write](research/d5-saves/README.md)
+on Mac, Galaxy A16 and Galaxy S26 Ultra.
+
+Try `cargo run --locked --release -- roof "$(mktemp -d)"` to start by
+a pair of timber supports. Cut both and watch the track close.
+[The three-device comparison](research/d6-roofs/README.md) reopens
+the mine halfway through the fall.
+
+Run `cargo run --locked --release -- flood "$(mktemp -d)"` and press
+**Space** to breach the underground lake. [The flood comparison](research/d7-flood/README.md)
+tracks 53.76 m³ of water through the collapse and a restart.
+
+Try `cargo run --locked --release -- twin "$(mktemp -d)"` for two
+successive gaps. [See how one cut changes the second blockage](research/d10-twin/README.md)
+and how the host reuses terrain on reload.
+
+Run `cargo run --locked --release -- drift "$(mktemp -d)"` to cut
+the posts, float the beams and clear a blockage. [Compare the two
+openings](research/d9-drift/README.md) on Mac and both phones.
+
+Try `cargo run --locked --release -- jam "$(mktemp -d)"` to send four
+loose beams into a grille. [See how the jam changes the flow](research/d8-timber/README.md)
+and when the pins break after recovery.
+
+![Water flowing under the falling roof in the Rust host](doc/source/images/demos/free-flood.jpg)
 
 For [Deep Shift](rust/riven-host/README.md#deep-shift), run
 `cargo run --locked --release -- mine` in the same directory.

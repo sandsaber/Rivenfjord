@@ -1,8 +1,118 @@
-# Deep Shift and Haulage 04 in Rust
+# Dig and explore in Rust
 
-Both scenes use wgpu and the Rust core directly. On macOS, install Rust
+The host uses wgpu and the Rust core directly. On macOS, install Rust
 through rustup and the Xcode command line tools. The commands below start
 at the repository root.
+
+## Free dig
+
+![The sight points at the layer behind the first strike](../images/demos/dig.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- dig
+```
+
+Drag to aim at the rail wall. Right-click to remove one cell. The
+green outline now marks the next layer. Click or press **Space** to
+widen the hole. Walk through with **WASD**, turn toward the rock
+beside the tracks and dig there too. The floor stays intact.
+
+On [Android](https://github.com/sandsaber/Rivenfjord/blob/master/rust/riven-host/README.md#android-arm64),
+drag to turn. Tap the middle to cut or its upper quarter for a single
+voxel. Tap near the right edge to advance and the left edge to back up.
+
+Each successful strike queues a [background save](https://github.com/sandsaber/Rivenfjord/blob/master/research/d5-saves/README.md).
+The bar below the sight is amber while writing and green after confirmation.
+An abrupt exit can lose unconfirmed cuts. If the bar turns red, check
+storage space and permissions before retrying. **R** waits for the save
+and returns to the start. **Esc** waits before closing. The
+[D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
+follows the same rays on three devices.
+
+## Two gaps
+
+![The two beams lodged between roof bearings](../images/demos/twin.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- twin "$(mktemp -d)"
+```
+
+Break the two posts, then open the lake wall near the floor.
+Step back through the narrow gap. Widen it at rail level and
+watch where the beams turn as they approach the roof bearings.
+The [D10 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d10-twin/README.md)
+shows how moving one cut by 40 cm changes the result.
+
+## Broken supports
+
+![Beams turning in the current after the gap opens](../images/demos/drift.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- drift "$(mktemp -d)"
+```
+
+Press **Space** to cut the left post. Aim at the right post and cut
+it too. Open the lake wall near the floor behind the fallen beams.
+Back through the narrow opening to watch the timber turn and lodge
+against the sides. Widen the gap at track level to clear the jam.
+The [D9 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d9-drift/README.md)
+checks how much water the wood holds back.
+
+## Timber jam
+
+![Four beams moving down the flooded track](../images/demos/timber.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- jam "$(mktemp -d)"
+```
+
+Press **Space** to open the lake wall. Aim two cells to the right
+and strike again. Watch the beams jam at the grille. Step backwards
+to follow the surge. The [D8 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d8-timber/README.md)
+shows how much water gets past the same beams with fixed pins.
+This scene uses its own save folder.
+
+## Flood the mine
+
+![Water reaching the falling roof above the rails](../images/demos/free-flood.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- flood "$(mktemp -d)"
+```
+
+Press **Space** or tap the middle of the Android screen in `flood` mode.
+Water escapes through the lower opening. Turn around and clear the
+rail wall down to the floor. Cut both timber posts, then open the side
+passage. Water can seep through the rubble and take the alternate route.
+
+The [D7 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d7-flood/README.md)
+restarts the application while the roof falls. Flow continues after
+the span lands. Water-only changes save once per simulated second.
+Use **R** or a normal exit to save the most recent flow.
+
+## Falling roofs
+
+![A timber beam and stone span falling across the rails](../images/demos/roof.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- roof "$(mktemp -d)"
+```
+
+Aim at the middle of one timber post and make a wide cut. The other
+post still carries the roof. Cut it too and the beam drops across
+the rails. Press **R** during the fall to reload. Turn around and
+follow the track to find the second span.
+
+The `roof` shortcut uses the Free Dig save in the selected folder.
+On Android, use `roof` as the mode and tap the middle of the screen
+for the wide brush. The [D6 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d6-roofs/README.md)
+checks the same motion through a full process restart.
 
 ## Deep Shift
 
@@ -31,8 +141,7 @@ Use `mine-sync` in place of `mine` to compare the same save without
 For a new mine, pass a fresh folder after `mine`. The app keeps two
 save slots and loads the newest valid one. It restores the edited world
 and resets the camera. The [D2 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md)
-checks both passages against Godot and Jolt. For water, falling roofs
-and the full playable route, open [Deep Shift in Godot](deep-shift.md).
+checks both passages against Godot and Jolt. For the full Godot route, open [Deep Shift in Godot](deep-shift.md).
 
 ## Haulage 04 in Rust
 

@@ -450,6 +450,28 @@ impl Volume {
         })
     }
 
+    /// True if every sample that can interpolate into this local box still
+    /// matches the original field, including positive distances and paint.
+    /// A cut far from a bearing need not change its triangle contact.
+    pub fn matches_source_in(&self, lo: Vector3f, hi: Vector3f) -> bool {
+        if self.fragment || !finite(lo) || !finite(hi) || (0..3).any(|axis| lo[axis] >= hi[axis]) {
+            return false;
+        }
+        let low = floor_to_int((lo - self.origin()) / self.base.pitch).max(Vector3i::zero());
+        let high =
+            ceil_to_int((hi - self.origin()) / self.base.pitch).min(self.size - Vector3i::splat(1));
+        if (0..3).any(|axis| low[axis] > high[axis]) {
+            return false;
+        }
+        for p in Box3i::from_min_max(low, high + Vector3i::splat(1)).iter_cells_zxy() {
+            let i = index(p, self.size);
+            if self.field[i] != self.base.samples[i] || self.field.paint(i) != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Distance in metres to the closest solid sample within four pitches.
     /// Use the same model-space point for the parent and each child to find
     /// the new owner of a surface attachment after a fracture.

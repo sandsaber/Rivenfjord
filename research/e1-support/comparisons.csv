@@ -1,0 +1,10 @@
+scene,device,samples,first_motion,before_mm,after_mm,max_delta_mm
+mine,Mac,120,70,3200,3200,0
+mine,A16,120,70,3200,3200,0
+mine,S26,120,70,3200,3200,0
+castle,Mac,120,70,4030,4030,0
+castle,A16,120,70,4030,4030,0
+castle,S26,120,70,4030,4030,0
+town,Mac,120,70,2516,2516,0
+town,A16,120,70,2516,2516,0
+town,S26,120,70,2516,2516,0

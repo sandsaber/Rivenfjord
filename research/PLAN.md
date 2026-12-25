@@ -14,20 +14,72 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md) and [D3](d3-prefetch/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
 
 ## Next goal
 
-**D4 · Player-directed cuts in the Rust mine (proposed).** Pick a voxel
-from the camera, aim across a chunk boundary and apply repeated strokes
-during travel. Check that unavailable terrain cannot receive a partial
-stroke. Compare the edited cells, clearance and reload with replayed
-input on all three devices.
+**E5 · Proposed · Authoritative bridge collapse and reconnection.**
+Repeat the E4 crossing with the native Jolt server owning the released
+sections and cart. Restore during the fall. Reconnect a client and
+compare body ownership and poses to an uninterrupted server. Include
+clients with different engine versions to check which motion needs
+authoritative updates.
+
+[E4](e4-bridge/README.md) measured pressure and longitudinal moment
+on the middle span. The damaged bearing held 5 t and failed under 10 t
+at step 159. The decision survived a reload and a Godot version change.
+Post-release motion diverged between Godot 4.7.1 and 4.8 on the same Mac.
+
+[E3](e3-contacts/README.md) checks the contact revision independently
+of the list of attached members. The 189-member castle keeps its full
+graph solve. Only the links incident to the edited posts need new
+measurements. The regression includes two patches on one joint.
+
+[E2](e2-retry/README.md) separates directly cut members from newly
+unsupported neighbours. The streamed mine matched all 216 states of its
+continuous control on each of three devices. A restored Jolt room drops
+stale conditional commands while preserving absolute schedules.
+
+[E1](e1-support/README.md) extracted directed support paths into
+`voxel-core`. The mine uses compact masks, the citadel requests
+ordered waves and Jolt rooms release only members that lost support.
+Keep the three captures as regression cases. External bindings remain
+in [later integration](#later-integration).
+
+[D10](d10-twin/README.md) followed the same beams through two gaps,
+restored the second jam and compared 12 pairs of in-process reloads
+per device. Preserve the fallback test for a corrupt latest save.
+Keep pending writes separate from load cost.
+
+[D9](d9-drift/README.md) released rotating beams from the cut frame.
+The narrow opening held a contact chain for 56 ticks across a restart.
+Removing only the wood increased net transfer by 0.971 m³ in one second.
+After widening, the opening stayed clear through tick 250.
+
+[D8](d8-timber/README.md) restored a four-beam jam at tick 74. The pins
+failed at tick 77 on all three devices. Keep the guided chute as a
+control and track the A16 reload cost separately from ordinary updates.
+
+[D7](d7-flood/README.md) restored water and a falling roof on tick 299.
+The collapse left 2.37 m³ more water in the side gallery at tick 873.
+Keep tracking reload time separately. The A16 reload update took 25.23 ms.
+
+[D6](d6-roofs/README.md) matched the resident control at all 204 frames
+on each device. The first span resumed at 1.974 m. The second landed
+outside the active window and blocked the track on reentry.
+
+[D5](d5-saves/README.md) moved snapshot encoding and writes to one worker.
+All three devices recovered the last confirmed tick after an interrupted
+write. Keep the synchronous control and measure save latency separately
+from main-thread hit time.
+
+[D4](d4-aim/README.md) matched 12 hits, a miss and recovery on three
+devices. Synchronous saves took longer than the edit on all three.
 
 [D3](d3-prefetch/README.md) reduced travel update p95 in both run
 orders on all three devices. Keep directional prefetch in Deep Shift
 with a synchronous fallback. Budget one extra upload per idle frame.
-Measure the cost of the synchronous edit and save separately in D4.
 
 [D2](d2-stream/README.md) verified both seams in [Deep Shift](streamed-mine/README.md)
 after eviction and a process restart. Peak vertex buffer size fell 61.3%
@@ -229,6 +281,52 @@ coverage, structural support, motion and water.
   and failed comparisons before making a claim of novelty.
 
 ## Ideas to revisit
+
+**Coupled sand and rigid bodies.** [Newton](https://github.com/newton-physics/newton)
+shares scene and state definitions across solvers and can couple rigid
+bodies with implicit material point method (MPM) sand. Drop one beam into
+a bounded sand bed and compare a local MPM patch to the existing granular
+grid. Hold mass and impact speed fixed. Measure penetration, rebound,
+displaced mass, frame time, transfer cost and restart error. Keep this
+experiment separate from the Jolt server.
+
+[Newton requirements](https://github.com/newton-physics/newton#requirements)
+and [NVIDIA Warp](https://github.com/NVIDIA/warp) describe a Python
+interface and CPU execution on macOS. GPU experiments need a supported
+NVIDIA CUDA system. Start with a separate Python reference run reading
+the same initial conditions as Rust. Exchange sampled poses and sand
+heights in files. Check the chosen solver on CPU before planning a Mac
+comparison. If the results justify a runtime implementation, put the
+portable algorithm in `voxel-core` and expose the same operation through
+`voxel-gdext` for Godot. Keep Python and CUDA out of phone builds.
+
+Keep the rigid solver comparison independent of this experiment. First
+profile contact generation and solving separately from voxel edits. Only
+prototype a custom solver if one measured bottleneck warrants it. Test
+stack stability, friction, sleeping, replay and recovery against Jolt.
+
+**Portable rigid bodies.** Keep the [Oxijolt adapter](../rust/voxel-jolt/Cargo.toml)
+as the first place to try changes. Consider a small Jolt fork only for
+a measured limitation inside the solver that the adapter cannot address.
+Keep the patch isolated and rerun the same regression after each update.
+
+[Bullet 4](https://github.com/bulletphysics/bullet4#readme) is an early
+C++ alpha with multithreaded CPU and CUDA paths. Compare its CPU solver
+with Jolt using the same E4 convex bodies, time step, materials and initial
+velocities. Check build support on both platforms first. Record contact
+counts, step time, sleeping, memory and recovery. Inspect its separate
+[scene and state format](https://github.com/bulletphysics/bullet4/blob/main/docs/b4_file_format.md)
+for reusable ideas. Keep CUDA optional.
+
+**Rigid body performance.** Keep Oxijolt as the baseline. In the
+[RustyJolt data](https://github.com/kkuzar/RustyJolt/blob/master/oracle/speed/results/2026-12-24.csv),
+the median single-thread Ragdoll time relative to C++ with LTO was
+1.445 on x86-64 and 1.425 with Rust targeting x86-64-v3. On arm64 the
+ratios were 1.293 for Ragdoll and 1.000 for Cloth. The
+[allocation differences](https://github.com/kkuzar/RustyJolt/blob/master/BENCHMARKS.md)
+suggest measuring cache misses, contact counts and step time together.
+These are upstream results. Compare identical room collapses on our
+hardware before considering another backend.
 
 These are candidates for experiments. Preserve a
 rejected idea here when a different workload could change the decision.

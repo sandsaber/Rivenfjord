@@ -102,6 +102,93 @@ fn shares(bed: &[Bearing], at: Vector3f, fractions: &mut Vec<f64>) {
     }
 }
 
+/// A compression-only seat beneath one span. Area is in square metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Seat {
+    pub point: Vector3f,
+    pub area: f32,
+    pub capacity_pa: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanResponse {
+    /// Demands immediately before any seat fails.
+    pub forces_n: [f64; 2],
+    pub pressure_pa: [f64; 2],
+    pub overloaded: [bool; 2],
+    /// Signed longitudinal moment that the surviving point supports
+    /// cannot carry. Positive tips towards seat 1. No seat means free fall.
+    pub unbalanced_nm: f64,
+}
+
+/// Evaluate a simply supported span at the current load positions. Use the
+/// same compression solve as the structure, isolated from neighbouring spans
+/// sharing these piers. The host owns fracture, motion and subsequent edits.
+/// This longitudinal model excludes torsion and horizontal arch thrust.
+pub fn span_response(seats: [Seat; 2], loads: &[Load]) -> Result<SpanResponse, &'static str> {
+    if loads.len() > MAX_SUPPORT_NODES
+        || seats.iter().any(|b| {
+            !finite(b.point)
+                || !b.area.is_finite()
+                || b.area <= 0.
+                || !b.capacity_pa.is_finite()
+                || b.capacity_pa <= 0.
+        })
+    {
+        return Err("invalid span bearings");
+    }
+    let origin = seats[0].point;
+    let offset = |p: Vector3f| {
+        [
+            f64::from(p.x) - f64::from(origin.x),
+            f64::from(p.z) - f64::from(origin.z),
+        ]
+    };
+    let [dx, dz] = offset(seats[1].point);
+    let length = dx.hypot(dz);
+    if length <= 1e-6 {
+        return Err("coincident span bearings");
+    }
+    let mut total = Resultant::default();
+    let mut moment = 0.;
+    for &load in loads {
+        if !finite(load.point) || !load.kg.is_finite() || load.kg < 0. {
+            return Err("invalid span load");
+        }
+        let kg = f64::from(load.kg);
+        total.add(kg, load.point);
+        let [x, z] = offset(load.point);
+        moment += kg * 9.81 * (x * dx + z * dz) / length;
+    }
+    if total.mass <= 0. || total.mass > f64::from(f32::MAX) {
+        return Err("invalid span mass");
+    }
+    let bed = [0, 1].map(|i| Bearing {
+        support: i,
+        member: 2,
+        point: seats[i].point,
+        area: seats[i].area,
+    });
+    let mut fractions = Vec::with_capacity(2);
+    shares(&bed, total.load(origin).point, &mut fractions);
+    let weight = total.mass * 9.81;
+    let forces_n = [0, 1].map(|i| fractions[i] * weight);
+    let pressure_pa = [0, 1].map(|i| forces_n[i] / f64::from(seats[i].area));
+    let overloaded = [0, 1].map(|i| pressure_pa[i] > f64::from(seats[i].capacity_pa));
+    let unbalanced_nm = match overloaded {
+        [false, false] => moment - moment.clamp(0., length * weight),
+        [false, true] => moment,
+        [true, false] => moment - length * weight,
+        [true, true] => 0.,
+    };
+    Ok(SpanResponse {
+        forces_n,
+        pressure_pa,
+        overloaded,
+        unbalanced_nm,
+    })
+}
+
 /// Resolve imposed loads in stable leaf-to-root order. The returned loads
 /// exclude each member's own mass. Missing bearings transmit nothing.
 /// Cycles have no topological solution and return an error before publication.

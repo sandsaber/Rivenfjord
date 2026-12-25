@@ -9,6 +9,34 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[E4](e4-bridge/README.md) measures both reactions under a moving cart.
+A damaged seat carries 5 t and fails under 10 t. The comparison includes
+a field reload and a separate check across Godot versions.
+
+[E3](e3-contacts/README.md) cuts four contacts on Raven tower while
+keeping the posts. It compares all 209 authored links with local
+measurements and reloads the edited fields halfway through.
+
+[E2](e2-retry/README.md) compares a continuous fall with a process
+restart and three delayed or repeated hits on each device. It also
+checks a queued wall cut on the Jolt server.
+
+[E1](e1-support/README.md) traces support through the mine, castle and
+harbour town. It compares D10 and the shared Rust API on all three devices.
+[D10](d10-twin/README.md) checks two consecutive blockages and measures
+how much of the loaded terrain the host can retain across a reload.
+[D9](d9-drift/README.md) follows beams after the supporting posts break.
+It isolates their effect on water transfer by clearing the same saved jam.
+[D8](d8-timber/README.md) measures the effect of a timber jam on flow.
+The host restores the jam three ticks before pressure breaks the pins.
+[D7](d7-flood/README.md) measures the water diverted by a fallen
+roof and checks the first frame after a restart during flooding.
+[D6](d6-roofs/README.md) compares a continuous roof fall with a new
+process that resumes the same motion. The second span lands after its
+chunks leave memory. [D5](d5-saves/README.md) compares synchronous and background saves.
+The recovery test interrupts a write after one record and checks which
+cuts survive. [D4](d4-aim/README.md) checks player-directed cuts through rock and
+two chunk boundaries. It measures editing and saving separately.
 [D3](d3-prefetch/README.md) measures directional prefetch through turns,
 repeated cuts and restart. It includes the cost of preparing buffers
 between crossings. [D2](d2-stream/README.md) compares a fully loaded Rust mine with a

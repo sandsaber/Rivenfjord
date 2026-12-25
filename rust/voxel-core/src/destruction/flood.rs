@@ -123,6 +123,19 @@ pub fn grid_step(
     solve::<true, true>(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
 }
 
+/// Rebuild the uniform surface from an accepted state without integrating
+/// another tick. This uses exactly the same projection as the live solver.
+pub(super) fn project_surface(pitch: f32, water: &[i64], field: &[f32], surface: &mut [f32]) {
+    let area_ml = pitch * pitch * 1e6;
+    for (i, &ml) in water.iter().enumerate() {
+        let k = 4 * i;
+        let depth = ml as f32 / area_ml;
+        surface[k] = field[k].max(0.) + depth;
+        surface[k + 1] = depth;
+        surface[k + 2..k + 4].copy_from_slice(&field[k + 2..k + 4]);
+    }
+}
+
 /// Render the updated water without exporting per-face flow diagnostics.
 pub(super) fn grid_surface_step(
     width: usize,
@@ -410,14 +423,14 @@ fn solve<const FLUX: bool, const SURFACE: bool>(
         distribute(i, width, &mut next, &mut state, &mut flux);
     }
     if SURFACE {
-        for (i, &ml) in next.iter().enumerate() {
-            let k = 4 * i;
-            let depth = ml as f32 / area_ml;
-            let depth = pores_by_cell.map_or(depth, |p| height(depth, field[k + 1], p[i][0]));
-            surface[k] = field[k].max(0.) + depth;
-            surface[k + 1] = depth;
-            surface[k + 2] = state[k + 2];
-            surface[k + 3] = state[k + 3];
+        project_surface(pitch, &next, &state, &mut surface);
+        if let Some(pores) = pores_by_cell {
+            for (i, p) in pores.iter().enumerate() {
+                let k = 4 * i;
+                let depth = height(surface[k + 1], field[k + 1], p[0]);
+                surface[k] = field[k].max(0.) + depth;
+                surface[k + 1] = depth;
+            }
         }
     }
     Some((
@@ -662,7 +675,10 @@ pub fn couple_debris(
         let reduced = m * s[9] / (m + s[9]);
         let dx = field[4 * i + 2] - s[3];
         let dz = field[4 * i + 3] - s[5];
-        let drag = (0.5 * 1000. * 1.35 * s[8] * wet * dx.hypot(dz)).min(reduced / seconds);
+        // Platform hypotf can round differently on macOS and Android.
+        // Square in f64 and round once to keep the feedback field reproducible.
+        let speed = (f64::from(dx).powi(2) + f64::from(dz).powi(2)).sqrt() as f32;
+        let drag = (0.5 * 1000. * 1.35 * s[8] * wet * speed).min(reduced / seconds);
         f[0] = drag * dx;
         f[2] = drag * dz;
         f[1] = 9.81 * displaced - (3.5 * displaced).min(s[9] / seconds) * s[4];

@@ -25,8 +25,14 @@ fn decode(mut bytes: &[u8]) -> Option<Mine> {
 }
 
 pub fn load(dir: &Path) -> io::Result<Option<(Mine, usize)>> {
+    load_slots(dir, true)
+}
+
+// A valid world repeats its tick in every page. Read the newest candidate
+// first, preserving slot zero on ties. A bad hint cannot bypass validation.
+pub(super) fn load_slots(dir: &Path, newest_first: bool) -> io::Result<Option<(Mine, usize)>> {
     let mut found = false;
-    let mut best: Option<(Mine, usize)> = None;
+    let mut candidates = Vec::new();
     for slot in 0..2 {
         let path = dir.join(format!("shift.{slot}"));
         if !path.try_exists()? {
@@ -36,7 +42,30 @@ pub fn load(dir: &Path) -> io::Result<Option<(Mine, usize)>> {
         if fs::metadata(&path)?.len() > LIMIT {
             continue;
         }
-        if let Some(mine) = decode(&fs::read(path)?) {
+        let data = fs::read(path)?;
+        let tick = if newest_first {
+            let Some((size, rest)) = data.split_first_chunk::<4>() else {
+                continue;
+            };
+            let Some(tick) = rest
+                .get(..u32::from_le_bytes(*size) as usize)
+                .and_then(Mine::saved_page_tick)
+            else {
+                continue;
+            };
+            tick
+        } else {
+            0
+        };
+        candidates.push((tick, slot, data));
+    }
+    candidates.sort_by_key(|(tick, _, _)| std::cmp::Reverse(*tick));
+    let mut best: Option<(Mine, usize)> = None;
+    for (_, slot, bytes) in candidates {
+        if let Some(mine) = decode(&bytes) {
+            if newest_first {
+                return Ok(Some((mine, slot)));
+            }
             if best.as_ref().is_none_or(|(m, _)| m.tick() < mine.tick()) {
                 best = Some((mine, slot));
             }
@@ -52,16 +81,36 @@ pub fn save(dir: &Path, mine: &Mine, slot: usize) -> io::Result<()> {
     let parts = mine
         .snapshot()
         .ok_or_else(|| io::Error::other("invalid mine snapshot"))?;
+    write_parts(dir, slot, parts, false)
+}
+
+pub(super) fn write_parts(
+    dir: &Path,
+    slot: usize,
+    parts: Vec<Vec<u8>>,
+    interrupt: bool,
+) -> io::Result<()> {
     let tmp = dir.join("shift.tmp");
     let mut file = fs::File::create(&tmp)?;
     for id in ORDER {
         let bytes = &parts[id];
         file.write_all(&(bytes.len() as u32).to_le_bytes())?;
         file.write_all(bytes)?;
+        if interrupt {
+            // Isolated crash replay only. Keep the file open until the host
+            // captures the last visible frame and terminates the process.
+            file.sync_all()?;
+            fs::write(dir.join("partial"), b"first record")?;
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            return Err(io::Error::other("crash replay timed out"));
+        }
     }
     file.sync_all()?;
     drop(file);
-    fs::rename(tmp, dir.join(format!("shift.{slot}")))
+    fs::rename(tmp, dir.join(format!("shift.{slot}")))?;
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]
