@@ -47,6 +47,10 @@ wall with dense connectivity and two ways to split the removed material.
 after timber failure, gate movement and excavation.
 [C4 · Policy selection](c4-policy/README.md) tests a cost model on two
 held-out workloads against fixed policies and hindsight.
+[C5 · Rendered confirmation](c5-combined/README.md) compares four
+schedules through collapse, passage checks and mid-fall recovery.
+The [research note](c5-combined/findings.md) collects the evidence and
+limitations across C1–C5.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

@@ -100,6 +100,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [C2](c2-arch/README.md) | Trial | [Arch replay](../rust/demo/tools/member_cut.gd) combines a baked support graph, a profile cut and moving Jolt fragments. Keep the synchronous slice experimental. |
 | [C3](c3-sluice/README.md) | Trial | [Sluice](../rust/demo/tools/sluice_lab.gd) replays two gates and wet sediment. Retain dense stepping and compare field bits before relying on cross-device replay. |
 | [C4](c4-policy/README.md) | Trial | [Policy driver](../rust/demo/tools/policy_lab.gd) charges calibration and transitions separately. Keep fixed local updates. |
+| [C5](c5-combined/README.md) | Trial | [Rendered replay](../rust/demo/tools/combined_lab.gd) reconstructs the passage and support from RCG1 in another process. Keep the selector experimental. |
 
 ## Keeping the register current
 

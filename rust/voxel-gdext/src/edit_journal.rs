@@ -46,6 +46,32 @@ impl RivenEditJournalGD {
     }
 
     #[func]
+    fn coupled_passage(&self) -> PackedByteArray {
+        self.coupled
+            .as_ref()
+            .map(|w| PackedByteArray::from(w.passage().as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn coupled_checkpoint(&self) -> PackedByteArray {
+        self.coupled
+            .as_ref()
+            .map(|w| PackedByteArray::from(w.checkpoint().as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
+    fn coupled_restore(&mut self, data: PackedByteArray) -> i64 {
+        let Some(world) = World::restore(data.as_slice()) else {
+            return -1;
+        };
+        let tick = world.tick();
+        self.coupled = Some(world);
+        tick
+    }
+
+    #[func]
     fn coupled_face_update(
         &mut self,
         expected: i64,

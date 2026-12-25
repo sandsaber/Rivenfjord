@@ -81,6 +81,11 @@ func _ready() -> void:
 		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
 		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
 		"Coordinated reload preserves the reference field")
+	var resumed := RivenEditJournal.new()
+	_ok(resumed.coupled_restore(selector.coupled_checkpoint())==1
+		and resumed.coupled_passage().size()==20 and resumed.coupled_matches(other)
+		and resumed.coupled_restore(PackedByteArray())==-1 and resumed.coupled_matches(other),
+		"Coupled checkpoint reconstructs the passage and rejects a truncated replacement")
 	var patch_faces := selector.coupled_face_update(1,0,true)
 	_ok(patch_faces.get("count",0)==6 and patch_faces.blocks.size()==1
 		and other.coupled_faces_match(patch_faces.blocks[0]), "Initial publication emits all six faces")

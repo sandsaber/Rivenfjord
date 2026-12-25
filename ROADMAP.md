@@ -411,8 +411,10 @@ with either local policy. [C2](research/c2-arch/README.md) verified a
 stepped arch with seven moving fragments. [C3](research/c3-sluice/README.md)
 tracked erosion and a hydraulic restriction across a field reload.
 [C4](research/c4-policy/README.md) found no consistent advantage over
-fixed local updates. The [next study](research/PLAN.md#next-goal) adds
-falling structures and rendering.
+fixed local updates. [C5](research/c5-combined/README.md) tested falling
+structures, rendering and checkpoint recovery. Read the [combined
+findings](research/c5-combined/findings.md) before changing any defaults.
+The [next step](research/PLAN.md#next-goal) is a standalone host.
 
 <a id="r9--canonical-api-compatibility"></a>
 

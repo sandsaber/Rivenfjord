@@ -12,15 +12,21 @@ to run. The order below is a proposal. Public release remains on hold.
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
 | B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
-| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md) and [C4](c4-policy/README.md) measured, C5 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
+| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**C5 · Combined evaluation.** Repeat the fixed and adaptive comparisons
-with a falling tower and a mine collapse. Replay a mid-fall reload,
-a blocked opening and a second hit. Check the paper hypothesis against
-the full reference and the independent local baseline.
+**D1 · Independent host.** Open a small saved world in a standalone
+Rust application without Godot. Render it, cut a passage, update the
+collider and reload the result. Compare occupancy, geometry and the
+passage against the existing control before adding engine bindings.
+
+### Combined research results
+
+The [C1–C5 findings](c5-combined/findings.md) separate local work,
+shared tracking and the cost of choosing a policy. Keep the existing
+defaults. R&D 5 remains a separate branch.
 
 | Stage | Experiment | Decision |
 | --- | --- | --- |
@@ -28,7 +34,7 @@ the full reference and the independent local baseline.
 | [C2](c2-arch/README.md) | Cut through baked members with irregular blades. Compare a local split with a dense cut and a seeded Voronoi split. | The hybrid and dense partitions matched. Keep checking moving debris even after a clear sweep. |
 | [C3](c3-sluice/README.md) | Mix wet sand and gravel with water at a constriction. Break the plug, then reopen the drain. | The active schedule matched dense results. Trace the first Mac water discrepancy at tick 279 before claiming identical saves. |
 | [C4](c4-policy/README.md) | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Calibrating on a slab beat full scans but failed against both fixed local policies on the bridge and distributed edits. |
-| C5 | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | Report uncertainty, failures and crossover points for the [paper hypothesis](adaptive-grouping.md). Decide whether the evidence warrants a paper. |
+| [C5](c5-combined/README.md) | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | The primary comparison missed the adoption threshold. Retain the [negative result](c5-combined/findings.md) and test delayed readers separately. |
 
 The R&D 5 branch studies kernel costs separately. Keep its baseline
 independent until the same inputs can be replayed on both branches.
@@ -107,14 +113,14 @@ For current defaults and scene boundaries see the
 | [Underflow](mine-levels/README.md) | Three independent volumes and two waterfalls preserved all 100,800 L across a process restart. | [Rift](cave-water/README.md) derives volumes from geometry. Test sealed vents separately. |
 | [Mine contact restart](mine-rejoin/README.md) | Three live clients resumed a stone-on-timber collision with no missing ticks or duplicate cuts. | See B2 for eviction. A longer input log still needs a replay budget. |
 | [Rift eviction](rift-eviction/README.md) | Two process deaths, a delayed retry and a late join preserved all 361 authoritative states. | Bound catch-up work and test migration between independently loaded regions. |
-| Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
+| Paper | The [combined study](c5-combined/findings.md) separates locality from coordination. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
 
 The numbers identify research tracks. Track 2 includes the
 [haul road](mine-haul/README.md). Track 1 retains
-the structural work left after 11.3. Track 3 needs a combined workload
-before we can assess the paper hypothesis.
+the structural work left after 11.3. Track 3 records the combined
+workload and the limits of the paper hypothesis.
 
 The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions.
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
@@ -181,15 +187,13 @@ changing defaults.
 
 ### 3. Combined evaluation of shared change tracking
 
-Start with a common edit trace and region revisions. Keep separate rules
-for visual coverage, structural connectivity, rigid motion and hydraulic
-connectivity. A change to one does not prove a change to the others.
-
 The [first comparison](rd04-7-grouping/README.md) varied block count
-and spread. For the [paper experiment](adaptive-grouping.md), extend
-the same controls to Jolt, granular transport, longer quiet periods,
-edits during streaming and a fresh-process restart. Keep the cost
-of delayed readers separate from synchronous work.
+and spread. [C5](c5-combined/README.md) added a Jolt gate query, an
+adaptive policy, repeated repairs and independent process recovery.
+[C3](c3-sluice/README.md) measured wet sediment separately. A common
+workload with moving rigid debris, wet sediment, streaming edits and
+delayed readers remains open. Keep independent validity checks for
+coverage, structural support, motion and water.
 
 ### Parallel questions to retain
 
@@ -227,7 +231,7 @@ rejected idea here when a different workload could change the decision.
 | C | [Engine comparisons](../rust/docs/CPP_ENGINE_STUDY.md) and non-voxel approaches | Check previous work on contact filtering, sparse sharing, stress graphs and runtime mesh cutting before writing a paper. Retain negative results and require independent reproduction. |
 | D | [PurrHash extraction](PURRHASH.md) | Repeat cold and warm comparisons on a second project. Keep exact page comparison and benchmark the full operation before a crate or repository split. |
 
-The history task leaves the [Godot compatibility plan](../rust/docs/API_COMPATIBILITY_PLAN.md)
+The history migration left the [Godot compatibility plan](../rust/docs/API_COMPATIBILITY_PLAN.md)
 and the pinned upstream revision unchanged.
 
 ## Later integration

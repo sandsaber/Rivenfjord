@@ -166,3 +166,38 @@ fn transient_consumes_the_whole_transaction_across_the_retention_limit() {
         }
     }
 }
+
+#[test]
+fn durable_replay_preserves_falling_cells_water_and_passage_bits() {
+    let mut cells = vec![0; 4096];
+    for y in 0..9 {
+        cells[index(6, y, 5)] = 2;
+    }
+    cells[index(9, 4, 9)] = 5;
+    let mut first = World::new(16, 5, &cells).unwrap();
+    assert_eq!(first.passage()[0], 31);
+    assert_eq!(first.passage()[19], 16);
+    first
+        .step(0, &[(index(6, 0, 5) << 8) as i32], 8, false)
+        .unwrap();
+    let bytes = first.checkpoint();
+    let mut next = World::restore(&bytes).unwrap();
+    assert!(first.matches(&next));
+    assert_eq!(next.tick(), 1);
+    assert!(next.step(0, &[], 5, false).is_none());
+    for tick in 1..16 {
+        let a = first.step(tick, &[], 0, false).unwrap();
+        let b = next
+            .step(tick, &[], if tick % 2 == 0 { 5 } else { 8 }, false)
+            .unwrap();
+        assert_eq!(a[..9], b[..9]);
+        assert_eq!(first.passage(), next.passage());
+        assert!(first.matches(&next));
+    }
+    for i in [0, 4, 8, 12, 16, bytes.len() - 1] {
+        let mut bad = bytes.clone();
+        bad[i] ^= 0x80;
+        assert!(World::restore(&bad).is_none());
+        assert!(World::restore(&bytes[..i]).is_none());
+    }
+}

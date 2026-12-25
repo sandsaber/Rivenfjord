@@ -5,7 +5,7 @@ mod publication;
 pub use publication::FaceUpdate;
 
 use super::journal::{Change, Journal, FINISH, OCCUPANCY};
-use crate::destruction::{flood, surface};
+use crate::destruction::{archive, flood, surface};
 use crate::math::Vector3f;
 use std::time::Instant;
 
@@ -145,6 +145,51 @@ impl World {
         };
         w.rebuild();
         Some(w)
+    }
+
+    pub fn tick(&self) -> i64 {
+        self.tick
+    }
+
+    /// Four columns per depth slice, low five occupancy bits per column.
+    /// The host can replace a passage collider without inspecting rendered faces.
+    pub fn passage(&self) -> [u8; 20] {
+        std::array::from_fn(|i| {
+            let z = self.gate + i / 4;
+            let x = self.n / 2 - 2 + i % 4;
+            (self.columns[z * self.n + x] & 31) as u8
+        })
+    }
+
+    /// Synchronous grid replay only. Reconstruct support, movement and
+    /// apertures from material cells rather than saving derived caches.
+    pub fn checkpoint(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(26 + self.cells.len());
+        bytes.extend([self.n as u8, self.gate as u8]);
+        bytes.extend(self.tick.to_le_bytes());
+        for v in self.water {
+            bytes.extend(v.to_le_bytes());
+        }
+        bytes.extend(self.cells.iter().map(|&id| id as u8));
+        archive::pack(b"RCG1", &bytes)
+    }
+
+    pub fn restore(data: &[u8]) -> Option<Self> {
+        let bytes = archive::unpack(b"RCG1", data, 26 + 64 * 64 * 64).ok()?;
+        let (header, cells) = bytes.split_at_checked(26)?;
+        let read = |s: &[u8]| Some(i64::from_le_bytes(s.try_into().ok()?));
+        let tick = read(&header[2..10])?;
+        let water = [read(&header[10..18])?, read(&header[18..26])?];
+        if !(0..i64::MAX).contains(&tick)
+            || water.iter().any(|&v| v < 0)
+            || water[0].checked_add(water[1])? != INITIAL[0] + INITIAL[1]
+        {
+            return None;
+        }
+        let mut world = Self::new(header[0] as usize, header[1] as usize, cells)?;
+        world.tick = tick;
+        world.water = water;
+        Some(world)
     }
 
     fn rebuild(&mut self) {

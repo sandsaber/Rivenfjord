@@ -61,6 +61,13 @@ rule and input trace fixed when measuring coordination.
 
 ## Existing evidence
 
+The [C1–C5 research note](c5-combined/findings.md) records the current
+decision. The [rendered comparison](c5-combined/README.md) did not
+establish an additional end-to-end gain from shared tracking across
+the tested scenes and devices. Keep the hypothesis open for delayed
+readers and different publication costs.
+
+
 [C1](c1-mine/README.md) tested separate and fused readers of a temporary
 column list under identical hydraulic and support rules. Locality avoided
 155 page publications in both cases. The direction of the additional

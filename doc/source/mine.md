@@ -93,6 +93,25 @@ Use `grid_step` for face transfers and a render surface. In Godot, pass
 `true` as the second argument to `RivenMineLevels.advance` for the
 dense control.
 
+## Combined replay checkpoints
+
+The [C5 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/c5-combined/README.md)
+uses the synchronous [RivenEditJournal](api/class_reference.md#riveneditjournal)
+world. Call `coupled_checkpoint()` after a successful step. It returns an
+empty array without a world. Pass the bytes to `coupled_restore()` on a
+fresh journal. The result is the next expected tick. Invalid data returns
+-1 and leaves the existing world intact. The RCG1 payload contains the
+grid side, gate location, tick, both water volumes and the palette cells.
+It reconstructs derived state and starts without retained history. Rebuild
+the visible instances and passage collider on the host.
+
+`coupled_passage()` returns 20 bytes ordered by depth then X. Each byte
+holds the lowest five occupied heights of a column. The four central
+columns and five depth slices define the tested passage. This small
+collision query is independent of the visible face stream. These
+checkpoints are specific to the replay. Deep Shift and Rift keep their
+own formats.
+
 ## Rift
 
 Press **Space** at the starting view to drill the seam. Press **B** while
