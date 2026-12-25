@@ -2677,6 +2677,14 @@ refs and the evidence of this section are kept on this machine.
 asked for by a flag, as in both rounds; the render bench and the weak
 devices; and master was not merged.
 
+**Afterwards, by the owner's choice.** A workflow takes the directory of
+its session as its workspace, and the session that had made the clone had
+been opened in the old working copy, from which no workflow could reach the
+clone. So at 17:20 the two directories were renamed: the clone took the
+repository's name, and the copy from before the rewrite became
+`Rivenfjord-before-rewrite` beside it, its content untouched. What these
+notes call the clone is the repository as it is worked in now.
+
 **What round 3 starts from.** `master` is eight commits beyond what the
 branch holds — 180 files, 11 433 lines added and 299 removed, three of the
 files being ones the branch changed too since the merge: `research/PLAN.md`,
