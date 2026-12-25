@@ -413,7 +413,10 @@ tracked erosion and a hydraulic restriction across a field reload.
 [C4](research/c4-policy/README.md) found no consistent advantage over
 fixed local updates. [C5](research/c5-combined/README.md) tested falling
 structures, rendering and checkpoint recovery. Read the [combined
-findings](research/c5-combined/findings.md) before changing any defaults.
+findings](research/c5-combined/findings.md) for the limits of shared tracking.
+[C6](research/c6-rollout/README.md) enables bounded anchor repair on
+repeated queries and skips diagnostic work during normal mine ticks.
+The [register](research/ADOPTION.md) identifies which callers use each result.
 The [next step](research/PLAN.md#next-goal) is a standalone host.
 
 <a id="r9--canonical-api-compatibility"></a>

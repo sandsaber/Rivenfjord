@@ -120,7 +120,19 @@ pub fn grid_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<GridStep> {
-    solve::<false>(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
+    solve::<true, true>(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
+}
+
+/// Render the updated water without exporting per-face flow diagnostics.
+pub(super) fn grid_surface_step(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+) -> Option<GridStep> {
+    solve::<false, true>(width, pitch, water, field, seconds, None, None, None)
+        .map(|(step, _)| step)
 }
 
 /// Advance a uniform grid when the caller only needs the next simulation state.
@@ -132,7 +144,7 @@ pub fn grid_state_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<(Vec<i64>, Vec<f32>)> {
-    let (step, _) = solve::<true>(width, pitch, water, field, seconds, None, None, None)?;
+    let (step, _) = solve::<false, false>(width, pitch, water, field, seconds, None, None, None)?;
     Some((step.water, step.field))
 }
 
@@ -150,7 +162,7 @@ pub fn adaptive_grid_step(
     if detail.len() != water.len() || detail.iter().any(|&v| v > 2) {
         return None;
     }
-    solve::<false>(
+    solve::<true, true>(
         width,
         pitch,
         water,
@@ -192,7 +204,7 @@ pub(super) fn porous_routed(
     {
         return None;
     }
-    solve::<false>(
+    solve::<true, true>(
         width,
         pitch,
         water,
@@ -210,7 +222,7 @@ fn height(depth: f32, bed: f32, void: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn solve<const STATE_ONLY: bool>(
+fn solve<const FLUX: bool, const SURFACE: bool>(
     width: usize,
     pitch: f32,
     water: &[i64],
@@ -308,12 +320,8 @@ fn solve<const STATE_ONLY: bool>(
     };
     let mut state = field.to_vec();
     // Adaptive redistribution and the routed kernel both consume the flux array.
-    debug_assert!(!STATE_ONLY || (detail.is_none() && route.is_none()));
-    let mut flux = if STATE_ONLY {
-        Vec::new()
-    } else {
-        vec![0; 4 * n]
-    };
+    debug_assert!(FLUX || (detail.is_none() && route.is_none()));
+    let mut flux = if !FLUX { Vec::new() } else { vec![0; 4 * n] };
     for i in 0..n {
         let k = 4 * i;
         let coarse = !layout.is_empty() && layout[i] == 2;
@@ -381,7 +389,7 @@ fn solve<const STATE_ONLY: bool>(
                 next[j] += delta;
             }
             state[v] = velocity;
-            if !STATE_ONLY {
+            if FLUX {
                 flux[k + axis] = delta;
                 flux[v] = (delta as f64 * f64::from(pores / open)).round() as i64;
             }
@@ -401,7 +409,7 @@ fn solve<const STATE_ONLY: bool>(
     for i in blocks {
         distribute(i, width, &mut next, &mut state, &mut flux);
     }
-    if !STATE_ONLY {
+    if SURFACE {
         for (i, &ml) in next.iter().enumerate() {
             let k = 4 * i;
             let depth = ml as f32 / area_ml;

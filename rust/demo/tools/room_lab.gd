@@ -21,6 +21,7 @@ func _fork(mode: int) -> RivenVolume:
 	var v := bake.grid.fork_edit()
 	var ok := true
 	match mode:
+		0: ok = v.set_incremental_support(false)
 		1: ok = v.set_hierarchical_support(true)
 		2: ok = v.set_incremental_support(true)
 		3: ok = v.set_block_support(true)
@@ -91,6 +92,8 @@ func _sequence(mode: int, audit: bool) -> Array:
 					return []
 				if mode==1:
 					resumed.set_hierarchical_support(true)
+				else:
+					resumed.set_incremental_support(false)
 			elif i>2:
 				_pass(resumed,i,contacts,true)
 	# Withdraw all ground contacts without a brush. Warm the original

@@ -1066,20 +1066,38 @@ steps. A single native call can still exceed the budget. A staged batch
 enables all its prepared bodies together. A body
 the game frees on its own leaves its batch and the pool with it.
 
+### Use a baked room
+
+After `RivenHybridRoom.bake_bounds` succeeds, call `instance()` for a
+hybrid copy (mode 2). Intact members use the baked support graph.
+An interior cut expands the affected member. Mode 1 expands the whole
+room for comparison. Mode 0 follows authored seams. A regular mesh
+lacks this member description and uses the volume path below.
+
 ### Reuse anchor paths across edits
 
-For repeated cuts and repairs on a static object, call
-`volume.set_incremental_support(true)` on a prepared, idle `RivenVolume`.
-Check the return value. The method fails while a job is pending or the
-field is missing. It defaults to off. Pass `false` to discard the index.
+A new volume scans the whole field on its first anchored rebuild.
+Subsequent anchored passes use adaptive support on grids of up to
+524,288 samples, including padding. The first sparse pass builds an
+index below one third occupancy. A dense pass delays indexing until
+occupancy falls below one quarter. Terrain contact, largest-island
+retention, zero fragment budget or removing all anchors resets this
+automatic choice. A large grid keeps full scans.
 
-The first anchored rebuild stores one byte per grid sample, including
+For a fixed policy, call `volume.set_incremental_support(true)` on a
+prepared, idle `RivenVolume`. This builds the index on the first
+eligible pass regardless of density. Pass `false` to pin full scans
+and discard the index. Check the return value. The method fails
+while a job is pending or the field is missing.
+
+The index stores one byte per grid sample, including
 air, plus page and queue overhead. Later rebuilds follow the paths that
 lost support and test new connections. Changed anchor boxes or faces
 force a fresh index. Large cuts can cost more than a full scan.
 Moving fragments that keep the largest component and objects with
 terrain contact use the existing full scan. Saves omit the index.
-Enable it again on a newly loaded volume.
+A newly loaded delta starts with the automatic policy. Reapply
+explicit overrides after loading.
 
 After a support pass, `stats().support_ns` includes fragment extraction.
 For the incremental path, `support_bytes` gives the logical index size
@@ -1108,7 +1126,7 @@ repair. The full scan does not collect flip or detachment counts.
 For an object that needs a fresh compound collider after each edit,
 call `volume.set_block_support(true)` on the idle prepared volume.
 Check its return value. This selects an experimental alternative to
-incremental or adaptive support. The default stays unchanged. After
+incremental or adaptive support. After
 loading a delta, enable the mode again.
 
 The next support pass partitions occupied cells into disjoint boxes.

@@ -35,8 +35,8 @@ impl RivenEditJournalGD {
         &mut self,
         expected: i64,
         edits: PackedInt32Array,
-        arm: i32,
-        reload: bool,
+        #[opt(default = 5)] arm: i32,
+        #[opt(default = false)] reload: bool,
     ) -> PackedInt64Array {
         self.coupled
             .as_mut()

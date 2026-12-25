@@ -28,7 +28,7 @@ impl RivenWetDeckGD {
         wet: bool,
         support: i32,
         braced: bool,
-        active: bool,
+        #[opt(default = false)] active: bool,
     ) -> bool {
         if self.busy {
             return false;

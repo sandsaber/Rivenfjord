@@ -6,6 +6,10 @@ enables it. **Option** requires a caller to choose it. **Trial** runs in a
 controlled workload. **Evidence** records a method or decision. Keep these
 scopes separate when estimating the cost of a new project.
 
+[C6](c6-rollout/README.md) revisited the 67 earlier entries on master.
+Use this register for current defaults. The original reports describe
+the build each experiment measured.
+
 The [experiment log](README.md) retains measurements. The [earlier inventory](rd04-rollout/earlier.md)
 covers memory and fallbacks. [Stage A](stage-a/README.md) tests the new
 transfers. The [plan](PLAN.md) tracks experiments still worth running.
@@ -14,8 +18,8 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 
 | Study | Scope | Consumer and decision |
 | --- | --- | --- |
-| [1](rd01-support/README.md) | Option | [Volume](../rust/voxel-core/src/destruction/volume.rs) can repair anchor paths. Use a full scan for wide cuts without repeated queries. |
-| [1.1](rd01-1-adaptive/README.md) | Option | [Incremental support](../rust/voxel-core/src/destruction/support/incremental.rs) can switch strategies. Retest on independent structures before automatic use. |
+| [1](rd01-support/README.md) | Default | [Volume](../rust/voxel-core/src/destruction/volume.rs) defers the index until a repeated anchored pass. Explicit modes still override it. |
+| [1.1](rd01-1-adaptive/README.md) | Default | [Adaptive support](../rust/voxel-core/src/destruction/support/incremental.rs) bounds repair on repeated queries up to 524,288 samples. Dense grids and broad edits use full scans. |
 | [1.2](rd01-2-projection/README.md) | Default | [TileProjector](../rust/voxel-core/src/destruction/source.rs) reuses geometric hits while keeping per-face attributes. |
 | [1.3](rd01-3-surface/README.md) | Default | [Vertical rays](../rust/voxel-core/src/destruction/source/bvh.rs) use a bounded XZ index for overlapping shells. Keep the tree fallback. |
 | [1.4](rd01-4-blocks/README.md) | Option | [Shared boxes](../rust/voxel-core/src/destruction/support/blocks.rs) suit repeated exact collision and support queries. Coarse boxes cannot prove connectivity. |
@@ -79,11 +83,11 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [Model checks](rd04-models/README.md) | Evidence | [Counterexamples](../rust/voxel-core/tests/edit_models.rs) distinguish dirty faces, geometry, attachment and load. |
 | [4.3](rd04-3-selection/README.md) | Default | [Palette grids](../rust/voxel-core/src/edition/selection.rs) use a batch-size rule. Fitted selectors remain optional. |
 | [Rollout](rd04-rollout/README.md) | Evidence | [Combined checks](../rust/demo/tools/rollout_lab.gd) cover those four defaults. Retain the scalar override given S26 p95. |
-| [4.3a](rd04-3a-hybrid/README.md) | Trial | [Hybrid room](../rust/voxel-core/src/destruction/hybrid.rs) needs live bearing changes coupled to motion. |
-| [4.4](rd04-4-deck/README.md) | Trial | [Wet deck](../rust/voxel-core/src/destruction/wet_deck.rs) couples deposits, timber and discharge. Keep dense stepping for this load. |
+| [4.3a](rd04-3a-hybrid/README.md) | Default | [Baked rooms](../rust/voxel-gdext/src/hybrid.rs) use a hybrid instance when the caller omits the mode. Only a baked member can take this path. |
+| [4.4](rd04-4-deck/README.md) | Default | [Wet deck](../rust/voxel-gdext/src/wet_deck.rs) selects dense wet stepping unless the caller requests active cells. |
 | [4.5](rd04-5-dispatch/README.md) | Option | [Dispatch](../rust/voxel-core/src/destruction/deck_dispatch.rs) keeps small synchronous work on CPU. Compare independent resident regions. |
 | [4.6](rd04-6-recovery/README.md) | Trial | [Recovery](../rust/demo/tools/recovery_lab.gd) covers a fall and late observers. Repeat with contact and player input. |
-| [4.7](rd04-7-grouping/README.md) | Trial | [Grid comparison](../rust/demo/tools/grouping_trace.gd) favours independent readers over history for synchronous batches. |
+| [4.7](rd04-7-grouping/README.md) | Default | [Coupled step](../rust/voxel-gdext/src/edit_journal.rs) uses independent local readers for synchronous batches. Keep the journal for lagging consumers. |
 | [4.7a](rd04-7a-transient/README.md) | Trial | [Transient updates](../rust/voxel-core/src/edition/grouping.rs) save retained history. Measure lagging consumers separately. |
 | [4.7b](rd04-7b-faces/README.md) | Trial | [Face uploads](../rust/demo/tools/face_lab.gd) saved bytes. Separate range count, draw cost and mobile image differences. |
 | [Review](rd04-results/README.md) | Evidence | [CSV checks](rd04-results/check.py) reproduce the 24 combined comparisons. No candidate passed every timing criterion. |
@@ -96,11 +100,12 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [B1](cave-water/README.md) | Scene | [Rift](../rust/demo/mine/cave.gd) pages dense rock and Jolt shapes over a persistent hydraulic graph. The B2 server drops its entire region when viewers leave. |
 | [B2](rift-eviction/README.md) | Trial | [Native Rift authority](../rust/voxel-jolt/src/bin/rift_server/main.rs) resumes from two committed cuts and catches up after eviction. Keep arbitrary commands, WAN transport and unbounded replay separate. |
 | [B3](mine-haul/README.md) | Scene | [Haul Road](../rust/demo/mine/haul.gd) sweeps a loaded cart against a gate and a falling span. Keep route choice and lamp shadows in the demo. |
-| [C1](c1-mine/README.md) | Trial | [Mine edits](../rust/voxel-core/src/destruction/mine.rs) can replay the same cuts with separate or fused consumers. Keep the direct dig path for play. |
+| [C1](c1-mine/README.md) | Default | [Mine edits](../rust/voxel-core/src/destruction/mine.rs) update the page halo, opened bed and affected spans directly. Separate and fused loops remain controls. |
 | [C2](c2-arch/README.md) | Trial | [Arch replay](../rust/demo/tools/member_cut.gd) combines a baked support graph, a profile cut and moving Jolt fragments. Keep the synchronous slice experimental. |
 | [C3](c3-sluice/README.md) | Trial | [Sluice](../rust/demo/tools/sluice_lab.gd) replays two gates and wet sediment. Retain dense stepping and compare field bits before relying on cross-device replay. |
 | [C4](c4-policy/README.md) | Trial | [Policy driver](../rust/demo/tools/policy_lab.gd) charges calibration and transitions separately. Keep fixed local updates. |
 | [C5](c5-combined/README.md) | Trial | [Rendered replay](../rust/demo/tools/combined_lab.gd) reconstructs the passage and support from RCG1 in another process. Keep the selector experimental. |
+| [C6](c6-rollout/README.md) | Scene | [Deep Shift and Haul Road](../rust/demo/mine/shift.gd) request roof events and surface data. Audit scenes retain full diagnostics. |
 
 ## Keeping the register current
 

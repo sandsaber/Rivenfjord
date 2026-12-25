@@ -103,7 +103,7 @@ func _replay(policy: int, film: bool) -> bool:
 			if BRUSHES.has(step):
 				var brush: Array = BRUSHES[step]
 				var now := Time.get_ticks_usec()
-				count = mine.dig_tracked(brush[0],brush[1],policy)
+				count = mine.dig(brush[0],brush[1]) if policy<0 else mine.dig_tracked(brush[0],brush[1],policy)
 				edit = Time.get_ticks_usec()-now
 				mask = mine.dirty_pages()
 				now = Time.get_ticks_usec()

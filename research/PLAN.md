@@ -12,7 +12,7 @@ to run. The order below is a proposal. Public release remains on hold.
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
 | B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
-| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
+| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
@@ -25,8 +25,8 @@ passage against the existing control before adding engine bindings.
 ### Combined research results
 
 The [C1–C5 findings](c5-combined/findings.md) separate local work,
-shared tracking and the cost of choosing a policy. Keep the existing
-defaults. R&D 5 remains a separate branch.
+shared tracking and the cost of choosing a policy. [C6](c6-rollout/README.md)
+uses local updates and leaves the shared selector experimental. R&D 5 remains a separate branch.
 
 | Stage | Experiment | Decision |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ defaults. R&D 5 remains a separate branch.
 | [C3](c3-sluice/README.md) | Mix wet sand and gravel with water at a constriction. Break the plug, then reopen the drain. | The active schedule matched dense results. Trace the first Mac water discrepancy at tick 279 before claiming identical saves. |
 | [C4](c4-policy/README.md) | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Calibrating on a slab beat full scans but failed against both fixed local policies on the bridge and distributed edits. |
 | [C5](c5-combined/README.md) | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | The primary comparison missed the adoption threshold. Retain the [negative result](c5-combined/findings.md) and test delayed readers separately. |
+| [C6](c6-rollout/README.md) | Compare engine defaults with the previous build on a hollow tower and flooded mine. | Reuse anchor paths on repeated sparse queries. Skip unused mine diagnostics. Keep explicit controls for baked rooms, wet decks and synchronous updates. |
 
 The R&D 5 branch studies kernel costs separately. Keep its baseline
 independent until the same inputs can be replayed on both branches.

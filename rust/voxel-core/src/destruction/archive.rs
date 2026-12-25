@@ -246,7 +246,7 @@ impl Volume {
             offset,
             size,
             fragment,
-            block_support: false,
+            support_mode: super::volume::SupportMode::Fresh,
             simplify_cuts: false,
             mode,
             dirty: Default::default(),

@@ -80,7 +80,17 @@ separate passes over changed columns (1) and a single pass (2).
 It returns the removed voxel count or -1 on invalid input. The caller
 must rebuild dirty pages before testing the new passage. Keep advancing
 water and released spans even when no brush changed the bed. The
-interactive scene still calls `dig`.
+interactive scene calls `dig` and checks only the roof spans whose
+posts intersect the removed cells. Several cuts before a tick accumulate.
+
+Deep Shift and Haul Road call `advance_play(expected)` at 30 Hz.
+It returns six integers in order. The first two give the new tick
+and cumulative removed count. Each roof contributes its release tick
+(zero while supported) and height in millimetres. Read the updated
+surface with `water_surface()`. Use `advance(expected)` on a tick that
+needs the full 14 values, including flux, fingerprints and regional
+volumes. Both calls advance the same clock, so calling either again
+with the same expected tick returns an empty array.
 
 **Underflow.** [`RivenMineLevels`](api/class_reference.md#rivenminelevels)
 holds three independent grids at fixed elevations. The last layer of
@@ -97,7 +107,12 @@ dense control.
 
 The [C5 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/c5-combined/README.md)
 uses the synchronous [RivenEditJournal](api/class_reference.md#riveneditjournal)
-world. Call `coupled_checkpoint()` after a successful step. It returns an
+world. `coupled_step(expected, edits)` uses independent local readers
+(arm 5) with reload disabled. Pass an explicit arm and reload flag
+for a controlled replay. `RivenWetDeck.configure` defaults to dense
+stepping when the last argument is omitted.
+
+Call `coupled_checkpoint()` after a successful step. It returns an
 empty array without a world. Pass the bytes to `coupled_restore()` on a
 fresh journal. The result is the next expected tick. Invalid data returns
 -1 and leaves the existing world intact. The RCG1 payload contains the

@@ -17,6 +17,7 @@ var shots := 0
 
 
 func _ready() -> void:
+	report_flow = true
 	set_process_input(false)
 	_begin.call_deferred()
 

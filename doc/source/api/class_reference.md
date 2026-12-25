@@ -169,6 +169,7 @@ Streams mine chunks and restores cuts, roof motion and water from a common check
 **Methods**
 
 - `advance(expected: int) -> PackedInt64Array`
+- `advance_play(expected: int) -> PackedInt64Array`
 - `claim_page(id: int, ticket: int) -> bool`
 - `dig(lo: Vector3i, hi: Vector3i) -> int`
 - `dig_tracked(lo: Vector3i, hi: Vector3i, policy: int) -> int`

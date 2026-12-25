@@ -284,7 +284,7 @@ impl Mine {
                     None => {
                         self.invalidate_page(column);
                         self.open_bed(column);
-                        self.pending_support = 0b11;
+                        self.check_post(column);
                     }
                     Some(MineUpdate::Full) => (),
                     Some(_) => changes.push(column),
@@ -400,7 +400,44 @@ impl Mine {
         (3200 - 9810 * dt * dt / 1800).max(0)
     }
 
+    /// Advance the playable mine and return tick, removed count and both
+    /// roof release times and heights. The surface remains available.
+    pub fn advance_play(&mut self, expected: u32) -> Option<[i64; 6]> {
+        self.integrate(expected, false).map(|(events, _)| events)
+    }
+
+    /// Include flux, fingerprints and regional volumes for audit replays.
     pub fn advance(&mut self, expected: u32) -> Option<Vec<i64>> {
+        let (events, flux) = self.integrate(expected, true)?;
+        let mut volumes = [0i64; 4];
+        for (i, &ml) in self.water.iter().enumerate() {
+            let z = i / WIDTH;
+            volumes[if i % WIDTH >= 16 {
+                3
+            } else if z < 48 {
+                0
+            } else if z < 80 {
+                1
+            } else {
+                2
+            }] += ml;
+        }
+        let signed: i64 = (0..WIDTH).map(|x| flux[4 * (47 * WIDTH + x) + 1]).sum();
+        let bypass: i64 = (36..44).map(|z| flux[4 * (z * WIDTH + 15)]).sum();
+        let h = |v: &[u8]| (fingerprint(v) & 0xffff_ffff) as i64;
+        let mut result = Vec::with_capacity(14);
+        result.extend(events);
+        result.extend([
+            signed,
+            bypass,
+            h(bytemuck::cast_slice(&self.water)),
+            h(bytemuck::cast_slice(&self.field)),
+        ]);
+        result.extend(volumes);
+        Some(result)
+    }
+
+    fn integrate(&mut self, expected: u32, diagnostics: bool) -> Option<([i64; 6], Vec<i64>)> {
         if self.tick != expected {
             return None;
         }
@@ -419,45 +456,27 @@ impl Mine {
                 }
             }
         }
-        let next = flood::grid_step(WIDTH, STEP, &self.water, &self.field, 1. / 30.)?;
+        let solve = if diagnostics {
+            flood::grid_step
+        } else {
+            flood::grid_surface_step
+        };
+        let next = solve(WIDTH, STEP, &self.water, &self.field, 1. / 30.)?;
         self.water = next.water;
         self.field = next.field;
         self.surface = next.surface;
         if self.water.iter().sum::<i64>() != TOTAL {
             return None;
         }
-        let mut volumes = [0i64; 4];
-        for (i, &ml) in self.water.iter().enumerate() {
-            let z = i / WIDTH;
-            volumes[if i % WIDTH >= 16 {
-                3
-            } else if z < 48 {
-                0
-            } else if z < 80 {
-                1
-            } else {
-                2
-            }] += ml;
-        }
-        let signed: i64 = (0..WIDTH)
-            .map(|x| next.flux[4 * (47 * WIDTH + x) + 1])
-            .sum();
-        let bypass: i64 = (36..44).map(|z| next.flux[4 * (z * WIDTH + 15)]).sum();
-        let h = |v: &[u8]| (fingerprint(v) & 0xffff_ffff) as i64;
-        let mut result = vec![
+        let events = [
             self.tick as i64,
             self.cuts.iter().map(|p| p.len() as i64).sum(),
             self.released[0].into(),
             self.height(0),
             self.released[1].into(),
             self.height(1),
-            signed,
-            bypass,
-            h(bytemuck::cast_slice(&self.water)),
-            h(bytemuck::cast_slice(&self.field)),
         ];
-        result.extend(volumes);
-        Some(result)
+        Some((events, next.flux))
     }
 
     /// The common header binds all pages, including unchanged pages, to
@@ -646,4 +665,26 @@ impl Drop for Mine {
             let _ = worker.thread.join();
         }
     }
+}
+
+#[test]
+fn direct_cuts_accumulate_only_touched_spans() {
+    let mut mine = Mine::default();
+    mine.focus(48, false).unwrap();
+    assert_eq!(mine.dig([4, 1, 31], [10, 8, 33]), None);
+    assert_eq!(mine.pending_support, 0);
+    mine.focus(48, true).unwrap();
+    mine.dig([6, 1, 22], [10, 7, 24]).unwrap();
+    assert_eq!(mine.pending_support, 0);
+    for x in [3, 11] {
+        assert_eq!(mine.dig([x, 4, 47], [x + 2, 5, 49]), Some(4));
+        assert_eq!(mine.pending_support, 1);
+    }
+    mine.dig([3, 1, 79], [5, 9, 81]).unwrap();
+    assert_eq!(mine.pending_support, 3);
+    assert!(mine.advance_play(1).is_none());
+    assert_eq!(mine.advance_play(0).unwrap()[2], 1);
+    assert_eq!(mine.dig([3, 1, 79], [5, 9, 81]), Some(0));
+    assert_eq!(mine.pending_support, 0);
+    assert_eq!(mine.advance(1).unwrap().len(), 14);
 }

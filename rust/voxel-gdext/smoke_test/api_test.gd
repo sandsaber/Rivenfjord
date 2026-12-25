@@ -37,7 +37,7 @@ func _ready() -> void:
 	var template := RivenHybridRoom.new()
 	var room_bounds := PackedInt32Array([0,0,0,1,2,1, 2,0,0,3,2,1, 0,0,2,1,2,3, 2,0,2,3,2,3, 0,2,0,3,3,3])
 	_ok(template.bake_bounds(room_bounds)>0, "Bake the four supports and deck")
-	var assembly := template.instance(2)
+	var assembly := template.instance()
 	var cut := assembly.change(0,PackedInt32Array([1,0,0,0,1,1,1]))
 	var newer := assembly.change(1,PackedInt32Array([0,1]))
 	_ok(cut[3]==16 and newer[2]==1 and not assembly.accept(cut[0]) and assembly.accept(newer[0])
@@ -78,7 +78,7 @@ func _ready() -> void:
 	var other := RivenEditJournal.new()
 	_ok(selector.coupled_reset(16, 5, cells) and other.coupled_reset(16, 5, cells)
 		and selector.coupled_step(0, PackedInt32Array([1]), 7, true).size() == 19
-		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
+		and other.coupled_step(0, PackedInt32Array()).size() == 19
 		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
 		"Coordinated reload preserves the reference field")
 	var resumed := RivenEditJournal.new()
@@ -176,7 +176,8 @@ func _ready() -> void:
 		and levels.advance(2).size()==12, "Stacked water survives an invalid restore")
 	var mine := RivenMineStream.new()
 	_ok(mine.focus(32,false).size()==3 and mine.page(4).size()==5832
-		and mine.advance(0).size()==14 and mine.restore(mine.snapshot())==1,
+		and mine.advance(0).size()==14 and mine.restore(mine.snapshot())==1
+		and mine.advance_play(1).size()==6 and mine.advance_play(1).is_empty(),
 		"Mine terrain, water and damage resume at the same tick")
 	_ok(mine.dig_tracked(Vector3i(6,1,31),Vector3i(10,7,33),3)==-1
 		and mine.focus(32,false).size()==3

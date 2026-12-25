@@ -106,6 +106,15 @@ impl RivenMineStreamGD {
     }
 
     #[func]
+    fn advance_play(&mut self, expected: i64) -> PackedInt64Array {
+        u32::try_from(expected)
+            .ok()
+            .and_then(|v| self.mine.advance_play(v))
+            .map(|r| PackedInt64Array::from(r.as_slice()))
+            .unwrap_or_default()
+    }
+
+    #[func]
     fn water_surface(&self) -> PackedFloat32Array {
         PackedFloat32Array::from(self.mine.surface())
     }

@@ -71,6 +71,8 @@ falling roof. [C1](../../research/c1-mine/README.md) verifies matching
 terrain, clearance and water when a support breaks above a moving flow.
 The [combined C1–C5 report](../../research/c5-combined/findings.md)
 covers the cut arch, sediment, policy selection and rendered replays.
+[C6](../../research/c6-rollout/README.md) checks automatic anchor repair
+and playable mine updates against the previous engine build.
 The [research plan](../../research/PLAN.md#next-goal) tracks remaining work.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

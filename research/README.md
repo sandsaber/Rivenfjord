@@ -51,6 +51,8 @@ held-out workloads against fixed policies and hindsight.
 schedules through collapse, passage checks and mid-fall recovery.
 The [research note](c5-combined/findings.md) collects the evidence and
 limitations across C1–C5.
+[C6 · Engine defaults](c6-rollout/README.md) compares repeated tower
+edits and 480 mine ticks against the previous engine build.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
