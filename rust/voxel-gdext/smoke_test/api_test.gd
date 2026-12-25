@@ -173,6 +173,12 @@ func _ready() -> void:
 	_ok(mine.focus(32,false).size()==3 and mine.page(4).size()==5832
 		and mine.advance(0).size()==14 and mine.restore(mine.snapshot())==1,
 		"Mine terrain, water and damage resume at the same tick")
+	_ok(mine.dig_tracked(Vector3i(6,1,31),Vector3i(10,7,33),3)==-1
+		and mine.focus(32,false).size()==3
+		and mine.dig_tracked(Vector3i(6,1,31),Vector3i(10,7,33),2)==48
+		and mine.dig_tracked(Vector3i(6,1,31),Vector3i(10,7,33),1)==0
+		and mine.dig_tracked(Vector3i(6,1,22),Vector3i(10,7,24),0)==48,
+		"Mine update policies share the same edit state")
 	var wet_deck := RivenWetDeck.new()
 	_ok(wet_deck.save_field().is_empty() and wet_deck.load_field(PackedByteArray()) == -1,
 		"a wet deck needs a configured template for recovery")

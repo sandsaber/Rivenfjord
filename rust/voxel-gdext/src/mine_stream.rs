@@ -1,6 +1,6 @@
 //! Synchronous resident-set requests. Only owned bytes cross the host boundary.
 use godot::prelude::*;
-use voxel_core::destruction::mine::Mine;
+use voxel_core::destruction::mine::{Mine, MineUpdate};
 
 #[derive(GodotClass)]
 #[class(base=RefCounted,init,rename=RivenMineStream)]
@@ -79,6 +79,21 @@ impl RivenMineStreamGD {
     fn dig(&mut self, lo: Vector3i, hi: Vector3i) -> i32 {
         let point = |v: Vector3i| [v.x as usize, v.y as usize, v.z as usize];
         self.mine.dig(point(lo), point(hi)).map_or(-1, |v| v as i32)
+    }
+
+    /// 0 rebuilds all resident pages, 1 runs separate readers, 2 fuses them.
+    #[func]
+    fn dig_tracked(&mut self, lo: Vector3i, hi: Vector3i, policy: i32) -> i32 {
+        let policy = match policy {
+            0 => MineUpdate::Full,
+            1 => MineUpdate::Independent,
+            2 => MineUpdate::Shared,
+            _ => return -1,
+        };
+        let point = |v: Vector3i| [v.x as usize, v.y as usize, v.z as usize];
+        self.mine
+            .dig_tracked(point(lo), point(hi), policy)
+            .map_or(-1, |v| v as i32)
     }
 
     #[func]

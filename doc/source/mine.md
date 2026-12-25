@@ -74,6 +74,14 @@ On Galaxy A16, [warming shapes and reusing scenery](https://github.com/sandsaber
 cut mean main-thread work at crossings from 13.64 to 8.05 ms.
 The route's p95 frame interval barely changed, from 33.55 to 33.43 ms.
 
+The [C1 replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/c1-mine/README.md)
+uses `dig_tracked(lo, hi, policy)` to compare a full rebuild (0),
+separate passes over changed columns (1) and a single pass (2).
+It returns the removed voxel count or -1 on invalid input. The caller
+must rebuild dirty pages before testing the new passage. Keep advancing
+water and released spans even when no brush changed the bed. The
+interactive scene still calls `dig`.
+
 **Underflow.** [`RivenMineLevels`](api/class_reference.md#rivenminelevels)
 holds three independent grids at fixed elevations. The last layer of
 rock seals each opening. The save includes water between floors, so a

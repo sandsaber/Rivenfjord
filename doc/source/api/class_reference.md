@@ -171,6 +171,7 @@ Streams mine chunks and restores cuts, roof motion and water from a common check
 - `advance(expected: int) -> PackedInt64Array`
 - `claim_page(id: int, ticket: int) -> bool`
 - `dig(lo: Vector3i, hi: Vector3i) -> int`
+- `dig_tracked(lo: Vector3i, hi: Vector3i, policy: int) -> int`
 - `dirty_pages() -> int`
 - `focus(z: int, all: bool) -> PackedInt32Array`
 - `page(id: int) -> PackedByteArray`

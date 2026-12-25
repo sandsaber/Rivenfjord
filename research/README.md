@@ -38,6 +38,9 @@ controller and a late observer. A second stop tests an unacknowledged
 plug before the controller drills again.
 [B3 · Haul Road](mine-haul/README.md) tests the miner, cart, gate
 and headlamp on the same streaming route with and without a roof fall.
+[C1 · Flooded gallery](c1-mine/README.md) compares full, independent and
+shared updates across a wet collapse. The water and Jolt probes agreed
+on all three devices.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

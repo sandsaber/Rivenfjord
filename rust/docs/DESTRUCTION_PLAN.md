@@ -67,7 +67,9 @@ reconnecting clients. [B1](../../research/cave-water/README.md) derives cavities
 editable rock and streams dense pages. [B2](../../research/rift-eviction/README.md)
 recovered the Jolt world through eviction and two process deaths. [B3](../../research/mine-haul/README.md)
 checks a walking miner and a loaded cart against a moving gate and a
-falling roof. The [research plan](../../research/PLAN.md#next-goal)
+falling roof. [C1](../../research/c1-mine/README.md) verifies matching
+terrain, clearance and water when a support breaks above a moving flow.
+The [research plan](../../research/PLAN.md#next-goal)
 tracks the remaining work.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

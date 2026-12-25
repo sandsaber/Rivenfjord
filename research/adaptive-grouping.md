@@ -61,6 +61,13 @@ rule and input trace fixed when measuring coordination.
 
 ## Existing evidence
 
+[C1](c1-mine/README.md) tested separate and fused readers of a temporary
+column list under identical hydraulic and support rules. Locality avoided
+155 page publications in both cases. The direction of the additional
+dispatch saving changed with order on each device. Keep the distinction
+between local recomputation and coordination in future experiments.
+
+
 [Shared convex blocks](rd01-4-blocks/README.md) sped up one combined
 operation with little change to total cost. [Group motion](rd02-2-groups/README.md)
 tests the same risk for GPU debris. [Mine routes](rd03-mine/README.md)

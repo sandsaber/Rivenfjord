@@ -406,8 +406,9 @@ irregular fragments after unloading and reloading the region.
 [Haul Road](research/mine-haul/README.md) isolated animation, cart
 motion, the gate, lamp shadows and the collapse on a straight track.
 Use it as a control for a blocked junction with a working bypass.
-The [next study](research/PLAN.md#next-goal) compares coordinated
-and independent updates on the same edits.
+[C1](research/c1-mine/README.md) cut page rebuilds from 176 to 21
+with either local policy. The [next study](research/PLAN.md#next-goal)
+tests irregular cuts through a baked member.
 
 <a id="r9--canonical-api-compatibility"></a>
 
