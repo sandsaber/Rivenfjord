@@ -12,20 +12,19 @@ to run. The order below is a proposal. Public release remains on hold.
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
 | B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
-| C · Combined research | [C1 measured](c1-mine/README.md), C2 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
+| C · Combined research | [C1](c1-mine/README.md) and [C2](c2-arch/README.md) measured, C3 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**C2 · Cut a baked member.** Compare an irregular blade and a seeded
-Voronoi fracture against dense references. Check the surviving load
-path, fragment mass and inertia, then restore and repeat. Keep the
-[hybrid doorway](rd04-3a-hybrid/README.md) as the earlier control.
+**C3 · Sediment and water.** Break a mixed sand and gravel plug in a
+constriction. Compare water arrival, granular displacement, erosion,
+conservation and recovery after the drain reopens.
 
 | Stage | Experiment | Decision |
 | --- | --- | --- |
 | [C1](c1-mine/README.md) | Three update policies for the same support cuts, collapse and lake breach | Both local policies rebuilt 21 pages versus 176. The isolated dispatch timings do not establish a winner. |
-| C2 | Cut through baked members with irregular blades. Compare a local split with a dense cut and a seeded Voronoi split. | Check new contact patches, load paths, detached mass and inertia before and after reload. |
+| [C2](c2-arch/README.md) | Cut through baked members with irregular blades. Compare a local split with a dense cut and a seeded Voronoi split. | The hybrid and dense partitions matched. Keep checking moving debris even after a clear sweep. |
 | C3 | Mix wet sand and gravel with water at a constriction. Break the plug, then reopen the drain. | Track solid and liquid inventories, arrival times, erosion and order dependence. |
 | C4 | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Train on separate traces. Charge switching, compare with fixed choices and a hindsight baseline on held-out traces. |
 | C5 | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | Report uncertainty, failures and crossover points for the [paper hypothesis](adaptive-grouping.md). Decide whether the evidence warrants a paper. |

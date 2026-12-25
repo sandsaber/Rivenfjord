@@ -407,8 +407,9 @@ irregular fragments after unloading and reloading the region.
 motion, the gate, lamp shadows and the collapse on a straight track.
 Use it as a control for a blocked junction with a working bypass.
 [C1](research/c1-mine/README.md) cut page rebuilds from 176 to 21
-with either local policy. The [next study](research/PLAN.md#next-goal)
-tests irregular cuts through a baked member.
+with either local policy. [C2](research/c2-arch/README.md) verified a
+stepped arch with seven moving fragments. The [next study](research/PLAN.md#next-goal)
+tests wet sand and gravel at a constriction.
 
 <a id="r9--canonical-api-compatibility"></a>
 
