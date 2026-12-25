@@ -33,11 +33,11 @@ one machine and what the paging costs on the emulated weak machine, a
 committed records, and fifteen
 [hypotheses](rd05-new-math/README.md#hypotheses) after a skeptical
 screening. At the opening nothing was prototyped and no default changed;
-after the [first round](rd05-new-math/5.1-measure.md) the metric is built,
-and the first prototype — the [column of the Fjord](rd05-new-math/5.2-fjord-column.md) —
-was measured in one A/B of two of its three arms, taken out of the tree and
-dropped by the confirmer before the round's rule was applied to it; the
-hypothesis itself is not re-judged, and no default changed.
+after the [first round](rd05-new-math/5.1-measure.md) the metric is built;
+in the [second round](rd05-new-math/5.2-fjord-column.md#round-2) the
+[column of the Fjord](rd05-new-math/5.2-fjord-column.md) was kept beside
+the engine's own arm by the rule of the round, and so were the
+[transition passes](rd05-new-math/5.3-transitions.md): two defaults changed.
 
 [Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
 
@@ -94,7 +94,7 @@ hypothesis itself is not re-judged, and no default changed.
 | [R&D 4.7a · Transient updates](rd04-7a-transient/README.md) | A single pass avoided retained history. No rendered scene passed the gate against independent readers. | Profile instance publication before changing the default. |
 | [R&D 4.7b · Face buffers](rd04-7b-faces/README.md) | Dense slots and merged ranges reduced submitted bytes. All three paths passed GPU readback. | Keep the renderer opt-in and measure fragmentation separately from payload size. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
-| [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and again after the first round — the second by the scenario's word, with no log kept. On the emulated weak machine the arrival calms in 100.6–117 ms with no frame over 25 ms, loading 1 104 blocks and building 432 meshes, and the pool's one thread is inside a task for 43.1–59.8 % of that time; whether the rest is room is not shown. Of fifteen hypotheses the screening kept one, reworked thirteen and dropped one. The first prototype, the Fjord column on lanes, came 40.0 % under its scalar control in one A/B — the engine's own arm is absent from that A/B by the record and present in the files on disk — and was taken out of the tree and dropped by the confirmer before the round's rule was applied to it. None of the round's measured numbers matches a file on the machine. | No default changes, and no candidate has been judged by the frozen endpoint. Decide which hypothesis comes next; before one is judged, the base needs the generator's row measured by the rule, the value of the acceptance threshold, the engine's own arm in the A/B and the raw outputs of the scenario; what the worker's thread does outside its tasks on K, and whether the scope's one CPU leaves it room, is still to be timed. |
+| [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and at the end of each round — after the first round by the scenario's word, with no log kept, and the same word for the second. In the second round master was merged, and two changes were kept as defaults. The [column of the Fjord](rd05-new-math/5.2-fjord-column.md) on lanes came 44.7 % under the engine's own arm in one binary (A 30.386 → C 16.790 µs a block) and was kept by the rule of the round — the threshold passed by the scenario's word, its value in no record; on the emulated weak machine a load then costs the worker 26.5–29.9 % less a block in all twelve pairs of run and phase, the teleport calms a frame sooner, the arrival and the step back as before. The [transition passes](rd05-new-math/5.3-transitions.md): a return before the passes of a block without a regular mesh and one line of `#[inline]`, kept by no rule the facts name; the price of the hint on a block of uniform faces fell from 13.887 to 3.602 µs, and the whole measured gain is the `#[inline]`'s. Measured only where there are no passages. | Two defaults changed: the lanes and the return are in the tree and on `origin`. Decide which hypothesis comes next; before one is judged, the threshold needs a value, E1's first term a run on the tree of a candidate, and the column a measurement on the blocks the mine's passages cross. The passes' before and after were two sessions, and the regular kernel's guards did not run after its machine code changed. Not measured: ARM, Apple Silicon and WASM, Bit8 and Bit64, the return's own gain. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a
