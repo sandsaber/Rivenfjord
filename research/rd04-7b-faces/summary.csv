@@ -1,0 +1,13 @@
+device,scene,arm,full_us,candidate_us,gain_pct,min_pct,max_pct,wins,p95_regression_pct,opening_regression_pct,timing_pass,image_pass,passed
+Mac,castle,P,196762.5,196768.5,0.055,-0.636,0.581,9,0.347,0.285,False,True,False
+Mac,castle,H,196762.5,196758.0,-0.01,-0.575,0.769,6,0.183,2.087,False,True,False
+Mac,mine,P,197583.0,197625.0,-0.016,-0.389,0.182,6,-1.645,-0.107,False,True,False
+Mac,mine,H,197583.0,197569.5,-0.028,-0.312,0.164,3,-0.365,-0.075,False,True,False
+A16,castle,P,649526.5,609815.0,4.081,-21.681,13.416,9,-7.902,-1.345,False,True,False
+A16,castle,H,649526.5,588076.0,4.105,-12.359,15.596,11,-7.17,1.076,False,True,False
+A16,mine,P,452164.0,452652.0,-0.497,-1.37,21.419,4,-4.483,-0.075,False,False,False
+A16,mine,H,452164.0,452113.0,0.012,-16.707,22.593,6,-3.601,-0.985,False,False,False
+S26,castle,P,195286.5,197766.0,-1.968,-8.55,3.781,4,10.646,0.588,False,True,False
+S26,castle,H,195286.5,197809.0,-3.164,-5.006,0.761,2,7.776,-0.011,False,True,False
+S26,mine,P,193618.0,193634.0,0.044,-3.881,3.817,6,0.405,2.366,False,False,False
+S26,mine,H,193618.0,193343.0,-0.035,-4.033,3.243,6,0.279,2.586,False,False,False

@@ -30,6 +30,10 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.6](rd04-6-recovery/README.md) | The restarted deck matched uninterrupted motion, water and grains. Range updates reduced observer payload by about 39%. | Test contact caches, late players with control and packet loss. |
 | [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
 | [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
+| [R&D 4.7b](rd04-7b-faces/README.md) | Partial publication reduced castle payload by 78.9% and mine payload by 70.0%. The adaptive path missed the A16 elapsed gate. | Separate range count, record count and draw cost before tuning the threshold. |
+| [Deep Shift](streamed-mine/README.md) | Local process recovery reproduced the resident world with four to six live chunks and two falling spans. | See the [prefetch timings](mine-prefetch/README.md). |
+| [Mine prefetch](mine-prefetch/README.md) | Preparing the next band cut main-thread work at crossings. A16 interval p95 stayed near 33.5 ms. | See [chunk activation](mine-activation/README.md). |
+| [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | Measure presented frames on A16 and limit unused warmups. |
 | [R&D 5](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and again after the first round — the second by the scenario's word, with no log kept. The [metric](rd05-new-math/5.1-measure.md) times a block with transition faces, a task on the worker and the blocks of a phase: on the emulated weak machine the arrival loads 1 104 blocks in 100.6–117 ms, and the pool's one thread is inside a task for 43.1–59.8 % of that time. The [survey](rd05-new-math/README.md#survey) and fifteen screened [hypotheses](rd05-new-math/README.md#hypotheses) are written down; the first prototype, the [column of the Fjord](rd05-new-math/5.2-fjord-column.md), came 40.0 % under its scalar control in one A/B and was taken out of the tree and dropped by the confirmer before the round's rule was applied to it. | Which hypothesis is prototyped next is not decided. The endpoint is frozen for a round in its form only and has judged no candidate: the base lacks the generator's row measured by the rule, the threshold has no value, and the engine's arm is missing from the recorded A/B. No measured number of the round matches a file on the machine. Nothing ran on a real weak device, and what the worker's thread does outside its tasks on K — and whether it has room there — is not timed. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
@@ -39,11 +43,11 @@ The [engine rollout](rd04-rollout/README.md) records new defaults and exclusions
 Keep a reference mode for each path. The [model controls](rd04-models/README.md)
 show why each consumer needs its own inputs. Keep the
 [PurrHash extraction proposal and benchmarks](PURRHASH.md) separate.
-For 4.7b, measure how much time goes into emitting, copying and
-publishing face instances. Reuse the [4.7a scenes](rd04-7a-transient/README.md).
-Compare full publication, changed ranges and a whole-buffer fallback.
-Hold tracking fixed. Include remapping, buffer growth and fragmentation.
-Check matching faces, materials, restored state and water balance.
+The [R&D 4 review](rd04-results/README.md) closes the scheduled grid
+comparisons. The [streamed mine](#2-a-changing-mine-across-streamed-blocks)
+now has a local recovery baseline. Keep independent tracking and
+partial publication separately switchable. Reserve R&D 5 for a measured
+limit in that workload.
 
 ### 1. Structural failure beyond the last support
 
@@ -55,18 +59,30 @@ general rigid ownership after internal splits, and a live server restart.
 
 ### 2. A changing mine across streamed blocks
 
-1. Replay the same pick stroke inside a block and across a boundary.
-   Follow the edit through meshing, collision, support and passability.
-   Record the time until a player and a loaded cart can use the opening.
-2. Mine around a pillar, then remove it. Compare roof loss, drill a
-   bypass around rubble and check the upper gallery stays separate until
-   the final layer breaks. Derive water connections from edited rock.
-   The current water grid represents one surface per column.
-3. Save during a second collapse with water in flight. Unload the area,
-   restart and rejoin. Compare viable routes, water in every reservoir,
-   blocked drains, object ownership and damage with an uninterrupted run.
-4. Add the miner, cart, headlamp shadows and moving machinery one at a
-   time. Measure setup and frame tails separately on all three devices.
+[Deep Shift](streamed-mine/README.md) compared inside and cross-boundary
+cuts, route clearance, two roof failures and a flooded bypass. It restored
+the world after both a partial write and a published save. All three
+devices matched the resident control through tick 1,800.
+
+[Prefetch](mine-prefetch/README.md) repeated the route in both orders
+and rejected a detached neighbour after a seam edit. The measurements
+separate main-thread staging, scenery and terrain work. They still group
+the cost of activating meshes, colliders and lights.
+
+[Activation probes](mine-activation/README.md) isolated Jolt shape
+attachment as the largest cost. The playable scene now warms one shape
+at a time and reuses static scenery on return visits.
+
+1. Measure actual presentation times and physics callbacks during a
+   sustained first-person walk on A16. Compare an idle view, movement
+   inside one band and repeated crossings. Count unused warmups and
+   measure retained memory before increasing either cache.
+2. Connect stacked galleries only after breaking the floor. Keep the
+   upper level dry until the opening warrants flow between levels.
+3. Restart during rigid contact and rejoin from another client. Check
+   ownership, routes, damage and water after unloading the region.
+4. Add a moving miner, loaded cart, lamp shadows and machinery one at
+   a time. Compare setup and frame tails on all three devices.
 
 ### 3. Combined evaluation of shared change tracking
 

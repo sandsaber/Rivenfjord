@@ -42,9 +42,11 @@ scene. [4.6](rd04-6-recovery/README.md) recovered the same scene
 mid-fall. [4.7](rd04-7-grouping/README.md) tested the combined
 [paper hypothesis](adaptive-grouping.md) in a bounded grid replay.
 [4.7a](rd04-7a-transient/README.md) tested transient dispatch.
-Profile face publication next.
-The small Rust checks are complete. The numbered trials below remain open
-unless marked measured.
+[4.7b](rd04-7b-faces/README.md) measured partial face publication
+and checked the live GPU prefix after every update.
+All scheduled trials are measured. The [series review](rd04-results/README.md)
+separates changes to defaults from experimental results and untested
+workloads. The remaining sections record the study design and follow-ups.
 
 ## Stages
 
@@ -67,7 +69,7 @@ unless marked measured.
 | [4.6 · measured](rd04-6-recovery/README.md) | Does the coupled scene survive a mid-fall restart and late subscription? | All 408 remaining ticks and all 300 subscriber views matched per device. Test active Jolt contacts and streamed regions separately. |
 | [4.7 · measured](rd04-7-grouping/README.md) | Does shared tracking improve the whole workload? | No scene met the gate on any device. Keep independent dispatch in the synchronous experiment. |
 | [4.7a · measured](rd04-7a-transient/README.md) | Does a transient change set beat independent readers? | No scene reached the rendered gate. Keep the journal available to delayed readers. |
-| 4.7b · proposed | How much does full publication cost for a small edit? | Profile the face buffer, then compare changed ranges with full submission under the same tracking policy. |
+| [4.7b · measured](rd04-7b-faces/README.md) | How much does full publication cost for a small edit? | Changed ranges cut submitted bytes by 78.9% in the castle and 70.0% in the mine. Check frame cost, extra cache capacity and output stability separately. |
 
 ## Adaptive selection in 4.3
 
@@ -197,4 +199,4 @@ follow-up for every excluded or pending path.
    against the baseline. Enable each path where the benefit survives.
    Record regressions and keep the original path elsewhere.
 
-This stage changes engine defaults. Public release remains on hold.
+The rollout changed the defaults listed in the [series review](rd04-results/README.md). Public release remains on hold.

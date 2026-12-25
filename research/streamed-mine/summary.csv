@@ -1,0 +1,7 @@
+device,mode,setup_us,peak_pages,loaded,evicted,rebuilds,interval_p50_us,interval_p95_us,interval_max_us,work_p95_us,loading_samples,loading_mean_us,other_mean_us,loading_over_10ms,other_over_10ms
+Mac,resident,27954,16,16,0,40,8318.5,8835,19447,2277,0,,8125,0,9
+Mac,stream,14721,6,44,38,68,8340.0,8747,16098,3305,19,8459,8277,1,1
+A16,resident,112671,16,16,0,40,22295.5,33485,37259,10469,0,,22333,0,298
+A16,stream,187279,6,44,38,68,22265.5,33548,35093,18011,19,25197,22012,19,280
+S26,resident,26861,16,16,0,40,8343.0,8821,15462,4541,0,,8416,0,6
+S26,stream,77017,6,44,38,68,8349.5,12260,17498,9576,19,12760,8425,16,10

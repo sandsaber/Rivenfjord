@@ -1365,6 +1365,11 @@
    "reason": "Experimental baked room contacts with local voxel cuts and publication tickets."
   },
   {
+   "name": "RivenMineStream",
+   "source_path": "rust/voxel-gdext/src/mine_stream.rs",
+   "reason": "Streamed mine edits, roof supports, hydraulic state and checkpoint validation."
+  },
+  {
    "name": "RivenWetDeck",
    "source_path": "rust/voxel-gdext/src/wet_deck.rs",
    "reason": "Experimental timber fracture, sediment and water exchange in a bounded channel."

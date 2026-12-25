@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -81,6 +81,9 @@ func _ready() -> void:
 		and other.coupled_step(0, PackedInt32Array(), 0, false).size() == 19
 		and selector.coupled_matches(other) and selector.coupled_instances().size() == 96,
 		"Coordinated reload preserves the reference field")
+	var patch_faces := selector.coupled_face_update(1,0,true)
+	_ok(patch_faces.get("count",0)==6 and patch_faces.blocks.size()==1
+		and other.coupled_faces_match(patch_faces.blocks[0]), "Initial publication emits all six faces")
 	var one_step := selector.coupled_step(1,PackedInt32Array([0]),8,false)
 	_ok(one_step.size()==19 and one_step[12]==0 and selector.coupled_instances().is_empty()
 		and other.coupled_step(1,PackedInt32Array([0]),0,false).size()==19
@@ -156,6 +159,10 @@ func _ready() -> void:
 		"Pedestrian heads for the assigned destination")
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
+	var mine := RivenMineStream.new()
+	_ok(mine.focus(32,false).size()==3 and mine.page(4).size()==5832
+		and mine.advance(0).size()==14 and mine.restore(mine.snapshot())==1,
+		"Mine terrain, water and damage resume at the same tick")
 	var wet_deck := RivenWetDeck.new()
 	_ok(wet_deck.save_field().is_empty() and wet_deck.load_field(PackedByteArray()) == -1,
 		"a wet deck needs a configured template for recovery")

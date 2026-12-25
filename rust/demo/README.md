@@ -106,6 +106,46 @@ use `python3 scripts/physics/transient_lab.py "$(mktemp -d)/MacTiming"`.
 Both timing processes run independent, retained and transient readers.
 A separate invocation with `--film` captures the three policies.
 
+For the [4.7b buffer comparison](../../research/rd04-7b-faces/README.md),
+use `python3 scripts/physics/face_lab.py "$(mktemp -d)/MacTiming"`
+on a hardware renderer. The lab checks the actual GPU prefix against
+a dense reference before timing. Use `--film` in a fresh directory
+for the full, partial and adaptive captures.
+
+### Deep Shift
+
+Run `bash demo/start.sh res://mine/shift.tscn` from `rust/`. This separate
+[streamed mine](../../research/streamed-mine/README.md) starts between two
+gold walls. Aim low and strike through both layers to open a water route.
+Turn around and follow the track to cut the timber posts under the stone
+spans. Open the gold side walls for a way around each blockage.
+
+Walk with WASD, look with the mouse and strike with left click or E.
+On touch screens drag on the left to walk, drag on the right to look
+and tap the lower right to strike. The mine saves every five simulated
+seconds. F5 saves immediately and Escape saves before leaving. Returning
+restores the world and starts the player on the entrance track. Closing
+the window also saves the world.
+
+The playable scene [prepares the next band](../../research/mine-prefetch/README.md)
+as you move. A late or invalid chunk loads synchronously. To compare both
+policies in alternating order, run
+`python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming" --prefetch`
+from `rust/`. Use `--walk` alone in a fresh directory to check the
+player route and a stale neighbour after a seam edit.
+
+The [activation comparison](../../research/mine-activation/README.md)
+uses `--activation` in place of `--prefetch`. Both versions prepare the
+next band. The playable version also warms Jolt shapes in an isolated
+space, retains up to four scenery groups and checks the last two shapes
+for exact reuse. The walk test checks the floor before and after each
+transition.
+
+The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
+profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`
+after building the extension. It deliberately kills two test processes
+to check both sides of checkpoint publication.
+
 ### Wet deck recovery
 
 The [recovery lab](../../research/rd04-6-recovery/README.md) interrupts

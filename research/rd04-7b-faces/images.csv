@@ -1,0 +1,13 @@
+device,scene,arm,identical,different,changed_pixels,max_delta,indices
+Mac,castle,P,72,0,0,0,
+Mac,castle,H,72,0,0,0,
+Mac,mine,P,72,0,0,0,
+Mac,mine,H,72,0,0,0,
+A16,castle,P,72,0,0,0,
+A16,castle,H,72,0,0,0,
+A16,mine,P,69,3,400,13,108 116 133
+A16,mine,H,69,3,400,13,108 116 133
+S26,castle,P,72,0,0,0,
+S26,castle,H,72,0,0,0,
+S26,mine,P,70,2,67,4,107 116
+S26,mine,H,70,2,67,4,107 116

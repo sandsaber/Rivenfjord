@@ -6,6 +6,16 @@ question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
 and build products stay local.
 
+The [R&D 4 results](rd04-results/README.md) include a reproducible check
+of the final comparisons and a list of changes to engine defaults.
+
+[Deep Shift](streamed-mine/README.md) follows the mine from a reservoir
+breach through two collapses, terrain eviction and process recovery.
+The [prefetch test](mine-prefetch/README.md) times the same route with
+one Rust worker and up to two detached chunks.
+The [activation study](mine-activation/README.md) separates the cost of
+terrain shapes, static fixtures and lights as each chunk enters the scene.
+
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 
@@ -51,7 +61,7 @@ hypothesis itself is not re-judged, and no default changed.
 | [R&D 2.1 · Real-time debris budgets](rd02-1-realtime/README.md) | At 30 Hz all three devices ran 180 steps in 1.50 s. Each recovered from a 100 ms stall. | Choose detail before each burst. Test grouped motion and overlapping impacts next. |
 | [R&D 2.2 · Shared motion](rd02-2-groups/README.md) | Body updates fell by 36%. Frame time did not improve consistently. | Keep grouping experimental and test 6,912 pieces in the city on A16. |
 | [R&D 2.3 · Local debris in a shared city](rd02-3-city/README.md) | All 261 world snapshots matched with and without effects in the timing pair. A16 reached 29.16 ms p95 during the collapse. | Keep effects local. Investigate Android setup time before enabling them by default. |
-| [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | Test streamed terrain and real flow next. |
+| [R&D 3 · Crossing mine passages](rd03-mine/README.md) | Filtering cuts per block sped up carving 6.9–8.7×. Saved edits preserved both the blockage and the bypass. | See the [streamed flooding experiment](streamed-mine/README.md). |
 | [Character animation · Harbour square](harbour-walk/README.md) | With 100 walkers A16 averaged 53.3 FPS. Mac and S26 Ultra stayed near 120 FPS. The terrain reported no new meshes. | Measure navigation and avoidance separately. |
 | [Navigation · Harbour crossing](harbour-routes/README.md) | Of 100 residents, 39 switched from the central passage to a bypass. Last arrival rose from 17 to 29 seconds. | Test congestion costs and a second closure. |
 | [Congestion and prediction](harbour-flow/README.md) | With 100 residents, the last arrival after collapse fell from 29 to 18 seconds. Four separate doorway tests took one step longer. | Keep direct routing available and measure who takes the detours. |
@@ -82,6 +92,7 @@ hypothesis itself is not re-judged, and no default changed.
 | [R&D 4.6 · Mine recovery](rd04-6-recovery/README.md) | A new process restored 12 falling pieces and replayed six field inputs. The observer matched the reference on all 300 ticks. | Use a full snapshot for this small field. Test recovery during contact separately. |
 | [R&D 4.7 · Combined updates](rd04-7-grouping/README.md) | Independent local updates reduced CPU time. Sharing the retained journal missed the end-to-end gate on all three devices. | Repeat with continuous motion. |
 | [R&D 4.7a · Transient updates](rd04-7a-transient/README.md) | A single pass avoided retained history. No rendered scene passed the gate against independent readers. | Profile instance publication before changing the default. |
+| [R&D 4.7b · Face buffers](rd04-7b-faces/README.md) | Dense slots and merged ranges reduced submitted bytes. All three paths passed GPU readback. | Keep the renderer opt-in and measure fragmentation separately from payload size. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
 | [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and again after the first round — the second by the scenario's word, with no log kept. On the emulated weak machine the arrival calms in 100.6–117 ms with no frame over 25 ms, loading 1 104 blocks and building 432 meshes, and the pool's one thread is inside a task for 43.1–59.8 % of that time; whether the rest is room is not shown. Of fifteen hypotheses the screening kept one, reworked thirteen and dropped one. The first prototype, the Fjord column on lanes, came 40.0 % under its scalar control in one A/B — the engine's own arm is absent from that A/B by the record and present in the files on disk — and was taken out of the tree and dropped by the confirmer before the round's rule was applied to it. None of the round's measured numbers matches a file on the machine. | No default changes, and no candidate has been judged by the frozen endpoint. Decide which hypothesis comes next; before one is judged, the base needs the generator's row measured by the rule, the value of the acceptance threshold, the engine's own arm in the A/B and the raw outputs of the scenario; what the worker's thread does outside its tasks on K, and whether the scope's one CPU leaves it room, is still to be timed. |
 

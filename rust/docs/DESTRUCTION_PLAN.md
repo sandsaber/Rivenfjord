@@ -43,8 +43,16 @@ coupled a timber deck, grains and water in a local test.
 after process termination. The [combined grid test](../../research/rd04-7-grouping/README.md)
 kept independent tracking. [4.7a](../../research/rd04-7a-transient/README.md)
 tested a transient alternative with the same grid and draw path.
-Continuous rigid motion in the combined
-experiment and streamed mine recovery remain open.
+[4.7b](../../research/rd04-7b-faces/README.md) reused the grid and
+tested incremental MultiMesh publication on the three devices.
+[Deep Shift](../../research/streamed-mine/README.md) restored streamed
+terrain, two guided spans and a live water field after process loss.
+The [prefetch run](../../research/mine-prefetch/README.md) reduced work
+at chunk boundaries and retained synchronous fallback.
+[Chunk activation](../../research/mine-activation/README.md) warms shapes
+in a separate physics space and reuses stationary scenery. A16 display
+pacing still needs a first-person test. Continuous rigid
+motion in the combined experiment and live server rejoin remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

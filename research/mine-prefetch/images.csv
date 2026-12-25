@@ -1,0 +1,4 @@
+device,identical,mean_rgb_error,worst_mean_rgb_error,worst_frame
+Mac,14,0.0227,0.16403,20
+A16,14,0.04172,0.20446,234
+S26,14,0.04401,0.21824,235
