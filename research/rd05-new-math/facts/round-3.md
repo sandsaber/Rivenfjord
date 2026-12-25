@@ -134,3 +134,45 @@ env XDG_DATA_HOME=<a private data folder> timeout 240 systemd-run --user --scope
 draft, `:1596-1600`); a session is three runs of one binary for the
 target rows and two for the control rows (`:2426-2427`), and the number
 the rule reads is the median over the runs, per id (`:1608-1612`).
+
+## Base of round 3 — block_task_bench, filter `halo`, three runs (medians)
+
+_Recorded 2026-12-25 19:04:56 from the output of the commands._
+
+- block_task/single/sphere_16_halo: 29.607 µs (медиана 3 прогонов; последний: 29.695 µs — 29.820 µs — 29.987 µs)
+- block_task/single/sphere_16_halo_lod_hint: 33.710 µs (медиана 3 прогонов; последний: 33.494 µs — 33.710 µs — 33.974 µs)
+- block_task/single/sphere_r12_halo: 20.420 µs (медиана 3 прогонов; последний: 20.287 µs — 20.358 µs — 20.451 µs)
+- block_task/single/sphere_r12_halo_lod_hint: 31.754 µs (медиана 3 прогонов; последний: 31.708 µs — 31.754 µs — 31.798 µs)
+- block_task/single/fjord_16_halo: 20.090 µs (медиана 3 прогонов; последний: 19.800 µs — 19.827 µs — 19.858 µs)
+- block_task/single/fjord_16_halo_lod_hint: 26.634 µs (медиана 3 прогонов; последний: 26.347 µs — 26.387 µs — 26.442 µs)
+- block_task/single/fjord_16_dense_halo: 10.032 µs (медиана 3 прогонов; последний: 10.031 µs — 10.037 µs — 10.044 µs)
+- block_task/single/fjord_16_dense_halo_lod_hint: 9.972 µs (медиана 3 прогонов; последний: 10.024 µs — 10.028 µs — 10.031 µs)
+
+## Base of round 3 — streams_bench, filter `block_codec`, two runs (the control)
+
+_Recorded 2026-12-25 19:04:56 from the output of the commands._
+
+- streams/block_codec/serialize_compress_lz4: 4.893 µs (медиана 2 прогонов; последний: 4.8922 µs — 4.8990 µs — 4.9074 µs)
+- streams/block_codec/decompress_deserialize_lz4: 1.041 µs (медиана 2 прогонов; последний: 1.0349 µs — 1.0352 µs — 1.0355 µs)
+
+## The library of the probe — база круга 3
+
+_Recorded 2026-12-25 19:07:14 from the output of the commands._
+
+Built from 69cb0ed5a852969c9abd0caadb92aed1efc996a0, with the working tree as it stood when the build began.
+
+## Master merged again, at the owner's request
+
+_Recorded 2026-12-25 19:07:26 from the output of the commands._
+
+Commits of master that were waiting:
+8685a24 18:53 Reuse anchor paths on repeated cuts and skip unused mine diagnostics
+5f07dce 18:19 Verify coupled updates across collapse, checkpoint recovery and rendered passage checks
+
+Outcome: 2 коммитов master ждут: рабочее дерево нечистое. HEAD after it: 69cb0ed5.
+
+## Where the rows above come from
+
+_Recorded 2026-12-25 19:08:53 from the output of the commands._
+
+The sections before this note, when there are any, were written on the tree before master was merged the second time, at the owner's request. The base of the round is measured again after that merge, below.
