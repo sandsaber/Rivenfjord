@@ -1,7 +1,8 @@
 # R&D 5 · More voxels a frame on a weak machine
 
 Opening record of 2026-12-25 on `poc_new_math_formula`, revised after its
-first and second rounds. What stood at the opening: a base that passed the
+first and second rounds, and read a second time after the synchronisation
+that followed the rewrite of the history. What stood at the opening: a base that passed the
 check with three optional steps skipped, what one block of each kind of work
 costs on this machine and what the paging costs on the emulated weak machine
 K, a survey written from the code and the committed records, and fifteen
@@ -56,28 +57,41 @@ In short:
   without a regular mesh, with one line of `#[inline]` (`f7d7d55d…`).
   **Two defaults changed:** how a block of the Fjord is filled, and the
   mesher's path on a block with an empty regular mesh.
-- **Measured by the rule of the round — once.** One A/B in one binary:
-  A 30.386 → C 16.790 µs a block, −44.7 %. The threshold is passed by the
-  facts' word; its value is still in no record.
-- **Measured, by no rule the facts name.** The probe of K, three runs
-  before and after the column: a load 26.5–29.9 % cheaper a block in all
-  twelve pairs of run and phase, a frame off the teleport and none
-  elsewhere, `mesh_usec` higher in eleven of the twelve. The bench before
-  and after the passes, in two sessions: the price of the hint
-  13.887 → 3.602 µs on the block of uniform faces (−74 %),
-  21.592 → 11.217 µs on the one a sphere crosses (−48 %) and
+- **Measured by the scenario's rule — once; by the endpoint, never.** One
+  A/B in one binary: A 30.386 → C 16.790 µs a block, −44.7 %. The threshold
+  is passed by the facts' word; its value is in no record of the repository
+  and is in the scenario's code — the lanes a fifth under arm A
+  ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  **The endpoint E1 + E2 judged nothing**, neither the column nor the
+  passes.
+- **Measured, by no rule.** The probe of K, three runs after the column
+  against the three of round 1's base: a load cheaper in all twelve pairs
+  of run and phase — by the median of each phase 26.5–29.9 % a block — a
+  frame off the teleport and none elsewhere, `mesh_usec` higher in eleven
+  of the twelve. The bench before and after the passes, in two sessions:
+  the price of the hint 13.887 → 3.602 µs on the block of uniform faces
+  (−74 %), 21.592 → 11.217 µs on the one a sphere crosses (−48 %) and
   8.613 → 6.501 µs on the Fjord's (−25 %) — all of it the `#[inline]`'s;
-  and K three times after the passes: a mesh 30.2 µs at the arrival against
-  35.2 at the base of round 1, and no frame.
+  and K three times after the passes: a mesh 30.2 µs at the arrival
+  against 35.2 at the base of round 1, and no frame.
+- **The passes were kept by the scenario's rule too** — one the facts did
+  not name, and which the code holds
+  ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
 - **Kept by the confirmer:** the column, *keep* at 0.85 with eleven
-  objections; the passes, *keep* at 0.8 with seven.
+  objections; the passes, *keep* at 0.8 with seven. A verdict that gates
+  nothing: by the code the commit and the push follow it whatever it is.
 - **Not measured.** A block that a passage crosses — the mine; ARM, Apple
-  Silicon and WASM; Bit8 and Bit64 on the arms; the return's own gain; E1
-  by the rule.
+  Silicon and WASM; Bit8 and Bit64 on the arms; **Bit32 — the depth of the
+  demo and of K — on a bench: the 44.7 % is at Bit16**; the return's own
+  gain; E1 and E2 by the endpoint's rule.
 - **The whole check at the end of the round:** `verify: OK, 12 steps run,
-  3 skipped` — the scenario's word; the scribe found no log of it.
+  3 skipped` — the scenario's word; no log of it was written, **and the
+  tail of its output is in the journal of the run**. Once more after the
+  history was rewritten, from a cold build and with its log kept: the same
+  verdict
+  ([The synchronisation after the history rewrite](#the-synchronisation-after-the-history-rewrite)).
 - **Not covered:** ThreadSanitizer, the render bench, real weak devices,
-  ARM and Apple Silicon.
+  ARM and Apple Silicon. The whole check builds for this machine alone.
 - **Not decided:** **which hypothesis is prototyped next**.
 
 The lines this note cites in the three files the metric changed —
@@ -86,7 +100,10 @@ The lines this note cites in the three files the metric changed —
 `rust/voxel-core/src/terrain/voxel_terrain_core.rs` — are those of the tree
 at `f605c77f`; the notes under `hypotheses/` and `survey/` keep those of
 `97a074e5`, as their headers say. The notes of round 2 cite the trees of
-their own commits, `9316da6a…` and `f7d7d55d…`. A second reading of the
+their own commits, `9316da6a…` and `f7d7d55d…` — SHAs from before the
+rewrite of the history; what they name now is the table under
+[The synchronisation after the history rewrite](#the-synchronisation-after-the-history-rewrite).
+A second reading of the
 notes of round 1 revised them; what it found unverified is marked in
 [5.1](5.1-measure.md) and in the part of [5.2](5.2-fjord-column.md) that
 round 1 wrote, and the questions put to that round are answered under
@@ -100,15 +117,28 @@ Names used in this note:
   on the same workflow is called **the scenario**: it builds, measures and
   commits the round, and **the facts** of a round are what it hands the
   scribe with the task of writing the round's notes — the text of that
-  task, not a file; no raw output comes with it.
+  task, not a file; no raw output comes with it. *Second reading:* that
+  text and the raw output of every call are in the journal of the run,
+  which is kept outside the repository
+  ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run))
+  — still in no file of the repository.
 - **The reading** is the independent reader's list of what was unclear or
   unsupported in the first version of the notes of the round; each item the
-  scribe could check, it checked.
-- **The confirmer**, and in round 2 **the engineer**, are steps of the
-  scenario, known to this note only by what the facts quote of them: the
-  engineer's work and what it ran, the confirmer's verdict, objections and
-  reading of novelty. Who they are and by what rule the confirmer sets its
-  confidence is in no record.
+  scribe could check, it checked. *Round 2:* the second such list, on the
+  records of the round, is answered under
+  [The owner's questions after round 2](#the-owners-questions-after-round-2).
+- **The confirmer**, and in round 2 **the engineer** and **the reviewer**,
+  are steps of the scenario, known to the facts only by what the facts
+  quote of them: the engineer's work and what it ran, the confirmer's
+  verdict, objections and reading of novelty. *Second reading:* in the
+  scenario's code the confirmer is an agent with the skeptic's persona,
+  and its confidence is a field of its answer with no formula behind it;
+  and by the journal of the run every step of round 2 — the engineer, the
+  reviewer, the confirmer, the chronicler and the reader — ran on one and
+  the same model, so their independence is of task and of not seeing one
+  another's work, not of model
+  ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  **By what rule the confirmer sets its confidence is in no record.**
 - **The run's record** is the list of facts the run handed to the scribe
   with the task of writing this note: the base commit, the verdict of the
   check, the Criterion table, the four probe runs, the list of the survey
@@ -164,10 +194,12 @@ machine, and which change buys the most of it for the least risk?
   a win were frozen for the round, in their form
   ([Method](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)); the
   value of the acceptance threshold is in no record, so the rule has judged
-  nothing. *Round 2:* the rule judged once — the A/B of the column — and
-  the threshold is passed by the facts' word, its value still in no record;
-  the passes were kept by no rule the facts name
-  ([Method](#round-2-the-parsing-corrected-and-the-rule-as-it-was-applied)).
+  nothing. *Round 2:* the endpoint still judged nothing. The scenario's own
+  rule of three conditions took the column once — the lanes a fifth under
+  arm A, a threshold set in the scenario's code and not in the repository —
+  and its rule of three other conditions took the passes
+  ([Method](#round-2-the-parsing-corrected-and-the-rule-as-it-was-applied),
+  [the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
 
 The survey took six areas of the engine — generation, meshing, storage,
 paging, destruction and the Godot boundary — one note on the measures and
@@ -264,9 +296,27 @@ the last commit of the round. By the script's counting
 dumps, ThreadSanitizer and `cargo audit`, and the smoke driver ran. The
 scribe ran nothing.
 
+*Second reading.* The tail of that check's output — its last 65 536
+characters, exit 0, from 15:20:58 to 15:28:49 — is in the journal of the
+run and ends with the three skipped steps by name and the verdict line; so
+the three are read now, not counted. A full log of it was not written.
+*And after the history was rewritten* the whole check ran again in the
+fresh clone from a cold build, with its log kept: the same verdict, from
+16:42:52 to 16:54:21
+([The synchronisation after the history rewrite](#the-synchronisation-after-the-history-rewrite)).
+The scribe ran nothing either time. **The check builds for this machine
+alone**: `aarch64` and Android occur in the workflow only in the job
+`android-smoke` (`.github/workflows/rust.yml:155-192`), which the script
+of the check does not run.
+
 ### Cost of one block, this machine, today
 
-Criterion, lower — median — upper, in the unit of the row. The machine is
+Criterion, lower — median — upper, in the unit of the row. *Round 2, a
+note on the name:* in every table of Criterion's rows in this note the
+middle figure is the estimate of Criterion's `time:` line — a point
+estimate from its model — and not the median of its samples, which
+Criterion prints on a line of its own
+([below](#the-rows-the-openings-table-had-not-round-2)). The machine is
 an AMD Ryzen AI Max+ 395 with 32 threads (`lscpu`); the Godot on it reports
 `4.8.stable.arch_linux.6b1d9928d` (`godot --version`). The run marks three
 targets as noisy while it measured them; what that means, which rows it
@@ -358,7 +408,7 @@ metric added in round 1, which [5.1](5.1-measure.md#the-block-with-transition-fa
 records. Every number is from the facts of the round: lower — median —
 upper of that one run, in the unit of the row.
 
-| Id | Unit | Lower — median — upper |
+| Id | Unit | Lower — estimate — upper |
 | --- | --- | --- |
 | `generators/fjord_16` | µs | 29.960 — 29.965 — 29.971 |
 | `graph/single/ground_16` | µs | 43.587 — 43.611 — 43.645 |
@@ -389,7 +439,7 @@ files of this run; Criterion's own median lies elsewhere, percent-wise
 apart on the ids of several threads.
 
 The ten rows the table above has, run once more; all µs, both columns
-lower — median — upper:
+lower — estimate — upper:
 
 | Id | The opening's table | This run |
 | --- | --- | --- |
@@ -415,7 +465,13 @@ run after the decision on the column
 ([5.2](5.2-fjord-column.md#round-2-the-ab-in-one-binary)), and the seven
 of `block_task/single` with the halo at 14:16 to 14:17 by the "after" of
 the passes ([5.3](5.3-transitions.md#round-2-before-and-after)). Of those
-ten the facts are the only copy.
+ten Criterion holds no copy; **the journal of the run holds every line of
+them**, as it holds the base run's thirty
+([the scenario in its code and in the journal of its run](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+And since the synchronisation after the rewrite re-ran eleven of the ids in
+the clone, Criterion's folder there holds rows of 16:57 to 16:58 for them;
+the rows of 11:24 and of 14:16 to 14:17 are in the copy from before the
+rewrite.
 
 ### The stream probe
 
@@ -648,19 +704,26 @@ binaries, and the A/B of the column holds the row of arm A that round 1's
 facts lacked. That settles round 1's discrepancy in favour of the files:
 arm A was timed then, and its row was lost in the parsing.
 
-**The rule.** The rule frozen in round 1 stands as it was — E1, E2 and the
-win on each — and its threshold still has no value. How round 2 applied
-it, from the facts:
+**Two rules, and which of them was applied.** The endpoint frozen in round
+1 — E1, E2 and the win on each — was applied to nothing in this round. What
+the scenario applied is its own rule of three conditions, which the facts
+give; its threshold has no value in the facts and none in the repository,
+and has one in the scenario's code
+([next section](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+From the facts, with what the second reading added:
 
-- **The column — by the rule.** An arm becomes the path by default when
-  (1) its median of three runs in one binary is below arm A by more than
-  the threshold, (2) the oracle is green and (3) the checks are green.
-  (1): C 16.790 against A 30.386 µs a block, −44.7 %; that this is more
-  than the threshold is the facts' word. (2): six tests passed, none
-  failed; which six, the facts do not say. (3): the checks green by the
-  facts, and the whole check at the end of the round `verify: OK, 12 steps
-  run, 3 skipped`. **So the lanes are the default.** The probe of K was
-  run before and after, and read: a frame off the teleport, none elsewhere,
+- **The column — by the scenario's rule.** An arm becomes the path by
+  default when (1) its median of three runs in one binary is below arm A
+  by more than the threshold, (2) the oracle is green and (3) the checks
+  are green. (1): C 16.790 against A 30.386 µs a block, −44.7 %; that this
+  is more than the threshold is the facts' word — by the code the lanes
+  are taken a fifth under arm A. (2): six tests passed, none failed; the
+  facts do not say which, and the journal of the run names them. (3): the
+  checks green by the facts — four quick checks, by the code — and the
+  whole check at the end of the round `verify: OK, 12 steps run, 3
+  skipped`. **So the lanes are the default.** The probe of K was
+  run three times after and read against round 1's base: a frame off the
+  teleport, none elsewhere,
   `mesh_usec` higher in eleven of the twelve pairs — and by the facts it
   took no part in the decision; no win on E2 is declared, and no loss
   ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after)). E1
@@ -668,16 +731,145 @@ it, from the facts:
   µs against 29.598 + 16.790 = 46.388 µs — and its first term is a pass of
   the tree before the patch
   ([5.2](5.2-fjord-column.md#round-2-the-ab-in-one-binary)).
-- **The passes — accepted, by no rule the facts name.** The facts say the
-  two changes were accepted and give neither a threshold nor a pair they
-  were judged on. The notes' own conditions are met in part: the
-  `#[inline]`'s "both differences fall by ≥ 70 %" on the block of uniform
-  faces and not on the crossed one, and the meshing note's "≤ 1.0 µs
-  after" on no pair ([5.3](5.3-transitions.md#round-2-the-decision)).
+- **The passes — accepted by a rule the facts do not name.** The facts say
+  the two changes were accepted and give neither a threshold nor a pair
+  they were judged on. In the scenario's code there is a rule of three
+  conditions, and by the numbers of [5.3](5.3-transitions.md#round-2-the-decision)
+  with the journal's control rows it was met
+  ([next section](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  The notes' own conditions are met in part: the `#[inline]`'s "both
+  differences fall by ≥ 70 %" on the block of uniform faces and not on the
+  crossed one, and the meshing note's "≤ 1.0 µs after" on no pair.
   **So the return and the `#[inline]` are in the tree.**
-- **What the rule has not judged.** E1 for any candidate — no value of the
-  threshold, and no run of E1's first term on the tree of a candidate; a
-  block that a passage crosses; ARM, Apple Silicon and WASM.
+- **What the endpoint has not judged.** E1 for any candidate — no value of
+  the threshold by its rule, and no run of E1's first term on the tree of
+  a candidate; E2 — read, not judged; a block that a passage crosses; ARM,
+  Apple Silicon and WASM.
+
+### Round 2: the scenario in its code and in the journal of its run
+
+*Added on a second reading of the round, 2026-12-25, after the history was
+rewritten.* An independent reader found that the records could not say by
+which rule the column was taken, what "before" was for the passes, which
+command the probe of K ran, or where the raw outputs of the round were.
+The scribe went to the scenario itself. **Neither source is in the
+repository, and both are on this machine alone.** One is the scenario's
+code, kept ignored by git under `.zcode/`: the draft
+`.zcode/workflow-drafts/poc-new-math-seed.dwf.ts`, whose constants and
+order are those of the lowered code of the run
+(`.zcode/workflow-runs/dwfrun-a178b7be….mjs`), compared by `grep`. The
+other is the journal of the run — every call with its command, its times
+and its output — which the synchronisation after the rewrite kept beside
+the repository, under `Rivenfjord-backup-2026-12-25/evidence/workflow-journal/`:
+`dwfrun-a178b7be….journal.json` holds the round from 11:15:15,
+`dwfrun-b6c1fc0d….journal.json` what went before it, the base run and the
+A/B among that. The scribe read and ran nothing; its commands are under
+[Checks of the second reading](#checks-of-the-second-reading-round-2).
+The line numbers below are the draft's.
+
+**Two rules, and only the scenario's was applied.** The endpoint E1 + E2,
+frozen in round 1
+([above](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)), judged
+nothing: E1 was never computed by its rule, and E2 was read and set aside.
+The scenario's code has a rule of its own for each prototype, and by these
+the two defaults changed.
+
+- **The column** (`:984-987`, `:1764-1765`). The lanes are taken when the
+  median of their three runs is at or under **0.8** times arm A's — a fifth
+  under the engine's path — and the scalar slice when at or under **0.85**
+  times it; the comment above the constants says that a prototype's arm
+  becomes the default only on a gain against today's path in the same
+  binary above the threshold, and with the checks green. C at 16.790 µs
+  against A at 30.386 is under the lanes' mark. **Who sets the value: the
+  code.** It is the scenario's constant; neither the facts nor the owner
+  are asked for it.
+- **What went with it.** The oracle is `cargo test --locked -p voxel-core
+  --lib -- column_lanes not_finite typed_slice` (`:1736`) — three filters;
+  its six tests are named in [5.2](5.2-fjord-column.md#round-2-the-oracle).
+  "The checks are green" meant **four quick checks that the scenario runs
+  after a change** (`:991-996`): `cargo fmt --all -- --check`, `cargo
+  clippy --locked --workspace --all-targets -- -D warnings`, `cargo test
+  --locked --workspace` and `python3 scripts/unwrap_ratchet.py` — not the
+  whole check, which came at the end of the round (`:2011`). The commit
+  followed the confirmer's verdict whatever it was, and the push followed
+  at once: "Документация и push — сразу по итогу прототипа, а не в конце
+  круга" (`:1834-1835`).
+- **The passes** (`:1566-1571`, `:1921-1931`). They are taken when, between
+  the session "before" and the session "after", the **control rows** — two
+  ids of `streams_bench`, which the change does not touch — move by at most
+  **1.5 %** (`MACHINE_DRIFT = 0.015`); no row **without** the hint is
+  dearer by more than **2 %** (`NO_HINT_REGRESSION = 0.02`); and the block
+  **with** the hint is cheaper by at least **10 %** on `sphere_16`
+  (`ADOPT_TRANSITION_HINT_BELOW = 0.9`) or **8 %** on the Fjord's
+  (`ADOPT_TRANSITION_FJORD_BELOW = 0.92`). By the numbers of
+  [5.3](5.3-transitions.md#round-2-the-decision) the last two hold; the
+  first holds by the journal's rows, which a command under *Checks* reads.
+  The commit and the push followed as for the column (`:1973`,
+  `:1982-1983`).
+
+**The round in the order of the journal.** Each row is one or more calls of
+it; the commands under *Checks* print them with their node numbers.
+
+| Time | What |
+| --- | --- |
+| 10:16:35–10:21:12 | master merged: the four quick checks, the merge committed and pushed |
+| 10:41:33–10:45:22 | the base run: `generators/`, `graph/` and `block_task/`, one pass each — the facts' rows |
+| 10:45:22 | the patch of the column applied |
+| 10:55:21–10:56:40 | the four quick checks, then the oracle: 6 passed |
+| 10:58:00–10:59:14 | the A/B: `generators/`, three passes — the facts' medians and last pass |
+| after that, by 11:06:01 | `fjord.rs` last written: the lanes made the arm of a plain build, **after** the A/B (5.2, by `stat`) |
+| 11:21:11–11:22:24 | the four quick checks, then the oracle again: 6 passed, the six named |
+| 11:24:05–11:24:30 | one pass after the decision — the rows Criterion had on disk |
+| 11:24:30–11:26:45 | the release library built and installed into the demo |
+| 11:26:45–11:27:40 | K, three runs after the column |
+| 11:56:04–11:56:06 | the column committed and pushed |
+| 12:56:30–12:56:32 | [5.2](5.2-fjord-column.md) committed and pushed |
+| 12:56:32–12:58:28 | the passes, "before": `halo`, three passes, **on the tree with the lanes** — the facts' medians |
+| 12:58:28–12:59:00 | the control rows before: `block_codec`, two passes |
+| 13:37:03–13:38:09 and 14:12:51–14:13:55 | the four quick checks, twice, around the reviewer's asks |
+| 14:15:36–14:17:27 | the passes, "after": `halo`, three passes — the rows Criterion had on disk |
+| 14:17:27–14:17:58 | the control rows after: `block_codec`, two passes — the rows on disk |
+| 14:17:58–14:21:02 | the release library built and installed; K, three runs after the passes |
+| 14:44:30–14:44:32 | the passes committed and pushed |
+| 15:20:56–15:20:58 | [5.3](5.3-transitions.md) committed and pushed |
+| 15:20:58–15:28:49 | the whole check, `rust/scripts/verify.sh --with-godot`: exit 0, and the tail of its output ends with the three skipped steps by name and `verify: OK, 12 steps run, 3 skipped` |
+
+**So "before" of the passes is its own session**, run after the column was
+committed; the base run of the round is another, made before the column's
+patch, and no pass of it is among the three
+([5.3](5.3-transitions.md#round-2-before-and-after)).
+
+**The commands, from the code.** A pass of a bench is `cargo bench --locked
+-p voxel-core --bench <bench> -- <filter> --warm-up-time 1 --measurement-time
+3` (`:1591-1605`); what the scenario takes from a row is the estimate of
+Criterion's `time:` line (`:1574-1588`), which its code names `medianNs`.
+A run of K is `timeout 240 systemd-run --user --scope --quiet -p
+CPUQuota=100% -p MemoryMax=2G taskset -c 0-1 godot --headless --max-fps 60
+--path rust/demo --script tools/stream_probe.gd -- --budget=0 --threads=1
+--edit` (`:1096-1128`), three times over, after `cargo build --locked
+--release -p voxel-gdext` was installed into the demo (`:1143-1160`). The
+flags are the coast guide's (`rust/docs/COAST_BENCH.md:459-466`), not the
+release gate's (`rust/docs/RELEASE_GATE.md:230-236`).
+
+**The confirmer.** A step of the scenario: an agent with the skeptic's
+persona (`:356`) — told to look for where a hypothesis breaks and to do its
+own arithmetic — asked whether a claimed gain holds, and given the rows of
+the A/B, the oracle's line and the lines of K. Its answer has a field
+*confidence*, "from 0 to 1 after the reading, that the experiment will show
+a real gain" (`:101-116`). **No formula for it is in the code**: 0.85 and
+0.8 are the confirmer's own numbers. **And its verdict gates nothing**: the
+commit and the push follow whatever it says; a verdict of *rework* with
+objections alone sends the engineer back.
+
+**The raw outputs of the round** — what the facts put in no file — are in
+the journal: every pass of every bench with Criterion's lines, every run of
+K with the probe's whole output, the oracle's six names, and the tail of
+the whole check. In no file is a full log of that check.
+
+**What this does not make true.** Nothing was measured again: the rows are
+the facts' rows and the verdicts the scenario's. The oracle ran on a tree,
+not on the commit; the whole check ran after both pushes; and the endpoint
+has still judged nothing.
 
 ### The endpoint and the rule of a win, frozen for round 1
 
@@ -714,8 +906,9 @@ facts of the round.
   ([The owner's questions after round 1](#the-owners-questions-after-round-1)).
   *Round 2:* the row of the generator exists — arm A, in one binary,
   30.386 µs — and E1 is assembled for the column, 46.388 against 59.984 µs;
-  the threshold is still without a value, the collider still not on the
-  bench block, and the rule of E2 still silent on its fields.
+  the threshold of E1 is still without a value (the scenario set one for a
+  rule of its own, in its code, which is not E1's), the collider still not
+  on the bench block, and the rule of E2 still silent on its fields.
 
 ### How correctness is checked
 
@@ -765,12 +958,17 @@ facts of the round.
   to compile at 07:06, were built again at 07:58 and 08:05, and no output
   of a run is kept ([5.2](5.2-fjord-column.md#the-oracle)).
 - **Of the column (round 2).** By the facts: the tests of the arms in the
-  lib of `voxel-core`, `6 passed; 0 failed` — which six, not said. What the
+  lib of `voxel-core`, `6 passed; 0 failed`. *Second reading:* the six are
+  named by the journal of the run, and their command has three filters
+  ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run));
+  the scribe ran none. What the
   oracle holds and what it does not — LOD 4 and 5, Bit8 and Bit64, the home
   pad — and a flaky test among the lib tests, not the arms', that can
   redden a run by itself, are in
   [5.2](5.2-fjord-column.md#round-2-the-oracle). That the whole check
-  passed at the end of the round is the scenario's word.
+  passed at the end of the round is the scenario's word; the tail of its
+  output is in the journal of the run, and after the rewrite the check ran
+  again with its log kept ([The full check](#the-full-check)).
 - **Of the passes (round 2).** By the facts: the engineer's runs of the
   tests of the mesher — 57 passed under six filters, 24 under another; the
   parity, sphere and table tests 2 + 2 + 1; the pipeline 9 — and a
@@ -779,7 +977,9 @@ facts of the round.
   on the 60 blocks where the passes emit, whose comparison was a temporary
   test now gone — is in
   [5.3](5.3-transitions.md#round-2-the-differential-test). That the whole
-  check passed at the end of the round is the scenario's word.
+  check passed at the end of the round is the scenario's word, with the
+  same tail in the journal
+  ([The full check](#the-full-check)).
 
 ### What failed, or could not be done
 
@@ -863,15 +1063,21 @@ facts of the round.
   file under `/tmp`; and when the confirmer's verdict was given, relative to
   the removal of the prototype, is not in the record
   ([5.2](5.2-fjord-column.md#the-order-of-events-as-far-as-the-files-show-it)).
-- *Round 2:* **the acceptance threshold still has no value** — "passed" is
-  the scenario's word — and **E1's first term was not run on the tree of
-  a candidate**: E1 is assembled for the column and judged by the rule for
-  nothing. **The passes were kept by no rule the facts name.**
-- *Round 2:* **measured only where there are no passages.** The bench's
-  Fjord is made without passages, and a block that a passage crosses — the
-  mine's — was timed neither in E1 nor on K, though the lanes are now the
-  default everywhere
-  ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)).
+- *Round 2:* **the acceptance threshold of the endpoint has no value** —
+  for the column "passed" is the scenario's word — and **E1's first term
+  was not run on the tree of a candidate**: E1 is assembled for the column
+  and judged by its rule for nothing; E2 was not judged. **The rules that
+  took the two defaults were the scenario's own, in its code — not the
+  endpoint's**
+  ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+- *Round 2:* **measured only where there are no passages, and only at
+  Bit16.** The bench's Fjord is made without passages, and a block that a
+  passage crosses — the mine's — was timed neither in E1 nor on K, though
+  the lanes are now the default everywhere
+  ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)). And the
+  44.7 % is a bench at Bit16, while the demo and K run at Bit32, where no
+  bench times the lanes
+  ([5.2](5.2-fjord-column.md#round-2-the-ab-in-one-binary)).
 - *Round 2:* **the return has no measurement of its own.** The pair
   `padding_only[_lod_hint]` was never timed, and
   `fjord_16_dense_halo_lod_hint` has no "before"; the gain attributed to
@@ -881,12 +1087,15 @@ facts of the round.
   controls without the hint moved by −10.3 % to +1.2 % between them, beyond
   the tolerance of both notes; the machine code of the regular kernel
   changed, and its guards did not run after
-  ([5.3](5.3-transitions.md#round-2-before-and-after)).
+  ([5.3](5.3-transitions.md#round-2-before-and-after)). The "before" is a
+  session of its own, run after the column was committed; the base run of
+  the round is another, made before the column's patch, and none of its
+  passes is among the three.
 - *Round 2:* **the base of K was measured before the merge and the two
   candidates after it.** The merge touched no file of the generators, the
   storage, the terrain or the meshers, so the comparison is almost surely
-  clean, but not of one variable; and no raw PROBE line of the six runs of
-  the round is on this machine
+  clean, but not of one variable; and the raw PROBE lines of the six runs
+  are in the journal of the run, outside the repository
   ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after),
   [5.3](5.3-transitions.md#round-2-the-probe-of-k)).
 - *Round 2:* **`mesh_usec` rose in eleven of twelve pairs** on K after the
@@ -895,11 +1104,16 @@ facts of the round.
   ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)).
 - *Round 2:* **ARM, Apple Silicon and WASM are not measured**, and the two
   defaults changed for every target at once
-  ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)).
-- *Round 2:* **no log of the whole check** of the round, and **the six
-  tests of the oracle are not named**
+  ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)). On Apple
+  Silicon the noise lanes are off in a release build, and the column's
+  noise follows that switch, so the gain there is not known to be 44.7 % —
+  how much it is, nobody measured
+  ([5.2](5.2-fjord-column.md#round-2-what-is-not-verified)).
+- *Round 2:* **no log of the whole check** of the round was written — the
+  tail of its output is in the journal of the run — and **the six tests of
+  the oracle** are named there
   ([The full check](#the-full-check),
-  [5.2](5.2-fjord-column.md#round-2-the-oracle)).
+  [Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
 
 ## Survey
 
@@ -968,6 +1182,8 @@ meshing-transition-raw-sign-typed — each in a block marked *Round 2* beside
 its screening's block below. The table still does not change: a row's
 verdict and confidence are the screening's, and the confirmers' verdicts of
 the round, *keep* at 0.85 and *keep* at 0.8, stand in those blocks.
+Whether the table is rewritten with those, or is left as the screening's
+word, is the owner's to decide; the record keeps it as it was written.
 
 **The "before" of a row is the number its note or its screening used, and
 the notes used two series.** The survey and the notes were written while
@@ -1721,8 +1937,9 @@ fills a block of the Fjord.** The patch of round 1 was applied again, with
 the lanes the arm of a plain build, and the A/B of round 2 held A beside B
 and C in one binary, three runs: A 30.386, B 28.030, C 16.790 µs a block —
 the lanes 44.7 % under A, and 44.1 % under the stored engine's 30.05. The
-rule of the round was met — the threshold by the facts' word, the oracle
-`6 passed`, the checks green — and the commit `9316da6a…` keeps it
+scenario's rule was met — the lanes a fifth under arm A, a threshold set in
+the scenario's code; the oracle `6 passed`; the four quick checks green —
+and the endpoint E1 + E2 judged nothing. The commit `9316da6a…` keeps it
 ([5.2](5.2-fjord-column.md#round-2)).
 
 - **The confirmer:** *keep*, confidence 0.85, eleven objections — measured
@@ -1732,15 +1949,18 @@ rule of the round was met — the threshold by the facts' word, the oracle
   flipped beside its neighbours; arm A in the binary is not byte-for-byte
   the engine's former path; a heap allocation a block; E1 assembled and the
   threshold without a value; the base of K measured before the merge; which
-  six tests, not restorable; the partial groups, the lanes' `min` and `max`
-  and the atomic — no objection, with reservations
+  six tests — named later, by the journal of the run; the partial groups,
+  the lanes' `min` and `max` and the atomic — no objection, with
+  reservations
   ([5.2](5.2-fjord-column.md#round-2-the-confirmers-verdict)).
-- **On K:** a load costs the worker 26.5–29.9 % less a block in all twelve
-  pairs of run and phase; the teleport calms a frame sooner, the arrival and
-  the step back as before
+- **On K:** a load costs the worker less in all twelve pairs of run and
+  phase — by the median of each phase 26.5–29.9 % a block; the teleport
+  calms a frame sooner, a frame that is within what K gave a base at the
+  opening; the arrival and the step back as before
   ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after)).
 - **Not measured:** a block that a passage crosses — the mine; ARM, Apple
-  Silicon and WASM; Bit8 and Bit64. What would overturn the decision:
+  Silicon and WASM; Bit8 and Bit64; Bit32 — the depth of the demo and of K
+  — on a bench. What would overturn the decision:
   [5.2](5.2-fjord-column.md#round-2-what-would-overturn-the-decision).
 
 **Round 1 · field-column-run-fill — not prototyped; its method was.** The
@@ -1762,27 +1982,31 @@ comes next is still not decided.
 
 ### After round 2
 
-Two changes are in the tree and each is the default; the endpoint has
-judged one of them, and the threshold has no value. What remains:
+Two changes are in the tree and each is the default, taken by the
+scenario's own rules; the endpoint has judged neither, and the threshold of
+E1 has no value. What remains:
 
 1. **For the endpoint to judge anything.** The value of the acceptance
-   threshold; a run of E1's first term on the tree of a candidate — for the
-   column it is a pass of the tree before the patch; the collider on the
-   bench block; the publication fields of the probe lines beside the four
-   counters
+   threshold — the scenario's own thresholds are not E1's; a run of E1's
+   first term on the tree of a candidate — for the column it is a pass of
+   the tree before the patch; the collider on the bench block; the
+   publication fields of the probe lines beside the four counters
    ([Method](#round-2-the-parsing-corrected-and-the-rule-as-it-was-applied)).
 2. **For the column, what the confirmer's objections name.** A block that a
    passage crosses — the mine's own — timed in E1 and on K, since the lanes
-   are the default there too; a build and the oracle on aarch64, Apple
-   Silicon among them; the oracle holding LOD 4 and 5, Bit8 and Bit64 and
-   the home pad; the heap allocation of a block replaced
+   are the default there too; **a bench at Bit32, the depth of the demo and
+   of K**; a build and the oracle on aarch64, Apple Silicon among them, and
+   a timing there, where the noise lanes are off and the column's noise
+   follows them; the oracle holding LOD 4 and 5, Bit8 and Bit64 and the
+   home pad; the heap allocation of a block replaced
    ([5.2](5.2-fjord-column.md#round-2-what-would-overturn-the-decision)).
 3. **For the passes, what their note leaves open.** The pair
    `padding_only[_lod_hint]` timed, to measure the return by itself; the
-   before and after in one session; the guards of the regular kernel re-run
-   on the tree of the change, since its machine code changed; the old
-   against the new on the blocks where the passes emit, as a test in the
-   tree; arms 1 and 2, which the notes ask for and the round did not make
+   before and after in one session, or in one binary with a switch, as the
+   column's A/B was; the guards of the regular kernel re-run on the tree of
+   the change, since its machine code changed; the old against the new on
+   the blocks where the passes emit, as a test in the tree; arms 1 and 2,
+   which the notes ask for and the round did not make
    ([5.3](5.3-transitions.md#round-2-what-is-not-verified)).
 4. **What the worker's thread does outside a task on K, and how the scope's
    one CPU is split** — as after round 1 — and why `mesh_usec` rose after
@@ -1792,11 +2016,24 @@ judged one of them, and the threshold has no value. What remains:
    changed versions stand as in [Hypotheses](#hypotheses).
 6. **The checks of a candidate.** ThreadSanitizer — for the task timers of
    the metric too — the render bench, real weak devices, ARM and Apple
-   Silicon were not covered in either round.
-7. **The raw outputs of the round.** No PROBE line of the six runs of K and
-   no line Criterion printed for the passes of the A/B is on this machine;
-   the base run is, for twenty of its thirty rows
-   ([The rows the opening's table had not](#the-rows-the-openings-table-had-not-round-2)).
+   Silicon were not covered in either round; and the whole check builds for
+   this machine alone. **A rule for the order of a round is written
+   nowhere** — whether a default is pushed before or after the whole check,
+   and whether a confirmer's verdict is to gate it: by the code of round 2
+   the push came first and the verdict gated nothing
+   ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+7. **The raw outputs of the round are found**, in the journal of the run,
+   outside the repository; what remains is to decide whether a copy is kept
+   with the study
+   ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+   **The flaky test** among the lib tests of the streams is not the
+   round's, and can redden a whole check by itself; whether it is fixed on
+   its own is not decided
+   ([5.2](5.2-fjord-column.md#round-2-the-oracle)).
+8. **Is the frame at the teleport K's own spread?** The base gave five
+   frames there once at the opening; three more runs of a base on the tree
+   of the merge would tell
+   ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after)).
 
 ### After round 1
 
@@ -1878,14 +2115,21 @@ says *no answer yet*.
   file the task does not name. The patch fits the tree at `f605c77f`
   (`git apply --check` passes).
 - **What is the value of the acceptance threshold?** — *No answer yet.* It
-  is in no record and in no file of the repository.
+  is in no record and in no file of the repository. *Round 2, on a second
+  reading:* the scenario set one for a rule of its own — not for E1 — and
+  it is in its code, which git ignores
+  ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
 - **Where do the numbers of the facts come from, if the last passes on disk
   are different?** — *Not established.* On disk are three passes of each
   bench; for none of the nine ids the facts hold is the last run the last
   pass, and for four ids the facts' median of three cannot be the median of
   the passes on disk
   ([5.1](5.1-measure.md#the-facts-against-the-files-on-disk)). The
-  scenario's raw bench output is needed to answer it.
+  scenario's raw bench output is needed to answer it. *Round 2, on a second
+  reading:* the raw output of round 2's benches and probes is in the
+  journal of the run; the earlier journal holds the calls of round 1's A/B
+  too, whose lines the scribe has not read
+  ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
 - **Why is E1 of the base not computed from the opening's row of 30.05 µs,
   if the generator did not change?** — *It can be, and it is written down —
   as an assembly, not a measurement.* The metric changed six files and none
@@ -2048,6 +2292,126 @@ says *no answer yet*.
    under [What failed](#what-failed-or-could-not-be-done): the threshold
    without a value, the raw outputs not handed over, the patch under `/tmp`,
    and the order of the verdict.
+
+### The owner's questions after round 2
+
+Put by an independent reader of the records of the round, 2026-12-25, the
+same day. Where the record answers — most of it after a second reading —
+the answer is here with its source; where it does not, the line says so
+and whose decision it is.
+
+- **What is the value of the acceptance threshold, and who sets it?** —
+  *Two thresholds, and neither is E1's.* The scenario's code takes the
+  lanes at 0.8 times arm A (the scalar slice at 0.85), and the passes at
+  10 % or 8 % under the block with the hint, with the control rows within
+  1.5 % and no row without the hint dearer by more than 2 %; it sets them
+  itself, and nobody is asked
+  ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  The endpoint E1 still has no value, and by its rule nothing was judged.
+  *To re-judge both changes by the endpoint* is not done: E1 by the rule
+  needs a value and a run of its first term on a candidate's tree; E2 needs
+  a reading of all three runs against a base of the same day — which exists
+  for the column, and by its letter is lost on one figure and won on
+  others
+  ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after),
+  item 4).
+- **By what rule were the passes accepted, when the conditions of their
+  notes are met only in part and "before" and "after" are two sessions?
+  Is the `#[inline]` held meanwhile?** — *By the scenario's rule*, which
+  they met; the notes' conditions are a stricter reading, met in part
+  ([5.3](5.3-transitions.md#round-2-the-decision)). Whether to hold the
+  `#[inline]` until an A/B in one binary is the owner's decision. What the
+  record holds for it: the blocks with the hint cheaper by 23.0 % and
+  10.9 % between two sessions; the same arrays by a test that is gone; and
+  the whole check green, twice.
+- **Both commits went to `origin` before the whole check. What did "the
+  checks are green" mean at the decision, and is a rule needed — first the
+  whole check with a log, then the push?** — *Four quick checks and the
+  oracle*, by the code: `cargo fmt`, `cargo clippy`, `cargo test
+  --workspace` and the unwrap ratchet. The pushes came at 11:56:04 and
+  14:44:30; the whole check from 15:20:58 to 15:28:49, and once more after
+  the rewrite, from a cold build with a log. Whether the order is to change
+  is the owner's decision; the code of round 2 chose it in a comment:
+  "Документация и push — сразу по итогу прототипа, а не в конце круга".
+- **Where are the raw outputs — Criterion's lines of the A/B, the PROBE
+  lines of the six runs of K, the log of the check? Are the facts made a
+  file?** — *In the journal of the run*, outside the repository, which the
+  synchronisation kept; a full log of a whole check exists for the second
+  run only
+  ([The full check](#the-full-check)). To copy either under `research/` is
+  the owner's decision ([After round 2](#after-round-2), item 7).
+- **What is the gain at Bit32 — the depth of the demo and of K — and on
+  the blocks a passage crosses?** — *Not measured.* The 44.7 % is at
+  Bit16; the demo and K run at Bit32, where the lanes are the default and
+  no bench times them; and no block crossed by a passage was timed anywhere.
+- **Android, aarch64 and Apple Silicon: built, and was the oracle run
+  there? Is a switch by target needed, as the noise has?** — *Nothing ran*,
+  and the whole check builds for this machine alone. On Apple Silicon the
+  noise lanes are off in a release build, and the column's noise follows
+  them; what a block costs there is measured by nobody — one reader's
+  arithmetic puts it near arm B, and the scribe's differs, since arm A's
+  noise changes too
+  ([5.2](5.2-fjord-column.md#round-2-what-is-not-verified)). Whether a
+  switch by target is needed is the owner's decision; the column has none.
+- **The regular kernel changed in machine code and its guards were not
+  run. Did the common path get faster or slower?** — *Not measured.* The
+  guide's bench commands are under [The benches](#the-benches); none was
+  re-run on the tree of the change by the round.
+- **Why did `mesh_usec` rise after the column, and is the fall of the mesh
+  after the passes the passes' doing?** — *Not measured.* No field of a
+  PROBE line times the passes, and the share of the meshes of K that carry
+  the hint is in no record
+  ([5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after),
+  [5.3](5.3-transitions.md#round-2-the-probe-of-k)).
+- **Is the deleted digest test brought back as an ignored or a snapshot
+  test?** — *The owner's decision.* What exists is five dumps under `/tmp`
+  and their DIGEST lines in [5.3](5.3-transitions.md#round-2-the-differential-test);
+  the comparison cannot be repeated from the tree.
+- **Is `padding_only[_lod_hint]` timed, and the passes' before and after
+  made in one session or one binary with a switch?** — *Not in the round.*
+  It stands under [After round 2](#after-round-2), item 3.
+- **The flaky test
+  `conversion_refuses_a_source_locked_by_another_writer` — is it fixed as
+  a task of its own?** — *Not the round's, and not touched in it.* It is
+  recorded with its lines
+  ([5.2](5.2-fjord-column.md#round-2-the-oracle)), and two whole checks
+  passed with it in the tree. The owner's decision.
+- **Which six tests were the oracle, and what was the exact command?** —
+  *Answered.* Three filters, not one; the six are named in
+  [5.2](5.2-fjord-column.md#round-2-the-oracle), from the journal of the
+  run.
+- **Is the oracle extended to LOD 4 and 5, Bit8 and Bit64 and the home
+  pad, and are the old tests weaned off the global switch?** — *The
+  owner's decision.* What the oracle does not hold is listed in
+  [5.2](5.2-fjord-column.md#round-2-the-oracle).
+- **The table of hypotheses: the passes still *rework* and the column
+  *keep* at 0.8, though the confirmers said *keep* at 0.85 and 0.8 — is it
+  updated?** — *The owner's decision.* The record keeps the table as the
+  screening's word; the confirmers' verdicts are in the blocks under it
+  ([Hypotheses](#hypotheses)).
+- **Where does "≥ 4 µs" of arm 2 come from, and is arm 2 to be made?** —
+  *From the scenario's instruction to the engineer*, in its code, and from
+  neither note. Whether to make arm 2 is the owner's decision; on
+  `sphere_16` the hint is left at 3.602 µs.
+- **Is a frame off the teleport within K's own spread?** — *It may be.*
+  The base gave the teleport 82.9 ms — five frames — once at the opening
+  ([The stream probe](#the-stream-probe)). Not shown either way
+  ([After round 2](#after-round-2), item 8).
+- **Who decides a default and a push — the scenario, the confirmer or the
+  owner? By what rule does the confirmer count its confidence?** — *The
+  scenario's code*: it decides by its thresholds, commits and pushes; the
+  confirmer's verdict gates nothing, and its confidence has no formula in
+  the code — it is the confirmer's own number. Every step of the round ran
+  on one model
+  ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+- **Is ThreadSanitizer run for the task timers of the metric?** — *Not in
+  either round*; they are still without a TSan test
+  ([5.2](5.2-fjord-column.md#round-2-after-this-section-was-written)). The
+  owner's decision.
+- **Is the stale corrected — the title of 5.2, its two phrases "not in
+  this note", the citations of 5.3 by line, "kept beside" and "measured
+  only where there are no passages" in the journal row?** — *Done in this
+  revision.*
 
 ### The owner's questions
 
@@ -2497,8 +2861,15 @@ find rust/target/criterion -path '*/new/estimates.json' | wc -l               # 
 Read-only, by the scribe, on 2026-12-25 at and after 15:29; none of them
 builds, runs or measures. What the two notes of the round checked is under
 [5.2](5.2-fjord-column.md#round-2-commands) and
-[5.3](5.3-transitions.md#round-2-commands). For this revision the scribe
-ran:
+[5.3](5.3-transitions.md#round-2-commands). *After the history rewrite:*
+these commands ran in the working copy of before it, and they name its
+SHAs, which are not objects of the clone (`git cat-file -t c3e2d672` says
+"Not a valid object name"); the table under
+[The synchronisation after the history rewrite](#the-synchronisation-after-the-history-rewrite)
+says what they name now, and the binaries they list stayed in that copy.
+In the clone the last block below prints `same` for the rows the
+synchronisation did not re-run and `differs` for those it did, at 16:57
+to 16:58. For this revision the scribe ran:
 
 ```sh
 git log --format='%H %ad %s' --date=iso -12            # c3e2d672… 15:20:56 … cc6bc5c1… 10:21:11 Merge master …
@@ -2553,6 +2924,86 @@ for d, fact in run.items():
 # generators/fjord_16 11:24:15 differs · generators_parts/fjord_noise_16 11:24:29 differs · block_task_single/fjord_16_halo 14:17:13 differs
 # graph_single/ground_16 10:42:53 same · graph_threads/1 10:43:12 same · graph_parts/row_16 10:43:37 same
 # block_task_single/sphere_16 10:44:19 same · block_task_mt/1_threads 10:44:58 same · block_task_parts/gather_16 10:45:22 same
+```
+
+### Checks of the second reading (Round 2)
+
+Read-only, by the scribe, on 2026-12-25 after the synchronisation, from
+the root of the repository; nothing built, run or measured. They read the
+scenario's code, which git ignores, and the journals of its runs, which are
+kept beside the repository. Neither is in it: without both on the machine
+the two blocks below answer nothing.
+
+```sh
+# the constants of the two rules — in the draft, and in the lowered code of the run that was executed
+grep -n -E 'const (ADOPT_LANES_BELOW|ADOPT_SCALAR_BELOW|ADOPT_TRANSITION_HINT_BELOW|ADOPT_TRANSITION_FJORD_BELOW|MACHINE_DRIFT|NO_HINT_REGRESSION) = ' .zcode/workflow-drafts/poc-new-math-seed.dwf.ts
+# 986:  const ADOPT_LANES_BELOW = 0.8;   987:  const ADOPT_SCALAR_BELOW = 0.85;
+# 1568: const ADOPT_TRANSITION_HINT_BELOW = 0.9;   1569: const ADOPT_TRANSITION_FJORD_BELOW = 0.92;
+# 1570: const MACHINE_DRIFT = 0.015;   1571: const NO_HINT_REGRESSION = 0.02;
+grep -o -E '(ADOPT_LANES_BELOW|ADOPT_SCALAR_BELOW|ADOPT_TRANSITION_HINT_BELOW|ADOPT_TRANSITION_FJORD_BELOW|MACHINE_DRIFT|NO_HINT_REGRESSION) = [0-9.]+' .zcode/workflow-runs/dwfrun-a178b7be-c305-45db-8dec-b17cb38972d1.mjs | sort -u
+# the same six values
+grep -c -a 'column_4' ../Rivenfjord-before-rewrite/rust/target/release/deps/block_task_bench-a8fd7d55878db059 ../Rivenfjord-before-rewrite/rust/target/release/deps/block_task_bench-f68ddd3ccd1734bf
+# block_task_bench-a8fd7d55878db059:0 — the binary of 10:44:15, the base run's;  block_task_bench-f68ddd3ccd1734bf:1 — that of 14:12:10
+```
+
+The journals, saved to a file outside the repository and run with
+`python3 -I <file>`; what it printed follows each part as a comment:
+
+```python
+import datetime, json, re, statistics
+E = '../Rivenfjord-backup-2026-12-25/evidence/workflow-journal/'   # beside the repository; not in it
+def nodes(name):
+    d = json.load(open(E + name, encoding='utf-8'))
+    return {str(n['id']): n for n in d['nodes']}
+A = nodes('dwfrun-a178b7be-c305-45db-8dec-b17cb38972d1.journal.json')   # the round from 11:15:15
+B = nodes('dwfrun-b6c1fc0d-e98e-41c3-b507-6171cf1a56dd.journal.json')   # before it: the merge, the base run, the A/B
+def out(ns, nid):
+    r = json.loads(ns[nid]['result_json']); return (r.get('stdout') or '') + '\n' + (r.get('stderr') or '')
+ROW = r'^([A-Za-z0-9_/]+)[ \t]*(?:\n[ \t]*)?time:\s+\[([\d.]+) (\S+) ([\d.]+) (\S+) ([\d.]+) (\S+)\]'
+def rows(ns, nid):
+    return {m.group(1): (float(m.group(2)), float(m.group(4)), float(m.group(6))) for m in re.finditer(ROW, out(ns, nid), re.M)}
+def med(ns, ids, key):
+    return statistics.median(rows(ns, i)[key][1] for i in ids)
+# 1. the whole check of the round: exit code and the last lines of its output
+r = json.loads(A['10788']['result_json']); print(r['exitCode'], r['stdout'].strip().split('\n')[-4:])
+# 0 ['[skip] API dumps and comparison: --with-api not given', '[skip] ThreadSanitizer tests: --with-tsan not given', '[skip] cargo audit: --with-audit not given', 'verify: OK, 12 steps run, 3 skipped']
+# 2. the oracle: the six it ran
+print(sorted(re.findall(r'^test (\S+) \.\.\. ok$', out(A, '10558'), re.M)))
+# six names: one of column_pass, column_lanes_give_the_closure_bits, and four channel_typed_slice* of storage::voxel_buffer
+# 3. the A/B: the median of the three passes' estimates, and the last pass's triple — the facts' rows
+for key in ('generators/fjord_16', 'generators/fjord_16_scalar', 'generators/fjord_16_lanes', 'generators/simple_noise_16', 'generators/parts/fjord_noise_16'):
+    print(key, med(B, ['10234', '10238', '10242'], key), rows(B, '10242')[key])
+# generators/fjord_16 30.386 (30.348, 30.357, 30.372) · _scalar 28.03 (28.008, 28.01, 28.012) · _lanes 16.79 (16.8, 16.84, 16.891)
+# simple_noise_16 52.737 (52.717, 52.816, 52.958) · fjord_noise_16 22.849 (22.838, 22.849, 22.865)
+# 4. K: the three runs after the column and the three after the passes — the facts' rows
+P = r'^PROBE (arrival|teleport|flight|back) .*?calm_ms=([\d.]+) worst_ms=([\d.]+) .*? blocks_loaded=(\d+) meshes_built=(\d+) load_usec=(\d+) mesh_usec=(\d+)'
+for nid in ('10610', '10612', '10614', '10757', '10759', '10761'):
+    print(nid, ' | '.join(f'{m.group(1)} calm {m.group(2)} worst {m.group(3)} {m.group(4)}/{m.group(5)} load {m.group(6)} mesh {m.group(7)}' for m in re.finditer(P, out(A, nid), re.M)))
+# 10610 arrival calm 83.7 worst 16.9 1104/432 load 26753 mesh 12188 | teleport calm 82.9 … — the "after" table of 5.2, run by run;
+# 10757 arrival calm 100.4 worst 17.3 1104/432 load 31677 mesh 12940 | … — the table of 5.3
+# 5. the passes: before and after, the medians — the facts' rows; and the control rows between the two sessions
+for key in ('sphere_16_halo', 'sphere_16_halo_lod_hint', 'fjord_16_halo', 'fjord_16_halo_lod_hint'):
+    k = 'block_task/single/' + key; print(key, med(A, ['10643', '10647', '10651'], k), med(A, ['10733', '10737', '10741'], k))
+for key in ('streams/block_codec/decompress_deserialize_lz4', 'streams/block_codec/serialize_compress_lz4'):
+    b = med(A, ['10655', '10659'], key); a = med(A, ['10745', '10749'], key)
+    print(key.split('/')[-1], b, a, f'{(1 - a / b) * 100:+.2f} %')
+# sphere_16_halo 29.231 29.583 · sphere_16_halo_lod_hint 43.118 33.185 · fjord_16_halo 20.923 19.829 · fjord_16_halo_lod_hint 29.536 26.33
+# decompress_deserialize_lz4 … +0.78 % · serialize_compress_lz4 … +0.34 % — the largest move of the control rows: under MACHINE_DRIFT
+# 6. the calls of the round in order — time, node, command (B: from 10:15; A: from 11:16, after the replay of the earlier run)
+hms = lambda ms: datetime.datetime.fromtimestamp(int(ms) / 1000).strftime('%H:%M:%S')
+SKIP = ('10', '/proc/loadavg', 'rev-parse', 'fetch', 'rev-list', 'status', 'diff ', 'grep', 'apply', 'merge', '-s ', 'ls-', '-c mkdir', '--with-godot')
+for ns, since in ((B, (10, 15)), (A, (11, 16))):
+    t0 = datetime.datetime(2026, 12, 25, *since).timestamp() * 1000
+    for n in sorted(ns.values(), key=lambda n: int(n['time_created'])):
+        if n['kind'] != 'world-run' or int(n['time_created']) < t0: continue
+        a = json.loads(n['input_json'])['args']; argv = a[1] if len(a) > 1 and isinstance(a[1], list) else a[:1]
+        cmd = ' '.join(argv)
+        if cmd in ('10', '/proc/loadavg') or cmd.startswith(SKIP): continue
+        print(f"{hms(n['time_created'])}–{hms(n['time_updated'])} #{n['id']} {cmd[:110]}")
+# 10:20:03–10:20:04 #10148 -C rust cargo fmt --all -- --check … 10:21:11–10:21:12 #10158 push origin poc_new_math_formula
+# 10:58:00–10:58:25 #10234 … cargo bench … generator_bench -- generators/ … · 10:58:49–10:59:14 #10242 …
+# 11:56:04–11:56:06 #10629 push origin poc_new_math_formula … 15:20:56–15:20:58 #10786 push origin poc_new_math_formula
+# — the rows of the table under [the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)
 ```
 
 ### The synchronisation after the history rewrite
@@ -2621,7 +3072,14 @@ old working copy stays beside the clone as it was, with the history from
 before the rewrite, read from and nothing more: after the synchronisation
 its entries, its uncommitted patch, its `HEAD` and its refs were compared
 with the full copy of it and are the same. That copy, the bundle of its six
-refs and the evidence of this section are kept on this machine.
+refs and the evidence of this section are kept on this machine — the last
+two under `../Rivenfjord-backup-2026-12-25/evidence/`: `verify-cold.log`,
+the log of the check from a cold build, 11 528 lines, from 16:42:52 to
+16:54:21 on `29b97264…`; `step8/`, the logs of the three runs of the probe
+and of the two benches; and `workflow-journal/`, the journals of the two
+runs, which the second reading of round 2 read
+([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+The scribe read the log's head and tail; it ran nothing there.
 
 **Checked in the fresh clone — run.**
 
