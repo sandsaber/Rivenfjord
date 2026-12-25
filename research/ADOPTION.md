@@ -61,7 +61,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [Activation](mine-activation/README.md) | Scene | [Deep Shift](../rust/demo/mine/shift.gd) warms shapes and reuses scenery. Keep worker and main-thread costs separate. |
 | [Pacing](mine-pacing/README.md) | Evidence | [Walk probe](../rust/demo/tools/present_lab.gd) measured presentation. Retain current quality and Swappy. |
 | [Underflow](mine-levels/README.md) | Default | [MineLevels](../rust/voxel-core/src/destruction/mine_levels.rs) skips untouched pools and requests simulation state only. Restore starts awake. |
-| [Rejoin](mine-rejoin/README.md) | Trial | [Mine server](../rust/voxel-jolt/src/bin/mine_server/session.rs) keeps the replayed solver. Extend to eviction and variable input before adopting elsewhere. |
+| [Rejoin](mine-rejoin/README.md) | Trial | [Mine server](../rust/voxel-jolt/src/bin/mine_server/session.rs) keeps the replayed solver. See B2 for eviction. Variable inputs remain open. |
 
 ## R&D 4 and consolidation
 
@@ -93,7 +93,8 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 
 | Study | Scope | Consumer and decision |
 | --- | --- | --- |
-| [B1](cave-water/README.md) | Scene | [Rift](../rust/demo/mine/cave.gd) pages dense rock and Jolt shapes over a persistent hydraulic graph. Check server ownership during eviction in B2. |
+| [B1](cave-water/README.md) | Scene | [Rift](../rust/demo/mine/cave.gd) pages dense rock and Jolt shapes over a persistent hydraulic graph. The B2 server drops its entire region when viewers leave. |
+| [B2](rift-eviction/README.md) | Trial | [Native Rift authority](../rust/voxel-jolt/src/bin/rift_server/main.rs) resumes from two committed cuts and catches up after eviction. Keep arbitrary commands, WAN transport and unbounded replay separate. |
 
 ## Keeping the register current
 

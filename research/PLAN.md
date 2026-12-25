@@ -10,19 +10,29 @@ to run. The order below is a proposal. Public release remains on hold.
 | Stage | Status | Exit check |
 | --- | --- | --- |
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
-| B · Dynamic world | [B1 measured](cave-water/README.md), [B2 next](#next-goal) | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
+| B · Dynamic world | [B1](cave-water/README.md) and [B2](rift-eviction/README.md) measured, [B3 next](#next-goal) | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
 | C · Combined research | Planned | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**B2 · Server recovery during eviction** follows the [B1 cave test](cave-water/README.md)
-and [resident contact replay](mine-rejoin/README.md). Stop the native
-authority during a collision as the last viewer leaves the affected
-region. Keep one owner for every fragment and water cell. Reconnect
-a delayed controller with an unacknowledged edit, then stop the server
-a second time. Compare accepted commands, contacts, ownership, damage,
-routes and water against an uninterrupted server. Include a late observer.
+**B3 · Moving through the mine.** Start with a fixed route through
+the same streaming boundaries. Add an animated miner, a loaded cart,
+moving machinery and a lamp separately, then repeat during a collapse.
+Compare the same camera track with and without animation. Check route
+clearance, ground contact and the cost of changing obstacles. Record
+physics time, terrain activation and frame tails on all three devices.
+Keep destination policy in the application and rendering policy in Godot.
+
+### B2 recovery checks
+
+[The native Rift server](rift-eviction/README.md) combined the
+[B1 cave](cave-water/README.md) with [contact replay](mine-rejoin/README.md).
+The first stop followed a stone hitting a beam as the last viewers left.
+The second followed a committed plug. The controller retried both edits.
+The late observer joined at tick 156. The 361 authoritative states agreed
+with the resident control. A longer command stream, concurrent regions,
+cross-region body migration and unreliable delivery remain open.
 
 ### B1 acceptance checks
 
@@ -54,7 +64,7 @@ For current defaults and scene boundaries see the
 | R&D 2 through 2.3 | [Grouped debris](rd02-2-groups/README.md) reduced updates. The [city test](rd02-3-city/README.md) kept local effects separate from authoritative damage. | Frame-time gains did not repeat. Isolate preparation, regrouping and the cost of a second hit. |
 | Characters and navigation | [Repeated closures](harbour-crossing/README.md) exercised up to 1,000 residents. The [planner](../rust/riven-crowd/) is separate from the core. | Test an animated miner, cart, moving lights and a collapse together. Keep destination policy in the application. |
 | R&D 3 and the mine | [Crossing passages](rd03-mine/README.md) tested reachability. [Mining](ore-collapse/README.md) and [collider reuse](ore-updates/README.md) work in a local chamber. [Deep Shift](streamed-mine/README.md) checked a bypass across a chunk boundary and restored the edited world. | [Rift](cave-water/README.md) covered overlapping elevations. Repeat with the animated miner and cart. |
-| Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Keep the uniform grid. [Underflow](mine-levels/README.md) recovered water in flight and the [Jolt server](mine-rejoin/README.md) restored a fixed gallery. Recovery across changing region boundaries remains open. |
+| Water | [Flooding](mine-flood/README.md), [jams](mine-jam/README.md), [airborne water](hybrid-water/README.md), [parcel grouping](adaptive-water/README.md), [GPU uploads](water-transfers/README.md) and [grid resolution](water-grid/README.md) have separate controls. | Keep the uniform grid. [Underflow](mine-levels/README.md) recovered water in flight and the [Jolt server](mine-rejoin/README.md) restored a fixed gallery. B2 recovers one archived region. Water exchange between independently sleeping regions remains open. |
 | [R&D 4.0](rd04-method/README.md) | Three fresh Mac runs, an integer gate control and a [model review](rd04-method/models.md) set the baseline. | The one-dimensional gate still lacks two-way coupling. |
 | [R&D 4.1](rd04-1-journal/README.md) | Overlapping edits, reloaded neighbours and selective channel checks passed. The journal records edits in the opt-in mine path. | Keep it optional until asynchronous publication saves time. |
 | [R&D 4.1a](rd04-1a-timber/README.md) | The same pine and oak profiles drove bending, directional fracture and checkpoint tests. | Calibrate species separately from the 4.4 game profiles. |
@@ -77,13 +87,14 @@ For current defaults and scene boundaries see the
 | [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | See [frame pacing](mine-pacing/README.md). |
 | [Mine frame pacing](mine-pacing/README.md) | A16 presented 43.00 fps at full 3D scale and 59.70 at half scale. Disabling Swappy increased queue delay. | Keep pacing enabled. Rendering policy belongs to the Godot integration. |
 | [Underflow](mine-levels/README.md) | Three independent volumes and two waterfalls preserved all 100,800 L across a process restart. | [Rift](cave-water/README.md) derives volumes from geometry. Test sealed vents separately. |
-| [Mine contact restart](mine-rejoin/README.md) | Three live clients resumed a stone-on-timber collision with no missing ticks or duplicate cuts. | Test recovery with dynamically paged regions and a longer input log. |
+| [Mine contact restart](mine-rejoin/README.md) | Three live clients resumed a stone-on-timber collision with no missing ticks or duplicate cuts. | See B2 for eviction. A longer input log still needs a replay budget. |
+| [Rift eviction](rift-eviction/README.md) | Two process deaths, a delayed retry and a late join preserved all 361 authoritative states. | Bound catch-up work and test migration between independently loaded regions. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
 
 The numbers identify research tracks. Continue the [mine](#next-goal)
-in track 2 with server recovery during eviction. Track 1 retains
+in track 2 with moving equipment and a miner. Track 1 retains
 the structural work left after 11.3. Track 3 needs a combined workload
 before we can assess the paper hypothesis.
 
@@ -139,8 +150,8 @@ observers rejoined at the next tick. The experiment keeps the region
 resident and uses two fixed edits.
 
 1. Retain the [streamed cave water test](cave-water/README.md) as a control.
-2. Repeat contact recovery across region eviction. Check routes, damage,
-   ownership and water. Test delayed clients and multiple restarts.
+2. Keep the [two-restart audit](rift-eviction/README.md) as the control
+   for damage, ownership, shaft connectivity and water.
 3. Add a moving miner, loaded cart and machinery one at a time. Compare
    setup and frame tails on all three devices.
 
@@ -177,7 +188,7 @@ of delayed readers separate from synchronous work.
 
 ## Ideas to revisit
 
-These are candidates for experiments. B2 is next. Preserve a
+These are candidates for experiments. B3 is next. Preserve a
 rejected idea here when a different workload could change the decision.
 
 | Stage | Question to retain | Decisive check |
@@ -185,7 +196,7 @@ rejected idea here when a different workload could change the decision.
 | B1 follow-up | Branching mine templates, crossing tunnels, crystals and rail clearance | Roughen rock after reserving the cart envelope. Keep the entrance, junctions and passage seed fixed. Compare reachable routes before and after a blocked drain. |
 | B1 follow-up | Synchronous page activation | S26 Ultra crossing p95 rose from 9.32 to 19.80 ms. Separate graph expansion, mesh construction, shape activation and scenery. Repeat with prefetch and the same camera. |
 | B1 follow-up | Pressure and hydraulic shortcuts | Keep the measured sealed pool and full gallery. Test reverse flow and a blocked vent. Compare exact masks with changed-column summaries at 1, 100 and 1,000 openings. |
-| B2 | [Snapshot deltas](../rust/docs/AFTER_THE_HARBOUR.md#5-measure-a-panel-aligned-delta), duplicate input and contact replay | Skip a delta, change the layout and crash twice while chunks change owners. Compare late controllers and observers against a full snapshot on every accepted tick. |
+| B2 follow-up | [Snapshot deltas](../rust/docs/AFTER_THE_HARBOUR.md#5-measure-a-panel-aligned-delta), duplicate input and contact replay | Skip a delta, change the layout and crash twice while chunks change owners. Compare late controllers and observers against a full snapshot on every accepted tick. |
 | B3 | Animation, loaded carts, moving lamps and crowds | Add one cost at a time during collapse. Reuse the separate [planner](../rust/riven-crowd/) for closures and rerouting. Keep shadows and display tuning in Godot. |
 | C | [Baked members with local cuts](rd04-models/hybrid.md), arbitrary blade profiles, erosion and graph Voronoi | Derive the new contact patch, update load and inertia, split ownership and repair. Check the same cut after a restart. Compare with dense cuts. |
 | C | [Materials](rd04-plan.md#material-mapping), species and reactions | Keep a reference inventory of matter, effects, reactions and entities. Compile only the enabled subset. Test grain direction, moisture, char, joint strength and pack migration. |

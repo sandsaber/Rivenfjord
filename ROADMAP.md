@@ -30,8 +30,9 @@ rendering host and engine bindings.
 
 [B1](research/cave-water/README.md) connected stacked chambers through
 a cut across two pages, then restored the falling water. The
-[next goal](research/PLAN.md#next-goal) tests server recovery during
-eviction. The [mine guide](doc/source/mine.md)
+[B2 comparison](research/rift-eviction/README.md) restored a Jolt region
+after two process deaths. The [next goal](research/PLAN.md#next-goal)
+adds a moving miner, loaded cart and machinery. The [mine guide](doc/source/mine.md)
 shows which features run today. The [research plan](research/PLAN.md)
 tracks completed studies, negative results and proposed experiments.
 
@@ -380,7 +381,10 @@ clients rejoined the same local authority before a second cut.
 [Rift](research/cave-water/README.md) keeps a sparse graph of void
 cells while the host pages rock meshes, collision and scenery. The
 lower chamber filled to its ceiling on tick 549. The neighbouring
-pocket stayed dry.
+pocket stayed dry. The [B2 server](research/rift-eviction/README.md)
+released the complete region after a stone hit a beam. The Mac retried
+both unacknowledged edits, Galaxy A16 received every tick and S26 Ultra
+joined from a complete snapshot.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)

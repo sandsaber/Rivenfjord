@@ -32,6 +32,10 @@ and a verified replay while three Godot clients reconnect.
 [B1 · Rift](cave-water/README.md) derives connections from arbitrary
 rock and air voxels. Its two round trips check water after a
 plug, a restart and eviction of both sides of the shaft.
+[B2 · Server recovery](rift-eviction/README.md) drops the authoritative
+region on contact, catches up from its checkpoint and admits a delayed
+controller and a late observer. A second stop tests an unacknowledged
+plug before the controller drills again.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

@@ -64,8 +64,9 @@ transit between three fixed galleries. Its
 [contact restart](../../research/mine-rejoin/README.md) replays the
 native Jolt world through a confirmed collision and serves three
 reconnecting clients. [B1](../../research/cave-water/README.md) derives cavities from
-editable rock and streams dense pages. [B2](../../research/PLAN.md#next-goal)
-will combine eviction with authority recovery.
+editable rock and streams dense pages. [B2](../../research/rift-eviction/README.md)
+recovered the Jolt world through eviction and two process deaths. The
+[next test](../../research/PLAN.md#next-goal) adds moving equipment and a miner.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

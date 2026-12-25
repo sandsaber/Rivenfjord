@@ -126,6 +126,17 @@ arrow keys to leave and revisit the shaft. See the [interactive controls](../../
 and [B1 measurements](../../research/cave-water/README.md). Rift and
 Underflow have separate saves.
 
+The [B2 pilot](../../research/rift-eviction/README.md) runs Rift with a
+native Jolt server, a delayed controller and a late observer. It uses
+a disposable output directory. With the release extension in `demo/bin`,
+run these commands from `rust/` for the one-client version. The driver
+deliberately kills two child servers after checkpoint publication.
+
+```bash
+cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bin rift_server
+python3 scripts/physics/eviction_lab.py "$(mktemp -d)/run"
+```
+
 ### Underflow
 
 Run `bash demo/start.sh res://mine/levels.tscn` from `rust/`.
