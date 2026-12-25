@@ -21,3 +21,100 @@
 .md-typeset :is(td, li) code {
   overflow-wrap: anywhere;
 }
+
+.md-typeset .rf-reel {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #0b222a;
+  border-radius: .5rem;
+}
+.md-typeset .rf-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin: .7rem 0 1rem;
+}
+.md-typeset .rf-buttons button {
+  padding: .38rem .68rem;
+  border-radius: 2rem;
+  border: 1px solid var(--md-default-fg-color--lighter);
+  color: var(--md-typeset-a-color);
+  font-size: .71rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.md-typeset .rf-buttons button:is(:hover, [aria-pressed="true"]) {
+  background: var(--md-primary-fg-color);
+  color: white;
+}
+.md-typeset .rf-buttons button:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}
+.md-typeset .rf-catalogue ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+  padding: 0;
+  margin: 0 0 2rem;
+  list-style: none;
+}
+.md-typeset .rf-catalogue ul li {
+  margin: 0;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: .55rem;
+  padding: 0 .85rem .95rem;
+  overflow: hidden;
+  font-size: .76rem;
+}
+.md-typeset .rf-catalogue li > a:first-child {
+  display: block;
+  margin: 0 -.85rem .65rem;
+}
+.md-typeset .rf-catalogue li img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  border-radius: 0;
+}
+.md-typeset .rf-catalogue li em {
+  display: block;
+  font-style: normal;
+  font-size: .61rem;
+  font-weight: bold;
+  color: var(--md-default-fg-color--light);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+.md-typeset .rf-catalogue strong {
+  display: block;
+  font-size: 1rem;
+  margin-bottom: .14rem;
+}
+.md-typeset .rf-wipe {
+  display: grid;
+  position: relative;
+  overflow: hidden;
+  border-radius: .45rem;
+}
+.md-typeset .rf-wipe img {
+  grid-area: 1 / 1;
+  width: 100%;
+}
+.md-typeset .rf-wipe img + img {
+  clip-path: inset(0 calc(100% - var(--split)) 0 0);
+}
+.md-typeset .rf-wipe::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 var(--split);
+  width: 2px;
+  background: white;
+}
+.md-typeset .rf-compare input {
+  width: 100%;
+  accent-color: var(--md-typeset-a-color);
+  cursor: ew-resize;
+}

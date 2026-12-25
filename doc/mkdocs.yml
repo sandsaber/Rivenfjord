@@ -33,11 +33,15 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
 
+extra_javascript:
+  - javascripts/demos.js
+
 extra_css:
   - stylesheets/rivenfjord.css
 markdown_extensions:
   - admonition
   - attr_list
+  - md_in_html
   - pymdownx.highlight
   - pymdownx.superfences
   - tables
@@ -51,15 +55,25 @@ validation:
 
 nav:
   - Home: index.md
-  - Play the demo: demo.md
-  - Mine scenes and engine defaults: mine.md
-  - Shattered Coast: shattered-coast.md
+  - Demos:
+      - Demo gallery: demos/index.md
+      - Explore the fjord: demo.md
+      - Shattered Coast: shattered-coast.md
+      - Wood and stone: demos/materials.md
+      - The abandoned mine: demos/excavation.md
+      - Lake breach: demos/flood.md
+      - Deep Shift: demos/deep-shift.md
+      - Haul Road: demos/haul-road.md
+      - Underflow: demos/underflow.md
+      - Rift: demos/rift.md
+      - Headless server: demos/server.md
   - Getting started:
       - Use Rust without Godot: setup/standalone.md
       - Build the Godot extension: setup/building.md
       - Load it in Godot: setup/loading_in_godot.md
       - Create a terrain: terrain_setup.md
   - World systems:
+      - Mine scenes and engine defaults: mine.md
       - Generators: generators.md
       - Meshers: meshers.md
       - Editing voxels: editing.md
@@ -72,6 +86,7 @@ nav:
   - Reference:
       - Class reference: api/class_reference.md
       - Architecture: concepts/architecture.md
+      - Engineering notes: https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/README.md
       - Performance: performance.md
   - Project:
       - Status and roadmap: status.md

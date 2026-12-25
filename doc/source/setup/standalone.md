@@ -7,13 +7,14 @@ Rust and a native linker. The default build is pure Rust. Only the optional
 ## Run the server example
 
 From a checkout, use the toolchain pinned in `rust/rust-toolchain.toml`.
+The commands use Bash. See the [terminal demo](../demos/server.md) for the output fields.
 Choose a fresh path for the test world. The example edits existing data
 if you point it at a world that already exists.
 
 ```sh
 cd rust
 cargo tree --locked -p voxel-core -e normal
-cargo run --locked --release -p voxel-core --example headless_server -- ./target/example-world
+cargo run --locked --release -p voxel-core --example headless_server -- "$(mktemp -d)"
 ```
 
 The dependency tree shows the runtime crates used by the library. It has no

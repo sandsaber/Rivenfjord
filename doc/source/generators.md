@@ -61,6 +61,10 @@ These queries describe the procedural source. To read changes made by a
 player, use the terrain's [voxel tool](editing.md). The demo checks the field
 beneath candidate plant roots and remembers which roots an edit removed.
 
+For a visual check, [carve the island arch](demo.md#carve-a-passage-through-the-island).
+The pass exposes the existing water plane. A connected water volume
+requires a separate simulation, as in [Rift](demos/rift.md).
+
 ## VoxelGeneratorWaves
 
 Rolling wave terrain. The height at `(x, z)` is a wave over a pattern of

@@ -1,6 +1,6 @@
 # Rivenfjord · `voxel-gdext`
 
-Godot 4.7 bindings for the [Rivenfjord voxel engine](../../README.md).
+Godot 4.7+ bindings for the [Rivenfjord voxel engine](../../README.md).
 This crate builds the native library Godot loads. It converts values,
 registers classes and connects scene updates to [`voxel-core`](../voxel-core/).
 The core owns the engine-independent algorithms.
@@ -8,6 +8,9 @@ The core owns the engine-independent algorithms.
 For a game project, start with the [desktop add-on](../docs/INTEGRATION.md#desktop-quick-start)
 and [terrain quickstart](../../doc/source/terrain_setup.md).
 For a binding change, build the library and run the relevant scenes below.
+The [demo gallery](../../doc/source/demos/index.md) links to the playable
+examples. See [CPU timings](../../doc/source/performance.md#tower-cuts-and-mine-ticks)
+for the impact of switching from `advance` to `advance_play` in the mine.
 
 ## Build
 

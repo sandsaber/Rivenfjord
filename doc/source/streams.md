@@ -29,6 +29,23 @@ terrain.add_child(viewer)
 add_child(terrain)
 ```
 
+## Demo saves
+
+Close the scene before copying its files. Use Godot’s project data
+directory for the demo. The paths below are relative to its `user://`
+root. A terrain stream alone cannot reconstruct a complete game save.
+
+| Scene | Back up together |
+| --- | --- |
+| [Fjord and fortress](demo.md#saves-and-repeatable-checks) | The entire `fjord-v1/` folder, or `fjord-interiors/` when launched with `--interiors`. This includes regions and alternating world metadata. |
+| [Deep Shift](demos/deep-shift.md) | Both `deep-shift-play.0` and `deep-shift-play.1` when present. Each generation binds the page records and hydraulic header to one tick. |
+| [Underflow](demos/underflow.md) | The `underflow` file, including transfers between floors. |
+| [Rift](demos/rift.md) | The `cave-water.bin` file. Water regions outlive their visible terrain pages. |
+
+The gold vein, lake expedition and cart run start fresh. The
+[server recovery tests](multiplayer.md#mine-contact-recovery) use
+their own disposable directories.
+
 ## Stream settings
 
 | Member | Notes |

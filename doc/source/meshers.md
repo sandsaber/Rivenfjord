@@ -170,6 +170,7 @@ depth (`0xRRGGBBAA`). For indexed colors, assign a palette.
 | Method | Notes |
 |---|---|
 | `build_mesh(voxel_buffer, materials, additional_data)` | Meshes a `VoxelBuffer` with the settings above into up to two surfaces, opaque and transparent. A `Material` in `materials` wins for its surface. A surface without one uses `opaque_material` or `transparent_material`. Leave a one-voxel border around an isolated model. |
+| `build_mesh_with_collision(buffer, collision_pitch = 1.0)` | Returns a dictionary containing `mesh` and `shape` from the same triangles. Clear both when the result is empty. |
 | `set_material_by_index(id, material)` | Sets the material for `MATERIAL_OPAQUE` (0) or `MATERIAL_TRANSPARENT` (1). |
 | `generate_mesh_from_image(image, voxel_size)` | Static method. One cube per pixel of an uncompressed image of at most 65536 pixels, read as 0xRRGGBBAA, forming a slab centered on the X and Y axes, one voxel thick, each `voxel_size` wide (finite, above `0.001`). Another image or size gives `null`. |
 | `build_vertex_count(buffer)` | Vertices the mesher builds over a `VoxelBuffer`. |
@@ -181,6 +182,21 @@ var image := Image.create(16, 1, false, Image.FORMAT_RGBA8)
 image.fill(Color8(200, 60, 40))
 var mesh := VoxelMesherCubes.generate_mesh_from_image(image, 1.0)
 ```
+
+### Keep the collision surface aligned
+
+The combined call leaves render vertices in voxel units. Its second
+argument scales the collision vertices. Use the same origin for both
+nodes and apply the pitch exactly once.
+
+| Caller | Arguments | Visual scale | Collider scale |
+| --- | --- | --- | --- |
+| [Gold vein](demos/excavation.md) | `buffer` | `pitch` | `pitch` |
+| [Cabin tiles](destructible.md#mesh-and-collision-updates) | `buffer, pitch` | `pitch` | `1.0` |
+
+Scaling the second collider again makes it too small when pitch is
+less than one metre. See the [greedy meshing comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/rd04-2b-packed/README.md)
+for packed and scalar traversal on different inputs.
 
 ## Supporting resources
 

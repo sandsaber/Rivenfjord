@@ -1,11 +1,42 @@
 # Performance
 
-The tests use Godot 4.7.2 and 4.8 on Linux x86-64, a Ryzen AI Max+ 395 and a
-release GDExtension. Choose the workload closest to your game. Loading a
-mesh for the first time, applying a brush to a prepared grid and simulating
-a pile of loose masonry stress different parts of the engine.
+Choose the operation you want to speed up. A frame includes work outside
+the voxel solver, from physics and mesh upload to presentation. The
+[demo gallery](demos/index.md) shows the scenes behind these measurements.
+
+## Tower cuts and mine ticks
+
+<picture>
+  <source media="(max-width: 640px)" srcset="images/performance/engine-defaults-mobile.svg">
+  <img src="images/performance/engine-defaults.svg" alt="Median CPU time before and after C6 for 480 mine ticks and 17 tower edits on Mac M5 Pro, Galaxy A16 and Galaxy S26 Ultra.">
+</picture>
+
+Each cell below shows the median of 12 CPU sequences before → after C6,
+in milliseconds. The middle column includes the support work in the
+first column. The mine column covers 16 seconds of simulated time.
+
+| Device | Support and extraction | 17 edits with CPU mesh rebuilds | 480 mine ticks |
+| --- | ---: | ---: | ---: |
+| Mac M5 Pro | 2.74 → 1.23 | 19.56 → 18.13 | 57.85 → 7.89 |
+| Galaxy A16 | 7.57 → 4.67 | 70.92 → 69.94 | 119.30 → 30.71 |
+| Galaxy S26 Ultra | 7.94 → 3.41 | 50.51 → 45.20 | 58.34 → 8.88 |
+
+[Anchor repair](fracture.md#reuse-anchor-paths-across-edits) saves work
+after repeated cuts. On A16 the total tower update cost changed sign
+when the launch order reversed. The evidence supports faster support
+checks there, with no reliable gain for the whole edit.
+[Deep Shift](demos/deep-shift.md) skips unused diagnostics. In all 720
+recorded pairs, the decoded mine images matched on each device.
+
+See the [C6 report](https://github.com/sandsaber/Rivenfjord/blob/master/research/c6-rollout/README.md)
+for replay controls and raw samples. Use the separate
+[frame pacing test](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-pacing/README.md)
+to examine presentation and GPU waits.
 
 ## Rendering the fortress
+
+The following desktop tests use a release GDExtension on Linux x86-64,
+a Ryzen AI Max+ 395 and Godot 4.7.2 or 4.8.
 
 The [Godot 4.8 measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/benchmarks/godot-4.8/README.md)
 use the release at `17f1c06e5` with Godot Physics, Vulkan Mobile and Smooth

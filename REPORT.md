@@ -9,7 +9,8 @@ The original C++ module supplied the reference implementation. The
 comparison. Building the extension requires no C++ module or custom Godot
 executable.
 
-For current capabilities, see the [feature matrix](doc/source/status.md).
+For current capabilities, see the [feature matrix](doc/source/status.md),
+[demo gallery](doc/source/demos/index.md) and [engineering notes](rust/docs/README.md).
 The [roadmap](ROADMAP.md) explains the remaining API gaps. This report
 records the migration decisions and the measurements behind them.
 

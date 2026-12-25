@@ -5,13 +5,27 @@
 The [standalone Rust library](setup/standalone.md) runs without Godot.
 The compatibility figures below describe the Godot 4.7+ extension. The
 [terrain quickstart](terrain_setup.md) builds a scene from scratch.
-The [playable Linux demo](https://github.com/sandsaber/Rivenfjord/tree/master/rust/demo)
+The [playable demo](https://github.com/sandsaber/Rivenfjord/tree/master/rust/demo)
 uses four or five levels of detail to stream a seeded coast, with terrain editing,
 collision and saves.
 
 The [mine guide](mine.md) lists scene options, engine defaults and
 experiments. The [research plan](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md)
 tracks open questions separately from compatibility with upstream Godot classes.
+
+## Engine and hosts
+
+| Path | Available now | Boundary |
+| --- | --- | --- |
+| [Rust library](setup/standalone.md) | Generate, mesh, edit and save a world. Run a two-peer [headless example](demos/server.md). | The host supplies display, input and transport. |
+| [Godot integration](demos/index.md) | Explore terrain, damage buildings and flood mine scenes using the GDExtension. | Desktop source launcher on macOS and Linux. Android comparisons use separate test exports. |
+| [Native Jolt](multiplayer.md#live-castle) | Run bounded server simulations with restart and reconnection tests. | The server owns a defined world and protocol for each test. |
+| [Independent visual host](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md#next-goal) | Planned for D1. | The first check will compare a cut, collider and restored world outside Godot. |
+
+[C6](performance.md#tower-cuts-and-mine-ticks) enabled bounded anchor
+repair for repeated edits and a lighter mine step. See the
+[adoption register](https://github.com/sandsaber/Rivenfjord/blob/master/research/ADOPTION.md)
+for the scope of each default. Public release remains on hold.
 
 ## API compatibility
 
@@ -91,5 +105,6 @@ tracks remaining work under API-A, API-B and API-C.
 
 See the [migration report](https://github.com/sandsaber/Rivenfjord/blob/master/REPORT.md)
 for historical CPU benchmarks and their workloads. To check a new build,
-follow the [contributor guide](contributing.md) and review the
-[workflow runs](https://github.com/sandsaber/Rivenfjord/actions) for that revision.
+follow the [contributor guide](contributing.md) and run the local checks.
+The repository keeps the workflow definitions for reference. A push
+alone does not verify a revision.

@@ -25,6 +25,13 @@ For two real TCP clients use the [live castle server](LIVE_CASTLE.md).
 It accepts player requests and publishes authoritative body states,
 including a snapshot for a peer joining after a restart.
 
+## Quick check
+
+The [terminal walkthrough](../../doc/source/demos/server.md) explains
+each output line, including the final reload. For a graphical client,
+see the [Godot demo gallery](../../doc/source/demos/index.md). The
+independent visual host remains [planned](../../research/PLAN.md#next-goal).
+
 ## The example
 
 ```sh

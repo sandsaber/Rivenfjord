@@ -21,6 +21,16 @@ explains the binding change. The same build still targets the 4.7 API.
 - Put `godot` on your `PATH` or set the `GODOT` environment variable to the
   editor executable. The packager needs the editor even for a headless build.
 
+## Choose the build
+
+- To [run the demos](../demos/index.md#run-from-source) on macOS or Linux,
+  use `bash rust/demo/start.sh` from the repository root. Cargo checks
+  the extension before each launch. No ZIP is required.
+- To use the library in another Godot project, build the desktop add-on
+  below. It contains the extension and scripts for the target platform.
+- For a server without a renderer, start with the
+  [terminal demo](../demos/server.md). That build omits the extension.
+
 ## Desktop builds
 
 Clone the [repository](https://github.com/sandsaber/Rivenfjord) and run the

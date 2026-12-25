@@ -1,5 +1,10 @@
 # Shattered Coast measurements
 
+For the later Mac M5 Pro, Galaxy A16 and Galaxy S26 Ultra comparison,
+see [tower edits and mine ticks](../../../research/c6-rollout/README.md).
+The [gallery](../../../doc/source/demos/index.md) shows the related
+gameplay. Capture runs have a separate clock.
+
 The [revision table](revisions.tsv) maps the IDs in the original measurement
 files to the same source trees after the history migration. Artifact
 checksums and recorded measurements retain their original values.

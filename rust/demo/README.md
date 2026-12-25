@@ -6,6 +6,24 @@ stream around the player on `high`, four on `medium` and `low`. A seed
 of 731 keeps the trail, cave mouths and building site in the same places on
 each visit.
 
+## Choose a scene
+
+[Watch the reel and browse the gallery](../../doc/source/demos/index.md).
+The gallery uses commands from the **repository root**. The recipes
+below use the **Rust workspace** unless a section specifies another directory.
+Use a graphical Godot build for the mine expedition. It waits for the
+renderer to draw warmup frames before it enables player input.
+
+| Scene | Start from `rust/` | Save behaviour |
+| --- | --- | --- |
+| [Fjord and fortress](../../doc/source/demo.md) | `bash demo/start.sh` | Persistent coast world |
+| [Gold vein](../../doc/source/demos/excavation.md) | `bash demo/start.sh res://mine/mine.tscn -- --ore` | Fresh expedition |
+| [Lake breach](../../doc/source/demos/flood.md) | `bash demo/start.sh res://mine/mine.tscn -- --flood` | Fresh expedition |
+| [Deep Shift](#deep-shift) | `bash demo/start.sh res://mine/shift.tscn` | Two alternating slots |
+| [Haul Road](#haul-road) | `bash demo/start.sh res://mine/haul.tscn` | Fresh run |
+| [Underflow](#underflow) | `bash demo/start.sh res://mine/levels.tscn` | Separate save |
+| [Rift](#rift) | `bash demo/start.sh res://mine/cave.tscn` | Separate save |
+
 ## Comparing updates
 
 See the [mine guide](../../doc/source/mine.md#compare-update-policies)
@@ -56,7 +74,7 @@ compares both routes.
 
 ### Jamming the rack
 
-Start at the seal with \`bash demo/start.sh res://mine/mine.tscn -- --flood\`.
+Start at the seal with `bash demo/start.sh res://mine/mine.tscn -- --flood`.
 Leave both roof posts standing. Open the middle of the wall, then make
 two more through-cuts on either side of the opening. Turn around and
 watch the striped sleepers float toward the four hanging bars.
@@ -65,7 +83,7 @@ rack. If the water levels stay close the jam can hold. A large enough
 difference releases the bars. F returns to the seal without repairing them.
 
 For the reinforced control, start a fresh run with
-\`bash demo/start.sh res://mine/mine.tscn -- --flood --braced\`.
+`bash demo/start.sh res://mine/mine.tscn -- --flood --braced`.
 The [timber jam measurements](../../research/mine-jam/README.md)
 compare both pin strengths with an empty rack. The earlier flood probe
 keeps the original setup without the rack for regression testing.
@@ -354,8 +372,10 @@ cover mining with both posts in place and breaking them in either order.
 
 The game uses `VoxelMesherCubes.build_mesh_with_collision(buffer)` after
 each strike. It returns a dictionary with an ArrayMesh in `mesh` and a
-ConcavePolygonShape3D in `shape`. Both use voxel coordinates. Apply the
-same uniform scale to the mesh and collider. When no surface remains
+ConcavePolygonShape3D in `shape`. The vein uses the default
+collision pitch, so both outputs use voxel coordinates. Apply the same
+uniform scale to both. [Cabin tiles](../../doc/source/meshers.md#keep-the-collision-surface-aligned)
+pass the pitch explicitly and leave the collider at unit scale. When no surface remains
 the dictionary is empty, so clear both resources.
 
 This Rivenfjord method uses the mesher’s configured material slots.

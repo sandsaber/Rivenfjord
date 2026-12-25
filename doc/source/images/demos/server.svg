@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="name">
+  <title id="name">Headless server. Eight edits and a successful reload.</title>
+  <rect width="640" height="360" fill="#0b222a"/>
+  <g font-family="monospace" font-size="24" fill="#e1efef">
+    <text x="40" y="58" fill="#66e3c9">$ headless_server</text>
+    <path d="M40 82H600" stroke="#37535b"/>
+    <text x="40" y="125">edit     8 strokes</text>
+    <text x="40" y="165">peer 1   10 frames</text>
+    <text x="40" y="205">peer 2    2 frames</text>
+    <text x="40" y="245">reload   1000 blocks</text>
+    <text x="40" y="307" fill="#66e3c9" font-size="29" font-weight="bold">SERVER OK</text>
+  </g>
+</svg>

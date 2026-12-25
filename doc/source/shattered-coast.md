@@ -22,7 +22,16 @@ explore a separate save.
 
 ![Flowers, ink and a writing desk beside the window in Watch](images/shattered/writing-desk.jpg)
 
+[Watch the tower cut](demos/index.md) · [Compare six materials](demos/materials.md#compare-six-impact-responses)
+
 ## Find the fortress
+
+From a source checkout, [install the prerequisites](setup/building.md#prerequisites)
+and launch the coast from the repository root.
+
+```sh
+bash rust/demo/start.sh
+```
 
 Launch the demo on [macOS](demo.md#launch-on-macos) or [Linux](demo.md#launch-on-linux). You can fly between the
 landmarks or use the number keys. Press **Esc** or **F1** to open the field guide and

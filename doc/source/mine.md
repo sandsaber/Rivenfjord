@@ -5,6 +5,11 @@ Underflow and Rift use different maps and water models. Launching a scene
 starts a local simulation. The [server restart experiment](multiplayer.md#mine-contact-recovery)
 runs separately.
 
+[Watch the demo reel](demos/index.md) or start with the
+[guided tour](demos/excavation.md). The expedition needs a graphics
+window to prepare its materials and lights. A headless launch cannot
+finish that preparation.
+
 ## Try the mine
 
 Run one command at a time from the repository root with Rust and
@@ -13,12 +18,13 @@ extension when needed.
 
 | Scene | Command | What to try |
 | --- | --- | --- |
-| Gold vein | `bash rust/demo/start.sh res://mine/mine.tscn -- --ore` | Mine the vein, then break the two timber posts to bring down the roof. |
-| Lake breach | `bash rust/demo/start.sh res://mine/mine.tscn -- --flood` | Strike the same spot twice. On a fresh run, break the striped posts first and compare the route past the rubble. |
-| Deep Shift | `bash rust/demo/start.sh res://mine/shift.tscn` | Cut through both layers of the gold wall. Follow the track, drop a span, open a bypass and walk back across the chunk boundary. |
-| Haul Road | `bash rust/demo/start.sh res://mine/haul.tscn` | Follow the loaded cart through a lift gate. Press Space before the first cut to keep the roof intact. R restarts the run. |
-| Underflow | `bash rust/demo/start.sh res://mine/levels.tscn` | In the cutaway, strike the top floor twice at one spot. Open the middle floor farther along. Watch the water travel between the shafts. |
-| Rift | `bash rust/demo/start.sh res://mine/cave.tscn` | [Drill a shaft across two pages](#rift), plug it and return after both pages have been evicted. |
+| [Guided expedition](demos/excavation.md) | `bash rust/demo/start.sh res://mine/mine.tscn` | Press T to follow the route or M to jump to the vein. |
+| [Gold vein](demos/excavation.md#test-the-roof) | `bash rust/demo/start.sh res://mine/mine.tscn -- --ore` | Mine the vein, then break the two timber posts to bring down the roof. |
+| [Lake breach](demos/flood.md) | `bash rust/demo/start.sh res://mine/mine.tscn -- --flood` | Strike the same spot twice. On a fresh run, break the striped posts first and compare the route past the rubble. |
+| [Deep Shift](demos/deep-shift.md) | `bash rust/demo/start.sh res://mine/shift.tscn` | Cut through both layers of the gold wall. Follow the track, drop a span, open a bypass and walk back across the chunk boundary. |
+| [Haul Road](demos/haul-road.md) | `bash rust/demo/start.sh res://mine/haul.tscn` | Follow the loaded cart through a lift gate. Press Space before the first cut to keep the roof intact. R restarts the run. |
+| [Underflow](demos/underflow.md) | `bash rust/demo/start.sh res://mine/levels.tscn` | In the cutaway, strike the top floor twice at one spot. Open the middle floor farther along. Watch the water travel between the shafts. |
+| [Rift](demos/rift.md) | `bash rust/demo/start.sh res://mine/cave.tscn` | [Drill a shaft across two pages](#rift), plug it and return after both pages have been evicted. |
 
 Haul Road uses a fresh Deep Shift map and leaves your saves untouched.
 Deep Shift and Underflow save separately every five simulation seconds.

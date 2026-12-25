@@ -14,6 +14,15 @@ an [edit](editing.md) before the next mesh upload.
 
 For scattered trees and rocks, see [instance colliders](instancing.md#colliders).
 
+## Check a changing passage
+
+A ray through a new opening only proves that the ray fits.
+[Haul Road](demos/haul-road.md) tests a moving cart with its own
+clearance. The [arch study](https://github.com/sandsaber/Rivenfjord/blob/master/research/c2-arch/README.md)
+also checks loose fragments after the static opening is clear.
+If a player catches on an edited surface, compare the loaded voxels,
+the installed shape and any moving bodies at the same tick.
+
 ## Generating collision shapes
 
 Both terrains enable `generate_collisions` by default. A viewer requests

@@ -5,6 +5,15 @@ tool for a [standalone buffer](#voxeltoolbuffer), a `VoxelTerrain` or a
 `VoxelLodTerrain`. For a shape that should move with a node, use an
 [SDF modifier](#sdf-modifier-nodes) under `VoxelLodTerrain`.
 
+## Choose the edit target
+
+| Goal | Use |
+| --- | --- |
+| [Cut a shoreline](demo.md#carve-a-passage-through-the-island) | The terrain tool on loaded signed distances. |
+| [Open a cabin wall](demo.md#open-a-wall) | The object’s local colour grid and paired mesh and collider. |
+| [Release part of a tower](shattered-coast.md#watch-a-structure-lose-support) | A [fracture actor](fracture.md) with its own anchors and fragment ownership. |
+| [Connect two water regions](demos/rift.md) | A [cavity edit](mine.md#custom-cavities) in the water model. |
+
 ## Editing the live terrain
 
 Start with a smooth [terrain and viewer](terrain_setup.md). Call this

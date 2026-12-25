@@ -7,6 +7,14 @@ library for its platform and a `.gdextension` descriptor. The desktop
 packager creates both. Use the [manual route](#manual-installation) for
 development builds or for a project that ships multiple architectures.
 
+## Choose the project to open
+
+To run the [demo scenes](../../doc/source/demos/index.md), use the source
+launcher from the repository root. It installs the native library under
+`rust/demo/bin`. For a separate game, the desktop package uses the
+`addons/` layout described below. Keep one extension descriptor per
+project to avoid registering classes twice.
+
 ## Opening a 4.7 project in Godot 4.8
 
 Replace the native library before opening a project that still uses

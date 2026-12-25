@@ -85,6 +85,21 @@ classes, so a declaration that drifts from upstream fails that job. Change the
 renderer or registered surface to correct generated text.
 Regenerate numeric reference fixtures from C++ using the reference harnesses.
 
+## Add a demo or performance result
+
+Keep a scene guide in `doc/source/demos/`. Give the reader a command
+from the repository root, an action and a visible result. State whether
+relaunching the scene restores a save. Link the page from the
+[gallery](demos/index.md) and `doc/mkdocs.yml`. A gallery entry uses an
+image link, one category in italics, a bold title link and a short description.
+The list also works without JavaScript.
+
+Keep benchmark runs separate from recordings. Link the measured revision,
+device, workload and raw table. To regenerate the C6 figure from the
+checked-in samples, run `python3 rust/scripts/physics/rollin_chart.py`
+from the repository root. Keep intermediate footage, device logs and
+private paths out of the documentation.
+
 ## Build the documentation
 
 From the repository root, install the two documentation dependencies in an
