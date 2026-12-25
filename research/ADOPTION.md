@@ -121,6 +121,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [E3](e3-contacts/README.md) | Default | [Castle graph](../rust/demo/fortress/structure.gd) validates contact revisions and separates new losses from pending releases. Compare with full contact sampling. |
 | [E4](e4-bridge/README.md) | Scene | [Bridge crossing](../rust/demo/tools/bridge_load.gd) applies a moving load to two measured seats. The playable district keeps its existing section failure rules. |
 | [E5](e5-rejoin/README.md) | Default | [Verified replay](../rust/voxel-jolt/src/checkpoint.rs) guards the bridge, Underflow and Rift replay paths. The live castle keeps its independent slot loader. |
+| [F1](f1-api/README.md) | Default | [Core manifest](../rust/voxel-core/Cargo.toml) selects the same noise kernel outside the workspace. The independent Rust client checks mesh, collision and persistence. |
 
 ## Keeping the register current
 

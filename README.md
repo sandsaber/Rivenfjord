@@ -81,6 +81,22 @@ For a separate scene, run one of these commands from the repository root.
 
 ## Run without Godot
 
+Try the [standalone world client](rust/standalone-world/src/main.rs)
+with Rust and a native linker. It cuts across two chunks, checks the
+render and collision triangles, saves the world and opens it again.
+Run this from the checkout root in Bash.
+
+```sh
+cd rust
+world="$(mktemp -d)/world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world" --check
+```
+
+[API walkthrough](doc/source/setup/standalone.md#edit-and-reopen-a-world) · [Audit results](research/f1-api/README.md)
+
+### Visual host
+
 Open the [independent Rust host](rust/riven-host/README.md) on macOS.
 Click or press **Space** to cut through the two layers of the rail wall.
 The cart waits until the passage clears. **R** reloads your last edit.

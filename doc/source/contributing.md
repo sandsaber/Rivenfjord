@@ -30,7 +30,9 @@ Run Cargo in `rust/` for the pinned toolchain.
 
 ```sh
 cd rust
-cargo fmt --all -- --check
+cargo fmt --check
+cargo fmt --manifest-path standalone-world/Cargo.toml --check
+cargo test --locked --manifest-path standalone-world/Cargo.toml
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-features

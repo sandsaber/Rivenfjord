@@ -390,26 +390,36 @@ impl World {
         Ok(())
     }
 
-    fn read(directory: &Path, slot: usize) -> Result<Loaded> {
+    // Resolve the slot before choosing a solver. A replay must retain its
+    // own contact history instead of constructing a cold world from the target.
+    fn read_checkpoint(directory: &Path, slot: usize) -> Result<(Checkpoint, Metadata)> {
         let checkpoint = Checkpoint::read(&directory.join(SLOTS[slot]))?;
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
-        let mut server = match data.format {
-            1 => checkpoint.restore(4)?.0,
+        let full = match data.format {
+            1 => checkpoint,
             2..=12 if data.visual.is_empty() => {
                 let baseline = StaticCheckpoint::read(&directory.join(BASELINES[slot]))?;
-                let (server, _, art) = checkpoint.restore_with_static(4, baseline)?;
+                let (full, art) = checkpoint.with_static(baseline)?;
                 data.visual = art;
-                server
+                full
             }
             _ => return Err("unknown castle generation format".into()),
         };
+        if data.visual_crc != crc32c(data.visual.as_bytes()) {
+            return Err("mismatched castle artwork".into());
+        }
+        Ok((full, data))
+    }
+
+    fn read(directory: &Path, slot: usize) -> Result<Loaded> {
+        let (checkpoint, mut data) = Self::read_checkpoint(directory, slot)?;
+        let (mut server, _) = checkpoint.restore(4)?;
         if (data.format >= 3) != data.flood.is_some()
             || (data.format >= 6) != data.town.is_some()
             || (data.format >= 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
             || (data.format >= 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
             || data.world == 0
             || data.tick != server.tick()
-            || data.visual_crc != crc32c(data.visual.as_bytes())
             || data.terrain_crc != server.terrain_crc()?
             || data.initial_hosts.checked_add(data.revision as usize) != Some(data.owners.len())
             || !live::matches_ownership(&server, &data.owners)?
@@ -571,6 +581,104 @@ mod tests {
             "save":{"bodies":[{"source_id":"piece","delta":""}],"objects":{"piece":{"delta":""}}}
         });
         Ok((server, visual.to_string()))
+    }
+
+    #[test]
+    fn compact_castle_matches_the_replayed_world_before_publication() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("world");
+        let (mut server, visual) = fixture()?;
+        let mut world = World::create(&path, &server, visual.clone())?;
+        world.prepare(&server)?;
+        // Keep the original inputs, not a copy of the saved target metadata.
+        let mut inputs = world.data.clone();
+        let owners = world.owners();
+        let key = Key {
+            id: 1,
+            generation: 1,
+        };
+        assert!(server.push_host(key)?);
+        for _ in 0..12 {
+            server.step()?;
+        }
+        world.save(&server, 0, &owners, true)?;
+        world.finish()?;
+        let mut replay = |target: &Checkpoint, push: bool| {
+            let (base, _) = fixture()?;
+            // Ownership stores the pose at the start of this layout revision.
+            // Live poses are checked separately in the physics checkpoint.
+            inputs.owners = live::ownership(&base)?;
+            target.replay_verified(
+                base,
+                12,
+                12,
+                |s| s,
+                |s, tick| {
+                    if push && tick == 0 {
+                        assert!(s.push_host(key)?);
+                    }
+                    s.step()
+                },
+                |s| {
+                    inputs.tick = s.tick();
+                    Ok(serde_json::to_value(&inputs)?)
+                },
+            )
+        };
+        let (target, data) = World::read_checkpoint(&path, 0)?;
+        assert_eq!(data.visual, visual);
+        assert!(replay(&target, false).is_err());
+        let mut warm = replay(&target, true)?;
+        for _ in 0..30 {
+            server.step()?;
+            warm.step()?;
+            assert_eq!(
+                serde_json::to_vec(&server.states()?)?,
+                serde_json::to_vec(&warm.states()?)?
+            );
+        }
+        // A valid but unrelated baseline must fail even if all poses agree.
+        let (mut other, _) = fixture()?;
+        assert!(other.remove_terrain(7));
+        StaticCheckpoint::capture(&other, visual).write(&path.join(BASELINES[0]))?;
+        let (wrong, _) = World::read_checkpoint(&path, 0)?;
+        assert!(replay(&wrong, true).is_err());
+        assert!(World::recover(&path).is_err());
+        StaticCheckpoint::capture(&server, "other".into()).write(&path.join(BASELINES[0]))?;
+        assert!(World::read_checkpoint(&path, 0).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn compact_replay_rejects_a_missing_future_wall_request() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("room.rvj");
+        let (server, visual) = fixture()?;
+        let baseline = StaticCheckpoint::capture(&server, visual);
+        let mut room = voxel_jolt::town::Town::rooms(true)?;
+        assert!(room.request_wall(117, 0, 60));
+        server
+            .capture_dynamic()?
+            .publish(&path, serde_json::to_value(room.snapshot())?)?;
+        let (target, _) = Checkpoint::read(&path)?.with_static(baseline)?;
+        let verify = |queue: bool| {
+            let (base, _) = fixture()?;
+            let mut independent = voxel_jolt::town::Town::rooms(true)?;
+            if queue {
+                assert!(independent.request_wall(117, 0, 60));
+            }
+            target.replay_verified(
+                base,
+                0,
+                0,
+                |s| s,
+                |_, _| unreachable!(),
+                |_| Ok(serde_json::to_value(independent.snapshot())?),
+            )
+        };
+        assert!(verify(false).is_err());
+        verify(true)?;
+        Ok(())
     }
 
     #[test]

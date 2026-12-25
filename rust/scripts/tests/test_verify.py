@@ -144,21 +144,23 @@ class VerifyScript(unittest.TestCase):
         self.assertEqual(self.skips(result), [])
         self.assertEqual(self.calls(), [])
         commands = self.commands(result)
-        self.assertEqual(commands[:11], workflow_cargo_commands() + [PYTHON_TESTS])
-        self.assertEqual(commands[11], DRIVER)
+        base = workflow_cargo_commands() + [PYTHON_TESTS]
+        self.assertEqual(commands[:len(base)], base)
+        commands = commands[len(base):]
+        self.assertEqual(commands[0], DRIVER)
         library = "dylib" if sys.platform == "darwin" else "so"
-        self.assertEqual(commands[12], "cargo build --locked -p voxel-gdext --features script-callbacks")
-        self.assertEqual(commands[13], f"cp target/debug/libvoxel_gdext.{library}"
+        self.assertEqual(commands[1], "cargo build --locked -p voxel-gdext --features script-callbacks")
+        self.assertEqual(commands[2], f"cp target/debug/libvoxel_gdext.{library}"
                                        f" voxel-gdext/smoke_test/libvoxel_gdext.{library}")
-        dumps = [command.split(" -- ")[0] for command in commands[14:16]]
+        dumps = [command.split(" -- ")[0] for command in commands[3:5]]
         self.assertEqual(dumps, ["godot --headless --path voxel-gdext/smoke_test --script api_dump.gd",
                                  "godot --headless --path voxel-gdext/smoke_test --script class_dump.gd"])
         # The comparison reads the API dump the step has just made.
-        self.assertEqual(commands[16], "python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "
-                                       + commands[14].split(" -- ")[1])
-        self.assertEqual(commands[17].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan())
-        self.assertEqual(commands[18:], AUDITS)
-        self.assertEqual(len(commands), 20)
+        self.assertEqual(commands[5], "python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "
+                                       + commands[3].split(" -- ")[1])
+        self.assertEqual(commands[6].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan())
+        self.assertEqual(commands[7:], AUDITS)
+        self.assertEqual(len(commands), 9)
         self.assertEqual(list(self.work.glob("voxel-verify-api.*")), [])
 
     def test_the_callers_godot_and_target_dir_do_not_change_the_printed_commands(self):
@@ -184,17 +186,19 @@ class VerifyScript(unittest.TestCase):
                 result = self.verify("--with-api", help=help_text)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = self.calls()
-                self.assertEqual(calls[:13], workflow_cargo_commands() + [
+                base = workflow_cargo_commands() + [
                     PYTHON_TESTS, "cargo build --locked -p voxel-gdext --features script-callbacks",
-                    f"cp target/debug/libvoxel_gdext.{library} voxel-gdext/smoke_test/libvoxel_gdext.{library}"])
-                self.assertTrue(calls[13].startswith(API_DUMP), calls)
-                dump = calls[13][len(API_DUMP):]
-                self.assertEqual(calls[14:16], [
+                    f"cp target/debug/libvoxel_gdext.{library} voxel-gdext/smoke_test/libvoxel_gdext.{library}"]
+                self.assertEqual(calls[:len(base)], base)
+                calls = calls[len(base):]
+                self.assertTrue(calls[0].startswith(API_DUMP), calls)
+                dump = calls[0][len(API_DUMP):]
+                self.assertEqual(calls[1:3], [
                     "godot --headless --path voxel-gdext/smoke_test --script class_dump.gd -- "
                     + dump.rsplit("/", 1)[0] + "/class_dump.json",
                     COMPARE + " --help"])
                 flag = "--fail-on-differ " if takes_flag else ""
-                self.assertEqual(calls[16:], [f"{COMPARE} {flag}{dump}"])
+                self.assertEqual(calls[3:], [f"{COMPARE} {flag}{dump}"])
                 # A report that did not gate says so; a gate has nothing to say.
                 self.assertEqual(GATE in self.skips(result), not takes_flag)
                 self.assertEqual(list(self.work.glob("voxel-verify-api.*")), [])
@@ -214,7 +218,7 @@ class VerifyScript(unittest.TestCase):
         self.stub("cargo", "python3")
         expected = workflow_cargo_commands() + [PYTHON_TESTS]
         clippy = "cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings"
-        for failing, code in [(None, 0), ("cargo fmt --all -- --check", 101), (clippy, 1),
+        for failing, code in [(None, 0), ("cargo fmt --check", 101), (clippy, 1),
                               ("cargo build --workspace", 2), (PYTHON_TESTS, 3)]:
             with self.subTest(failing=failing):
                 result = self.verify(fail=failing, code=code)

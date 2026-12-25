@@ -42,6 +42,16 @@ JPEG encoding, transfer and sampling. One server tick is 16.67 ms.
 These numbers cannot isolate network latency or predict foreground Android
 gameplay speed. All transfers used loopback and ADB reverse.
 
+## Compact saves and replay
+
+[Castle slot loading](../voxel-jolt/src/bin/castle_server/world.rs)
+pairs a compact checkpoint with the same slot's immutable terrain and
+art through `Checkpoint::with_static`. This lets the
+[shared verifier](../voxel-jolt/src/checkpoint.rs) compare the complete
+checkpoint against an independently replayed session. The live loader
+still uses the two-slot fallback. The [audit](../../research/f1-api/README.md)
+covers the scripted test and what is missing for live replay.
+
 ## Protocol and limits
 
 The [server](../voxel-jolt/src/bin/castle_server/live.rs) accepts up to

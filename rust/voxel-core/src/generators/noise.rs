@@ -22,7 +22,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::generators::noise_lanes::{self, open_simplex_2d_4, open_simplex_3d_4};
 use crate::generators::simple::NoiseConfig;
 use crate::math::interval::{Interval, Interval2, Interval3};
-use fastnoise_lite::{DomainWarpType, FastNoiseLite, FractalType, NoiseType, RotationType3D};
+/// Configuration types from the exact noise implementation used by the core.
+pub use fastnoise_lite::{
+    CellularDistanceFunction, CellularReturnType, DomainWarpType, FastNoiseLite, FractalType,
+    NoiseType, RotationType3D,
+};
 
 /// The library's own domain warp amplitude, which an unset one keeps.
 const DEFAULT_WARP_AMPLITUDE: f32 = 1.0;

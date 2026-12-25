@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[F1](f1-api/README.md) uses the engine from a separate Cargo workspace.
+It checks both sides of a cut after a restart and records the external
+noise mismatch that the main workspace had hidden.
+
 [E5](e5-rejoin/README.md) restarts a Jolt process while a bridge is
 falling. All three clients rejoined on the next step. The bridge,
 Underflow and Rift now share the check before replayed state goes live.

@@ -42,8 +42,10 @@ patches while both members survive.
 loads the two seats of a damaged arch.
 [E5](../../research/e5-rejoin/README.md) moves all 19 bodies to a
 single Jolt server. The replacement verifies a replay before the clients
-resume. The [next proposed check](../../research/PLAN.md#next-goal)
-returns to the standalone voxel API.
+resume. [F1](../../research/f1-api/README.md) checks the public Rust
+API and pairs compact castle slots for replay. The
+[next proposed check](../../research/PLAN.md#next-goal) records accepted
+commands in the live castle before enabling replay on player sessions.
 
 ### Completed work and open questions
 

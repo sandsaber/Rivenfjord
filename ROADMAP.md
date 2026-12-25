@@ -17,7 +17,7 @@ C++ comparison.
 
 ## Delivery sequence
 
-The [A–E plan](research/PLAN.md#delivery-sequence) keeps the next
+The [A–F plan](research/PLAN.md#delivery-sequence) keeps the next
 milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
 together. [Stage A](research/stage-a/README.md) consolidated cube
 collision and water updates. The [adoption register](research/ADOPTION.md)
@@ -50,6 +50,10 @@ seats and checks the load that brings down the middle span.
 [E5](research/e5-rejoin/README.md) restores the falling span and cart
 on a replacement Jolt server. The bridge, mine and Rift use one replay
 check before accepting new clients.
+[F1](research/f1-api/README.md) verifies region loading, a seam edit,
+visual meshes, collision triangles and persistence in an independent
+Rust application. Compact castle slots now support replay comparisons
+when the caller supplies the input history.
 Bindings come later.
 Public release remains on hold.
 
@@ -444,7 +448,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) checks the standalone Rust API with an existing voxel edit.
+The [next proposed step](research/PLAN.md#next-goal) records accepted castle commands for verified recovery.
 
 <a id="r9--canonical-api-compatibility"></a>
 

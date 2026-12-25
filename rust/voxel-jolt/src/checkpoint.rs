@@ -231,19 +231,26 @@ impl Checkpoint {
         stage(self, MAGIC, path)
     }
 
-    /// Restore a compact checkpoint using the matching immutable slot data.
-    pub fn restore_with_static(
-        mut self,
-        threads: u32,
-        baseline: StaticCheckpoint,
-    ) -> Result<(Server, Value, String)> {
+    /// Pair compact state with its immutable geometry before restore or
+    /// verified replay. The host checks the returned art against its manifest.
+    pub fn with_static(mut self, baseline: StaticCheckpoint) -> Result<(Self, String)> {
         if !self.compact || !self.ground.is_empty() {
             return Err("compact checkpoint contains terrain".into());
         }
         self.compact = false;
         self.ground = baseline.ground;
-        let (server, district) = self.restore(threads)?;
-        Ok((server, district, baseline.visual))
+        Ok((self, baseline.visual))
+    }
+
+    /// Restore a compact checkpoint using the matching immutable slot data.
+    pub fn restore_with_static(
+        self,
+        threads: u32,
+        baseline: StaticCheckpoint,
+    ) -> Result<(Server, Value, String)> {
+        let (full, visual) = self.with_static(baseline)?;
+        let (server, district) = full.restore(threads)?;
+        Ok((server, district, visual))
     }
 
     pub fn restore(mut self, threads: u32) -> Result<(Server, Value)> {

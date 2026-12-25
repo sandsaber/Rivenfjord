@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the whole local verification from rust/ and stops at the first step that
-# fails: the `verify` job of .github/workflows/rust.yml, its ten commands in
+# fails: the `verify` job of .github/workflows/rust.yml, its Cargo commands in
 # its order, then the Python tests of scripts/tests.
 #
 # Usage:  scripts/verify.sh [--with-godot] [--with-api] [--with-tsan] [--with-audit]
@@ -18,7 +18,7 @@
 # A step left out prints [skip] with the reason. --skip-build leaves out the two
 # `cargo build` steps. --dry-run prints the commands and runs none.
 #
-# The ten commands live here and in the workflow: change both.
+# The Cargo commands live here and in the workflow: change both.
 # scripts/tests/test_verify.py fails where they differ.
 set -euo pipefail
 
@@ -111,7 +111,10 @@ if [[ -n "$WITH_API" ]]; then
 fi
 
 # The `verify` job of .github/workflows/rust.yml, in its order.
-run cargo fmt --all -- --check
+run cargo fmt --check
+run cargo fmt --manifest-path standalone-world/Cargo.toml --check
+run cargo test --locked --manifest-path standalone-world/Cargo.toml
+run cargo clippy --locked --manifest-path standalone-world/Cargo.toml --all-targets -- -D warnings
 run cargo test --locked --workspace
 run cargo clippy --locked --workspace --all-targets -- -D warnings
 run cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings

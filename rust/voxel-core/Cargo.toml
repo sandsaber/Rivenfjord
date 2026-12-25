@@ -25,11 +25,9 @@ lz4_flex = "0.11"
 # mirroring the C++ `Span::reinterpret_cast_to<T>()` depth-dispatch pattern.
 bytemuck = "1"
 
-# FastNoiseLite, the engine of every noise of the port (no C, no FFI, so
-# Android/WASM cross-compilation stays clean). The workspace patches it with the
-# copy under `rust/vendor/`, which gives every value in the bits of the C++
-# upstream (`tests/fastnoise_parity.rs`); the root `Cargo.toml` says how.
-fastnoise-lite = "1.1"
+# Dependency workspaces ignore our root patch. Keep the same noise kernel
+# for path and Git consumers as for the Godot extension.
+fastnoise-lite = { path = "../vendor/fastnoise-lite" }
 
 # Persistent ordered maps keep transactional variable-LOD coverage previews
 # cheap while preserving deterministic iteration order.

@@ -27,6 +27,24 @@ including a snapshot for a peer joining after a restart.
 
 ## Quick check
 
+For a plain Rust application, start with the
+[world client](../standalone-world/src/main.rs) and its
+[collision sink](../standalone-world/src/view.rs). The example has a
+separate manifest and lockfile. It uses only public APIs. From `rust/`
+
+```sh
+world="$(mktemp -d)/world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world" --check
+cargo test --locked --manifest-path standalone-world/Cargo.toml
+```
+
+Create mode refuses existing directories. Check mode opens the saved
+test world and needs the writer lock too. The test verifies lock contention
+across processes. See the [API audit](../../research/f1-api/README.md)
+for the scope of the comparison.
+
+
 The [terminal walkthrough](../../doc/source/demos/server.md) explains
 each output line, including the final reload. For a graphical client,
 see the [Godot demo gallery](../../doc/source/demos/index.md). The
@@ -123,33 +141,34 @@ frame.
 
 ## Depending on the core
 
-Pin both Git dependencies to the same revision for a reproducible build.
-The example below uses the revision tested with a separate Rust project.
-
-```toml
-[dependencies]
-voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "73b3a9b14db1f30459d470db82dad38d5ef7c692" }
-
-[patch.crates-io]
-fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "73b3a9b14db1f30459d470db82dad38d5ef7c692" }
-```
-
-Keep the patch. The Rivenfjord workspace replaces the noise engine with
-the copy under `rust/vendor/fastnoise-lite`, which gives every value in
-the bits of the C++. Cargo reads `[patch.crates-io]` from the root
-manifest of the consumer's workspace only, so without those lines a server
-gets the copy crates.io publishes and its noise terrain is not the one the
-same generator makes in Godot.
-
-For a checkout:
+From a sibling checkout, add
 
 ```toml
 [dependencies]
 voxel-core = { path = "../Rivenfjord/rust/voxel-core" }
-
-[patch.crates-io]
-fastnoise-lite = { path = "../Rivenfjord/rust/vendor/fastnoise-lite" }
 ```
+
+For a Git dependency, pin the checkout you tested. Run this in the
+consuming project and replace the sibling path if needed.
+
+```sh
+revision="$(git -C ../Rivenfjord rev-parse HEAD)"
+cargo add voxel-core --git https://github.com/sandsaber/Rivenfjord.git --rev "$revision"
+```
+
+The revision must be available on the remote. Keep the repository
+layout intact. The core depends directly on the patched noise kernel
+in `rust/vendor/fastnoise-lite`. Cargo reads patches only from the
+consumer's root manifest, so relying on the engine's workspace patch
+used to change generated terrain in external projects.
+
+For projects that already depend on the registry copy of FastNoiseLite,
+use the re-exported types in `voxel_core::generators::noise` when setting
+`NoiseConfig` and `WarpConfig`. Cargo treats types from different crate
+sources as distinct. Keep any existing patch until all consumers have
+migrated. Before opening an old procedural world, check which generator
+created it. Unedited blocks regenerate on demand. A change of generator
+can create discontinuities beside saved blocks.
 
 The default build is pure Rust, and so is the lock of a world, which goes
 through the `fs4` crate. The feature `zstd` adds reading and

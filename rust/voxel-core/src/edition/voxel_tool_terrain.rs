@@ -4,7 +4,7 @@
 //! Reads borrow resident LOD-0 blocks. After a full load, missing blocks can
 //! be sampled from the generator without adding them to terrain storage.
 
-use super::voxel_tool::{ToolInputError, VoxelToolAccess};
+use super::voxel_tool::{ToolInputError, VoxelToolAccess, VoxelToolOps, VoxelToolState};
 use crate::generators::base::VoxelQueryData;
 use crate::math::{Box3i, Vector3i};
 use crate::meshers::blocky::BakedLibrary;
@@ -87,6 +87,24 @@ impl<'a> VoxelTerrainToolAccess<'a> {
             pending_area: None,
             recent_draft: 0,
             edit_error: None,
+        }
+    }
+
+    /// Run one brush operation and propagate both input and publication errors.
+    /// A pending error from direct tool use is returned before running the brush.
+    /// Deferred operations still need subsequent terrain updates to finish.
+    pub fn apply<T>(
+        &mut self,
+        state: &VoxelToolState,
+        operation: impl FnOnce(&mut VoxelToolOps<'_>) -> Result<T, ToolInputError>,
+    ) -> Result<T, ToolInputError> {
+        if let Some(error) = self.take_edit_error() {
+            return Err(error);
+        }
+        let result = operation(&mut VoxelToolOps::new(state, self));
+        match self.take_edit_error() {
+            Some(error) => Err(error),
+            None => result,
         }
     }
 
@@ -2147,6 +2165,26 @@ mod tests {
         assert_eq!(first_a, first_b);
         assert_ne!(first_a, first_c);
         assert!(first_a.windows(2).any(|pair| pair[0] != pair[1]));
+    }
+
+    #[test]
+    fn checked_brush_reports_errors_and_allows_a_retry() {
+        let mut core = fixed_lod_core();
+        let state = sdf_state(false).with_mode(ToolMode::Remove);
+        let point = Vector3f::new(0., -8., 0.);
+        let dig = |tool: &mut VoxelToolOps<'_>| tool.do_sphere(point, 3.);
+        assert_eq!(
+            VoxelTerrainToolAccess::new(&mut core).apply(&state, dig),
+            Err(ToolInputError::AreaNotEditable)
+        );
+        load_around_origin(&mut core);
+        let mut access = VoxelTerrainToolAccess::new(&mut core);
+        access.edit_error = Some(ToolInputError::EditFailed);
+        assert_eq!(access.apply(&state, dig), Err(ToolInputError::EditFailed));
+        let at = Vector3i::new(0, -8, 0);
+        assert!(VoxelToolOps::new(&state, &mut access).get_voxel_f(at) < 0.);
+        access.apply(&state, dig).unwrap();
+        assert!(VoxelToolOps::new(&state, &mut access).get_voxel_f(at) > 0.);
     }
 
     #[test]

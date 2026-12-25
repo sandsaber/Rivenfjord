@@ -38,8 +38,11 @@ Only a complete match with the saved checkpoint returns the live solver.
 Keep that solver to retain its contacts.
 
 This path requires reproducible inputs and a compatible server build.
-The live castle uses a separate two-slot recovery policy. The gallery
-driver uses trusted loopback sockets and waits for every client at each
+The live castle uses a separate two-slot recovery policy. Its compact
+saves can now be checked against a replay after pairing them with the
+immutable slot data. Live recovery still restores the last valid slot
+directly. It needs a history of accepted commands to replay player input.
+The gallery driver uses trusted loopback sockets and waits for every client at each
 step. Its capture times include rendering and an intentional restart delay.
 
 ## Mine contact recovery
