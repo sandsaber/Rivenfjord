@@ -83,6 +83,35 @@ struct CutColumn {
     levels: u16,
 }
 
+/// Independent save generation, without resident pages or worker tickets.
+pub struct MineSnapshot {
+    header: Header,
+    cuts: Cuts,
+}
+
+impl MineSnapshot {
+    pub fn encode(self) -> Option<Vec<Vec<u8>>> {
+        Self::encode_parts(self.header, &self.cuts)
+    }
+
+    fn encode_parts(mut header: Header, cuts: &Cuts) -> Option<Vec<Vec<u8>>> {
+        let mut parts = Vec::new();
+        for (page, cuts) in cuts.iter().enumerate() {
+            let mut raw = header.tick.to_le_bytes().to_vec();
+            raw.push(page as u8);
+            for &i in cuts {
+                raw.extend(i.to_le_bytes());
+            }
+            // Preserve legacy bytes for pages that contain only scripted materials.
+            let rock = cuts.iter().any(|&i| original_at(page, i as usize) < 7);
+            parts.push(archive::pack(if rock { b"RMP2" } else { b"RMP1" }, &raw));
+        }
+        header.pages = parts.iter().map(|p| fingerprint(p)).collect();
+        parts.push(archive::pack(b"RMH1", &serde_json::to_vec(&header).ok()?));
+        Some(parts)
+    }
+}
+
 pub struct Mine {
     tick: u32,
     cuts: Cuts,
@@ -542,29 +571,27 @@ impl Mine {
         Some((events, next.flux))
     }
 
-    /// The common header binds all pages, including unchanged pages, to
-    /// the same tick. The host writes it last in an unpublished generation.
-    pub fn snapshot(&self) -> Option<Vec<Vec<u8>>> {
-        let mut parts = Vec::new();
-        for (page, cuts) in self.cuts.iter().enumerate() {
-            let mut raw = self.tick.to_le_bytes().to_vec();
-            raw.push(page as u8);
-            for &i in cuts {
-                raw.extend(i.to_le_bytes());
-            }
-            // Preserve legacy bytes for pages that contain only scripted materials.
-            let rock = cuts.iter().any(|&i| original_at(page, i as usize) < 7);
-            parts.push(archive::pack(if rock { b"RMP2" } else { b"RMP1" }, &raw));
-        }
-        let header = Header {
+    fn save_header(&self) -> Header {
+        Header {
             tick: self.tick,
             released: self.released,
             water: self.water.clone(),
             field: self.field.iter().map(|v| v.to_bits()).collect(),
-            pages: parts.iter().map(|p| fingerprint(p)).collect(),
-        };
-        parts.push(archive::pack(b"RMH1", &serde_json::to_vec(&header).ok()?));
-        Some(parts)
+            pages: Vec::new(),
+        }
+    }
+
+    /// Copy only authoritative state. The owner can keep editing while another
+    /// thread serializes, compresses and writes this generation.
+    pub fn freeze(&self) -> MineSnapshot {
+        MineSnapshot {
+            header: self.save_header(),
+            cuts: self.cuts.clone(),
+        }
+    }
+
+    pub fn snapshot(&self) -> Option<Vec<Vec<u8>>> {
+        MineSnapshot::encode_parts(self.save_header(), &self.cuts)
     }
 
     pub fn restore(parts: &[Vec<u8>]) -> Option<Self> {

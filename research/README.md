@@ -9,7 +9,9 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
-[D4](d4-aim/README.md) checks player-directed cuts through rock and
+[D5](d5-saves/README.md) compares synchronous and background saves.
+The recovery test interrupts a write after one record and checks which
+cuts survive. [D4](d4-aim/README.md) checks player-directed cuts through rock and
 two chunk boundaries. It measures editing and saving separately.
 [D3](d3-prefetch/README.md) measures directional prefetch through turns,
 repeated cuts and restart. It includes the cost of preparing buffers

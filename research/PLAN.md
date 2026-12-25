@@ -14,14 +14,20 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md) and [D4](d4-aim/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md) and [D5](d5-saves/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**D5 · Asynchronous saves in the Rust host (proposed).** Keep one writer
-and a bounded queue. Distinguish visible changes from confirmed saves.
-Test bursts, write errors, shutdown, reload and a process kill during a
-write. Measure the main-thread cost and the time until a save is durable.
+**D6 · Falling roofs in Free Dig (proposed).** Cut load-bearing posts
+with the camera brush. Run the existing support simulation on a fixed
+clock, show the falling span and update clearance during motion. Leave
+the area and reopen the mine during a fall. Check release time, height,
+passage and save recovery against a resident control on all three devices.
+
+[D5](d5-saves/README.md) moved snapshot encoding and writes to one worker.
+All three devices recovered the last confirmed tick after an interrupted
+write. Keep the synchronous control and measure save latency separately
+from main-thread hit time.
 
 [D4](d4-aim/README.md) matched 12 hits, a miss and recovery on three
 devices. Synchronous saves took longer than the edit on all three.

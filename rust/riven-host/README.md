@@ -16,13 +16,21 @@ From `rust/riven-host/` on macOS, run `cargo run --locked --release -- dig`.
 Drag to aim and release to stop turning. The centre sight turns green
 over a diggable voxel within 6.4 m. Click or press **Space** for a
 3 × 3 × 3 brush. Right-click for a single cell. Move with **WASD**.
-**R** reloads the newest valid save and returns to the starting view.
-**Esc** exits. A missed shot leaves both save slots unchanged.
+The bar below the sight is amber while saving, green when the current
+edit is confirmed and red on a write error. Wait for green before
+force-stopping the app. A miss leaves both slots unchanged.
+
+**R** reloads and returns to the starting view. **Esc** exits.
+Both wait for the latest save and retry a failed write once. If that
+fails, the world stays open. Check free space and write permissions,
+then try again. Use `dig-sync` to open the same folder with synchronous
+saves. Close the first instance before switching modes.
 
 Use `cargo run --locked --release -- dig "$(mktemp -d)"` to start fresh
 without touching `.d1/dig/`. Keep its saves separate from the scripted
 mine. The [D4 report](../../research/d4-aim/README.md) covers rock
-records, streaming and the cost of each synchronous save.
+records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
+measures main-thread cost and background completion separately.
 
 ## Deep Shift
 

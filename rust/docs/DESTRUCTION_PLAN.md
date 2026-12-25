@@ -24,8 +24,9 @@ renderer against the rail wall in Godot. [D2](../../research/d2-stream/README.md
 checked two streamed boundaries and both passage sizes after reentry
 and restart. [D3](../../research/d3-prefetch/README.md) added asynchronous
 preparation and checked invalidation on a returning chunk. [D4](../../research/d4-aim/README.md)
-checks camera-directed cuts and recovery. The [next proposed check](../../research/PLAN.md#next-goal)
-moves saves off the render thread.
+checks camera-directed cuts and recovery. [D5](../../research/d5-saves/README.md)
+moves saves off the render thread. The [next proposed check](../../research/PLAN.md#next-goal)
+covers support loss and roof motion during travel and reload.
 
 ### Completed work and open questions
 

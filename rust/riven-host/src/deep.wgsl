@@ -25,6 +25,10 @@ fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3
 fn fs(input:Varying)->@location(0) vec4f {
     if input.kind==5.0 {
         let delta=abs(input.clip.xy-vec2f(640.0,360.0));
+        if view.motion.x!=0.0 && delta.x<16.0 && abs(input.clip.y-385.0)<2.0 {
+            let ink=select(vec3f(1.0,0.68,0.14),vec3f(0.26,1.0,0.74),view.motion.x==2.0);
+            return vec4f(select(ink,vec3f(1.0,0.15,0.12),view.motion.x<0.0),1.0);
+        }
         let arm=max(delta.x,delta.y);
         let width=min(delta.x,delta.y);
         if arm<2.0 || (arm>5.0 && arm<15.0+9.0*view.motion.y && width<2.5) {

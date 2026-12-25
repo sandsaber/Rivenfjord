@@ -39,7 +39,13 @@ impl Default for Player {
 impl Player {
     pub fn view(&mut self, gallery: &Gallery) -> scene::View {
         let target = gallery.target(self.eye, self.look);
-        let view = scene::player_view(self.eye, self.look, target, self.flash);
+        let status = match &gallery.writer {
+            Some(w) if w.failure.is_some() => -1.,
+            Some(w) if w.confirmed != gallery.tick() => 1.,
+            Some(_) => 2.,
+            None => 0.,
+        };
+        let view = scene::player_view(self.eye, self.look, target, self.flash, status);
         self.flash = (self.flash - 0.15).max(0.);
         view
     }

@@ -52,16 +52,36 @@ pub fn save(dir: &Path, mine: &Mine, slot: usize) -> io::Result<()> {
     let parts = mine
         .snapshot()
         .ok_or_else(|| io::Error::other("invalid mine snapshot"))?;
+    write_parts(dir, slot, parts, false)
+}
+
+pub(super) fn write_parts(
+    dir: &Path,
+    slot: usize,
+    parts: Vec<Vec<u8>>,
+    interrupt: bool,
+) -> io::Result<()> {
     let tmp = dir.join("shift.tmp");
     let mut file = fs::File::create(&tmp)?;
     for id in ORDER {
         let bytes = &parts[id];
         file.write_all(&(bytes.len() as u32).to_le_bytes())?;
         file.write_all(bytes)?;
+        if interrupt {
+            // Isolated crash replay only. Keep the file open until the host
+            // captures the last visible frame and terminates the process.
+            file.sync_all()?;
+            fs::write(dir.join("partial"), b"first record")?;
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            return Err(io::Error::other("crash replay timed out"));
+        }
     }
     file.sync_all()?;
     drop(file);
-    fs::rename(tmp, dir.join(format!("shift.{slot}")))
+    fs::rename(tmp, dir.join(format!("shift.{slot}")))?;
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

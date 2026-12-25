@@ -90,7 +90,7 @@ For your own project, follow the [add-on installation guide](../setup/loading_in
 | Fjord and Shattered Coast | The same world loads, including fortress damage. Use `-- --interiors` for another persistent world. |
 | Mine expedition, gold vein and lake breach | The expedition starts fresh. Moving between sites in one session keeps your changes. |
 | Haul Road | The cart starts a fresh run. |
-| Free Dig and Deep Shift in Rust | Separate pairs of save slots preserve edits when chunks unload and the process exits. |
+| Free Dig and Deep Shift in Rust | Each mode uses two save slots. Wait for green in Free Dig before stopping the app. |
 | Haulage 04 in Rust | A local block file restores the wall and the edit cursor. |
 | Deep Shift, Underflow and Rift | Each has its own persistent save. Follow the [save guide](../streams.md#demo-saves) to keep an untouched copy. |
 

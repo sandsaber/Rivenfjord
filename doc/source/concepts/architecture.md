@@ -47,6 +47,12 @@ validates the whole brush before removing any material. A page with
 natural rock edits uses `RMP2`. Pages containing only gate and support
 edits still use `RMP1`. The two modes have separate save directories.
 
+Free Dig copies the mine state after a hit. One worker encodes and writes
+the snapshot while the host accepts more edits. A newer full snapshot
+can replace the waiting one. The writer rotates slots only after success.
+The sight distinguishes the visible tick from the last confirmed save.
+Reload and normal shutdown wait for the newest tick.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

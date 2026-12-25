@@ -78,6 +78,7 @@ pub struct Gallery {
     pub ahead: Lookahead,
     pub camera_z: f32,
     mine: Mine,
+    pub writer: Option<crate::writer::Writer>,
     slot: usize,
     pub chunks: BTreeMap<usize, Chunk>,
     pub full: bool,
@@ -148,6 +149,7 @@ impl Gallery {
         }
         let mut world = Self {
             mine,
+            writer: None,
             slot,
             ahead: Lookahead::default(),
             camera_z: 32.,
@@ -279,11 +281,42 @@ impl Gallery {
             .is_some_and(|c| c.cells[base + 2..=base + 6].iter().all(|v| *v == 0))
     }
 
+    pub fn enable_writer(&mut self, dir: &Path, interrupt: bool) -> io::Result<()> {
+        self.writer = Some(crate::writer::Writer::start(
+            dir,
+            self.slot,
+            self.tick(),
+            interrupt,
+        )?);
+        Ok(())
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        if let Some(writer) = &mut self.writer {
+            writer.flush(&self.mine)?;
+        }
+        Ok(())
+    }
+
+    pub fn reload(&mut self, dir: &Path, free: bool) -> io::Result<()> {
+        self.flush()?;
+        let mut next = Self::load(dir, self.full, true, free)?;
+        if self.writer.is_some() {
+            next.enable_writer(dir, false)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
     fn commit(&mut self, dir: &Path) -> io::Result<u128> {
         self.publish()?;
         let start = std::time::Instant::now();
-        checkpoint::save(dir, &self.mine, 1 - self.slot)?;
-        self.slot = 1 - self.slot;
+        if let Some(writer) = &mut self.writer {
+            writer.submit(&self.mine)?;
+        } else {
+            checkpoint::save(dir, &self.mine, 1 - self.slot)?;
+            self.slot = 1 - self.slot;
+        }
         Ok(start.elapsed().as_nanos())
     }
 

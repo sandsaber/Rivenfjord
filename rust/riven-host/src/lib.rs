@@ -4,6 +4,7 @@ mod gpu;
 mod scene;
 mod stream;
 mod wall;
+mod writer;
 
 use gpu::Renderer;
 use std::{
@@ -47,6 +48,7 @@ enum Streaming {
 }
 
 struct Host {
+    crash_replay: bool,
     player: Option<aim::Player>,
     streaming: Streaming,
     gpu: Option<Renderer>,
@@ -67,8 +69,11 @@ struct Host {
 
 impl Host {
     fn new(root: &Path, mode: &str) -> Result<Self> {
-        let player = matches!(mode, "dig" | "dig-record" | "dig-resume" | "dig-time")
-            .then(aim::Player::default);
+        let crash_replay = matches!(mode, "save-crash" | "save-recover");
+        let background = crash_replay || matches!(mode, "save-time" | "dig");
+        let player = (background
+            || matches!(mode, "dig-sync" | "dig-record" | "dig-resume" | "dig-time"))
+        .then(aim::Player::default);
         let streaming = match mode {
             _ if player.is_some() => Streaming::Prefetch,
             "mine" | "ahead" | "ahead-time" | "ahead-resume" => Streaming::Prefetch,
@@ -76,7 +81,10 @@ impl Host {
             _ => Streaming::Original,
         };
         let (mode, folder) = match mode {
-            "dig" => (Mode::Play, "dig"),
+            "dig" | "dig-sync" => (Mode::Play, "dig"),
+            "save-time" => (Mode::Time, "save-time"),
+            "save-crash" => (Mode::Record, "crash"),
+            "save-recover" => (Mode::Resume, "crash"),
             "dig-record" => (Mode::Record, "aim"),
             "dig-resume" => (Mode::Resume, "aim"),
             "dig-time" => (Mode::Time, "aim-time"),
@@ -128,20 +136,40 @@ impl Host {
             if player.is_none() && matches!(mode, Mode::Record | Mode::Time) && seed.try_exists()? {
                 fs::copy(seed, dir.join("shift.0"))?;
             }
-            let mine = Gallery::load(
+            if crash_replay && mode == Mode::Resume {
+                let tmp = dir.join("shift.tmp");
+                if !dir.join("partial").is_file() || !tmp.is_file() {
+                    return Err("missing interrupted write".into());
+                }
+                fs::copy(tmp, dir.join("torn.part"))?;
+            }
+            let mut mine = Gallery::load(
                 &dir,
                 folder.starts_with("resident"),
                 mode == Mode::Resume,
                 player.is_some(),
             )?;
-            let expected = if player.is_some() { 38 } else { 45 };
+            if background {
+                mine.enable_writer(&dir, crash_replay && mode == Mode::Record)?;
+            }
+            let expected = if crash_replay {
+                37
+            } else if player.is_some() {
+                38
+            } else {
+                45
+            };
             if mode == Mode::Resume && mine.tick() != expected {
                 return Err("wrong mine checkpoint".into());
             }
             (
                 World::Mine(Box::new(mine)),
                 if mode == Mode::Resume {
-                    stream::RESTART
+                    if crash_replay {
+                        152
+                    } else {
+                        stream::RESTART
+                    }
                 } else {
                     0
                 },
@@ -149,6 +177,7 @@ impl Host {
             )
         };
         Ok(Self {
+            crash_replay,
             player,
             streaming,
             gpu: None,
@@ -168,6 +197,20 @@ impl Host {
         })
     }
 
+    fn flush(&mut self) -> Result<()> {
+        if let World::Mine(m) = &mut self.world {
+            m.flush()?;
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, el: &ActiveEventLoop) {
+        match self.flush() {
+            Ok(()) => el.exit(),
+            Err(e) => eprintln!("Keeping unsaved edits open: {e}"),
+        }
+    }
+
     fn fail(&mut self, el: &ActiveEventLoop, e: Box<dyn std::error::Error>) {
         eprintln!("Host failed: {e}");
         self.error = Some(e.to_string());
@@ -178,7 +221,10 @@ impl Host {
         let wall = match &mut self.world {
             World::Mine(m) => {
                 if reload {
-                    **m = Gallery::load(&self.dir, m.full, true, self.player.is_some())?;
+                    if let Err(e) = m.reload(&self.dir, self.player.is_some()) {
+                        eprintln!("Reload refused: {e}");
+                        return Ok(());
+                    }
                     if let Some(player) = &mut self.player {
                         *player = aim::Player::default();
                     }
@@ -210,6 +256,11 @@ impl Host {
     }
 
     fn tick(&mut self) -> Result<bool> {
+        if let World::Mine(m) = &mut self.world {
+            if let Some(writer) = &mut m.writer {
+                writer.poll()?;
+            }
+        }
         let Some(gpu) = &mut self.gpu else {
             return Ok(false);
         };
@@ -292,11 +343,21 @@ impl Host {
                 let mut stroke = aim::Stroke::default();
                 if self.mode != Mode::Play {
                     if i == stream::RESTART && self.mode == Mode::Time && !m.full {
-                        **m = Gallery::load(&self.dir, false, true, self.player.is_some())?;
+                        m.reload(&self.dir, self.player.is_some())?;
                         gpu.clear_chunks();
                     }
                     if let Some(player) = &mut self.player {
-                        stroke = player.replay(m, i, &self.dir)?;
+                        // The isolated crash replay loses the last unconfirmed stroke.
+                        // Show the restored opening first, then repeat the same aim.
+                        if self.crash_replay && i == 151 {
+                            m.flush()?;
+                        }
+                        let input = if self.crash_replay && i == 153 {
+                            151
+                        } else {
+                            i
+                        };
+                        stroke = player.replay(m, input, &self.dir)?;
                     } else {
                         m.replay(i, &self.dir, record, self.streaming != Streaming::Original)?;
                     }
@@ -334,7 +395,15 @@ impl Host {
                             ",{x},{y},{z},{},{},{}",
                             stroke.removed, stroke.elapsed, stroke.save_ns
                         ));
-                        if record && (stroke.elapsed > 0 || matches!(i, 0 | 225 | 240)) {
+                        if let Some(writer) = &m.writer {
+                            self.trace
+                                .push_str(&format!(",{},{}", writer.confirmed, writer.latency_ns));
+                        }
+                        if record
+                            && (stroke.elapsed > 0
+                                || matches!(i, 0 | 225 | 240)
+                                || self.crash_replay && i == 152)
+                        {
                             m.audit(&self.dir, i)?;
                         }
                     }
@@ -345,7 +414,9 @@ impl Host {
                         Some(player) => player.view(m),
                         None => scene::deep_view(m, i, self.mode == Mode::Play),
                     },
-                    if m.full {
+                    if self.crash_replay {
+                        152
+                    } else if m.full {
                         stream::LENGTH + 1
                     } else {
                         stream::RESTART
@@ -371,10 +442,26 @@ impl Host {
             fs::write(self.dir.join(name), &self.trace)?;
         }
         if self.mode == Mode::Record && self.frame == restart {
+            if self.crash_replay {
+                // Only this fresh recording directory uses fault injection.
+                let start = Instant::now();
+                while !self.dir.join("partial").is_file() {
+                    if start.elapsed() > Duration::from_secs(5) {
+                        return Err("writer did not reach crash point".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                fs::write(self.dir.join("saved"), &gpu.backend)?;
+                // Skip Drop and all normal drains with the temporary file open.
+                std::process::exit(86);
+            }
             fs::write(self.dir.join("saved"), &gpu.backend)?;
             return Ok(true);
         }
         if self.frame == end {
+            if let World::Mine(m) = &mut self.world {
+                m.flush()?;
+            }
             if self.mode == Mode::Time {
                 let times = self
                     .intervals
@@ -448,6 +535,9 @@ impl ApplicationHandler for Host {
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        if let Err(e) = self.flush() {
+            eprintln!("Could not save before suspension: {e}");
+        }
         self.gpu = None;
         self.last = None;
         self.warmup = None;
@@ -503,7 +593,7 @@ impl ApplicationHandler for Host {
             }
         }
         let reload = match event {
-            WindowEvent::CloseRequested => return el.exit(),
+            WindowEvent::CloseRequested => return self.close(el),
             WindowEvent::Resized(_) => return gpu.resize(),
             WindowEvent::RedrawRequested => {
                 let start = Instant::now();
@@ -534,7 +624,7 @@ impl ApplicationHandler for Host {
                 match k.physical_key {
                     PhysicalKey::Code(KeyCode::Space) => false,
                     PhysicalKey::Code(KeyCode::KeyR) => true,
-                    PhysicalKey::Code(KeyCode::Escape) => return el.exit(),
+                    PhysicalKey::Code(KeyCode::Escape) => return self.close(el),
                     _ => return,
                 }
             }
@@ -560,6 +650,7 @@ impl ApplicationHandler for Host {
 pub fn run(el: EventLoop<()>, root: &Path, mode: &str) -> Result<()> {
     let mut host = Host::new(root, mode)?;
     el.run_app(&mut host)?;
+    host.flush()?;
     if let Some(e) = host.error {
         return Err(e.into());
     }

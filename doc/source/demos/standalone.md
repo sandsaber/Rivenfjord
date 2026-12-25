@@ -22,8 +22,11 @@ On [Android](https://github.com/sandsaber/Rivenfjord/blob/master/rust/riven-host
 drag to turn. Tap the middle to cut or its upper quarter for a single
 voxel. Tap near the right edge to advance and the left edge to back up.
 
-Each successful strike saves the mine. Press **R** or reopen the
-application to return to the start with your cuts intact. The
+Each successful strike queues a [background save](https://github.com/sandsaber/Rivenfjord/blob/master/research/d5-saves/README.md).
+The bar below the sight is amber while writing and green after confirmation.
+An abrupt exit can lose unconfirmed cuts. If the bar turns red, check
+storage space and permissions before retrying. **R** waits for the save
+and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 

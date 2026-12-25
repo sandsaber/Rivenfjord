@@ -363,7 +363,13 @@ pub fn sight() -> [Vertex; 6] {
     .map(|(x, y)| Vertex::new(v(x * 0.05, y * 0.08, 0.), Vec3::Z, Vec3::ONE, 5.))
 }
 
-pub fn player_view(eye: Vec3, look: Vec3, target: Option<[usize; 3]>, flash: f32) -> View {
+pub fn player_view(
+    eye: Vec3,
+    look: Vec3,
+    target: Option<[usize; 3]>,
+    flash: f32,
+    status: f32,
+) -> View {
     let eye = (eye - Vec3::Y) * STEP;
     let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.025, 90.)
         * Mat4::look_to_rh(eye, look, Vec3::Y);
@@ -371,7 +377,7 @@ pub fn player_view(eye: Vec3, look: Vec3, target: Option<[usize; 3]>, flash: f32
     View {
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
-        motion: [0., flash, 0., -20.],
+        motion: [status, flash, 0., -20.],
         target: [at[0], at[1], at[2], 1.],
     }
 }
