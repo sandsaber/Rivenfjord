@@ -86,6 +86,20 @@ mesh and its collision. Pending uploads survive the swap. The host
 discards speculative buffers and refreshes the water surface even if
 the restored tick matches the previous one.
 
+## Structural support across hosts
+
+The [Rust support API](../setup/standalone.md#trace-structural-support)
+answers a reachability question. Can a surviving foundation reach a
+member through active links? The mine builds reciprocal links between
+face neighbours. The castle builds directed links from measured contact
+patches. A harbour room keeps a separate logical member for the upper
+storey even if its physics representation has multiple panels.
+
+[The portability audit](https://github.com/sandsaber/Rivenfjord/blob/master/research/e1-support/README.md)
+identifies which cuts, release rules and recovery checks remain specific
+to each host. Force distribution and material failure have their own
+solvers.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

@@ -1,7 +1,7 @@
 //! Two connected galleries. Only the camera's working set owns dense terrain.
 //! The sparse cut list, roof owners and hydraulic grid stay authoritative
 //! across eviction. A missing render page never opens a water route.
-use super::{archive, flood};
+use super::{archive, flood, support::SupportLayout};
 pub mod drift;
 pub mod timber;
 use crate::math::Vector3i;
@@ -527,31 +527,19 @@ impl Mine {
     }
 
     // Test each 2x2 timber post for a six-connected path to its head.
-    fn supported(&self, z: usize) -> bool {
+    fn supported(&self, z: usize) -> Option<bool> {
+        static POST: std::sync::LazyLock<Option<SupportLayout>> =
+            std::sync::LazyLock::new(|| SupportLayout::grid([2, 2, 8]).ok());
         for x in [3, 11] {
-            let mut seen = 0u32;
-            let mut pending = 15u32;
-            while pending != 0 {
-                let b = pending.trailing_zeros();
-                pending &= pending - 1;
-                if seen & (1 << b) != 0 {
-                    continue;
-                }
-                seen |= 1 << b;
-                let i = b as usize;
-                if self.cell(x + i % 2, 1 + i / 4, z - 1 + i / 2 % 2) != 8 {
-                    continue;
-                }
-                if b >= 28 {
-                    return true;
-                }
-                pending |= (1 << (b ^ 1)) | (1 << (b ^ 2)) | (1 << (b + 4));
-                if b >= 4 {
-                    pending |= 1 << (b - 4);
-                }
+            let removed = (0..32).fold(0u64, |mask, i| {
+                let missing = self.cell(x + i % 2, 1 + i / 4, z - 1 + i / 2 % 2) != 8;
+                mask | ((missing as u64) << i)
+            });
+            if POST.as_ref()?.supported_mask(15, removed).ok()? & (15 << 28) != 0 {
+                return Some(true);
             }
         }
-        false
+        Some(false)
     }
 
     /// Derive the pose directly from the saved simulation clock, even before
@@ -659,7 +647,7 @@ impl Mine {
         }
         let pending = std::mem::take(&mut self.pending_support);
         for (id, z) in ROOFS.into_iter().enumerate() {
-            if pending & (1 << id) != 0 && self.released[id] == 0 && !self.supported(z) {
+            if pending & (1 << id) != 0 && self.released[id] == 0 && !self.supported(z)? {
                 self.released[id] = self.tick;
             }
             let crest = (2000 - self.height(id)).max(0) as f32 * 0.001;
@@ -806,7 +794,7 @@ impl Mine {
             mine.field[i] = v;
         }
         for (id, z) in ROOFS.into_iter().enumerate() {
-            if (mine.released[id] == 0) != mine.supported(z) {
+            if (mine.released[id] == 0) != mine.supported(z)? {
                 return None;
             }
         }

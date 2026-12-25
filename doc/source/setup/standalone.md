@@ -67,6 +67,45 @@ extension. Cargo ignores patches in dependency manifests. Check
 the vendored copy. The [standalone guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/HEADLESS.md#depending-on-the-core)
 also shows how to pin both dependencies to one Git revision.
 
+## Trace structural support
+
+From `rust/`, run the [standalone example](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-core/examples/support_paths.rs).
+
+```sh
+cargo run --locked -p voxel-core --example support_paths
+```
+
+The example removes two columns carrying a landing and a rail.
+It also checks an eight-layer voxel post. Both use
+`voxel_core::destruction::support::SupportLayout`.
+
+```rust
+use voxel_core::destruction::support::{SupportError, SupportLayout};
+
+fn check() -> Result<(), SupportError> {
+    let layout = SupportLayout::new(4, &[(0, 2), (1, 2), (2, 3)])?;
+    let roots = [0, 1];
+    let partial = layout.supported(&roots, &[0])?;
+    assert_eq!(partial, [false, true, true, true]);
+
+    let lost = layout.analyze(&roots, &[0, 1])?;
+    assert_eq!(lost.collapse, [vec![2], vec![3]]);
+    Ok(())
+}
+```
+
+An edge `(a, b)` lets a carry b. Add the reverse edge only when the
+relationship works both ways. Removed members carry no load and do
+not appear in collapse waves. Each query takes the complete removed
+set. Reuse the layout as long as the contacts stay the same.
+
+For up to 64 members, `supported_mask(foundations, removed)` uses
+one bit per member and allocates no heap memory during a query.
+`SupportLayout::grid([nx, ny, nz])` connects face neighbours in both
+directions. The index is `x + nx * (y + ny * z)`. A layout accepts
+up to 65,536 members and 1,048,576 links. Use the existing dense
+fragment algorithms for larger volumes.
+
 ## What the host supplies
 
 | Task | Provided by the core | Provided by the host |

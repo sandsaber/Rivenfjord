@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Check structural support in Rust | [Example](../voxel-core/examples/support_paths.rs) | [Portability audit and three-device comparison](../../research/e1-support/README.md) |
 | Restore a second blockage | [Two gaps](../riven-host/README.md#two-gaps) | [Contact and reload timings](../../research/d10-twin/README.md) |
 | Release beams from cut supports | [Broken supports](../riven-host/README.md#broken-supports) | [Rotation, contact and flow](../../research/d9-drift/README.md) |
 | Restore a jam before it breaks | [Timber jam](../riven-host/README.md#timber-jam) | [Pressure, release and recovery](../../research/d8-timber/README.md) |

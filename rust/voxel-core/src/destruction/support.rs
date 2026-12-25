@@ -7,7 +7,8 @@ mod graph;
 mod hierarchy;
 pub(super) mod incremental;
 pub use graph::{
-    joint_components, support_graph, SupportGraph, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+    joint_components, support_graph, SupportGraph, SupportLayout, MAX_SUPPORT_LINKS,
+    MAX_SUPPORT_NODES,
 };
 pub use incremental::SupportWork;
 

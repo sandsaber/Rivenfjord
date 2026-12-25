@@ -121,28 +121,34 @@ impl Mine {
     // Each row is an independent frame. A cut through the lintel can
     // leave two supported ends or release just the shorter broken end.
     pub(super) fn detach(&mut self) -> Option<()> {
+        static ROW: std::sync::LazyLock<Option<super::SupportLayout>> =
+            std::sync::LazyLock::new(|| super::SupportLayout::grid([8, 4, 1]).ok());
         let mut rows = Vec::new();
         for z in 22..24 {
-            let mut loose = BTreeSet::new();
+            let mut present = 0u64;
             for x in 4..12 {
                 for y in 1..=4 {
                     if frame([x, y, z]) && self.cell(x, y, z) != 0 {
-                        loose.insert((x, y));
+                        present |= 1 << ((y - 1) * 8 + x - 4);
                     }
                 }
             }
-            let mut pending = vec![(4, 1), (11, 1)];
-            while let Some((x, y)) = pending.pop() {
-                if loose.remove(&(x, y)) {
-                    pending.extend([(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
+            let held = ROW
+                .as_ref()?
+                .supported_mask(0x81, u32::MAX as u64 ^ present)
+                .ok()?;
+            let mut loose = present & !held;
+            // Keep the original x-major body order for saved identities and contacts.
+            for x in 4..12 {
+                for y in 1..=4 {
+                    let bit = (y - 1) * 8 + x - 4;
+                    if loose & (1 << bit) == 0 {
+                        continue;
+                    }
+                    let length = ((loose >> bit).trailing_ones() as usize).min(12 - x);
+                    loose &= !(((1u64 << length) - 1) << bit);
+                    rows.push(([x, y, z], x + length));
                 }
-            }
-            while let Some((x, y)) = loose.pop_first() {
-                let mut end = x + 1;
-                while loose.remove(&(end, y)) {
-                    end += 1;
-                }
-                rows.push(([x, y, z], end));
             }
         }
         // Every affected column belongs to the resident frame page.

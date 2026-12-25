@@ -39,6 +39,11 @@ Four impacts transfer 33,833 solid samples into moving debris.
 The fifth stone hits a loose roof. Follow the [rockfall walkthrough](doc/source/shattered-coast.md#record-the-rockfall)
 or see how [heat and water change timber strength](doc/source/demos/materials.md).
 
+The [Rust support API](doc/source/setup/standalone.md#trace-structural-support)
+checks what stays attached after a cut. The [portability audit](research/e1-support/README.md)
+compares the same cuts in the mine, Raven tower and a harbour house
+before and after the change.
+
 ## Run the demos
 
 On macOS or Linux, install [Rust, a native linker and Godot 4.7+](doc/source/setup/building.md#prerequisites).

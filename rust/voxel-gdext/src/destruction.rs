@@ -23,7 +23,7 @@ use voxel_core::destruction::{
     source::SourceMesh,
     stress::{bearing_loads, Bearing, Load},
     support::{
-        joint_components, support_graph, SupportConfig, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+        joint_components, SupportConfig, SupportLayout, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
     },
     volume::{BakePlan, Blueprint, Brush, Exposure, Mode, Operation, Volume},
 };
@@ -2303,12 +2303,9 @@ impl RivenVolumeGD {
             .chunks_exact(2)
             .map(|p| (p[0] as usize, p[1] as usize))
             .collect();
-        if let Ok(graph) = support_graph(
-            node_count as usize,
-            &nodes(foundations),
-            &pairs,
-            &nodes(removed),
-        ) {
+        if let Ok(graph) = SupportLayout::new(node_count as usize, &pairs)
+            .and_then(|layout| layout.analyze(&nodes(foundations), &nodes(removed)))
+        {
             for wave in graph.collapse {
                 let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
                 out.push(&ids.to_variant());

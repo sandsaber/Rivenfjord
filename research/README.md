@@ -9,6 +9,8 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[E1](e1-support/README.md) traces support through the mine, castle and
+harbour town. It compares D10 and the shared Rust API on all three devices.
 [D10](d10-twin/README.md) checks two consecutive blockages and measures
 how much of the loaded terrain the host can retain across a reload.
 [D9](d9-drift/README.md) follows beams after the supporting posts break.

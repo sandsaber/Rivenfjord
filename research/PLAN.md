@@ -15,15 +15,22 @@ to run. The order below is a proposal. Public release remains on hold.
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| E · Portability | [E1](e1-support/README.md) integrated | Compare the same support decisions across mine, castle and town. Check host responsibilities before moving another operation into the core. |
 
 ## Next goal
 
-**Proposed · Check reuse outside the mine.** Close the current series
-of timber scenes. Use an existing building and the mine to identify
-which edit, contact and recovery operations still depend on fixed
-scene coordinates. Move only the shared operations behind a Rust
-interface. Keep the two scenes as integration tests. Leave external
-bindings in [later integration](#later-integration).
+**E2 · Proposed · Stable changes in support.** Check whether two hosts
+can consume the same list of newly unsupported members after a cut,
+a retry and a reload. Start with the existing mine and room. Preserve
+member order, distinguish removed members from falling ones and reject
+a stale revision. Reuse existing revision types where possible. Keep
+the host-specific body creation and save protocols separate.
+
+[E1](e1-support/README.md) extracted directed support paths into
+`voxel-core`. The mine uses compact masks, the citadel requests
+ordered waves and Jolt rooms release only members that lost support.
+Keep the three captures as regression cases. External bindings remain
+in [later integration](#later-integration).
 
 [D10](d10-twin/README.md) followed the same beams through two gaps,
 restored the second jam and compared 12 pairs of in-process reloads

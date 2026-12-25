@@ -31,9 +31,11 @@ checks flooding and simultaneous roof recovery. [D8](../../research/d8-timber/RE
 restores a jam and checks pressure release against a fixed grille.
 [D9](../../research/d9-drift/README.md) releases rotating timber from
 a cut frame and measures the flow lost to a jam. [D10](../../research/d10-twin/README.md)
-restores a second blockage and checks safe terrain reuse. The
-[next proposed check](../../research/PLAN.md#next-goal) compares
-the mine and a building before extracting shared operations.
+restores a second blockage and checks safe terrain reuse.
+[E1](../../research/e1-support/README.md) uses the same Rust search
+for mine supports, castle contact paths and town walls. The
+[next proposed check](../../research/PLAN.md#next-goal) covers
+release decisions across retries and reloads.
 
 ### Completed work and open questions
 

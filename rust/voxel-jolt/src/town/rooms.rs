@@ -1,6 +1,7 @@
 //! A ground-floor wall is a selectable bearing. The last release gives
 //! gravity control of the upper storeys, as one compound or loose panels.
 use super::*;
+use voxel_core::destruction::support::SupportLayout;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct WallCut {
@@ -144,8 +145,9 @@ impl Town {
         {
             return Err("invalid room state".into());
         }
+        let held = room_support(r.bearing)?;
         for (index, (p, q)) in r.pieces.iter().zip(initial).enumerate() {
-            if attached(r.bearing, index)
+            if held & member(index) != 0
                 && (!p.resting || p.position != q.position || p.rotation != q.rotation)
             {
                 return Err("displaced attached wall or room".into());
@@ -236,9 +238,12 @@ impl Town {
             }
             let ruin = self.save.ruins.get_mut(&lot).ok_or("missing house")?;
             ruin.retired = false;
-            ruin.bearing &= !(1 << wall);
+            let previous = room_support(ruin.bearing)?;
+            let remaining = ruin.bearing & !(1 << wall);
+            let released = previous & !room_support(remaining)?;
+            ruin.bearing = remaining;
             for (i, p) in ruin.pieces.iter_mut().enumerate() {
-                if i != wall as usize && (i < 4 || ruin.bearing != 0) {
+                if released & member(i) == 0 {
                     continue;
                 }
                 if let Some(id) = p.handle.take() {
@@ -263,17 +268,48 @@ impl Town {
     }
 }
 
-pub(super) fn attached(mask: u8, index: usize) -> bool {
-    if index < 4 {
-        mask & (1 << index) != 0
-    } else {
-        mask != 0
+// Four independent wall bearings carry one upper storey. Its panels
+// share a support decision even when Jolt gives them separate bodies.
+fn member(index: usize) -> u64 {
+    1 << index.min(4)
+}
+
+fn room_support(mask: u8) -> Result<u64> {
+    static ROOM: std::sync::LazyLock<Option<SupportLayout>> =
+        std::sync::LazyLock::new(|| SupportLayout::new(5, &[(0, 4), (1, 4), (2, 4), (3, 4)]).ok());
+    if mask > 15 {
+        return Err("invalid room bearing mask".into());
     }
+    Ok(ROOM
+        .as_ref()
+        .ok_or("invalid room layout")?
+        .supported_mask(15, u64::from(15 ^ mask))?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_bearing_masks_match_compound_and_separate_panels() -> Result<()> {
+        let town = Town::rooms(true)?;
+        for rigid in [false, true] {
+            let count = town.sites[117].room_pieces(rigid).len();
+            for mask in 0u8..16 {
+                let held = room_support(mask)?;
+                for i in 0..count {
+                    let expected = if i < 4 {
+                        mask & (1 << i) != 0
+                    } else {
+                        mask != 0
+                    };
+                    assert_eq!(held & member(i) != 0, expected);
+                }
+            }
+        }
+        assert!(room_support(16).is_err());
+        Ok(())
+    }
 
     #[test]
     fn every_last_wall_releases_the_same_upper_mass() -> Result<()> {

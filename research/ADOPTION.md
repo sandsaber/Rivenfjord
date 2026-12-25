@@ -116,6 +116,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D8](d8-timber/README.md) | Scene | [Guided timber](../rust/voxel-core/src/destruction/mine/timber.rs) exchanges momentum with mine water in `jam`. Fixed pins keep the obstruction in the control. |
 | [D9](d9-drift/README.md) | Scene | [Support fragments](../rust/voxel-core/src/destruction/mine/drift.rs) rotate and obstruct the flow in `drift`. The control removes only timber from the same checkpoint. |
 | [D10](d10-twin/README.md) | Scene | [Rust host](../rust/riven-host/src/stream.rs) reloads unchanged chunks after checking all halo cells. Keep full regeneration as the timing control. |
+| [E1](e1-support/README.md) | Default | [SupportLayout](../rust/voxel-core/src/destruction/support/graph.rs) resolves paths in the mine, citadel and Jolt rooms. Each caller still chooses its bodies and release policy. |
 
 ## Keeping the register current
 
