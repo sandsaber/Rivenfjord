@@ -4,6 +4,14 @@ Use `voxel-core` in a server, offline tool or another engine. You need
 Rust and a native linker. The default build is pure Rust. Only the optional
 `zstd` feature requires a C compiler.
 
+## Run the visual host
+
+[Haulage 04](../demos/standalone.md) is a separate Rust application.
+It reads a voxel block, updates the GPU mesh and cart collision, and
+reopens edits from disk. Its Cargo workspace contains the window and
+renderer dependencies, keeping the core server build independent.
+The desktop run uses Metal on macOS and the Android build uses Vulkan.
+
 ## Run the server example
 
 From a checkout, use the toolchain pinned in `rust/rust-toolchain.toml`.

@@ -44,9 +44,8 @@ cargo run --locked -p voxel-core --example material_replay
 ```
 
 The [Rust integration guide](../setup/standalone.md) describes the
-dependencies and what your host needs to provide. A standalone visual
-host is the next milestone in the [research plan](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md#next-goal).
-The other gallery scenes use Godot for display.
+dependencies and what your host needs to provide. For an interactive
+window outside Godot, try [Haulage 04 in Rust](standalone.md).
 
 ---
 

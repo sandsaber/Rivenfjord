@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[D1](d1-host/README.md) compares a native Rust window and Android
+activity with the existing Godot rail wall. The comparison covers
+one saved block, two cuts, a repeated edit, repair and process restart.
+
 The [adoption register](ADOPTION.md) tracks defaults, options, playable
 scenes and separate trials. [Stage A](stage-a/README.md) compares scaled
 tile collision and stacked water on three devices. The

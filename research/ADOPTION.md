@@ -106,6 +106,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [C4](c4-policy/README.md) | Trial | [Policy driver](../rust/demo/tools/policy_lab.gd) charges calibration and transitions separately. Keep fixed local updates. |
 | [C5](c5-combined/README.md) | Trial | [Rendered replay](../rust/demo/tools/combined_lab.gd) reconstructs the passage and support from RCG1 in another process. Keep the selector experimental. |
 | [C6](c6-rollout/README.md) | Scene | [Deep Shift and Haul Road](../rust/demo/mine/shift.gd) request roof events and surface data. Audit scenes retain full diagnostics. |
+| [D1](d1-host/README.md) | Scene | [Rust host](../rust/riven-host/src/lib.rs) renders a single block and checks collision through a cart sweep. The surrounding gallery is application geometry. |
 
 ## Keeping the register current
 

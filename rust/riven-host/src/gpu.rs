@@ -1,0 +1,327 @@
+use crate::{
+    scene::{self, Vertex, View},
+    wall::Wall,
+};
+use std::{io, path::Path, sync::Arc};
+use wgpu::{util::DeviceExt, *};
+use winit::window::Window;
+
+const SIZE: Extent3d = Extent3d {
+    width: 1280,
+    height: 720,
+    depth_or_array_layers: 1,
+};
+const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub struct Renderer {
+    pub window: Arc<Window>,
+    pub backend: String,
+    surface: Surface<'static>,
+    config: SurfaceConfiguration,
+    device: Device,
+    queue: Queue,
+    uniforms: Buffer,
+    scene: RenderPipeline,
+    display: RenderPipeline,
+    camera: BindGroup,
+    image: BindGroup,
+    frame: Texture,
+    color: TextureView,
+    depth: TextureView,
+    readback: Option<Buffer>,
+    gallery: Buffer,
+    wall: Buffer,
+}
+
+fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(code.into()),
+    });
+    let layout = [VertexBufferLayout {
+        array_stride: size_of::<Vertex>() as u64,
+        step_mode: VertexStepMode::Vertex,
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32],
+    }];
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: if geometry { &layout } else { &[] },
+        },
+        primitive: Default::default(),
+        depth_stencil: geometry.then_some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(FragmentState {
+            module: &module,
+            entry_point: Some(if format.is_srgb() { "srgb" } else { "fs" }),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn upload(device: &Device, vertices: &[Vertex]) -> Buffer {
+    device.create_buffer_init(&util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(vertices),
+        usage: BufferUsages::VERTEX,
+    })
+}
+
+impl Renderer {
+    pub async fn new(window: Arc<Window>, world: &Wall, record: bool) -> Result<Self> {
+        let instance = Instance::default();
+        let surface = instance.create_surface(window.clone())?;
+        let adapter = instance
+            .request_adapter(&RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await?;
+        let backend = format!("{:?}", adapter.get_info().backend);
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("no display configuration")?;
+        // The first advertised Vulkan mode may allow unpaced submission.
+        config.present_mode = PresentMode::Fifo;
+        surface.configure(&device, &config);
+        let texture = |format, usage| {
+            device.create_texture(&TextureDescriptor {
+                label: None,
+                size: SIZE,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let frame = texture(
+            FORMAT,
+            TextureUsages::RENDER_ATTACHMENT
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::COPY_SRC,
+        );
+        let color = frame.create_view(&Default::default());
+        let depth = texture(
+            TextureFormat::Depth32Float,
+            TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&Default::default());
+        let uniforms = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: size_of::<View>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let scene = pipeline(&device, include_str!("gallery.wgsl"), FORMAT, true);
+        let display = pipeline(&device, include_str!("present.wgsl"), config.format, false);
+        let camera = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &scene.get_bind_group_layout(0),
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let image = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &display.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&color),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let gallery = upload(&device, &scene::gallery());
+        let wall = upload(&device, &scene::masonry(world));
+        let readback = record.then(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: u64::from(SIZE.width * SIZE.height * 4),
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        Ok(Self {
+            window,
+            backend,
+            surface,
+            config,
+            device,
+            queue,
+            uniforms,
+            scene,
+            display,
+            camera,
+            image,
+            frame,
+            color,
+            depth,
+            readback,
+            gallery,
+            wall,
+        })
+    }
+
+    pub fn replace_wall(&mut self, world: &Wall) {
+        self.wall = upload(&self.device, &scene::masonry(world));
+    }
+
+    pub fn resize(&mut self) {
+        let size = self.window.inner_size();
+        if size.width > 0 && size.height > 0 {
+            self.config.width = size.width;
+            self.config.height = size.height;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    pub fn draw(
+        &self,
+        target: Option<SurfaceTexture>,
+        view: View,
+        save: Option<&Path>,
+    ) -> Result<()> {
+        self.queue
+            .write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&view));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        fn attachment(texture: &TextureView) -> Option<RenderPassColorAttachment<'_>> {
+            Some(RenderPassColorAttachment {
+                view: texture,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+            })
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[attachment(&self.color)],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(Operations {
+                        load: LoadOp::Clear(1.),
+                        store: StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.scene);
+            pass.set_bind_group(0, &self.camera, &[]);
+            for b in [&self.gallery, &self.wall] {
+                pass.set_vertex_buffer(0, b.slice(..));
+                pass.draw(0..(b.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+        }
+        if let Some(target) = &target {
+            let screen = target.texture.create_view(&Default::default());
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[attachment(&screen)],
+                ..Default::default()
+            });
+            let (w, h) = (self.config.width as f32, self.config.height as f32);
+            let scale = (w / 1280.).min(h / 720.);
+            pass.set_viewport(
+                (w - 1280. * scale) * 0.5,
+                (h - 720. * scale) * 0.5,
+                1280. * scale,
+                720. * scale,
+                0.,
+                1.,
+            );
+            pass.set_pipeline(&self.display);
+            pass.set_bind_group(0, &self.image, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        if let Some(buffer) = &self.readback {
+            encoder.copy_texture_to_buffer(
+                self.frame.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * SIZE.width),
+                        rows_per_image: None,
+                    },
+                },
+                SIZE,
+            );
+        }
+        self.queue.submit([encoder.finish()]);
+        if let Some(target) = target {
+            self.window.pre_present_notify();
+            target.present();
+        }
+        if let (Some(buffer), Some(path)) = (&self.readback, save) {
+            let slice = buffer.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            self.device.poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })?;
+            rx.recv()??;
+            let mut file = io::BufWriter::new(std::fs::File::create(path)?);
+            jpeg_encoder::Encoder::new(&mut file, 91).encode(
+                &slice.get_mapped_range(),
+                SIZE.width as u16,
+                SIZE.height as u16,
+                jpeg_encoder::ColorType::Rgba,
+            )?;
+            buffer.unmap();
+            io::Write::flush(&mut file)?;
+        }
+        Ok(())
+    }
+
+    pub fn acquire(&mut self) -> Result<Option<SurfaceTexture>> {
+        match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
+                Ok(Some(frame))
+            }
+            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
+                self.resize();
+                Ok(None)
+            }
+            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => Ok(None),
+            CurrentSurfaceTexture::Validation => Err("invalid display surface".into()),
+        }
+    }
+}

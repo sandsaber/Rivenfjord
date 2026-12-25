@@ -19,9 +19,9 @@ this page run from `rust/` unless stated otherwise.
 
 Use the [demo gallery](../../doc/source/demos/index.md) for playable
 scenes and the [engineering index](README.md) for individual reports.
-After [C6](../../research/c6-rollout/README.md), the next integration
-test is [D1](../../research/PLAN.md#next-goal), a visual host outside
-Godot. Keep the existing host as the reference for edits and recovery.
+[D1](../../research/d1-host/README.md) checked a standalone Rust
+renderer against the rail wall in Godot. The [next proposed check](../../research/PLAN.md#next-goal)
+crosses a streamed page boundary and tests collision after reentry.
 
 ### Completed work and open questions
 

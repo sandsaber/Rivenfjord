@@ -20,6 +20,16 @@ fall, rotate and take another hit. Both paths use the core meshers.
 The [architecture audit](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/ARCHITECTURE_AUDIT.md)
 maps the modules, resource budgets and proposed refactors.
 
+## A second renderer
+
+[Haulage 04](../demos/standalone.md) connects `voxel-core` directly
+to winit and wgpu. The [host](https://github.com/sandsaber/Rivenfjord/tree/master/rust/riven-host)
+reads one block, applies palette edits and consumes the cube mesher’s
+indexed triangles. One accepted rebuild replaces the wall geometry and
+the rectangles used for a straight cart sweep. On reload, it constructs
+both again from saved voxels. Lighting and the surrounding mine belong
+to the application. The Rust host has no dependency on the Godot binding.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

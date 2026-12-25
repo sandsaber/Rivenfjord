@@ -1,7 +1,8 @@
 # Rivenfjord
 
 A **Rust voxel engine** for editable terrain, structural destruction and water.
-Run the core on its own or explore the playable scenes in **Godot 4.7+**.
+Run the [Rust renderer](doc/source/demos/standalone.md) on its own or
+explore the larger playable scenes in **Godot 4.7+**.
 
 [![Rivenfjord in motion. A tower breaks apart, a pick cuts gold and water floods the mine.](doc/source/media/preview.webp)](doc/source/media/rivenfjord.mp4)
 
@@ -68,6 +69,21 @@ For a separate scene, run one of these commands from the repository root.
 
 ## Run without Godot
 
+Open the [independent Rust host](rust/riven-host/README.md) on macOS.
+Click or press **Space** to cut through the two layers of the rail wall.
+The cart waits until the passage clears. **R** reloads your last edit.
+
+![Haulage 04 running directly on the Rust core and Metal](doc/source/images/demos/standalone.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release
+```
+
+[Android test build](rust/riven-host/README.md#android-arm64) · [Godot and Rust comparison](research/d1-host/README.md)
+
+### Terminal example
+
 With Rust and a linker, run the [headless server](doc/source/demos/server.md)
 from a checkout. Use an empty directory for the world.
 
@@ -79,7 +95,7 @@ cargo run --locked --release -p voxel-core --example headless_server -- "$(mktem
 Look for `SERVER OK`. The example edits terrain, sends snapshots to
 two simulated peers and verifies the world after reloading. See the
 [Rust integration guide](doc/source/setup/standalone.md) to use the core
-in your own host. A standalone visual application is [planned](research/PLAN.md#next-goal).
+in your own host.
 
 ## Use Rivenfjord in a Godot project
 
