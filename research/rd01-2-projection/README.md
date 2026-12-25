@@ -91,7 +91,7 @@ meshes after cutting and restoring a corner.
 ## Method
 
 The [runner](../../rust/scripts/physics/projection_lab.py) pairs
-the release extension at `d5bf1024` with the new release extension
+the release extension at `15ddff78f` with the new release extension
 using the same [adaptive scenes](../rd01-1-adaptive/README.md).
 The Mac uses an M5 Pro and Godot 4.8. Both Android clients use the
 Godot 4.7.1 exporter and ARM64 libraries. The clock starts before
@@ -154,7 +154,7 @@ for both versions.
 ```bash
 set -e
 out=$(mktemp -d)
-git -C .. archive d5bf1024 rust | tar -xf - -C "$out"
+git -C .. archive 15ddff78f rust | tar -xf - -C "$out"
 build_projection() (
     cd "$1"
     cargo build --locked --release -p voxel-gdext

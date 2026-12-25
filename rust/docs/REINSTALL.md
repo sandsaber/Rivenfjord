@@ -3,7 +3,7 @@
 20 December 2026 · [Plan](DESTRUCTION_PLAN.md) · [Trial data](benchmarks/reinstall.json) · [Fixed-work protocol](COAST_BENCH.md#compare-the-same-24-moving-edits)
 
 **Replacing a moving field took less CPU time. The A16 frame and first
-movement targets remain open.** The reference is `1c9e0733`. Release
+movement targets remain open.** The reference is `09a8954b8`. Release
 libraries built from the subsequent working tree report the base hash.
 
 ## Same work on both builds

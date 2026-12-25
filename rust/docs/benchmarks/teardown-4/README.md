@@ -2,8 +2,8 @@
 
 The [protocol](../../COAST_BENCH.md#product-goals) fixes six goals for a scene
 of the Teardown class. The [third measurement](../teardown-3/README.md) is the
-standing on `79fee0ff`. This is the standing on the final build of the third
-part, `e51ebf9e`, after the commits that changed what the protocol measures:
+standing on `d624076f1`. This is the standing on the final build of the third
+part, `1ea637414`, after the commits that changed what the protocol measures:
 the automatic thread count of the pools of the terrains, the time of the
 phases of a tick and of a publication, the publication held to a time budget
 and the mesh of an edit applied ahead of the stream, the quality profiles, the
@@ -52,9 +52,9 @@ trials of `endurance` each began a series of their own, after a wait.
 Demo SHA-256 `f8ff16975582159e8ab927080336ad124adb75e1cecabee1fad57c834681997a`
 and native library SHA-256 `983255eff1d16989d37d17b134b9b1c82f18d2c44908cf5fb539ed92104616a1`
 in every trial. The library is the one the
-[arena limit record](../arena-limit/README.md) ran on `a3a0e292`: the
+[arena limit record](../arena-limit/README.md) ran on `2afef62dd`: the
 checkout's release build has had that hash since, and `cargo build` finds it
-fresh on `e51ebf9e`.
+fresh on `1ea637414`.
 
 **The host was not reserved, and the rule of the quiet host was not met.**
 The protocol asks two things of a launch: no Godot of another session, which
@@ -305,7 +305,7 @@ The longest frame of each trial, without a cap:
 
 ## The rows that moved: the day's, or a tail's
 
-To learn whether the build moved a row, the tree of `79fee0ff` was taken out
+To learn whether the build moved a row, the tree of `d624076f1` was taken out
 of git after the five series, its library built in a folder of its own, and
 its demo and library run by the same runner the same afternoon, from 18:32 to
 18:52: `voxelize` on each build in turn, then the five workloads at a cap, the
@@ -548,7 +548,7 @@ runner is given that demo and that library:
 
 ```sh
 mkdir -p target/baseline
-git archive 79fee0ff rust | tar -x -C target/baseline
+git archive d624076f1 rust | tar -x -C target/baseline
 (cd target/baseline/rust && CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p voxel-gdext)
 base=(--demo target/baseline/rust/demo --library target/baseline/rust/target/release/libvoxel_gdext.so)
 python3 scripts/benchmark-coast.py --output target/measure/ab-old-voxelize --label ab-old-voxelize \

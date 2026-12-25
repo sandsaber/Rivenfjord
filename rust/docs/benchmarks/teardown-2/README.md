@@ -6,7 +6,7 @@ left a cut waiting for two things: the frame after its request, and the
 shaders of the first cut of a process. This is the standing with both out
 of its way, at 1920 × 1080 in Smooth mode.
 
-The build is `ba23b090`. A stroke waits for the job of its volume in what
+The build is `2e0f31c52`. A stroke waits for the job of its volume in what
 its frame has to spare, so the cut shows in the frame of its request; it
 shows its tiles before their colliders are built and builds them in the
 steps after; and the demo draws the shaders of a publication once behind
@@ -14,8 +14,8 @@ its loading screen. Twenty-four trials ran, and every one passed the
 checks of its workload.
 
 Two commits after that build changed what a stroke does after its
-publication, and nothing here measures them: `111cd779` builds the first
-colliders of a stroke in the frame that shows its tiles, and `b1b6b969`
+publication, and nothing here measures them: `6ce8bb596` builds the first
+colliders of a stroke in the frame that shows its tiles, and `090358c5f`
 leaves the other publishers of a frame the time a stroke waited. The
 [third measurement](../teardown-3/README.md) measures them.
 
@@ -127,7 +127,7 @@ median against 15.0 ms. They take 6.7 ms at the median and 9.8 ms at the
 ## Before and after the stroke that waits
 
 The baseline is the `after` set of the first measurement, the build with
-the publication budget of `c347626a`. Its next frame waited for the actor
+the publication budget of `5a416f13e`. Its next frame waited for the actor
 at rest, which is the collider measure here, so those rows compare like
 with like. Medians of two trials at a cap of 60.
 

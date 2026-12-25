@@ -512,7 +512,7 @@ resident block keeps the arrays of the mesh Godot took; `--retain-geometry=0`
 turns it off, and each line of the probe names what it ran with. Godot 4.8
 on one CPU within the scope below, `low` with one pool thread,
 `--budget=0 --threads=1 --edit`, three runs a row of the build before the
-switch (2b62ee89), six of this build with the switch on and six with it off,
+switch (465d00050), six of this build with the switch on and six with it off,
 one day: the range over the runs and one number where they agree. The build
 before has no line for the step back: the probe had no step then. The rows
 of this build with the switch on are those of the build before: the switch
@@ -557,7 +557,7 @@ shown blocks again, and a `VoxelLodTerrain` of two levels the 110 of its 110
 every such step. The switch is for a terrain whose viewers do not come back
 to what they leave, or where the memory is worth the meshes.
 
-The probe on build aa870939 with Godot 4.8 on 32 hardware threads, three
+The probe on build bce631b00 with Godot 4.8 on 32 hardware threads, three
 runs a row with the machine reserved and nine for the rows with eight
 threads, the range over the runs and one number where they agree. The runs
 that stalled, below, are in no number:
@@ -594,12 +594,12 @@ pool has one thread there and 16 here.
 | no limit | 6, 16 automatic | 617–618, 466, 67 | 17.2–17.8 | 0, 0 |
 
 The calm is that of the rows above with one thread set on one CPU and with
-eight and no limit. Taken the same way on build aa870939, before the change
+eight and no limit. Taken the same way on build bce631b00, before the change
 and once each, eight threads on one CPU calmed in 650 and 483 ms, against 684
 and 516 with one, and cost a frame of 30.0 ms; with no limit eight gave 617
 and 466 ms. On that build the probe printed `hardware_threads=32` on one CPU.
 
-The profiles of `demo/quality.gd` on build b688c09b with the budget of eight
+The profiles of `demo/quality.gd` on build ea5755a13 with the budget of eight
 milliseconds, `--threads=8` on 32 hardware threads and `--threads=1` in the
 scope, three runs a row with the machine reserved: the range over the runs
 and one number where they agree. `high` is the terrain of every row above.
@@ -624,7 +624,7 @@ them in 31–36. Against `high`, `low` shortens the arrival by a third in the
 scope and by 44 per cent with no limit, and `medium` by 22 and by 33. No
 frame went over 25 ms in any run.
 
-On build fae5a5b1, with the flora and the viewport of the demo also by
+On build 3b25a233f, with the flora and the viewport of the demo also by
 profile, three runs a row for each of `low` and `medium` in the scope with
 `--threads=1`, the budget of eight milliseconds and none in meshes, taken
 twice: the range over the six runs of each. The probe plants nothing and
@@ -639,7 +639,7 @@ those above.
 No frame went over 25 ms in any of the twelve runs; one teleport on `medium`
 went over 18 ms, at 18.2.
 
-On the build after b81a2aec `medium` went from five levels to the four of
+On the build after 1019568f8 `medium` went from five levels to the four of
 `low`, and the viewer's distance of both is 128 voxels, one chunk of their
 last level: what they stream, where the `low` of the rows above had 80 and
 streamed the same. What a profile decides for the terrain is its count of
@@ -657,7 +657,7 @@ positions, of which 14, 52, 47, 47 and 40 carry a mesh.
 
 The quality check, `demo/tools/quality_check.gd`, counts the meshes and the
 vertices of a terrain arriving fresh at each of three poses, the first,
-second and fifth of the explore route. Before is b81a2aec, after is this
+second and fifth of the explore route. Before is 1019568f8, after is this
 build; the share is of the vertices of `high` at the pose.
 
 | Pose | `high`: meshes, vertices | `low`, before and after | `medium`, before | `medium`, after |
@@ -715,7 +715,7 @@ how `low` looks, and the user's to make.
 With eight pool threads the flight after the strokes used to stall, whatever
 the row: the pool kept seven loads and a save running and none finished, some
 4,830 tasks waited, the viewer's blocks of the two finest levels never loaded
-and every stroke was refused as not editable. On build aa870939, over nine
+and every stroke was refused as not editable. On build bce631b00, over nine
 runs a row, it stalled in four with a budget of 6 and no limit, in one with a
 budget of 6 on one CPU and in none without a budget. The cause was the first
 save into a directory that did not exist when the loads began, as the stacks
@@ -730,7 +730,7 @@ both paths. A test of `voxel-core` sets seven loads against a first save into
 a directory that does not exist, a hundred times under a deadline of ten
 seconds each; with the load taking its meta before its forest, as before, it
 fails at that deadline in every run, in a debug and in a release build, and
-the stacks of its threads under `gdb` are the two above. On 04ce5b1c without
+the stacks of its threads under `gdb` are the two above. On 16251a059 without
 the change, with `--budget=6 --threads=8 --edit` on 32 hardware threads and
 no limit, the probe stalled in two of nine runs. With the change it stalled
 in none of nine with `--edit` and of nine without, the arrival calming in
@@ -744,7 +744,7 @@ thread cannot show such a stall, and the locks do not depend on the budget,
 so run the probe with `--edit` and eight threads, without the scope too,
 before trusting a build.
 
-What a publication costs, on the working tree of 746cc7c4 with Godot 4.8 on
+What a publication costs, on the working tree of 2c68408d2 with Godot 4.8 on
 32 hardware threads, the automatic count and no scope, each run once a row
 with the machine reserved. An upload is the mesh of a block, and its collider
 on the two levels that have one; the other operations change an activity or a
@@ -771,11 +771,11 @@ of the flight went over 18 ms. The timers cost the idle update of a terrain
 about 0.23 µs while its statistics are read, 645 ns against 417 ns in the
 `3-LOD converged` bench of `variable_lod_bench`, and nothing a run can tell
 from the noise when none reads them: in 38 rounds alternated with the build of
-746cc7c4, on one core and unpinned, the update after them took 1.5 ns more at
+2c68408d2, on one core and unpinned, the update after them took 1.5 ns more at
 the median and 0.1 ns at the mean, a single round from 12.5 ns less to
 17.5 ns more.
 
-The time budget of the publication, on the working tree of 8f5d1030 with the
+The time budget of the publication, on the working tree of f74745838 with the
 gate in it, with Godot 4.8 on one CPU shared by two cores under `--max-fps
 60`, the automatic count, which is one thread there, three runs a
 configuration. `mesh_upload_time_budget_usec` holds the mesh events an update
@@ -814,7 +814,7 @@ tasks of both kinds inside its commit, and the time of each is in the key of
 its request, not in the first; until it was, the tasks to load showed
 0.25–0.27 ms for the same frames.
 
-The mesh of an edit goes ahead of the stream, on the working tree of 236177ea
+The mesh of an edit goes ahead of the stream, on the working tree of 9f9edb966
 with the change in it, with Godot 4.8 on one CPU shared by two cores under
 `--max-fps 60`, the automatic count and `--edit`. A stroke of the brush used
 to wait behind the meshes the stream had finished: the core applied the
@@ -831,13 +831,13 @@ in flight are the five of a run, the range over the runs where they differ.
 
 | Budget | Library | A stroke in flight, in frames | At rest | Time to calm in ms: arrival, teleport, flight | Worst frame in ms: arrival, teleport, flight |
 |---|---|---|---|---|---|
-| 6 meshes | 236177ea | 6, 5, 2, 2, 2 | 2 | 683.7–684.8, 516.0–516.7, 66.2–67.4 | 17.3–17.4, 17.2–17.3, 17.4–17.8 |
+| 6 meshes | 9f9edb966 | 6, 5, 2, 2, 2 | 2 | 683.7–684.8, 516.0–516.7, 66.2–67.4 | 17.3–17.4, 17.2–17.3, 17.4–17.8 |
 | 6 meshes | the change | 2, 2, 2, 2, 2 | 2 | 666.9–667.0, 483.0–483.1, 66.6–66.7 | 16.8–17.3, 16.7, 16.8–17.2 |
-| 8000 µs | 236177ea | 2, 3, 2, 2, 2 | 2 | 216.9–217.6, 165.3–166.7, 0 | 17.2–17.7, 17.3–17.6, 17.5–17.6 |
+| 8000 µs | 9f9edb966 | 2, 3, 2, 2, 2 | 2 | 216.9–217.6, 165.3–166.7, 0 | 17.2–17.7, 17.3–17.6, 17.5–17.6 |
 | 8000 µs | the change | 2, 2, 2, 2, 2 | 2 | 166.9, 132.9–133.1, 0 | 16.8–17.0, 16.8, 16.8–18.1 |
-| 6000 µs | 236177ea | 2, 3–4, 2, 1, 2 | 2 | 233.7–250.5, 199.5–199.8, 0 | 17.2–17.3, 17.2–17.6, 17.4–17.8 |
+| 6000 µs | 9f9edb966 | 2, 3–4, 2, 1, 2 | 2 | 233.7–250.5, 199.5–199.8, 0 | 17.2–17.3, 17.2–17.6, 17.4–17.8 |
 | 6000 µs | the change | 2, 2, 2–3, 2, 2 | 2 | 183.5–183.6, 133.1–149.7, 0 | 16.8, 16.7–16.8, 16.8–16.9 |
-| none | 236177ea | 2, 2, 2, 2, 2 | 2 | 165.6–175.8, 132.0–132.7, 0 | 25.6–42.3, 30.1–31.0, 25.3–25.9 |
+| none | 9f9edb966 | 2, 2, 2, 2, 2 | 2 | 165.6–175.8, 132.0–132.7, 0 | 25.6–42.3, 30.1–31.0, 25.3–25.9 |
 | none | the change | 2, 2, 2, 2, 2 | 2 | 133.5–134.2, 99.6–103.2, 0 | 28.3–32.6, 16.7–20.3, 18.3–20.3 |
 
 With six meshes an update a stroke in flight took 99.0–99.7 ms in 6 frames
@@ -855,7 +855,7 @@ ran in two series, not in turn in one; a run that compares their calm is to
 interleave them.
 
 The meshes of edits keep the first place in every batch, and the gate counts
-what the stream waits, on the working tree of 324ccf62 with the change in it.
+what the stream waits, on the working tree of 3a04dea9c with the change in it.
 A batch gives every mesh an edit asked for ahead of the events of the
 stream, in their order, each taking the place of the older meshes of its
 block the stream had waiting, and
@@ -905,16 +905,16 @@ with one thread, they give 1, 7, 12, 14 and 21 updates, the most in a row
 for a few updates each, and the stream sees it. The publication of a stroke
 takes those few updates, and its latency does not change with the threads of
 the pool: most of it is elsewhere, and where is not decided by this probe.
-The committed library, built from 324ccf62, gives under the same arguments
+The committed library, built from 3a04dea9c, gives under the same arguments
 28, 57, 93, 133 and 167 frames with one thread and 24, 52, 85, 125 and 154
 with eight, and 2 frames with the demo's budget: one run each, and the
 change moves none of it beyond a few frames either way.
 The latency of a stroke where one mesh costs the budget on a weak machine is
 measured under the scope in the next paragraph.
 
-The release gate on `75eb5f78`, the build the hardening ends with, on the
+The release gate on `858322359`, the build the hardening ends with, on the
 library that names it: every line of these runs begins
-`PROBE build=75eb5f78`. Godot 4.8 on one CPU shared by two cores under
+`PROBE build=858322359`. Godot 4.8 on one CPU shared by two cores under
 `--max-fps 60`, the automatic count, which is one thread there, and the
 profile `auto` picks there, `low`. Three runs a row for each row of the
 tables, another session sharing the machine, the range over the runs and one
@@ -977,7 +977,7 @@ With `--retain-geometry=0`, three runs a row, the same budget and profile:
 
 | Build | `resident_mesh_bytes` after the arrival, the teleport, the flight, the step back | `retained_mesh_bytes` after the four | Time to calm in ms: arrival, teleport, flight, step back |
 |---|---|---|---|
-| `75eb5f78`, off | 0, 0, 0, 0 | 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608, 8 335 360–8 380 416 | 100.2–100.3, 83.0–83.1, 0, 66.4 |
+| `858322359`, off | 0, 0, 0, 0 | 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608, 8 335 360–8 380 416 | 100.2–100.3, 83.0–83.1, 0, 66.4 |
 
 The step back of these runs calms in 66.4 ms with 61 meshes and 14.0–14.6 ms
 of publication, where the table above has 82–83 ms for it: on this build the
@@ -1151,7 +1151,7 @@ met in the circuits a trial ran; read the RSS column of the table before
 calling the goal met. Where that rise is, the next section says.
 
 The [fourth goal measurement](benchmarks/teardown-4/README.md) stands on
-the final build of the third part, `e51ebf9e`. Its twenty circuits pass the
+the final build of the third part, `1ea637414`. Its twenty circuits pass the
 rule with the probes of the meter: resident memory without
 the storage of the measurement rose 2.7 MiB from the third loop to the
 twentieth, 0.12 MiB a loop, and the threads of the process stood at 67 from
@@ -1228,7 +1228,7 @@ protocol of the goals, is the next section.
 ### The arena limit by the protocol of the goals
 
 A record of 50 trials stands after the single trials above. Forty-five
-ran on `a3a0e292`, on 19 December 2026: the limit against no limit, in
+ran on `2afef62dd`, on 19 December 2026: the limit against no limit, in
 one day, with two trials to a side of each workload in the lanes without
 a cap and at a cap, which were completed, and the lane of endurance,
 which a GPU reset stopped. The five trials of that lane that remained ran

@@ -37,7 +37,7 @@ The [runner](../scripts/physics/rockfall.py) selects one or four voxel
 workers in a fresh process. The observer reads the actual fracture pool
 count. For each combination of shot pattern and worker count, the Mac
 ran three headless trials and one rendered trial. The A16 ran one rendered
-trial per combination. The native extension reported `c2e32467` in all
+trial per combination. The native extension reported `50c77571b` in all
 20 runs. The new scene and analysis scripts accompany this report.
 
 The first four contact records matched exactly in all 20 traces. They

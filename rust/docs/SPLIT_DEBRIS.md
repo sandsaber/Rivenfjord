@@ -37,7 +37,7 @@ modes. Running at `--max-fps 60` passed without that warning.
 [Results](benchmarks/debris-91b/results.json) and [raw traces](benchmarks/debris-91b/traces.zip)
 cover local Jolt simulations. The Mac used Godot 4.8 and Metal. The Galaxy
 A16 SM-A166B used Godot 4.7.1 and Vulkan. Both used the low profile, four
-voxel workers, the same native source revision `10b46d06` and the
+voxel workers, the same native source revision `07efe7792` and the
 [9.1a replay clock](PUBLICATION_REPLAY.md). The films show 1280 × 720
 captures at matched simulation ticks. Both repeats ran without image
 capture. Mac repeats ran headless and A16 repeats still rendered.

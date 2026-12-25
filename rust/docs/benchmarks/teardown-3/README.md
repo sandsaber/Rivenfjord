@@ -7,11 +7,11 @@ sixth goal. This is the standing with the collider of a cut built in the
 frame that shows it, and with the sixth goal measured on the GPU: 1920 ×
 1080 in Smooth mode.
 
-The build is `79fee0ff`. A stroke shows its tiles in the frame of its
+The build is `d624076f1`. A stroke shows its tiles in the frame of its
 request and builds the colliders of what it shows in the time that frame
 has left; the other publishers of the frame share the time the stroke
-waited for its job. This is the first record of `111cd779`, `b1b6b969`
-and `3bfa50f3`, which the second measurement named as unmeasured.
+waited for its job. This is the first record of `6ce8bb596`, `090358c5f`
+and `c66c9b448`, which the second measurement named as unmeasured.
 Twenty-four trials ran as before, and `endurance` ran twice, for 180
 seconds and then for 600. Every one passed the checks of its workload.
 

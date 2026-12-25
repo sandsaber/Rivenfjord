@@ -83,7 +83,7 @@ checkpoint balance.
 On 22 December 2026 each device ran both cases twice, once with capture.
 The Mac M5 Pro used Godot 4.8 with Metal and headless repeats. The Galaxy
 A16 SM-A166B used Godot 4.7.1 with Vulkan. Both ran local Jolt at 60 Hz
-from `e64b7752` with these changes. The video pairs real frames every
+from `77692bf30` with these changes. The video pairs real frames every
 other tick. The two water volumes, transfers, opening area and crate
 height matched on all 360 ticks across the four cellar runs.
 

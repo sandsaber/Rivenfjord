@@ -34,7 +34,7 @@ device. The experiment has no server replication or persistent edits.
 
 These are the initial results. The [ore update comparison](../ore-updates/README.md)
 measures the original and revised implementations with the same strikes.
-For the original script and baseline use revision `fc715cee`.
+For the original script and baseline use revision `44b479cb6`.
 
 [All runs](results.csv) include a control (`held`), left then right
 (`ore`) and right then left (`reverse`). Each launched a fresh scene.

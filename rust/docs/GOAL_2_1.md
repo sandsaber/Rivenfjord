@@ -14,7 +14,7 @@ for the latest build, including the additional Godot Physics failures.
 
 ## Collision lookahead and ground crossings
 
-The [first pass](#what-changed-in-d41f0220) is in `d41f0220`. This
+The [first pass](#what-changed-in-16f8d0f4b) is in `16f8d0f4b`. This
 follow-up uses the same native libraries. The Android
 demo can request collision around up to three foundations within 52 m
 after the eye remains within 1 m for 350 ms. It keeps those cells through
@@ -93,7 +93,7 @@ The next step is to trace the forces on pinched posts and preserve
 surviving joints when the foundation fails. Avoid global solver changes
 or trajectory clamps based on these outliers.
 
-## What changed in `d41f0220`
+## What changed in `16f8d0f4b`
 
 Independent support paths can now publish as soon as their own inputs
 are ready. Two piers that can affect the same span stay together.
@@ -120,8 +120,8 @@ Jolt remains the default. The standalone engine has no new dependency.
 
 ## Method
 
-Compare `ec93f4ee` with release builds of the working tree that became
-`d41f0220`. The binaries built before the commit report the base hash.
+Compare `36777b26e` with release builds of the working tree that became
+`16f8d0f4b`. The binaries built before the commit report the base hash.
 Use the same extended observation window on both sides. The initial
 reference harness tracked the high-water body count. The final harness
 tracks cumulative structural publication so a retirement cannot hide a

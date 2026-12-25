@@ -5,7 +5,7 @@ scene of the Teardown class. This is the first measurement of a build
 against all of them, at 1920 × 1080 in Smooth mode. It records what is
 met, what is not and what was not measured.
 
-The build is `c347626a` with the changes committed beside this report: the
+The build is `5a416f13e` with the changes committed beside this report: the
 bake shared between threads by its work, the publication budget that
 serves a stroke first, and the frame cap of the harness. Twenty-four
 trials ran, and every one passed the checks of its workload.
@@ -95,7 +95,7 @@ reload, when the actors around it publish what the reload restored.
 
 ## Before and after the publication budget
 
-The baseline is the same library with the two scripts of `c347626a`: an
+The baseline is the same library with the two scripts of `5a416f13e`: an
 actor spent at most its own `apply_budget_us` on a publication step, and
 the district stopped after 2.4 ms of actors per frame. Medians of two
 trials at a cap of 60.

@@ -406,8 +406,8 @@ irregular fragments after unloading and reloading the region.
 [Haul Road](research/mine-haul/README.md) isolated animation, cart
 motion, the gate, lamp shadows and the collapse on a straight track.
 Use it as a control for a blocked junction with a working bypass.
-The [next step](research/PLAN.md#next-goal) covers repository history
-before the combined engine study.
+The [next study](research/PLAN.md#next-goal) compares coordinated
+and independent updates on the same edits.
 
 <a id="r9--canonical-api-compatibility"></a>
 
@@ -419,27 +419,23 @@ The previous heading was R9.
 
 ### Separate maintenance task · Upstream history
 
-After B3, separate Rivenfjord development from the inherited Godot Voxel
-commit graph. Keep one explicitly attributed import of the original
-source tree so the first Rust change still shows only the port. Preserve
-the [credits](CREDITS.md), [licence notices](LICENSE.md), project commits,
-merge topology and original authorship.
+Rivenfjord starts with one [attributed import](CREDITS.md) of the tree
+that preceded the first Rust change. The original project retains its
+4,961 commits upstream. The migration preserved all 751 Rivenfjord commits
+on master through B3, including 14 merges. Only parent IDs changed inside
+those commits. The [licence notices](LICENSE.md) are unchanged.
 
-The local rehearsal after B2 replaced 4,961 inherited commits with one
-import. All 750 subsequent commits, including 14 merges, matched the
-original records after substituting parent IDs. A fresh clone fetched
-the [pinned C++ reference](rust/cpp-baseline/README.md#get-the-pinned-sources)
-separately. The API comparison and regenerated fixtures matched the
-control clone on the same host. Three regenerated files differed from
-the checked-in fixtures in both clones.
+The source import and the [pinned C++ reference](rust/cpp-baseline/README.md#get-the-pinned-sources)
+serve different purposes. A clean clone fetched the reference separately.
+The API comparison and regenerated fixtures matched a control clone on
+the same host. Three regenerated files differed from the checked-in
+fixtures in both clones.
 
-Before publication, repeat the rehearsal at the then-current head.
-Verify an independent full backup and keep an old-to-new commit map.
-Review revision links and historical benchmark commands, update the
-history description in the credits, and repeat the clean-clone tests.
-Check the remote head and branch protection, coordinate the change with
-other clones and verify the resulting branch. The rehearsal leaves the
-published history intact.
+Historical benchmark reports retain the IDs they recorded. Use the
+[revision table](rust/docs/benchmarks/revisions.tsv) to find the
+corresponding commits. For an existing checkout, preserve local work
+before switching to a fresh clone. Merging an old branch directly would
+restore the inherited history.
 
 ## Delivered milestones
 

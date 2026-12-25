@@ -283,9 +283,9 @@ file, where v3 takes 1.09 to 1.10 µs and 1.39 to 1.40 µs (on an AMD Ryzen
 AI Max+ 395; `read_time_of_a_block_in_version_3_and_in_version_4` under
 `--release` prints them). That is about 1.9 µs more a block, next to the
 42.6 µs a block task of generation, assembly and meshing took in
-`block_task_bench` (commit 19ced249): about 4% of a block's way to a
+`block_task_bench` (commit ad2c23caf): about 4% of a block's way to a
 mesh. Reading v3 is as fast as before the table of sums: 1.11 to 1.13 µs
-and 1.40 to 1.43 µs on commit d7bf96ee. Only a world written under
+and 1.40 to 1.43 µs on commit 6b922ba4e. Only a world written under
 `block_checksums` pays.
 
 A save pays as well: the sum of the payload is taken before the block is

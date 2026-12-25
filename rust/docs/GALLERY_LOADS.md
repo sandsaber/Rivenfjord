@@ -72,7 +72,7 @@ frames require other models. The calibration is for gameplay.
 ## Device checks on 22 December 2026
 
 The Mac used Godot 4.8 with Metal. The Galaxy A16 SM-A166B used Godot
-4.7.1 with Vulkan. The local builds started from `3f4cfa13` with the
+4.7.1 with Vulkan. The local builds started from `d3662f5cf` with the
 stage 9.2 changes. Each trial ran 360 simulation steps at 60 Hz. The six
 films each contain 180 real 1280 × 720 images. Repeats skipped frame
 transfer. Mac repeats ran headless. Frame capture affects wall time.

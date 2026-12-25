@@ -120,10 +120,10 @@ The example below uses the revision tested with a separate Rust project.
 
 ```toml
 [dependencies]
-voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "5aadcd97f07183aedf15b73570205ed04b12ae6a" }
+voxel-core = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "73b3a9b14db1f30459d470db82dad38d5ef7c692" }
 
 [patch.crates-io]
-fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "5aadcd97f07183aedf15b73570205ed04b12ae6a" }
+fastnoise-lite = { git = "https://github.com/sandsaber/Rivenfjord.git", rev = "73b3a9b14db1f30459d470db82dad38d5ef7c692" }
 ```
 
 Keep the patch. The Rivenfjord workspace replaces the noise engine with

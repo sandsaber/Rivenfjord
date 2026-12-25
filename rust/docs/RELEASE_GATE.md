@@ -2,8 +2,8 @@
 
 The fifteen criteria the plan of the hardening set for its end, each with
 the command that measures it, the number it gave on the build the plan ends
-with, `75eb5f78` of 19 December 2026, the threshold and the verdict. The
-plan was drawn from an audit of `074095f0`; where a criterion is a change
+with, `858322359` of 19 December 2026, the threshold and the verdict. The
+plan was drawn from an audit of `570dd19f9`; where a criterion is a change
 against that audit, the base is a copy of that commit's tree built outside
 the repository, and the two sides ran in turn, in one series, on one day.
 
@@ -18,8 +18,8 @@ hardware.
 
 Every number is of this machine and this day, which another session shared:
 run a command again before quoting its number elsewhere. The library of the
-demo was built from the tree of `75eb5f78` and names it: every line of the
-probe below begins `PROBE build=75eb5f78 godot=4.8-stable (arch_linux)`. The
+demo was built from the tree of `858322359` and names it: every line of the
+probe below begins `PROBE build=858322359 godot=4.8-stable (arch_linux)`. The
 probe reads that from `VoxelEngine.get_version_git_hash()`, which the build
 script embeds; a cached run of that script could carry an empty hash, as the
 library of an earlier series of runs on the same sources did. The script
@@ -36,12 +36,12 @@ ones from the root of the repository.
 
 ## The criteria
 
-| # | Criterion | Number on `75eb5f78` | Threshold | Verdict | What remains |
+| # | Criterion | Number on `858322359` | Threshold | Verdict | What remains |
 |---|---|---|---|---|---|
 | 1 | Optimization: generation of a graph, the compiled path | `ground_16` 42.48 µs, the base 93.55: 2.20 times; `ground_16_fbm` 112.8 against 235.1: 2.08 times; the voxels in the same bits | `ground_16` ≤ 66.6 µs (1.4 times), the plan's goal 1.8 times; `ground_16_fbm`: the kernel 1.5 times faster a value; the same voxels | met | nothing for the plan |
 | 2 | Optimization: the noise kernel, bits against the crate and the C++, speed | 0 different from the crate and from the C++ golden (9 tests, debug and release); a value: 2D 8.63 → 4.09 ns (2.11 times), 3D 17.73 → 7.36 (2.41), the least of any set 1.87; the fractals and the rotations 2.50–2.72 | 0 different; ≥ 1.5 times for 2D and for 3D | met | NEON on one device only, under [Not verified](#not-verified) |
 | 3 | Optimization: the Fjord generator of the demo | `fjord_16` 29.87 µs, the base 49.26: 1.65 times; the voxels in the same bits | ≥ 1.12 times; the same voxels | met | nothing for the plan |
-| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `074095f0` and `1990e2f9` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified); the 42.68 µs is the block of the bench, whose gather generates the padding, and the block a terrain gives a task is `single/sphere_16_halo`, not yet measured on a quiet host |
+| 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `570dd19f9` and `70a05dada` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified); the 42.68 µs is the block of the bench, whose gather generates the padding, and the block a terrain gives a task is `single/sphere_16_halo`, not yet measured on a quiet host |
 | 5 | Optimization: publication on K | with the demo's budget of 8000 µs the arrival calms in 100.2 ms and the teleport in 83.0–83.1, without one in 100.2–100.3 and 83.0–83.1; no frame over 18 or 25 ms either way; the worst update is at most 0.40 ms over the budget at the teleport and 0.85 in the flight, and the costliest operation on K is 1.41–1.86 ms | for the demo's budget: the worst update within the costliest operation of the budget in all three runs, at most one frame over 25 ms a phase in each and none in two of them, and a time to calm at most 1.6 times that without the budget, in both phases, in each run | met | nothing for the plan |
 | 6 | Optimization: the latency of an edit on `VoxelLodTerrain` | with the demo's budget a stroke shows in 2 frames in flight (33.0–33.3 ms) and in 2 at rest (32.8–33.3 ms), 15 strokes each over three runs; none refused, none outrun; the stream waited 0 updates | in flight ≤ 3 frames (50 ms) in all three runs; at rest ≤ 2 frames | met | nothing for the plan |
 | 7 | Weak machines: threads by policy | `set_thread_count(0)` is taken: on K `get_hardware_threads()` gives 1 and the pool 1 thread; on the whole machine 32 and 16 | exactly 1 on K and 16 on 32; `get_hardware_threads()` on K ≤ 2; the demo starts on the automatic count | met | the demo's own start without arguments was read in `world.gd:90`, not run |
@@ -49,15 +49,15 @@ ones from the root of the repository.
 | 9 | Server: the core without Godot from end to end | `SERVER OK`; 0 crates named godot in the tree of the core | the line `SERVER OK`; 0 | met | nothing for the plan |
 | 10 | Server: integrity of a region | 238 920 single-bit flips in a file of version 4 and 5 584 in one of version 3: 0 unnoticed, 0 palette changes, in debug and in release | every flip refused or the same blocks and the same palette; 0 unnoticed | met in the states the test takes; **not reached** for the undo record of an interrupted save in two of its states, by the owner's decision of 20 December 2026 | nothing for the plan: a save keeps its commit point and the two states stay as they are; `doc/source/streams.md` has them |
 | 11 | Server: replication | 41 tests, among them `block_is_serialized_once_for_every_peer` and `new_session_is_applied_after_server_restart` | a block serialized once for every peer, the frames in the same bits; the session of the server in the frame, frames of version 1 taken as before | met | nothing for the plan |
-| 12 | Production: the whole check in one command | `scripts/verify.sh --with-godot --with-api` on `9d0b167d`: rc = 0 and `verify: OK, 17 steps run, 2 skipped`, twice that evening, once from the workflow and once with its log kept; its 11 commands in the order of the job; the smoke driver's 20 checks with 0 failures; the Python tests 150; over its four `cargo test` commands 77 results of test binaries: 6433 passed, 0 failed, 12 ignored, a test counted for each command that runs it | the commands of the job in its order; rc = 0 | met | nothing for the plan; the two skipped are the ThreadSanitizer tests and the audit, which `--with-tsan` and `--with-audit` add |
-| 13 | Production: the API against upstream in CI | `compare_upstream.py --fail-on-differ` is a step of `--with-api` and of the workflow; the Python tests hold both of its exits. On `9d0b167d`, on the dump of the build with the two script classes (83 classes) against upstream `44ef4bf1e`, rc = 0 on `0 declarations differ`: of 390 upstream properties present, 0 with another usage, order, group or hint and 17 resource hints left generic; of 305, 0 with another default; missing 19 methods, 36 properties, 0 accessors, 1 signal and 22 constants | with the flag rc = 0 on «0 declarations differ» and rc = 1 on any differing declaration, on a dump of the build with the two script classes | met | nothing for the plan; the missing members are the incompleteness of the port, which `port_status.json` tracks |
+| 12 | Production: the whole check in one command | `scripts/verify.sh --with-godot --with-api` on `0e5dfbffc`: rc = 0 and `verify: OK, 17 steps run, 2 skipped`, twice that evening, once from the workflow and once with its log kept; its 11 commands in the order of the job; the smoke driver's 20 checks with 0 failures; the Python tests 150; over its four `cargo test` commands 77 results of test binaries: 6433 passed, 0 failed, 12 ignored, a test counted for each command that runs it | the commands of the job in its order; rc = 0 | met | nothing for the plan; the two skipped are the ThreadSanitizer tests and the audit, which `--with-tsan` and `--with-audit` add |
+| 13 | Production: the API against upstream in CI | `compare_upstream.py --fail-on-differ` is a step of `--with-api` and of the workflow; the Python tests hold both of its exits. On `0e5dfbffc`, on the dump of the build with the two script classes (83 classes) against upstream `44ef4bf1e`, rc = 0 on `0 declarations differ`: of 390 upstream properties present, 0 with another usage, order, group or hint and 17 resource hints left generic; of 305, 0 with another default; missing 19 methods, 36 properties, 0 accessors, 1 signal and 22 constants | with the flag rc = 0 on «0 declarations differ» and rc = 1 on any differing declaration, on a dump of the build with the two script classes | met | nothing for the plan; the missing members are the incompleteness of the port, which `port_status.json` tracks |
 | 14 | Production: no panic on an input | the expression parser 23 tests in debug and in release; `.vox` 35 and 35; five fuzz targets 60 s each, 1 252 220, 39 669, 6 960, 21 274 338 and 1 913 932 runs, no crash; the ratchet of `unwrap` and `expect` holds | deep and malformed inputs give `Err` in both profiles; a model without models gives `Err`; the ratchet grows in no module | met | nothing for the plan; the window of 300 s of the workflow was not run, under [Not verified](#not-verified) |
 | 15 | Optimization: the memory of resident meshes | the geometry retained: 7 785 728, 10 201 856, 28 626 944 and 28 626 944 bytes resident after the arrival, the teleport, the flight and the step back, 0 retained; released: 0 resident and 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608 and 8 335 360–8 380 416 retained; the same time to calm, the same frames | both counts printed and held; released, the resident bytes ≤ 50 per cent of the base and the calm and the frames on K within 10 per cent of it | met | nothing for the plan; the switch stays on by default, by the decision of X10 |
 
 Thirteen of the fifteen are met: ten with nothing remaining for the plan,
 the two of production by the final verification of the third part, which ran
 the whole of `scripts/verify.sh` with the smoke driver and the dumps against
-upstream on `9d0b167d` and got rc = 0 and `0 declarations differ`, and the
+upstream on `0e5dfbffc` and got rc = 0 and `0 declarations differ`, and the
 block of meshing by the owner's decision of 20 December 2026, the block not
 being dearer than its base. Two of the thirteen keep a part the owner chose
 to leave as it is: the terrain of the `low` profile (8) and the undo record
@@ -67,8 +67,8 @@ decision; what was open and what was decided is in
 
 ## Optimization: the graph, the noise and the block (1–4)
 
-The base is a copy of the tree of `074095f0` outside the repository with two
-harnesses it lacks, both taken from `5e4b9d2e`: `generator_bench`, with its
+The base is a copy of the tree of `570dd19f9` outside the repository with two
+harnesses it lacks, both taken from `05264cb41`: `generator_bench`, with its
 entry in the manifest of the core, and the FBm block of `graph_bench`. For
 the ids measured the harnesses are those of HEAD: `generator_bench.rs` has
 not changed since, and `graph_bench.rs` differs from HEAD's in `graph/parts`
@@ -84,7 +84,7 @@ cargo bench --locked -p voxel-core --bench graph_bench -- 'single/ground_16(_fbm
 cargo bench --locked -p voxel-core --bench generator_bench -- 'generators/fjord_16$' --warm-up-time 1 --measurement-time 3
 ```
 
-| Benchmark | Base `074095f0` | HEAD `75eb5f78` | The base over HEAD |
+| Benchmark | Base `570dd19f9` | HEAD `858322359` | The base over HEAD |
 |---|---|---|---|
 | `block_task/single/sphere_16` | 42.45 (42.23–42.93), 12 runs | 42.68 (42.32–43.56), 12 runs | 1.00 times |
 | `graph/single/ground_16` | 93.55 (93.26–93.88), 5 runs | 42.48 (42.35–42.73), 5 runs | 2.20 times |
@@ -171,8 +171,8 @@ the audit differed by 0.5 per cent as well.
 On 20 December 2026 the owner dropped the target of −10 per cent, the
 article it was set for being taken by no item of the plan, and kept the
 other branch: the block not dearer than its base, the decomposition printed.
-The kernel was then measured alone, on the base `074095f0` and on
-`1990e2f9`, each from a clean checkout of its commit, on one day with the
+The kernel was then measured alone, on the base `570dd19f9` and on
+`70a05dada`, each from a clean checkout of its commit, on one day with the
 desktop in use (load average 2.7–4.1 on 32 threads), the binaries run in
 turn — the first series under the machine's shared lock, the rest under its
 exclusive one:
@@ -184,8 +184,8 @@ cargo bench --locked -p voxel-core --bench block_task_bench -- single/sphere_16 
 
 | Build | `transvoxel/regular/sphere_16` | `single/sphere_16` |
 |---|---|---|
-| base `074095f0` | 26.87, 27.08, 27.08 µs | 43.40 µs |
-| HEAD `1990e2f9` | 27.88, 28.17, 28.10 µs | 43.33 µs |
+| base `570dd19f9` | 26.87, 27.08, 27.08 µs | 43.40 µs |
+| HEAD `70a05dada` | 27.88, 28.17, 28.10 µs | 43.33 µs |
 | base, its functions aligned to 64 bytes | 26.89 µs | — |
 | HEAD, its functions aligned to 64 bytes | 26.91 µs | — |
 
@@ -249,7 +249,7 @@ The range is over the three runs of a row.
 A line of it, the arrival of the first run with the demo's budget:
 
 ```
-PROBE build=75eb5f78 godot=4.8-stable (arch_linux)
+PROBE build=858322359 godot=4.8-stable (arch_linux)
 PROBE arrival max_fps=60 budget=0 budget_msec=8 threads=0 profile=low retain=1 hardware_threads=1 pool_threads=1 calm_ms=100.2 worst_ms=16.8 over18=0 over25=0 probe_us=63 publish_usec_max=7897 publish_usec_sum=10703 render_ops=573 render_uploads=152 publish_usec_op=19 publish_usec_upload=62 resident_mesh_bytes=7785728 retained_mesh_bytes=0 stream_starved_updates=0 longest_stream_starved_run=0
 ```
 
@@ -469,8 +469,8 @@ of version 2, the third that a frame of version 1 is taken as before.
 The final verification of the third part measured these two, after its last
 commit. `scripts/verify.sh --with-godot --with-api` ran three times that
 evening and each time ended with rc = 0: from the workflow, after the fixes
-on `a3a0e292` and after the measurements on `9d0b167d`, and once more on
-`9d0b167d` with its log kept. The kept log ends `verify: OK, 17 steps run, 2
+on `2afef62dd` and after the measurements on `0e5dfbffc`, and once more on
+`0e5dfbffc` with its log kept. The kept log ends `verify: OK, 17 steps run, 2
 skipped`: the eleven commands in the order of the job, the smoke driver with
 its 20 checks and 0 failures, the Python tests (150), and the two dumps with
 the comparison. Over its four `cargo test` commands it holds 77 results of
@@ -585,7 +585,7 @@ python3 -m unittest discover -s scripts/tests    Ran 150 tests in 10.889s, OK
 
 The run of the fuzzer added `wide` to the dependencies of the core in
 `fuzz/Cargo.lock`, which had lacked it since B2; the lock has named it since
-`1990e2f9`, so `--locked` holds in that workspace.
+`70a05dada`, so `--locked` holds in that workspace.
 
 ## The memory of resident meshes (15)
 
@@ -652,7 +652,7 @@ exits 0, and no other check stops refusing the line.
   the gate on the hardware itself.
 - **NEON (aarch64) of the lane noise kernel: one device.** The
   [Android record](benchmarks/android-1/README.md#parity-on-the-device) ran
-  `noise_lanes_parity` on a Galaxy A16 5G from `a3a0e292`, 9 passed, and
+  `noise_lanes_parity` on a Galaxy A16 5G from `2afef62dd`, 9 passed, and
   the kernel is HEAD's: `generators/noise_lanes.rs` and the vendored crate
   have not changed since. No other ARM64 device, Apple Silicon or another
   SoC, has run it, nor any test of the tree of HEAD itself. The build is

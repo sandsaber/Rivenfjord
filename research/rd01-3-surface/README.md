@@ -118,7 +118,7 @@ bit and their directions at three scales, on and next to bin boundaries.
 A separate case forces the fallback with coincident projected bounds.
 
 The game test repeats the [R&D 1.2 protocol](../rd01-2-projection/README.md#method)
-with `3832c133` as the baseline. Both builds keep the corner cache.
+with `51672edc7` as the baseline. Both builds keep the corner cache.
 The [measurements](measurements.csv) cover 17 edits on each of four
 structures, with six fresh instances per process in AB then BA order.
 For each build, sum the four edit sequences at the same repeat index
@@ -145,7 +145,7 @@ and compare its complete output. Run each pair with other builds idle.
 ```bash
 set -e
 out=$(mktemp -d)
-git -C .. archive 3832c133 rust | tar -xf - -C "$out"
+git -C .. archive 51672edc7 rust | tar -xf - -C "$out"
 cp voxel-core/examples/surface_queries.rs "$out/rust/voxel-core/examples/"
 (cd "$out/rust" && cargo build --locked --release -p voxel-core --example surface_queries)
 cargo build --locked --release -p voxel-core --example surface_queries
@@ -164,6 +164,6 @@ done
 ```
 
 For fresh device captures, use the [two-build instructions](../rd01-2-projection/README.md#reproduce)
-in a fresh directory. Replace the archive revision there with `3832c133`
+in a fresh directory. Replace the archive revision there with `51672edc7`
 and add `--study 1.3` to the final `projection_report.py` invocation
 to label the movie. Keep the current scripts for both native builds.

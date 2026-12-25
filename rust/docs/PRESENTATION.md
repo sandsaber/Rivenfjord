@@ -52,7 +52,7 @@ godot --headless --path demo --script res://tools/feedback_check.gd
 These are controlled render steps with real image readback on Metal,
 not measured display refresh rates. At 4 m/s, count repeated screen
 positions on a stationary camera for one second after four settling
-frames. The original clean-motion trial at `0adbdc10` repeated 0, 28,
+frames. The original clean-motion trial at `1d442dfe1` repeated 0, 28,
 58 and 81 times. With interpolation, a moving edit and a reused body,
 all four trials had zero repeats. With the camera moving as well, the
 trim and body centres stayed within 0.5 px. Each second contained 60
@@ -73,7 +73,7 @@ impact. Both doors changed and no district job failed.
 
 Apple M5 Pro, Godot 4.8, Jolt, high profile, 60 FPS cap, VSync off.
 One fullscreen trial per build at 3456 × 2104. The comparison uses
-`0adbdc10` and the working tree for `3ceb317f`. The rendering and
+`1d442dfe1` and the working tree for `aca2e93f1`. The rendering and
 sound work is in the demo. Both use the same Rust library.
 Headless regressions overlapped part of the run. Each benchmark used
 a fresh home directory and the normal startup warm-up.

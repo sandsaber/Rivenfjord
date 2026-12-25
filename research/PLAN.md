@@ -11,16 +11,11 @@ to run. The order below is a proposal. Public release remains on hold.
 | --- | --- | --- |
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
 | B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
-| Repository history | [Next](../ROADMAP.md#separate-maintenance-task--upstream-history) | Keep the Rivenfjord commits and merges on top of one attributed source import. Verify the archive, revision links and compatibility checks before replacing the published branch. |
+| Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | Planned | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
-
-**Repository maintenance.** Repeat the [upstream history rehearsal](../ROADMAP.md#separate-maintenance-task--upstream-history)
-with B3 included. Preserve project authorship, licences, the old commit map
-and a verified backup. Review revision links and repeat the clean-clone
-checks before changing the published branch.
 
 The next engine study is **C**. Use one trace of cuts across a loaded
 support and compare full, independent and coordinated updates. Check

@@ -15,7 +15,7 @@ on a weak machine and reads none of them as met or missed.
 | SoC | Exynos 1330: 2 Cortex-A78 at 2.40 GHz (`cpu6` and `cpu7`) and 6 Cortex-A55 at 2.00 GHz (`cpu0` to `cpu5`) |
 | GPU | ARM Mali-G68 through Vulkan 1.3, the mobile renderer |
 | Display | 1080 × 2340 at 90 Hz, in landscape; the device keeps the VSync of its display on |
-| Core | the arm64 library of `a3a0e292`, by `scripts/android-build.sh --strip` with NDK r30 for API 24; sha256 `c87677e9…` |
+| Core | the arm64 library of `2afef62dd`, by `scripts/android-build.sh --strip` with NDK r30 for API 24; sha256 `c87677e9…` |
 | Demo | the source of the Android export change, sha256 `e46a046c…`; the release template of Godot 4.8.stable (`6b1d9928d`), signed with a debug keystore |
 | State | USB power, the battery at 80 %, the screen at its own brightness, the home screen in front; the SoC at 39 to 42 °C before a trial and 43 to 47 °C after it |
 
@@ -26,8 +26,8 @@ threads and its adapter decide the profile it picks for itself: `medium`.
 
 ## The kernels on each core
 
-`noise_lanes_bench` from a snapshot of `15cf3301`, whose kernels are those
-of `a3a0e292`: the crate's scalar call against the four lanes, in
+`noise_lanes_bench` from a snapshot of `2bdd3b952`, whose kernels are those
+of `2afef62dd`: the crate's scalar call against the four lanes, in
 nanoseconds a sample, on an iteration of 4096 samples. Each series ran
 pinned to one core of its kind, with the screen off and the device idle:
 `taskset 40` for `cpu6` and `taskset 01` for `cpu0`, under
@@ -67,9 +67,9 @@ device is to say what state the device was in.
 
 ## Parity on the device
 
-`noise_lanes_parity`, built from `a3a0e292`: 9 passed, 0 failed, in 18.9 s,
+`noise_lanes_parity`, built from `2afef62dd`: 9 passed, 0 failed, in 18.9 s,
 with `--test-threads 4` and the C++ golden file beside the binary. The same
-test passed on the device from `15cf3301` and from `622c60f1`, and again
+test passed on the device from `2bdd3b952` and from `0745d35be`, and again
 from the binary the [helper](../../INTEGRATION.md#android) builds, in
 18.6 s. The NEON path gives the bits of the C++ on a real device.
 

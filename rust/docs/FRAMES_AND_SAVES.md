@@ -105,7 +105,7 @@ support terrain changes.
 
 Use the [live prerequisites](CASTLE_EDITS.md#reproduce-from-rust) and
 [Android environment](CASTLE_NETWORK.md#reproduce-from-rust). Build the
-8.6 binary from revision `30c018d2` in a separate checkout and set
+8.6 binary from revision `5c5d4aa11` in a separate checkout and set
 `SERVER_86` to its absolute path. Run Bash with an unlocked test device,
 the test package absent and free ports 42821–42823.
 

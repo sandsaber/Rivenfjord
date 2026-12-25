@@ -107,7 +107,7 @@ excludes rendering, physics ticks, save I/O and startup.
 
 On Linux x86-64 with Godot 4.7.2, five alternating pairs of headless
 release runs gave the following medians across the five processes.
-The baseline used the demo at `f645fede`. Both versions ran the same
+The baseline used the demo at `1cec470a9`. Both versions ran the same
 benchmark script.
 
 | Implementation | Median stroke | Median of per-run p95 values |
@@ -168,7 +168,7 @@ projects.
 ## Uncapped baseline before Shattered Coast
 
 The [six baseline runs](benchmarks/fjord-before.json) used the original
-expedition route at `b5ff919e`. Godot 4.7.2 rendered the Mobile Vulkan
+expedition route at `6f5eed247`. Godot 4.7.2 rendered the Mobile Vulkan
 viewport on a Radeon 8060S using RADV, X11 through Xwayland and an
 isolated Weston output matching the viewport. The release library came
 from the verified Linux package. Its native sources were unchanged at

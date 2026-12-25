@@ -1,7 +1,7 @@
 # Connected collapse and handoff · 20 December 2026
 
 [Stage 2](DESTRUCTION_PLAN.md#2-structural-groups-and-stable-activation)
-is in `e8822296`. The [stage 1 investigation](CASTLE_CONTACT.md) recorded
+is in `b3ffe97e3`. The [stage 1 investigation](CASTLE_CONTACT.md) recorded
 five late-rise failures in 60 trials. All 60 passed in the stage 2
 desktop matrix. **Mobile responsiveness regressed in the simultaneous
 collapse.** The Galaxy A16 measurements below make this a priority
@@ -112,7 +112,7 @@ Android release template both used Godot 4.7.1. The source checkout's
 4.8 editor produced a pack-version error with this older template, so
 those exploratory runs are excluded.
 
-The reference uses `f3be1331` with Jolt selected. Both versions use the
+The reference uses `5ec9b7a98` with Jolt selected. Both versions use the
 same extended motion observation window. Run each with the
 [Android benchmark driver](COAST_BENCH.md#android), the matching arm64
 library, `--profile low --scenarios collapse,debris --seconds 8 --warmup 3
@@ -147,9 +147,9 @@ the timed runs. The benchmark app was isolated from the installed game.
 ## Verification
 
 The matrix, recordings and benchmarks used release libraries built on
-`8fe3ddc7` with the stage 2 implementation in the working tree. Library
+`5ffee6295` with the stage 2 implementation in the working tree. Library
 hashes are in the results file. A subsequent desktop release build
-reported `e8822296` and passed five additional long Jolt cases for the
+reported `b3ffe97e3` and passed five additional long Jolt cases for the
 footing, tower, six cuts, ten cuts and secondary damage.
 
 The default Rust workspace ran 3,195 passing tests, and all features ran

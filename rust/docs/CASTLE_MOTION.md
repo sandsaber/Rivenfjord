@@ -1,6 +1,6 @@
 # Castle collapse motion review
 
-20 December 2026 · `5aadcd97` · Godot 4.8 stable · Apple M5 Pro · macOS arm64
+20 December 2026 · `73b3a9b14` · Godot 4.8 stable · Apple M5 Pro · macOS arm64
 
 ## Why a fast frame can still show a jump
 

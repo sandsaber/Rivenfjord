@@ -1,7 +1,7 @@
 # Shattered Coast on Godot 4.8
 
 These short tests use the Linux release from
-[`2d7b2509`](https://github.com/sandsaber/Rivenfjord/commit/2d7b2509).
+[`17f1c06e5`](https://github.com/sandsaber/Rivenfjord/commit/17f1c06e5).
 They exercise the Smooth mesher, Godot Physics, sparse edit pages and
 parallel tile rebuilds. Keep these records separate from the
 [Godot 4.7.2 measurements](../README.md#packaged-results). The builds,
