@@ -20,6 +20,27 @@ fall, rotate and take another hit. Both paths use the core meshers.
 The [architecture audit](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/ARCHITECTURE_AUDIT.md)
 maps the modules, resource budgets and proposed refactors.
 
+## A second renderer
+
+[Haulage 04](../demos/standalone.md) connects `voxel-core` directly
+to winit and wgpu. The [host](https://github.com/sandsaber/Rivenfjord/tree/master/rust/riven-host)
+reads one block, applies palette edits and consumes the cube mesher’s
+indexed triangles. One accepted rebuild replaces the wall geometry and
+the rectangles used for a straight cart sweep. On reload, it constructs
+both again from saved voxels. Lighting and the surrounding mine belong
+to the application. The Rust host has no dependency on the Godot binding.
+
+[Deep Shift in Rust](../demos/standalone.md#deep-shift) keeps the sparse
+mine state while dense chunks enter and leave the view. A cut at a
+boundary can change a neighbouring chunk’s padding. The host rebuilds
+each affected mesh and its collision rectangles before drawing. It drops
+the corresponding wgpu buffer when the chunk leaves the active set.
+A worker prepares up to two chunks ahead. Each result carries a ticket
+that a cut can invalidate even after the host receives the mesh. The
+host checks the ticket before activating the mesh, collider and GPU
+buffer. Loading a save drops all predictions and reconstructs the
+chunks around the rail crossing.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

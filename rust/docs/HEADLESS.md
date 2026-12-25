@@ -30,7 +30,8 @@ including a snapshot for a peer joining after a restart.
 The [terminal walkthrough](../../doc/source/demos/server.md) explains
 each output line, including the final reload. For a graphical client,
 see the [Godot demo gallery](../../doc/source/demos/index.md). The
-independent visual host remains [planned](../../research/PLAN.md#next-goal).
+[independent visual host](../riven-host/README.md) uses wgpu to draw a saved
+wall or stream an editable mine in its own Cargo workspace.
 
 ## The example
 

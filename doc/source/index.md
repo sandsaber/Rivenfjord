@@ -23,6 +23,7 @@ Godot’s renderer, physics engine and editor.
 
 | I want to… | First steps |
 | --- | --- |
+| Render and edit without Godot | [Run Deep Shift or Haulage 04 in Rust](demos/standalone.md) to check streaming, collision and reload. |
 | Run a server example without Godot | [Build the standalone Rust example](setup/standalone.md) and verify edits, replication and a save round trip. |
 | Explore a working world | [Run the demo](demo.md), take the trail to the cave and cut an opening in the cabin. |
 | Flood a mine | [Open a lake wall or cut between galleries](mine.md) and check which features run by default. |
@@ -50,8 +51,8 @@ Godot’s renderer, physics engine and editor.
 ## What runs today
 
 The headless Rust example verifies streaming, edits, replication and
-reload. The interactive demos use Godot. A standalone visual host is
-[planned](status.md#engine-and-hosts). The
+reload. The [Rust host](demos/standalone.md) uses wgpu for a saved wall and a streamed mine.
+The full coast and mine scenes use Godot. The
 [research register](https://github.com/sandsaber/Rivenfjord/blob/master/research/ADOPTION.md)
 distinguishes default paths from options and experiments.
 

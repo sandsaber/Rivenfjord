@@ -14,14 +14,28 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md) and [D3](d3-prefetch/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**D1 · Independent host.** Open a small saved world in a standalone
-Rust application without Godot. Render it, cut a passage, update the
-collider and reload the result. Compare occupancy, geometry and the
-passage against the existing control before adding engine bindings.
+**D4 · Player-directed cuts in the Rust mine (proposed).** Pick a voxel
+from the camera, aim across a chunk boundary and apply repeated strokes
+during travel. Check that unavailable terrain cannot receive a partial
+stroke. Compare the edited cells, clearance and reload with replayed
+input on all three devices.
+
+[D3](d3-prefetch/README.md) reduced travel update p95 in both run
+orders on all three devices. Keep directional prefetch in Deep Shift
+with a synchronous fallback. Budget one extra upload per idle frame.
+Measure the cost of the synchronous edit and save separately in D4.
+
+[D2](d2-stream/README.md) verified both seams in [Deep Shift](streamed-mine/README.md)
+after eviction and a process restart. Peak vertex buffer size fell 61.3%
+with 42 builds versus 28. A16 spent up to 4.13 ms on a crossing.
+
+[D1](d1-host/README.md) matched the Godot wall at seven checkpoints
+per device with one resident block. The independent Rust renderer
+reopened the repaired wall from disk in a new process.
 
 ### Combined research results
 
@@ -239,8 +253,8 @@ and the pinned upstream revision unchanged.
 
 ## Later integration
 
-Demonstrate loading, rendering, editing, collision updates and restore
-in a separate application without Godot. Keep the [C ABI, C++ host,
+Keep the [Rust host](../rust/riven-host/README.md) as a reference for
+streamed edits and recovery before extending its public interface. Keep the [C ABI, C++ host,
 Unreal, Unity and Bevy work](../ROADMAP.md#final-integration-work--other-engines)
 at the end. [Godot compatibility](../rust/docs/API_COMPATIBILITY_PLAN.md)
 has its own plan and numbering.

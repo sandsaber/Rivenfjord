@@ -1,0 +1,24 @@
+[package]
+name = "riven-host"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+voxel-core = { path = "../voxel-core" }
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.30"
+wgpu = { version = "29", default-features = false, features = ["std", "metal", "vulkan", "wgsl"] }
+winit = { version = "0.30", features = ["android-native-activity"] }
+pollster = "0.4"
+jpeg-encoder = "0.6"
+crc32fast = "1"
+
+[patch.crates-io]
+fastnoise-lite = { path = "../vendor/fastnoise-lite" }

@@ -20,7 +20,7 @@ tracks open questions separately from compatibility with upstream Godot classes.
 | [Rust library](setup/standalone.md) | Generate, mesh, edit and save a world. Run a two-peer [headless example](demos/server.md). | The host supplies display, input and transport. |
 | [Godot integration](demos/index.md) | Explore terrain, damage buildings and flood mine scenes using the GDExtension. | Desktop source launcher on macOS and Linux. Android comparisons use separate test exports. |
 | [Native Jolt](multiplayer.md#live-castle) | Run bounded server simulations with restart and reconnection tests. | The server owns a defined world and protocol for each test. |
-| [Independent visual host](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md#next-goal) | Planned for D1. | The first check will compare a cut, collider and restored world outside Godot. |
+| [Independent Rust host](demos/standalone.md) | Draw a wall, prefetch mine chunks, edit and reopen the world. | Preset cuts and straight sweeps. [D2](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md) checks two seams against Godot and Jolt. |
 
 [C6](performance.md#tower-cuts-and-mine-ticks) enabled bounded anchor
 repair for repeated edits and a lighter mine step. See the

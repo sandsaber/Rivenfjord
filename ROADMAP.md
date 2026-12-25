@@ -5,9 +5,8 @@
 Rivenfjord owns the voxel world, editing, geometry, destruction and
 persistence. Godot is the first full integration and the main playable
 test environment. Keep the core usable without a Godot runtime, scene
-tree or types. The integration milestone is a separate application that
-loads a world, draws it, edits terrain, updates collision and restores
-the save without launching Godot.
+tree or types. The [Rust host](rust/riven-host/README.md) renders a saved wall
+or streams the mine and restores cuts across chunk boundaries.
 
 Use the [standalone Rust core](rust/docs/HEADLESS.md) directly or integrate
 it through the Godot 4.7+ GDExtension. The
@@ -28,10 +27,12 @@ lighter mine ticks into the playable build.
 
 The [demo gallery](doc/source/demos/index.md) and
 [engineering index](rust/docs/README.md) connect each demonstration to
-its implementation and measurements. **D1 is next.** Load a saved world
-in an independent Rust host, draw it, cut a passage, update the collider
-and check the reload against a control. Bindings come later. Public
-release remains on hold.
+its implementation and measurements. [D1](research/d1-host/README.md)
+matched the Godot control on Mac, A16 and S26 Ultra. [D2](research/d2-stream/README.md)
+verified two edited seams after eviction and restart. [D3](research/d3-prefetch/README.md)
+stages the next two chunks and rejects invalidated meshes. **D4 is proposed**
+for player-directed cuts in the Rust mine. Bindings come later.
+Public release remains on hold.
 
 ## Research status
 
@@ -80,8 +81,8 @@ The [R&D 4 review](research/rd04-results/README.md) records the
 decisions and limitations. [Deep Shift](research/streamed-mine/README.md)
 restored a flooded mine during its second collapse on all three devices.
 The [combined study](research/adaptive-grouping.md)
-still needs continuous rigid motion. The standalone host and engine
-bindings come later. Keep the
+still needs continuous rigid motion. The standalone host covers a wall and a streamed mine.
+Other engine bindings come later. Keep the
 [city stress test](research/PLAN.md#final-city-stress-test) for the end.
 Public release remains on hold.
 
@@ -424,7 +425,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next step](research/PLAN.md#next-goal) is a standalone host.
+The [next proposed step](research/PLAN.md#next-goal) tests cuts aimed from the camera.
 
 <a id="r9--canonical-api-compatibility"></a>
 

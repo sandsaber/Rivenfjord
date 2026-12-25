@@ -19,9 +19,13 @@ this page run from `rust/` unless stated otherwise.
 
 Use the [demo gallery](../../doc/source/demos/index.md) for playable
 scenes and the [engineering index](README.md) for individual reports.
-After [C6](../../research/c6-rollout/README.md), the next integration
-test is [D1](../../research/PLAN.md#next-goal), a visual host outside
-Godot. Keep the existing host as the reference for edits and recovery.
+[D1](../../research/d1-host/README.md) checked a standalone Rust
+renderer against the rail wall in Godot. [D2](../../research/d2-stream/README.md)
+checked two streamed boundaries and both passage sizes after reentry
+and restart. [D3](../../research/d3-prefetch/README.md) added asynchronous
+preparation and checked invalidation on a returning chunk. The
+[next proposed check](../../research/PLAN.md#next-goal) covers cuts
+aimed from the camera.
 
 ### Completed work and open questions
 
