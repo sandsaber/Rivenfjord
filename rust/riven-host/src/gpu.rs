@@ -36,6 +36,7 @@ pub struct Renderer {
     staged: BTreeMap<usize, (i64, Buffer)>,
     pub reused: usize,
     sight: Option<Buffer>,
+    spans: Option<Buffer>,
 }
 
 fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
@@ -203,6 +204,7 @@ impl Renderer {
             readback,
             buffers,
             sight: None,
+            spans: None,
             staged: BTreeMap::new(),
             reused: 0,
         })
@@ -214,6 +216,7 @@ impl Renderer {
     }
 
     pub fn enable_sight(&mut self) {
+        self.spans = Some(upload(&self.device, &scene::spans()));
         self.sight = Some(upload(&self.device, &scene::sight()));
     }
 
@@ -322,6 +325,10 @@ impl Renderer {
             for b in self.buffers.values() {
                 pass.set_vertex_buffer(0, b.slice(..));
                 pass.draw(0..(b.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(spans) = &self.spans {
+                pass.set_vertex_buffer(0, spans.slice(..));
+                pass.draw(0..(spans.size() / size_of::<Vertex>() as u64) as u32, 0..1);
             }
             if let Some(sight) = &self.sight {
                 pass.set_vertex_buffer(0, sight.slice(..));

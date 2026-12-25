@@ -1,0 +1,7 @@
+device,mode,step_median_ns,step_p95_ns,reload_ns
+Mac,roof-full,61750.0,75542,
+Mac,roof,62166.5,221417,3781709
+A16,roof-full,452711.5,611692,
+A16,roof,496230.5,2036769,15203654
+S26,roof-full,242161.0,275729,
+S26,roof,253359.0,738542,10967917

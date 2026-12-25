@@ -53,6 +53,12 @@ can replace the waiting one. The writer rotates slots only after success.
 The sight distinguishes the visible tick from the last confirmed save.
 Reload and normal shutdown wait for the newest tick.
 
+[Falling roofs](../demos/standalone.md#falling-roofs) use the saved
+release tick and world tick. The same lower face drives the shader,
+walking checks, clearance sweeps and the picking ray. The mine keeps
+advancing the fall at 30 Hz after the supporting chunks leave the
+active set. Cuts during motion share the next physics step.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

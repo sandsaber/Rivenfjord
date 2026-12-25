@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Drop a roof and restore it mid-fall | [Free Dig roofs](../riven-host/README.md#falling-roofs) | [Motion, clearance and reentry](../../research/d6-roofs/README.md) |
 | Recover a background save | [Free Dig writer](../riven-host/src/writer.rs) | [Timing, interrupted writes and recovery](../../research/d5-saves/README.md) |
 | Dig by aiming in Rust | [Free dig](../riven-host/README.md#free-dig) | [Ray hits, edit times and saves](../../research/d4-aim/README.md) |
 | Prepare chunks ahead of travel | [Rust mine](../riven-host/src/stream.rs) | [Reversals, stale neighbours and memory](../../research/d3-prefetch/README.md) |

@@ -254,6 +254,7 @@ pub struct View {
     eye: [f32; 4],
     motion: [f32; 4],
     target: [f32; 4],
+    roofs: [f32; 4],
 }
 
 pub fn view(t: f32, cart: f32, step: u8) -> View {
@@ -268,6 +269,7 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
     View {
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
+        roofs: [0.; 4],
         motion: [cart, t, step as f32, 0.],
         target: [0.; 4],
     }
@@ -363,12 +365,73 @@ pub fn sight() -> [Vertex; 6] {
     .map(|(x, y)| Vertex::new(v(x * 0.05, y * 0.08, 0.), Vec3::Z, Vec3::ONE, 5.))
 }
 
+// Both spans share an immutable buffer. The vertex shader receives
+// the same lower-face heights used by movement and clearance queries.
+pub fn spans() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for (id, plane) in voxel_core::destruction::mine::ROOFS.into_iter().enumerate() {
+        let z = plane as f32 * STEP;
+        // Stationary crown around the opening, with no solid below the
+        // height of the cuttable rock. The loose span moves independently.
+        m.kind = 8. + id as f32;
+        m.block(v(3.2, 5.55, z), v(8., 0.6, 12.8), 0x302a40);
+        for side in [-1., 1.] {
+            for j in 0..16 {
+                let x = 3.2 + side * 2.50;
+                let depth = z - 6. + j as f32 * 0.8;
+                let height = 2.64 + 0.12 * ((j * 7 + id) % 4) as f32;
+                m.block(
+                    v(x, 5.4 - height * 0.5, depth),
+                    v(0.94, height, 0.798),
+                    0x51465f,
+                );
+            }
+            for j in 0..10 {
+                let x = 1.4 + j as f32 * 0.4;
+                let height = 1.1 + 0.12 * ((j * 3 + id) % 4) as f32;
+                m.block(
+                    v(x, 5.3 - height * 0.5, z + side * 3.6),
+                    v(0.398, height, 5.6),
+                    0x50445a,
+                );
+            }
+        }
+        m.kind = 6. + id as f32;
+        for side in [-1., 1.] {
+            let beam = z + side * 0.61;
+            m.block(v(3.2, 0.15, beam), v(4., 0.3, 0.31), 0x93542b);
+            for x in [1.6, 2.8, 3.6, 4.8] {
+                m.block(v(x, 0.15, beam), v(0.17, 0.31, 0.34), 0x384353);
+                m.block(v(x, 0.16, beam + side * 0.18), Vec3::splat(0.066), 0xf3b568);
+            }
+            for i in 0..10 {
+                let x = 1.4 + i as f32 * 0.4;
+                let h = 0.93 + 0.12 * ((i * 7 + id) % 6) as f32;
+                if side < 0. {
+                    m.block(v(x, 0.37, z), v(0.389, 0.14, 1.58), 0xc4814b);
+                }
+                for layer in 0..3 {
+                    let d = h / 3.;
+                    let tone = [0x807185, 0x645c71, 0x887786, 0x6a6279][(i + layer * 3 + id) % 4];
+                    m.block(
+                        v(x, 0.44 + d * (layer as f32 + 0.5), z + side * 0.4),
+                        v(0.395, d - 0.007, 0.79),
+                        tone,
+                    );
+                }
+            }
+        }
+    }
+    m.vertices
+}
+
 pub fn player_view(
     eye: Vec3,
     look: Vec3,
     target: Option<[usize; 3]>,
     flash: f32,
     status: f32,
+    roofs: [f32; 2],
 ) -> View {
     let eye = (eye - Vec3::Y) * STEP;
     let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.025, 90.)
@@ -379,6 +442,7 @@ pub fn player_view(
         eye: eye.extend(1.).to_array(),
         motion: [status, flash, 0., -20.],
         target: [at[0], at[1], at[2], 1.],
+        roofs: [roofs[0], roofs[1], 0., 0.],
     }
 }
 
@@ -419,6 +483,7 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
         target: [0.; 4],
+        roofs: [0.; 4],
         motion: [
             z,
             t,

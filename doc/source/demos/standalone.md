@@ -30,6 +30,25 @@ and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 
+## Falling roofs
+
+![A timber beam and stone span falling across the rails](../images/demos/roof.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- roof "$(mktemp -d)"
+```
+
+Aim at the middle of one timber post and make a wide cut. The other
+post still carries the roof. Cut it too and the beam drops across
+the rails. Press **R** during the fall to reload. Turn around and
+follow the track to find the second span.
+
+The `roof` shortcut uses the Free Dig save in the selected folder.
+On Android, use `roof` as the mode and tap the middle of the screen
+for the wide brush. The [D6 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d6-roofs/README.md)
+checks the same motion through a full process restart.
+
 ## Deep Shift
 
 ![A cart enters the rail cut at a chunk boundary](../images/demos/stream.jpg)
@@ -57,8 +76,7 @@ Use `mine-sync` in place of `mine` to compare the same save without
 For a new mine, pass a fresh folder after `mine`. The app keeps two
 save slots and loads the newest valid one. It restores the edited world
 and resets the camera. The [D2 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md)
-checks both passages against Godot and Jolt. For water, falling roofs
-and the full playable route, open [Deep Shift in Godot](deep-shift.md).
+checks both passages against Godot and Jolt. For water and the full playable route, open [Deep Shift in Godot](deep-shift.md).
 
 ## Haulage 04 in Rust
 

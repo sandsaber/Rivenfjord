@@ -17,7 +17,7 @@ const WIDTH: usize = 32;
 const LENGTH: usize = 128;
 const N: usize = WIDTH * LENGTH;
 const PAGES: usize = 16;
-const ROOFS: [usize; 2] = [48, 80];
+pub const ROOFS: [usize; 2] = [48, 80];
 const TOTAL: i64 = 14 * 10 * 384_000;
 pub const STEP: f32 = 0.4;
 
@@ -109,6 +109,19 @@ impl MineSnapshot {
         header.pages = parts.iter().map(|p| fingerprint(p)).collect();
         parts.push(archive::pack(b"RMH1", &serde_json::to_vec(&header).ok()?));
         Some(parts)
+    }
+}
+
+/// The lower face of a supported or falling span. Zero release means intact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoofState {
+    pub release: u32,
+    pub bottom_mm: i64,
+}
+
+impl RoofState {
+    pub fn falling(self) -> bool {
+        self.release != 0 && self.bottom_mm != 0
     }
 }
 
@@ -479,6 +492,48 @@ impl Mine {
             }
         }
         false
+    }
+
+    /// Derive the pose directly from the saved simulation clock, even before
+    /// the first step after a reload or when both span pages are absent.
+    pub fn roofs(&self) -> [RoofState; 2] {
+        std::array::from_fn(|id| RoofState {
+            release: self.released[id],
+            bottom_mm: self.height(id),
+        })
+    }
+
+    /// Free Dig treats the two broken posts as crushed when their roof
+    /// releases. Retire even the unloaded half and invalidate its halo.
+    pub fn advance_free(&mut self, expected: u32) -> Option<()> {
+        self.advance_play(expected)?;
+        for (i, z) in ROOFS.into_iter().enumerate() {
+            if self.released[i] != self.tick {
+                continue;
+            }
+            for x in [3, 4, 11, 12] {
+                for zz in [z - 1, z] {
+                    let mut levels = 0;
+                    for y in 1..=8 {
+                        let (page, index) = address(x, y, zz);
+                        if self.cuts[page].insert(index) {
+                            levels |= 1 << y;
+                        }
+                    }
+                    if levels != 0 {
+                        let col = CutColumn {
+                            x: x as u8,
+                            z: zz as u8,
+                            levels,
+                        };
+                        self.invalidate_page(col);
+                        self.open_bed(col);
+                    }
+                }
+            }
+        }
+        self.dirty &= self.resident;
+        Some(())
     }
 
     /// Vertical motion under gravity in millimetres at 30 Hz. No solver

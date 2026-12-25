@@ -14,15 +14,19 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md) and [D5](d5-saves/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md) and [D6](d6-roofs/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**D6 · Falling roofs in Free Dig (proposed).** Cut load-bearing posts
-with the camera brush. Run the existing support simulation on a fixed
-clock, show the falling span and update clearance during motion. Leave
-the area and reopen the mine during a fall. Check release time, height,
-passage and save recovery against a resident control on all three devices.
+**D7 · Flooding in Free Dig (proposed).** Open the reservoir with the
+camera brush and draw the existing hydraulic surface in the Rust host.
+Keep the flow running after the roof lands and while its chunks are
+absent. Check water volume, flow around the fallen span and recovery
+during a breach against the continuous control on three devices.
+
+[D6](d6-roofs/README.md) matched the resident control at all 204 frames
+on each device. The first span resumed at 1.974 m. The second landed
+outside the active window and blocked the track on reentry.
 
 [D5](d5-saves/README.md) moved snapshot encoding and writes to one worker.
 All three devices recovered the last confirmed tick after an interrupted

@@ -205,3 +205,44 @@ fn incremental_bed_matches_full_reconstruction_after_each_cut() {
         assert_eq!(mine.surface(), rebuilt.surface());
     }
 }
+
+#[test]
+fn free_dig_last_timber_path_releases_once_and_survives_eviction() {
+    let mut m = Mine::default();
+    m.focus(48, false).unwrap();
+    // Leave one continuous vertical column across the cut plane.
+    assert_eq!(m.excavate([4, 4, 48], false), Some(12));
+    for at in [[11, 4, 48], [12, 4, 48], [12, 4, 47]] {
+        assert_eq!(m.excavate(at, true), Some(1));
+    }
+    m.advance_free(0).unwrap();
+    assert_eq!(m.roofs()[0].release, 0);
+    // Drop the far half of the same pair before cutting its last connection.
+    m.focus(16, false).unwrap();
+    let stale = prepare(&mut m, 6);
+    assert_eq!(m.excavate([11, 4, 47], true), Some(1));
+    m.advance_free(1).unwrap();
+    assert_eq!(m.roofs()[0].release, 2);
+    m.focus(48, false).unwrap();
+    assert!(!m.claim(6, stale.ticket));
+    let intact = m.roofs()[1];
+    for tick in 2..17 {
+        m.advance_free(tick).unwrap();
+    }
+    assert_eq!(m.roofs()[0].bottom_mm, 1974);
+    let mut restored = Mine::restore(&m.freeze().encode().unwrap()).unwrap();
+    restored.focus(116, false).unwrap();
+    for tick in 17..32 {
+        assert_eq!(m.roofs(), restored.roofs());
+        assert_eq!(m.roofs()[1], intact);
+        assert_eq!(m.roofs()[0].release, 2);
+        m.advance_free(tick).unwrap();
+        restored.advance_free(tick).unwrap();
+        assert_eq!(m.snapshot(), restored.snapshot());
+    }
+    assert_eq!(restored.roofs()[0].bottom_mm, 0);
+    restored.focus(48, false).unwrap();
+    for page in [4, 6] {
+        assert_eq!(m.page(page), restored.page(page));
+    }
+}

@@ -8,6 +8,8 @@ apk="$(dirname "$0")/target/host.apk"
 test -f "$apk"
 mkdir -p "$out"
 case "${3:-wall}" in
+    roof) modes=(roof-full-time roof-time roof-control roof-record roof-resume)
+          folders=(roof-full-time roof-time roof-full roof) ;;
     saves) modes=(dig-time save-time dig-record dig-resume save-crash save-recover)
            folders=(aim aim-time save-time crash) ;;
     saves-reverse) modes=(save-time dig-time); folders=(aim-time save-time) ;;
@@ -19,7 +21,7 @@ case "${3:-wall}" in
               folders=(sync ahead sync-time ahead-time) ;;
     prefetch-reverse) modes=(ahead-time sync-time)
                       folders=(ahead-time sync-time) ;;
-    *) echo "Choose wall, mine, dig, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
+    *) echo "Choose wall, mine, dig, roof, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
 esac
 for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
@@ -33,6 +35,10 @@ for mode in "${modes[@]}"; do
         sync-time|ahead-time|resident-time) end="$mode/done" ;;
         sync|ahead) end="$mode/saved" ;;
         sync-resume|ahead-resume) end="${mode%-resume}/done" ;;
+        roof-time|roof-full-time) end="$mode/done" ;;
+        roof-control) end=roof-full/done ;;
+        roof-record) end=roof/saved ;;
+        roof-resume) end=roof/done ;;
         save-time) end=save-time/done ;;
         save-crash) end=crash/saved ;;
         save-recover) end=crash/done ;;

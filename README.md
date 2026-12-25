@@ -87,6 +87,11 @@ the camera. The bar under the sight turns green when the background
 save finishes. [See which edits survive an interrupted write](research/d5-saves/README.md)
 on Mac, Galaxy A16 and Galaxy S26 Ultra.
 
+Try `cargo run --locked --release -- roof "$(mktemp -d)"` to start by
+a pair of timber supports. Cut both and watch the track close.
+[The three-device comparison](research/d6-roofs/README.md) reopens
+the mine halfway through the fall.
+
 For [Deep Shift](rust/riven-host/README.md#deep-shift), run
 `cargo run --locked --release -- mine` in the same directory.
 Cut across two chunk boundaries, move away with **W** and return

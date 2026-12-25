@@ -3,6 +3,7 @@ struct View {
     eye: vec4f,
     motion: vec4f,
     selected: vec4f,
+    roofs: vec4f,
 }
 @group(0) @binding(0) var<uniform> view: View;
 struct Varying {
@@ -17,6 +18,11 @@ struct Varying {
 fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) kind:f32)->Varying{
     if kind==5.0 {return Varying(vec4f(p,1.0),p,n,c,kind);}
     var at = p;
+    if kind==6.0 {at.y+=view.roofs.x;}
+    if kind==7.0 {at.y+=view.roofs.y;}
+    if (kind==8.0 && view.roofs.x<0.0) || (kind==9.0 && view.roofs.y<0.0) {
+        at.y-=32.0;
+    }
     if kind==4.0 { at = p*1.86+vec3f(3.2,0.08,view.motion.w); }
     return Varying(view.projection*vec4f(at,1.0),at,n,c,kind);
 }
@@ -62,6 +68,19 @@ fn fs(input:Varying)->@location(0) vec4f {
         if n.y>0.99 {
             let seam=min(abs(abs(local.x)-3.2),abs(abs(local.y)-3.2));
             c=mix(c,vec3f(0.3,1.0,0.92),fly*(1.0-smoothstep(0.015,0.07,seam)));
+        }
+    }
+    if input.kind>=8.0 {
+        c*=0.69;
+    } else if input.kind>=6.0 {
+        c*=1.24;
+        if input.tint.b>0.38 {c*=0.83+0.15*fract(floor(p.x*2.5)*0.63);}
+    }
+    if view.selected.w>0.0 && p.y<0.24 {
+        let span=select(view.roofs.x,view.roofs.y,p.z>25.6);
+        let edge=abs(p.xz-vec2f(3.2,select(19.2,32.0,p.z>25.6)))-vec2f(2.0,0.8);
+        if span>=0.0 {
+            c*=1.0-(0.64-0.15*span)*(1.0-smoothstep(0.0,0.35+0.22*span,max(edge.x,edge.y)));
         }
     }
     if input.kind==2.0 {c=vec3f(1.0,0.95,0.68);}

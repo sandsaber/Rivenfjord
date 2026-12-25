@@ -32,6 +32,20 @@ mine. The [D4 report](../../research/d4-aim/README.md) covers rock
 records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
 measures main-thread cost and background completion separately.
 
+## Falling roofs
+
+Run `cargo run --locked --release -- roof "$(mktemp -d)"` from
+`rust/riven-host/` for an intact pair of supports. Drag to aim at the
+middle of a timber post and use the wide brush. Break the second post
+to release the roof. Turn around and follow the track to the other span.
+Press **R** during a fall to reload the latest save.
+
+The `roof` shortcut changes the starting view. It shares the `dig` save
+under the selected folder. Use the same folder to return to a saved
+mine. A fallen span blocks movement and the aiming ray. The camera
+moves clear if caught underneath it. The [D6 report](../../research/d6-roofs/README.md)
+covers the 30 Hz simulation, offscreen landing and process restart.
+
 ## Deep Shift
 
 From `rust/riven-host/` on macOS, run `cargo run --locked --release -- mine`.
@@ -107,6 +121,7 @@ Launch the selected scene.
 adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivity
 ```
 
+Use `roof` in place of `dig` to start near the timber posts.
 In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
 of the middle area for a single cell. Tap the outer 18% on the left
 to step back or on the right to move forward.

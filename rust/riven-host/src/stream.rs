@@ -6,7 +6,7 @@ use crate::{
 use glam::{vec3, Vec3};
 use std::{collections::BTreeMap, fs, io, path::Path};
 use voxel_core::{
-    destruction::mine::{Mine, STEP},
+    destruction::mine::{Mine, RoofState, ROOFS, STEP},
     math::Vector3i,
     meshers::cubes::arrays::CubesArrays,
     storage::{ChannelId, VoxelBuffer},
@@ -78,6 +78,8 @@ pub struct Gallery {
     pub ahead: Lookahead,
     pub camera_z: f32,
     mine: Mine,
+    pub pending_cut: bool,
+    clock: u128,
     pub writer: Option<crate::writer::Writer>,
     slot: usize,
     pub chunks: BTreeMap<usize, Chunk>,
@@ -149,6 +151,8 @@ impl Gallery {
         }
         let mut world = Self {
             mine,
+            pending_cut: false,
+            clock: 0,
             writer: None,
             slot,
             ahead: Lookahead::default(),
@@ -249,8 +253,80 @@ impl Gallery {
         self.commit(dir).map(|_| ())
     }
 
+    pub fn roofs(&self) -> [RoofState; 2] {
+        self.mine.roofs()
+    }
+
+    pub fn falling(&self) -> bool {
+        self.roofs().iter().any(|r| r.falling())
+    }
+
+    pub fn roof_step(&mut self, dir: &Path) -> io::Result<()> {
+        if self.falling() || self.pending_cut {
+            self.mine.advance_free(self.tick()).ok_or_else(invalid)?;
+            self.pending_cut = false;
+            self.commit(dir)?;
+        }
+        Ok(())
+    }
+
+    pub fn update_fall(&mut self, delta: std::time::Duration, dir: &Path) -> io::Result<()> {
+        // Keep the fractional remainder. Input during motion belongs to
+        // the next fixed step and cannot advance time a second time.
+        self.clock += delta.as_nanos() * 30;
+        while self.falling() && self.clock >= 1_000_000_000 {
+            self.clock -= 1_000_000_000;
+            self.roof_step(dir)?;
+        }
+        if !self.falling() {
+            self.clock = 0;
+        }
+        Ok(())
+    }
+
+    pub fn roof_loaded(&self, id: usize) -> bool {
+        let page = ROOFS[id] / 8;
+        self.resident & ((1 << page) | (1 << (page - 2))) != 0
+    }
+
+    fn roof_box(&self, id: usize) -> Quad {
+        let z = ROOFS[id] as f32 * STEP;
+        let y = self.roofs()[id].bottom_mm as f32 * 0.001;
+        Quad {
+            lo: vec3(1.2, y, z - 0.8),
+            hi: vec3(5.2, y + 2., z + 0.8),
+        }
+    }
+
     pub fn target(&self, eye: Vec3, look: Vec3) -> Option<[usize; 3]> {
-        self.mine.pick(eye.to_array(), look.to_array(), 16.)
+        let start = (eye - Vec3::Y) * STEP;
+        let mut range = 16. * STEP;
+        for id in 0..2 {
+            if !self.roof_loaded(id) {
+                continue;
+            }
+            let bounds = self.roof_box(id);
+            let mut near = 0f32;
+            let mut far = range;
+            for k in 0..3 {
+                if look[k] == 0. {
+                    if !(bounds.lo[k]..=bounds.hi[k]).contains(&start[k]) {
+                        far = -1.;
+                        break;
+                    }
+                } else {
+                    let a = (bounds.lo[k] - start[k]) / look[k];
+                    let b = (bounds.hi[k] - start[k]) / look[k];
+                    near = near.max(a.min(b));
+                    far = far.min(a.max(b));
+                }
+            }
+            if near <= far {
+                range = near;
+            }
+        }
+        self.mine
+            .pick(eye.to_array(), look.to_array(), range / STEP)
     }
 
     pub fn strike(
@@ -263,7 +339,11 @@ impl Gallery {
             return Ok((0, 0));
         };
         if count > 0 {
-            self.mine.advance_play(self.tick()).ok_or_else(invalid)?;
+            if self.falling() {
+                self.pending_cut = true;
+                return Ok((count, 0));
+            }
+            self.mine.advance_free(self.tick()).ok_or_else(invalid)?;
             return Ok((count, self.commit(dir)?));
         }
         Ok((0, 0))
@@ -273,12 +353,24 @@ impl Gallery {
         if p.x < 0. || p.z < 0. || p.x >= 32. || p.z >= 128. {
             return false;
         }
+        if self.under_low_roof(p).is_some() {
+            return false;
+        }
         let (x, z) = (p.x as usize, p.z as usize);
         let id = (z / 16) * 2 + x / 16;
         let base = ((z % 16 + 1) * 18 + x % 16 + 1) * 18;
         self.chunks
             .get(&id)
             .is_some_and(|c| c.cells[base + 2..=base + 6].iter().all(|v| *v == 0))
+    }
+
+    pub fn under_low_roof(&self, p: Vec3) -> Option<usize> {
+        (0..2).find(|&id| {
+            let b = self.roof_box(id);
+            b.lo.y <= 1.925
+                && (b.lo.x..=b.hi.x).contains(&(p.x * STEP))
+                && (b.lo.z..=b.hi.z).contains(&(p.z * STEP))
+        })
     }
 
     pub fn enable_writer(&mut self, dir: &Path, interrupt: bool) -> io::Result<()> {
@@ -291,7 +383,10 @@ impl Gallery {
         Ok(())
     }
 
-    pub fn flush(&mut self) -> io::Result<()> {
+    pub fn flush(&mut self, dir: &Path) -> io::Result<()> {
+        if self.pending_cut {
+            self.roof_step(dir)?;
+        }
         if let Some(writer) = &mut self.writer {
             writer.flush(&self.mine)?;
         }
@@ -299,7 +394,7 @@ impl Gallery {
     }
 
     pub fn reload(&mut self, dir: &Path, free: bool) -> io::Result<()> {
-        self.flush()?;
+        self.flush(dir)?;
         let mut next = Self::load(dir, self.full, true, free)?;
         if self.writer.is_some() {
             next.enable_writer(dir, false)?;
@@ -368,6 +463,19 @@ impl Gallery {
         } else {
             vec3(3.2, 1.02, 12.8)
         };
+        Some(self.sweep(centre, side, cart))
+    }
+
+    pub fn roof_passage(&self, id: usize, cart: bool) -> Option<bool> {
+        let page = ROOFS[id] / 8;
+        let both = (1 << page) | (1 << (page - 2));
+        if self.resident & both != both {
+            return None;
+        }
+        Some(self.sweep(vec3(3.2, 1.02, ROOFS[id] as f32 * STEP), false, cart))
+    }
+
+    fn sweep(&self, centre: Vec3, side: bool, cart: bool) -> bool {
         let travel = if side { Vec3::X * 2.4 } else { Vec3::Z * 2.2 };
         let extent = travel
             + match (cart, side) {
@@ -376,13 +484,14 @@ impl Gallery {
                 _ => Vec3::Y * 0.56,
             };
         let radius = if cart { 0.005 } else { 0.345 };
-        let blocked = self.chunks.values().flat_map(|p| &p.faces).any(|q| {
+        let intersects = |q: &Quad| {
             let gap = (q.lo - centre - extent)
                 .max(centre - extent - q.hi)
                 .max(Vec3::ZERO);
             gap.length_squared() <= radius * radius
-        });
-        Some(!blocked)
+        };
+        !self.chunks.values().flat_map(|p| &p.faces).any(intersects)
+            && !(0..2).any(|id| self.roof_loaded(id) && intersects(&self.roof_box(id)))
     }
 
     // Capture only. Cover every resident chunk during travel, including
@@ -399,6 +508,27 @@ impl Gallery {
             digest.update(bytemuck::cast_slice(&crate::scene::chunk(id, chunk)));
         }
         digest.finalize()
+    }
+
+    pub fn audit_roof(&self, dir: &Path, i: u32) -> io::Result<()> {
+        let records = self.mine.snapshot().ok_or_else(invalid)?;
+        fs::write(dir.join(format!("{i}.world")), records.concat())?;
+        // Save the contents and triangle order of each available post pair.
+        for (id, z) in ROOFS.iter().enumerate() {
+            let page = z / 8;
+            if let (Some(a), Some(b)) = (self.chunks.get(&(page - 2)), self.chunks.get(&page)) {
+                let mut sum = crc32fast::Hasher::new();
+                for (index, chunk) in [(page - 2, a), (page, b)] {
+                    sum.update(&chunk.cells);
+                    sum.update(bytemuck::cast_slice(&crate::scene::chunk(index, chunk)));
+                }
+                fs::write(
+                    dir.join(format!("{i}.{id}.crc")),
+                    sum.finalize().to_le_bytes(),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     pub fn audit(&self, dir: &Path, frame: u32) -> io::Result<()> {
@@ -429,6 +559,61 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_hits_during_a_fall_share_the_next_step_and_reload_keeps_velocity() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("riven-roof-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut world = Gallery::load(&dir, false, false, true).unwrap();
+        world.enable_writer(&dir, false).unwrap();
+        world.focus(56).unwrap();
+        let eye = vec3(7., 2.5, 41.);
+        let ray = vec3(6.25, 0., 13.).normalize();
+        world.strike([4, 4, 48], false, &dir).unwrap();
+        assert!(!world.falling());
+        world.strike([11, 4, 48], false, &dir).unwrap();
+        assert_eq!(world.roofs()[0].release, 29);
+        assert!(world.target(eye, ray).is_some());
+        for x in 3..=6 {
+            assert_eq!(world.strike([x, 7, 32], true, &dir).unwrap().0, 1);
+        }
+        assert!(world.pending_cut);
+        assert_eq!(world.tick(), 29);
+        world.update_fall(Duration::from_millis(32), &dir).unwrap();
+        assert_eq!(world.tick(), 29);
+        world.update_fall(Duration::from_millis(468), &dir).unwrap();
+        assert_eq!(world.tick(), 44);
+        assert_eq!(world.roofs()[0].bottom_mm, 1974);
+        assert!(world.walkable(vec3(8., 4.8, 48.)));
+        let saved = world.mine.snapshot();
+        world.reload(&dir, true).unwrap();
+        assert_eq!(world.mine.snapshot(), saved);
+        world.focus(56).unwrap();
+        for cart in [true, false] {
+            assert_eq!(world.roof_passage(0, cart), Some(true));
+        }
+        world
+            .update_fall(Duration::from_nanos(33_333_334), &dir)
+            .unwrap();
+        assert_eq!(world.roofs()[0].bottom_mm, 1805);
+        for cart in [true, false] {
+            assert_eq!(world.roof_passage(0, cart), Some(false));
+        }
+        assert!(!world.walkable(vec3(8., 4.8, 48.)));
+        world.focus(116).unwrap();
+        assert!(!world.roof_loaded(0));
+        assert_eq!(world.roof_passage(0, false), None);
+        world.update_fall(Duration::from_secs(2), &dir).unwrap();
+        assert_eq!(world.tick(), 54);
+        assert_eq!(world.roofs()[0].bottom_mm, 0);
+        world.focus(56).unwrap();
+        assert_eq!(world.target(eye, ray), None);
+        assert_eq!(world.roofs()[1].bottom_mm, 3200);
+        world.flush(&dir).unwrap();
+        drop(world);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn wait_for_band(gallery: &mut Gallery) {
         use std::time::{Duration, Instant};

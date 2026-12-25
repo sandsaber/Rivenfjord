@@ -2,6 +2,7 @@
 use crate::{scene, stream::Gallery};
 use glam::{vec2, vec3, Vec2, Vec3};
 use std::{io, path::Path, time::Instant};
+use voxel_core::destruction::mine::ROOFS;
 use winit::{
     dpi::PhysicalSize,
     event::{ElementState, MouseButton, TouchPhase, WindowEvent},
@@ -37,15 +38,36 @@ impl Default for Player {
 }
 
 impl Player {
+    pub fn at_roof() -> Self {
+        Self {
+            eye: vec3(8., 4.8, 56.5),
+            look: -Vec3::Z,
+            ..Self::default()
+        }
+    }
+
     pub fn view(&mut self, gallery: &Gallery) -> scene::View {
+        // The inspection camera has no health or rigid body. Move it to
+        // the nearer edge if the player stands below a closing span.
+        if let Some(id) = gallery.under_low_roof(self.eye) {
+            let z = ROOFS[id] as f32;
+            self.eye.z = z + if self.eye.z < z { -2.6 } else { 2.6 };
+        }
         let target = gallery.target(self.eye, self.look);
         let status = match &gallery.writer {
             Some(w) if w.failure.is_some() => -1.,
-            Some(w) if w.confirmed != gallery.tick() => 1.,
+            Some(w) if w.confirmed != gallery.tick() || gallery.pending_cut => 1.,
             Some(_) => 2.,
             None => 0.,
         };
-        let view = scene::player_view(self.eye, self.look, target, self.flash, status);
+        let roofs = std::array::from_fn(|id| {
+            if gallery.roof_loaded(id) {
+                gallery.roofs()[id].bottom_mm as f32 * 0.001
+            } else {
+                -32.
+            }
+        });
+        let view = scene::player_view(self.eye, self.look, target, self.flash, status, roofs);
         self.flash = (self.flash - 0.15).max(0.);
         view
     }
@@ -174,6 +196,45 @@ impl Player {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    // The control and restarted runs sample the same camera. Frame 74
+    // repeats the checkpoint before either simulation advances again.
+    pub fn roof_replay(
+        &mut self,
+        gallery: &mut Gallery,
+        frame: u32,
+        dir: &Path,
+    ) -> io::Result<Stroke> {
+        let camera_frame = if frame == 74 { 73 } else { frame };
+        let ramp = |a: f32, b: f32| {
+            let t = ((camera_frame as f32 - a) / (b - a)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let z = 56.5 + 15. * ramp(96., 119.) + 44. * ramp(149., 166.) - 27. * ramp(174., 194.);
+        self.eye = vec3(8., 4.8, z);
+        gallery.focus(z as usize)?;
+        let yaw = std::f32::consts::PI * (1. - ramp(94., 117.) + ramp(158., 176.));
+        let follow = ramp(66., 84.) * (1. - ramp(95., 116.)) + ramp(174., 194.);
+        let mut ray = vec3(yaw.sin() * 7.5, 1.55 - 2.45 * follow, yaw.cos() * 7.5);
+        for (start, hit, x) in [
+            (0., 18., -3.75),
+            (31., 58., 3.75),
+            (116., 128., -3.75),
+            (131., 149., 3.75),
+        ] {
+            let weight = ramp(start, hit - 2.) * (1. - ramp(hit, hit + 8.));
+            ray.x += weight * x;
+            ray.y -= weight * 2.05;
+        }
+        self.look = ray.normalize();
+        if matches!(frame, 18 | 58 | 128 | 149) {
+            return self.strike(gallery, false, dir);
+        }
+        if frame != 74 {
+            gallery.roof_step(dir)?;
+        }
+        Ok(Stroke::default())
     }
 
     pub fn replay(&mut self, gallery: &mut Gallery, frame: u32, dir: &Path) -> io::Result<Stroke> {
