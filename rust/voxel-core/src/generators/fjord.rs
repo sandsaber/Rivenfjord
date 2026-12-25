@@ -7,6 +7,14 @@
 //! four lanes. The height and the column of one position are
 //! [`Fjord::height`] and `Fjord::column`, a scalar at a time, as the
 //! queries of a demo and the tests take them; both give the same bits.
+//!
+//! How a block's voxels are then written is the column pass (`column_pass`):
+//! the SDF channel lent as the typed slice of its depth, the field of four
+//! voxels of a column made on four lanes and written down the column's run.
+//! The closure the buffer calls a voxel, with which the engine filled before,
+//! stays for the two depths the column pass does not write, `Bit8` and
+//! `Bit64`, and as one of the three arms the benchmarks time and the tests
+//! hold together; the switch between them is compiled only for those.
 
 use super::base::{GenResult, VoxelGenerator, VoxelQueryData, VoxelSingleValue};
 use super::noise::noise_lanes_enabled;
@@ -15,7 +23,7 @@ use crate::math::Vector3i;
 use crate::storage::voxel_buffer::{
     real_to_raw_voxel, MIXEL4_DEFAULT_INDICES, MIXEL4_DEFAULT_WEIGHTS,
 };
-use crate::storage::ChannelId;
+use crate::storage::{ChannelDepth, ChannelId, VoxelBuffer};
 use fastnoise_lite::FastNoiseLite;
 use wide::{f32x4, CmpGt, CmpLt};
 
@@ -463,7 +471,484 @@ impl Fjord {
             wall: wall[k],
         })
     }
+
+    /// The fill of `FillArm::Closure`, with which the engine filled before the
+    /// column pass: for each row of the block a closure the buffer calls once a
+    /// voxel, which takes the four columns of the current group where the row
+    /// reaches the first of them and writes the voxel it is called for. The
+    /// engine still goes to it at the two depths the column pass does not
+    /// write, `Bit8` and `Bit64`.
+    fn fill_by_voxel(
+        &self,
+        buffer: &mut VoxelBuffer,
+        origin: Vector3i,
+        lod: u32,
+        cuts: &[Passage],
+        depth: ChannelDepth,
+    ) {
+        let size = buffer.size();
+        let step = (1_u32 << lod.min(30)) as f32;
+        let bottom = origin.y as f32;
+        // The four columns of the row from the one the current group began
+        // at on, taken when the row reaches that column.
+        let mut group: [Column; 4] = Default::default();
+        for z in 0..size.z {
+            let world_z = origin.z as f32 + step * z as f32;
+            buffer.read_write_area(
+                Vector3i::new(0, 0, z),
+                Vector3i::new(size.x, size.y, z + 1),
+                SDF,
+                |p, _| {
+                    // The first voxel of a group is where its four columns are
+                    // taken, each where the column on its own is taken; the
+                    // columns past the last group of four are the lanes of a
+                    // group the block ends within.
+                    if p.y == 0 && p.x % 4 == 0 {
+                        let xs = [0, 1, 2, 3].map(|k| origin.x as f32 + step * (p.x + k) as f32);
+                        group = self.column_4(xs, [world_z; 4]);
+                    }
+                    let y = bottom + step * p.y as f32;
+                    let original = group[(p.x % 4) as usize].sdf(y);
+                    let value = if cuts.is_empty() {
+                        original
+                    } else {
+                        self.excavate(
+                            original,
+                            [origin.x as f32 + step * p.x as f32, y, world_z],
+                            cuts,
+                        )
+                    };
+                    real_to_raw_voxel(value, depth)
+                },
+            );
+        }
+    }
 }
+
+/// The column pass of the fjord: how `Fjord::generate_block` writes the
+/// voxels a block samples, the arm the engine fills with. The SDF channel is
+/// lent as the typed slice of its depth and a column's voxels are written down
+/// its run, the field of four of them on four lanes where the column is finite
+/// and every other voxel one at a time, through the field, the passages and
+/// the quantization of the closure, which gives the same block in every bit.
+/// Not part of the crate's API; the one thing lent out of it is the switch of
+/// the arms, for the benchmarks and the tests, and only under the
+/// `fjord-fill-arms` feature.
+mod column_pass {
+    use super::*;
+    use crate::storage::voxel_buffer::QUANTIZED_SDF_16_BITS_SCALE;
+    #[cfg(any(test, feature = "fjord-fill-arms"))]
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    /// Whether the four numbers of the column are all finite: what [`sdf_4`]
+    /// takes of a column.
+    fn is_finite(column: &Column) -> bool {
+        column.height.is_finite()
+            && column.floor.is_finite()
+            && column.ceiling.is_finite()
+            && column.wall.is_finite()
+    }
+
+    /// [`Column::sdf`] at four heights at once, each lane the scalar's sequence
+    /// of operations on its own height, for a column that [`is_finite`].
+    ///
+    /// The two `min` and the `max` are the plain ones of the lanes, which keep
+    /// their second operand where the scalar keeps the one that is not NaN, and
+    /// choose between two zeros of different signs where the scalar's choice is
+    /// not fixed. Neither is met here: with finite numbers in the column none of
+    /// the three differences is NaN, and a zero among them is `+0.0`, since
+    /// neither `y` nor a number of the column is ever `-0.0` (`y` is a sum, and
+    /// the numbers of a column are sums, differences a number that is not
+    /// `-0.0` begins, and the least of such). The clamp is the scalar's on every
+    /// finite value.
+    #[inline]
+    fn sdf_4(column: &Column, y: f32x4) -> f32x4 {
+        let rise = y - column.floor;
+        let edge = column.wall - 0.18 * (rise - 3.0).abs();
+        let tunnel = rise.fast_min(column.ceiling - y).fast_min(edge);
+        clamp_4((y - column.height).fast_max(tunnel), -BAND, BAND)
+    }
+
+    /// A word of the SDF channel at a depth the column pass writes: how it takes
+    /// the field of one voxel, and of four the block holds on lanes. A word the
+    /// buffer lends its channel as.
+    trait SdfWord: Copy + bytemuck::Pod {
+        /// `real_to_raw_voxel` at this depth.
+        fn raw(value: f32) -> Self;
+
+        /// The same for four values of a block, which are within ±`BAND`.
+        fn raw_4(value: f32x4) -> [Self; 4];
+    }
+
+    impl SdfWord for u16 {
+        #[inline]
+        fn raw(value: f32) -> Self {
+            real_to_raw_voxel(value, ChannelDepth::Bit16) as Self
+        }
+
+        /// `snorm_to_s16` without what cannot bind: within ±`BAND`, `v · 0.002`
+        /// is within ±0.048, so the clamp to ±1 leaves it and the cast cannot
+        /// saturate; the truncation toward zero is the cast's.
+        #[inline]
+        fn raw_4(value: f32x4) -> [Self; 4] {
+            let scaled = (value * QUANTIZED_SDF_16_BITS_SCALE) * 32767.0;
+            scaled.fast_trunc_int().to_array().map(|n| n as i16 as u16)
+        }
+    }
+
+    impl SdfWord for u32 {
+        #[inline]
+        fn raw(value: f32) -> Self {
+            real_to_raw_voxel(value, ChannelDepth::Bit32) as Self
+        }
+
+        #[inline]
+        fn raw_4(value: f32x4) -> [Self; 4] {
+            value.to_array().map(f32::to_bits)
+        }
+    }
+
+    /// The way `Fjord::generate_block` writes the SDF of the voxels a block
+    /// samples. The three give the same block, voxel for voxel in every bit;
+    /// which does it in the least time is what the `generator_bench` ids
+    /// `fjord_16`, `fjord_16_scalar` and `fjord_16_lanes` say, and on that the
+    /// lanes are the arm the engine fills with. A switch of the benchmarks and
+    /// the tests, compiled where one of them can set it: in no plain build of
+    /// the crate or of a dependent.
+    #[cfg(any(test, feature = "fjord-fill-arms"))]
+    #[doc(hidden)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FillArm {
+        /// With what the engine filled before the column pass: the columns of
+        /// a row taken four at a time inside a closure the buffer calls once a
+        /// voxel, which quantizes and stores that voxel. A block still goes to
+        /// it at the two depths the column pass does not write.
+        Closure,
+        /// The columns of a row taken before the row is written, each written
+        /// down its run of the typed slice a voxel at a time, through the same
+        /// field, passages and quantization as the closure.
+        Scalar,
+        /// The same, with the field of four voxels of a column on four lanes:
+        /// the arm the engine fills with.
+        Lanes,
+    }
+
+    #[cfg(any(test, feature = "fjord-fill-arms"))]
+    impl FillArm {
+        /// The arm that is picked, when it is not the closure.
+        pub(super) fn picked() -> Option<Self> {
+            match Self::from_bits(FILL_ARM.load(Ordering::Relaxed)) {
+                Self::Closure => None,
+                arm => Some(arm),
+            }
+        }
+
+        fn from_bits(bits: u8) -> Self {
+            match bits {
+                1 => Self::Scalar,
+                2 => Self::Lanes,
+                _ => Self::Closure,
+            }
+        }
+    }
+
+    /// What the switch holds: the arm a block is filled with where there is a
+    /// switch. The lanes, the arm the engine fills with, until a benchmark or
+    /// a test sets another.
+    #[cfg(any(test, feature = "fjord-fill-arms"))]
+    static FILL_ARM: AtomicU8 = AtomicU8::new(FillArm::Lanes as u8);
+
+    /// Benchmark and test switch: the arm `Fjord::generate_block` fills a block
+    /// with. Returns what it was. Under the `fjord-fill-arms` feature the crate
+    /// lends it to its benchmarks; a plain build does not have it, and fills
+    /// with the lanes.
+    #[cfg(any(test, feature = "fjord-fill-arms"))]
+    #[doc(hidden)]
+    pub fn set_fill_arm(arm: FillArm) -> FillArm {
+        FillArm::from_bits(FILL_ARM.swap(arm as u8, Ordering::Relaxed))
+    }
+
+    /// How `Fjord::generate_block` goes to the column pass, and whether the
+    /// field of four voxels goes on the lanes; `None` where the block goes to
+    /// the closure instead. Where there is no switch, the lanes, the arm the
+    /// engine fills with; where there is one, for the benchmarks and the
+    /// tests, the arm it holds.
+    #[inline]
+    pub(super) fn engine_arm() -> Option<bool> {
+        #[cfg(not(any(test, feature = "fjord-fill-arms")))]
+        {
+            Some(true)
+        }
+        #[cfg(any(test, feature = "fjord-fill-arms"))]
+        {
+            FillArm::picked().map(|arm| arm == FillArm::Lanes)
+        }
+    }
+
+    /// What the columns of one block share: where their voxels are and what
+    /// crosses them.
+    struct BlockFill<'a> {
+        /// The bottom of the block and the step between two voxels of a column.
+        bottom: f32,
+        step: f32,
+        /// The heights of the voxels of each whole group of four up a column.
+        heights: &'a [f32x4],
+        /// The passages crossing the block.
+        cuts: &'a [Passage],
+        /// Whether the field of four voxels goes on lanes, where the column is
+        /// finite.
+        lanes: bool,
+    }
+
+    /// The heights of the voxels of each whole group of four up a column that
+    /// starts at `bottom` and steps by `step`: four lanes a group, each lane the
+    /// closure's expression for that voxel.
+    fn group_heights(bottom: f32, step: f32, groups: usize) -> Vec<f32x4> {
+        (0..groups)
+            .map(|j| f32x4::from(std::array::from_fn(|k| bottom + step * (4 * j + k) as f32)))
+            .collect()
+    }
+
+    impl Fjord {
+        /// The column pass of `FillArm::Scalar` and `FillArm::Lanes`: the SDF
+        /// channel materialized and lent as the typed slice of its depth, by
+        /// [`fill_typed`](Self::fill_typed). Returns false at a depth that slice
+        /// does not take, `Bit8` and `Bit64`, and the block keeps the closure.
+        pub(super) fn fill_by_column(
+            &self,
+            buffer: &mut VoxelBuffer,
+            origin: Vector3i,
+            lod: u32,
+            cuts: &[Passage],
+            lanes: bool,
+        ) -> bool {
+            // A buffer with no voxel in it has nothing to write.
+            let size = buffer.size();
+            if size.x <= 0 || size.y <= 0 || size.z <= 0 {
+                return true;
+            }
+            match buffer.channel_depth(SDF) {
+                ChannelDepth::Bit16 => self.fill_typed::<u16>(buffer, origin, lod, cuts, lanes),
+                ChannelDepth::Bit32 => self.fill_typed::<u32>(buffer, origin, lod, cuts, lanes),
+                ChannelDepth::Bit8 | ChannelDepth::Bit64 => false,
+            }
+        }
+
+        /// Materializes the SDF channel of `buffer` and hands it, as `&mut [T]`,
+        /// to [`fill_columns`](Self::fill_columns); false when the channel is not
+        /// stored in words of `T`.
+        fn fill_typed<T: SdfWord>(
+            &self,
+            buffer: &mut VoxelBuffer,
+            origin: Vector3i,
+            lod: u32,
+            cuts: &[Passage],
+            lanes: bool,
+        ) -> bool {
+            let size = buffer.size();
+            let step = (1_u32 << lod.min(30)) as f32;
+            let bottom = origin.y as f32;
+            let heights = group_heights(bottom, step, size.y as usize / 4);
+            let block = BlockFill {
+                bottom,
+                step,
+                heights: &heights,
+                cuts,
+                lanes,
+            };
+            buffer.decompress_channel(SDF);
+            let Some(data) = buffer.channel_typed_slice_mut::<T>(SDF) else {
+                return false;
+            };
+            self.fill_columns(data, size, origin, &block);
+            true
+        }
+
+        /// Writes the SDF of a block into `data`, the SDF channel in the order of
+        /// the buffer, where a column is one run of `size.y` voxels: a row at a
+        /// time, its columns taken four at a time where the closure takes them,
+        /// each then written down its run by [`fill_run`](Self::fill_run).
+        fn fill_columns<T: SdfWord>(
+            &self,
+            data: &mut [T],
+            size: Vector3i,
+            origin: Vector3i,
+            block: &BlockFill<'_>,
+        ) {
+            let (height, width) = (size.y as usize, size.x as usize);
+            let row = height * width;
+            let world_x = origin.x as f32;
+            for z in 0..size.z as usize {
+                let world_z = origin.z as f32 + block.step * z as f32;
+                // The four columns of a group are `4 * height` voxels side by
+                // side; the group a row ends within holds fewer, and the columns
+                // past its end are not written.
+                for (group, chunk) in data[z * row..][..row].chunks_mut(4 * height).enumerate() {
+                    let first = 4 * group;
+                    let xs = [0, 1, 2, 3].map(|k| world_x + block.step * (first + k) as f32);
+                    let columns = self.column_4(xs, [world_z; 4]);
+                    for (k, run) in chunk.chunks_mut(height).enumerate() {
+                        let at = [world_x + block.step * (first + k) as f32, world_z];
+                        self.fill_run(&columns[k], run, at, block);
+                    }
+                }
+            }
+        }
+
+        /// Writes one column of a block down `run`, its voxels in the order of
+        /// the buffer. Each whole group of four goes on the lanes when the block
+        /// asks for them and the column is finite; every other voxel is written
+        /// one at a time, through the operations the closure goes through.
+        #[inline]
+        fn fill_run<T: SdfWord>(
+            &self,
+            column: &Column,
+            run: &mut [T],
+            at: [f32; 2],
+            block: &BlockFill<'_>,
+        ) {
+            let mut on_lanes = 0;
+            if block.lanes && is_finite(column) {
+                let groups = run.chunks_exact_mut(4).zip(block.heights);
+                let count = groups.len();
+                for (group, y) in groups {
+                    let value = sdf_4(column, *y);
+                    let raw = if block.cuts.is_empty() {
+                        T::raw_4(value)
+                    } else {
+                        // A block a passage crosses keeps the passages and the
+                        // quantization of the closure, a voxel at a time, on the
+                        // field the lanes made.
+                        let value = value.to_array();
+                        let heights = y.to_array();
+                        std::array::from_fn(|k| {
+                            T::raw(self.excavate(value[k], [at[0], heights[k], at[1]], block.cuts))
+                        })
+                    };
+                    group.copy_from_slice(&raw);
+                }
+                on_lanes = 4 * count;
+            }
+            // The voxels past the last group of four, and every one of a column
+            // the lanes did not take.
+            for (y, slot) in run.iter_mut().enumerate().skip(on_lanes) {
+                *slot = self.voxel(column, block.bottom + block.step * y as f32, at, block.cuts);
+            }
+        }
+
+        /// The raw voxel of the column at the world height `y`, as the closure
+        /// writes it: the column's field, the passages crossing the block folded
+        /// into it, quantized.
+        #[inline]
+        fn voxel<T: SdfWord>(&self, column: &Column, y: f32, at: [f32; 2], cuts: &[Passage]) -> T {
+            let original = column.sdf(y);
+            let value = if cuts.is_empty() {
+                original
+            } else {
+                self.excavate(original, [at[0], y, at[1]], cuts)
+            };
+            T::raw(value)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_column_that_is_not_finite_is_written_by_the_scalar_alone() {
+            // The lanes of the column pass take a column that is finite: with a
+            // NaN in its floor, its ceiling or its wall their field is not the
+            // closure's (a NaN on the first two, another number on the third).
+            // Such a column `fill_run` writes a voxel at a time, through the
+            // operations the closure goes through.
+            let map = Fjord::new(731);
+            let Column {
+                height,
+                floor,
+                ceiling,
+                wall,
+            } = map.column(-72.0, -59.0);
+            let good = [height, floor, ceiling, wall];
+            let column_of = |[height, floor, ceiling, wall]: [f32; 4]| Column {
+                height,
+                floor,
+                ceiling,
+                wall,
+            };
+            assert!(is_finite(&column_of(good)));
+            let (bottom, step, at) = (-18.0, 1.0, [-72.0, -59.0]);
+            // A height that leaves one group of four and two voxels past it.
+            const RUN: usize = 6;
+            let heights = group_heights(bottom, step, RUN / 4);
+            let run_on = |column: &Column, lanes: bool| {
+                let block = BlockFill {
+                    bottom,
+                    step,
+                    heights: &heights,
+                    cuts: &[],
+                    lanes,
+                };
+                let mut run = [0u16; RUN];
+                map.fill_run(column, &mut run, at, &block);
+                run
+            };
+            let numbers = ["height", "floor", "ceiling", "wall"];
+            for (number, name) in numbers.iter().enumerate() {
+                let mut with_nan = good;
+                with_nan[number] = f32::NAN;
+                let with_nan = column_of(with_nan);
+                assert!(!is_finite(&with_nan));
+                let scalar = run_on(&with_nan, false);
+                assert_eq!(
+                    run_on(&with_nan, true),
+                    scalar,
+                    "a NaN {name} on the lanes is not what it is a voxel at a time"
+                );
+                for (y, raw) in scalar.iter().enumerate() {
+                    let expected = real_to_raw_voxel(
+                        with_nan.sdf(bottom + step * y as f32),
+                        ChannelDepth::Bit16,
+                    );
+                    assert_eq!(*raw, expected as u16, "a NaN {name}, voxel {y}");
+                }
+            }
+            // So the lanes alone could not have written three of the four: at
+            // the heights of the first group their field is other bits than the
+            // closure's.
+            for number in 1..4 {
+                let mut with_nan = good;
+                with_nan[number] = f32::NAN;
+                let with_nan = column_of(with_nan);
+                let closure = heights[0].to_array().map(|y| with_nan.sdf(y).to_bits());
+                assert_ne!(
+                    sdf_4(&with_nan, heights[0]).to_array().map(f32::to_bits),
+                    closure,
+                    "a NaN {}: the lanes give the closure's field",
+                    numbers[number]
+                );
+            }
+            // A column that is finite goes on the lanes, to the scalar's bits.
+            let good = column_of(good);
+            let scalar = run_on(&good, false);
+            assert_eq!(run_on(&good, true), scalar);
+            for (y, raw) in scalar.iter().enumerate() {
+                assert_eq!(
+                    *raw,
+                    real_to_raw_voxel(good.sdf(bottom + step * y as f32), ChannelDepth::Bit16)
+                        as u16
+                );
+            }
+        }
+    }
+}
+
+/// The benchmarks' handle on the arm `Fjord::generate_block` fills a block
+/// with, under the feature the crate's dev-dependency on itself turns on: no
+/// plain build of the crate or of a dependent has it.
+#[cfg(feature = "fjord-fill-arms")]
+#[doc(hidden)]
+pub use column_pass::{set_fill_arm, FillArm};
 
 impl VoxelGenerator for Fjord {
     fn generate_single(&self, p: Vector3i, channel: usize) -> VoxelSingleValue {
@@ -506,42 +991,28 @@ impl VoxelGenerator for Fjord {
             .copied()
             .collect();
         let depth = input.buffer.channel_depth(SDF);
-        // The four columns of the row from the one the current group began
-        // at on, taken when the row reaches that column.
-        let mut group: [Column; 4] = Default::default();
-        for z in 0..size.z {
-            let world_z = origin.z as f32 + step * z as f32;
-            input.buffer.read_write_area(
-                Vector3i::new(0, 0, z),
-                Vector3i::new(size.x, size.y, z + 1),
-                SDF,
-                |p, _| {
-                    // The first voxel of a group is where its four columns are
-                    // taken, each where the column on its own is taken; the
-                    // columns past the last group of four are the lanes of a
-                    // group the block ends within.
-                    if p.y == 0 && p.x % 4 == 0 {
-                        let xs = [0, 1, 2, 3].map(|k| origin.x as f32 + step * (p.x + k) as f32);
-                        group = self.column_4(xs, [world_z; 4]);
-                    }
-                    let y = bottom + step * p.y as f32;
-                    let original = group[(p.x % 4) as usize].sdf(y);
-                    let value = if cuts.is_empty() {
-                        original
-                    } else {
-                        self.excavate(original, [lo[0] + step * p.x as f32, y, world_z], &cuts)
-                    };
-                    real_to_raw_voxel(value, depth)
-                },
-            );
+        let VoxelQueryData {
+            buffer,
+            origin_in_voxels: origin,
+            lod,
+        } = input;
+        // The engine fills with the column pass on the lanes. Where the switch
+        // is compiled, for the benchmarks and the tests, the arm it holds goes
+        // instead. The block goes to the closure where that is the arm, and at
+        // a depth the column pass does not write, `Bit8` and `Bit64`.
+        let by_column = column_pass::engine_arm()
+            .is_some_and(|lanes| self.fill_by_column(buffer, origin, lod, &cuts, lanes));
+        if !by_column {
+            self.fill_by_voxel(buffer, origin, lod, &cuts, depth);
         }
-        input.buffer.compress_uniform_channels();
+        buffer.compress_uniform_channels();
         GenResult::default()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::column_pass::{set_fill_arm, FillArm};
     use super::*;
     use crate::generators::noise::set_noise_lanes;
     use crate::storage::{ChannelDepth, Compression, VoxelBuffer};
@@ -866,5 +1337,251 @@ mod tests {
                 (y as f32).signum()
             );
         }
+    }
+
+    /// Puts the arm back as it was when it goes out of scope.
+    struct ArmAsItWas(FillArm);
+
+    impl Drop for ArmAsItWas {
+        fn drop(&mut self) {
+            set_fill_arm(self.0);
+        }
+    }
+
+    /// The arms an oracle runs.
+    const ARMS: [FillArm; 3] = [FillArm::Closure, FillArm::Scalar, FillArm::Lanes];
+
+    /// How a report names them, and the sample of a voxel on its own.
+    const NAMED: [&str; 4] = [
+        "the closure",
+        "the scalar column pass",
+        "the lane column pass",
+        "the single sample",
+    ];
+
+    /// The pairs the fills of a block are held to: each two of the arms,
+    /// then each arm and the single sample.
+    const PAIRS: [[usize; 2]; 6] = [[0, 1], [0, 2], [1, 2], [0, 3], [1, 3], [2, 3]];
+
+    /// The depths the SDF of a block is stored at in a terrain.
+    const DEPTHS: [ChannelDepth; 2] = [ChannelDepth::Bit16, ChannelDepth::Bit32];
+
+    /// The raw SDF voxel of every position of the block `map` fills on `arm`,
+    /// in the order the buffer holds them.
+    fn block_on_arm(
+        map: &Fjord,
+        arm: FillArm,
+        size: Vector3i,
+        origin: Vector3i,
+        lod: u32,
+        depth: ChannelDepth,
+    ) -> Vec<u64> {
+        set_fill_arm(arm);
+        let mut block = VoxelBuffer::with_size(size);
+        block.set_channel_depth(SDF, depth);
+        map.generate_block(VoxelQueryData {
+            buffer: &mut block,
+            origin_in_voxels: origin,
+            lod,
+        });
+        let mut voxels = Vec::with_capacity(size.volume_u64() as usize);
+        for z in 0..size.z {
+            for x in 0..size.x {
+                for y in 0..size.y {
+                    voxels.push(block.get_voxel(x, y, z, SDF));
+                }
+            }
+        }
+        voxels
+    }
+
+    /// The world positions of the voxels of a block, in the order of the
+    /// buffer.
+    fn positions_of(size: Vector3i, origin: Vector3i, lod: u32) -> Vec<Vector3i> {
+        let mut positions = Vec::with_capacity(size.volume_u64() as usize);
+        for z in 0..size.z {
+            for x in 0..size.x {
+                for y in 0..size.y {
+                    positions.push(origin + Vector3i::new(x << lod, y << lod, z << lod));
+                }
+            }
+        }
+        positions
+    }
+
+    /// What an oracle counted, and the first voxel at which two fills of a
+    /// block differed.
+    #[derive(Default)]
+    struct Tally {
+        blocks: usize,
+        voxels: usize,
+        /// The blocks a passage crosses.
+        crossed: usize,
+        /// The voxels that differ, a count for each of [`PAIRS`].
+        different: [usize; PAIRS.len()],
+        first: Option<String>,
+    }
+
+    impl Tally {
+        /// Counts a voxel at which the fills `PAIRS[what]` differ.
+        fn differ(
+            &mut self,
+            what: usize,
+            block: (ChannelDepth, u32, Vector3i, Vector3i),
+            p: Vector3i,
+            got: u64,
+            other: u64,
+        ) {
+            self.different[what] += 1;
+            if self.first.is_some() {
+                return;
+            }
+            let (depth, lod, size, origin) = block;
+            let [a, b] = PAIRS[what];
+            self.first = Some(format!(
+                "{} against {} at {depth:?}, lod {lod}, size {size:?}, origin {origin:?}: \
+                 voxel {p:?} is {got} where the other gives {other}",
+                NAMED[a], NAMED[b]
+            ));
+        }
+    }
+
+    /// Fills one block on the three arms at both depths and counts every
+    /// voxel at which two of the fills, or a fill and the single sample of
+    /// its position, differ.
+    fn check_block(tally: &mut Tally, map: &Fjord, size: Vector3i, origin: Vector3i, lod: u32) {
+        let filled: [[Vec<u64>; 3]; 2] =
+            DEPTHS.map(|depth| ARMS.map(|arm| block_on_arm(map, arm, size, origin, lod, depth)));
+        let positions = positions_of(size, origin, lod);
+        tally.blocks += 1;
+        tally.voxels += positions.len();
+        for (d, depth) in DEPTHS.iter().enumerate() {
+            let block = (*depth, lod, size, origin);
+            // What the column on its own gives: its field, the passages, and
+            // `real_to_raw_voxel`. The fourth fill of every pair below.
+            let single: Vec<u64> = positions
+                .iter()
+                .map(|&p| real_to_raw_voxel(map.generate_single(p, SDF).as_real(), *depth))
+                .collect();
+            let fills: [&[u64]; 4] = [&filled[d][0], &filled[d][1], &filled[d][2], &single];
+            for (what, [a, b]) in PAIRS.into_iter().enumerate() {
+                for (i, (&got, &other)) in fills[a].iter().zip(fills[b]).enumerate() {
+                    if got != other {
+                        tally.differ(what, block, positions[i], got, other);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether a passage changes a block: the block the map with the
+    /// passages gives is not the block the map without them gives.
+    fn crossed_by_a_passage(
+        mined: &Fjord,
+        plain: &Fjord,
+        size: Vector3i,
+        origin: Vector3i,
+        lod: u32,
+    ) -> bool {
+        block_on_arm(
+            mined,
+            FillArm::Closure,
+            size,
+            origin,
+            lod,
+            ChannelDepth::Bit32,
+        ) != block_on_arm(
+            plain,
+            FillArm::Closure,
+            size,
+            origin,
+            lod,
+            ChannelDepth::Bit32,
+        )
+    }
+
+    #[test]
+    fn column_lanes_give_the_closure_bits() {
+        // The three arms of a block — the closure the buffer calls a voxel,
+        // the column pass a voxel at a time and the column pass on lanes —
+        // give the same raw voxel at every position, each two of them, and
+        // what a voxel on its own gives through `real_to_raw_voxel`
+        // (`generate_single`): at Bit16 and Bit32, over seeds, LOD 0 to 3,
+        // the block of 16³ about the cove, over the passages and far from
+        // it, and the odd shapes of the file (widths that leave none and one
+        // to three columns past the last group of four, heights that leave
+        // one to three voxels past the last group of four), with a passage
+        // crossing the block and without.
+        let _restore = ArmAsItWas(set_fill_arm(FillArm::Closure));
+        // The passages of
+        // `separate_passages_preserve_the_shelf_and_match_block_samples`.
+        let cuts = [
+            [-83., -16., -59.],
+            [-61., -16., -59.],
+            [3.5, 5., 0.6],
+            [-72., -6., -77.],
+            [-72., -6., -42.],
+            [3., 5., 0.5],
+        ];
+        let cube = Vector3i::splat(16);
+        // The block of a terrain about the starting cove, where the house
+        // pad, the inlet and the mouth of the gallery are, and far from it.
+        let cubes = [
+            Vector3i::new(0, -8, 0),
+            Vector3i::new(-48, 8, -48),
+            Vector3i::new(4096, -8, 3000),
+        ];
+        // The same about the passages.
+        let mined_cubes = [
+            Vector3i::new(-96, -18, -70),
+            Vector3i::new(-80, -18, -70),
+            Vector3i::new(-72, -8, -64),
+        ];
+        // The odd shapes of
+        // `blocks_are_the_single_samples_on_every_width_and_lod` and of
+        // `aligned_samples_match_across_lods_and_block_edges`.
+        let odds: Vec<Vector3i> = (1..=9)
+            .map(|width| Vector3i::new(width, 6, 3))
+            .chain([Vector3i::new(9, 17, 7)])
+            .collect();
+        let odd_origins = [
+            Vector3i::new(-37, -2, -11),
+            Vector3i::new(84, 3, -2),
+            Vector3i::new(1000, -8, 1000),
+        ];
+        let mut tally = Tally::default();
+        for seed in [731, 0, -1808] {
+            let plain = Fjord::new(seed);
+            let mined = Fjord::with_passages(seed, &cuts).unwrap();
+            for lod in 0..=3 {
+                for origin in cubes {
+                    check_block(&mut tally, &plain, cube, origin, lod);
+                }
+                for origin in mined_cubes {
+                    tally.crossed +=
+                        usize::from(crossed_by_a_passage(&mined, &plain, cube, origin, lod));
+                    check_block(&mut tally, &mined, cube, origin, lod);
+                }
+                for size in &odds {
+                    for origin in odd_origins {
+                        check_block(&mut tally, &plain, *size, origin, lod);
+                        tally.crossed +=
+                            usize::from(crossed_by_a_passage(&mined, &plain, *size, origin, lod));
+                        check_block(&mut tally, &mined, *size, origin, lod);
+                    }
+                }
+            }
+        }
+        println!(
+            "{} blocks, {} voxels on three arms, {} crossed by a passage",
+            tally.blocks, tally.voxels, tally.crossed
+        );
+        assert!(tally.crossed > 0, "no block is crossed by a passage");
+        assert_eq!(
+            tally.different,
+            [0; PAIRS.len()],
+            "the first voxel two fills differ at: {}",
+            tally.first.unwrap_or_default()
+        );
     }
 }

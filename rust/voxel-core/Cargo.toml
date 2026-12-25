@@ -62,6 +62,12 @@ twox-hash = { version = "2.1", default-features = false, features = ["std", "xxh
 [dev-dependencies]
 # Criterion is used only by benches; declared here so `cargo bench` resolves it.
 criterion = "0.5"
+# The crate itself, with the feature that lends the benchmarks the switch of
+# the arm the fjord of the demo fills a block with (`generators/fjord.rs`). The
+# features a dev-dependency asks for are not in a plain build, the library or
+# a dependent's library: they are on only where the tests, the benches and the
+# examples of the workspace are built.
+voxel-core = { path = ".", features = ["fjord-fill-arms"] }
 
 [features]
 default = []
@@ -73,6 +79,13 @@ alloc-counters = []
 # Off by default to keep the runtime dependency tree pure-Rust (Android/WASM).
 # When disabled, ZSTD streams parse but return `Unsupported` on de/compress.
 zstd = ["dep:zstd"]
+# Lends the benchmarks `set_fill_arm`, the switch of the arm `Fjord::generate_block`
+# fills a block with: the column pass on the lanes, with which the engine
+# fills, the same a voxel at a time, or the closure the buffer calls a voxel
+# (`generators/fjord.rs`). The column pass itself is in every build. Not a
+# default feature: the dev-dependency on the crate itself turns it on for the
+# benches, and no plain build of the crate or of a dependent has the switch.
+fjord-fill-arms = []
 
 # `cargo bench` entry point. `harness = false` lets criterion provide main().
 [[bench]]

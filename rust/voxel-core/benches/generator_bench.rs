@@ -8,15 +8,26 @@
 //!   on the fjord of the demo.
 //!
 //! Two groups:
-//! - `generators` — one thread filling a block of 16³ voxels.
+//! - `generators` — one thread filling a block of 16³ voxels. The fjord has
+//!   three ids in the one binary, one for each way it has of writing a block
+//!   (`FillArm`, lent to this bench by the `fjord-fill-arms` feature, which
+//!   the crate's dev-dependency on itself turns on): `fjord_16` the closure
+//!   the buffer calls a voxel, with which the engine filled before;
+//!   `fjord_16_scalar` the columns of a row taken before the row is written, a
+//!   voxel at a time through the typed slice; `fjord_16_lanes` the same with
+//!   the SDF of four voxels on four lanes, with which the engine fills. The
+//!   three give the same block, which the setup holds them to before it times
+//!   any of them, and the arm is what it was when the bench is over.
 //! - `generators/parts` — the noise of a block apart, by the crate's API on
 //!   the positions the generator samples: the share of the noise in a block is
 //!   this over the block.
 
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{
+    criterion_group, criterion_main, measurement::WallTime, BenchmarkGroup, Criterion, Throughput,
+};
 use fastnoise_lite::FastNoiseLite;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
-use voxel_core::generators::fjord::Fjord;
+use voxel_core::generators::fjord::{set_fill_arm, FillArm, Fjord};
 use voxel_core::generators::simple::{Noise, NoiseConfig};
 use voxel_core::math::Vector3i;
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelBuffer, VoxelFormat};
@@ -52,6 +63,46 @@ fn fill_block(generator: &dyn VoxelGenerator, origin: Vector3i) -> (u64, bool) {
     (buffer.get_voxel(0, 0, 0, channel), !result.max_lod_hint)
 }
 
+/// The SDF channel of the block the fjord fills at `origin` on `arm`, as the
+/// bytes the buffer holds: what the arms are held equal by.
+fn sdf_channel(fjord: &Fjord, origin: Vector3i, arm: FillArm) -> Vec<u8> {
+    set_fill_arm(arm);
+    let mut buffer = block();
+    fjord.generate_block(VoxelQueryData {
+        buffer: &mut buffer,
+        origin_in_voxels: origin,
+        lod: 0,
+    });
+    buffer
+        .channel_bytes_in_full(ChannelId::Sdf.index())
+        .into_owned()
+}
+
+/// Times `generator` filling the block at `origin` under `name`. The setup
+/// makes sure the block is sampled; the body fills it and returns a voxel of
+/// it, so that the work is not left out.
+fn bench_fill(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    generator: &dyn VoxelGenerator,
+    origin: Vector3i,
+) {
+    // A block filled without a sample would time nothing.
+    let (voxel, sampled) = fill_block(generator, origin);
+    assert!(
+        sampled,
+        "{name}: the block is filled without a sample, nothing is timed"
+    );
+    assert_ne!(
+        voxel,
+        fill_block(generator, origin + Vector3i::new(SIZE, 0, 0)).0,
+        "{name}: two blocks give the same voxel: nothing is sampled"
+    );
+    group.bench_function(name, |b| {
+        b.iter(|| std::hint::black_box(fill_block(generator, origin).0));
+    });
+}
+
 fn bench_generators(c: &mut Criterion) {
     // The simple noise with the library's defaults, which the C++ generator
     // starts from too: 3D OpenSimplex2, and a slab that starts at -100 and is
@@ -61,32 +112,46 @@ fn bench_generators(c: &mut Criterion) {
         frequency: Some(0.01),
         ..NoiseConfig::default()
     });
-    // The fjord of the demo, at the origin its starting cove is around.
+    // The fjord of the demo, at the origin its starting cove is around, on
+    // each of its three arms. The lanes are the engine's; the closure and the
+    // scalar column pass are there for the benchmarks, to time the lanes
+    // against.
     let fjord = Fjord::new(FJORD_SEED);
-    let generators: [(&str, Vector3i, &dyn VoxelGenerator); 2] = [
-        ("simple_noise_16", Vector3i::new(1000, -8, 1000), &noise),
-        ("fjord_16", Vector3i::new(0, -8, 0), &fjord),
+    let fjord_origin = Vector3i::new(0, -8, 0);
+    let arms: [(&str, FillArm); 3] = [
+        ("fjord_16", FillArm::Closure),
+        ("fjord_16_scalar", FillArm::Scalar),
+        ("fjord_16_lanes", FillArm::Lanes),
     ];
+    // What the arm was before this bench set one. Taken before anything sets
+    // one: the check below leaves the last arm of the array set, so taking it
+    // after would hand that arm back as what to return to.
+    let previous = set_fill_arm(FillArm::Closure);
+    // The arms fill the same block, or their times compare nothing.
+    let closure = sdf_channel(&fjord, fjord_origin, FillArm::Closure);
+    for (_, arm) in arms {
+        assert_eq!(
+            sdf_channel(&fjord, fjord_origin, arm),
+            closure,
+            "{arm:?}: not the block the closure fills"
+        );
+    }
 
     let mut group = c.benchmark_group("generators");
     group.throughput(Throughput::Elements(1));
-    for (name, origin, generator) in generators {
-        // The setup has to sample: a block filled without a sample would time
-        // nothing.
-        let (voxel, sampled) = fill_block(generator, origin);
-        assert!(
-            sampled,
-            "{name}: the block is filled without a sample, nothing is timed"
-        );
-        assert_ne!(
-            voxel,
-            fill_block(generator, origin + Vector3i::new(SIZE, 0, 0)).0,
-            "{name}: two blocks give the same voxel: nothing is sampled"
-        );
-        group.bench_function(name, |b| {
-            b.iter(|| std::hint::black_box(fill_block(generator, origin).0));
-        });
+    bench_fill(
+        &mut group,
+        "simple_noise_16",
+        &noise,
+        Vector3i::new(1000, -8, 1000),
+    );
+    for (name, arm) in arms {
+        set_fill_arm(arm);
+        bench_fill(&mut group, name, &fjord, fjord_origin);
     }
+    // The arm a later bench finds is the one the engine fills with, not the
+    // last one timed here.
+    set_fill_arm(previous);
     group.finish();
 }
 

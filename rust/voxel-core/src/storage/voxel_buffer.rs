@@ -1515,6 +1515,45 @@ impl VoxelBuffer {
         }
     }
 
+    /// The mutable twin of [`channel_typed_slice`](Self::channel_typed_slice):
+    /// a zero-copy typed view of a materialized channel's backing store to
+    /// write voxels through, when `T` matches the channel's bit depth. Like
+    /// it, answers `None` when the channel is uniform (no backing array) or
+    /// the depth does not match `size_of::<T>()`, and does not materialize a
+    /// channel: a caller that means to overwrite every voxel calls
+    /// [`decompress_channel`](Self::decompress_channel) first, and one that
+    /// gets `None` takes its slower path.
+    ///
+    /// Its one writer is the column pass of the fjord
+    /// (`generators::fjord::column_pass`), with which the engine fills a block.
+    #[inline]
+    pub(crate) fn channel_typed_slice_mut<T: bytemuck::Pod>(
+        &mut self,
+        channel_index: usize,
+    ) -> Option<&mut [T]> {
+        let ch = &mut self.channels[channel_index];
+        if ch.compression != Compression::None {
+            return None;
+        }
+        match &mut ch.data {
+            ChannelData::U8(v) if std::mem::size_of::<T>() == 1 => {
+                bytemuck::try_cast_slice_mut(v).ok()
+            }
+            ChannelData::U16(v) if std::mem::size_of::<T>() == 2 => {
+                bytemuck::try_cast_slice_mut(v).ok()
+            }
+            ChannelData::U32(v) if std::mem::size_of::<T>() == 4 => {
+                bytemuck::try_cast_slice_mut(v).ok()
+            }
+            ChannelData::U64(v) if std::mem::size_of::<T>() == 8 => {
+                bytemuck::try_cast_slice_mut(v).ok()
+            }
+            // Uniform channel (empty backing array) or depth mismatch: no
+            // typed view for this `T`.
+            _ => None,
+        }
+    }
+
     /// Copy an entire channel from `other`. Matches `copy_channel_from`.
     pub fn copy_channel_from(&mut self, other: &VoxelBuffer, channel_index: usize) {
         assert_eq!(
@@ -2672,6 +2711,62 @@ mod tests {
         assert!(vb
             .channel_typed_slice::<f32>(ChannelId::Sdf.index())
             .is_none());
+    }
+
+    #[test]
+    fn channel_typed_slice_mut_lends_the_voxels_it_writes() {
+        // A materialized 16-bit SDF channel of a 2x4x3 buffer: the run of the
+        // column (1, y, 1) is four contiguous `u16`, written in one go and
+        // read back voxel by voxel through the channel; the voxels around
+        // the run keep the default the channel was materialized with.
+        let sdf = ChannelId::Sdf.index();
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(2, 4, 3));
+        vb.set_voxel_f(1.0, 0, 0, 0, sdf);
+        let first = voxel_index(vb.size(), 1, 0, 1);
+        let run: &mut [u16] = vb
+            .channel_typed_slice_mut::<u16>(sdf)
+            .expect("materialized 16-bit channel must cast");
+        assert_eq!(run.len(), 24);
+        run[first..first + 4].copy_from_slice(&[1, 2, 3, 4]);
+        assert_eq!(vb.get_voxel(1, 0, 1, sdf), 1);
+        assert_eq!(vb.get_voxel(1, 3, 1, sdf), 4);
+        let untouched = get_default_sdf_raw_value(ChannelDepth::Bit16);
+        assert_eq!(vb.get_voxel(0, 3, 1, sdf), untouched);
+        assert_eq!(vb.get_voxel(0, 0, 2, sdf), untouched);
+        // The read-only twin lends the same voxels, with the writes in them.
+        let read: &[u16] = vb
+            .channel_typed_slice::<u16>(sdf)
+            .expect("materialized 16-bit channel must cast");
+        assert_eq!(&read[first..first + 4], &[1, 2, 3, 4]);
+        // At the width of an `f32`, the same view is the bits of the SDF.
+        vb.set_channel_depth(sdf, ChannelDepth::Bit32);
+        vb.set_voxel_f(-0.5, 0, 0, 0, sdf);
+        let words: &mut [u32] = vb
+            .channel_typed_slice_mut::<u32>(sdf)
+            .expect("materialized 32-bit channel must cast");
+        words[23] = f32::to_bits(2.5);
+        assert_eq!(vb.get_voxel_f(1, 3, 2, sdf), 2.5);
+        let read: &[f32] = vb
+            .channel_typed_slice::<f32>(sdf)
+            .expect("materialized 32-bit channel must cast");
+        assert_eq!(read[23], 2.5);
+    }
+
+    #[test]
+    fn channel_typed_slice_mut_none_for_uniform_or_wrong_depth() {
+        let sdf = ChannelId::Sdf.index();
+        let mut vb = VoxelBuffer::with_size(Vector3i::new(2, 2, 2));
+        // Uniform by default: nothing to lend, and it stays uniform.
+        assert!(vb.channel_typed_slice_mut::<u16>(sdf).is_none());
+        assert_eq!(vb.channel_compression(sdf), Compression::Uniform);
+        // Materialized, but asked for another width.
+        vb.set_voxel_f(1.0, 0, 0, 0, sdf);
+        assert!(vb.channel_typed_slice_mut::<u32>(sdf).is_none());
+        assert!(vb.channel_typed_slice_mut::<f32>(sdf).is_none());
+        // An empty buffer never materializes, so it never lends a slice.
+        let mut empty = VoxelBuffer::new(Allocator::Default);
+        empty.decompress_channel(sdf);
+        assert!(empty.channel_typed_slice_mut::<u16>(sdf).is_none());
     }
 
     #[test]

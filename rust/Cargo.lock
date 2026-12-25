@@ -1223,6 +1223,7 @@ dependencies = [
  "serde",
  "serde_json",
  "twox-hash",
+ "voxel-core",
  "wide 0.7.33",
  "zstd",
 ]
