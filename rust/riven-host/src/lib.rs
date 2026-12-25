@@ -38,7 +38,15 @@ pub(crate) enum World {
     Mine(Box<Gallery>),
 }
 
+#[derive(PartialEq, Clone, Copy)]
+enum Streaming {
+    Original,
+    Sync,
+    Prefetch,
+}
+
 struct Host {
+    streaming: Streaming,
     gpu: Option<Renderer>,
     frame: u32,
     world: World,
@@ -57,12 +65,23 @@ struct Host {
 
 impl Host {
     fn new(root: &Path, mode: &str) -> Result<Self> {
+        let streaming = match mode {
+            "mine" | "ahead" | "ahead-time" | "ahead-resume" => Streaming::Prefetch,
+            "mine-sync" | "sync" | "sync-time" | "sync-resume" => Streaming::Sync,
+            _ => Streaming::Original,
+        };
         let (mode, folder) = match mode {
             "play" => (Mode::Play, "play"),
             "record" => (Mode::Record, "record"),
             "resume" => (Mode::Resume, "record"),
             "time" => (Mode::Time, "time"),
-            "mine" => (Mode::Play, "mine"),
+            "mine" | "mine-sync" => (Mode::Play, "mine"),
+            "ahead" => (Mode::Record, "ahead"),
+            "ahead-resume" => (Mode::Resume, "ahead"),
+            "ahead-time" => (Mode::Time, "ahead-time"),
+            "sync" => (Mode::Record, "sync"),
+            "sync-resume" => (Mode::Resume, "sync"),
+            "sync-time" => (Mode::Time, "sync-time"),
             "mine-record" => (Mode::Record, "stream"),
             "mine-resume" => (Mode::Resume, "stream"),
             "mine-time" => (Mode::Time, "stream-time"),
@@ -115,6 +134,7 @@ impl Host {
             )
         };
         Ok(Self {
+            streaming,
             gpu: None,
             world,
             trace: String::new(),
@@ -255,13 +275,16 @@ impl Host {
                         **m = Gallery::open(&self.dir, false, true)?;
                         gpu.clear_chunks();
                     }
-                    m.replay(i, &self.dir, record)?;
+                    m.replay(i, &self.dir, record, self.streaming != Streaming::Original)?;
+                }
+                if self.streaming == Streaming::Prefetch {
+                    m.prepare()?;
                 }
                 let changed = m.changed;
                 gpu.sync_chunks(m)?;
                 if self.mode != Mode::Play {
                     self.trace.push_str(&format!(
-                        "{i},{},{},{changed},{},{},{},{}\n",
+                        "{i},{},{},{changed},{},{},{},{}",
                         m.tick(),
                         m.resident,
                         m.rebuilt,
@@ -269,6 +292,19 @@ impl Host {
                         gpu.page_bytes(),
                         start.elapsed().as_nanos()
                     ));
+                    if self.streaming != Streaming::Original {
+                        let stats = &m.ahead;
+                        self.trace.push_str(&format!(
+                            ",{},{},{},{},{},{}",
+                            stats.submitted,
+                            stats.accepted,
+                            stats.rejected,
+                            gpu.reused,
+                            gpu.staged_bytes(),
+                            if record { m.fingerprint() } else { 0 }
+                        ));
+                    }
+                    self.trace.push('\n');
                 }
                 (
                     scene::deep_view(m, i, self.mode == Mode::Play),
@@ -333,6 +369,7 @@ impl ApplicationHandler for Host {
             return;
         }
         let attrs = Window::default_attributes()
+            .with_visible(!self.offscreen)
             .with_title(if matches!(self.world, World::Mine(_)) {
                 "Rivenfjord  /  Deep Shift  •  W and S to travel  •  Space to cut  •  R to reload"
             } else {

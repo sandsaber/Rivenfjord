@@ -80,7 +80,7 @@ fn mesh(buffer: &VoxelBuffer) -> io::Result<CubesArrays> {
     )
 }
 
-pub(crate) fn palette_mesh(buffer: &VoxelBuffer, colors: &[u32]) -> io::Result<CubesArrays> {
+pub(crate) fn palette_mesher(colors: &[u32]) -> CubesMesher {
     let mut palette = ColorPalette::default();
     for (i, &c) in colors.iter().enumerate() {
         palette.set_color8(
@@ -88,11 +88,19 @@ pub(crate) fn palette_mesh(buffer: &VoxelBuffer, colors: &[u32]) -> io::Result<C
             Color8::new((c >> 16) as u8, (c >> 8) as u8, c as u8, 255),
         );
     }
-    let mesher = CubesMesher::new()
+    CubesMesher::new()
         .with_color_mode(CubesColorMode::Palette)
-        .with_palette(palette);
+        .with_palette(palette)
+}
+
+pub(crate) fn palette_mesh(buffer: &VoxelBuffer, colors: &[u32]) -> io::Result<CubesArrays> {
+    let mesher = palette_mesher(colors);
     let mut out = MesherOutput::default();
     mesher.build(&mut out, &MesherInput::new(buffer, Vector3i::zero(), 0));
+    cube_arrays(out)
+}
+
+pub(crate) fn cube_arrays(out: MesherOutput) -> io::Result<CubesArrays> {
     match out.surfaces.into_iter().next().map(|s| s.arrays) {
         Some(SurfaceArrays::Cubes(a)) if !a.indices.is_empty() => Ok(a),
         _ => Err(invalid()),

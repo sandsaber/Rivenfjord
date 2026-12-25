@@ -271,7 +271,7 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
     }
 }
 
-use crate::stream::{route, Chunk, Gallery};
+use crate::stream::{Chunk, Gallery};
 use voxel_core::destruction::mine::STEP;
 
 pub fn chunk(id: usize, page: &Chunk) -> Vec<Vertex> {
@@ -357,7 +357,7 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     let z = if manual {
         world.centre as f32
     } else {
-        route(frame)
+        world.camera_z
     } * STEP;
     let side = if manual {
         f32::from(world.centre == 40)

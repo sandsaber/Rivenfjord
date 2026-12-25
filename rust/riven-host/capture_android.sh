@@ -11,7 +11,11 @@ case "${3:-wall}" in
     wall) modes=(time record resume); folders=(record time) ;;
     mine) modes=(resident-time mine-time resident mine-record mine-resume)
           folders=(stream resident stream-time resident-time) ;;
-    *) echo "Choose wall or mine" >&2; exit 1 ;;
+    prefetch) modes=(sync-time ahead-time sync sync-resume ahead ahead-resume)
+              folders=(sync ahead sync-time ahead-time) ;;
+    prefetch-reverse) modes=(ahead-time sync-time)
+                      folders=(ahead-time sync-time) ;;
+    *) echo "Choose wall, mine, prefetch or prefetch-reverse" >&2; exit 1 ;;
 esac
 for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
@@ -22,7 +26,9 @@ trap 'phone uninstall "$package"' EXIT
 phone shell run-as "$package" mkdir -p files
 for mode in "${modes[@]}"; do
     case "$mode" in
-        resident-time) end=resident-time/done ;;
+        sync-time|ahead-time|resident-time) end="$mode/done" ;;
+        sync|ahead) end="$mode/saved" ;;
+        sync-resume|ahead-resume) end="${mode%-resume}/done" ;;
         mine-time) end=stream-time/done ;;
         resident) end=resident/done ;;
         mine-record) end=stream/saved ;;

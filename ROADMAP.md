@@ -29,8 +29,9 @@ The [demo gallery](doc/source/demos/index.md) and
 [engineering index](rust/docs/README.md) connect each demonstration to
 its implementation and measurements. [D1](research/d1-host/README.md)
 matched the Godot control on Mac, A16 and S26 Ultra. [D2](research/d2-stream/README.md)
-verified two edited seams after eviction and restart. **D3 is proposed**
-for asynchronous preparation and bounded updates. Bindings come later.
+verified two edited seams after eviction and restart. [D3](research/d3-prefetch/README.md)
+stages the next two chunks and rejects invalidated meshes. **D4 is proposed**
+for player-directed cuts in the Rust mine. Bindings come later.
 Public release remains on hold.
 
 ## Research status
@@ -424,7 +425,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) tests asynchronous chunk preparation.
+The [next proposed step](research/PLAN.md#next-goal) tests cuts aimed from the camera.
 
 <a id="r9--canonical-api-compatibility"></a>
 

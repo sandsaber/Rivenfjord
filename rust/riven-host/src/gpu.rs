@@ -33,6 +33,8 @@ pub struct Renderer {
     depth: TextureView,
     readback: Option<Buffer>,
     buffers: BTreeMap<usize, Buffer>,
+    staged: BTreeMap<usize, (i64, Buffer)>,
+    pub reused: usize,
 }
 
 fn pipeline(device: &Device, code: &str, format: TextureFormat, geometry: bool) -> RenderPipeline {
@@ -199,6 +201,8 @@ impl Renderer {
             depth,
             readback,
             buffers,
+            staged: BTreeMap::new(),
+            reused: 0,
         })
     }
 
@@ -209,6 +213,12 @@ impl Renderer {
 
     pub fn clear_chunks(&mut self) {
         self.buffers.clear();
+        self.staged.clear();
+        self.reused = 0;
+    }
+
+    pub fn staged_bytes(&self) -> u64 {
+        self.staged.values().map(|(_, b)| b.size()).sum()
     }
 
     pub fn page_bytes(&self) -> u64 {
@@ -216,14 +226,35 @@ impl Renderer {
     }
 
     pub fn sync_chunks(&mut self, m: &mut Gallery) -> Result<()> {
-        if m.changed == 0 {
-            return Ok(());
-        }
         self.buffers.retain(|id, _| m.resident & (1 << id) != 0);
         for (&id, chunk) in &m.chunks {
             if m.changed & (1 << id) != 0 {
-                self.buffers
-                    .insert(id, upload(&self.device, &scene::chunk(id, chunk)));
+                let buffer = match self.staged.remove(&id) {
+                    Some((ticket, buffer)) if ticket == chunk.ticket => {
+                        self.reused += 1;
+                        buffer
+                    }
+                    _ => upload(&self.device, &scene::chunk(id, chunk)),
+                };
+                self.buffers.insert(id, buffer);
+            }
+        }
+        self.staged.retain(|id, (ticket, _)| {
+            m.ahead
+                .ready
+                .get(id)
+                .is_some_and(|chunk| chunk.ticket == *ticket)
+        });
+        // Only spend a spare upload on frames with no mandatory replacements.
+        if m.changed == 0 {
+            if let Some((&id, chunk)) = m
+                .ahead
+                .ready
+                .iter()
+                .find(|(id, _)| !self.staged.contains_key(id))
+            {
+                let buffer = upload(&self.device, &scene::chunk(id, chunk));
+                self.staged.insert(id, (chunk.ticket, buffer));
             }
         }
         m.changed = 0;

@@ -23,6 +23,11 @@ cargo run --locked --release -- mine
 4. Press **R** or reopen the application. Check the rail opening and make
    the final cut above it.
 
+The host prepares up to two chunks ahead of you. Turn back while
+the overview is open to see the active area follow the new direction.
+Use `mine-sync` in place of `mine` to compare the same save without
+[prefetch](https://github.com/sandsaber/Rivenfjord/blob/master/research/d3-prefetch/README.md).
+
 For a new mine, pass a fresh folder after `mine`. The app keeps two
 save slots and loads the newest valid one. It restores the edited world
 and resets the camera. The [D2 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d2-stream/README.md)

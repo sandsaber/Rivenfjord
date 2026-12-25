@@ -84,7 +84,9 @@ For [Deep Shift](rust/riven-host/README.md#deep-shift), run
 `cargo run --locked --release -- mine` in the same directory.
 Cut across two chunk boundaries, move away with **W** and return
 with **S**. [The three-device test](research/d2-stream/README.md)
-kept 4–6 chunks loaded and reduced peak vertex buffer size by 61.3%.
+kept 4–6 chunks active. [Directional prefetch](research/d3-prefetch/README.md)
+now stages up to two more. On Galaxy A16 this reduced travel update
+p95 from 2.47 to 1.18 ms. Use `mine-sync` for the synchronous baseline.
 
 [Android test build](rust/riven-host/README.md#android-arm64) · [Godot and Rust comparison](research/d1-host/README.md)
 

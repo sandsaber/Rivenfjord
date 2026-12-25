@@ -35,7 +35,11 @@ mine state while dense chunks enter and leave the view. A cut at a
 boundary can change a neighbouring chunk’s padding. The host rebuilds
 each affected mesh and its collision rectangles before drawing. It drops
 the corresponding wgpu buffer when the chunk leaves the active set.
-Loading a save reconstructs the chunks around the rail crossing.
+A worker prepares up to two chunks ahead. Each result carries a ticket
+that a cut can invalidate even after the host receives the mesh. The
+host checks the ticket before activating the mesh, collider and GPU
+buffer. Loading a save drops all predictions and reconstructs the
+chunks around the rail crossing.
 
 ## Match an edit to its consumers
 

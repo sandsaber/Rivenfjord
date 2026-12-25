@@ -1,7 +1,7 @@
 //! Deep Shift's sparse world owns edits. The host owns only resident chunk data.
 use crate::{
     checkpoint,
-    wall::{palette_mesh, rectangles, Quad},
+    wall::{cube_arrays, palette_mesh, palette_mesher, rectangles, Quad},
 };
 use glam::{vec3, Vec3};
 use std::{collections::BTreeMap, fs, io, path::Path};
@@ -39,6 +39,7 @@ pub struct Chunk {
     pub mesh: CubesArrays,
     pub origin: Vec3,
     faces: Vec<Quad>,
+    pub ticket: i64,
 }
 
 impl Chunk {
@@ -48,6 +49,10 @@ impl Chunk {
             .channel_bytes_mut(ChannelId::Color.index())
             .copy_from_slice(&cells);
         let mesh = palette_mesh(&buffer, &COLORS)?;
+        Self::from_mesh(id, cells, mesh, 0)
+    }
+
+    fn from_mesh(id: usize, cells: Vec<u8>, mesh: CubesArrays, ticket: i64) -> io::Result<Self> {
         let origin = vec3((id % 2 * 16) as f32, -1., (id / 2 * 16) as f32) * STEP;
         let faces = rectangles(&mesh, STEP, origin)?;
         Ok(Self {
@@ -55,11 +60,23 @@ impl Chunk {
             mesh,
             origin,
             faces,
+            ticket,
         })
     }
 }
 
+#[derive(Default)]
+pub struct Lookahead {
+    direction: i32,
+    pub ready: BTreeMap<usize, Chunk>,
+    pub submitted: usize,
+    pub accepted: usize,
+    pub rejected: usize,
+}
+
 pub struct Gallery {
+    pub ahead: Lookahead,
+    pub camera_z: f32,
     mine: Mine,
     slot: usize,
     pub chunks: BTreeMap<usize, Chunk>,
@@ -91,12 +108,17 @@ fn step(m: &mut Mine) -> io::Result<()> {
     Ok(())
 }
 
-pub fn route(frame: u32) -> f32 {
+fn route(frame: u32, reversals: bool) -> f32 {
     let ramp = |start: f32, end: f32| {
         let t = ((frame as f32 - start) / (end - start)).clamp(0., 1.);
         t * t * (3. - 2. * t)
     };
-    32. + 8. * ramp(78., 100.) + 76. * ramp(131., 172.) - 84. * ramp(178., 222.)
+    let outbound = if reversals {
+        47. * ramp(131., 154.) - 29. * ramp(154., 165.) + 58. * ramp(165., 185.)
+    } else {
+        76. * ramp(131., 172.)
+    };
+    32. + 8. * ramp(78., 100.) + outbound - 84. * ramp(if reversals { 185. } else { 178. }, 222.)
 }
 
 impl Gallery {
@@ -122,6 +144,8 @@ impl Gallery {
         let mut world = Self {
             mine,
             slot,
+            ahead: Lookahead::default(),
+            camera_z: 32.,
             chunks: BTreeMap::new(),
             full,
             centre: 32,
@@ -149,6 +173,9 @@ impl Gallery {
 
     fn focus(&mut self, centre: usize) -> io::Result<()> {
         let [drop, _, resident] = self.mine.focus(centre, self.full).ok_or_else(invalid)?;
+        if centre != self.centre {
+            self.ahead.direction = (centre as i32 - self.centre as i32).signum();
+        }
         self.centre = centre;
         self.resident = resident as u16;
         self.evicted += drop.count_ones() as usize;
@@ -157,11 +184,45 @@ impl Gallery {
         self.publish()
     }
 
+    // One core job in flight, one future band staged. Poll even at a dead end
+    // so a late answer from the previous direction cannot stall the worker.
+    pub fn prepare(&mut self) -> io::Result<()> {
+        let band = (self.centre / 16) as i32 + 2 * self.ahead.direction;
+        let wanted = |id: usize| (id / 2) as i32 == band;
+        self.ahead.ready.retain(|&id, _| wanted(id));
+        if let Some(page) = self.mine.poll() {
+            if wanted(page.id) && self.resident & (1 << page.id) == 0 {
+                let cells = page.cells.channel_bytes(ChannelId::Color.index()).to_vec();
+                let chunk = Chunk::from_mesh(page.id, cells, cube_arrays(page.mesh)?, page.ticket)?;
+                self.ahead.ready.insert(page.id, chunk);
+            }
+        }
+        if self.ahead.direction != 0 && (0..8).contains(&band) {
+            let first = 2 * band as usize;
+            if let Some(id) = (first..first + 2).find(|id| !self.ahead.ready.contains_key(id)) {
+                if self.mine.prefetch(id, palette_mesher(&COLORS)) {
+                    self.ahead.submitted += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn publish(&mut self) -> io::Result<()> {
         let dirty = self.mine.dirty();
         // Mesh and collision use the very same halo. Install both before the next draw.
         for id in 0..16 {
             if dirty & (1 << id) != 0 {
+                // A neighbouring cut can revoke a ticket after poll. Claim only
+                // a complete mesh/collider pair and never wait for the worker.
+                if let Some(chunk) = self.ahead.ready.remove(&id) {
+                    if self.mine.claim(id, chunk.ticket) {
+                        self.chunks.insert(id, chunk);
+                        self.ahead.accepted += 1;
+                        continue;
+                    }
+                    self.ahead.rejected += 1;
+                }
                 let chunk = Chunk::new(id, self.mine.page(id).ok_or_else(invalid)?)?;
                 self.chunks.insert(id, chunk);
                 self.rebuilt += 1;
@@ -192,8 +253,19 @@ impl Gallery {
         self.advance(*t, dir)
     }
 
-    pub fn replay(&mut self, i: u32, dir: &Path, record: bool) -> io::Result<()> {
-        self.focus(route(i).round() as usize)?;
+    pub fn replay(&mut self, i: u32, dir: &Path, record: bool, reversals: bool) -> io::Result<()> {
+        self.camera_z = route(i, reversals);
+        // Keep the inspection camera on the intact wall while the streaming
+        // observer retreats. Cut Z=31 with page 4 still outside the window.
+        if reversals && i == 20 {
+            self.advance(29, dir)?;
+        }
+        let observer = if reversals && (1..20).contains(&i) {
+            8 + i as usize / 4
+        } else {
+            self.camera_z.round() as usize
+        };
+        self.focus(observer)?;
         if let Some(&(_, tick)) = EVENTS.iter().find(|&&(frame, _)| frame == i) {
             if self.tick() != tick {
                 self.advance(tick, dir)?;
@@ -238,6 +310,22 @@ impl Gallery {
         Some(!blocked)
     }
 
+    // Capture only. Cover every resident chunk during travel, including
+    // the collision rectangles and the exact vertex input to the renderer.
+    pub fn fingerprint(&self) -> u32 {
+        let mut digest = crc32fast::Hasher::new();
+        for (&id, chunk) in &self.chunks {
+            digest.update(&[id as u8]);
+            digest.update(&chunk.cells);
+            for face in &chunk.faces {
+                digest.update(bytemuck::cast_slice(&face.lo.to_array()));
+                digest.update(bytemuck::cast_slice(&face.hi.to_array()));
+            }
+            digest.update(bytemuck::cast_slice(&crate::scene::chunk(id, chunk)));
+        }
+        digest.finalize()
+    }
+
     fn audit(&self, dir: &Path, frame: u32) -> io::Result<()> {
         let mut bytes = Vec::new();
         for id in [2, 4, 5] {
@@ -266,6 +354,65 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait_for_band(gallery: &mut Gallery) {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while gallery.ahead.ready.len() != 2 {
+            gallery.prepare().unwrap();
+            assert!(Instant::now() < deadline, "mine worker timeout");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn staged_neighbors_are_claimed_individually_after_a_cut() {
+        let path = std::env::temp_dir().join(format!("riven-ahead-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let mut gallery = Gallery::open(&path, false, false).unwrap();
+        let mut sync = Gallery::open(&path, false, true).unwrap();
+        gallery.focus(8).unwrap();
+        gallery.travel(4).unwrap();
+        wait_for_band(&mut gallery);
+        assert!(gallery.ahead.ready.contains_key(&4));
+        assert_eq!(gallery.passage(false, false), None);
+        gallery.advance(29, &path).unwrap();
+        gallery.focus(32).unwrap();
+        assert_eq!((gallery.ahead.accepted, gallery.ahead.rejected), (1, 1));
+        assert_eq!(gallery.chunks[&4].ticket, 0);
+        assert_ne!(gallery.chunks[&5].ticket, 0);
+        sync.advance(29, &path).unwrap();
+        for tick in [29, 30, 42, 43, 44, 45] {
+            for world in [&mut gallery, &mut sync] {
+                world.changed = 0;
+                if world.tick() < tick {
+                    world.advance(tick, &path).unwrap();
+                }
+            }
+            assert_eq!(gallery.fingerprint(), sync.fingerprint());
+            if tick == 43 {
+                assert_eq!(gallery.changed, 0);
+            }
+        }
+        // A reversal must retire the old pair. Its replacement crosses a
+        // reload here to check that tickets never migrate into a new mine.
+        gallery.prepare().unwrap();
+        gallery.travel(4).unwrap();
+        wait_for_band(&mut gallery);
+        assert!(gallery.ahead.ready.contains_key(&8));
+        gallery.travel(-4).unwrap();
+        gallery.prepare().unwrap();
+        wait_for_band(&mut gallery);
+        assert!(gallery.ahead.ready.contains_key(&0));
+        let mut restored = Gallery::open(&path, false, true).unwrap();
+        assert!(restored.ahead.ready.is_empty());
+        restored.ahead.ready = std::mem::take(&mut gallery.ahead.ready);
+        restored.focus(16).unwrap();
+        assert_eq!(restored.ahead.rejected, 2);
+        sync.focus(16).unwrap();
+        assert_eq!(restored.fingerprint(), sync.fingerprint());
+        fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn both_seams_keep_halos_and_collision_after_reentry_and_restart() {

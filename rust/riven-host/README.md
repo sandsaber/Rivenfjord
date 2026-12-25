@@ -23,6 +23,12 @@ rebuilds the view from the newest valid save. To start over without
 losing the previous mine, run `cargo run --locked --release -- mine "$(mktemp -d)"`.
 Only the D2 route at ticks 27–46 is supported. Use a separate test folder.
 
+The default `mine` mode prepares the next two chunks in the direction
+of travel. Use `mine-sync` to disable prefetch and reopen the same save.
+Both modes build a missing chunk immediately if the player reaches it
+before the worker finishes. The [D3 comparison](../../research/d3-prefetch/README.md)
+measures the cost of both modes, including extra GPU buffers.
+
 [stream.rs](src/stream.rs) loads dense pages, builds matching render and
 collision data and checks two fixed sweeps per tunnel. [checkpoint.rs](src/checkpoint.rs)
 reads and writes the Deep Shift record layout. The [D2 comparison](../../research/d2-stream/README.md)
@@ -48,7 +54,8 @@ reader used for subsequent launches. To keep a separate copy use
 `cargo run --release --locked -- play /path/to/another/folder`.
 The frame buffer is 1280 × 720, fitted to the window. The host requests
 FIFO presentation and schedules draws at 60 Hz. Keep the window visible
-while recording. The [D1 report](../../research/d1-host/README.md)
+while recording. Set `RIVEN_HOST_OFFSCREEN=1` for a hidden automated
+run without display presentation. The [D1 report](../../research/d1-host/README.md)
 explains offscreen capture and the comparison with Godot.
 
 ## Android arm64
