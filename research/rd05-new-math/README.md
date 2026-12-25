@@ -1120,6 +1120,202 @@ measured, so that a decision of the round can be read against both:
   is its command and its summary line, and no HEAD (`:2847`). How to
   read the file is in its own introduction.
 
+### The rule of round 4, written before measuring
+
+**Written before the first measurement of round 4, and not after it.**
+The scenario handed this rule to the scribe with the task of writing it
+down, before it ran one bench or one probe of the round — that is the
+scenario's word. What the scribe checked itself, reading only, at 00:44
+and at 00:49 of 2026-12-26: the tree was `d837e1a` and clean when the
+scribe began; no file `facts/round-4.md` and no folder `facts/round-4/`
+existed; under `rust/target/criterion` no file is newer than 20:34:11 of
+2026-12-25 and the demo's library is of 22:23:29 — both of round 3; and
+the probe prints no `TRACE` and no `sweep` line yet: neither word is in
+`rust/demo/tools/stream_probe.gd` (418 lines) at `d837e1a`. The
+scenario's code stops the round before any measurement if this section
+or the file of facts is not in the tree, and commits and pushes both
+before it merges master and takes the base (the draft, `:3441-3465`,
+`:3470`, `:3564`). It does not tell the two scribes it calls later in
+the round to leave this section as written (`:3692-3705`,
+`:3797-3815`). The scribe ran none of the quick checks: whether the five
+are green on `d837e1a` is not said here.
+
+**The rule**, as the scenario gave it — in English here, with its numbers
+as it gave them:
+
+1. **Instruments.** A measuring change — counters, tracing, new phases
+   of the probe, rows of a bench — stays in the tree when the quick
+   checks are green — and from this round the gate's Python tests are
+   among them, `python3 -m unittest discover -s scripts/tests` from
+   `rust/` — and an independent reviewer, reading the code, has found
+   that it measures what it claims and does not change what the engine
+   computes. The instruments are off while their flags are not given,
+   and they do not touch the standing lines, those the probe printed
+   before. If, with the instruments, the price of a loaded block or of a
+   built mesh on K has moved by more than **3 %**, or the time to calm by
+   more than a frame, it is written down: *the instrument distorts*; its
+   lines of the four standing phases are then not compared with the
+   base. In round 3 the tolerance of 1.5 % was smaller than the spread
+   of the base's own runs — 20.9, 28.1 and 28.3 µs against 21.6, 28.6
+   and 28.7.
+2. **The capacity of K (E3).** The ladder of speeds of the flight: 1, 2,
+   2.5, 3, 4, 5, 6, 8, 10, 12 — the multiplier of the viewer's step a
+   frame (the step is 4 blocks along -Z), **300** frames to a step, each
+   step starting from a calm terrain at one point. A step holds when its
+   flight has no frame longer than **25 ms** and the tail after the last
+   frame of motion is no longer than **50 ms**. The capacity is the
+   largest step up to which every step holds; over three runs, the
+   median. The samples a frame at the step of the capacity are **4096 ×
+   the loaded blocks ÷ 300**.
+3. **A speed-up becomes the path by default** when all of these hold:
+   (a) the quick checks are green and, if the change touches the
+   library, the smoke run of Godot is green; (b) for a change to the
+   core — the generator, the mesher, the stream — the median of three
+   runs on each target row of the bench is not above **0.90** of the
+   base of the same tree, the control rows are within **3 %**, and no
+   row that is not a target is dearer by more than **2 %**; (c) on K, by
+   the median of three runs, no phase takes longer than the base by more
+   than a frame and the median of the edits is not worse than the base by
+   more than two frames — and over and above that: for a change to the
+   paging or to the publication, a capacity above the base, or a time to
+   calm at the arrival and at the teleport under the base's by at least
+   a frame in both phases; for a change to the core, only "not worse",
+   because its gain is judged by the bench, and what it gave on the
+   ladder is written beside its rows; (d) an independent confirmer has
+   given *keep*, or *rework* after whose repairs (a) is green again.
+4. **The thresholds are the scenario's**, set before the measurement and
+   not changed after it. The owner may change them; then the decisions
+   are reviewed again by the new numbers, and that is written down.
+   **What the lead decided herself, without asking the owner
+   (2026-12-26, night)** — set down here as her decision: on the
+   question of round 3 about the number of runs, three again; the
+   tolerance of the instrument **3 %** instead of 1.5 %; the ladder
+   itself and its thresholds of **25** and **50 ms**.
+5. **Every number a decision rests on lies in the file of facts
+   verbatim**, `facts/round-4.md`: the PROBE lines of all the runs, the
+   lines of the ladder, the outcome of the whole check with the tree
+   (HEAD) and the flags; the traces as files in `facts/round-4/`. The
+   scenario keeps the file itself, with no model taking part.
+6. **Every accepted change passes the smoke run before the push**, if it
+   touches the library; the whole check runs at the end of the round,
+   before the closing record.
+
+**Readings of the rule's words, the scribe's.** *The two triples of the
+first point* are a loaded block at the arrival, run by run: the base's
+three runs give 20.875, 28.059 and 28.332 µs and the runs with the
+counters 21.596, 28.568 and 28.725 — `load_usec / blocks_loaded` of each
+line of [`facts/round-3.md`](facts/round-3.md), by a `python3 -I` count
+over the file; the medians are 28.1 and 28.6 µs, a move of 1.81 %. The
+second triple is the counters', then, not the base's. The question of
+round 3 about the number of runs is the first item under [the owner's
+questions after the second reading of round
+3](#the-owners-questions-after-the-second-reading-of-round-3), which that
+record left to the owner: more runs, or a threshold read against the
+spread. *"The lead"* is the word of the task: the names of this note have
+no such one, and which step of the run it is the scribe was not told.
+*E3* is named in this note for the first time; it has E1 and E2
+([the endpoint](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)),
+and E3 is what the second point measures — the capacity of K.
+
+**Where the values are.** In the scenario's draft,
+`.zcode/workflow-drafts/poc-new-math-seed.dwf.ts` — ignored by git and on
+this machine alone, as for rounds 2 and 3 — as it stood at 00:48:39 of
+2026-12-26: `R4_INSTRUMENT_DRIFT = 0.03`, `R4_TAIL_MS = 50`,
+`R4_FLIGHT_FRAMES = 300` and `R4_SWEEP = "1,2,2.5,3,4,5,6,8,10,12"`
+(`:3136-3141`); the frame is `16.7` in the comparison of the time to
+calm (`:3412`); the quick checks are the four of round 2 (`:991-996`)
+and, pushed at the opening of the round, the gate's Python tests, run
+from `rust/` (`:3045`, `:1021`); the smoke run is
+`rust/voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks`
+(`:2146`). **The 25 ms of the ladder and the 0.90, 3 % and 2 % of the
+third point are in the rule's text alone**: no constant of the draft
+holds them for round 4. The step is held in the code by `over25`, the
+probe's own count of frames longer than 25 ms
+(`rust/demo/tools/stream_probe.gd:262`; the draft, `:3326`); the nearest
+constants are round 3's (`:2112-2114`). The 300 frames and the step of 4
+blocks along -Z are the probe's own
+(`rust/demo/tools/stream_probe.gd:79`, `:76`), and every step starts at
+`HOME + (0, 0, 8000)` (`:3589`). **The draft changed twice while the
+scribe wrote** — at 00:43:30 and at 00:48:39 — and the lines of its
+round 4 moved by 88 to 100: the numbers here are the latter's, and the
+lines of the draft's before `:3034` did not move. **The code this run
+executes was compared with the draft at the values, not line by line.**
+It is the lowered form under `.zcode/workflow-runs/`,
+`dwfrun-c77f9b39….mjs`, of 00:49:35 — its payload says `resumedFrom:
+dwfrun-88984c40…`, the run of round 3. In it the four constants, the
+Python gate, the hold of a step, `judgeInstrumentR4` with its `16.7` and
+the absence of a bench, a smoke run and a `verify.sh` after the round
+begins are as in the draft, and its text of this scribe's task is this
+task's: the six points equal, character for character, those the
+scenario gave (the lowered code, `:2550`, `:2581-2586`, `:2704`,
+`:2765-2787`, `:2796-2805`; none of the three after `:2540`; by a
+`python3 -I` count over the file). What the draft does between those
+points — the merge, the instruments' asks, the retry of the runs, what
+goes into the file — was read in the draft alone.
+
+**What the draft holds beside the rule.** What its round 4
+(`:3034-3875`) does more, or less, than the rule says — written down
+now, before anything is measured:
+
+- **The third and the sixth point have no code yet.** The draft's round 4
+  ends where its first half is recorded and handed to a next part that is
+  not written (`:3791-3820`, `:3854-3875`); after `:3034` it calls no
+  bench, no smoke run and no `verify.sh`. Whether a speed-up will be
+  judged by the third point cannot be read until that part is.
+- **A strand the rule does not cover.** Beside the round the draft starts
+  a reading of the physics of destruction — two scouts who read and
+  write nothing to the tree (`:3047-3133`) — by a word of the owner's on
+  2026-12-26, which it puts into the file of facts (`:3556-3560`); and
+  it says that that strand's rule is written before its first
+  measurement. **The six points above are of the instruments, the ladder
+  and the speed-ups on K; of the physics they say nothing.**
+- **A run that did not pass fails the instruments**, beside the rule's
+  tolerance, as in round 3. Three runs on K, each with both flags; one
+  passes when its exit status is 0, it printed four phase lines, ten
+  edit lines and a line for each of the ten steps, and neither `SCRIPT
+  ERROR` nor `ERROR` (`:3261-3266`). On a failed run the engineer
+  repairs and all three run again, twice at most (`:3633-3645`); if they
+  fail still, the instruments are taken out, their traces deleted, and
+  only the end of each run's output — its last 4000 characters — goes
+  into the file (`:3272`, `:3665-3673`).
+- **The distortion is written down, and nothing follows from it in the
+  code.** Whatever the judge says, the instruments are committed and
+  pushed and the ladder and the capacity are recorded (`:3649-3666`),
+  and the numbers of the instrumented runs are handed to the note of the
+  capacity, to the theorists and to the skeptic alike (`:3698-3700`,
+  `:3713`, `:3758-3760`). That is the rule's letter — it says the
+  distortion is written down, and what is then not compared with the
+  base. **The capacity is the instrument's own number, and what becomes
+  of it when the instrument distorts the rule does not say.**
+- **The tolerance judges the two instruments together, and the price in
+  two phases.** Every instrumented run has both flags (`:3632`,
+  `:3644`): the trace is never measured without the ladder, nor the
+  ladder without the trace. `judgeInstrumentR4` reads the price of a
+  block at the arrival and the teleport only and the time to calm in all
+  four phases, each as a median of three against a median and by the
+  absolute move (`:3394-3415`, `:1617-1628`, `:2227-2237`) — so a block
+  cheaper by more than 3 % is a distortion too.
+- **The reviewer is asked once, and before the probe.** After its list is
+  repaired, the instruments go on the green of the quick checks alone,
+  with no second reading (`:3613-3621`); and the reviewer is asked
+  before any run computes whether they distort — as in round 3.
+- **The file of facts holds less than the fifth point says.** A run's
+  lines go in without the `PROBE build=…` line and without its flags
+  (`:2222-2224`, `:3653-3656`); the base's runs leave no trace
+  (`:3565`); the lines of an attempt that was repeated are not written
+  and its traces are overwritten, the names carrying the tag and the
+  number of the run only (`:3289`, `:3644`). In round 3 the same
+  appender left the lines of a run on one line, joined by commas
+  ([`facts/round-3.md`](facts/round-3.md); `:3210-3221` as
+  `:2131-2142`) — why, the scribe did not find.
+
+Each bullet was looked for in the lowered code too, and found — its
+lines: the gate of a run and its retry at `:2644` and `:2964`, the
+reviewer's single repair at `:2948-2951`, both flags on every
+instrumented run at `:2963` and `:2974`, the judge and the commit that
+follows it at `:2980` and `:2986`, the reading of the physics at
+`:2551`, `:2910` and `:3151`, and the hole at `:3154`.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
