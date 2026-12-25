@@ -11,6 +11,8 @@ of the final comparisons and a list of changes to engine defaults.
 
 [Deep Shift](streamed-mine/README.md) follows the mine from a reservoir
 breach through two collapses, terrain eviction and process recovery.
+The [prefetch test](mine-prefetch/README.md) times the same route with
+one Rust worker and up to two detached chunks.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

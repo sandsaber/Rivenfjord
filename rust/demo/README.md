@@ -124,7 +124,15 @@ Walk with WASD, look with the mouse and strike with left click or E.
 On touch screens drag on the left to walk, drag on the right to look
 and tap the lower right to strike. The mine saves every five simulated
 seconds. F5 saves immediately and Escape saves before leaving. Returning
-restores the world and starts the player on the entrance track. Closing the window also saves the world.
+restores the world and starts the player on the entrance track. Closing
+the window also saves the world.
+
+The playable scene [prepares the next band](../../research/mine-prefetch/README.md)
+as you move. A late or invalid chunk loads synchronously. To compare both
+policies in alternating order, run
+`python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming" --prefetch`
+from `rust/`. Use `--walk` alone in a fresh directory to check the
+player route and a stale neighbour after a seam edit.
 
 The [recovery driver](../scripts/physics/shift_lab.py) uses a separate
 profile. Run `python3 scripts/physics/shift_lab.py "$(mktemp -d)/MacTiming"`

@@ -23,6 +23,16 @@ var failed := false
 var clock := 0
 var last := PackedInt64Array()
 var manual := false
+var prefetch_enabled := true
+var staged := {}
+var last_z := -1
+var direction := 0
+var hits := 0
+var rejected := 0
+var prepared := 0
+var staging_us := 0
+var scenery_us := 0
+var terrain_us := 0
 var player: CharacterBody3D
 const Pick = preload("res://mine/pick.gd")
 var tool: Pick
@@ -113,7 +123,7 @@ func _roof(host: Works, index: int) -> void:
 			art.box(p,Vector3(.493,height,.755),Color("736173").lightened(host.rng.randf_range(-.13,.14)),
 				Basis.from_euler(Vector3(.05,.08,host.rng.randf_range(-.075,.075))))
 	host._batch(art,roof)
-	roofs[index] = roof
+	host.set_meta("span",roof)
 
 
 func _dress(id: int, parent: Node3D) -> void:
@@ -177,8 +187,65 @@ func _rebuild(id: int) -> bool:
 	return true
 
 
+func _chunk(id: int) -> Node3D:
+	var node := Node3D.new()
+	var body := StaticBody3D.new()
+	body.collision_layer = 2
+	body.position = Vector3((id%2)*16,-1,(id/2)*16)*STEP
+	node.add_child(body)
+	var surface := MeshInstance3D.new()
+	var shape := CollisionShape3D.new()
+	surface.scale = Vector3.ONE*STEP
+	shape.scale = surface.scale
+	body.add_child(surface)
+	body.add_child(shape)
+	var start := Time.get_ticks_usec()
+	_dress(id,node)
+	scenery_us += Time.get_ticks_usec()-start
+	return node
+
+
+func _exit_tree() -> void:
+	for node in staged.values():
+		node.free()
+	staged.clear()
+
+
+func _ahead(z: int) -> void:
+	if last_z>=0 and z!=last_z:
+		direction = signi(z-last_z)
+	last_z = z
+	var band := z/16+2*direction
+	var target := 2*band if direction!=0 and band>=0 and band<8 else -2
+	for id in staged.keys():
+		if id!=target and id!=target+1:
+			staged[id].free()
+			staged.erase(id)
+	# Install at most one detached page per step. Only the Rust worker
+	# touches its snapshot. The scene and its resources stay on this thread.
+	var start := Time.get_ticks_usec()
+	var result := mine.poll_page()
+	terrain_us += Time.get_ticks_usec()-start
+	if not result.is_empty() and result.id in [target,target+1]:
+		var node := _chunk(result.id)
+		var body := node.get_child(0)
+		body.set_meta("cells",result.cells)
+		body.get_child(0).mesh = result.mesh
+		body.get_child(0).material_override = finish
+		body.get_child(1).shape = result.shape
+		node.set_meta("ticket",result.ticket)
+		staged[result.id] = node
+		prepared += 1
+	if target>=0:
+		for id in [target,target+1]:
+			if not staged.has(id):
+				mine.prefetch(id,mesher)
+				break
+
+
 func _sync(z: int, full: bool) -> bool:
-	var mask := mine.focus(clampi(z,0,127),full)
+	z = clampi(z,0,127)
+	var mask := mine.focus(z,full)
 	if mask.size()!=3:
 		return false
 	resident = mask[2]
@@ -191,22 +258,33 @@ func _sync(z: int, full: bool) -> bool:
 			pages.erase(id)
 			evicted += 1
 		if mask[1]&(1<<id):
-			var node := Node3D.new()
-			add_child(node)
-			var body := StaticBody3D.new()
-			body.collision_layer = 2
-			body.position = Vector3((id%2)*16,-1,(id/2)*16)*STEP
-			node.add_child(body)
-			var surface := MeshInstance3D.new()
-			var shape := CollisionShape3D.new()
-			surface.scale = Vector3.ONE*STEP
-			shape.scale = surface.scale
-			body.add_child(surface)
-			body.add_child(shape)
+			var node: Node3D = staged.get(id)
+			if node:
+				staged.erase(id)
+				if mine.claim_page(id,node.get_meta("ticket")):
+					hits += 1
+					rebuilt += 1
+				else:
+					rejected += 1
+					node.free()
+					node = null
+			if not node:
+				node = _chunk(id)
 			pages[id] = node
-			_dress(id,node)
+			add_child(node)
+			for i in 2:
+				if id==CUTS[i]/8:
+					roofs[i] = node.get_child(1).get_meta("span")
 			loaded += 1
-	return _publish()
+	var start := Time.get_ticks_usec()
+	if not _publish():
+		return false
+	terrain_us += Time.get_ticks_usec()-start
+	if prefetch_enabled and not full:
+		start = Time.get_ticks_usec()
+		_ahead(z)
+		staging_us += Time.get_ticks_usec()-start
+	return true
 
 
 func _publish() -> bool:

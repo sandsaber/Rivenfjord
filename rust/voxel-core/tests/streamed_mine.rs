@@ -121,3 +121,64 @@ fn roof_and_water_continue_out_of_view_and_after_both_crash_boundaries() {
         assert_eq!(m.snapshot(), peer.snapshot());
     }
 }
+
+fn prepare(m: &mut Mine, id: usize) -> voxel_core::destruction::mine::PreparedPage {
+    use voxel_core::meshers::{CubesColorMode, CubesMesher};
+    assert!(m.prefetch(
+        id,
+        CubesMesher::new().with_color_mode(CubesColorMode::Palette)
+    ));
+    assert!(!m.prefetch(id, CubesMesher::new()));
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(page) = m.poll() {
+            assert_eq!(page.id, id);
+            assert!(page.mesh.total_vertex_count() > 0);
+            return page;
+        }
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn delayed_neighbor_cannot_erase_a_seam_edit_or_cross_a_restore() {
+    use voxel_core::storage::ChannelId;
+    let color = ChannelId::Color.index();
+    let mut m = Mine::default();
+    m.focus(0, false).unwrap();
+    let old = prepare(&mut m, 4);
+    assert_eq!(m.dig([6, 1, 31], [10, 7, 33]), None);
+    assert_eq!(m.dig([6, 1, 31], [10, 7, 32]), Some(24));
+    m.focus(16, false).unwrap();
+    assert!(!m.claim(4, old.ticket));
+    assert_ne!(m.dirty() & (1 << 4), 0);
+    let reference = m.page(4).unwrap();
+    assert_ne!(old.cells.channel_bytes(color), reference);
+    m.focus(0, false).unwrap();
+    let fresh = prepare(&mut m, 4);
+    assert_eq!(fresh.cells.channel_bytes(color), reference);
+    let mut restored = Mine::restore(&m.snapshot().unwrap()).unwrap();
+    let other = prepare(&mut restored, 4);
+    restored.focus(16, false).unwrap();
+    assert!(!restored.claim(4, fresh.ticket));
+    assert!(restored.claim(4, other.ticket));
+    assert!(!restored.claim(4, other.ticket));
+    assert!(!m.claim(4, fresh.ticket));
+    m.focus(16, false).unwrap();
+    assert!(m.claim(4, fresh.ticket));
+    assert_eq!(m.dirty() & (1 << 4), 0);
+}
+
+#[test]
+fn pending_work_never_changes_a_save_or_blocks_destruction() {
+    use voxel_core::meshers::CubesMesher;
+    for _ in 0..8 {
+        let mut m = Mine::default();
+        m.focus(0, false).unwrap();
+        let before = m.snapshot();
+        assert!(!m.prefetch(0, CubesMesher::new()));
+        assert!(m.prefetch(4, CubesMesher::new()));
+        assert_eq!(m.snapshot(), before);
+    }
+}

@@ -341,9 +341,13 @@ reconstruction separately.
 The [streamed mine](research/streamed-mine/README.md) keeps four to six
 of sixteen terrain chunks live. The first cave-in blocked the track and
 a cross-chunk cut diverted water around it. Restarting before and after
-checkpoint publication reproduced the same final state. Loading a new
-band coincided with longer intervals on S26 Ultra. Measure preparation
-and publication separately before enabling background work.
+checkpoint publication reproduced the same final state.
+The [prefetch comparison](research/mine-prefetch/README.md) moved
+voxel generation and meshing to a Rust worker. Deep Shift prepares
+at most two detached chunks and rechecks edits before adding them to
+the scene. S26 Ultra had fewer slow crossings. On A16, investigate
+the remaining wait between physics callbacks and the cost of adding
+colliders, lights and carts to the scene.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)

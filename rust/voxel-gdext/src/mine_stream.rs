@@ -32,6 +32,50 @@ impl RivenMineStreamGD {
     }
 
     #[func]
+    fn prefetch(&mut self, id: i32, mesher: Gd<crate::meshers::VoxelMesherCubesGD>) -> bool {
+        let config = mesher.bind();
+        !config.palette_is_missing() && self.mine.prefetch(id as usize, config.core_mesher())
+    }
+
+    #[func]
+    fn poll_page(&mut self) -> VarDictionary {
+        use crate::terrain::{array_mesh_from_surfaces, PendingRenderSurface};
+        let mut result = VarDictionary::new();
+        let Some(page) = self.mine.poll() else {
+            return result;
+        };
+        let surfaces: Vec<_> = page
+            .mesh
+            .surfaces
+            .iter()
+            .map(PendingRenderSurface::from_surface)
+            .collect();
+        let Some(faces) = PendingRenderSurface::cube_faces(&surfaces) else {
+            return result;
+        };
+        if faces.is_empty() {
+            return result;
+        }
+        let mesh = array_mesh_from_surfaces(&surfaces);
+        let mut shape = godot::classes::ConcavePolygonShape3D::new_gd();
+        shape.set_faces(&faces);
+        let cells = Gd::from_init_fn(|base| {
+            crate::voxel_buffer::VoxelBufferGD::from_core(base, page.cells)
+        });
+        result.set("id", page.id as i32);
+        result.set("ticket", page.ticket);
+        result.set("cells", &cells);
+        result.set("mesh", &mesh);
+        result.set("shape", &shape);
+        result
+    }
+
+    #[func]
+    fn claim_page(&mut self, id: i32, ticket: i64) -> bool {
+        self.mine.claim(id as usize, ticket)
+    }
+
+    #[func]
     fn dig(&mut self, lo: Vector3i, hi: Vector3i) -> i32 {
         let point = |v: Vector3i| [v.x as usize, v.y as usize, v.z as usize];
         self.mine.dig(point(lo), point(hi)).map_or(-1, |v| v as i32)

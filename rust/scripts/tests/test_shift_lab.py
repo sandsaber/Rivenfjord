@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"physics"), *sys.path]):
     from shift_lab import check_routes, compare
+    from shift_prefetch import check_stream
 
 
 class MineReplay(unittest.TestCase):
@@ -33,3 +34,29 @@ class MineReplay(unittest.TestCase):
         resume = {"markers": {}, "live": ref["live"][378:], "loaded_digest": "e"*64}
         with self.assertRaisesRegex(ValueError, "mixed commit"):
             compare({"resident": ref, "resume": resume})
+
+
+class PrefetchReplay(unittest.TestCase):
+    def setUp(self):
+        self.trace = {"live": [], "markers": {}, "loaded": 44, "evicted": 38, "rebuilt": 68,
+                      "prefetch": True, "frames": [[9, 63, 6, 2, 2, 2, 521, 730]],
+                      "paging": [[9, 2, 1, 0, 130, 120, 10, 400, 1]]}
+
+    def test_control_cannot_include_early_work(self):
+        check_stream(self.trace, self.trace)
+        self.trace["prefetch"] = False
+        with self.assertRaisesRegex(ValueError, "control"):
+            check_stream(self.trace, self.trace)
+
+    def test_no_overclaim_or_unbounded_staging(self):
+        for field, invalid in ((0, 12), (1, 3), (2, 2), (3, 1), (7, 530), (8, 3)):
+            original = self.trace["paging"][0][field]
+            self.trace["paging"][0][field] = invalid
+            with self.assertRaisesRegex(ValueError, "budget"):
+                check_stream(self.trace, self.trace)
+            self.trace["paging"][0][field] = original
+
+    def test_all_fallbacks_cannot_count_as_prefetch(self):
+        self.trace["paging"][0][1] = 0
+        with self.assertRaisesRegex(ValueError, "never used"):
+            check_stream(self.trace, self.trace)

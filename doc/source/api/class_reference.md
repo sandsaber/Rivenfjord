@@ -131,10 +131,13 @@ Streams mine chunks and restores cuts, roof motion and water from a common check
 **Methods**
 
 - `advance(expected: int) -> PackedInt64Array`
+- `claim_page(id: int, ticket: int) -> bool`
 - `dig(lo: Vector3i, hi: Vector3i) -> int`
 - `dirty_pages() -> int`
 - `focus(z: int, all: bool) -> PackedInt32Array`
 - `page(id: int) -> PackedByteArray`
+- `poll_page() -> Dictionary`
+- `prefetch(id: int, mesher: VoxelMesherCubes) -> bool`
 - `restore(parts: Array) -> int`
 - `snapshot() -> Array`
 - `water_surface() -> PackedFloat32Array`

@@ -31,7 +31,8 @@ to run. The order below is a proposal. Public release remains on hold.
 | [R&D 4.7](rd04-7-grouping/README.md) | Eight grid policies matched on both scenes. None of the six device and scene pairs benefited enough from the shared journal. | Repeat with continuous bodies, wet sediment and streamed edits. |
 | [R&D 4.7a](rd04-7a-transient/README.md) | Sharing a single batch removed retained history. The median share of rendered time spent on independent tracking was below 0.4% in each case. | Test partial face publication and verify initial-frame stability on A16. |
 | [R&D 4.7b](rd04-7b-faces/README.md) | Partial publication reduced castle payload by 78.9% and mine payload by 70.0%. The adaptive path missed the A16 elapsed gate. | Separate range count, record count and draw cost before tuning the threshold. |
-| [Deep Shift](streamed-mine/README.md) | Local process recovery reproduced the resident world with four to six live chunks and two falling spans. | Separate loading cost from publication on mobile. |
+| [Deep Shift](streamed-mine/README.md) | Local process recovery reproduced the resident world with four to six live chunks and two falling spans. | See the [prefetch timings](mine-prefetch/README.md). |
+| [Mine prefetch](mine-prefetch/README.md) | Preparing the next band cut main-thread work at crossings. A16 interval p95 stayed near 33.5 ms. | Isolate activation, decoration and display pacing before increasing the queue. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
@@ -61,9 +62,14 @@ cuts, route clearance, two roof failures and a flooded bypass. It restored
 the world after both a partial write and a published save. All three
 devices matched the resident control through tick 1,800.
 
-1. Repeat with alternating order. Time chunk generation, meshing, collider
-   installation and light creation separately. Test preparing the next
-   band in advance and reject stale edits on publication.
+[Prefetch](mine-prefetch/README.md) repeated the route in both orders
+and rejected a detached neighbour after a seam edit. The measurements
+separate main-thread staging, scenery and terrain work. They still group
+the cost of activating meshes, colliders and lights.
+
+1. Isolate those activation costs, test reusing immutable scenery and
+   measure A16 pacing during sustained first-person movement. Keep abrupt
+   reversals and teleports as controls for synchronous fallback.
 2. Connect stacked galleries only after breaking the floor. Keep the
    upper level dry until the opening warrants flow between levels.
 3. Restart during rigid contact and rejoin from another client. Check

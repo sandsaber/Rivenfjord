@@ -47,7 +47,9 @@ tested a transient alternative with the same grid and draw path.
 tested incremental MultiMesh publication on the three devices.
 [Deep Shift](../../research/streamed-mine/README.md) restored streamed
 terrain, two guided spans and a live water field after process loss.
-Next, profile synchronous chunk loads on both phones. Continuous rigid
+The [prefetch run](../../research/mine-prefetch/README.md) reduced work
+at chunk boundaries and retained synchronous fallback. Test scene
+activation and frame pacing on A16 next. Continuous rigid
 motion in the combined experiment and live server rejoin remain open.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.

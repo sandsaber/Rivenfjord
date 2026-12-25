@@ -123,6 +123,30 @@ def walk(godot, output):
             print(result.splitlines()[-1])
 
 
+def series(args):
+    """Two counterbalanced pairs, then both recovery boundaries with prefetch."""
+    root = args.output
+    with tempfile.TemporaryDirectory() as profile:
+        def run(folder, mode, ahead):
+            args.output = root/folder
+            choices = ("",)*len(MODES)+MODES if ahead else MODES
+            n = 126 if mode in CRASH else 300-START.get(mode, 0)//3
+            gallery.run(args, mode, choices, n*2, install, PACKAGE, OPTIONS, validate, profile=profile,
+                        interrupt=mode in CRASH, quit_after=9000, timeout=360, rendered=True)
+            data = json.loads((args.output/mode/"trace.json").read_text())
+            require(data["prefetch"] == ahead, "wrong streaming policy")
+            return data
+
+        reference = run("sync", "stream", False)
+        for folder in (["ahead"] if args.film else ["ahead", "ahead2", "sync2"]):
+            trial = run(folder, "stream", folder.startswith("ahead"))
+            require(trial["live"] == reference["live"] and trial["markers"] == reference["markers"],
+                    "streaming state drift")
+        if not args.film:
+            recovery = {mode: run("recovery", mode, mode != "resident") for mode in MODES if mode != "stream"}
+            compare(dict(recovery, stream=reference))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -133,6 +157,7 @@ def main():
     group.add_argument("--export", action="store_true")
     parser.add_argument("--listen-port", type=int, default=42910)
     parser.add_argument("--film", action="store_true")
+    parser.add_argument("--prefetch", action="store_true")
     args = parser.parse_args()
     if args.walk:
         walk(args.godot, args.output)
@@ -141,6 +166,9 @@ def main():
         if args.output.exists():
             parser.error("Choose a fresh APK path")
         export(args.godot, args.output, install, PACKAGE, "Deep Shift", OPTIONS)
+        return
+    if args.prefetch:
+        series(args)
         return
     with tempfile.TemporaryDirectory() as profile:
         for mode in FILM if args.film else MODES:

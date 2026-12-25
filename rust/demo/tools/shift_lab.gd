@@ -5,7 +5,7 @@ const END := 1800
 const STOP := 378
 const PREVIOUS := 369
 var socket := StreamPeerTCP.new()
-var report := {"failed":false,"live":[],"frames":[],"probes":[],"saves":[],"markers":{}}
+var report := {"paging":[],"failed":false,"live":[],"frames":[],"probes":[],"saves":[],"markers":{}}
 
 
 func _ready() -> void:
@@ -120,11 +120,15 @@ func _run(mode: int, film: bool) -> bool:
 		var steps := 3 if clock<450 else 9
 		var goal := clock+steps
 		var centre := _centre(goal)
+		var counters := [hits,prepared,rejected,staging_us,scenery_us,terrain_us]
 		var fresh := loaded
 		var old := evicted
 		var rebuilds := rebuilt
 		if not _sync(int(centre),full):
 			return false
+		var sync_us := Time.get_ticks_usec()-begin
+		report.paging.append([goal,hits-counters[0],prepared-counters[1],rejected-counters[2],
+			staging_us-counters[3],scenery_us-counters[4],terrain_us-counters[5],sync_us,staged.size()])
 		for j in steps:
 			var count := _cut(clock+1)
 			if count<0 or (count>0 and not _publish()) or not _step():
@@ -184,6 +188,9 @@ func _start() -> void:
 	var request := await _request()
 	if request.x<0:
 		return
+	prefetch_enabled = request.x>=MODES.size()
+	request.x %= MODES.size()
+	report.prefetch = prefetch_enabled
 	report.trial = MODES[request.x]
 	report.platform = OS.get_name()
 	report.solver = get_world_3d().direct_space_state.get_class()

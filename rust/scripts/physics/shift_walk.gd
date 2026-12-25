@@ -20,7 +20,12 @@ func _walk() -> void:
 		if scene.saved<=300 or scene.last[1]!=108 or scene.failed:
 			quit(1)
 			return
-		print("Restored the exit save and all three cuts")
+		scene.manual = false
+		if not await _seam(scene):
+			push_error("A prepared boundary disagrees with a fresh build")
+			quit(1)
+			return
+		print("Restored the exit save and verified both sides of a delayed cut")
 		quit()
 		return
 	scene.aim.y = 90
@@ -64,3 +69,42 @@ func _walk() -> void:
 		return
 	print("Walked past both parked carts and evicted twelve chunks")
 	scene.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+
+
+func _seam(scene) -> bool:
+	# Leave the next two pages detached. Change only the halo of page 4.
+	if not scene._sync(0,false):
+		return false
+	for i in 120:
+		if not scene._sync(1,false):
+			return false
+		if scene.staged.has(4) and scene.staged.has(5):
+			break
+		await physics_frame
+	if scene.staged.size()!=2 or scene.mine.dig(Vector3i(6,1,31),Vector3i(7,7,33))!=-1:
+		return false
+	if scene.mine.dig(Vector3i(6,1,31),Vector3i(7,7,32))!=6:
+		return false
+	var hits: int = scene.hits
+	var rejected: int = scene.rejected
+	if not scene._sync(16,false) or scene.hits!=hits+1 or scene.rejected!=rejected+1:
+		return false
+	var ref := RivenMineStream.new()
+	if ref.restore(scene.mine.snapshot())!=scene.clock:
+		return false
+	ref.focus(16,false)
+	for id in [2,4,5]:
+		var body: StaticBody3D = scene.pages[id].get_child(0)
+		var cells := VoxelBuffer.new()
+		cells.create(18,18,18)
+		var bytes := ref.page(id)
+		if not cells.set_channel_from_byte_array(scene.COLOR,bytes):
+			return false
+		if body.get_meta("cells").get_channel_as_byte_array(scene.COLOR)!=bytes:
+			return false
+		var pair: Dictionary = scene.mesher.build_mesh_with_collision(cells)
+		if body.get_child(0).mesh.surface_get_arrays(0)!=pair.mesh.surface_get_arrays(0):
+			return false
+		if body.get_child(1).shape.get_faces()!=pair.shape.get_faces():
+			return false
+	return true

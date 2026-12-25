@@ -2,8 +2,16 @@
 //! The sparse cut list, roof owners and hydraulic grid stay authoritative
 //! across eviction. A missing render page never opens a water route.
 use super::{archive, flood};
+use crate::math::Vector3i;
+use crate::meshers::{CubesMesher, MesherInput, MesherOutput, VoxelMesher};
+use crate::storage::{Allocator, ChannelId, VoxelBuffer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::{
+    atomic::{AtomicI64, Ordering},
+    mpsc,
+};
+use std::thread;
 
 const WIDTH: usize = 32;
 const LENGTH: usize = 128;
@@ -62,7 +70,9 @@ struct Header {
 
 pub struct Mine {
     tick: u32,
-    cuts: [BTreeSet<u16>; PAGES],
+    cuts: Cuts,
+    tickets: [i64; PAGES],
+    worker: Option<Worker>,
     released: [u32; 2],
     water: Vec<i64>,
     field: Vec<f32>,
@@ -76,6 +86,8 @@ impl Default for Mine {
         let mut mine = Self {
             tick: 0,
             cuts: Default::default(),
+            tickets: [0; PAGES],
+            worker: None,
             released: [0; 2],
             water: vec![0; N],
             field: vec![0.; N * 4],
@@ -108,14 +120,64 @@ impl Mine {
     }
 
     fn cell(&self, x: usize, y: usize, z: usize) -> u8 {
-        let id = original(x, y, z);
-        if id >= 7 {
-            let (page, index) = address(x, y, z);
-            if self.cuts[page].contains(&index) {
-                return 0;
-            }
+        cell(&self.cuts, x, y, z)
+    }
+
+    /// One in-flight page per mine. Prediction never grants editing rights.
+    pub fn prefetch(&mut self, id: usize, mesher: CubesMesher) -> bool {
+        if id >= PAGES || self.resident & (1 << id) != 0 {
+            return false;
         }
-        id
+        if self.worker.is_none() {
+            self.worker = Worker::start();
+        }
+        let Some(worker) = self.worker.as_mut() else {
+            return false;
+        };
+        if worker.busy {
+            return false;
+        }
+        let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+        if worker
+            .jobs
+            .try_send(Job {
+                id,
+                ticket,
+                cuts: self.cuts.clone(),
+                mesher,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        worker.busy = true;
+        self.tickets[id] = ticket;
+        true
+    }
+
+    pub fn poll(&mut self) -> Option<PreparedPage> {
+        let worker = self.worker.as_mut()?;
+        match worker.done.try_recv() {
+            Ok(page) => {
+                worker.busy = false;
+                (self.tickets[page.id] == page.ticket).then_some(page)
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.worker = None;
+                None
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+        }
+    }
+
+    /// Validate again when a detached Godot node actually enters the tree.
+    pub fn claim(&mut self, id: usize, ticket: i64) -> bool {
+        if id >= PAGES || ticket == 0 || self.tickets[id] != ticket || self.dirty & (1 << id) == 0 {
+            return false;
+        }
+        self.tickets[id] = 0;
+        self.dirty &= !(1 << id);
+        true
     }
 
     /// The caller instantiates and drops dense meshes and shapes by these masks.
@@ -147,18 +209,8 @@ impl Mine {
             return None;
         }
         let mut data = vec![0; 18 * 18 * 18];
-        for z in 0..18 {
-            for x in 0..18 {
-                let xx = (id % 2 * 16 + x).wrapping_sub(1);
-                let zz = (id / 2 * 16 + z).wrapping_sub(1);
-                if xx >= WIDTH || zz >= LENGTH {
-                    continue;
-                }
-                for y in 0..16 {
-                    data[(z * 18 + x) * 18 + y + 1] = self.cell(xx, y, zz);
-                }
-            }
-        }
+        fill_page(&self.cuts, id, &mut data);
+        self.tickets[id] = 0;
         self.dirty &= !(1 << id);
         Some(data)
     }
@@ -187,7 +239,9 @@ impl Mine {
                     removed += 1;
                     for zz in z.saturating_sub(1)..=(z + 1).min(LENGTH - 1) {
                         for xx in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
-                            self.dirty |= 1 << address(xx, y, zz).0;
+                            let neighbor = address(xx, y, zz).0;
+                            self.tickets[neighbor] = 0;
+                            self.dirty |= 1 << neighbor;
                         }
                     }
                 }
@@ -343,12 +397,10 @@ impl Mine {
         {
             return None;
         }
-        let mut mine = Self {
-            tick: header.tick,
-            released: header.released,
-            water: header.water,
-            ..Self::default()
-        };
+        let mut mine = Self::default();
+        mine.tick = header.tick;
+        mine.released = header.released;
+        mine.water = header.water;
         for (id, page) in parts[..PAGES].iter().enumerate() {
             if fingerprint(page) != header.pages[id] {
                 return None;
@@ -389,5 +441,107 @@ impl Mine {
             }
         }
         Some(mine)
+    }
+}
+
+type Cuts = [BTreeSet<u16>; PAGES];
+// Never serialize tickets. A restored world cannot adopt an old host node.
+static NEXT: AtomicI64 = AtomicI64::new(1);
+
+fn cell(cuts: &Cuts, x: usize, y: usize, z: usize) -> u8 {
+    let id = original(x, y, z);
+    if id >= 7 {
+        let (page, index) = address(x, y, z);
+        if cuts[page].contains(&index) {
+            return 0;
+        }
+    }
+    id
+}
+
+fn fill_page(cuts: &Cuts, id: usize, data: &mut [u8]) {
+    for z in 0..18 {
+        for x in 0..18 {
+            let xx = (id % 2 * 16 + x).wrapping_sub(1);
+            let zz = (id / 2 * 16 + z).wrapping_sub(1);
+            if xx >= WIDTH || zz >= LENGTH {
+                continue;
+            }
+            for y in 0..16 {
+                data[(z * 18 + x) * 18 + y + 1] = cell(cuts, xx, y, zz);
+            }
+        }
+    }
+}
+
+struct Job {
+    id: usize,
+    ticket: i64,
+    cuts: Cuts,
+    mesher: CubesMesher,
+}
+
+pub struct PreparedPage {
+    pub id: usize,
+    pub ticket: i64,
+    pub cells: VoxelBuffer,
+    pub mesh: MesherOutput,
+}
+
+struct Worker {
+    jobs: mpsc::SyncSender<Job>,
+    done: mpsc::Receiver<PreparedPage>,
+    thread: thread::JoinHandle<()>,
+    busy: bool,
+}
+
+impl Worker {
+    fn start() -> Option<Self> {
+        let (jobs, rx) = mpsc::sync_channel::<Job>(1);
+        let (tx, done) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("mine-page".into())
+            .spawn(move || {
+                while let Ok(Job {
+                    id,
+                    ticket,
+                    cuts,
+                    mesher,
+                }) = rx.recv()
+                {
+                    let mut cells = VoxelBuffer::new(Allocator::Default);
+                    cells.create(Vector3i::new(18, 18, 18));
+                    fill_page(&cuts, id, cells.channel_bytes_mut(ChannelId::Color.index()));
+                    let mut mesh = MesherOutput::default();
+                    mesher.build(&mut mesh, &MesherInput::new(&cells, Vector3i::zero(), 0));
+                    if tx
+                        .send(PreparedPage {
+                            id,
+                            ticket,
+                            cells,
+                            mesh,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            jobs,
+            done,
+            thread,
+            busy: false,
+        })
+    }
+}
+
+impl Drop for Mine {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            drop(worker.jobs);
+            let _ = worker.thread.join();
+        }
     }
 }
