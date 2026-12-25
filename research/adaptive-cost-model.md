@@ -17,6 +17,10 @@ palette edits and a 64-cell alpha sample for greedy meshes. It also
 tests whole-bed sleep and the cost of retaining page sums. The fitted
 4.3 policy remains available for comparison.
 
+[C4](c4-policy/README.md) uses the submitted batch and prior loose-cell
+count to estimate cost before the write. It includes a charge for changing
+policy. Neither held-out trace justified adapting over fixed local work.
+
 ## Decision rule
 
 Reject stale inputs first. Expand an edit to include every dependency

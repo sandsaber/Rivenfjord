@@ -45,6 +45,8 @@ on all three devices.
 wall with dense connectivity and two ways to split the removed material.
 [C3 · Sluice](c3-sluice/README.md) tracks erosion and water storage
 after timber failure, gate movement and excavation.
+[C4 · Policy selection](c4-policy/README.md) tests a cost model on two
+held-out workloads against fixed policies and hindsight.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

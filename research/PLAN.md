@@ -12,21 +12,22 @@ to run. The order below is a proposal. Public release remains on hold.
 | A · Consolidation | [Measured](stage-a/README.md) | [Every study](ADOPTION.md) has a consumer and decision. The scaled tile and water comparisons check equal results on three devices. |
 | B · Dynamic world | [B1](cave-water/README.md), [B2](rift-eviction/README.md) and [B3](mine-haul/README.md) measured | B1 derives water regions from voxels. B2 recovers ownership, motion, routes and water through server loss during eviction. B3 adds the miner, cart and machinery separately. |
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
-| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md) and [C3](c3-sluice/README.md) measured, C4 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
+| C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md) and [C4](c4-policy/README.md) measured, C5 next | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | D · Independent host | Planned | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**C4 · Adaptive policy selection.** Fit a cost model on independent
-calibration traces. Measure policy decisions on held-out workloads.
-Charge switching and compare with fixed choices and hindsight.
+**C5 · Combined evaluation.** Repeat the fixed and adaptive comparisons
+with a falling tower and a mine collapse. Replay a mid-fall reload,
+a blocked opening and a second hit. Check the paper hypothesis against
+the full reference and the independent local baseline.
 
 | Stage | Experiment | Decision |
 | --- | --- | --- |
 | [C1](c1-mine/README.md) | Three update policies for the same support cuts, collapse and lake breach | Both local policies rebuilt 21 pages versus 176. The isolated dispatch timings do not establish a winner. |
 | [C2](c2-arch/README.md) | Cut through baked members with irregular blades. Compare a local split with a dense cut and a seeded Voronoi split. | The hybrid and dense partitions matched. Keep checking moving debris even after a clear sweep. |
 | [C3](c3-sluice/README.md) | Mix wet sand and gravel with water at a constriction. Break the plug, then reopen the drain. | The active schedule matched dense results. Trace the first Mac water discrepancy at tick 279 before claiming identical saves. |
-| C4 | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Train on separate traces. Charge switching, compare with fixed choices and a hindsight baseline on held-out traces. |
+| [C4](c4-policy/README.md) | Select update policies with the [adaptive cost model](adaptive-cost-model.md). | Calibrating on a slab beat full scans but failed against both fixed local policies on the bridge and distributed edits. |
 | C5 | Repeat on the castle and mine with restart, quiet intervals and repeated impacts. | Report uncertainty, failures and crossover points for the [paper hypothesis](adaptive-grouping.md). Decide whether the evidence warrants a paper. |
 
 The R&D 5 branch studies kernel costs separately. Keep its baseline
