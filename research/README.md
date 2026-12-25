@@ -19,6 +19,8 @@ The [frame pacing study](mine-pacing/README.md) compares actual presentation
 times, GPU waits and VSync readback on the first-person route.
 [Underflow](mine-levels/README.md) checks two cuttable rock floors and
 tracks water through three galleries, including a restart during a fall.
+The [contact restart](mine-rejoin/README.md) compares a cold Jolt load
+and a verified replay while three Godot clients reconnect.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.

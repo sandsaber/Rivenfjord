@@ -129,6 +129,15 @@ separate from Deep Shift.
 The [comparison](../../research/mine-levels/README.md) uses a disposable
 profile and checks a process restart before the first water lands.
 
+The [contact restart](../../research/mine-rejoin/README.md) uses
+a standalone Rust Jolt server and read-only physics views. From `rust/`,
+build `cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bin mine_server`.
+With the release extension in `demo/bin`, run
+`python3 scripts/physics/rejoin_lab.py "$(mktemp -d)/mine"` for a single
+Mac client. The driver deliberately kills its own server process after
+a committed collision. The three-client protocol uses local TCP and
+USB forwarding and stays separate from the playable save.
+
 ### Deep Shift
 
 Run `bash demo/start.sh res://mine/shift.tscn` from `rust/`. This separate

@@ -1,0 +1,2 @@
+base_tick,impact_tick,beam,rock,impulse_newton_seconds,save_us,setup_us,base_bytes,impact_bytes,supervisor_pause_ms,max_cold_error_mm
+120,230,1,7,516.1553955078125,9088,2159,761,19482,413,293.050275

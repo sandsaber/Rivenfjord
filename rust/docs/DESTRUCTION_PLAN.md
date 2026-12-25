@@ -54,8 +54,11 @@ in a separate physics space and reuses stationary scenery. The
 [first-person pacing test](../../research/mine-pacing/README.md) found
 a large A16 response to 3D render scale.
 [Underflow](../../research/mine-levels/README.md) recovers water in
-transit between three fixed galleries. Next, exercise a live server
-restart during rigid contact and rejoin from another client.
+transit between three fixed galleries. Its
+[contact restart](../../research/mine-rejoin/README.md) replays the
+native Jolt world through a confirmed collision and serves three
+reconnecting clients. The next water study tracks connected volumes
+in streamed cave geometry.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

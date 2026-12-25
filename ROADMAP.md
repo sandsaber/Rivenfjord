@@ -357,6 +357,9 @@ rendering policy to the Godot integration.
 [Underflow](research/mine-levels/README.md) connects three stacked
 galleries through two cuttable floors. Each gallery advances its own
 water grid. Recovery includes water falling between floors.
+The [mine contact restart](research/mine-rejoin/README.md) restores
+the Jolt solver by replaying from a contact-free checkpoint. All three
+clients rejoined the same local authority before a second cut.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
@@ -372,8 +375,8 @@ unloading and reloading sections at different elevations.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections
-of the roof fall. Replace the two guided spans with free rigid fragments
-and repeat recovery while the debris contacts the ground.
+of the roof fall. Extend the bounded stone and timber replay to those
+irregular fragments after unloading and reloading the region.
 
 Keep a fixed view as a baseline. Replay the same camera path with and
 without an animated miner, then add a moving cart and a lamp with

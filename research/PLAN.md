@@ -36,6 +36,7 @@ to run. The order below is a proposal. Public release remains on hold.
 | [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | See [frame pacing](mine-pacing/README.md). |
 | [Mine frame pacing](mine-pacing/README.md) | A16 presented 43.00 fps at full 3D scale and 59.70 at half scale. Disabling Swappy increased queue delay. | Keep pacing enabled. Rendering policy belongs to the Godot integration. |
 | [Underflow](mine-levels/README.md) | Three independent volumes and two waterfalls preserved all 100,800 L across a process restart. | Extend the bounded map to streamed cave geometry. |
+| [Mine contact restart](mine-rejoin/README.md) | Three live clients resumed a stone-on-timber collision with no missing ticks or duplicate cuts. | Test recovery with dynamically paged regions and a longer input log. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
@@ -83,10 +84,15 @@ corresponded to three. Leave the default 3D scale unchanged.
 middle gallery and two perforated slabs. The saved world includes
 water in transit. Pressure and arbitrary streamed elevations remain open.
 
-1. Restart during rigid contact and rejoin from another client. Check
-   ownership, routes, damage and water after unloading the region.
-2. Derive stacked water regions from streamed cave geometry. Exercise
+[Contact recovery](mine-rejoin/README.md) killed the native server
+during a confirmed stone and timber collision. The controller and two
+observers rejoined at the next tick. The experiment keeps the region
+resident and uses two fixed edits.
+
+1. Derive stacked water regions from streamed cave geometry. Exercise
    interrupted spill paths and the receiving gallery filling to its roof.
+2. Repeat contact recovery across region eviction. Check routes, damage,
+   ownership and water. Test delayed clients and multiple restarts.
 3. Add a moving miner, loaded cart and machinery one at a time. Compare
    setup and frame tails on all three devices.
 
