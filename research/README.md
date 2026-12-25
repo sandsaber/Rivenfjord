@@ -22,8 +22,12 @@ one machine and what the paging costs on the emulated weak machine, a
 [survey](rd05-new-math/README.md#survey) written from the code and the
 committed records, and fifteen
 [hypotheses](rd05-new-math/README.md#hypotheses) after a skeptical
-screening. Nothing is prototyped, nothing of a candidate is measured, and
-no default changes.
+screening. At the opening nothing was prototyped and no default changed;
+after the [first round](rd05-new-math/5.1-measure.md) the metric is built,
+and the first prototype — the [column of the Fjord](rd05-new-math/5.2-fjord-column.md) —
+was measured in one A/B of two of its three arms, taken out of the tree and
+dropped by the confirmer before the round's rule was applied to it; the
+hypothesis itself is not re-judged, and no default changed.
 
 [Paper hypothesis · Adaptive grouping across geometry, physics, fracture and water](adaptive-grouping.md)
 
@@ -79,7 +83,7 @@ no default changes.
 | [R&D 4.7 · Combined updates](rd04-7-grouping/README.md) | Independent local updates reduced CPU time. Sharing the retained journal missed the end-to-end gate on all three devices. | Repeat with continuous motion. |
 | [R&D 4.7a · Transient updates](rd04-7a-transient/README.md) | A single pass avoided retained history. No rendered scene passed the gate against independent readers. | Profile instance publication before changing the default. |
 | [Exploratory controls after 4.2](rd04-models/README.md) | At the same face delta the walls produced 14 and 49 quads. Two single-cell cuts detached 0 and 36 cells. A weakened joint failed before losing its anchor. | Test colour runs, boundary connectivity and joint capacity separately. No speed claim. |
-| [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base at `97a074e5` passed the check with three optional steps skipped. On the emulated weak machine the arrival calms in 100.2–117.3 ms with no frame over 25 ms, and a stroke shows in 2 frames. Of fifteen hypotheses the screening keeps one, reworks thirteen and drops one; none was measured. | Nothing is measured of a candidate. Decide which hypotheses to prototype and freeze the endpoint first. |
+| [R&D 5 · More voxels a frame on a weak machine](rd05-new-math/README.md) | The base passed the check with three optional steps skipped, at the opening and again after the first round — the second by the scenario's word, with no log kept. On the emulated weak machine the arrival calms in 100.6–117 ms with no frame over 25 ms, loading 1 104 blocks and building 432 meshes, and the pool's one thread is inside a task for 43.1–59.8 % of that time; whether the rest is room is not shown. Of fifteen hypotheses the screening kept one, reworked thirteen and dropped one. The first prototype, the Fjord column on lanes, came 40.0 % under its scalar control in one A/B — the engine's own arm is absent from that A/B by the record and present in the files on disk — and was taken out of the tree and dropped by the confirmer before the round's rule was applied to it. None of the round's measured numbers matches a file on the machine. | No default changes, and no candidate has been judged by the frozen endpoint. Decide which hypothesis comes next; before one is judged, the base needs the generator's row measured by the rule, the value of the acceptance threshold, the engine's own arm in the A/B and the raw outputs of the scenario; what the worker's thread does outside its tasks on K, and whether the scope's one CPU leaves it room, is still to be timed. |
 
 The earlier [cellar flow experiment](../rust/docs/VOXEL_FLOW_STUDY.md)
 compares two discharge calculations on voxel openings. It remains a

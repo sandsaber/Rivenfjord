@@ -1,19 +1,68 @@
 # R&D 5 · More voxels a frame on a weak machine
 
-Opening record of 2026-12-25 on `poc_new_math_formula`. What stands at this
-minute: a base that passed the check with three optional steps skipped, what
-one block of each kind of work costs on this machine today and what the
-paging costs on the emulated weak machine K, a survey written from the code
-and the committed records, and fifteen hypotheses that came through a
-skeptical screening — one to keep, thirteen worth a changed version, one to
-drop. Nothing is prototyped, no default changes, and **which hypotheses to
-prototype is not decided**.
+Opening record of 2026-12-25 on `poc_new_math_formula`, revised after its
+first round. What stood at the opening: a base that passed the check with
+three optional steps skipped, what one block of each kind of work costs on
+this machine and what the paging costs on the emulated weak machine K, a
+survey written from the code and the committed records, and fifteen
+hypotheses that came through a skeptical screening — one to keep, thirteen
+worth a changed version, one to drop. At the opening nothing was prototyped
+and no default changed.
+
+**The state after round 1.** The sections below keep the record of the
+opening as it was written; what the round added is marked *Round 1*, and
+where a sentence of the opening no longer holds, its Round 1 sentence says
+so. In short:
+
+- **In the tree:** the metric of [5.1](5.1-measure.md) — a block with
+  transition faces in the bench, the time of a task on the worker, four
+  counters on the PROBE line — committed as `f605c77f…`. Nothing of any
+  prototype. No default changed.
+- **Measured on the base:** the seven ids of the block task and three runs
+  of the probe on K with the counters
+  ([Baseline](#the-probe-of-the-base-with-the-counters-round-1)).
+- **Measured of a prototype:** one A/B of the column of the Fjord — the
+  scalar control against the lanes, by the facts, the lanes 40.0 % under
+  the control ([5.2](5.2-fjord-column.md)). By the files on this machine
+  the patched bench also timed the engine's own arm in the same passes,
+  which the facts say it did not.
+- **Judged by the rule of the round:** nothing. E1 has no value measured by
+  the rule — no row of the generator in the facts of the round and no value
+  of the acceptance threshold — and E2 ran for no candidate.
+- **Decided:** the prototype was taken out of the tree, and the confirmer's
+  verdict on it is *drop*. The hypothesis it was built from,
+  silicon-fjord-column-lanes, is not re-judged: the list of fifteen stands
+  as the screening left it.
+- **Not decided:** **which hypothesis is prototyped next**, against which
+  endpoint, and whether the Fjord column is tried again.
+- **Not verified:** none of the facts' numbers matches a file on this
+  machine, the whole check's verdict is the scenario's word without a log,
+  and whether the worker's thread on K has room is open
+  ([What failed](#what-failed-or-could-not-be-done)).
+
+The lines this note cites in the three files the metric changed —
+`rust/demo/tools/stream_probe.gd`,
+`rust/voxel-core/benches/block_task_bench.rs` and
+`rust/voxel-core/src/terrain/voxel_terrain_core.rs` — are those of the tree
+at `f605c77f`; the notes under `hypotheses/` and `survey/` keep those of
+`97a074e5`, as their headers say. A second reading of the notes of the
+round revised them; what it found unverified is marked in
+[5.1](5.1-measure.md) and [5.2](5.2-fjord-column.md), and the questions
+put to the round are answered under
+[The owner's questions after round 1](#the-owners-questions-after-round-1).
 
 Names used in this note:
 
 - **The run** is the scripted workflow that opened the study. It synced the
   branch, ran the check, ran the nine bench targets and the stream probe,
-  and had the survey and the hypotheses written and screened.
+  and had the survey and the hypotheses written and screened. From round 1
+  on the same workflow is called **the scenario**: it builds, measures and
+  commits the round, and **the facts** of a round are what it hands the
+  scribe with the task of writing the round's notes — the text of that
+  task, not a file; no raw output comes with it.
+- **The reading** is the independent reader's list of what was unclear or
+  unsupported in the first version of the notes of the round; each item the
+  scribe could check, it checked.
 - **The run's record** is the list of facts the run handed to the scribe
   with the task of writing this note: the base commit, the verdict of the
   check, the Criterion table, the four probe runs, the list of the survey
@@ -40,7 +89,7 @@ machine, and which change buys the most of it for the least risk?
 
 - **A frame** is the 16.67 ms of 60 frames a second. The stream probe runs
   under `--max-fps 60` and refuses another cap
-  (`rust/demo/tools/stream_probe.gd:124`).
+  (`rust/demo/tools/stream_probe.gd:129`).
 - **A weak machine** is two things here. **K** is the release gate's
   emulation: one CPU on two cores from a systemd scope (`CPUQuota=100%`,
   `MemoryMax=2G`, `taskset -c 0-1`) around a Godot that renders nothing. In
@@ -56,13 +105,20 @@ machine, and which change buys the most of it for the least risk?
   ([measures](survey/measures.md), Summary and *What is missing*). What is
   measured is time: a probe phase's time to calm, its worst frame, its
   frames over 18 and 25 ms (`rust/docs/COAST_BENCH.md:389-392`), and the
-  time of one block at each stage of the pipeline.
+  time of one block at each stage of the pipeline. *Round 1:* the probe
+  prints the blocks a phase loads and meshes now; samples a frame is still
+  derived from them, not printed, and by two formulas that are not to be
+  set side by side ([5.1](5.1-measure.md#question)).
 - **The endpoint is not frozen.** The experiment log (`research/README.md`)
   says the [4.0 protocol](../rd04-method/protocol.md) defines the controls
   for subsequent measurements, and the protocol asks to freeze the controls,
   the workload and the primary endpoint before a candidate runs
   (`research/rd04-method/protocol.md:6-7`). For this study the endpoint is
-  an open item under [Next](#next).
+  an open item under [Next](#next). *Round 1:* the endpoint and the rule of
+  a win were frozen for the round, in their form
+  ([Method](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)); the
+  value of the acceptance threshold is in no record, so the rule has judged
+  nothing.
 
 The survey took six areas of the engine — generation, meshing, storage,
 paging, destruction and the Godot boundary — one note on the measures and
@@ -88,6 +144,16 @@ commit of its own. What the master commit brought is inventoried in
 `rust/voxel-core/src/edition/grouping.rs`, and nothing under `generators/`,
 `meshers/`, `terrain/`, `storage/`, `streams/` or `tasks/`. The sync changed
 none of the code the benchmarks below time.
+
+*Round 1.* The scenario committed the opening record as
+`ce1bcc91972231304b067ce6e812090795011e8d` (2026-12-25 05:07:14 +0200) and
+the metric as `f605c77f850bb1d74e759c06470e44872722d500` (06:35:31), which
+changes six files under `rust/` and nothing of a generator
+([5.1](5.1-measure.md)). At the scribe's check, 2026-12-25 09:29, `ce1bcc91`
+was the tip of `origin/poc_new_math_formula` and `f605c77f` one commit ahead
+of it (`git ls-remote origin poc_new_math_formula`;
+`git rev-list --left-right --count origin/poc_new_math_formula...HEAD` gives
+`0 1`). The prototype of [5.2](5.2-fjord-column.md) is in no commit.
 
 ### The full check
 
@@ -187,14 +253,14 @@ machine with eight threads.
 **The profile of the whole-machine run is not recorded.** In the scope the
 demo's `auto` is `low` (`rust/docs/COAST_BENCH.md:434-436`). Without
 `--profile` the probe takes the profile the machine picks for itself
-(`rust/demo/tools/stream_probe.gd:143-144`, `:148`), and a machine that
+(`rust/demo/tools/stream_probe.gd:148-149`, `:153`), and a machine that
 gives the process as many threads as `high` asks and as much memory is
 `high` unless the name of its adapter caps it
 (`rust/demo/quality.gd:97-101`, `:140-145`, `:69-70`, `:115-123`). `high`
 streams more than `low`: one level more, a longer view distance and
 colliders on one level more (`rust/demo/quality.gd:39-46`). The line of the
 run, which prints `profile=`
-(`rust/demo/tools/stream_probe.gd:343`), was not kept and the run's command
+(`rust/demo/tools/stream_probe.gd:359`), was not kept and the run's command
 is not recorded, so this is a reading of the code. It agrees with the
 guide's table of the profiles on an older build
 (`rust/docs/COAST_BENCH.md:612-619`): its row of `high` without the scope
@@ -250,7 +316,12 @@ could not tie the tables to files in every case:
   generator of the demo (`rust/demo/world.gd:48`), absent from the table,
   and the "before" of four notes — field-separable-column-memo,
   field-column-run-fill, silicon-fjord-column-lanes and
-  paging-stream-miss-negative-cache.
+  paging-stream-miss-negative-cache. *Round 1:* the passes of the round
+  rewrote the saved samples of `block_task/single/sphere_16_halo` and of
+  `generators/fjord_16`, and wrote the six ids the metric added; the
+  01:33–01:40 figures of the first two are no longer on disk. What the files
+  hold now, against the facts of the round:
+  [5.1](5.1-measure.md#the-facts-against-the-files-on-disk).
 - **The guide's bench commands do not give the table.** The six commands
   the guide lists, copied under [The benches](#the-benches), call five
   targets (`transvoxel_bench`, `block_task_bench`, `graph_bench`,
@@ -282,6 +353,33 @@ could not tie the tables to files in every case:
   (`rust/docs/COAST_BENCH.md:449`).
 - **Not re-run.** The scribe ran no `cargo` and no probe; what it ran is
   under [Checks run for this note](#checks-run-for-this-note).
+
+### The probe of the base with the counters (Round 1)
+
+The metric of [5.1](5.1-measure.md) gives the PROBE lines four fields —
+`blocks_loaded`, `meshes_built`, `load_usec` and `mesh_usec` of a phase —
+and the base was run three times on K with them. The range is over the three
+runs; the rows are in
+[5.1](5.1-measure.md#the-probe-of-the-base-with-the-counters).
+
+| Phase | Calm, ms | Worst frame, ms | `blocks_loaded` | `meshes_built` | `load_usec` | `mesh_usec` | Samples a frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| arrival | 100.6–117 | 17.1–17.2 | 1 104 | 432 | 32 346–45 694 | 11 099–15 442 | 896 237–1 042 343 |
+| teleport | 99.2–116.1 | 17.2–17.4 | 792 | 256 | 27 059–32 771 | 7 441–9 166 | 616 235–721 219 |
+| flight | 0 | 17.4–17.6 | 4 992 | 2 272 | 245 885–254 256 | 101 842–115 120 | — |
+| step back | 65.4–66.6 | 17.1–17.3 | 72 | 32 | 4 214–4 593 | 1 436–1 664 | 106 605–108 561 |
+
+No frame went over 25 ms in any run. *Samples a frame* is derived from the
+counters and is not printed by the probe; the flight calms at once and has
+no frames to divide by. What the counters say is in
+[5.1](5.1-measure.md#what-the-numbers-say): the loads are 68–78 % of the
+worker's task time, and the pool's one thread is inside a task for
+43.1–59.8 % of the arrival's calm and outside any task for the rest.
+**Whether that time outside tasks is room the engine could use is not
+shown:** the scope gives the whole process one CPU, and how it was split
+among the threads nobody measured. Three things about these rows the facts
+do not hold: the flags of the runs, their time, and the raw lines — which
+also print the publication times and the profile.
 
 ## Method
 
@@ -316,6 +414,53 @@ The order of the opening stage, who did what and under what rules.
 6. **This record** (the scribe). Written from the run's facts and from
    reading the notes. It ran only read-only checks, listed under
    [Commands](#commands).
+7. **The metric** (round 1; the scenario). Committed as `f605c77f…`: ids of
+   a block with transition faces in the bench of the block task, the time of
+   the load and the mesh tasks of a terrain on its workers, and four
+   counters on the PROBE line. The base was measured with them
+   ([5.1](5.1-measure.md)).
+8. **The first prototype** (round 1; the scenario). Of
+   silicon-fjord-column-lanes, by the A/B method of the changed version of
+   field-column-run-fill: three arms in one binary, a switch that only the
+   benches and the tests have, an oracle of bits. One A/B was measured — by
+   the facts, of the scalar control against the lanes; no arm was made the
+   default; the prototype was taken out of the tree, its patch is kept
+   outside the repository, and the confirmer's verdict on it is *drop*
+   ([5.2](5.2-fjord-column.md)).
+
+### The endpoint and the rule of a win, frozen for round 1
+
+The scenario froze them before the metric was built; the scribe quotes the
+facts of the round.
+
+- **E1, a block on one thread.** The µs of a block of the Fjord with
+  transition faces, as the terrain gives it
+  (`block_task/single/fjord_16_halo_lod_hint`), plus the generation of a
+  block (`generators/fjord_16`). Samples a frame = 4 096 × 16 667 ÷ (the sum
+  of the µs).
+- **E2, the system.** The probe of K, three runs: the time to calm, the
+  worst frame, the frames longer than 25 ms, `blocks_loaded`, `meshes_built`,
+  `load_usec` and `mesh_usec` of each phase.
+- **A win on E1** counts when the median of three runs of the candidate in
+  one binary is below the base by more than the acceptance threshold and the
+  checks are green. **A win on E2** counts when all three runs on K show the
+  same direction, and the numbers stand beside the base of the same day.
+- The two figures of *samples a frame* count different things: E1 a rate —
+  one thread pushing one block through generation and meshing — and E2 what
+  the terrain moved in a phase, a loaded block and a built mesh each
+  counted. They are not to be set side by side, and no target is named for
+  either ([5.1](5.1-measure.md#question)).
+- **Open after round 1.** The value of the acceptance threshold is in no
+  record and in no file of the repository, so the rule of E1 has judged
+  nothing. E1 has no value measured by the rule for the base: its second
+  term, `generators/fjord_16`, has no row in the facts of the round; two
+  assemblies from rows of other runs give about 1.14 million samples a
+  frame, and nobody has chosen one to stand
+  ([5.1](5.1-measure.md#what-the-numbers-say)). The bench block of the first
+  term carries no collider, which the terrain asks of its blocks of the last
+  level. And the rule of E2 does not say which of its fields must move, nor
+  what one direction is for a count that is the same in every run
+  ([The owner's questions after round 1](#the-owners-questions-after-round-1)).
 
 ### How correctness is checked
 
@@ -349,11 +494,29 @@ The order of the opening stage, who did what and under what rules.
   streaming changes (`AGENTS.md:385-388`); a TSan test for each new table
   shared between threads, which the notes ask for and `AGENTS.md:146` names
   the place of.
+- **Of the metric (round 1).** The scenario reports its checks green, and
+  the whole check at the end of the round as `verify: OK, 12 steps run, 3
+  skipped`, on the tree after the prototype of 5.2 was taken out — its
+  word: the scribe saw no log of it, ran nothing, and read in the tree the
+  two tests that hold the task timers
+  ([5.1](5.1-measure.md#correctness)). ThreadSanitizer was not covered, and
+  the metric does add state shared between threads: the task timers are
+  one structure a terrain's workers add to and its owner reads. No TSan
+  test covers it.
+- **Of the prototype of round 1.** An oracle was written with it — each arm
+  against the closure and against a voxel sampled on its own, at Bit16 and
+  Bit32, over passages and odd shapes — in its patch and not in the tree.
+  Whether its tests ran and passed is not established: the lib tests failed
+  to compile at 07:06, were built again at 07:58 and 08:05, and no output
+  of a run is kept ([5.2](5.2-fjord-column.md#the-oracle)).
 
 ### What failed, or could not be done
 
-- Nothing is prototyped. No hypothesis has a candidate, a measurement of
-  its own or a verdict from a run.
+- At the opening nothing was prototyped, and no hypothesis had a candidate,
+  a measurement of its own or a verdict from a run. *Round 1:* one has — a
+  candidate built and taken out again, one A/B measured, and a verdict of
+  *drop* on the candidate, not on the hypothesis
+  ([5.2](5.2-fjord-column.md#the-decision)).
 - The survey and the screening measured nothing, by their rules. Their
   figures are quotes from older builds or arithmetic; the numbers measured
   today are the two tables of [Baseline](#baseline).
@@ -364,7 +527,13 @@ The order of the opening stage, who did what and under what rules.
   ([Where the numbers come from](#where-the-numbers-come-from)).
 - The Criterion table could not be tied to the saved files, and the lines of
   the probe were not kept
-  ([Where the numbers come from](#where-the-numbers-come-from)).
+  ([Where the numbers come from](#where-the-numbers-come-from)). *Round 1:*
+  the same, and closer shown — for none of the nine bench ids the facts of
+  the round hold is the last run the last pass on disk, and for four ids
+  the facts' median of three cannot be the median of the passes on disk;
+  the PROBE lines of the round were not kept either
+  ([5.1](5.1-measure.md#the-facts-against-the-files-on-disk),
+  [5.2](5.2-fjord-column.md#the-ab)).
 - The profile of the whole-machine run is not recorded; by the code and by
   the guide's older table it was most likely `high`, so that row is another
   load and says nothing of K
@@ -372,23 +541,38 @@ The order of the opening stage, who did what and under what rules.
 - What limits the base on K at `low` — the owner thread or the pool's
   thread — is not known on the base: the survey's answers are of older
   builds and disagree in what they measure
-  ([Survey](#survey)).
-- No bench sets `lod_hint`: none of today's benchmarks times a block with
-  transition faces, the block a variable-LOD terrain gives a task. The three
-  benches leave it false or call the kernel directly
+  ([Survey](#survey)). *Round 1:* one number, and it settles less than the
+  first version of this note said — the pool's one thread is inside a task
+  for 43.1–59.8 % of the arrival's calm. What it does in the rest the four
+  counters do not time, and whether that rest is room is not shown: the
+  scope gives the whole process one CPU
+  ([5.1](5.1-measure.md#what-the-numbers-say)).
+- No bench set `lod_hint` at the base: none of the benchmarks timed a block
+  with transition faces, the block a variable-LOD terrain gives a task. The
+  three benches left it false or called the kernel directly
   (`rust/voxel-core/benches/meshers_bench.rs:216-219`,
-  `rust/voxel-core/benches/block_task_bench.rs:198`,
-  `rust/voxel-core/benches/transvoxel_bench.rs:101`); a terrain sets it from
-  its kind (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:16905`), the
-  two counting methods of the binding take it from a script
+  `rust/voxel-core/benches/transvoxel_bench.rs:101`, and the bench of the
+  block task for the two ids it had,
+  `rust/voxel-core/benches/block_task_bench.rs:359`); a terrain sets it
+  from its kind
+  (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:16932`), the two
+  counting methods of the binding take it from a script
   (`rust/voxel-gdext/src/meshers.rs:565`, `:583`); the survey says the same
-  (`survey/meshing.md:67`).
+  (`survey/meshing.md:67`). *Round 1:* the bench of the block task has ids
+  with the hint and their twins without
+  (`rust/voxel-core/benches/block_task_bench.rs:417-492`). The hint costs a
+  block 8.65–21.50 µs more, and on the one block where it adds no vertex
+  the six passes alone cost 13.94 µs
+  ([5.1](5.1-measure.md#the-price-of-the-hint)).
 - Nothing ran on a real weak device: K is an emulation
   (`rust/docs/RELEASE_GATE.md:10-17`).
 - What no measure covers, by the survey: a count of samples a frame, a time
   per kind of task in a running terrain, numbers on a slow core, the main
   thread outside publication, the stream's miss path, slow memory
-  ([measures](survey/measures.md), *What is missing*).
+  ([measures](survey/measures.md), *What is missing*). *Round 1:* the first
+  two have a measure now — samples a frame from the counters of the probe,
+  and the time of the load and the mesh tasks on the worker
+  ([5.1](5.1-measure.md#what-was-built)).
 - The guide does not name the registration of the extension that the probe
   needs from a fresh checkout, and the run started cargo from the root of
   the repository rather than from `rust/`. Both are written out under
@@ -401,6 +585,13 @@ The order of the opening stage, who did what and under what rules.
   in the run's record alone for one, and is defined nowhere for the other
   seven; the numbers are not one scale
   ([Hypotheses](#hypotheses)).
+- *Round 1:* the acceptance threshold of the rule has no value in any
+  record; the scenario's raw outputs — what the bench passes printed, the
+  PROBE lines with their flags — were not handed over, so none of the facts'
+  numbers can be checked against a file; the prototype's patch is one local
+  file under `/tmp`; and when the confirmer's verdict was given, relative to
+  the removal of the prototype, is not in the record
+  ([5.2](5.2-fjord-column.md#the-order-of-events-as-far-as-the-files-show-it)).
 
 ## Survey
 
@@ -436,19 +627,33 @@ blocks, and the time to calm — but that reading is the scribe's, not a
 finding. All three rest on records of the older builds `75eb5f78` and
 `fe8dc618` ([measures](survey/measures.md), Summary), and the lines of the
 base's own probe, which print the publication times and the profile
-(`rust/demo/tools/stream_probe.gd:343`), were not kept. **On the base the
+(`rust/demo/tools/stream_probe.gd:359`), were not kept. **On the base the
 answer is: not known.** Until it is, a hypothesis that buys time on the
 worker — the generation notes, the meshing notes, the note on the stream's
 miss — can be shown to help only where the pool's thread is the limit, and
 one that buys time on the owner or a frame of structure — the two other
 paging notes — only where the owner or the structure is.
 
+*Round 1.* The base was run three times on K with counters of what its
+worker did ([Baseline](#the-probe-of-the-base-with-the-counters-round-1)).
+By them the pool's one thread is inside a task for 43.1–59.8 % of the
+arrival's calm and for about a tenth of the step back's. That fits the
+reading of [measures](survey/measures.md) above — the worker's single thread
+is not busy the whole calm at `low` — but does not establish it: whether
+the time outside tasks is room depends on how the scope's one CPU was split
+among the threads, which nobody measured. The other half stays open: the
+main thread and the structure of the update are not timed by the four
+counters ([5.1](5.1-measure.md#what-the-numbers-say)).
+
 ## Hypotheses
 
 Fifteen notes after the skeptics, in the order of the run's record.
 *Expected gain* is the note's own claim and *skeptic's estimate* the number
 the screening reached by its own count; **neither was measured**. Both are
-for this machine unless a device is named.
+for this machine unless a device is named. *Round 1:* one row has a
+measurement of a prototype now — silicon-fjord-column-lanes, in its block
+below. The table itself does not change: its verdicts and confidences are
+the screening's, and the round re-judged none of them.
 
 **The "before" of a row is the number its note or its screening used, and
 the notes used two series.** The survey and the notes were written while
@@ -547,6 +752,12 @@ today.** Three counts stand in the rows, and none was measured on the base:
   generation at that count times the same median, which gives its 38.2 ms
   (`hypotheses/silicon-fjord-column-lanes.md:132`).
 
+*Round 1.* The probe of the base counts its blocks now: 1 104 loaded and
+432 meshed at the arrival, in each of three runs
+([Baseline](#the-probe-of-the-base-with-the-counters-round-1)). So the
+first count is a number of the base; the other two stay what they were, a
+model's split and an upper estimate.
+
 **Words the objections use.** Each note has its own vocabulary; these are
 the words the lists below borrow from it.
 
@@ -572,7 +783,9 @@ the words the lists below borrow from it.
   *Stamped* (silicon-transition-typed-stamped-cache) — marked with the
   number of the current build or face instead of being filled with
   defaults. *T_tr* — the time of the six transition passes of a block;
-  never measured.
+  never measured at the opening. *Round 1:* 13.94 µs on the one bench block
+  where the hint adds no vertex
+  ([5.1](5.1-measure.md#the-price-of-the-hint)).
 - *The sign words* — the gathered SDF as bits, one bit a sample, a word a
   row. *A buried voxel* (meshing-blocky-exposed-words) — a modelled voxel
   whose six neighbours cull it, so that it emits nothing.
@@ -1094,10 +1307,11 @@ reused cache, with texturing
   judges by a share of a `T_tr` that nobody measured; only uniform faces on
   one desktop are measured.
 
-**silicon-fjord-column-lanes — keep.** *Changed version:* the claim as it
-is; the experiment with step 0 out — the disassembly already settles its
-premise — a scalar control on a typed slice in, and an oracle of a block at
-Bit16, the depth the demo runs and the bench measures, in
+**silicon-fjord-column-lanes — keep** — the screening's verdict; what the
+round did with the hypothesis is in the next block. *Changed version:* the
+claim as it is; the experiment with step 0 out — the disassembly already
+settles its premise — a scalar control on a typed slice in, and an oracle
+of a block at Bit16, the depth the demo runs and the bench measures, in
 (`hypotheses/silicon-fjord-column-lanes.md:479-483`).
 
 - The mechanism differs from the note's and is stronger: the closure is not
@@ -1119,10 +1333,209 @@ Bit16, the depth the demo runs and the bench measures, in
   The figures of K are worker time; nothing was estimated for a phone or
   Apple Silicon.
 
+**Round 1 · silicon-fjord-column-lanes — a prototype built, one A/B
+measured, the prototype taken out and dropped by the confirmer; the
+hypothesis not re-judged** ([5.2](5.2-fjord-column.md)). Three arms were
+built in one binary behind a switch that only the benches and the tests
+have: A, the closure of the engine; B, the scalar control on a typed slice;
+C, B with the field of four voxels on four lanes.
+
+- **Measured, by the facts:** B 28.031 and C 16.817 µs a block, the medians
+  of three runs — the lanes 40.0 % under the control, by the scribe's
+  division. The facts' A/B holds no row of A.
+- **What the files on this machine show:** three passes of the same bench at
+  08:07 over all three arms, A included — A 30.397, B 28.036, C 16.789 µs,
+  the last pass; the lanes 44.8 % under A, the control 7.8 % under it
+  ([5.2](5.2-fjord-column.md#the-ab)). Which of the two is the record of
+  the round is not settled.
+- **Judged by the rule of the round:** nothing. E1 was not computed — no row
+  of A in the facts' A/B and no value of the threshold; E2 never ran: the
+  probe of K was not run after the prototype.
+- **The decision:** no arm was made the default; the prototype was taken out
+  of the tree, and its patch is one file outside the repository. The
+  confirmer's verdict on the *prototype*: *drop*, confidence 0, the gain not
+  measured — "The prototype did not reach measurement." Who the confirmer
+  is, by what rule it judged, and whether its verdict led to the removal or
+  followed it are not in the record
+  ([5.2](5.2-fjord-column.md#the-confirmers-verdict)).
+- **The status of the hypothesis: unchanged and undecided.** The screening's
+  *keep* stands as the screening's; the *drop* is of the built prototype,
+  not a verdict on the claim, and no measurement went against it. Whether
+  the hypothesis is prototyped again, with A in the A/B and the threshold
+  stated, is the owner's decision. What would overturn the verdict:
+  [5.2](5.2-fjord-column.md#what-would-overturn-the-verdict).
+
+**Round 1 · field-column-run-fill — not prototyped; its method was.** The
+A/B of the prototype took what this note's changed version asks: the arms in
+one binary, a switch that serves the benches, the `min` and `max` of `wide`,
+the bit tests for correctness ([5.2](5.2-fjord-column.md#baseline)). The
+note has no measurement of its own in the round.
+
 ## Next
 
 **Not decided:** which hypotheses get a prototype, in what order, and
 against which endpoint. Nobody has chosen yet, and this note takes no side.
+*Round 1:* the scenario began with silicon-fjord-column-lanes; which comes
+next is as undecided as before.
+
+### After round 1
+
+The endpoint and the rule of a win are frozen for the round, in their form
+([Method](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)), the
+metric exists, and one prototype was built, measured in one A/B, taken out
+and dropped. What remains:
+
+1. **For the endpoint to give a number.** The row of `generators/fjord_16`
+   measured on the base by the rule — not the two assemblies from rows of
+   other runs; the value of the acceptance threshold; the raw outputs of
+   the scenario — the bench passes and the PROBE lines, with their
+   commands, flags and times; the publication fields of the probe lines
+   beside the four counters; and the collider on the bench block, if E1 is
+   to be the block as the terrain gives it
+   ([5.1](5.1-measure.md#decision)).
+2. **For the Fjord column, if it is tried again.** An A/B in one binary with
+   the three arms — A beside B and C — read by the rule against E1, with
+   the threshold stated; the oracle's tests run and green, their output
+   kept; then the probe of K three times before and after, read by E2. The
+   patch fits the tree at `f605c77f` and is one local file under `/tmp`,
+   which does not outlive the machine
+   ([5.2](5.2-fjord-column.md#what-would-overturn-the-verdict)).
+3. **Where a change of the worker can show.** By the counters of the base
+   the pool's one thread is outside any task for 40.2–56.9 % of the
+   arrival's calm on K at `low`. A change that buys worker time shows in
+   `load_usec` and `mesh_usec` before it shows in the time to calm — if it
+   shows there at all, for the price of a load a block moved by 40 % between
+   two runs of the base. Whether the worker is the limit anywhere on K is
+   not shown: `high`, a little core, or a load the survey names — none of
+   the three ran in the round
+   ([5.1](5.1-measure.md#what-the-numbers-say)).
+4. **What the worker's thread does outside a task on K, and how the scope's
+   one CPU is split.** The owner's updates, the publication and the
+   frame-wise order of a wave are not timed by the four counters. The
+   publication fields of the same PROBE lines are the next thing to read
+   beside them, and the `cpu.stat` of the scope the next thing to read at
+   all; the two paging notes that act on the owner and on structure are the
+   hypotheses concerned.
+5. **The other notes.** None was prototyped; their verdicts and changed
+   versions stand as in [Hypotheses](#hypotheses). One number of the round
+   touches two of them: the transition passes cost 13.94 µs on a block
+   whose faces carry no surface, where meshing-transition-raw-sign-typed
+   estimated 4.5–6.2 µs and silicon-transition-typed-stamped-cache about
+   13.9 µs ([5.1](5.1-measure.md#what-the-numbers-say)).
+6. **The checks of a candidate.** ThreadSanitizer — for the task timers of
+   the metric too — the render bench, real weak devices, ARM and Apple
+   Silicon were not covered in the round.
+
+### The owner's questions after round 1
+
+Put to the notes of the round after an independent reading. Where the record
+answers, the answer is here with its source; where it does not, the line
+says *no answer yet*.
+
+- **The only *keep* came 40.0 % under its control, and by the files on disk
+  44.8 % under the engine's own arm. Why was the prototype taken out of the
+  tree, and why *drop* before the rule of the round was applied? Who is the
+  confirmer?** — *Partly.* Why the prototype was taken out, and whether the
+  verdict led to that or followed it, is not in the record; the files give
+  only the order of their times
+  ([5.2](5.2-fjord-column.md#the-order-of-events-as-far-as-the-files-show-it)).
+  The confirmer is, by its name in the facts, a step of the scenario; what
+  it was shown and by what rule it set confidence 0 are not in the record.
+  Its one objection — "The
+  prototype did not reach measurement" — is true of the facts' A/B, which
+  holds no row of arm A, and is contradicted by the files on this machine,
+  which show A timed beside B and C
+  ([5.2](5.2-fjord-column.md#the-confirmers-verdict)).
+- **Repeat the A/B with the three arms.** — *Two commands rebuild and time
+  the arms*, in [5.2](5.2-fjord-column.md#commands); they need the patch,
+  which is one local file under `/tmp`. What E1 would come to, if the first
+  term does not change: by the facts' rows the base at about 1.14 million
+  samples a frame and arm C at about 1.47 million — the reading's
+  arithmetic, repeated by the scribe, not a measurement by the rule
+  ([5.2](5.2-fjord-column.md#the-ab)).
+- **Save the patch into the branch or under this directory, before `/tmp`
+  is cleared?** — *The owner's decision; not done.* The scribe may add no
+  file the task does not name. The patch fits the tree at `f605c77f`
+  (`git apply --check` passes).
+- **What is the value of the acceptance threshold?** — *No answer yet.* It
+  is in no record and in no file of the repository.
+- **Where do the numbers of the facts come from, if the last passes on disk
+  are different?** — *Not established.* On disk are three passes of each
+  bench; for none of the nine ids the facts hold is the last run the last
+  pass, and for four ids the facts' median of three cannot be the median of
+  the passes on disk
+  ([5.1](5.1-measure.md#the-facts-against-the-files-on-disk)). The
+  scenario's raw bench output is needed to answer it.
+- **Why is E1 of the base not computed from the opening's row of 30.05 µs,
+  if the generator did not change?** — *It can be, and it is written down —
+  as an assembly, not a measurement.* The metric changed six files and none
+  of a generator. 29.588 + 30.05 = 59.638 µs gives about 1.14 million
+  samples a frame; by the sample on disk, 59.906 µs, about the same. The
+  round's own pass of the generator, at 06:32, was overwritten by the passes
+  at 08:07. Nobody has chosen a figure to stand as the base's
+  ([5.1](5.1-measure.md#what-the-numbers-say)).
+- **The PROBE lines print more — `publish_usec_max`, `publish_usec_sum`,
+  `probe_us`, `render_ops`, `stream_starved_updates`, `pool_threads`,
+  `profile`. Why were only four fields taken?** — *No answer yet.* The
+  facts hold four; the scribe does not know why. The raw lines hold the
+  rest, and they were not kept.
+- **The worker's "room": on K the whole process gets 100 % of one CPU. If
+  the main thread eats the quota during the calm, the worker's idle is not
+  room. Did anyone look at `cpu.stat` or `nr_throttled`?** — *No.* Not in
+  the record. The claim of the first version of the notes that the worker
+  has room on the base is withdrawn. What is measured is that the pool's one
+  thread is outside any task for 40.2–56.9 % of the arrival's calm; whether
+  work put there would shorten the calm is open
+  ([5.1](5.1-measure.md#what-the-numbers-say)).
+- **The task timers are new state shared between threads. Why "no state
+  shared was added", and why did the round close without a TSan test of
+  them?** — *The sentence is the scenario's, as the facts give it; by the
+  code it does not hold for the metric; why — no answer yet*
+  ([5.1](5.1-measure.md#correctness)).
+- **The rule of E2 says "all three runs the same direction". Which fields,
+  and what is direction for `blocks_loaded`? The calm moves in whole frames,
+  while `load_usec` a block wanders by 40 % between runs — the size of the
+  gain expected. Where will E2 be visible — `high`, a slow core, the
+  A16?** — *No answer yet for the rule.* The facts name the seven fields of
+  E2 and say neither which of them must move nor what one direction is for
+  a count that is the same in every run — `blocks_loaded` is 1 104 in all
+  three arrivals. Where a change of the worker shows in a frame: by the
+  survey, where the worker is the limit, at `high` or on a little core
+  ([measures](survey/measures.md)); none of them ran in the round, and on
+  the Galaxy A16 the frame is bound by the GPU in the older records.
+- **The transition passes cost 13.94 µs on a block whose faces carry no
+  surface — 2.2–3.1 times one screening's estimate. Does it change the
+  order of prototypes, and which hypothesis is next?** — *Not decided.* No
+  order was fixed: the plan's is a proposal. What the number changes is one
+  row's *before*: meshing-transition-raw-sign-typed estimated the passes at
+  4.5–6.2 µs; the other note on the passes,
+  silicon-transition-typed-stamped-cache, estimated about 13.9 µs, which
+  the measurement matches. Which hypothesis comes next, no one has said.
+- **Which figure is *the* samples a frame of the base — about a million at
+  the arrival, 0.62–0.72 million at the teleport, 0.11 million at the step
+  back? And what is the target?** — *No one figure, and no target.* The
+  figure of the counters is per phase: 896 237–1 042 343 at the arrival,
+  616 235–721 219 at the teleport, 106 605–108 561 at the step back. E1, a
+  rate of one block, has no measured value. The target is still unnamed.
+- **silicon-fjord-column-lanes: *keep* at 0.8 in the table, or drop? What
+  does the confirmer's drop change in the list of fifteen?** — *The table
+  stands, and nothing changes in the list:* one *keep*, thirteen *rework*,
+  one *drop*, all the screening's verdicts. The drop is of the prototype of
+  the round. Whether the hypothesis is prototyped again is not decided.
+- **Will there be a bench block with a collider, since E1 says "as the
+  terrain gives it"?** — *Not decided.* The gap is written down
+  ([5.1](5.1-measure.md#decision)).
+- **Were the oracle's tests run, and green?** — *Not established.* The lib
+  tests of the prototype failed to compile at 07:06; the saved patch has
+  the line mended; executables that hold the tests were built at 07:58 and
+  at 08:05, and no output of a run is kept. The bench's own check of the
+  bytes held on every pass that left a row
+  ([5.2](5.2-fjord-column.md#the-oracle)).
+- **Will the notes of the round be committed and pushed with it?** — *The
+  scenario commits and pushes each round; the scribe cannot see it from
+  inside.* At the scribe's check on 2026-12-25 09:29 the two notes were
+  untracked, three files of `research/` modified,
+  `origin/poc_new_math_formula` at `ce1bcc91…` and `HEAD` at `f605c77f…`.
 
 ### What the decision has in front of it
 
@@ -1138,13 +1551,20 @@ against which endpoint. Nobody has chosen yet, and this note takes no side.
    destruction-subshape-tile-collider. The confidence numbers are not one
    scale and cannot order them ([Hypotheses](#hypotheses)); the changed
    version each screening proposes is the first sentence of its block there.
+   *Round 1:* the list is unchanged; the prototype of the one *keep* was
+   built and dropped, and the keep itself not re-judged
+   ([Hypotheses](#hypotheses), its last blocks).
 2. **What the notes ask to exist before a prototype is measured.** The notes
    do not share one list; these are theirs, by name.
-   - A bench with `lod_hint` set — none exists today
+   - A bench with `lod_hint` set — none existed at the opening
      (`survey/meshing.md:67`): meshing-transition-raw-sign-typed,
      silicon-sign-words-skip, silicon-transition-typed-stamped-cache. And a
      block that is not uniform but carries no surface:
-     meshing-transition-raw-sign-typed, silicon-sign-words-skip.
+     meshing-transition-raw-sign-typed, silicon-sign-words-skip. *Round 1:*
+     the first exists (`rust/voxel-core/benches/block_task_bench.rs:417-492`);
+     the block exists — `fjord_16_dense_halo`, all rock and no surface — but
+     runs without the hint (`:478-492`), so the return before the passes is
+     still not timed.
    - Base and candidate in one build and one session: field-column-run-fill,
      silicon-fjord-column-lanes, silicon-transition-typed-stamped-cache. In
      alternating rounds, where the expected gain is near the daily drift
@@ -1154,7 +1574,10 @@ against which endpoint. Nobody has chosen yet, and this note takes no side.
    - An oracle of correctness that reaches the changed path: an identity
      test through `TransvoxelMesher::build` (silicon-sign-words-skip), a
      Fjord block at Bit16 (silicon-fjord-column-lanes), a column planted at
-     Bit32 (field-separable-column-memo).
+     Bit32 (field-separable-column-memo). *Round 1:* the second was written
+     with the prototype, in its patch and not in the tree; whether its tests
+     ran and passed is not established
+     ([5.2](5.2-fjord-column.md#the-oracle)).
    - A figure the probe does not print today: the update of the first
      dispatch and the blocks loaded a tick (paging-plan-same-tick); the
      update of the first visible block (paging-inline-remesh-slice); the
@@ -1186,7 +1609,9 @@ against which endpoint. Nobody has chosen yet, and this note takes no side.
    ([measures](survey/measures.md), *The missing measure, set the cheapest
    way*, `:340-360`): `blocks_loaded` and `meshes_built` on the `PROBE`
    line, a time per kind of task on the worker, the per-block benches on a
-   little core, the main thread outside publication.
+   little core, the main thread outside publication. *Round 1:* the first
+   two exist — the counters and the sums of the task timers
+   ([5.1](5.1-measure.md#what-was-built)); the other two do not.
 5. **The endpoint of R&D 5 and the rule that decides a gain**, to freeze
    before a candidate runs (`research/rd04-method/protocol.md:6-7`). What
    the notes propose to judge by, where they say it: the update of the first
@@ -1198,7 +1623,11 @@ against which endpoint. Nobody has chosen yet, and this note takes no side.
    run is not recorded; the scripts of the screening are outside the
    repository; of the fifteen confidences one is defined in the run's
    record alone and seven nowhere; the numbering of the prototypes
-   (5.1, 5.2, …) is not assigned.
+   (5.1, 5.2, …) is not assigned. *Round 1:* the numbering began — 5.1 is
+   the metric, 5.2 the column of the Fjord. What the round leaves loose is
+   under [What failed](#what-failed-or-could-not-be-done): the threshold
+   without a value, the raw outputs not handed over, the patch under `/tmp`,
+   and the order of the verdict.
 
 ### The owner's questions
 
@@ -1208,22 +1637,36 @@ is here with its source; where it does not, the line says so.
 - **Which prototype starts first, how long does the work take, and what
   does it risk?** — *No answer yet.* Nothing was estimated for time or
   risk. Each note's *Decisive experiment* says what it would run, and none
-  of them was run.
+  of them was run. *Round 1:* the scenario started with
+  silicon-fjord-column-lanes, without an estimate of time or risk in the
+  facts; the prototype was taken out and the confirmer dropped it, the rule
+  of the round unapplied ([5.2](5.2-fjord-column.md)).
 - **What will a player see, by what endpoint is it judged, and when is the
   endpoint frozen?** — *Partly.* By the notes' models a player on a machine
   like K at `low` sees nothing of the generation, meshing and stream
   changes (item 3); the two paging notes claim a frame of `calm_ms`, and
   paging-inline-remesh-slice says itself that such a frame is not one the
   player sees, while paging-plan-same-tick says that no record tells
-  whether it happens. The endpoint is not frozen: the 4.0 protocol fixes
-  the controls of a measurement
-  (`research/rd04-method/protocol.md:6-7`), and R&D 5's own endpoint is
-  still to be chosen (item 5).
+  whether it happens. The endpoint was not frozen at the opening: the 4.0
+  protocol fixes the controls of a measurement
+  (`research/rd04-method/protocol.md:6-7`). *Round 1:* it is frozen for the
+  round — E1 and E2, and the rule of a win
+  ([Method](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)); its
+  acceptance threshold is in no record the scribe has, and no candidate has
+  been judged by it.
 - **How many voxels a frame does the base move, and what is the target?**
-  — *No number on the base, and no target for voxels a frame.* No probe or
-  benchmark prints samples a frame; the survey derives one for the arrival
-  by joining two records of older builds (`survey/measures.md:31-37`, the
-  builds named at `:48-50`). On record are two other open targets, as the
+  — *No number on the base at the opening, and no target for voxels a
+  frame.* No probe or benchmark printed samples a frame; the survey derives
+  one for the arrival by joining two records of older builds
+  (`survey/measures.md:31-37`, the builds named at `:48-50`). *Round 1:* a
+  number of the base, from the counters of the probe — 896 237–1 042 343
+  samples a frame at the arrival, 616 235–721 219 at the teleport and
+  106 605–108 561 at the step back, over three runs
+  ([Baseline](#the-probe-of-the-base-with-the-counters-round-1)). The probe
+  prints the counters, not the figure; it is derived from them, and it
+  counts each loaded block and each built mesh — not the rate of one block
+  that E1 is ([5.1](5.1-measure.md#question)). On record
+  are two other open targets, as the
   survey lists them (`survey/measures.md:395-398`, `:428-429`): the owner
   lifted the target there was on the block of meshing
   (`rust/docs/RELEASE_GATE.md:703-705`), and "The A16 frame target remains
@@ -1233,11 +1676,16 @@ is here with its source; where it does not, the line says so.
   ([The stream probe](#the-stream-probe)). A re-run with `--profile=low`
   would settle it. That starts Godot, which the scribe may not; whether to
   run it is the owner's decision.
-- **What limits K at `low`?** — *Not known on the base.* The notes answer
-  differently — the owner thread, the CPU of the one pool thread, or the
-  main thread and the structure of the update ([Survey](#survey)) — and
-  all of them read runs of older builds. A re-run of the probe that keeps
-  its lines, with a time a task on the worker (item 4), would answer it.
+- **What limits K at `low`?** — *Not known on the base at the opening.* The
+  notes answer differently — the owner thread, the CPU of the one pool
+  thread, or the main thread and the structure of the update
+  ([Survey](#survey)) — and all of them read runs of older builds. *Round
+  1:* one number — the pool's one thread is inside a task for 43.1–59.8 %
+  of the arrival's calm. It does not settle the question: whether the time
+  outside tasks is room is not shown, and what spends it the four counters
+  do not time. The publication fields of the same lines, kept this time,
+  would be the next thing to read
+  ([5.1](5.1-measure.md#what-the-numbers-say)).
 - **Where are the raw outputs — the probe's lines, the bench output, the
   skeptics' scripts?** — *Not in the repository.* The probe's lines of the
   run were not kept. The Criterion files of the saved series are under
@@ -1245,7 +1693,13 @@ is here with its source; where it does not, the line says so.
   directories were under `/tmp`, and most were still there when this was
   written ([Checks run for this note](#checks-run-for-this-note)).
   Copying any of it into the repository is the owner's decision; this note
-  changed no file but the three it names.
+  changed no file but the three it names. *Round 1:* the same, and none of
+  it came with the facts — the PROBE lines of the three runs and the bench
+  output of the passes were not handed over, so none of the facts' numbers
+  can be checked against a file on this machine
+  ([5.1](5.1-measure.md#the-facts-against-the-files-on-disk)); the patch of
+  the prototype is one local file under `/tmp`
+  ([5.2](5.2-fjord-column.md#the-prototype)).
 - **Which Criterion series is the base — this note's table or the saved
   files?** — *Not decided.* The table is the run's record, and the notes
   took their "before" from both
@@ -1263,7 +1717,13 @@ is here with its source; where it does not, the line says so.
   several of them. The controls of the 4.0 protocol are the standing
   proposal (`research/rd04-method/protocol.md:6-7`). A gain read inside
   the run-to-run spread of a bench is not established
-  ([Where the numbers come from](#where-the-numbers-come-from)).
+  ([Where the numbers come from](#where-the-numbers-come-from)). *Round 1:*
+  one rule was frozen for the round — the median of three runs of the
+  candidate in one binary below the base by more than the acceptance
+  threshold, with the checks green, and three runs of K in one direction
+  ([Method](#the-endpoint-and-the-rule-of-a-win-frozen-for-round-1)). It
+  has judged no candidate yet, and the value of its threshold is in no
+  record the scribe has.
 - **Is the check of the base complete, with three steps skipped?** — *The
   twelve steps that ran passed; three were skipped*
   ([The full check](#the-full-check)). One of the three matters for the
@@ -1275,7 +1735,14 @@ is here with its source; where it does not, the line says so.
   `hypotheses/destruction-projection-memo.md:653`).
   `scripts/verify.sh --with-tsan` needs the nightly toolchain
   (`AGENTS.md:110`, `:146`); running it is the scenario's or the owner's
-  decision.
+  decision. *Round 1:* the whole check ran again at the end of the round,
+  on the tree with the metric and without the prototype, with the same
+  count — `verify: OK, 12 steps run, 3 skipped`, the scenario's word, and
+  no log of it was kept that the scribe could find. By the script's
+  counting the three skipped were again the API dumps, ThreadSanitizer and
+  the audit, and the smoke driver ran
+  ([5.1](5.1-measure.md#correctness)). The metric's task timers are state
+  shared between threads, which no TSan test covers.
 - **Should the guide be corrected — the registration the probe needs from
   a fresh checkout?** — *Not decided; the owner's decision.* The steps are
   in `rust/demo/start.sh:32-36` and in no bench guide:
@@ -1287,13 +1754,28 @@ is here with its source; where it does not, the line says so.
   (`hypotheses/silicon-fjord-column-lanes.md:485-487`); its experiment is
   changed (step 0 out, a scalar control in, an oracle at Bit16 in); its
   0.8 is the skeptic's confidence "that the bench shows a gain past the
-  confirmation line", not that a frame improves.
-- **Is the work committed?** — *No.* On `poc_new_math_formula` the
-  directory of this note is untracked and `research/README.md` and
-  `research/PLAN.md` are modified in the working tree. The local `master`
-  is one commit behind `origin/master`
-  (`git rev-list --count master..origin/master` gives 1). Committing is
-  the owner's decision; the scribe commits, pushes and stashes nothing.
+  confirmation line", not that a frame improves. *Round 1:* it is where the
+  scenario started. Its lanes came 40.0 % under the scalar control in the
+  A/B of the facts, which holds no row of the engine's own arm — though the
+  files on this machine show the arm timed and the lanes 44.8 % under it;
+  the confirmer dropped the prototype, the rule of the round unapplied, and
+  the hypothesis is not re-judged
+  ([5.2](5.2-fjord-column.md#the-decision)).
+- **Is the work committed?** — *The scenario commits and pushes each round;
+  the scribe commits, pushes and stashes nothing.* At the scribe's check,
+  on 2026-12-25 at 09:29: the opening record is committed as `ce1bcc91…`
+  and is the tip of `origin/poc_new_math_formula`
+  (`git ls-remote origin poc_new_math_formula`); the metric of round 1 is
+  committed as `f605c77f…` and was one commit ahead of the remote
+  (`git rev-list --left-right --count origin/poc_new_math_formula...HEAD`
+  gives `0 1`); the notes of round 1, [5.1](5.1-measure.md) and
+  [5.2](5.2-fjord-column.md), were untracked, and `research/README.md`,
+  `research/PLAN.md` and this note modified (`git status --short`). The
+  scenario commits and pushes them with the round, and the scribe cannot see
+  from inside the round whether it has. The prototype of
+  [5.2](5.2-fjord-column.md) is in no commit. The local `master` is one
+  commit behind `origin/master` (`git rev-list --count master..origin/master`
+  gives 1), which no round touches.
 
 ## Commands
 
@@ -1543,3 +2025,38 @@ prints 75; the 16 that are not in the table are `block_task/mt/*`,
 `generators/fjord_16`, `graph/parts/analysis_16`, `graph/parts/noise3d_16`,
 `graph/parts/row_16`, `graph/single/ground_16`, `graph/threads/*` and
 `meshers/cubes/*`.
+
+*Round 1.* The same command prints 83 after the round: the metric left six
+ids more under `block_task_single/`, written 06:31–06:32, and the bench of
+the prototype left `generators/fjord_16_lanes` and `generators/fjord_16_scalar`
+and wrote `generators/fjord_16` again, at 08:07 — though the prototype is
+not in the tree. The nine ids the facts of the round hold numbers for have
+their last two passes on disk, and none of them is the last run the facts
+quote ([5.1](5.1-measure.md#the-facts-against-the-files-on-disk),
+[5.2](5.2-fjord-column.md#the-ab)).
+
+### Checks of round 1
+
+Read-only, by the scribe; none of them builds or measures. They are written
+out where they are used: the commits and the saved samples in
+[5.1](5.1-measure.md#commands), the patch of the prototype, its fit to the
+tree, the comparison of the symbol tables and the saved outputs of the
+scenario's steps in [5.2](5.2-fjord-column.md#commands). For the second
+reading of the notes, on 2026-12-25 after 09:25, the scribe ran besides:
+
+```sh
+git rev-parse --abbrev-ref HEAD; git rev-parse --short HEAD; git status --short
+# poc_new_math_formula · f605c77f
+#  M research/PLAN.md   M research/README.md   M research/rd05-new-math/README.md
+# ?? research/rd05-new-math/5.1-measure.md   ?? research/rd05-new-math/5.2-fjord-column.md
+git ls-remote origin poc_new_math_formula                 # ce1bcc919722… refs/heads/poc_new_math_formula
+git rev-list --left-right --count origin/poc_new_math_formula...HEAD   # 0 1
+git stash list | wc -l                                    # 0
+grep -rn -i 'acceptance threshold' research rust/docs      # where the rule is quoted; no value
+sed -n '11,16p;29,40p' rust/voxel-core/src/engine/thread_count.rs
+sed -n '224,237p' rust/docs/RELEASE_GATE.md
+sed -n '459,470p' rust/docs/COAST_BENCH.md
+sed -n '352,364p' rust/demo/tools/stream_probe.gd
+sed -n '437,448p' rust/voxel-core/src/meshers/builtin.rs
+find rust/target/criterion -path '*/new/estimates.json' | wc -l               # 83
+```
