@@ -96,6 +96,10 @@ Run `cargo run --locked --release -- flood "$(mktemp -d)"` and press
 **Space** to breach the underground lake. [The flood comparison](research/d7-flood/README.md)
 tracks 53.76 m³ of water through the collapse and a restart.
 
+Try `cargo run --locked --release -- jam "$(mktemp -d)"` to send four
+loose beams into a grille. [See how the jam changes the flow](research/d8-timber/README.md)
+and when the pins break after recovery.
+
 ![Water flowing under the falling roof in the Rust host](doc/source/images/demos/free-flood.jpg)
 
 For [Deep Shift](rust/riven-host/README.md#deep-shift), run

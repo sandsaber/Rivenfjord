@@ -113,6 +113,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D5](d5-saves/README.md) | Scene | [Free Dig writer](../rust/riven-host/src/writer.rs) saves in the background. Use `dig-sync` for the synchronous path. |
 | [D6](d6-roofs/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) uses the saved release tick for roof motion, picking and passage after reentry. |
 | [D7](d7-flood/README.md) | Scene | [Rust flood renderer](../rust/riven-host/src/water.wgsl) draws the shared hydraulic field over resident chunks. Free Dig restores the surface before advancing. |
+| [D8](d8-timber/README.md) | Scene | [Guided timber](../rust/voxel-core/src/destruction/mine/timber.rs) exchanges momentum with mine water in `jam`. Fixed pins keep the obstruction in the control. |
 
 ## Keeping the register current
 

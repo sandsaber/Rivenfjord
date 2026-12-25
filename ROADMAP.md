@@ -35,7 +35,9 @@ adds free digging and restores the player's cuts. [D5](research/d5-saves/README.
 saves in the background and checks recovery during a write. [D6](research/d6-roofs/README.md)
 restores a falling span and checks passage after the roof lands.
 [D7](research/d7-flood/README.md) restores a moving flood and the
-roof together. **D8 is proposed** for floating debris in Free Dig. Bindings come later.
+roof together. [D8](research/d8-timber/README.md) restores a timber jam
+before pressure breaks the pins. **D9 is proposed** for rotating debris
+from cut supports. Bindings come later.
 Public release remains on hold.
 
 ## Research status

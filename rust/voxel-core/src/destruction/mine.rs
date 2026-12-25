@@ -2,6 +2,7 @@
 //! The sparse cut list, roof owners and hydraulic grid stay authoritative
 //! across eviction. A missing render page never opens a water route.
 use super::{archive, flood};
+pub mod timber;
 use crate::math::Vector3i;
 use crate::meshers::{CubesMesher, MesherInput, MesherOutput, VoxelMesher};
 use crate::storage::{Allocator, ChannelId, VoxelBuffer};
@@ -12,6 +13,7 @@ use std::sync::{
     mpsc,
 };
 use std::thread;
+use timber::Rack;
 
 const WIDTH: usize = 32;
 const LENGTH: usize = 128;
@@ -66,6 +68,8 @@ struct Header {
     water: Vec<i64>,
     field: Vec<u32>,
     pages: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rack: Option<Rack>,
 }
 
 /// Update policy for one accepted brush. Mesh and collision share a padded page.
@@ -107,7 +111,14 @@ impl MineSnapshot {
             parts.push(archive::pack(if rock { b"RMP2" } else { b"RMP1" }, &raw));
         }
         header.pages = parts.iter().map(|p| fingerprint(p)).collect();
-        parts.push(archive::pack(b"RMH1", &serde_json::to_vec(&header).ok()?));
+        parts.push(archive::pack(
+            if header.rack.is_some() {
+                b"RMH2"
+            } else {
+                b"RMH1"
+            },
+            &serde_json::to_vec(&header).ok()?,
+        ));
         Some(parts)
     }
 }
@@ -126,6 +137,7 @@ impl RoofState {
 }
 
 pub struct Mine {
+    rack: Option<Rack>,
     tick: u32,
     cuts: Cuts,
     tickets: [i64; PAGES],
@@ -142,6 +154,7 @@ pub struct Mine {
 impl Default for Mine {
     fn default() -> Self {
         let mut mine = Self {
+            rack: None,
             tick: 0,
             cuts: Default::default(),
             tickets: [0; PAGES],
@@ -175,6 +188,24 @@ impl Mine {
     pub fn tick(&self) -> u32 {
         self.tick
     }
+    fn clear_chute(&self) -> bool {
+        (17..46).all(|z| (6..10).all(|x| (1..=8).all(|y| self.cell(x, y, z) == 0)))
+    }
+
+    /// Install the four guided ties in an empty, dry channel.
+    /// Fixed pins give a control with the same moving timber and water.
+    pub fn install_rack(&mut self, fixed: bool) -> bool {
+        if self.rack.is_some() || self.has_outflow() || !self.clear_chute() {
+            return false;
+        }
+        self.rack = Some(Rack::new(fixed));
+        true
+    }
+
+    pub fn rack(&self) -> Option<&Rack> {
+        self.rack.as_ref()
+    }
+
     fn project_water(&mut self) {
         flood::project_surface(STEP, &self.water, &self.field, &mut self.surface);
     }
@@ -621,6 +652,9 @@ impl Mine {
                 }
             }
         }
+        if let Some(rack) = &mut self.rack {
+            rack.step(self.tick, &self.water, &mut self.field)?;
+        }
         let solve = if diagnostics {
             flood::grid_step
         } else {
@@ -651,6 +685,7 @@ impl Mine {
             water: self.water.clone(),
             field: self.field.iter().map(|v| v.to_bits()).collect(),
             pages: Vec::new(),
+            rack: self.rack,
         }
     }
 
@@ -671,9 +706,17 @@ impl Mine {
         if parts.len() != PAGES + 1 {
             return None;
         }
-        let data = archive::unpack(b"RMH1", &parts[PAGES], 512 * 1024).ok()?;
+        let timber = parts[PAGES].starts_with(b"RMH2");
+        let data = archive::unpack(
+            if timber { b"RMH2" } else { b"RMH1" },
+            &parts[PAGES],
+            512 * 1024,
+        )
+        .ok()?;
         let header: Header = serde_json::from_slice(&data).ok()?;
-        if header.pages.len() != PAGES
+        if header.rack.is_some() != timber
+            || header.rack.is_some_and(|r| !r.valid(header.tick))
+            || header.pages.len() != PAGES
             || header.tick == u32::MAX
             || header.water.len() != N
             || header.field.len() != 4 * N
@@ -684,6 +727,7 @@ impl Mine {
             return None;
         }
         let mut mine = Self::default();
+        mine.rack = header.rack;
         mine.tick = header.tick;
         mine.released = header.released;
         mine.water = header.water;
@@ -724,6 +768,13 @@ impl Mine {
         }
         for (id, z) in ROOFS.into_iter().enumerate() {
             if (mine.released[id] == 0) != mine.supported(z) {
+                return None;
+            }
+        }
+        if let Some(rack) = mine.rack {
+            if !mine.clear_chute()
+                || (6..10).any(|x| mine.field[4 * (timber::FACE * WIDTH + x) + 1] != rack.crest())
+            {
                 return None;
             }
         }

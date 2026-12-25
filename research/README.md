@@ -9,6 +9,8 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[D8](d8-timber/README.md) measures the effect of a timber jam on flow.
+The host restores the jam three ticks before pressure breaks the pins.
 [D7](d7-flood/README.md) measures the water diverted by a fallen
 roof and checks the first frame after a restart during flooding.
 [D6](d6-roofs/README.md) compares a continuous roof fall with a new

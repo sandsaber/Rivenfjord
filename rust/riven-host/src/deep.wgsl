@@ -4,6 +4,7 @@ struct View {
     motion: vec4f,
     selected: vec4f,
     roofs: vec4f,
+    ties: array<vec4f,4>,
 }
 @group(0) @binding(0) var<uniform> view: View;
 struct Varying {
@@ -18,6 +19,18 @@ struct Varying {
 fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) kind:f32)->Varying{
     if kind==5.0 {return Varying(vec4f(p,1.0),p,n,c,kind);}
     var at = p;
+    if kind>=10.0 && kind<14.0 {
+        let tie=view.ties[u32(kind)-10u];
+        at+=vec3f(0.0,tie.y,tie.x);
+    }
+    if kind==14.0 {
+        if view.roofs.w<0.0 {at.y-=32.0;}
+        else {
+            let angle=view.roofs.w*1.67;
+            at.y=p.y*cos(angle);
+            at.z+=p.y*sin(angle);
+        }
+    }
     if kind==6.0 {at.y+=view.roofs.x;}
     if kind==7.0 {at.y+=view.roofs.y;}
     if (kind==8.0 && view.roofs.x<0.0) || (kind==9.0 && view.roofs.y<0.0) {
@@ -70,7 +83,12 @@ fn fs(input:Varying)->@location(0) vec4f {
             c=mix(c,vec3f(0.3,1.0,0.92),fly*(1.0-smoothstep(0.015,0.07,seam)));
         }
     }
-    if input.kind>=8.0 {
+    if input.kind>=10.0 {
+        c*=0.86;
+        if input.tint.r>0.6 && input.kind<14.0 {
+            c*=0.9+0.12*sin(117.0*p.y+103.0*p.z+2.7*sin(p.x*7.0));
+        }
+    } else if input.kind>=8.0 {
         c*=0.69;
     } else if input.kind>=6.0 {
         c*=1.24;

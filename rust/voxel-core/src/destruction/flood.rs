@@ -675,7 +675,10 @@ pub fn couple_debris(
         let reduced = m * s[9] / (m + s[9]);
         let dx = field[4 * i + 2] - s[3];
         let dz = field[4 * i + 3] - s[5];
-        let drag = (0.5 * 1000. * 1.35 * s[8] * wet * dx.hypot(dz)).min(reduced / seconds);
+        // Platform hypotf can round differently on macOS and Android.
+        // Square in f64 and round once to keep the feedback field reproducible.
+        let speed = (f64::from(dx).powi(2) + f64::from(dz).powi(2)).sqrt() as f32;
+        let drag = (0.5 * 1000. * 1.35 * s[8] * wet * speed).min(reduced / seconds);
         f[0] = drag * dx;
         f[2] = drag * dz;
         f[1] = 9.81 * displaced - (3.5 * displaced).min(s[9] / seconds) * s[4];

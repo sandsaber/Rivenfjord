@@ -27,8 +27,10 @@ preparation and checked invalidation on a returning chunk. [D4](../../research/d
 checks camera-directed cuts and recovery. [D5](../../research/d5-saves/README.md)
 moves saves off the render thread. [D6](../../research/d6-roofs/README.md)
 checks roof motion during travel and reload. [D7](../../research/d7-flood/README.md)
-checks flooding and simultaneous roof recovery. The [next proposed
-check](../../research/PLAN.md#next-goal) covers moving debris in the flow.
+checks flooding and simultaneous roof recovery. [D8](../../research/d8-timber/README.md)
+restores a jam and checks pressure release against a fixed grille.
+The [next proposed check](../../research/PLAN.md#next-goal) covers
+turning debris from broken supports.
 
 ### Completed work and open questions
 

@@ -37,6 +37,7 @@ pub struct Renderer {
     pub reused: usize,
     sight: Option<Buffer>,
     spans: Option<Buffer>,
+    timber: Option<Buffer>,
     water: Option<Water>,
 }
 
@@ -203,6 +204,8 @@ impl Renderer {
             buffers.insert(0, upload(&device, &scene::gallery()));
             buffers.insert(1, upload(&device, &scene::masonry(w)));
         }
+        let timber = matches!(world,World::Mine(m) if m.rack().is_some())
+            .then(|| upload(&device, &scene::timber()));
         let readback = record.then(|| {
             device.create_buffer(&BufferDescriptor {
                 label: None,
@@ -230,6 +233,7 @@ impl Renderer {
             buffers,
             sight: None,
             spans: None,
+            timber,
             water: None,
             staged: BTreeMap::new(),
             reused: 0,
@@ -402,6 +406,10 @@ impl Renderer {
             if let Some(spans) = &self.spans {
                 pass.set_vertex_buffer(0, spans.slice(..));
                 pass.draw(0..(spans.size() / size_of::<Vertex>() as u64) as u32, 0..1);
+            }
+            if let Some(buffer) = &self.timber {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..(buffer.size() / size_of::<Vertex>() as u64) as u32, 0..1);
             }
             if let Some(sight) = &self.sight {
                 pass.set_vertex_buffer(0, sight.slice(..));

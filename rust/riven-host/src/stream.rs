@@ -132,6 +132,32 @@ impl Gallery {
         Self::load(dir, full, resume, false)
     }
 
+    pub fn seed_channel(dir: &Path, fixed: bool) -> io::Result<()> {
+        if dir.join("shift.0").try_exists()? || dir.join("shift.1").try_exists()? {
+            return Ok(());
+        }
+        let mut m = Mine::default();
+        m.focus(32, false).ok_or_else(invalid)?;
+        for _ in 0..27 {
+            step(&mut m)?;
+        }
+        // The middle four columns form an open chute from the lake to the roof.
+        m.dig([6, 1, 31], [10, 9, 33]).ok_or_else(invalid)?;
+        m.dig([6, 7, 22], [10, 9, 24]).ok_or_else(invalid)?;
+        if !m.install_rack(fixed) {
+            return Err(invalid());
+        }
+        checkpoint::save(dir, &m, 0)
+    }
+
+    pub fn rack(&self) -> Option<&voxel_core::destruction::mine::timber::Rack> {
+        self.mine.rack()
+    }
+
+    pub fn downstream_ml(&self) -> i64 {
+        self.mine.water_ml()[23 * 32..].iter().sum()
+    }
+
     pub fn load(dir: &Path, full: bool, resume: bool, free: bool) -> io::Result<Self> {
         let saved = checkpoint::load(dir)?;
         if saved.is_none() && !resume {
@@ -294,6 +320,7 @@ impl Gallery {
     pub fn physics_step(&mut self, dir: &Path) -> io::Result<()> {
         if self.active() || self.pending_cut {
             let save = self.falling() || self.pending_cut;
+            let phase = self.rack().map(|r| (r.caught, r.released));
             self.mine.advance_free(self.tick()).ok_or_else(invalid)?;
             if self.pending_cut {
                 self.flooding |= self.mine.has_outflow();
@@ -301,7 +328,10 @@ impl Gallery {
             self.pending_cut = false;
             // Keep the edit and roof guarantees, checkpoint water-only motion
             // once per simulated second and drain the remainder on close.
-            if save || self.tick() - self.queued_tick >= 30 {
+            if save
+                || phase != self.rack().map(|r| (r.caught, r.released))
+                || self.tick() - self.queued_tick >= 30
+            {
                 self.commit(dir)?;
             }
         }
@@ -391,6 +421,18 @@ impl Gallery {
     pub fn walkable(&self, p: Vec3) -> bool {
         if p.x < 0. || p.z < 0. || p.x >= 32. || p.z >= 128. {
             return false;
+        }
+        if let Some(rack) = self.rack() {
+            let at = p * STEP;
+            if (at.x - 3.2).abs() < 0.76
+                && ((rack.released == 0 && (at.z - 8.8).abs() < 0.1)
+                    || rack
+                        .ties
+                        .iter()
+                        .any(|tie| (at.z - tie.z as f32 * 0.001).abs() < 0.14 && tie.y < 2065))
+            {
+                return false;
+            }
         }
         if self.under_low_roof(p).is_some() {
             return false;

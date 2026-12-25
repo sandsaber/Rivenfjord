@@ -30,6 +30,21 @@ and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 
+## Timber jam
+
+![Four beams moving down the flooded track](../images/demos/timber.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- jam "$(mktemp -d)"
+```
+
+Press **Space** to open the lake wall. Aim two cells to the right
+and strike again. Watch the beams jam at the grille. Step backwards
+to follow the surge. The [D8 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d8-timber/README.md)
+shows how much water gets past the same beams with fixed pins.
+This scene uses its own save folder.
+
 ## Flood the mine
 
 ![Water reaching the falling roof above the rails](../images/demos/free-flood.jpg)

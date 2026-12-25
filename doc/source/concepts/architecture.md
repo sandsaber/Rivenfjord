@@ -66,6 +66,12 @@ rendered tick. The shader draws only the resident bands. On reload,
 the core reconstructs all four components from saved volumes and
 velocities without advancing the simulation.
 
+[Timber jam](../demos/standalone.md#timber-jam) adds four guided beams.
+Drag changes both beam motion and water velocity. A contact chain raises
+the local crest. The pins fail when both instantaneous and filtered
+loads exceed the limit with at least two beams caught. The checkpoint
+stores the filter alongside beam poses, velocities and the release tick.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

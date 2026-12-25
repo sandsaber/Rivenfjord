@@ -8,6 +8,8 @@ apk="$(dirname "$0")/target/host.apk"
 test -f "$apk"
 mkdir -p "$out"
 case "${3:-wall}" in
+    jam) modes=(jam-fixed-time jam-time jam-fixed jam-control jam-record jam-resume)
+         folders=(jam-fixed-time jam-time jam-fixed jam-full jam) ;;
     flood) modes=(flood-full-time flood-time flood-control flood-record flood-resume)
            folders=(flood-full-time flood-time flood-full flood) ;;
     roof) modes=(roof-full-time roof-time roof-control roof-record roof-resume)
@@ -23,7 +25,7 @@ case "${3:-wall}" in
               folders=(sync ahead sync-time ahead-time) ;;
     prefetch-reverse) modes=(ahead-time sync-time)
                       folders=(ahead-time sync-time) ;;
-    *) echo "Choose wall, mine, dig, roof, flood, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
+    *) echo "Choose wall, mine, dig, roof, flood, jam, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
 esac
 for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
@@ -37,6 +39,10 @@ for mode in "${modes[@]}"; do
         sync-time|ahead-time|resident-time) end="$mode/done" ;;
         sync|ahead) end="$mode/saved" ;;
         sync-resume|ahead-resume) end="${mode%-resume}/done" ;;
+        jam-fixed-time|jam-time|jam-fixed) end="$mode/done" ;;
+        jam-control) end=jam-full/done ;;
+        jam-record) end=jam/saved ;;
+        jam-resume) end=jam/done ;;
         flood-control) end=flood-full/done ;;
         flood-record) end=flood/saved ;;
         flood-resume) end=flood/done ;;

@@ -42,6 +42,14 @@ impl Player {
         self.eye.z as usize
     }
 
+    pub fn at_rack() -> Self {
+        Self {
+            eye: vec3(8.25, 4.8, 27.5),
+            look: vec3(-0.75, -2.5, -10.5).normalize(),
+            ..Self::default()
+        }
+    }
+
     pub fn at_lake() -> Self {
         Self {
             eye: vec3(8.25, 4.8, 21.25),
@@ -79,7 +87,7 @@ impl Player {
                 -32.
             }
         });
-        let view = scene::player_view(
+        let mut view = scene::player_view(
             self.eye,
             self.look,
             target,
@@ -88,6 +96,9 @@ impl Player {
             roofs,
             gallery.tick(),
         );
+        if let Some(rack) = gallery.rack() {
+            view.timber(rack, gallery.tick(), gallery.resident);
+        }
         self.flash = (self.flash - 0.15).max(0.);
         view
     }
@@ -216,6 +227,34 @@ impl Player {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// The release is driven by the solver. Only the two aim inputs,
+    /// observer path and checkpoint boundary are prescribed here.
+    pub fn jam_replay(&mut self, gallery: &mut Gallery, i: u32, dir: &Path) -> io::Result<Stroke> {
+        let frame = i - u32::from(i >= 61);
+        let ramp = |start: f32, end: f32| {
+            let t = ((frame as f32 - start) / (end - start)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let pull = ramp(68., 118.);
+        let travel = ramp(118., 144.) - ramp(149., 177.);
+        let z = 27.5 + 12.5 * pull + 15. * travel + 5.5 * ramp(149., 177.);
+        self.eye = vec3(8.25 - 1.6 * ramp(83., 105.), 4.8 + 1.5 * ramp(27., 48.), z);
+        gallery.focus(z as usize)?;
+        let ray = vec3(-0.75 + 2. * ramp(15., 23.), -2.5, -10.5)
+            .lerp(vec3(0., -4.2, -6.5), ramp(26., 50.))
+            .lerp(vec3(1., -3.5, -8.), pull);
+        self.look = ray.normalize();
+        let stroke = if matches!(i, 14 | 24) {
+            self.strike(gallery, false, dir)?
+        } else {
+            Stroke::default()
+        };
+        if i > 14 && i != 61 {
+            gallery.physics_step(dir)?;
+        }
+        Ok(stroke)
     }
 
     /// Gallery and camera coordinates are in cells. The replay uses the

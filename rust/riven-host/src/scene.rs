@@ -255,6 +255,7 @@ pub struct View {
     motion: [f32; 4],
     target: [f32; 4],
     roofs: [f32; 4],
+    ties: [[f32; 4]; 4],
 }
 
 pub fn view(t: f32, cart: f32, step: u8) -> View {
@@ -267,6 +268,7 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
     let focus = v(0., 1.09 - 0.46 * u, 0.);
     let projection = Mat4::perspective_rh(56f32.to_radians(), 16. / 9., 0.035, 30.);
     View {
+        ties: [[0.; 4]; 4],
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
         roofs: [0.; 4],
@@ -425,6 +427,60 @@ pub fn spans() -> Vec<Vertex> {
     m.vertices
 }
 
+impl View {
+    pub fn timber(
+        &mut self,
+        rack: &voxel_core::destruction::mine::timber::Rack,
+        tick: u32,
+        resident: u16,
+    ) {
+        self.ties = rack.ties.map(|tie| {
+            let loaded = resident & (1 << (2 * (tie.z / 6400))) != 0;
+            [
+                tie.z as f32 * 0.001,
+                if loaded { tie.y as f32 * 0.001 } else { -32. },
+                0.,
+                0.,
+            ]
+        });
+        self.roofs[3] = if resident & 4 == 0 {
+            -1.
+        } else if rack.released == 0 {
+            0.
+        } else {
+            ((tick - rack.released + 1) as f32 / 6.).min(1.)
+        };
+    }
+}
+
+pub fn timber() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for i in 0..4 {
+        m.kind = 10. + i as f32;
+        m.block(
+            v(3.2, 0., 0.),
+            v(1.44, 0.27, 0.27),
+            [0xe18b35, 0xa7551e, 0xfcac46, 0xca732b][i],
+        );
+        for x in [2.67, 3.73] {
+            m.block(v(x, 0., 0.), v(0.095, 0.28, 0.28), 0x3c393c);
+            m.block(v(x, 0.142, 0.), v(0.05, 0.022, 0.05), 0xffcf86);
+        }
+    }
+    m.kind = 14.;
+    for x in [2.55, 2.88, 3.52, 3.85] {
+        m.block(v(x, 0.86, 8.845), v(0.065, 1.72, 0.09), 0x373743);
+        m.block(v(x, 1.68, 8.845), v(0.094, 0.15, 0.11), 0xeeae53);
+    }
+    for y in [0.24, 1.19] {
+        m.block(v(3.2, y, 8.92), v(1.59, 0.105, 0.1), 0x5b4851);
+        for x in [2.55, 3.85] {
+            m.block(v(x, y, 8.98), Vec3::splat(0.072), 0xffb452);
+        }
+    }
+    m.vertices
+}
+
 pub fn player_view(
     eye: Vec3,
     look: Vec3,
@@ -439,6 +495,7 @@ pub fn player_view(
         * Mat4::look_to_rh(eye, look, Vec3::Y);
     let at = target.map_or([-1.; 3], |xyz| xyz.map(|i| i as f32));
     View {
+        ties: [[0.; 4]; 4],
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
         motion: [status, flash, 0., -20.],
@@ -481,6 +538,7 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
     let matrix = Mat4::perspective_rh(66f32.to_radians(), 16. / 9., 0.045, 90.)
         * Mat4::look_at_rh(eye, aim, Vec3::Y);
     View {
+        ties: [[0.; 4]; 4],
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
         target: [0.; 4],

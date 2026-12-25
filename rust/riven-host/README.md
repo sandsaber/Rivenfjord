@@ -32,6 +32,26 @@ mine. The [D4 report](../../research/d4-aim/README.md) covers rock
 records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
 measures main-thread cost and background completion separately.
 
+## Timber jam
+
+Start in a prepared rail chute with a grille and four loose beams.
+
+```bash
+WORLD="$(mktemp -d)"
+cargo run --locked --release -- jam "$WORLD"
+```
+
+Press **Space** to breach the reservoir, then aim about two cells
+to the right at the same height and strike again. Water pushes the
+beams against the grille. Back up along the track to follow them
+when the pins break. **R** reloads the latest state. Run the same
+command with the same `WORLD` to continue after exit.
+
+This mode keeps a separate `jam-play` folder. Contact changes and
+release queue saves in addition to the regular water checkpoints.
+The [D8 comparison](../../research/d8-timber/README.md) restarts
+during the jam and repeats the experiment with fixed pins.
+
 ## Flood the mine
 
 From `rust/riven-host/`, start by the reservoir with a fresh save.
@@ -144,7 +164,7 @@ adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivit
 ```
 
 Use `roof` in place of `dig` to start near the timber posts or `flood`
-to face the reservoir.
+to face the reservoir. Select `jam` to start at the grille.
 In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
 of the middle area for a single cell. Tap the outer 18% on the left
 to step back or on the right to move forward.
@@ -164,7 +184,7 @@ absent. `bash capture_android.sh "$OUT" "$DEVICE"` installs the test APK,
 runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
-Append `mine` to the capture command for D2 or `dig` for D4.
+Append `mine` to the capture command for D2, `dig` for D4 or `jam` for D8.
 
 ## Haulage 04 code map
 
