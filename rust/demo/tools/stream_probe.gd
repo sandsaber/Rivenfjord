@@ -25,6 +25,32 @@ extends SceneTree
 ## and the time its load tasks and its mesh tasks took on the workers in all,
 ## in microseconds, which the terrain sums only while its statistics are read.
 ## The phase lines print them; a stroke line prints none of the four.
+## What the threads of the pool did in the phase, in microseconds, the sums
+## over its threads: `runner_parked_usec` the time spent waiting for work,
+## counted as it grows, so that the wait still open at the end of the phase
+## counts up to its last read; `runner_dispatch_usec` the time in the loop of
+## a worker outside a task, which is taking one from the queue and accounting
+## for its end; and `runner_task_usec` the time inside the tasks of every
+## kind. `queue_max` is the most tasks that waited at once in the queue of
+## the pool in the phase.
+## The publication of each update is told apart in three parts, summed over
+## the updates of the phase and at its worst in one of them:
+## `publish_collider_usec_sum` and `publish_collider_usec_max` are the shapes
+## of collision made and updated, `publish_free_usec_sum` and
+## `publish_free_usec_max` the meshes and the buffers dropped of the blocks
+## that go, and `publish_array_usec_sum` and `publish_array_usec_max` the
+## meshes assembled and uploaded, their surfaces and their `ArrayMesh`. What
+## the publication spent on none of the three is the rest of
+## `publish_usec_sum`.
+## `meshes_uniform` and `loads_uniform` are not counted: the share of mesh
+## blocks whose field with its halo is of one sign, and of loaded data blocks
+## of one sign. A bypass of such a block would decide before the neighbours
+## are gathered, in `MeshBlockTask::run_meshing`, and nothing there has read
+## a sample: the gather copies rows whole and the generator fills a block
+## whole. The sign of a block is known only by reading its samples again, all
+## of them for a uniform one, a second pass over every block that would land
+## in `mesh_usec` and `load_usec`. An empty mesh is not the same: the cells of
+## a mesher read no sample of the outer halo.
 ## `--retain-geometry=0` turns `retain_mesh_geometry` of the terrain off:
 ## the blocks then keep their meshes without their arrays once Godot took
 ## them, and `resident_mesh_bytes` counts none. `--retain-geometry=1`, and
@@ -196,7 +222,9 @@ func _settle(flying := false, editing := false) -> Dictionary:
 	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
 		"over25": 0, "probe": 0, "frame": 0, "issued": 0, "editing": editing, "moving": moving,
 		"publish": 0, "publish_sum": 0, "ops": 0,
-		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0}
+		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0,
+		"parked": 0, "dispatch": 0, "runner_task": 0, "queue_max": 0,
+		"collider": 0, "collider_max": 0, "free": 0, "free_max": 0, "array": 0, "array_max": 0}
 	while _tick(p):
 		await process_frame
 	for stroke in strokes:
@@ -260,12 +288,22 @@ func _tick(p: Dictionary) -> bool:
 	p.ops += int(statistics["render_ops"])
 	p.uploads += int(statistics["render_uploads"])
 	p.upload_sum += int(statistics["time_render_uploads"])
-	# What the workers have done so far when the phase begins: its own share is the difference at its end.
+	# What the last update spent of its publication on colliders, on freeing and on meshes: the sum over the updates, and the worst update.
+	for part in ["collider", "free", "array"]:
+		var spent: int = statistics["publish_%s_usec" % part]
+		p[part] += spent
+		p["%s_max" % part] = maxi(p["%s_max" % part], spent)
+	# The most that waited in the queue of the pool since the update began: the worst update of the phase is kept.
+	p.queue_max = maxi(p.queue_max, int(statistics["queue_max"]))
+	# What the workers and their threads have done so far when the phase begins: their own share is the difference at the end.
 	if p.frame == 1:
 		p.loaded = int(statistics["blocks_loaded"])
 		p.meshed = int(statistics["meshes_built"])
 		p.load_usec = int(statistics["load_task_usec"])
 		p.mesh_usec = int(statistics["mesh_task_usec"])
+		p.parked = int(statistics["runner_parked_usec"])
+		p.dispatch = int(statistics["runner_dispatch_usec"])
+		p.runner_task = int(statistics["runner_task_usec"])
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
 	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
 
@@ -356,11 +394,18 @@ func _report(phase: String, p: Dictionary) -> void:
 	var meshed: int = int(statistics["meshes_built"]) - p.meshed
 	var load_usec: int = int(statistics["load_task_usec"]) - p.load_usec
 	var mesh_usec: int = int(statistics["mesh_task_usec"]) - p.mesh_usec
-	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d blocks_loaded=%d meshes_built=%d load_usec=%d mesh_usec=%d" % [
+	# What the threads of the pool spent in the phase, and the most that waited in its queue.
+	var parked: int = int(statistics["runner_parked_usec"]) - p.parked
+	var dispatch: int = int(statistics["runner_dispatch_usec"]) - p.dispatch
+	var runner_task: int = int(statistics["runner_task_usec"]) - p.runner_task
+	var queue_max: int = maxi(p.queue_max, int(statistics["queue_max"]))
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d blocks_loaded=%d meshes_built=%d load_usec=%d mesh_usec=%d runner_parked_usec=%d runner_dispatch_usec=%d runner_task_usec=%d queue_max=%d publish_collider_usec_sum=%d publish_collider_usec_max=%d publish_free_usec_sum=%d publish_free_usec_max=%d publish_array_usec_sum=%d publish_array_usec_max=%d" % [
 		phase, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
 		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"]),
-		stream_starved, stream_starved_run, loaded, meshed, load_usec, mesh_usec])
+		stream_starved, stream_starved_run, loaded, meshed, load_usec, mesh_usec,
+		parked, dispatch, runner_task, queue_max,
+		p.collider, p.collider_max, p.free, p.free_max, p.array, p.array_max])
 
 
 func _print_stroke(stroke: Stroke) -> void:

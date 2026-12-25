@@ -22,7 +22,7 @@ pub use threaded_task::{
     TaskPanicPhase, TaskRequestTag, TaskRunStatus, ThreadedTask, ThreadedTaskContext,
 };
 pub use threaded_task_runner::{
-    runners_stats, wait_for_all_runners, RunnersStats, ThreadedTaskRunner,
+    runners_stats, wait_for_all_runners, RunnersStats, ThreadTimes, ThreadedTaskRunner,
 };
 
 // Task 4 terrain integration seam. Keep the preallocated publication API in

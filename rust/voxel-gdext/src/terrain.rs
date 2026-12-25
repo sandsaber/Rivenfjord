@@ -517,6 +517,19 @@ pub(crate) enum PendingRenderOp {
 /// and the mesh tasks took on the workers, in microseconds, from the terrain's
 /// beginning: what a block costs a worker. Like the times, they grow only
 /// while a script reads the statistics.
+/// `runner_parked_usec`, `runner_dispatch_usec` and `runner_task_usec` are
+/// the sums of the time the threads of the terrain's pool spent waiting for
+/// work, in the loop of a worker outside a task, and inside the tasks of
+/// every kind, in microseconds from the terrain's beginning, growing only
+/// while a script reads the statistics. A wait is counted as it grows: one
+/// still open when the statistics are read counts up to then.
+/// `queue_max` is the most tasks that
+/// waited at once in the queue of the pool since the update began, the peak
+/// of that update, and 0 for one that queues nothing.
+/// `publish_collider_usec`, `publish_free_usec` and `publish_array_usec` are
+/// what the publication of the last update spent on colliders, on freeing
+/// what goes, and on meshes: parts of `time_process_update_responses`, see
+/// [`PublicationPart`].
 /// `stream_starved_updates` counts the updates that published no event of
 /// the stream while one waited behind the meshes edits asked for, and
 /// `longest_stream_starved_run` the most that came in a row; a LOD terrain
@@ -577,6 +590,17 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("time_render_uploads", microseconds(timings.uploads));
     dictionary.set("load_task_usec", saturating(core.load_task_usec()));
     dictionary.set("mesh_task_usec", saturating(core.mesh_task_usec()));
+    // Read from the pool itself, so they are current whatever the workers did
+    // since the last update.
+    let runner = core.runner_times();
+    dictionary.set("runner_parked_usec", saturating(runner.parked_usec));
+    dictionary.set("runner_dispatch_usec", saturating(runner.dispatch_usec));
+    dictionary.set("runner_task_usec", saturating(runner.task_usec));
+    dictionary.set("queue_max", count(core.queue_peak()));
+    let parts = &timings.parts;
+    dictionary.set("publish_collider_usec", microseconds(parts.collider));
+    dictionary.set("publish_free_usec", microseconds(parts.free));
+    dictionary.set("publish_array_usec", microseconds(parts.array));
     dictionary.set("stream_starved_updates", count(starvation.updates));
     dictionary.set("longest_stream_starved_run", count(starvation.longest_run));
     let mut unmeasured = PackedStringArray::new();
@@ -610,6 +634,10 @@ pub(crate) struct UpdateTimings {
     /// its collider when it was due at once. A part of
     /// `phases.process_update_responses`.
     uploads: Duration,
+    /// What the publication of the last update spent on each of its three
+    /// parts, see [`PublicationPart`]. Parts of
+    /// `phases.process_update_responses`, as `uploads` is.
+    parts: PublicationParts,
 }
 
 impl UpdateTimings {
@@ -632,6 +660,7 @@ impl UpdateTimings {
         self.render_ops = 0;
         self.render_uploads = 0;
         self.uploads = Duration::ZERO;
+        self.parts = PublicationParts::default();
         timed
     }
 
@@ -648,6 +677,15 @@ impl UpdateTimings {
     pub(crate) fn rendered(&mut self, operations: usize, uploads: usize) {
         self.render_ops += operations;
         self.render_uploads += uploads;
+    }
+
+    /// A meter for the parts of the publication of the update, into the sums
+    /// of the last update when it is timed.
+    pub(crate) fn meter(&mut self, timed: bool) -> PublicationMeter<'_> {
+        PublicationMeter {
+            timed,
+            parts: Some(&mut self.parts),
+        }
     }
 }
 
@@ -673,6 +711,82 @@ pub(crate) fn applied(timings: &mut UpdateTimings, started: Option<Instant>, upl
         timings.phases.process_update_responses += spent;
         if upload {
             timings.uploads += spent;
+        }
+    }
+}
+
+/// One of the three parts of the publication of an update, which
+/// `publish_*_usec` tell apart in the statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PublicationPart {
+    /// Creating and updating the shapes of collision: the geometry of a
+    /// collider copied from the mesh of its block, its shape built and set
+    /// on the body of the block, and the layers and the margin of that body.
+    Collider,
+    /// Dropping what goes: the mesh a block had before its new one, the
+    /// arrays its new one was made of, the arrays of the core a mesh was
+    /// copied from, and the instance and the buffers of a block that leaves.
+    Free,
+    /// Assembling and uploading a mesh: the surfaces of a block copied from
+    /// the core, its `ArrayMesh` built from them, set on its instance, and
+    /// the materials of its surfaces.
+    Array,
+}
+
+/// What the publication of an update spent on each part. Parts of
+/// `time_process_update_responses`, which also holds what went to none of
+/// them: the node of a new block, its occluder, the signals, and the rest.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PublicationParts {
+    pub(crate) collider: Duration,
+    pub(crate) free: Duration,
+    pub(crate) array: Duration,
+}
+
+impl PublicationParts {
+    fn add(&mut self, part: PublicationPart, spent: Duration) {
+        match part {
+            PublicationPart::Collider => self.collider += spent,
+            PublicationPart::Free => self.free += spent,
+            PublicationPart::Array => self.array += spent,
+        }
+    }
+}
+
+/// Times the parts of the publication of an update into `parts` while
+/// `timed`, and nothing while not: no clock is read through it then. A
+/// terrain makes one for the update it times, see
+/// [`UpdateTimings::meter`]; what publishes outside an update, or a test,
+/// takes one that is off.
+pub(crate) struct PublicationMeter<'a> {
+    timed: bool,
+    parts: Option<&'a mut PublicationParts>,
+}
+
+impl PublicationMeter<'_> {
+    /// A meter that times nothing.
+    pub(crate) fn off() -> Self {
+        Self {
+            timed: false,
+            parts: None,
+        }
+    }
+
+    /// Whether the meter is on: what holds a thing only to time its release
+    /// needs to know, and holds nothing while it is off.
+    fn is_timed(&self) -> bool {
+        self.timed
+    }
+
+    /// When a part begins: [`None`] while the meter is off.
+    fn start(&self) -> Option<Instant> {
+        self.timed.then(Instant::now)
+    }
+
+    /// A part is over: it took the time since `started`.
+    fn add(&mut self, part: PublicationPart, started: Option<Instant>) {
+        if let (Some(parts), Some(started)) = (self.parts.as_deref_mut(), started) {
+            parts.add(part, started.elapsed());
         }
     }
 }
@@ -1199,6 +1313,15 @@ pub(crate) struct Told {
     pub entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>>,
 }
 
+/// [`reduce_render_events_timed`] with nothing timed, for what publishes
+/// outside an update and for tests.
+pub(crate) fn reduce_render_events(
+    state: &mut RenderState,
+    drained: Vec<VoxelTerrainEvent>,
+) -> Vec<PendingRenderOp> {
+    reduce_render_events_timed(state, drained, &mut PublicationMeter::off())
+}
+
 /// Reduces terrain lifecycle events to the exact renderer operations required
 /// for this frame. It never scans resident core maps: update events address a
 /// single `(position, LOD, revision)` and only that current output is copied.
@@ -1208,9 +1331,14 @@ pub(crate) struct Told {
 /// [`PendingRenderOp::Upload`]; when a refreshed mask targets a block that is
 /// already rendered it yields an [`PendingRenderOp::UpdateTransitionMask`]
 /// instead, so mesh/node identity is preserved across a mask-only change.
-pub(crate) fn reduce_render_events(
+///
+/// A mesh event costs the publication of the update in three ways, which
+/// `meter` tells apart: its surfaces copied, the geometry of its collider
+/// copied, and the arrays of the core let go once the copies are made.
+pub(crate) fn reduce_render_events_timed(
     state: &mut RenderState,
     drained: Vec<VoxelTerrainEvent>,
+    meter: &mut PublicationMeter<'_>,
 ) -> Vec<PendingRenderOp> {
     let mut pending = Vec::new();
 
@@ -1235,17 +1363,21 @@ pub(crate) fn reduce_render_events(
                     }
                     continue;
                 }
+                let copying = meter.start();
                 let output = upload.output();
                 let mut surfaces: Vec<PendingRenderSurface> = output
                     .surfaces
                     .iter()
                     .map(PendingRenderSurface::from_surface)
                     .collect();
+                meter.add(PublicationPart::Array, copying);
+                let shaping = meter.start();
                 let collision = if upload.features().collisions {
                     PendingCollisionGeometry::from_output(output, &surfaces)
                 } else {
                     PendingCollisionGeometry::default()
                 };
+                meter.add(PublicationPart::Collider, shaping);
                 // A mesher gives occluders only to a block with a mesh, and
                 // one that shows none here shows no occluder either.
                 let shadow_occluder = if upload.visual_state() == PayloadState::NonEmpty {
@@ -1271,6 +1403,11 @@ pub(crate) fn reduce_render_events(
                         activity: state.activity.get(&id).copied().unwrap_or_default(),
                     });
                 }
+                // The arrays of the core the mesh was copied from go back to
+                // its pool, or are freed, unless the block keeps them.
+                let freeing = meter.start();
+                drop(upload);
+                meter.add(PublicationPart::Free, freeing);
             }
             VoxelTerrainEvent::MeshBlockBecameEmpty(upload) => {
                 let key = upload.key();
@@ -1284,6 +1421,9 @@ pub(crate) fn reduce_render_events(
                 if state.revisions.remove(&id).is_some() {
                     pending.push(PendingRenderOp::Remove { id, unload: false });
                 }
+                let freeing = meter.start();
+                drop(upload);
+                meter.add(PublicationPart::Free, freeing);
             }
             VoxelTerrainEvent::MeshBlockExited(location) => {
                 let id = MeshBlockRenderId::from_location(location);
@@ -1831,7 +1971,9 @@ impl INode3D for VoxelTerrain {
                 }
             };
             let started = publication_started(timed);
-            let pending_ops = reduce_render_events(&mut self.render_state, report.0);
+            // The sums of the parts of this update's publication, when it is timed.
+            let meter = &mut self.update_timings.meter(timed);
+            let pending_ops = reduce_render_events_timed(&mut self.render_state, report.0, meter);
             self.update_timings.ticked(report.2);
             self.update_timings.rendered(
                 pending_ops.len(),
@@ -1904,7 +2046,7 @@ impl INode3D for VoxelTerrain {
             }
             let started = publication_started(timed);
             let upload = matches!(op, PendingRenderOp::Upload { .. });
-            self.apply_render_op(op);
+            self.apply_render_op(op, timed);
             applied(&mut self.update_timings, started, upload);
         }
         if self.scene_generation == generation {
@@ -2753,6 +2895,14 @@ mod render_state_tests {
     /// A terrain whose one viewed mesh block has its output handed in, and
     /// the events that follow, for a test to reduce.
     fn reduce_an_upload(output: MesherOutput) -> (Vector3i, MeshBlockKey, Vec<PendingRenderOp>) {
+        let (position, key, events) = upload_events(output);
+        let ops = reduce_render_events(&mut RenderState::default(), events);
+        (position, key, ops)
+    }
+
+    /// The events that follow when a terrain whose one viewed mesh block has
+    /// `output` handed in, with the position of the block and its key.
+    fn upload_events(output: MesherOutput) -> (Vector3i, MeshBlockKey, Vec<VoxelTerrainEvent>) {
         let mut data = VoxelData::new();
         data.set_bounds(Box3i::new(Vector3i::splat(-128), Vector3i::splat(256)));
         data.set_streaming_enabled(false);
@@ -2790,8 +2940,7 @@ mod render_state_tests {
         ))
         .unwrap();
         let events = core.try_process(&[]).unwrap();
-        let ops = reduce_render_events(&mut RenderState::default(), events);
-        (position, key, ops)
+        (position, key, events)
     }
 
     fn quad_output() -> MesherOutput {
@@ -2864,6 +3013,50 @@ mod render_state_tests {
             ops.iter()
                 .any(|op| matches!(op, PendingRenderOp::Upload { revision, .. } if *revision == key.revision)),
             "the upload is there, without an occluder"
+        );
+    }
+
+    /// A mesh event costs the publication of its update as the surfaces of
+    /// its mesh copied, which is summed while the update is timed; nothing is
+    /// summed while it is not, and the same operations come of it.
+    #[test]
+    fn a_mesh_event_costs_the_parts_of_the_publication_while_timed() {
+        let (_, key, events) = upload_events(quad_output());
+        let uploads = |ops: &[PendingRenderOp]| {
+            ops.iter()
+                .filter(|op| {
+                    matches!(op, PendingRenderOp::Upload { revision, .. } if *revision == key.revision)
+                })
+                .count()
+        };
+
+        // Off: no clock is read, and nothing is summed.
+        let mut off = PublicationParts::default();
+        let untimed = reduce_render_events_timed(
+            &mut RenderState::default(),
+            events.clone(),
+            &mut PublicationMeter {
+                timed: false,
+                parts: Some(&mut off),
+            },
+        );
+        assert_eq!(off, PublicationParts::default());
+
+        // On: the surfaces copied are summed as the mesh.
+        let mut on = PublicationParts::default();
+        let timed = reduce_render_events_timed(
+            &mut RenderState::default(),
+            events,
+            &mut PublicationMeter {
+                timed: true,
+                parts: Some(&mut on),
+            },
+        );
+        assert_eq!(uploads(&timed), 1, "timed: {timed:?}");
+        assert_eq!(uploads(&untimed), 1, "untimed: {untimed:?}");
+        assert!(
+            on.array > Duration::ZERO,
+            "copying the surfaces of the mesh summed {on:?}"
         );
     }
 }
@@ -3326,6 +3519,14 @@ impl VoxelTerrain {
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
     /// their time; `load_task_usec` and `mesh_task_usec` the sums of the time
     /// the load and the mesh tasks took on the workers;
+    /// `runner_parked_usec`, `runner_dispatch_usec` and `runner_task_usec`
+    /// the sums of the time the threads of the pool spent waiting for work,
+    /// in the loop of a worker outside a task and inside the tasks, and
+    /// `queue_max` the most tasks that waited at once in its queue since the
+    /// update began;
+    /// `publish_collider_usec`, `publish_free_usec` and `publish_array_usec`
+    /// what the publication of the last update spent on colliders, on
+    /// freeing what goes and on meshes;
     /// `resident_mesh_bytes` is the capacity the meshes of the
     /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
     /// of mesh buffers keeps for reuse, at most 8 MiB.
@@ -3379,7 +3580,8 @@ impl VoxelTerrain {
             })
         };
         for op in pending_ops {
-            self.apply_render_op(op);
+            // Outside an update, nothing of it is timed.
+            self.apply_render_op(op, false);
         }
         let succeeded = match result {
             Ok(succeeded) => succeeded,
@@ -4455,7 +4657,8 @@ impl VoxelTerrain {
     fn refresh_collision_bodies(&mut self) {
         let policy = self.collision_policy();
         for rendered in self.mesh_instances.values_mut() {
-            policy.apply_activity(rendered, 0);
+            // Outside an update: nothing is timed.
+            policy.apply_activity(rendered, 0, &mut PublicationMeter::off());
         }
     }
 }
@@ -4666,7 +4869,9 @@ pub(crate) fn resolve_core_mesher(
 }
 
 impl VoxelTerrain {
-    fn apply_render_op(&mut self, op: PendingRenderOp) {
+    /// Applies one reduced render operation; what it costs of the three parts
+    /// of the publication is summed when the update is `timed`.
+    fn apply_render_op(&mut self, op: PendingRenderOp, timed: bool) {
         // One mesh block was created, updated or removed: this is where the
         // counter advances, so it misses no path that touches a mesh.
         self.mesh_revision = self.mesh_revision.wrapping_add(1);
@@ -4688,6 +4893,7 @@ impl VoxelTerrain {
             &mut base_node,
             style,
             &mut deferred,
+            &mut self.update_timings.meter(timed),
         );
         debug_assert!(deferred.is_empty());
     }
@@ -4871,6 +5077,10 @@ where
     viewers
 }
 
+/// Apply one reduced render operation to the Godot-side mesh instance map.
+/// Shared between `VoxelTerrain` and `VoxelLodTerrain` so both runtimes keep
+/// identical upload/remove semantics without duplicating logic. What the
+/// operation costs of the three parts of the publication goes through `meter`.
 pub(crate) fn apply_pending_render_op(
     op: PendingRenderOp,
     mesh_instances: &mut HashMap<MeshBlockRenderId, RenderedMeshBlock>,
@@ -4878,6 +5088,7 @@ pub(crate) fn apply_pending_render_op(
     style: RenderBlockStyle,
     // Blocks whose collider waits for the update delay, filled by uploads.
     deferred_collision_updates: &mut Vec<MeshBlockRenderId>,
+    meter: &mut PublicationMeter<'_>,
 ) {
     let RenderBlockStyle {
         mesh_block_size,
@@ -4925,6 +5136,11 @@ pub(crate) fn apply_pending_render_op(
                 }
             });
             set_shadow_occluder(rendered, shadow_occluder, look, draw_shadow_occluders);
+            // The mesh the block had goes when the new one is on it. Timed,
+            // it is held until then, so that its release is told apart from
+            // the upload that replaces it.
+            let previous = meter.is_timed().then(|| rendered.instance.get_mesh());
+            let uploading = meter.start();
             let mesh = build_array_mesh(&surfaces);
             if let Some(mesh) = mesh {
                 rendered.instance.set_mesh(&mesh);
@@ -4939,9 +5155,16 @@ pub(crate) fn apply_pending_render_op(
                 // Each surface keeps the material its blocky model asked for.
                 set_surface_materials(&mut rendered.instance, &surfaces, surface_materials);
             }
+            meter.add(PublicationPart::Array, uploading);
+            // The arrays the mesh was made of go now.
+            let freeing = meter.start();
+            drop(previous);
+            drop(surfaces);
+            meter.add(PublicationPart::Free, freeing);
             apply_transition_mask(&mut rendered.instance, transition_mask);
             // A level without collision gets no body: shapes are expensive,
             // and a block gets its collision when it is next meshed.
+            let shaping = meter.start();
             let wanted = !collision.is_empty() && collision_policy.wanted_at(id.lod_index);
             if wanted
                 && !collider_update_is_due(
@@ -4967,19 +5190,23 @@ pub(crate) fn apply_pending_render_op(
                     rendered.last_collider_update_msec = Some(now_msec());
                 }
             }
+            meter.add(PublicationPart::Collider, shaping);
             rendered.revision = revision;
             rendered.activity = activity;
-            collision_policy.apply_activity(rendered, id.lod_index);
+            collision_policy.apply_activity(rendered, id.lod_index, meter);
         }
         PendingRenderOp::Remove { id, .. } => {
+            // The block goes: its instance is freed, and its buffers with it.
+            let freeing = meter.start();
             if let Some(mut old) = mesh_instances.remove(&id) {
                 old.instance.queue_free();
             }
+            meter.add(PublicationPart::Free, freeing);
         }
         PendingRenderOp::SetActivity { id, activity } => {
             if let Some(rendered) = mesh_instances.get_mut(&id) {
                 rendered.activity = activity;
-                collision_policy.apply_activity(rendered, id.lod_index);
+                collision_policy.apply_activity(rendered, id.lod_index, meter);
             }
         }
         PendingRenderOp::UpdateTransitionMask { id, mask } => {
@@ -5103,11 +5330,13 @@ impl CollisionPolicy {
 
     /// Give the colliders that waited long enough their newest mesh, in the
     /// order the meshes came. Blocks gone, or that no longer wait, leave the
-    /// list; the others stay for a later call.
+    /// list; the others stay for a later call. What each costs is told to
+    /// `meter`, as a collider.
     pub(crate) fn apply_due_colliders(
         &self,
         mesh_instances: &mut HashMap<MeshBlockRenderId, RenderedMeshBlock>,
         deferred_collision_updates: &mut Vec<MeshBlockRenderId>,
+        meter: &mut PublicationMeter<'_>,
     ) {
         if deferred_collision_updates.is_empty() {
             return;
@@ -5121,9 +5350,11 @@ impl CollisionPolicy {
                 continue;
             };
             if collider_update_is_due(rendered.last_collider_update_msec, self.update_delay_msec) {
+                let shaping = meter.start();
                 set_block_collision(&mut rendered.instance, Some(&collision), &id, self.settings);
+                meter.add(PublicationPart::Collider, shaping);
                 // The policy or active LOD may have changed during the delay.
-                self.apply_activity(rendered, id.lod_index);
+                self.apply_activity(rendered, id.lod_index, meter);
                 rendered.last_collider_update_msec = Some(now_msec());
             } else {
                 rendered.deferred_collision = Some(collision);
@@ -5133,9 +5364,15 @@ impl CollisionPolicy {
     }
 
     /// Show or hide what the block already has: its mesh when its visuals
-    /// are wanted, its colliders when the policy wants them at its level.
-    pub(crate) fn apply_activity(&self, rendered: &mut RenderedMeshBlock, lod_index: u8) {
-        apply_render_activity(rendered, self.wanted_at(lod_index), self.settings);
+    /// are wanted, its colliders when the policy wants them at its level. What
+    /// the colliders cost is told to `meter`.
+    pub(crate) fn apply_activity(
+        &self,
+        rendered: &mut RenderedMeshBlock,
+        lod_index: u8,
+        meter: &mut PublicationMeter<'_>,
+    ) {
+        apply_render_activity(rendered, self.wanted_at(lod_index), self.settings, meter);
     }
 }
 
@@ -5276,14 +5513,19 @@ pub(crate) fn apply_render_activity(
     rendered: &mut RenderedMeshBlock,
     generate_collision: bool,
     collision_settings: CollisionBodySettings,
+    meter: &mut PublicationMeter<'_>,
 ) {
     let visible = rendered.activity.visuals && rendered.instance.get_mesh().is_some();
     rendered.instance.set_visible(visible);
+    // The layers and the margin of the colliders of the block: a collider
+    // updated.
+    let shaping = meter.start();
     apply_collision_settings_to_instance(
         &mut rendered.instance,
         collision_settings,
         generate_collision && rendered.activity.collisions,
     );
+    meter.add(PublicationPart::Collider, shaping);
 }
 
 /// Shader-side name of the per-instance LOD transition mask uniform (C3). The

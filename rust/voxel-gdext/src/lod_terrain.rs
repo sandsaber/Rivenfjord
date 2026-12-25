@@ -914,6 +914,7 @@ impl VoxelLodTerrainGD {
         policy.apply_due_colliders(
             &mut self.mesh_instances,
             &mut self.deferred_collision_updates,
+            &mut self.update_timings.meter(timed),
         );
         crate::terrain::published(&mut self.update_timings, started);
         self.refresh_debug_draw();
@@ -1011,7 +1012,11 @@ impl VoxelLodTerrainGD {
         generation: u64,
     ) -> (usize, usize) {
         let started = crate::terrain::publication_started(timed);
-        let pending = crate::terrain::reduce_render_events(&mut self.render_state, vec![event]);
+        // What the event costs of the three parts, into the sums of the
+        // update when it is timed.
+        let meter = &mut self.update_timings.meter(timed);
+        let pending =
+            crate::terrain::reduce_render_events_timed(&mut self.render_state, vec![event], meter);
         crate::terrain::published(&mut self.update_timings, started);
         let operations = pending.len();
         let uploads = pending
@@ -1225,6 +1230,14 @@ impl VoxelLodTerrainGD {
     /// their time; `resident_mesh_bytes` is the capacity the meshes of the
     /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
     /// of mesh buffers keeps for reuse, at most 8 MiB.
+    /// `runner_parked_usec`, `runner_dispatch_usec` and `runner_task_usec`
+    /// are the sums of the time the threads of the pool spent waiting for
+    /// work, in the loop of a worker outside a task and inside the tasks, and
+    /// `queue_max` the most tasks that waited at once in its queue since the
+    /// update began;
+    /// `publish_collider_usec`, `publish_free_usec` and `publish_array_usec`
+    /// what the publication of the last update spent on colliders, on
+    /// freeing what goes and on meshes.
     /// `stream_starved_updates` counts the updates that published no event
     /// of the stream while one waited behind the meshes edits asked for, and
     /// `longest_stream_starved_run` the most that came in a row: where edits
@@ -2762,7 +2775,8 @@ impl VoxelLodTerrainGD {
         true
     }
 
-    /// The operations are applied in order, each timed when the update is.
+    /// The operations are applied in order, each timed when the update is,
+    /// and what each costs of the three parts of the publication summed then.
     fn apply_render_ops(&mut self, ops: Vec<crate::terrain::PendingRenderOp>, timed: bool) {
         if ops.is_empty() {
             return;
@@ -2776,16 +2790,19 @@ impl VoxelLodTerrainGD {
         for op in ops {
             let started = crate::terrain::publication_started(timed);
             let upload = matches!(op, crate::terrain::PendingRenderOp::Upload { .. });
-            self.apply_render_op(op, &mut base_node, camera.as_ref());
+            self.apply_render_op(op, &mut base_node, camera.as_ref(), timed);
             crate::terrain::applied(&mut self.update_timings, started, upload);
         }
     }
 
+    /// Applies one operation; what it costs of the three parts of the
+    /// publication is summed when the update is `timed`.
     fn apply_render_op(
         &mut self,
         op: crate::terrain::PendingRenderOp,
         base_node: &mut Gd<Node3D>,
         camera: Option<&crate::terrain::lod_fade::FadeCamera>,
+        timed: bool,
     ) {
         // See `VoxelTerrain.apply_render_op`: the counter advances here.
         self.mesh_revision = self.mesh_revision.wrapping_add(1);
@@ -2816,6 +2833,7 @@ impl VoxelLodTerrainGD {
             base_node,
             style,
             &mut self.deferred_collision_updates,
+            &mut self.update_timings.meter(timed),
         );
         if let Some(id) = incoming {
             self.lod_fades.start(id, &mut self.mesh_instances);
@@ -3011,7 +3029,12 @@ impl VoxelLodTerrainGD {
     fn refresh_collision_bodies(&mut self) {
         let policy = self.collision_policy();
         for (id, rendered) in &mut self.mesh_instances {
-            policy.apply_activity(rendered, id.lod_index);
+            // Outside an update: nothing is timed.
+            policy.apply_activity(
+                rendered,
+                id.lod_index,
+                &mut crate::terrain::PublicationMeter::off(),
+            );
         }
     }
 }

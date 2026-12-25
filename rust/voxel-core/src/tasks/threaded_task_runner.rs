@@ -4,7 +4,10 @@
 //! keeps the core engine contract needed by stream tasks: priority picking,
 //! serial-task gating, postponed requeueing, cooperative cancellation,
 //! completed-task draining and idle waiting. Every runner alive reports what
-//! it does to [`runners_stats`], for the engine.
+//! it does to [`runners_stats`], for the engine. A runner also sums where the
+//! time of its threads goes — waiting for work, dispatching, and inside tasks —
+//! and watches the most its queue held at once, while the times are on, see
+//! [`ThreadedTaskRunner::set_times_enabled`].
 
 use super::{
     CompletedTask, ScheduledTask, TaskCompletionStatus, TaskLane, TaskPanicPhase, TaskPriority,
@@ -16,7 +19,7 @@ use std::collections::TryReserveError;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -240,6 +243,53 @@ impl ThreadedTaskRunner {
         self.shared.lock_state().priority_update_period = period;
     }
 
+    /// Turns the sums of the threads on or off, see [`Self::times`]. Off, which
+    /// a runner is until a terrain turns them on, no thread reads a clock for
+    /// them, and the queue is not watched: the peak it watched is forgotten.
+    /// A span of a thread that began while they were on is summed whole, one
+    /// that began while they were off is not. A wait is the exception: it is
+    /// summed only while they are on, so one that is open when they go off is
+    /// cut there, and counts again from when they come back on.
+    pub fn set_times_enabled(&self, enabled: bool) {
+        let times = &self.shared.times;
+        if times.enabled.swap(enabled, Ordering::Relaxed) == enabled {
+            return;
+        }
+        let now = nanos_between(times.base, Instant::now());
+        if enabled {
+            times.on_at.store(now, Ordering::Relaxed);
+        } else {
+            times.queue_peak.store(0, Ordering::Relaxed);
+            times.off_at.store(now, Ordering::Relaxed);
+        }
+    }
+
+    /// The time the threads of the runner spent on each of three things, in
+    /// microseconds, while the times were on: waiting for work; in the loop of
+    /// a worker, outside the wait and outside a task, which is taking a task
+    /// from the queue, refreshing priorities and accounting for a task that
+    /// ended; and inside the tasks, of every kind. The three cover the life of
+    /// a thread between them. A wait is counted as it grows: one still open
+    /// when the sums are read counts up to then, so a wait belongs to the time
+    /// it was spent in and not only to the task that ends it.
+    pub fn times(&self) -> ThreadTimes {
+        ThreadTimes::of(&self.shared.times)
+    }
+
+    /// The most tasks that waited in the queue of the runner at once since
+    /// [`Self::reset_queue_peak`] was last called, which a terrain does as
+    /// each of its updates begins: the peak of that update, told the same by
+    /// every read of it. Counted while the times are on, see
+    /// [`Self::set_times_enabled`].
+    pub fn queue_peak(&self) -> usize {
+        self.shared.times.queue_peak.load(Ordering::Relaxed)
+    }
+
+    /// Forgets the peak, see [`Self::queue_peak`].
+    pub fn reset_queue_peak(&self) {
+        self.shared.times.queue_peak.store(0, Ordering::Relaxed);
+    }
+
     /// Sets how many threads pick tasks. Where more are wanted, they start
     /// at once. Where fewer are, the ones too many leave as soon as the task
     /// they run is over: no task is waited for, and for a while more than
@@ -360,6 +410,8 @@ impl ThreadedTaskRunner {
             let mut incoming = self.shared.lock_incoming_batches();
             batch.node.next = incoming.take();
             *incoming = Some(batch.node);
+            // Linked is waiting: staged until its wake, then queued.
+            self.shared.times.queued(permit_count);
         }
         PreparedTaskWake {
             permit_count,
@@ -508,6 +560,42 @@ impl Default for ThreadedTaskRunner {
 // Every runner of the process
 // ---------------------------------------------------------------------------
 
+/// The time the threads of a runner spent on each of three things, in
+/// microseconds: what [`ThreadedTaskRunner::times`] gives, and what
+/// [`RunnersStats`] adds up over the runners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThreadTimes {
+    /// Waiting for work.
+    pub parked_usec: u64,
+    /// In the loop of a worker, outside the wait and outside a task: taking a
+    /// task from the queue, refreshing priorities, and accounting for the end
+    /// of a task.
+    pub dispatch_usec: u64,
+    /// Inside the tasks, of every kind.
+    pub task_usec: u64,
+}
+
+impl ThreadTimes {
+    /// The sums of one runner, with the waits open at the reading counted to
+    /// then.
+    fn of(times: &RunnerTimes) -> Self {
+        Self {
+            parked_usec: micros(times.parked()),
+            dispatch_usec: micros(times.dispatch_nanos.load(Ordering::Relaxed)),
+            task_usec: micros(times.task_nanos.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+fn micros(nanos: u64) -> u64 {
+    nanos / 1_000
+}
+
+/// The nanoseconds from `earlier` to `later`, none where `later` came first.
+fn nanos_between(earlier: Instant, later: Instant) -> u64 {
+    u64::try_from(later.saturating_duration_since(earlier).as_nanos()).unwrap_or(u64::MAX)
+}
+
 /// The runners alive in the process, added up: what a `VoxelEngine` reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunnersStats {
@@ -525,6 +613,14 @@ pub struct RunnersStats {
     pub streaming_tasks: usize,
     /// Names of the running tasks.
     pub running_task_names: Vec<&'static str>,
+    /// The microseconds the threads of the runners spent waiting for work,
+    /// added up over the runners, while the times were on of each: see
+    /// [`ThreadedTaskRunner::times`].
+    pub parked_usec: u64,
+    /// The same, spent in the loop of a worker outside a task.
+    pub dispatch_usec: u64,
+    /// The same, spent inside the tasks.
+    pub task_usec: u64,
 }
 
 static LIVE_RUNNERS: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
@@ -566,9 +662,13 @@ pub fn runners_stats() -> RunnersStats {
             .iter()
             .filter(|&&name| STREAMING_TASK_NAMES.contains(&name))
             .count();
+        let times = ThreadTimes::of(&shared.times);
         stats
             .running_task_names
             .extend(state.running_names.iter().copied());
+        stats.parked_usec = stats.parked_usec.saturating_add(times.parked_usec);
+        stats.dispatch_usec = stats.dispatch_usec.saturating_add(times.dispatch_usec);
+        stats.task_usec = stats.task_usec.saturating_add(times.task_usec);
     }
     stats.running_task_names.sort_unstable();
     stats
@@ -599,6 +699,9 @@ struct Shared {
     live_workers: AtomicUsize,
     /// Where a worker's index starts, so that no two share one.
     next_thread_index: AtomicUsize,
+    /// Where the time of the threads goes, and the most the queue held at
+    /// once.
+    times: RunnerTimes,
     #[cfg(test)]
     fail_next_prepared_batch_reservation: AtomicBool,
     #[cfg(test)]
@@ -615,11 +718,298 @@ impl Default for Shared {
             thread_count: AtomicUsize::new(0),
             live_workers: AtomicUsize::new(0),
             next_thread_index: AtomicUsize::new(0),
+            times: RunnerTimes::default(),
             #[cfg(test)]
             fail_next_prepared_batch_reservation: AtomicBool::new(false),
             #[cfg(test)]
             unready_batch_observations: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+}
+
+/// Where the time of the threads of a runner goes, summed, and the most its
+/// queue held at once. Off, which they are until
+/// [`ThreadedTaskRunner::set_times_enabled`] turns them on, no thread reads a
+/// clock for them, and the queue is not watched.
+#[derive(Debug)]
+struct RunnerTimes {
+    enabled: AtomicBool,
+    parked_nanos: AtomicU64,
+    dispatch_nanos: AtomicU64,
+    task_nanos: AtomicU64,
+    /// Tasks linked to the runner that no worker picked yet: staged until
+    /// their wake, queued, postponed, or having their priority refreshed.
+    /// Kept whether the times are on or off, so that it holds from when they
+    /// come on.
+    queued: AtomicUsize,
+    /// The most that waited at once since [`ThreadedTaskRunner::reset_queue_peak`]
+    /// was last called.
+    queue_peak: AtomicUsize,
+    /// One stamp for each worker alive, see [`ParkStamp`]: when it began to
+    /// wait, where it waits now and its wait is summed.
+    waiting: Mutex<Vec<Arc<AtomicU64>>>,
+    /// The zero the stamps and the turns of the times tell their instants from.
+    base: Instant,
+    /// When the times were last turned off and last turned on. A wait open
+    /// across a pause of the times counts only what it spent while they were
+    /// on, see [`Self::on_between`].
+    off_at: AtomicU64,
+    on_at: AtomicU64,
+}
+
+/// No instant: what a stamp holds whose worker does not wait, and a turning
+/// of the times that never came.
+const NO_INSTANT: u64 = u64::MAX;
+
+impl Default for RunnerTimes {
+    fn default() -> Self {
+        Self {
+            enabled: AtomicBool::new(false),
+            parked_nanos: AtomicU64::new(0),
+            dispatch_nanos: AtomicU64::new(0),
+            task_nanos: AtomicU64::new(0),
+            queued: AtomicUsize::new(0),
+            queue_peak: AtomicUsize::new(0),
+            waiting: Mutex::new(Vec::new()),
+            base: Instant::now(),
+            off_at: AtomicU64::new(NO_INSTANT),
+            on_at: AtomicU64::new(NO_INSTANT),
+        }
+    }
+}
+
+impl RunnerTimes {
+    /// The nanoseconds the threads waited: those of the waits that ended and
+    /// those of the waits open now, each up to this moment and only while the
+    /// times were on. A worker clears its stamp before the wait it told of
+    /// goes to the sum, and the sum is read with [`Ordering::Acquire`]: a
+    /// reading that sees the one sees the other, so no wait is counted twice.
+    fn parked(&self) -> u64 {
+        let ended = self.parked_nanos.load(Ordering::Acquire);
+        let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if waiting
+            .iter()
+            .all(|stamp| stamp.load(Ordering::Relaxed) == NO_INSTANT)
+        {
+            return ended;
+        }
+        let now = nanos_between(self.base, Instant::now());
+        let mut parked = ended;
+        for stamp in waiting.iter() {
+            let began = stamp.load(Ordering::Relaxed);
+            if began != NO_INSTANT {
+                parked = parked.saturating_add(self.on_between(began, now));
+            }
+        }
+        parked
+    }
+
+    /// Of the nanoseconds from `began` to `ended`, those the times were on.
+    /// A wait counts only while they are: one open when they go off is cut
+    /// there. The last time they went off is the one known of, so a wait
+    /// open across two pauses counts the first as its own.
+    fn on_between(&self, began: u64, ended: u64) -> u64 {
+        let whole = ended.saturating_sub(began);
+        let off = self.off_at.load(Ordering::Relaxed);
+        if off == NO_INSTANT {
+            return whole;
+        }
+        let on = self.on_at.load(Ordering::Relaxed);
+        // The pause runs from `off` until the times came back on, or until
+        // `ended` where they are still off.
+        let from = off.max(began);
+        let until = match on {
+            on if on > off => on.min(ended),
+            _ => ended,
+        };
+        match until.checked_sub(from) {
+            Some(paused) => whole.saturating_sub(paused),
+            None => whole,
+        }
+    }
+
+    /// When a span of a thread begins: [`None`] while the times are off.
+    fn now(&self) -> Option<Instant> {
+        self.enabled.load(Ordering::Relaxed).then(Instant::now)
+    }
+
+    /// `count` tasks joined the queue. The peak is noted while the times are
+    /// on: whoever raises the queue sees every raise before its own, so the
+    /// most it ever held at once is seen by the thread that made it the most.
+    fn queued(&self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let waiting = self.queued.fetch_add(count, Ordering::Relaxed) + count;
+        if self.enabled.load(Ordering::Relaxed) {
+            self.queue_peak.fetch_max(waiting, Ordering::Relaxed);
+        }
+    }
+
+    /// A worker picked a task: it runs now, and no longer waits.
+    fn picked(&self) {
+        self.queued.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    /// `count` tasks left the queue without a worker picking them: cancelled,
+    /// or panicked in a callback, while their priority was refreshed.
+    fn dropped(&self, count: usize) {
+        if count != 0 {
+            self.queued.fetch_sub(count, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Where a worker is, one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkerSpan {
+    /// Waiting for work.
+    Parked,
+    /// In the loop of the worker, outside the wait and outside a task.
+    Dispatch,
+    /// Inside the `run` of a task.
+    Task,
+}
+
+impl WorkerSpan {
+    fn nanos(self, times: &RunnerTimes) -> &AtomicU64 {
+        match self {
+            Self::Parked => &times.parked_nanos,
+            Self::Dispatch => &times.dispatch_nanos,
+            Self::Task => &times.task_nanos,
+        }
+    }
+}
+
+/// Where a worker that waits tells when it began, so that the sums count the
+/// wait as it grows and before any task ends it, see [`RunnerTimes::parked`].
+/// One atomic store tells a wait and one clears it; nothing is written while
+/// the times are off. The stamp leaves the list when the worker ends.
+struct ParkStamp<'a> {
+    times: &'a RunnerTimes,
+    cell: Arc<AtomicU64>,
+}
+
+impl<'a> ParkStamp<'a> {
+    fn new(times: &'a RunnerTimes) -> Self {
+        let cell = Arc::new(AtomicU64::new(NO_INSTANT));
+        times
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&cell));
+        Self { times, cell }
+    }
+
+    /// The worker began to wait at `began`, in nanoseconds since the zero of
+    /// the sums.
+    fn publish(&self, began: u64) {
+        self.cell.store(began, Ordering::Relaxed);
+    }
+
+    /// The worker no longer waits.
+    fn clear(&self) {
+        self.cell.store(NO_INSTANT, Ordering::Relaxed);
+    }
+}
+
+impl Drop for ParkStamp<'_> {
+    fn drop(&mut self) {
+        self.times
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|other| !Arc::ptr_eq(other, &self.cell));
+    }
+}
+
+/// The time a worker spends where it is: from one change of place to the
+/// next, and to the end of the thread. Nothing is read or added while the
+/// times are off.
+struct SpanTimer<'a> {
+    times: &'a RunnerTimes,
+    stamp: &'a ParkStamp<'a>,
+    span: WorkerSpan,
+    /// When the current span began: [`None`] while the times are off.
+    started: Option<Instant>,
+    /// Whether the stamp tells of the wait now open.
+    published: bool,
+}
+
+impl<'a> SpanTimer<'a> {
+    /// A worker nowhere yet: the first change of place opens the first span.
+    fn new(times: &'a RunnerTimes, stamp: &'a ParkStamp<'a>) -> Self {
+        Self {
+            times,
+            stamp,
+            span: WorkerSpan::Parked,
+            started: None,
+            published: false,
+        }
+    }
+
+    /// The worker is now in `span`: the time since it came where it was goes
+    /// to the sum of that place. A wait that begins and is summed is told to
+    /// the stamp at once, in one store.
+    fn switch_to(&mut self, span: WorkerSpan) {
+        // One reading of the clock ends the span that was and begins the next.
+        let now = self.times.now();
+        let ended = now.or_else(|| self.started.map(|_| Instant::now()));
+        let spent = match (self.started, ended) {
+            (Some(started), Some(ended)) => {
+                let began = nanos_between(self.times.base, started);
+                let ended = nanos_between(self.times.base, ended);
+                Some(match self.span {
+                    // A wait counts only while the times are on.
+                    WorkerSpan::Parked => self.times.on_between(began, ended),
+                    _ => ended.saturating_sub(began),
+                })
+            }
+            _ => None,
+        };
+        // The stamp is cleared, and right after it the wait it told of goes to
+        // the sum, with a release: a reading of the sums that sees the one
+        // sees the other, so it counts the wait once, open before and ended
+        // after.
+        if self.published {
+            self.stamp.clear();
+            self.published = false;
+        }
+        if let Some(spent) = spent {
+            self.span
+                .nanos(self.times)
+                .fetch_add(spent, Ordering::Release);
+        }
+        self.span = span;
+        self.started = now;
+        self.published = match (now, span) {
+            (Some(now), WorkerSpan::Parked) => {
+                self.stamp.publish(nanos_between(self.times.base, now));
+                true
+            }
+            _ => false,
+        };
+    }
+
+    /// Gives the sum of the current span the time since it began, once, to
+    /// the end of the thread.
+    fn close(&mut self) {
+        if let Some(started) = self.started.take() {
+            let spent = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            self.span
+                .nanos(self.times)
+                .fetch_add(spent, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for SpanTimer<'_> {
+    fn drop(&mut self) {
+        if self.published {
+            self.stamp.clear();
+            self.published = false;
+        }
+        self.close();
     }
 }
 
@@ -730,8 +1120,15 @@ fn runner_task_observable(
 }
 
 fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
+    // Where this worker spends its time, summed while the times are on, and
+    // where it tells when it waits. The timer goes first, then its stamp.
+    let stamp = ParkStamp::new(&shared.times);
+    let mut span = SpanTimer::new(&shared.times, &stamp);
     loop {
+        // Every way back here waits again, the `continue` of a refresh too.
+        span.switch_to(WorkerSpan::Parked);
         shared.work_semaphore.wait();
+        span.switch_to(WorkerSpan::Dispatch);
         if shared.worker_is_spare() {
             return;
         }
@@ -779,6 +1176,7 @@ fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
                 None
             };
             if item.is_some() {
+                shared.times.picked();
                 state.running_count = state
                     .running_count
                     .checked_add(1)
@@ -799,7 +1197,7 @@ fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
             continue;
         }
         if let Some(item) = item {
-            run_task_item(&shared, thread_index, item);
+            run_task_item(&shared, thread_index, item, &mut span);
             // A worker more than the count wanted leaves once its task is done.
             if shared.worker_is_spare() {
                 return;
@@ -926,6 +1324,8 @@ fn refresh_task_items(shared: &Shared, items: Vec<TaskItem>) {
     }
 
     let runnable_count = runnable.len();
+    // The others are done without a run: they no longer wait.
+    shared.times.dropped(completed.len());
     let mut state = shared.lock_state();
     #[cfg(test)]
     state
@@ -991,7 +1391,10 @@ fn pick_prioritized_task(state: &mut RunnerState) -> Option<TaskItem> {
         .map(|index| state.tasks.remove(index))
 }
 
-fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
+/// Runs one picked task. What comes before the run and after it is the
+/// dispatch of the worker; only the run is time inside a task, which `span`
+/// is told of.
+fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem, span: &mut SpanTimer<'_>) {
     #[cfg(test)]
     let running_task_ptr = item.task.task() as *const dyn super::ThreadedTask as *const () as usize;
     let is_serial = item.task.lane() == TaskLane::Serial;
@@ -1014,11 +1417,13 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
         ),
         Ok(false) => {
             shared.lock_state().running_names.push(name);
+            span.switch_to(WorkerSpan::Task);
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 item.task
                     .task_mut()
                     .run(ThreadedTaskContext::new(thread_index, cached_priority))
             }));
+            span.switch_to(WorkerSpan::Dispatch);
             match run {
                 Ok(TaskRunStatus::Complete { follow_up_tasks }) => {
                     TaskExecutionOutcome::Completed(TaskCompletionStatus::Finished, follow_up_tasks)
@@ -1060,6 +1465,8 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
         }
         TaskExecutionOutcome::Postponed => {
             state.spinning_tasks.push_back(item);
+            // It waits again, for another run.
+            shared.times.queued(1);
             should_post_work = true;
         }
     }
@@ -1090,7 +1497,7 @@ fn complete_item(
 #[cfg(test)]
 mod tests {
     use super::{
-        runners_stats, wait_for_all_runners, PreparedTaskBatchError, RunnersStats,
+        runners_stats, wait_for_all_runners, PreparedTaskBatchError, RunnersStats, ThreadTimes,
         ThreadedTaskRunner,
     };
     use crate::tasks::{
@@ -2258,6 +2665,201 @@ mod tests {
         });
         drop(unstarted);
         assert!(!stats.running_task_names.contains(&"MeshBlockTask"));
+    }
+
+    /// Where the time of the threads of a runner goes: waiting for work,
+    /// dispatching and inside the tasks, each summed while the times are on,
+    /// and none of them while they are off.
+    #[test]
+    fn the_time_of_the_threads_is_summed_in_three_parts_while_the_times_are_on() {
+        let runner = ThreadedTaskRunner::new(1);
+        let sleeper = |millis: u64| {
+            scheduled(
+                Box::new(CountingTask::new(
+                    Arc::new(Counter::default()),
+                    Duration::from_millis(millis),
+                )),
+                TaskLane::Parallel,
+            )
+        };
+        let settle = || thread::sleep(Duration::from_millis(10));
+
+        // Off, which the sums are until they are turned on, no thread reads a
+        // clock, whatever it does.
+        runner.enqueue(sleeper(20));
+        runner.wait_for_all_tasks();
+        settle();
+        assert_eq!(runner.times(), ThreadTimes::default());
+
+        // On. The worker parks again after each task, and a wait that begins
+        // from now on is summed as it grows: no task has to end it, so the
+        // wait still open counts at each reading up to then.
+        runner.set_times_enabled(true);
+        runner.enqueue(sleeper(0));
+        runner.wait_for_all_tasks();
+        settle();
+        let before = runner.times();
+        thread::sleep(Duration::from_millis(40));
+        let open = runner.times();
+        let waited = open.parked_usec - before.parked_usec;
+        assert!(
+            waited >= 40_000,
+            "40 ms of a wait no task ended summed {waited} µs of waiting"
+        );
+
+        // A task wakes the worker: the wait goes to the sum once, with the
+        // time it still had, and the run of the task is summed as well.
+        runner.enqueue(sleeper(30));
+        runner.wait_for_all_tasks();
+        let after = runner.times();
+        let again = after.parked_usec.saturating_sub(open.parked_usec);
+        assert!(
+            again < 40_000,
+            "the wait of 50 ms was summed a second time once it ended: {again} µs more"
+        );
+        let waited = after.parked_usec - before.parked_usec;
+        assert!(
+            waited >= 40_000,
+            "40 ms without work summed {waited} µs of waiting"
+        );
+        let ran = after.task_usec - before.task_usec;
+        assert!(
+            ran >= 30_000,
+            "a task that slept 30 ms summed {ran} µs inside tasks"
+        );
+        let dispatched = after.dispatch_usec - before.dispatch_usec;
+        assert!(
+            dispatched < 30_000,
+            "dispatching two tasks summed {dispatched} µs: as much as the task that slept"
+        );
+        // The engine reads the sums of every runner, these among them.
+        let stats = runners_stats();
+        assert!(
+            stats.parked_usec >= after.parked_usec
+                && stats.dispatch_usec >= after.dispatch_usec
+                && stats.task_usec >= after.task_usec,
+            "the runners summed {:?}, this one {:?}",
+            (stats.parked_usec, stats.dispatch_usec, stats.task_usec),
+            after
+        );
+
+        // Off again: the wait that began while they were on is summed when it
+        // ends, and nothing after it is.
+        runner.set_times_enabled(false);
+        runner.enqueue(sleeper(0));
+        runner.wait_for_all_tasks();
+        let off = runner.times();
+        settle();
+        runner.enqueue(sleeper(20));
+        runner.wait_for_all_tasks();
+        assert_eq!(runner.times(), off);
+    }
+
+    /// A wait is summed only while the times are on: one that is open when
+    /// they go off is cut there, grows no more, and adds nothing more when it
+    /// ends.
+    #[test]
+    fn a_wait_open_when_the_times_go_off_is_cut_there() {
+        let runner = ThreadedTaskRunner::new(1);
+        let quick = || {
+            scheduled(
+                Box::new(CountingTask::new(
+                    Arc::new(Counter::default()),
+                    Duration::ZERO,
+                )),
+                TaskLane::Parallel,
+            )
+        };
+        // On. A task wakes the worker, which parks again with its wait told.
+        runner.set_times_enabled(true);
+        runner.enqueue(quick());
+        runner.wait_for_all_tasks();
+        thread::sleep(Duration::from_millis(10));
+        let before = runner.times().parked_usec;
+        thread::sleep(Duration::from_millis(30));
+        let waiting = runner.times().parked_usec;
+        assert!(
+            waiting - before >= 30_000,
+            "30 ms of a wait no task ended summed {} µs of waiting",
+            waiting - before
+        );
+
+        // Off while the wait is open: it counts up to there, and no longer.
+        runner.set_times_enabled(false);
+        let cut = runner.times().parked_usec;
+        thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            runner.times().parked_usec,
+            cut,
+            "a wait counted on while the times were off"
+        );
+
+        // It ends with the times off, and adds nothing of what came after.
+        runner.enqueue(quick());
+        runner.wait_for_all_tasks();
+        assert_eq!(runner.times().parked_usec, cut);
+    }
+
+    /// The most tasks that waited in the queue of a runner at once: counted
+    /// while the times are on, told the same by every read, and forgotten
+    /// when asked.
+    #[test]
+    fn the_queue_peak_is_the_most_that_waited_at_once_while_the_times_are_on() {
+        // A runner without threads: nothing runs, and all that comes waits.
+        let mut runner = ThreadedTaskRunner::new(0);
+        let quick = || scheduled(Box::new(EmptyTask), TaskLane::Parallel);
+        // Off, the queue is not watched.
+        runner.enqueue_many((0..5).map(|_| quick()));
+        assert_eq!(runner.queue_peak(), 0);
+
+        // On, the queue is watched from now: what waited before is counted
+        // once more comes, and asking tells the same again.
+        runner.set_times_enabled(true);
+        assert_eq!(runner.queue_peak(), 0);
+        runner.enqueue_many((0..7).map(|_| quick()));
+        assert_eq!(runner.queue_peak(), 12);
+        assert_eq!(runner.queue_peak(), 12);
+        runner.reset_queue_peak();
+        assert_eq!(runner.queue_peak(), 0);
+
+        // A task cancelled before its run ends without being picked, and one
+        // that runs: neither waits once the threads took them, and what ran
+        // is no peak.
+        runner.enqueue(scheduled(
+            Box::new(CancelledTask {
+                ran: Arc::new(AtomicBool::new(false)),
+                applied: Arc::new(AtomicBool::new(false)),
+            }),
+            TaskLane::Parallel,
+        ));
+        runner.enqueue_many((0..3).map(|_| quick()));
+        assert_eq!(runner.queue_peak(), 16);
+        runner.set_thread_count(1);
+        runner.wait_for_all_tasks();
+        assert_eq!(drain(&mut runner).len(), 16);
+        assert_eq!(runner.queue_peak(), 16);
+        assert_eq!(runner.shared.times.queued.load(Ordering::SeqCst), 0);
+
+        // A task picked and postponed waits again, and is waited for no more
+        // than it was: the queue comes back to none once it is done.
+        runner.reset_queue_peak();
+        runner.enqueue(scheduled(
+            Box::new(PostponedTask {
+                attempts: Arc::new(AtomicUsize::new(0)),
+            }),
+            TaskLane::Parallel,
+        ));
+        runner.wait_for_all_tasks();
+        assert_eq!(runner.queue_peak(), 1);
+        assert_eq!(runner.shared.times.queued.load(Ordering::SeqCst), 0);
+
+        // Off again, the peak watched is forgotten, and the queue is not
+        // watched.
+        runner.set_times_enabled(false);
+        assert_eq!(runner.queue_peak(), 0);
+        runner.enqueue_many((0..4).map(|_| quick()));
+        assert_eq!(runner.queue_peak(), 0);
+        runner.wait_for_all_tasks();
     }
 
     /// Resizing waits for no task. With a task blocked, the count changes at

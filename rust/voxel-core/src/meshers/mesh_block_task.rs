@@ -584,6 +584,12 @@ impl MeshBlockTask {
             return;
         };
 
+        // Where a bypass of a block uniform by sign, its field with its halo
+        // all of one sign, would decide: before the neighbours are gathered.
+        // No check and no counter of it stands here. Nothing has read a
+        // sample yet, and the gather copies rows whole, so the sign of a block
+        // is known only by reading its samples again, a second pass over
+        // every block.
         let mut voxels = VoxelBuffer::with_size(Vector3i::zero());
         let Some(gather_plan) = gather_voxels_cpu_shared_snapshot(
             &mut voxels,

@@ -70,7 +70,7 @@ use crate::streams::{
 use crate::tasks::threaded_task_runner::{FilledPreparedTaskBatch, PreparedTaskBatchError};
 use crate::tasks::{
     threaded_task::PreparedCompletedTaskFollowUps, CompletedTask, RequestCancellation,
-    ScheduledTask, TaskCompletionStatus, TaskLane, TaskRequestTag, ThreadedTask,
+    ScheduledTask, TaskCompletionStatus, TaskLane, TaskRequestTag, ThreadTimes, ThreadedTask,
     ThreadedTaskRunner,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -5578,6 +5578,24 @@ impl VoxelTerrainCore {
     /// all, see [`Self::load_task_usec`].
     pub fn mesh_task_usec(&self) -> u64 {
         self.task_times.mesh_usec()
+    }
+
+    /// Where the time of the threads of the terrain's pool went, in
+    /// microseconds: waiting for work, dispatching and inside the tasks of
+    /// every kind, see [`ThreadedTaskRunner::times`]. Summed while the timers
+    /// are on, like [`Self::load_task_usec`], and read from the pool itself.
+    /// A wait still open at the reading counts up to then, so the waiting of
+    /// an idle pool is the waiting of the time it was spent in.
+    pub fn runner_times(&self) -> ThreadTimes {
+        self.task_runner.times()
+    }
+
+    /// The most tasks that waited at once in the queue of the terrain's pool
+    /// since its update began: the peak of that update, the same at every
+    /// read, and none for an update that queues nothing. Counted while the
+    /// timers are on, see [`Self::set_timings_enabled`].
+    pub fn queue_peak(&self) -> usize {
+        self.task_runner.queue_peak()
     }
 
     /// Whether a resident mesh block keeps the geometry of the mesh it took
@@ -13472,6 +13490,8 @@ impl VoxelTerrainCore {
     ) -> Result<TickReport, VoxelTerrainRuntimeError> {
         if self.timings_enabled {
             self.tick_timings = TickTimings::default();
+            // The queue is watched from update to update.
+            self.task_runner.reset_queue_peak();
             #[cfg(test)]
             {
                 self.timed_phases = [0; 6];
@@ -13493,10 +13513,12 @@ impl VoxelTerrainCore {
 
     /// Turns the timers of [`Self::try_process_timed`] on or off. Off, an
     /// update reads no clock, and neither does a task of the terrain on its
-    /// worker: see [`Self::load_task_usec`].
+    /// worker: see [`Self::load_task_usec`]. Nor does a thread of its pool:
+    /// see [`Self::runner_times`].
     pub fn set_timings_enabled(&mut self, enabled: bool) {
         self.timings_enabled = enabled;
         self.task_times.set_enabled(enabled);
+        self.task_runner.set_times_enabled(enabled);
     }
 
     /// When the phase of an update that starts now started, when the terrain

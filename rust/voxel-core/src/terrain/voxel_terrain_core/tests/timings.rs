@@ -264,3 +264,99 @@ fn the_tasks_of_a_terrain_add_their_time_while_the_timers_are_on() {
         );
     }
 }
+
+/// Where the time of the threads of the pool of a terrain goes: waiting for
+/// work, dispatching and inside the tasks, summed while the timers are on and
+/// none of them while they are off. The most that waited in the queue of the
+/// pool at once is the peak of an update, counted the same way.
+#[test]
+fn the_threads_of_the_pool_of_a_terrain_are_summed_while_the_timers_are_on() {
+    fn at(position: Vector3i) -> ViewerUpdate {
+        ViewerUpdate {
+            world_position_voxels: position,
+            ..viewer()
+        }
+    }
+    // The three places of the test above.
+    let east = [at(Vector3i::new(224, 0, 0))];
+    let west = [at(Vector3i::new(-224, 0, 0))];
+    let south = [at(Vector3i::new(0, 0, 224))];
+    let sums = |core: &VoxelTerrainCore| core.runner_times();
+
+    for (name, mut core) in [
+        ("fixed LOD", build_core()),
+        ("variable LOD", variable_core()),
+    ] {
+        // Off, which a terrain is by default, no thread reads a clock,
+        // whatever the workers do, and the queue is not watched.
+        page(&mut core, &[viewer()], false);
+        assert_eq!(sums(&core), ThreadTimes::default(), "{name}: off");
+        assert_eq!(core.queue_peak(), 0, "{name}: off");
+
+        // On. The first update of a viewer makes the tasks of the blocks it
+        // wants at once, and they waited for the workers.
+        core.set_timings_enabled(true);
+        core.try_process_timed(&east)
+            .expect("a timed update succeeds");
+        assert!(
+            core.queue_peak() > 0,
+            "{name}: no task was seen waiting in the queue of the pool"
+        );
+
+        // The tasks run on the workers, and inside them is more than the load
+        // and the mesh tasks summed within themselves.
+        page(&mut core, &east, true);
+        let timed = sums(&core);
+        assert!(
+            timed.task_usec > 0,
+            "{name}: a viewer paged in ran tasks on the workers, which summed {timed:?}, in microseconds"
+        );
+        let within = core.load_task_usec() + core.mesh_task_usec();
+        assert!(
+            timed.task_usec + 2 >= within,
+            "{name}: inside the tasks {timed:?}, within the load and mesh tasks {within}"
+        );
+
+        // The workers that ran them wait again, and a wait is summed as it
+        // grows: 20 ms with nothing to do count before any task ends them.
+        std::thread::sleep(Duration::from_millis(20));
+        let waiting = sums(&core);
+        assert!(
+            waiting.parked_usec - timed.parked_usec >= 15_000,
+            "{name}: 20 ms without work added {} µs of waiting to {timed:?}, giving {waiting:?}",
+            waiting.parked_usec.saturating_sub(timed.parked_usec)
+        );
+
+        // The workers settle into waiting after the page. A read then is calm,
+        // and the sums of the waits are whole: the next place adds its tasks
+        // to them and takes nothing from the waiting.
+        std::thread::sleep(Duration::from_millis(20));
+        page(&mut core, &west, true);
+        std::thread::sleep(Duration::from_millis(20));
+        let more = sums(&core);
+        assert!(
+            more.task_usec > timed.task_usec && more.parked_usec >= waiting.parked_usec,
+            "{name}: a second arrival took {timed:?} and {waiting:?} to {more:?}"
+        );
+
+        // Off again, no task is summed, whatever the workers do: none runs
+        // when the timers go off, and one that begins after is not timed. The
+        // waiting and the dispatching may still grow: a span a worker had
+        // open when the timers went off is summed when it ends, and which
+        // worker is where is not held here. The peak watched is forgotten.
+        page(&mut core, &south, false);
+        let off = sums(&core);
+        assert_eq!(
+            off.task_usec, more.task_usec,
+            "{name}: with the timers off again, {more:?} became {off:?}"
+        );
+        assert_eq!(core.queue_peak(), 0, "{name}: off again");
+    }
+
+    // An update that queues nothing is no peak.
+    let mut calm = build_core();
+    calm.set_timings_enabled(true);
+    calm.try_process_timed(&[])
+        .expect("a timed update succeeds");
+    assert_eq!(calm.queue_peak(), 0);
+}
