@@ -100,6 +100,12 @@ For fixed structures with up to 64 members,
 hit from the loss of the last path to a foundation. The host restores
 moving bodies separately and scopes delayed commands to the same instance.
 
+The [castle replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/e3-contacts/README.md)
+keeps the posts in the graph and cuts away their tops. A changed
+interface invalidates earlier work even when the remaining contacts
+still carry the entire roof. The district checks the contact revision
+before publishing colliders and moving bodies together.
+
 [The portability audit](https://github.com/sandsaber/Rivenfjord/blob/master/research/e1-support/README.md)
 identifies which cuts, release rules and recovery checks remain specific
 to each host. Force distribution and material failure have their own

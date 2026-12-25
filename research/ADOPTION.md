@@ -118,6 +118,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D10](d10-twin/README.md) | Scene | [Rust host](../rust/riven-host/src/stream.rs) reloads unchanged chunks after checking all halo cells. Keep full regeneration as the timing control. |
 | [E1](e1-support/README.md) | Default | [SupportLayout](../rust/voxel-core/src/destruction/support/graph.rs) resolves paths in the mine, citadel and Jolt rooms. Each caller still chooses its bodies and release policy. |
 | [E2](e2-retry/README.md) | Default | [SupportState](../rust/voxel-core/src/destruction/support/change.rs) separates direct cuts from lost support in timber rows and Jolt rooms. The castle keeps ordered collapse waves. |
+| [E3](e3-contacts/README.md) | Default | [Castle graph](../rust/demo/fortress/structure.gd) validates contact revisions and separates new losses from pending releases. Compare with full contact sampling. |
 
 ## Keeping the register current
 

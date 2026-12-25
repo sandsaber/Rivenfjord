@@ -46,6 +46,26 @@ fn cut(volume: &mut Volume, position: V, extent: V) {
 }
 
 #[test]
+fn distant_bearings_keep_the_original_surface_only_outside_the_edit() {
+    let base = base();
+    let mut post = base.instance(Mode::Smooth);
+    let lo = V::new(-1.0, -1.1, -1.0);
+    let hi = V::new(1.0, -0.75, 1.0);
+    assert!(post.matches_source_in(lo, hi));
+    cut(&mut post, Y, V::new(1.5, 0.5, 1.5));
+    assert!(!post.matches_source());
+    assert!(post.matches_source_in(lo, hi));
+    assert!(!post.matches_source_in(-hi, -lo));
+    assert!(!post.matches_source_in(hi, lo));
+    assert!(!post.matches_source_in(V::splat(f32::NAN), hi));
+    cut(&mut post, -Y, V::new(1.5, 0.5, 1.5));
+    assert!(!post.matches_source_in(lo, hi));
+    post.edit(-Y, Brush::Box(V::splat(1.5)), Operation::Restore)
+        .unwrap();
+    assert!(post.matches_source_in(lo, hi));
+}
+
+#[test]
 fn severing_and_restoring_the_same_interface_rebuilds_contact() {
     let base = base();
     let mut a = base.instance(Mode::Smooth);

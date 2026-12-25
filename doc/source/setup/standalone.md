@@ -124,6 +124,21 @@ lifetime. Start a new host generation if you repair or replace the object.
 The [E2 replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/e2-retry/README.md)
 shows this sequence on a falling beam and tests a delayed Jolt wall cut.
 
+### Change the contacts themselves
+
+Use `voxel_core::destruction::support::contact_change` when an edit can
+break a joint without removing either endpoint. Supply the same member
+indices and foundations for both snapshots. Each snapshot supplies its
+active directed edges and absent members. One surviving patch keeps a
+link active. Pass an empty edge list when all joints have failed.
+
+`released` lists newly unsupported members in wave order. `collapse`
+includes earlier losses still waiting for handoff. Reconcile this list
+with current body ownership before creating bodies. Advance your contact
+revision on a changed patch even if the released list is empty. On load,
+rebuild the contacts from saved fields and reject work from the previous
+world instance.
+
 ## What the host supplies
 
 | Task | Provided by the core | Provided by the host |

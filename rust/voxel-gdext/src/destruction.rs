@@ -23,7 +23,8 @@ use voxel_core::destruction::{
     source::SourceMesh,
     stress::{bearing_loads, Bearing, Load},
     support::{
-        joint_components, SupportConfig, SupportLayout, MAX_SUPPORT_LINKS, MAX_SUPPORT_NODES,
+        contact_change, joint_components, SupportConfig, SupportLayout, MAX_SUPPORT_LINKS,
+        MAX_SUPPORT_NODES,
     },
     volume::{BakePlan, Blueprint, Brush, Exposure, Mode, Operation, Volume},
 };
@@ -924,6 +925,12 @@ impl RivenVolumeGD {
                 Variant::nil()
             }
         }
+    }
+    #[func]
+    fn matches_source_in(&self, area: Aabb) -> bool {
+        self.volume().is_some_and(|v| {
+            v.matches_source_in(core(area.position), core(area.position + area.size))
+        })
     }
     #[func]
     fn contact_lost(&self, area: Aabb) -> bool {
@@ -2286,31 +2293,71 @@ impl RivenVolumeGD {
         self.publish(v.fork_delta(bytes.as_slice()).map(Output::new))
     }
     #[func]
+    fn contact_waves(
+        node_count: i32,
+        foundations: PackedInt32Array,
+        before: PackedInt32Array,
+        absent_before: PackedInt32Array,
+        after: PackedInt32Array,
+        absent_after: PackedInt32Array,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let (Some(old), Some(new)) = (support_edges(before), support_edges(after)) else {
+            return out;
+        };
+        if let Ok(change) = contact_change(
+            node_count as usize,
+            &support_nodes(foundations),
+            &old,
+            &support_nodes(absent_before),
+            &new,
+            &support_nodes(absent_after),
+        ) {
+            out.set("collapse", &support_arrays(change.collapse));
+            out.set("released", &support_arrays(change.released));
+        }
+        out
+    }
+
+    #[func]
     fn support_waves(
         node_count: i32,
         foundations: PackedInt32Array,
         links: PackedInt32Array,
         removed: PackedInt32Array,
     ) -> VarArray {
-        let mut out = VarArray::new();
-        if !links.len().is_multiple_of(2) {
-            return out;
-        }
-        let nodes =
-            |a: PackedInt32Array| a.as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
-        let pairs: Vec<_> = links
+        let Some(pairs) = support_edges(links) else {
+            return VarArray::new();
+        };
+        SupportLayout::new(node_count as usize, &pairs)
+            .and_then(|layout| layout.analyze(&support_nodes(foundations), &support_nodes(removed)))
+            .map(|graph| support_arrays(graph.collapse))
+            .unwrap_or_default()
+    }
+}
+
+fn support_nodes(input: PackedInt32Array) -> Vec<usize> {
+    input.as_slice().iter().map(|&i| i as usize).collect()
+}
+
+fn support_edges(input: PackedInt32Array) -> Option<Vec<(usize, usize)>> {
+    if !input.len().is_multiple_of(2) || input.len() / 2 > MAX_SUPPORT_LINKS {
+        return None;
+    }
+    Some(
+        input
             .as_slice()
             .chunks_exact(2)
             .map(|p| (p[0] as usize, p[1] as usize))
-            .collect();
-        if let Ok(graph) = SupportLayout::new(node_count as usize, &pairs)
-            .and_then(|layout| layout.analyze(&nodes(foundations), &nodes(removed)))
-        {
-            for wave in graph.collapse {
-                let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
-                out.push(&ids.to_variant());
-            }
-        }
-        out
+            .collect(),
+    )
+}
+
+fn support_arrays(waves: Vec<Vec<usize>>) -> VarArray {
+    let mut out = VarArray::new();
+    for wave in waves {
+        let ids: PackedInt32Array = wave.into_iter().map(|i| i as i32).collect();
+        out.push(&ids.to_variant());
     }
+    out
 }

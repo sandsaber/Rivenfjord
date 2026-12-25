@@ -5,6 +5,8 @@
 mod blocks;
 mod change;
 pub use change::{CutError, SupportChange, SupportRevision, SupportState};
+mod contacts;
+pub use contacts::{contact_change, ContactChange};
 mod graph;
 mod hierarchy;
 pub(super) mod incremental;

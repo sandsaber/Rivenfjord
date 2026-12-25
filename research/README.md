@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[E3](e3-contacts/README.md) cuts four contacts on Raven tower while
+keeping the posts. It compares all 209 authored links with local
+measurements and reloads the edited fields halfway through.
+
 [E2](e2-retry/README.md) compares a continuous fall with a process
 restart and three delayed or repeated hits on each device. It also
 checks a queued wall cut on the Jolt server.

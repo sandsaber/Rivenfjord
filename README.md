@@ -44,7 +44,8 @@ checks what stays attached after a cut. The [portability audit](research/e1-supp
 compares the same cuts in the mine, Raven tower and a harbour house
 before and after the change. The [restart comparison](research/e2-retry/README.md)
 follows a falling beam across a process restart and shows what happens
-when an old hit arrives after the save.
+when an old hit arrives after the save. On [Raven tower](research/e3-contacts/README.md),
+four cuts break the roof contacts while leaving the posts standing.
 
 ## Run the demos
 

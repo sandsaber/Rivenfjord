@@ -83,6 +83,7 @@ var _promoted: Array[Debris.Batch] = []
 var _affected := {}
 var _plan_generation := 0
 var _root_edits := {}
+var _plan_contacts: RefCounted
 var _committed_contacts := {}
 var _preview_started := 0
 var _ready_ids: Array[String] = []
@@ -279,6 +280,7 @@ func _invalidate_plan() -> void:
 	_selected.clear()
 	_affected.clear()
 	_root_edits = {}
+	_plan_contacts = null
 	_preview_started = 0
 	if not _ready_ids.is_empty():
 		debris.discard_groups()
@@ -671,6 +673,7 @@ func _plan_handoff() -> void:
 				_reject("Could not measure a complete set of contacts")
 			return
 		_root_edits = roots
+		_plan_contacts = _graph.contact_revision()
 		var components := _graph.preview_groups(roots)
 		for component in components:
 			for id: String in component:
@@ -751,7 +754,7 @@ func _commit_handoff() -> void:
 		if not part.valid_publication():
 			_reject("The prepared structure changed before activation")
 			return
-	if not _graph.preview_ready(_root_edits):
+	if _plan_contacts != _graph.contact_revision() or not _graph.preview_ready(_root_edits):
 		_reject("The structural inputs changed before activation")
 		return
 	var start := Time.get_ticks_usec()

@@ -194,6 +194,40 @@ func _incremental(f: Candidate, g: Candidate) -> void:
 		_check(not graph.commit_preview(doomed) and graph.unsupported_groups().is_empty(), "free invalidates preview")
 
 
+func _parallel_patches() -> void:
+	var post := Candidate.new()
+	root.add_child(post)
+	post.volume = _volume("F")
+	var changes := {"F": post}
+	var initial := graph.contact_revision()
+	var top := Vector3.UP
+	var strip := Vector3(.35, .5, 1.5)
+	var side := Vector3(.8, .5, 1.5)
+	_check(post.volume.edit(0, 1, top, strip, Vector3.ZERO, 1, null) > 0
+		and graph.stage_preview(changes, 0, initial) and graph.commit_preview(changes)
+		and graph._links[0].patches.size() == 2, "one joint has two separated bearings")
+	var both := graph.contact_revision()
+	_check(post.volume.edit(0, 1, top - Vector3.RIGHT * .6, side, Vector3.ZERO, 1, null) > 0
+		and graph.stage_preview(changes, 0, both) and graph.preview_releases(changes).is_empty()
+		and graph.commit_preview(changes) and graph._links[0].patches.size() == 1
+		and graph.waves().is_empty(), "one remaining patch still holds both storeys")
+	var last := graph.contact_revision()
+	_check(post.volume.edit(0, 1, top + Vector3.RIGHT * .6, side, Vector3.ZERO, 1, null) > 0
+		and graph.stage_preview(changes, 0, last)
+		and not graph.stage_preview(changes, 0, both) and graph.preview_ready(changes),
+		"stale patch revision cannot replace a current preview")
+	var expected := [PackedInt32Array([1]), PackedInt32Array([2])]
+	_check(graph.preview_releases(changes) == expected and graph.commit_preview(changes)
+		and graph._links[0].patches.is_empty() and not graph.is_gone("F"),
+		"the last patch releases two waves while both endpoints survive")
+	_check(graph.stage_preview(changes, 0) and graph.preview_releases(changes).is_empty()
+		and graph.preview_groups(changes) == [["A", "B"]], "retry preserves pending work without new releases")
+	graph.clear()
+	_check(not graph.stage_preview(changes, 0, initial) and graph.waves().is_empty(),
+		"reset invalidates the first revision despite identical contacts")
+	post.free()
+
+
 func _source_cache() -> void:
 	var mesh: Mesh = pieces.F.mesh
 	var source := graph.preparation_source(mesh, Vector3.ONE, "F")
@@ -228,6 +262,7 @@ func _run() -> void:
 	_piece("D", Vector3(6, 4, 0), ["C"])
 	graph.build(pieces)
 	await _source_cache()
+	_parallel_patches()
 	_check(graph.unsupported_groups().is_empty(), "initial supports")
 	var f := _cut("F")
 	var g := _cut("G")

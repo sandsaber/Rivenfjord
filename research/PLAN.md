@@ -15,16 +15,20 @@ to run. The order below is a proposal. Public release remains on hold.
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
-| E · Portability | [E1](e1-support/README.md) and [E2](e2-retry/README.md) integrated | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
+| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
 
 ## Next goal
 
-**E3 · Proposed · Changing contacts at castle scale.** Use the existing
-castle graph above 64 members. Remove one of two contact patches without
-deleting a member, then remove the last path and restore between edits.
-Compare the released IDs and wave order to a full solve. A contact change
-can leave every member attached, so track contact revisions separately.
-Check stale work and body ownership before considering incremental updates.
+**E4 · Proposed · Load redistribution on a damaged bridge.** Keep both
+piers connected. Reduce the bearing area on one side and track how much
+load moves to the other. Compare the existing reaction solver against
+force and moment balance before and after a reload. Check whether a
+narrow support fails under a moving load before its last patch disappears.
+
+[E3](e3-contacts/README.md) checks the contact revision independently
+of the list of attached members. The 189-member castle keeps its full
+graph solve. Only the links incident to the edited posts need new
+measurements. The regression includes two patches on one joint.
 
 [E2](e2-retry/README.md) separates directly cut members from newly
 unsupported neighbours. The streamed mine matched all 216 states of its
@@ -278,6 +282,21 @@ a bounded sand bed and compare a local MPM patch to the existing granular
 grid. Hold mass and impact speed fixed. Measure penetration, rebound,
 displaced mass, frame time, transfer cost and restart error. Keep this
 experiment separate from the Jolt server.
+
+[Newton requirements](https://github.com/newton-physics/newton#requirements)
+and [NVIDIA Warp](https://github.com/NVIDIA/warp) describe a Python
+interface and CPU execution on macOS. GPU experiments need a supported
+NVIDIA CUDA system. Start with a separate Python reference run reading
+the same initial conditions as Rust. Exchange sampled poses and sand
+heights in files. Check the chosen solver on CPU before planning a Mac
+comparison. If the results justify a runtime implementation, put the
+portable algorithm in `voxel-core` and expose the same operation through
+`voxel-gdext` for Godot. Keep Python and CUDA out of phone builds.
+
+Keep the rigid solver comparison independent of this experiment. First
+profile contact generation and solving separately from voxel edits. Only
+prototype a custom solver if one measured bottleneck warrants it. Test
+stack stability, friction, sleeping, replay and recovery against Jolt.
 
 **Rigid body performance.** Keep Oxijolt as the baseline. In the
 [RustyJolt data](https://github.com/kkuzar/RustyJolt/blob/master/oracle/speed/results/2026-12-24.csv),

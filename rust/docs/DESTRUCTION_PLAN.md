@@ -35,9 +35,11 @@ restores a second blockage and checks safe terrain reuse.
 [E1](../../research/e1-support/README.md) uses the same Rust search
 for mine supports, castle contact paths and town walls.
 [E2](../../research/e2-retry/README.md) handles repeat cuts and
-restores the attached set in the mine and town. The
-[next proposed check](../../research/PLAN.md#next-goal) changes contact
-patches in the castle while both members survive.
+restores the attached set in the mine and town.
+[E3](../../research/e3-contacts/README.md) follows the loss of contact
+patches while both members survive. The
+[next proposed check](../../research/PLAN.md#next-goal) measures the
+load on each pier of a damaged bridge.
 
 ### Completed work and open questions
 
