@@ -33,9 +33,11 @@ restores a jam and checks pressure release against a fixed grille.
 a cut frame and measures the flow lost to a jam. [D10](../../research/d10-twin/README.md)
 restores a second blockage and checks safe terrain reuse.
 [E1](../../research/e1-support/README.md) uses the same Rust search
-for mine supports, castle contact paths and town walls. The
-[next proposed check](../../research/PLAN.md#next-goal) covers
-release decisions across retries and reloads.
+for mine supports, castle contact paths and town walls.
+[E2](../../research/e2-retry/README.md) handles repeat cuts and
+restores the attached set in the mine and town. The
+[next proposed check](../../research/PLAN.md#next-goal) changes contact
+patches in the castle while both members survive.
 
 ### Completed work and open questions
 

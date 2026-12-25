@@ -123,6 +123,10 @@ the graph search from geometry. `SupportLayout` can answer a compact
 mask query, return all supported members or schedule collapse waves.
 The host supplies active contacts and anchors. It decides when to
 publish the resulting bodies and how to persist ownership.
+[SupportState](../../research/e2-retry/README.md) compares attached
+sets on fixed layouts of up to 64 members. The mine discards directly
+cut cells. A house releases the struck wall and applies an impulse to it.
+Both recover existing bodies from the checkpoint.
 
 **Impacts.** An [impact](../voxel-core/src/destruction/impact.rs)
 collects negative samples in the contact capsule. A source-grid hash

@@ -41,8 +41,9 @@ checks freely rotating timber and a blockage caused by the opening
 itself. [D10](research/d10-twin/README.md) restores a second blockage
 and reuses validated terrain across reloads. [E1](research/e1-support/README.md)
 shares a Rust support graph across the mine, castle and harbour town.
-E2 proposes checking which members lose support across retries and
-recovery. Bindings come later.
+[E2](research/e2-retry/README.md) handles repeated cuts and restores
+falling beams and damaged rooms without releasing them twice.
+Bindings come later.
 Public release remains on hold.
 
 ## Research status
@@ -436,7 +437,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) checks how hosts consume changes in support.
+The [next proposed step](research/PLAN.md#next-goal) tests changing contacts at castle scale.
 
 <a id="r9--canonical-api-compatibility"></a>
 

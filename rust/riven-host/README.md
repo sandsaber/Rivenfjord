@@ -228,7 +228,16 @@ runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
 Append `mine` to the capture command for D2, `dig` for D4, `jam` for D8,
-`drift` for D9 or `twin` for D10.
+`drift` for D9, `twin` for D10 or `retry` for E2.
+
+## Repeated cuts
+
+Run `retry-control`, `retry-record` and `retry-resume` in order with the
+same fresh output directory. The control keeps all pages loaded. The
+streamed run stops with one beam in flight. A new process reloads the
+save and tries a stale hit and two duplicate cuts. The
+[E2 checker](../../research/e2-retry/README.md) compares all world snapshots
+and checks that the two beams retain their identities.
 
 ## Haulage 04 code map
 

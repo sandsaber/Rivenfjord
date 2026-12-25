@@ -115,9 +115,11 @@ impl Host {
         let roof_replay = mode.starts_with("roof-");
         let flood_replay = mode.starts_with("flood-");
         let jam_replay = mode.starts_with("jam-");
-        let drift_replay = mode.starts_with("drift-") || mode.starts_with("twin-");
+        let drift_replay =
+            mode.starts_with("drift-") || mode.starts_with("twin-") || mode.starts_with("retry-");
         use aim::DriftRoute;
         let route = match mode {
+            m if m.starts_with("retry-") => DriftRoute::Retry,
             "twin-offset" => DriftRoute::Offset,
             "drift-wide" | "drift-wide-time" => DriftRoute::Wide,
             m if m.starts_with("twin") => DriftRoute::Twin,
@@ -149,6 +151,9 @@ impl Host {
         };
         let (mode, folder) = match mode {
             "dig" | "dig-sync" | "roof" | "flood" => (Mode::Play, "dig"),
+            "retry-control" => (Mode::Record, "retry-full"),
+            "retry-record" => (Mode::Record, "retry"),
+            "retry-resume" => (Mode::Resume, "retry"),
             "twin" => (Mode::Play, "twin-play"),
             "twin-time" => (Mode::Time, "twin-time"),
             "twin-offset" => (Mode::Record, "twin-offset"),
@@ -240,7 +245,9 @@ impl Host {
                 }
                 fs::copy(tmp, dir.join("torn.part"))?;
             }
-            if (folder.starts_with("drift") || route.twin()) && mode != Mode::Resume {
+            if (folder.starts_with("drift") || route.twin() || route == DriftRoute::Retry)
+                && mode != Mode::Resume
+            {
                 Gallery::seed_frame(&dir, route == DriftRoute::Wide, route.twin())?;
             }
             if folder.starts_with("jam") && mode != Mode::Resume {
@@ -258,7 +265,8 @@ impl Host {
                         || folder.starts_with("flood-full")
                         || folder == "jam-full"
                         || folder == "drift-full"
-                        || folder == "twin-full",
+                        || folder == "twin-full"
+                        || folder == "retry-full",
                     mode == Mode::Resume,
                     player.is_some(),
                 )?
@@ -271,7 +279,9 @@ impl Host {
                     mine.focus(player.centre())?;
                 }
             }
-            let expected = if route.twin() {
+            let expected = if route == DriftRoute::Retry {
+                7
+            } else if route.twin() {
                 340
             } else if drift_replay {
                 150
@@ -492,9 +502,13 @@ impl Host {
             World::Mine(m) => {
                 let start = Instant::now();
                 let mut stroke = aim::Stroke::default();
+                let mut retry = 0;
                 if self.mode == Mode::Play && self.player.is_some() {
                     m.update_physics(delta.unwrap_or_default(), &self.dir)?;
                 } else if self.drift_replay {
+                    if self.route == aim::DriftRoute::Retry && !m.full {
+                        retry = m.probe_retry(i, &self.dir)?;
+                    }
                     if i == self.route.resume() && self.mode == Mode::Time {
                         if self.route.twin() {
                             m.restore_at(&self.dir, true, m.centre)?;
@@ -609,6 +623,10 @@ impl Host {
                                 m.beyond_throat(),
                                 crc32fast::hash(bytemuck::cast_slice(m.surface()))
                             ));
+                            if self.route == aim::DriftRoute::Retry {
+                                self.trace
+                                    .push_str(&format!(",{retry},{}", m.frame_version()?));
+                            }
                             if let Some(pair) = &drift.pair {
                                 self.trace.push_str(&format!(
                                     ",{},{},{},{}",
@@ -712,7 +730,9 @@ impl Host {
                     } else {
                         stream::RESTART
                     },
-                    if self.route.twin() {
+                    if self.route == aim::DriftRoute::Retry {
+                        216
+                    } else if self.route.twin() {
                         424
                     } else if self.drift_replay {
                         274

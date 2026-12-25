@@ -15,16 +15,21 @@ to run. The order below is a proposal. Public release remains on hold.
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
-| E · Portability | [E1](e1-support/README.md) integrated | Compare the same support decisions across mine, castle and town. Check host responsibilities before moving another operation into the core. |
+| E · Portability | [E1](e1-support/README.md) and [E2](e2-retry/README.md) integrated | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
 
 ## Next goal
 
-**E2 · Proposed · Stable changes in support.** Check whether two hosts
-can consume the same list of newly unsupported members after a cut,
-a retry and a reload. Start with the existing mine and room. Preserve
-member order, distinguish removed members from falling ones and reject
-a stale revision. Reuse existing revision types where possible. Keep
-the host-specific body creation and save protocols separate.
+**E3 · Proposed · Changing contacts at castle scale.** Use the existing
+castle graph above 64 members. Remove one of two contact patches without
+deleting a member, then remove the last path and restore between edits.
+Compare the released IDs and wave order to a full solve. A contact change
+can leave every member attached, so track contact revisions separately.
+Check stale work and body ownership before considering incremental updates.
+
+[E2](e2-retry/README.md) separates directly cut members from newly
+unsupported neighbours. The streamed mine matched all 216 states of its
+continuous control on each of three devices. A restored Jolt room drops
+stale conditional commands while preserving absolute schedules.
 
 [E1](e1-support/README.md) extracted directed support paths into
 `voxel-core`. The mine uses compact masks, the citadel requests
@@ -265,6 +270,24 @@ coverage, structural support, motion and water.
   and failed comparisons before making a claim of novelty.
 
 ## Ideas to revisit
+
+**Coupled sand and rigid bodies.** [Newton](https://github.com/newton-physics/newton)
+shares scene and state definitions across solvers and can couple rigid
+bodies with implicit material point method (MPM) sand. Drop one beam into
+a bounded sand bed and compare a local MPM patch to the existing granular
+grid. Hold mass and impact speed fixed. Measure penetration, rebound,
+displaced mass, frame time, transfer cost and restart error. Keep this
+experiment separate from the Jolt server.
+
+**Rigid body performance.** Keep Oxijolt as the baseline. In the
+[RustyJolt data](https://github.com/kkuzar/RustyJolt/blob/master/oracle/speed/results/2026-12-24.csv),
+the median single-thread Ragdoll time relative to C++ with LTO was
+1.445 on x86-64 and 1.425 with Rust targeting x86-64-v3. On arm64 the
+ratios were 1.293 for Ragdoll and 1.000 for Cloth. The
+[allocation differences](https://github.com/kkuzar/RustyJolt/blob/master/BENCHMARKS.md)
+suggest measuring cache misses, contact counts and step time together.
+These are upstream results. Compare identical room collapses on our
+hardware before considering another backend.
 
 These are candidates for experiments. Preserve a
 rejected idea here when a different workload could change the decision.

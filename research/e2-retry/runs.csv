@@ -1,0 +1,4 @@
+device,backend,states,stale,duplicates,checkpoint_tick,checkpoint_image_equal,final_pieces
+Mac,Metal-offscreen,216,1,2,7,1,2
+A16,Vulkan,216,1,2,7,1,2
+S26,Vulkan,216,1,2,7,1,2

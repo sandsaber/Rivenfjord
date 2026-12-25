@@ -1,13 +1,15 @@
 //! A ground-floor wall is a selectable bearing. The last release gives
 //! gravity control of the upper storeys, as one compound or loose panels.
 use super::*;
-use voxel_core::destruction::support::SupportLayout;
+use voxel_core::destruction::support::{CutError, SupportLayout, SupportState};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct WallCut {
     lot: usize,
     wall: u8,
     at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected: Option<u8>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -106,6 +108,19 @@ impl Town {
     }
 
     pub fn request_wall(&mut self, lot: usize, wall: u8, at: u64) -> bool {
+        self.queue_wall(lot, wall, at, None)
+    }
+
+    /// Conditional commands are scoped to one lot in this town. Existing
+    /// absolute schedules continue to target a wall even after other cuts.
+    pub fn request_wall_if(&mut self, lot: usize, wall: u8, at: u64, bearings: u8) -> bool {
+        if self.save.ruins.get(&lot).map_or(15, |r| r.bearing) != bearings {
+            return false;
+        }
+        self.queue_wall(lot, wall, at, Some(bearings))
+    }
+
+    fn queue_wall(&mut self, lot: usize, wall: u8, at: u64, expected: Option<u8>) -> bool {
         if at == 0 || !self.can_cut(lot, wall) {
             return false;
         }
@@ -115,7 +130,12 @@ impl Town {
         if rooms.queue.iter().any(|c| c.lot == lot && c.wall == wall) {
             return false;
         }
-        rooms.queue.push(WallCut { lot, wall, at });
+        rooms.queue.push(WallCut {
+            lot,
+            wall,
+            at,
+            expected,
+        });
         rooms.queue.sort_by_key(|c| (c.at, c.lot, c.wall));
         true
     }
@@ -128,10 +148,13 @@ impl Town {
         if self.save.edit.is_some()
             || self.save.repeat.is_some()
             || !self.has_sections()
-            || rooms
-                .queue
-                .iter()
-                .any(|c| c.at == 0 || !self.can_cut(c.lot, c.wall) || !seen.insert((c.lot, c.wall)))
+            || rooms.queue.iter().any(|c| {
+                c.at == 0
+                    || !self.can_cut(c.lot, c.wall)
+                    || c.expected
+                        .is_some_and(|mask| mask > 15 || mask & (1 << c.wall) == 0)
+                    || !seen.insert((c.lot, c.wall))
+            })
         {
             return Err("invalid wall queue".into());
         }
@@ -145,7 +168,7 @@ impl Town {
         {
             return Err("invalid room state".into());
         }
-        let held = room_support(r.bearing)?;
+        let held = room_state(r.bearing)?.revision().attached();
         for (index, (p, q)) in r.pieces.iter().zip(initial).enumerate() {
             if held & member(index) != 0
                 && (!p.resting || p.position != q.position || p.rotation != q.rotation)
@@ -205,7 +228,12 @@ impl Town {
         let rigid = rooms.rigid;
         let mut pending = Vec::new();
         for cut in std::mem::take(&mut rooms.queue) {
-            let WallCut { lot, wall, at } = cut;
+            let WallCut {
+                lot,
+                wall,
+                at,
+                expected,
+            } = cut;
             // A tower impact may have consumed the entire house in the meantime.
             if !self.can_cut(lot, wall) {
                 continue;
@@ -218,6 +246,17 @@ impl Town {
                 pending.push(cut);
                 continue;
             }
+            let bearing = self.save.ruins.get(&lot).map_or(15, |r| r.bearing);
+            let mut state = room_state(bearing)?;
+            let version = match expected {
+                Some(mask) => room_state(mask)?.revision(),
+                None => state.revision(),
+            };
+            let change = match state.cut(version, 1 << wall) {
+                Ok(change) => change,
+                Err(CutError::StaleRevision) => continue,
+                Err(e) => return Err(e.into()),
+            };
             self.arm(world, lot)?;
             let site = &self.sites[lot];
             if let Some(id) = self.hot.get_mut(&lot).and_then(|l| l.house.take()) {
@@ -238,10 +277,10 @@ impl Town {
             }
             let ruin = self.save.ruins.get_mut(&lot).ok_or("missing house")?;
             ruin.retired = false;
-            let previous = room_support(ruin.bearing)?;
-            let remaining = ruin.bearing & !(1 << wall);
-            let released = previous & !room_support(remaining)?;
-            ruin.bearing = remaining;
+            // The struck wall gets an outward kick. Only newly unsupported
+            // panels drop under gravity. Never re-arm a previous fall.
+            let released = change.removed | change.released;
+            ruin.bearing = (change.revision.attached() & 15) as u8;
             for (i, p) in ruin.pieces.iter_mut().enumerate() {
                 if released & member(i) == 0 {
                     continue;
@@ -274,7 +313,7 @@ fn member(index: usize) -> u64 {
     1 << index.min(4)
 }
 
-fn room_support(mask: u8) -> Result<u64> {
+fn room_state(mask: u8) -> Result<SupportState<'static>> {
     static ROOM: std::sync::LazyLock<Option<SupportLayout>> =
         std::sync::LazyLock::new(|| SupportLayout::new(5, &[(0, 4), (1, 4), (2, 4), (3, 4)]).ok());
     if mask > 15 {
@@ -283,7 +322,7 @@ fn room_support(mask: u8) -> Result<u64> {
     Ok(ROOM
         .as_ref()
         .ok_or("invalid room layout")?
-        .supported_mask(15, u64::from(15 ^ mask))?)
+        .state(15, u64::from(15 ^ mask))?)
 }
 
 #[cfg(test)]
@@ -296,7 +335,7 @@ mod tests {
         for rigid in [false, true] {
             let count = town.sites[117].room_pieces(rigid).len();
             for mask in 0u8..16 {
-                let held = room_support(mask)?;
+                let held = room_state(mask)?.revision().attached();
                 for i in 0..count {
                     let expected = if i < 4 {
                         mask & (1 << i) != 0
@@ -307,7 +346,34 @@ mod tests {
                 }
             }
         }
-        assert!(room_support(16).is_err());
+        assert!(room_state(16).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stale_cut_after_queue_restore_cannot_displace_a_second_wall() -> Result<()> {
+        let mut server = Server::new(1, 1)?;
+        server.enable_damage();
+        let mut town = Town::rooms(true)?;
+        assert!(town.request_wall_if(117, 0, 1, 15));
+        assert!(town.request_wall_if(117, 1, 2, 15));
+        server.step_with_town(Some(&mut town))?;
+        assert_eq!(town.save.ruins[&117].bearing, 14);
+        let saved = serde_json::to_vec(&town.snapshot())?;
+        let mut restart = Server::new(1, 1)?;
+        restart.enable_damage();
+        restart.tick = server.tick;
+        let mut town = Town::restore(&mut restart, serde_json::from_slice(&saved)?)?;
+        let mut server = restart;
+        let first = town.save.ruins[&117].pieces[0].handle;
+        assert!(first.is_some());
+        server.step_with_town(Some(&mut town))?;
+        assert_eq!(town.save.ruins[&117].bearing, 14);
+        assert!(!town.request_wall_if(117, 1, 3, 15));
+        assert!(town.request_wall_if(117, 1, 3, 14));
+        server.step_with_town(Some(&mut town))?;
+        assert_eq!(town.save.ruins[&117].bearing, 12);
+        assert_eq!(town.save.ruins[&117].pieces[0].handle, first);
         Ok(())
     }
 
@@ -336,6 +402,8 @@ mod tests {
                     server.step_with_town(Some(&mut town))?;
                     let room = &town.save.ruins[&lot];
                     assert_eq!(room.bearing, 0);
+                    assert!(!room.pieces[last as usize].resting);
+                    assert!(room.pieces[4..].iter().all(|p| !p.resting));
                     assert_eq!(room.pieces.len() == 5, rigid);
                     let mut mass = 0.;
                     for p in &room.pieces[4..] {

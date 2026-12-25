@@ -422,6 +422,11 @@ impl Mine {
                 }
             }
         }
+        let losses = if self.drift.is_some() && lo[2] < 24 && hi[2] > 22 {
+            self.frame_losses(lo, hi)?
+        } else {
+            [0; 2]
+        };
         let mut removed = 0;
         let mut changes = Vec::new();
         for z in lo[2]..hi[2] {
@@ -484,8 +489,8 @@ impl Mine {
             None => (),
         }
         self.dirty &= self.resident;
-        if self.drift.is_some() && lo[2] < 24 && hi[2] > 22 {
-            self.detach()?;
+        if losses != [0; 2] {
+            self.detach(losses)?;
         }
         Some(removed)
     }

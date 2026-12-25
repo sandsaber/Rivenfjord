@@ -106,6 +106,24 @@ directions. The index is `x + nx * (y + ny * z)`. A layout accepts
 up to 65,536 members and 1,048,576 links. Use the existing dense
 fragment algorithms for larger volumes.
 
+### Repeat a cut
+
+For a fixed layout of up to 64 members, start with
+`layout.state(foundations, absent)?`. Keep the revision from when the
+player chose a target. Pass it to `state.cut(expected, members)?` with
+a bit mask of the original targets. A stale revision fails before any
+change. At the current revision, hitting an empty cell returns two empty
+masks.
+
+Use `removed` for the direct hits and `released_ids()` for neighbours
+that lost their last support. Restore the saved cuts with `layout.state`
+and load the bodies from that same save. Replay no release events.
+The revision identifies the attached set within a single destructive
+lifetime. Start a new host generation if you repair or replace the object.
+
+The [E2 replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/e2-retry/README.md)
+shows this sequence on a falling beam and tests a delayed Jolt wall cut.
+
 ## What the host supplies
 
 | Task | Provided by the core | Provided by the host |

@@ -1,8 +1,10 @@
 //! Face-connected islands of a dense object and directed supports between objects.
-//! Both analyses are read-only. A caller can prepare fragments before committing
+//! Layout queries are read-only. A caller can stage changes on a copy before committing
 //! changes to the parent, or defer the entire operation when physics is full.
 
 mod blocks;
+mod change;
+pub use change::{CutError, SupportChange, SupportRevision, SupportState};
 mod graph;
 mod hierarchy;
 pub(super) mod incremental;

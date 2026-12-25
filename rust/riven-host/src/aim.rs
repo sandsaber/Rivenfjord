@@ -15,13 +15,16 @@ pub enum DriftRoute {
     Wide,
     Twin,
     Offset,
+    Retry,
 }
 impl DriftRoute {
     pub fn twin(self) -> bool {
         matches!(self, Self::Twin | Self::Offset)
     }
     pub fn resume(self) -> u32 {
-        if self.twin() {
+        if self == Self::Retry {
+            30
+        } else if self.twin() {
             363
         } else {
             173
@@ -284,6 +287,31 @@ impl Player {
             3.4 + 1.4 * ramp(24., 38.) + 2.6 * ramp(64., 100.) - 1.6 * ramp(175., 190.),
             29.5 + 9.5 * ramp(80., 128.) + 5.5 * ramp(205., 260.),
         );
+        if route == DriftRoute::Retry {
+            self.eye = vec3(8., 3.5 + 2.7 * ramp(64., 88.), 29.5 + 9. * ramp(119., 192.));
+            let x = 4.5 + 7. * (ramp(12., 24.) - ramp(47., 61.))
+                - 3.5 * (ramp(24., 29.) - ramp(38., 47.));
+            let target = vec3(x, 3.5, 23.5 - ramp(26., 44.))
+                .lerp(vec3(5.5 + 3. * ramp(83., 97.), 2.5, 16.5), ramp(64., 83.))
+                .lerp(vec3(8., 1.9, 23. + 7.5 * ramp(126., 190.)), ramp(98., 120.));
+            self.look = (target - self.eye).normalize();
+            gallery.focus(self.centre())?;
+            const HITS: [u32; 6] = [12, 24, 47, 61, 83, 97];
+            let stroke = if HITS.contains(&step) && i != route.resume() {
+                self.strike(gallery, step <= 61, dir)?
+            } else {
+                Stroke::default()
+            };
+            // Replaying the same step after process restart must also repeat
+            // the impact light. It belongs to the camera, not the world save.
+            if let Some(last) = HITS.iter().rev().find(|&&hit| hit <= step) {
+                self.flash = (1. - 0.15 * (step - last) as f32).max(0.);
+            }
+            if i > 24 && i != route.resume() {
+                gallery.physics_step(dir)?;
+            }
+            return Ok(stroke);
+        }
         let target = vec3(4.5 + 7. * ramp(12., 24.), 2.5, 23.5)
             .lerp(vec3(8., 1.5, 23.), ramp(24., 34.))
             .lerp(vec3(5.5 + 3. * ramp(50., 60.), 2.5, 16.5), ramp(38., 50.))

@@ -95,6 +95,11 @@ face neighbours. The castle builds directed links from measured contact
 patches. A harbour room keeps a separate logical member for the upper
 storey even if its physics representation has multiple panels.
 
+For fixed structures with up to 64 members,
+[SupportState](../setup/standalone.md#repeat-a-cut) distinguishes a direct
+hit from the loss of the last path to a foundation. The host restores
+moving bodies separately and scopes delayed commands to the same instance.
+
 [The portability audit](https://github.com/sandsaber/Rivenfjord/blob/master/research/e1-support/README.md)
 identifies which cuts, release rules and recovery checks remain specific
 to each host. Force distribution and material failure have their own

@@ -42,7 +42,9 @@ or see how [heat and water change timber strength](doc/source/demos/materials.md
 The [Rust support API](doc/source/setup/standalone.md#trace-structural-support)
 checks what stays attached after a cut. The [portability audit](research/e1-support/README.md)
 compares the same cuts in the mine, Raven tower and a harbour house
-before and after the change.
+before and after the change. The [restart comparison](research/e2-retry/README.md)
+follows a falling beam across a process restart and shows what happens
+when an old hit arrives after the save.
 
 ## Run the demos
 

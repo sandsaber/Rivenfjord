@@ -1,5 +1,6 @@
 //! Break a voxel frame into rigid runs. Contact and drag drive every pose.
 use super::{cell, flood, Cuts, Mine, LENGTH, ROOFS, STEP, WIDTH};
+use crate::destruction::support::{CutError, SupportState};
 use crate::math::{
     vector3::math::{clamp, cross, dot, length, normalized},
     Vector3f as V,
@@ -118,26 +119,71 @@ impl Mine {
         self.drift.as_ref()
     }
 
-    // Each row is an independent frame. A cut through the lintel can
-    // leave two supported ends or release just the shorter broken end.
-    pub(super) fn detach(&mut self) -> Option<()> {
+    fn frame_row(&self, z: usize) -> Option<SupportState<'static>> {
         static ROW: std::sync::LazyLock<Option<super::SupportLayout>> =
             std::sync::LazyLock::new(|| super::SupportLayout::grid([8, 4, 1]).ok());
-        let mut rows = Vec::new();
-        for z in 22..24 {
-            let mut present = 0u64;
-            for x in 4..12 {
-                for y in 1..=4 {
-                    if frame([x, y, z]) && self.cell(x, y, z) != 0 {
-                        present |= 1 << ((y - 1) * 8 + x - 4);
-                    }
+        let mut present = 0u64;
+        for x in 4..12 {
+            for y in 1..=4 {
+                if frame([x, y, z]) && self.cell(x, y, z) != 0 {
+                    present |= 1 << ((y - 1) * 8 + x - 4);
                 }
             }
-            let held = ROW
-                .as_ref()?
-                .supported_mask(0x81, u32::MAX as u64 ^ present)
-                .ok()?;
-            let mut loose = present & !held;
+        }
+        let state = ROW.as_ref()?.state(0x81, u32::MAX as u64 ^ present).ok()?;
+        // Detached runs must already have left the voxel pages at restore.
+        (state.revision().attached() == present).then_some(state)
+    }
+
+    /// The two independent rows of the installed frame, rear then front.
+    pub fn frame_revision(&self) -> Option<u64> {
+        self.drift.as_ref()?;
+        let rear = self.frame_row(22)?.revision().attached();
+        let front = self.frame_row(23)?.revision().attached();
+        Some(rear | (front << 32))
+    }
+
+    /// A delayed hit addresses the original voxel, never the next cell on
+    /// the same ray. An old frame cannot authorize a different cut.
+    pub fn cut_frame(
+        &mut self,
+        expected: u64,
+        at: [usize; 3],
+        precision: bool,
+    ) -> Result<usize, CutError> {
+        if !frame(at) || self.drift.is_none() {
+            return Err(CutError::InvalidMembers);
+        }
+        if self.frame_revision() != Some(expected) {
+            return Err(CutError::StaleRevision);
+        }
+        if self.cell(at[0], at[1], at[2]) == 0 {
+            return Ok(0);
+        }
+        self.excavate(at, precision).ok_or(CutError::InvalidMembers)
+    }
+
+    // Resolve both rows before mutating either one. A stroke can cross
+    // both layers and can directly remove part of a falling lintel.
+    pub(super) fn frame_losses(&self, lo: [usize; 3], hi: [usize; 3]) -> Option<[u64; 2]> {
+        let mut lost = [0; 2];
+        for z in lo[2].max(22)..hi[2].min(24) {
+            let mut row = self.frame_row(z)?;
+            let mut hits = 0;
+            for x in lo[0].max(4)..hi[0].min(12) {
+                for y in lo[1].max(1)..hi[1].min(5) {
+                    hits |= 1 << ((y - 1) * 8 + x - 4);
+                }
+            }
+            lost[z - 22] = row.cut(row.revision(), hits).ok()?.released;
+        }
+        Some(lost)
+    }
+
+    pub(super) fn detach(&mut self, losses: [u64; 2]) -> Option<()> {
+        let mut rows = Vec::new();
+        for (layer, mut loose) in losses.into_iter().enumerate() {
+            let z = 22 + layer;
             // Keep the original x-major body order for saved identities and contacts.
             for x in 4..12 {
                 for y in 1..=4 {
@@ -272,7 +318,10 @@ fn nearby(p: V, cuts: &Cuts, roof: [f32; 2], mut visit: impl FnMut(V, f32, usize
 
 impl Drift {
     pub(super) fn valid(&self, m: &Mine) -> bool {
-        if self.beams.len() > MAX_PIECES || self.bridge_ticks > m.tick {
+        if self.beams.len() > MAX_PIECES
+            || self.bridge_ticks > m.tick
+            || m.frame_revision().is_none()
+        {
             return false;
         }
         if let Some(pair) = &self.pair {

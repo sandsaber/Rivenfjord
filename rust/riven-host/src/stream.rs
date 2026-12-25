@@ -146,6 +146,42 @@ impl Gallery {
     pub fn drift(&self) -> Option<&voxel_core::destruction::mine::drift::Drift> {
         self.mine.drift()
     }
+    pub fn frame_version(&self) -> io::Result<u64> {
+        self.mine.frame_revision().ok_or_else(invalid)
+    }
+
+    // Only the restarted replay receives delayed commands. Check their
+    // effect before the next physics step can change the saved world.
+    pub fn probe_retry(&mut self, frame: u32, dir: &Path) -> io::Result<i32> {
+        use voxel_core::destruction::support::CutError;
+        let version = self.frame_version()?;
+        if frame == 12 {
+            fs::write(dir.join("request.bin"), version.to_le_bytes())?;
+        }
+        let (expected, at) = match frame {
+            34 => {
+                let bytes = fs::read(dir.join("request.bin"))?;
+                (
+                    u64::from_le_bytes(bytes.try_into().map_err(|_| invalid())?),
+                    [11, 3, 22],
+                )
+            }
+            38 => (version, [11, 3, 23]),
+            74 => (version, [4, 3, 22]),
+            _ => return Ok(0),
+        };
+        let before = self.records()?;
+        let code = match self.mine.cut_frame(expected, at, true) {
+            Err(CutError::StaleRevision) if frame == 34 => 1,
+            Ok(0) if frame != 34 => 2,
+            _ => return Err(invalid()),
+        };
+        if self.records()? != before {
+            return Err(invalid());
+        }
+        Ok(code)
+    }
+
     pub fn beyond_throat(&self) -> i64 {
         self.mine.water_ml()[33 * 32..].iter().sum()
     }
