@@ -96,6 +96,10 @@ Run `cargo run --locked --release -- flood "$(mktemp -d)"` and press
 **Space** to breach the underground lake. [The flood comparison](research/d7-flood/README.md)
 tracks 53.76 m³ of water through the collapse and a restart.
 
+Try `cargo run --locked --release -- twin "$(mktemp -d)"` for two
+successive gaps. [See how one cut changes the second blockage](research/d10-twin/README.md)
+and how the host reuses terrain on reload.
+
 Run `cargo run --locked --release -- drift "$(mktemp -d)"` to cut
 the posts, float the beams and clear a blockage. [Compare the two
 openings](research/d9-drift/README.md) on Mac and both phones.

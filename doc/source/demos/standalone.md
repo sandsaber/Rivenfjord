@@ -30,6 +30,21 @@ and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 
+## Two gaps
+
+![The two beams lodged between roof bearings](../images/demos/twin.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- twin "$(mktemp -d)"
+```
+
+Break the two posts, then open the lake wall near the floor.
+Step back through the narrow gap. Widen it at rail level and
+watch where the beams turn as they approach the roof bearings.
+The [D10 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d10-twin/README.md)
+shows how moving one cut by 40 cm changes the result.
+
 ## Broken supports
 
 ![Beams turning in the current after the gap opens](../images/demos/drift.jpg)

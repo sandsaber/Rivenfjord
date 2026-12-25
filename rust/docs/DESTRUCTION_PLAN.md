@@ -30,9 +30,10 @@ checks roof motion during travel and reload. [D7](../../research/d7-flood/README
 checks flooding and simultaneous roof recovery. [D8](../../research/d8-timber/README.md)
 restores a jam and checks pressure release against a fixed grille.
 [D9](../../research/d9-drift/README.md) releases rotating timber from
-a cut frame and measures the flow lost to a jam. The [next proposed
-check](../../research/PLAN.md#next-goal) follows released pieces to
-a second constriction.
+a cut frame and measures the flow lost to a jam. [D10](../../research/d10-twin/README.md)
+restores a second blockage and checks safe terrain reuse. The
+[next proposed check](../../research/PLAN.md#next-goal) compares
+the mine and a building before extracting shared operations.
 
 ### Completed work and open questions
 

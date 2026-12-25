@@ -38,8 +38,9 @@ restores a falling span and checks passage after the roof lands.
 roof together. [D8](research/d8-timber/README.md) restores a timber jam
 before pressure breaks the pins. [D9](research/d9-drift/README.md)
 checks freely rotating timber and a blockage caused by the opening
-itself. **D10 is proposed** for repeated blockages at two constrictions.
-Bindings come later.
+itself. [D10](research/d10-twin/README.md) restores a second blockage
+and reuses validated terrain across reloads. The next proposal checks
+which operations work in both the mine and a building. Bindings come later.
 Public release remains on hold.
 
 ## Research status
@@ -433,7 +434,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) tests moving timber and blockages in the Rust host.
+The [next proposed step](research/PLAN.md#next-goal) checks reuse outside the mine.
 
 <a id="r9--canonical-api-compatibility"></a>
 

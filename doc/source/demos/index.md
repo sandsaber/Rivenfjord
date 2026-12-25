@@ -54,7 +54,7 @@ a way to check the result. The screenshots come from Rivenfjord runs.
 - [![A cart enters the crystal gallery in the Rust renderer](../images/demos/standalone.jpg)](standalone.md)
   *Rust*
   **[Dig and explore in Rust](standalone.md)**
-  Cut the posts, flood the track and free the trapped beams.
+  Follow two beams through the mine and restore a second blockage.
 - [![Example terminal output from the headless server](../images/demos/server.svg)](server.md)
   *Rust*
   **[Headless server](server.md)**

@@ -32,6 +32,28 @@ mine. The [D4 report](../../research/d4-aim/README.md) covers rock
 records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
 measures main-thread cost and background completion separately.
 
+## Two gaps
+
+From `rust/riven-host/`, start by the two posts.
+
+```bash
+WORLD="$(mktemp -d)"
+cargo run --locked --release -- twin "$WORLD"
+```
+
+Cut both posts at knee height and breach the lake behind them.
+Back through the first gap. Open its sides at rail level and follow
+the beams to the bearings under the roof. Where you strike matters.
+The [D10 comparison](../../research/d10-twin/README.md) shifts one
+cut by a single cell and records two different outcomes. The replay
+uses `twin-record` and `twin-resume`. Interactive saves stay in
+`twin-play`.
+
+When you press **R**, the host finishes outstanding writes and reads
+the newest valid slot. It reuses a mesh and its collision only if the
+entire padded page matches. Water and motion come from the save.
+Closing and reopening the application starts with empty render caches.
+
 ## Broken supports
 
 From `rust/riven-host/`, start with the sight on the left post.
@@ -185,7 +207,7 @@ adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivit
 ```
 
 Use `roof` in place of `dig` to start near the timber posts or `flood`
-to face the reservoir. Select `jam` for the grille or `drift` for the frame.
+to face the reservoir. Select `jam` for the grille, `drift` for the frame or `twin` for two gaps.
 In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
 of the middle area for a single cell. Tap the outer 18% on the left
 to step back or on the right to move forward.
@@ -205,8 +227,8 @@ absent. `bash capture_android.sh "$OUT" "$DEVICE"` installs the test APK,
 runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
-Append `mine` to the capture command for D2, `dig` for D4, `jam` for D8
-or `drift` for D9.
+Append `mine` to the capture command for D2, `dig` for D4, `jam` for D8,
+`drift` for D9 or `twin` for D10.
 
 ## Haulage 04 code map
 

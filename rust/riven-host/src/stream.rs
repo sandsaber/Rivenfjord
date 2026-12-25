@@ -132,9 +132,14 @@ impl Gallery {
         Self::load(dir, full, resume, false)
     }
 
-    pub fn seed_frame(dir: &Path, wide: bool) -> io::Result<()> {
+    pub fn seed_frame(dir: &Path, wide: bool, twin: bool) -> io::Result<()> {
         if !dir.join("shift.0").try_exists()? && !dir.join("shift.1").try_exists()? {
-            checkpoint::save(dir, &Mine::timber_gallery(wide).ok_or_else(invalid)?, 0)?;
+            let m = if twin {
+                Mine::twin_gallery()
+            } else {
+                Mine::timber_gallery(wide)
+            };
+            checkpoint::save(dir, &m.ok_or_else(invalid)?, 0)?;
         }
         Ok(())
     }
@@ -172,7 +177,19 @@ impl Gallery {
     }
 
     pub fn load(dir: &Path, full: bool, resume: bool, free: bool) -> io::Result<Self> {
-        let saved = checkpoint::load(dir)?;
+        let mut world = Self::read(dir, full, resume, free, true)?;
+        world.focus(if free { 25 } else { 32 })?;
+        Ok(world)
+    }
+
+    pub(super) fn read(
+        dir: &Path,
+        full: bool,
+        resume: bool,
+        free: bool,
+        newest_first: bool,
+    ) -> io::Result<Self> {
+        let saved = checkpoint::load_slots(dir, newest_first)?;
         if saved.is_none() && !resume {
             let mut m = Mine::default();
             m.focus(32, false).ok_or_else(invalid)?;
@@ -190,7 +207,7 @@ impl Gallery {
         if (mine.tick() < 27 && mine.drift().is_none()) || (!free && mine.tick() > 46) {
             return Err(invalid());
         }
-        let mut world = Self {
+        let world = Self {
             queued_tick: mine.tick(),
             flooding: free && mine.has_outflow(),
             mine,
@@ -208,7 +225,7 @@ impl Gallery {
             rebuilt: 0,
             evicted: 0,
         };
-        world.focus(if free { 25 } else { 32 })?;
+
         Ok(world)
     }
 
@@ -505,12 +522,55 @@ impl Gallery {
 
     pub fn reload(&mut self, dir: &Path, free: bool) -> io::Result<()> {
         self.flush(dir)?;
-        let mut next = Self::load(dir, self.full, true, free)?;
+        let mut next = Self::read(dir, self.full, true, free, false)?;
+        next.focus(if free { 25 } else { 32 })?;
         if self.writer.is_some() {
             next.enable_writer(dir, false)?;
         }
         *self = next;
         Ok(())
+    }
+
+    /// Reload the authoritative save and retain only identical terrain,
+    /// including the full one-cell halo. GPU uploads can lag publication.
+    pub fn restore_at(&mut self, dir: &Path, free: bool, centre: usize) -> io::Result<()> {
+        self.flush(dir)?;
+        let mut next = Self::read(dir, self.full, true, free, true)?;
+        if self.writer.is_some() {
+            next.enable_writer(dir, false)?;
+        }
+        let [_, _, resident] = next.mine.focus(centre, self.full).ok_or_else(invalid)?;
+        next.centre = centre;
+        next.resident = resident as u16;
+        next.changed = self.changed & next.resident;
+        for id in 0..16 {
+            if next.resident & (1 << id) == 0 {
+                continue;
+            }
+            let cells = next.mine.page(id).ok_or_else(invalid)?;
+            if self.chunks.get(&id).is_some_and(|c| c.cells == cells) {
+                continue;
+            }
+            next.chunks.insert(id, Chunk::new(id, cells)?);
+            next.changed |= 1 << id;
+            next.rebuilt += 1;
+        }
+        // Move only after all fallible work so a failed load keeps the old world.
+        for (id, mut chunk) in std::mem::take(&mut self.chunks) {
+            if next.resident & (1 << id) != 0 {
+                chunk.ticket = 0;
+                next.chunks.entry(id).or_insert(chunk);
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn records(&self) -> io::Result<Vec<Vec<u8>>> {
+        self.mine.snapshot().ok_or_else(invalid)
+    }
+    pub fn past_bearings(&self) -> i64 {
+        self.mine.water_ml()[49 * 32..].iter().sum()
     }
 
     fn commit(&mut self, dir: &Path) -> io::Result<u128> {
@@ -670,6 +730,45 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_mesh_needs_an_upload_after_a_cut_and_a_new_halo_on_fallback() {
+        let dir = std::env::temp_dir().join(format!("riven-reload-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Gallery::seed_frame(&dir, false, true).unwrap();
+        let mut world = Gallery::load(&dir, false, true, true).unwrap();
+        let original = world.fingerprint();
+        let initial = fs::read(dir.join("shift.0")).unwrap();
+        world.changed = 0;
+        // The edit at z=31 changes only the halo of the z=32 page.
+        world.strike([4, 2, 31], true, &dir).unwrap();
+        let seam = (1 << 2) | (1 << 4);
+        assert_eq!(world.changed, seam);
+        let edited = world.fingerprint();
+        assert_ne!(original, edited);
+        world.restore_at(&dir, true, 25).unwrap();
+        assert_eq!((world.changed, world.rebuilt), (seam, 0));
+        assert_eq!(world.fingerprint(), edited);
+        world.changed = 0;
+        // Leave the ordering page valid, but corrupt the newer header.
+        let mut bad = fs::read(dir.join("shift.1")).unwrap();
+        bad.pop();
+        fs::write(dir.join("shift.1"), bad).unwrap();
+        world.restore_at(&dir, true, 25).unwrap();
+        let cold = Gallery::load(&dir, false, true, true).unwrap();
+        assert_eq!((world.tick(), world.changed, world.rebuilt), (0, seam, 2));
+        assert_eq!(world.fingerprint(), original);
+        assert_eq!(world.surface(), cold.surface());
+        assert_eq!(world.records().unwrap(), cold.records().unwrap());
+        for (&id, c) in &world.chunks {
+            assert_eq!(c.ticket, 0);
+            assert_eq!(c.cells, cold.chunks[&id].cells);
+        }
+        world.strike([4, 2, 23], false, &dir).unwrap();
+        assert_eq!(fs::read(dir.join("shift.0")).unwrap(), initial);
+        assert_eq!(checkpoint::load(&dir).unwrap().unwrap().1, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn extra_hits_during_a_fall_share_the_next_step_and_reload_keeps_velocity() {

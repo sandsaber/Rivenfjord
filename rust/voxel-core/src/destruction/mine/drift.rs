@@ -44,6 +44,39 @@ pub struct Beam {
 pub struct Drift {
     pub beams: Vec<Beam>,
     pub bridge_ticks: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Passages>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Passages {
+    /// Each set bit identifies one member of a component spanning this gap.
+    pub masks: [u32; 2],
+    pub second_ticks: u32,
+}
+
+fn spanning(links: &[u32], mut left: u32, right: u32) -> u32 {
+    let mut result = 0;
+    while left != 0 {
+        let mut component = 1 << left.trailing_zeros();
+        loop {
+            let old = component;
+            for (i, link) in links.iter().enumerate() {
+                if component & (1 << i) != 0 {
+                    component |= link;
+                }
+            }
+            if component == old {
+                break;
+            }
+        }
+        left &= !component;
+        if component & right != 0 {
+            result |= component;
+        }
+    }
+    result
 }
 
 fn frame([x, y, z]: [usize; 3]) -> bool {
@@ -55,6 +88,13 @@ fn frame([x, y, z]: [usize; 3]) -> bool {
 impl Mine {
     /// Carve two posts and a double lintel from the first sluice.
     pub fn timber_gallery(wide: bool) -> Option<Self> {
+        Self::gallery(if wide { 3 } else { 6 }, if wide { 13 } else { 10 }, false)
+    }
+    /// Narrow sluice followed by the two bearings under the first roof.
+    pub fn twin_gallery() -> Option<Self> {
+        Self::gallery(7, 11, true)
+    }
+    fn gallery(lo: usize, hi: usize, pair: bool) -> Option<Self> {
         let mut m = Self::default();
         m.focus(25, false)?;
         for z in 22..24 {
@@ -66,9 +106,12 @@ impl Mine {
                 }
             }
         }
-        let (lo, hi) = if wide { (3, 13) } else { (6, 10) };
+
         m.dig([lo, 1, 31], [hi, 9, 33])?;
-        m.drift = Some(Drift::default());
+        m.drift = Some(Drift {
+            pair: pair.then(Passages::default),
+            ..Drift::default()
+        });
         Some(m)
     }
     pub fn drift(&self) -> Option<&Drift> {
@@ -226,6 +269,15 @@ impl Drift {
         if self.beams.len() > MAX_PIECES || self.bridge_ticks > m.tick {
             return false;
         }
+        if let Some(pair) = &self.pair {
+            if pair.second_ticks > m.tick
+                || pair.masks.iter().any(|bits| bits >> self.beams.len() != 0)
+                || (pair.masks[0] != 0) != (self.bridge_ticks != 0)
+                || (pair.masks[1] != 0) != (pair.second_ticks != 0)
+            {
+                return false;
+            }
+        }
         let mut seen = BTreeSet::new();
         self.beams.iter().all(|b| {
             let [x, y, z] = b.source.map(usize::from);
@@ -318,15 +370,20 @@ impl Drift {
         // A bridge is a connected chain of contacts to both shoulders.
         // This measurement never feeds back into the dynamics.
         let mut links = [0u32; MAX_PIECES];
-        let (mut left, mut right) = (0u32, 0u32);
+        let (mut left, mut right) = ([0u32; 2], [0u32; 2]);
         for (i, &b) in self.beams.iter().enumerate() {
             for p in b.spheres() {
                 nearby(p, cuts, roof, |_, _, x, z| {
-                    if (31..=32).contains(&z) && (3..13).contains(&x) && cell(cuts, x, 1, z) != 0 {
+                    let gap = match z {
+                        31 | 32 => 0,
+                        47 | 48 if self.pair.is_some() => 1,
+                        _ => return,
+                    };
+                    if (3..13).contains(&x) && cell(cuts, x, 1, z) != 0 {
                         if x < 8 {
-                            left |= 1 << i;
+                            left[gap] |= 1 << i;
                         } else {
-                            right |= 1 << i;
+                            right[gap] |= 1 << i;
                         }
                     }
                 });
@@ -349,23 +406,20 @@ impl Drift {
                 field[4 * k + 1] = (field[4 * k + 1] + wet).min(depth);
             }
         }
-        let mut reached = left;
-        loop {
-            let old = reached;
-            for (i, link) in links.iter().enumerate() {
-                if reached & (1 << i) != 0 {
-                    reached |= link;
-                }
-            }
-            if old == reached {
-                break;
-            }
-        }
-        self.bridge_ticks = if reached & right != 0 {
+        let masks = std::array::from_fn::<_, 2, _>(|i| spanning(&links, left[i], right[i]));
+        self.bridge_ticks = if masks[0] != 0 {
             self.bridge_ticks.saturating_add(1)
         } else {
             0
         };
+        if let Some(pair) = &mut self.pair {
+            pair.masks = masks;
+            pair.second_ticks = if masks[1] != 0 {
+                pair.second_ticks.saturating_add(1)
+            } else {
+                0
+            };
+        }
         Some(())
     }
 }
@@ -431,5 +485,134 @@ mod tests {
         assert!(Mine::restore(&snapshot.encode().unwrap()).is_none());
         m.drift.as_mut().unwrap().beams[0].axis = Y;
         assert!(Mine::restore(&m.snapshot().unwrap()).is_none());
+    }
+
+    fn route(m: &mut Mine, cut: usize) {
+        let t = m.tick();
+        if t == 165 {
+            m.focus(40, false).unwrap();
+        }
+        let hit = match t {
+            0 => Some([4, 2, 23]),
+            1 => Some([11, 2, 23]),
+            27 => Some([5, 2, 16]),
+            37 => Some([8, 2, 16]),
+            169 => Some([cut, 2, 32]),
+            177 => Some([11, 2, 32]),
+            _ => None,
+        };
+        if let Some(at) = hit {
+            assert!(m.excavate(at, false).unwrap() > 0);
+        }
+        m.advance_free(t).unwrap();
+    }
+
+    #[test]
+    fn same_beams_span_two_openings_and_reload_during_the_second() {
+        let mut m = Mine::twin_gallery().unwrap();
+        let mut other = Mine::twin_gallery().unwrap();
+        let mut restart = None;
+        let mut first_mask = 0;
+        let mut second_mask = 0;
+        for t in 1..=400 {
+            route(&mut m, 5);
+            route(&mut other, 4);
+            let d = m.drift().unwrap();
+            let p = d.pair.as_ref().unwrap();
+            if t == 340 {
+                let save = m.snapshot().unwrap();
+                restart = Mine::restore(&save);
+                assert!(restart.is_some());
+            } else if let Some(copy) = &mut restart {
+                route(copy, 5);
+            }
+            if let Some(copy) = &restart {
+                assert_eq!(copy.snapshot().unwrap(), m.snapshot().unwrap());
+                assert_eq!(copy.surface(), m.surface());
+            }
+            if t >= 2 {
+                assert_eq!(d.beams.len(), 2);
+            }
+            if t == 150 {
+                first_mask = p.masks[0];
+                assert!(d.bridge_ticks >= 30);
+            }
+            if t == 250 {
+                assert_eq!(p.masks, [0; 2]);
+                assert!(d
+                    .beams
+                    .iter()
+                    .all(|b| b.centre.z > 13.2 && b.centre.z < 18.8));
+            }
+            if t >= 340 {
+                second_mask |= p.masks[1];
+                assert!(p.second_ticks >= 20);
+            }
+            assert_eq!(
+                other.drift().unwrap().pair.as_ref().unwrap().second_ticks,
+                0
+            );
+            assert_eq!(m.water.iter().sum::<i64>(), 53_760_000);
+        }
+        assert_eq!((first_mask, second_mask), (3, 3));
+    }
+
+    #[test]
+    fn measure_each_obstruction_without_changing_the_opening() {
+        for (tick, row) in [(140, 33), (340, 49)] {
+            let mut m = Mine::twin_gallery().unwrap();
+            for _ in 0..tick {
+                route(&mut m, 5);
+            }
+            let past = |m: &Mine| m.water[row * WIDTH..].iter().sum::<i64>();
+            let base = past(&m);
+            let mut clear = Mine::restore(&m.snapshot().unwrap()).unwrap();
+            clear.drift = Some(Drift::default());
+            for t in tick..tick + 25 {
+                for world in [&mut m, &mut clear] {
+                    world.advance_free(t).unwrap();
+                }
+            }
+            println!(
+                "row {row} over 25 steps held {} cleared {} ml",
+                past(&m) - base,
+                past(&clear) - base
+            );
+            assert!(past(&clear) > past(&m));
+        }
+    }
+
+    #[test]
+    #[ignore = "geometry sweep for the D10 report"]
+    fn passage_sweep() {
+        for (x, width) in [(7, 4), (5, 4), (6, 4), (6, 3), (7, 3), (6, 5), (5, 5)] {
+            for (l, r) in [(5, 11), (4, 11), (4, 10), (5, 10)] {
+                let l = if l >= x { x - 2 } else { l };
+                let r = if r < x + width { x + width + 1 } else { r };
+                let mut m = Mine::gallery(x, x + width, true).unwrap();
+                let mut longest = [0; 2];
+                let mut masks = [0; 2];
+                for t in 0..510 {
+                    if t == 177 {
+                        m.excavate([r, 2, 32], false).unwrap();
+                        m.advance_free(t).unwrap();
+                    } else {
+                        route(&mut m, l);
+                    }
+                    let d = m.drift().unwrap();
+                    let p = d.pair.as_ref().unwrap();
+                    for (i, n) in [d.bridge_ticks, p.second_ticks].into_iter().enumerate() {
+                        if n > longest[i] {
+                            longest[i] = n;
+                            masks[i] = p.masks[i];
+                        }
+                    }
+                }
+                println!(
+                    "sweep,{x},{width},{l},{r},{},{},{},{}",
+                    longest[0], longest[1], masks[0], masks[1]
+                );
+            }
+        }
     }
 }

@@ -288,6 +288,10 @@ impl Renderer {
 
     pub fn clear_chunks(&mut self) {
         self.buffers.clear();
+        self.invalidate_world();
+    }
+
+    pub fn invalidate_world(&mut self) {
         self.staged.clear();
         if let Some(w) = &mut self.water {
             w.tick = None;
@@ -317,7 +321,7 @@ impl Renderer {
         }
         self.buffers.retain(|id, _| m.resident & (1 << id) != 0);
         for (&id, chunk) in &m.chunks {
-            if m.changed & (1 << id) != 0 {
+            if m.changed & (1 << id) != 0 || !self.buffers.contains_key(&id) {
                 let buffer = match self.staged.remove(&id) {
                     Some((ticket, buffer)) if ticket == chunk.ticket => {
                         self.reused += 1;

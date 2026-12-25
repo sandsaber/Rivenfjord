@@ -720,6 +720,18 @@ impl Mine {
         MineSnapshot::encode_parts(self.save_header(), &self.cuts)
     }
 
+    /// Read a slot ordering hint from one page. Restore still validates
+    /// every page against the header before the host accepts a candidate.
+    pub fn saved_page_tick(page: &[u8]) -> Option<u32> {
+        let magic = if page.starts_with(b"RMP2") {
+            b"RMP2"
+        } else {
+            b"RMP1"
+        };
+        let raw = archive::unpack(magic, page, 8197).ok()?;
+        Some(u32::from_le_bytes(raw.get(..4)?.try_into().ok()?))
+    }
+
     pub fn restore(parts: &[Vec<u8>]) -> Option<Self> {
         if parts.len() != PAGES + 1 {
             return None;

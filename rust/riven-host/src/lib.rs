@@ -54,7 +54,7 @@ struct Host {
     flood_replay: bool,
     jam_replay: bool,
     drift_replay: bool,
-    wide: bool,
+    route: aim::DriftRoute,
     player: Option<aim::Player>,
     streaming: Streaming,
     gpu: Option<Renderer>,
@@ -73,23 +73,65 @@ struct Host {
     error: Option<String>,
 }
 
+/// Alternate the two in-process paths on the same pair of durable slots.
+/// Include buffer submission and keep geometry and state checks outside the timer.
+fn compare_reload(m: &mut Gallery, gpu: &mut Renderer, dir: &Path) -> Result<()> {
+    let reference = m.records()?;
+    let geometry = m.fingerprint();
+    let centre = m.centre;
+    let mut report = String::from("pair,mode,restore_ns,submit_ns,rebuilt\n");
+    for round in 0..12 {
+        for fast in [round % 2 == 1, round % 2 == 0] {
+            let start = Instant::now();
+            let mode = if fast {
+                m.restore_at(dir, true, centre)?;
+                gpu.invalidate_world();
+                "reuse"
+            } else {
+                m.reload(dir, true)?;
+                m.focus(centre)?;
+                gpu.clear_chunks();
+                "rebuild"
+            };
+            let restored = start.elapsed().as_nanos();
+            gpu.sync_chunks(m)?;
+            let submit = start.elapsed().as_nanos() - restored;
+            if m.records()? != reference || m.fingerprint() != geometry {
+                return Err("reload changed the world or its mesh".into());
+            }
+            report.push_str(&format!(
+                "{round},{mode},{restored},{submit},{}\n",
+                m.rebuilt
+            ));
+        }
+    }
+    fs::write(dir.join("reload.csv"), report)?;
+    Ok(())
+}
+
 impl Host {
     fn new(root: &Path, mode: &str) -> Result<Self> {
         let crash_replay = matches!(mode, "save-crash" | "save-recover");
         let roof_replay = mode.starts_with("roof-");
         let flood_replay = mode.starts_with("flood-");
         let jam_replay = mode.starts_with("jam-");
-        let drift_replay = mode.starts_with("drift-");
-        let wide = mode.starts_with("drift-wide");
+        let drift_replay = mode.starts_with("drift-") || mode.starts_with("twin-");
+        use aim::DriftRoute;
+        let route = match mode {
+            "twin-offset" => DriftRoute::Offset,
+            "drift-wide" | "drift-wide-time" => DriftRoute::Wide,
+            m if m.starts_with("twin") => DriftRoute::Twin,
+            _ => DriftRoute::Narrow,
+        };
         let spawn: fn() -> aim::Player = match mode {
             "roof" => aim::Player::at_roof,
             "flood" => aim::Player::at_lake,
             "jam" => aim::Player::at_rack,
-            "drift" => aim::Player::at_frame,
+            "drift" | "twin" => aim::Player::at_frame,
             _ => aim::Player::default,
         };
         let background = drift_replay
-            || mode == "drift"
+            || matches!(mode, "drift" | "twin")
             || jam_replay
             || mode == "jam"
             || roof_replay
@@ -107,6 +149,12 @@ impl Host {
         };
         let (mode, folder) = match mode {
             "dig" | "dig-sync" | "roof" | "flood" => (Mode::Play, "dig"),
+            "twin" => (Mode::Play, "twin-play"),
+            "twin-time" => (Mode::Time, "twin-time"),
+            "twin-offset" => (Mode::Record, "twin-offset"),
+            "twin-control" => (Mode::Record, "twin-full"),
+            "twin-record" => (Mode::Record, "twin"),
+            "twin-resume" => (Mode::Resume, "twin"),
             "drift" => (Mode::Play, "drift-play"),
             "drift-wide" => (Mode::Record, "drift-wide"),
             "drift-control" => (Mode::Record, "drift-full"),
@@ -192,29 +240,40 @@ impl Host {
                 }
                 fs::copy(tmp, dir.join("torn.part"))?;
             }
-            if folder.starts_with("drift") && mode != Mode::Resume {
-                Gallery::seed_frame(&dir, wide)?;
+            if (folder.starts_with("drift") || route.twin()) && mode != Mode::Resume {
+                Gallery::seed_frame(&dir, route == DriftRoute::Wide, route.twin())?;
             }
             if folder.starts_with("jam") && mode != Mode::Resume {
                 Gallery::seed_channel(&dir, folder.starts_with("jam-fixed"))?;
             }
-            let mut mine = Gallery::load(
-                &dir,
-                folder.starts_with("resident")
-                    || folder.starts_with("roof-full")
-                    || folder.starts_with("flood-full")
-                    || folder == "jam-full"
-                    || folder == "drift-full",
-                mode == Mode::Resume,
-                player.is_some(),
-            )?;
+            let mut mine = if route.twin() && mode == Mode::Resume {
+                let mut m = Gallery::read(&dir, false, true, true, true)?;
+                m.focus(54)?;
+                m
+            } else {
+                Gallery::load(
+                    &dir,
+                    folder.starts_with("resident")
+                        || folder.starts_with("roof-full")
+                        || folder.starts_with("flood-full")
+                        || folder == "jam-full"
+                        || folder == "drift-full"
+                        || folder == "twin-full",
+                    mode == Mode::Resume,
+                    player.is_some(),
+                )?
+            };
             if background {
                 mine.enable_writer(&dir, crash_replay && mode == Mode::Record)?;
             }
             if let Some(player) = &player {
-                mine.focus(player.centre())?;
+                if !(route.twin() && mode == Mode::Resume) {
+                    mine.focus(player.centre())?;
+                }
             }
-            let expected = if drift_replay {
+            let expected = if route.twin() {
+                340
+            } else if drift_replay {
                 150
             } else if jam_replay {
                 74
@@ -236,7 +295,7 @@ impl Host {
                 World::Mine(Box::new(mine)),
                 if mode == Mode::Resume {
                     if drift_replay {
-                        173
+                        route.resume()
                     } else if jam_replay {
                         61
                     } else if flood_replay {
@@ -261,7 +320,7 @@ impl Host {
             flood_replay,
             jam_replay,
             drift_replay,
-            wide,
+            route,
             player,
             streaming,
             gpu: None,
@@ -305,7 +364,12 @@ impl Host {
         let wall = match &mut self.world {
             World::Mine(m) => {
                 if reload {
-                    if let Err(e) = m.reload(&self.dir, self.player.is_some()) {
+                    let centre = if self.player.is_some() {
+                        (self.spawn)().centre()
+                    } else {
+                        32
+                    };
+                    if let Err(e) = m.restore_at(&self.dir, self.player.is_some(), centre) {
                         eprintln!("Reload refused: {e}");
                         return Ok(());
                     }
@@ -314,10 +378,9 @@ impl Host {
                     self.last = None;
                     if let Some(player) = &mut self.player {
                         *player = (self.spawn)();
-                        m.focus(player.centre())?;
                     }
                     if let Some(g) = self.gpu.as_mut() {
-                        g.clear_chunks();
+                        g.invalidate_world();
                     }
                 } else {
                     m.next_cut(&self.dir)?;
@@ -432,16 +495,21 @@ impl Host {
                 if self.mode == Mode::Play && self.player.is_some() {
                     m.update_physics(delta.unwrap_or_default(), &self.dir)?;
                 } else if self.drift_replay {
-                    if i == 173 && self.mode == Mode::Time {
-                        m.reload(&self.dir, true)?;
-                        gpu.clear_chunks();
+                    if i == self.route.resume() && self.mode == Mode::Time {
+                        if self.route.twin() {
+                            m.restore_at(&self.dir, true, m.centre)?;
+                            gpu.invalidate_world();
+                        } else {
+                            m.reload(&self.dir, true)?;
+                            gpu.clear_chunks();
+                        }
                     }
                     stroke = self
                         .player
                         .as_mut()
                         .ok_or("missing replay camera")?
-                        .drift_replay(m, i, &self.dir, self.wide)?;
-                    if i == 172 && record {
+                        .drift_replay(m, i, &self.dir, self.route)?;
+                    if i + 1 == self.route.resume() && record {
                         m.flush(&self.dir)?;
                     }
                 } else if self.jam_replay {
@@ -541,6 +609,15 @@ impl Host {
                                 m.beyond_throat(),
                                 crc32fast::hash(bytemuck::cast_slice(m.surface()))
                             ));
+                            if let Some(pair) = &drift.pair {
+                                self.trace.push_str(&format!(
+                                    ",{},{},{},{}",
+                                    pair.second_ticks,
+                                    pair.masks[0],
+                                    pair.masks[1],
+                                    m.past_bearings()
+                                ));
+                            }
                             for b in &drift.beams {
                                 for v in [b.centre, b.axis, b.up, b.velocity, b.spin] {
                                     for x in [v.x, v.y, v.z] {
@@ -603,6 +680,9 @@ impl Host {
                         }
                     }
                     self.trace.push('\n');
+                    if self.route.twin() && self.mode == Mode::Time && i == self.route.resume() {
+                        compare_reload(m, gpu, &self.dir)?;
+                    }
                 }
                 (
                     match &mut self.player {
@@ -612,10 +692,10 @@ impl Host {
                     if self.crash_replay {
                         152
                     } else if self.drift_replay {
-                        if m.full || self.wide {
+                        if m.full || self.route.continuous() {
                             u32::MAX
                         } else {
-                            173
+                            self.route.resume()
                         }
                     } else if self.jam_replay {
                         if m.full || m.rack().is_some_and(|r| r.fixed) {
@@ -632,7 +712,9 @@ impl Host {
                     } else {
                         stream::RESTART
                     },
-                    if self.drift_replay {
+                    if self.route.twin() {
+                        424
+                    } else if self.drift_replay {
                         274
                     } else if self.jam_replay {
                         192

@@ -9,6 +9,29 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum DriftRoute {
+    Narrow,
+    Wide,
+    Twin,
+    Offset,
+}
+impl DriftRoute {
+    pub fn twin(self) -> bool {
+        matches!(self, Self::Twin | Self::Offset)
+    }
+    pub fn resume(self) -> u32 {
+        if self.twin() {
+            363
+        } else {
+            173
+        }
+    }
+    pub fn continuous(self) -> bool {
+        matches!(self, Self::Wide | Self::Offset)
+    }
+}
+
 pub struct Player {
     eye: Vec3,
     look: Vec3,
@@ -246,9 +269,12 @@ impl Player {
         gallery: &mut Gallery,
         i: u32,
         dir: &Path,
-        wide: bool,
+        route: DriftRoute,
     ) -> io::Result<Stroke> {
-        let f = (i - u32::from(i >= 173)) as f32;
+        let step = i - u32::from(i >= route.resume());
+        let f = step as f32;
+        let wide = route == DriftRoute::Wide;
+        let left = if route == DriftRoute::Twin { 5.5 } else { 4.5 };
         let ramp = |a: f32, b: f32| {
             let v = ((f - a) / (b - a)).clamp(0., 1.);
             v * v * (3. - 2. * v)
@@ -263,7 +289,7 @@ impl Player {
             .lerp(vec3(5.5 + 3. * ramp(50., 60.), 2.5, 16.5), ramp(38., 50.))
             .lerp(vec3(8.7, 2., 23. + 7.5 * ramp(85., 135.)), ramp(60., 80.))
             .lerp(
-                vec3(4.5 + 7. * ramp(192., 200.), 2.5, 32.5),
+                vec3(left + (11.5 - left) * ramp(192., 200.), 2.5, 32.5),
                 ramp(175., 192.),
             )
             .lerp(vec3(8.6, 2., 33. + 5. * ramp(210., 270.)), ramp(200., 216.));
@@ -275,18 +301,23 @@ impl Player {
             self.eye.z += (z + 7.5 - self.eye.z) * blend;
             self.eye.y -= 0.5 * blend;
             target.lerp(vec3(8.7, 2.4, z), blend)
+        } else if route.twin() {
+            let travel = ramp(234., 343.);
+            self.eye.z += 10. * travel;
+            self.eye.y += 0.7 * travel;
+            target.lerp(vec3(8., 2.2, 46.6), travel)
         } else {
             target
         };
         self.look = (target - self.eye).normalize();
         gallery.focus(self.centre())?;
-        let hit = matches!(i, 12 | 24 | 50 | 60) || (!wide && matches!(i, 193 | 201));
+        let hit = matches!(step, 12 | 24 | 50 | 60) || (!wide && matches!(step, 192 | 200));
         let stroke = if hit {
             self.strike(gallery, false, dir)?
         } else {
             Stroke::default()
         };
-        if i > 24 && i != 173 {
+        if i > 24 && i != route.resume() {
             gallery.physics_step(dir)?;
         }
         Ok(stroke)

@@ -9,6 +9,8 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[D10](d10-twin/README.md) checks two consecutive blockages and measures
+how much of the loaded terrain the host can retain across a reload.
 [D9](d9-drift/README.md) follows beams after the supporting posts break.
 It isolates their effect on water transfer by clearing the same saved jam.
 [D8](d8-timber/README.md) measures the effect of a timber jam on flow.

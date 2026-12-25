@@ -78,6 +78,14 @@ leave the voxel mesh and enter the water simulation as rotating bodies.
 Their submerged sections restrict flow. The contact counter observes
 whether wood spans the gap without forcing it to stay there.
 
+[Two gaps](../demos/standalone.md#two-gaps) tracks which beams touch
+both sides of each gap through a connected chain. On an interactive
+reload the host validates the newest candidate first. It compares all
+18³ cells of each resident page, including its halo, before reusing a
+mesh and its collision. Pending uploads survive the swap. The host
+discards speculative buffers and refreshes the water surface even if
+the restored tick matches the previous one.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

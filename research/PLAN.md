@@ -14,14 +14,21 @@ to run. The order below is a proposal. Public release remains on hold.
 | Repository history | [Migrated](../ROADMAP.md#separate-maintenance-task--upstream-history) | One attributed import precedes the Rust port. The independent backup restored successfully. The clean clone matched the control on API and C++ fixture generation. |
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
-| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md) and [D9](d9-drift/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
+| D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 
 ## Next goal
 
-**D10 · Repeated blockages (proposed).** Put two offset constrictions
-downstream of a cut frame. Test whether released beams lodge again.
-Track contact and flow at each opening independently and restore while
-the second blockage forms. Check reload costs separately on A16.
+**Proposed · Check reuse outside the mine.** Close the current series
+of timber scenes. Use an existing building and the mine to identify
+which edit, contact and recovery operations still depend on fixed
+scene coordinates. Move only the shared operations behind a Rust
+interface. Keep the two scenes as integration tests. Leave external
+bindings in [later integration](#later-integration).
+
+[D10](d10-twin/README.md) followed the same beams through two gaps,
+restored the second jam and compared 12 pairs of in-process reloads
+per device. Preserve the fallback test for a corrupt latest save.
+Keep pending writes separate from load cost.
 
 [D9](d9-drift/README.md) released rotating beams from the cut frame.
 The narrow opening held a contact chain for 56 ticks across a restart.

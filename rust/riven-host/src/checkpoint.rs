@@ -25,8 +25,14 @@ fn decode(mut bytes: &[u8]) -> Option<Mine> {
 }
 
 pub fn load(dir: &Path) -> io::Result<Option<(Mine, usize)>> {
+    load_slots(dir, true)
+}
+
+// A valid world repeats its tick in every page. Read the newest candidate
+// first, preserving slot zero on ties. A bad hint cannot bypass validation.
+pub(super) fn load_slots(dir: &Path, newest_first: bool) -> io::Result<Option<(Mine, usize)>> {
     let mut found = false;
-    let mut best: Option<(Mine, usize)> = None;
+    let mut candidates = Vec::new();
     for slot in 0..2 {
         let path = dir.join(format!("shift.{slot}"));
         if !path.try_exists()? {
@@ -36,7 +42,30 @@ pub fn load(dir: &Path) -> io::Result<Option<(Mine, usize)>> {
         if fs::metadata(&path)?.len() > LIMIT {
             continue;
         }
-        if let Some(mine) = decode(&fs::read(path)?) {
+        let data = fs::read(path)?;
+        let tick = if newest_first {
+            let Some((size, rest)) = data.split_first_chunk::<4>() else {
+                continue;
+            };
+            let Some(tick) = rest
+                .get(..u32::from_le_bytes(*size) as usize)
+                .and_then(Mine::saved_page_tick)
+            else {
+                continue;
+            };
+            tick
+        } else {
+            0
+        };
+        candidates.push((tick, slot, data));
+    }
+    candidates.sort_by_key(|(tick, _, _)| std::cmp::Reverse(*tick));
+    let mut best: Option<(Mine, usize)> = None;
+    for (_, slot, bytes) in candidates {
+        if let Some(mine) = decode(&bytes) {
+            if newest_first {
+                return Ok(Some((mine, slot)));
+            }
             if best.as_ref().is_none_or(|(m, _)| m.tick() < mine.tick()) {
                 best = Some((mine, slot));
             }

@@ -8,6 +8,8 @@ apk="$(dirname "$0")/target/host.apk"
 test -f "$apk"
 mkdir -p "$out"
 case "${3:-wall}" in
+    twin) modes=(twin-time twin-offset twin-control twin-record twin-resume)
+          folders=(twin-time twin-offset twin-full twin) ;;
     drift) modes=(drift-wide-time drift-time drift-wide drift-control drift-record drift-resume)
            folders=(drift-wide-time drift-time drift-wide drift-full drift) ;;
     jam) modes=(jam-fixed-time jam-time jam-fixed jam-control jam-record jam-resume)
@@ -27,7 +29,7 @@ case "${3:-wall}" in
               folders=(sync ahead sync-time ahead-time) ;;
     prefetch-reverse) modes=(ahead-time sync-time)
                       folders=(ahead-time sync-time) ;;
-    *) echo "Choose wall, mine, dig, roof, flood, jam, drift, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
+    *) echo "Choose wall, mine, dig, roof, flood, jam, drift, twin, saves, saves-reverse, prefetch or prefetch-reverse" >&2; exit 1 ;;
 esac
 for folder in "${folders[@]}"; do test ! -e "$out/$folder" || exit 1; done
 phone() { adb -s "$device" "$@"; }
@@ -41,6 +43,10 @@ for mode in "${modes[@]}"; do
         sync-time|ahead-time|resident-time) end="$mode/done" ;;
         sync|ahead) end="$mode/saved" ;;
         sync-resume|ahead-resume) end="${mode%-resume}/done" ;;
+        twin-time|twin-offset) end="$mode/done" ;;
+        twin-control) end=twin-full/done ;;
+        twin-record) end=twin/saved ;;
+        twin-resume) end=twin/done ;;
         drift-wide-time|drift-time|drift-wide) end="$mode/done" ;;
         drift-control) end=drift-full/done ;;
         drift-record) end=drift/saved ;;
