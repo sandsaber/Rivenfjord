@@ -4,6 +4,11 @@
 builds a small landscape with rolling hills. The camera determines what
 you see. A separate `VoxelViewer` tells the terrain where to load blocks.
 
+To see a larger scene first, [run the fjord](demo.md). Its generator,
+vegetation, fortress and save system are separate from the minimal
+terrain below. Start with the small example when diagnosing a blank
+viewport or missing collision.
+
 ## Minimal setup in GDScript
 
 Create a **3D Scene** with a single `Node3D` root. Attach the following

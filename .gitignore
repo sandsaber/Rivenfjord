@@ -30,4 +30,6 @@ rust/target/
 
 # Keep local presentation captures and private checkpoints out of Git.
 *.mp4
+# Only the edited demo gallery reel belongs in the documentation.
+!/doc/source/media/rivenfjord.mp4
 /.local-checkpoints/

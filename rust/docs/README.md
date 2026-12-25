@@ -1,0 +1,53 @@
+# Engineering guides and measurements
+
+Start with the [demo gallery](../../doc/source/demos/index.md) to see
+a feature, then follow the implementation or test below. Numbered
+reports describe the revision and hardware they measured. Check the
+[adoption register](../../research/ADOPTION.md) for current defaults
+and [engine status](../../doc/source/status.md) for compatibility.
+
+## Choose a host
+
+| Goal | Start here | What to verify |
+| --- | --- | --- |
+| Run a Rust server or tool | [Headless integration](HEADLESS.md) | [Two simulated peers and a reload](../../doc/source/demos/server.md) |
+| Use the Godot extension | [Build and install](INTEGRATION.md) | [Class coverage](API_COMPATIBILITY_PLAN.md) and [smoke tests](../../doc/source/contributing.md) |
+| Add server physics | [Rapier pilot](SERVER_PHYSICS.md) and [native Jolt comparison](NATIVE_PHYSICS.md) | [Authoritative castle](LIVE_CASTLE.md) and [restart](CASTLE_RESTART.md) |
+| Understand the engine | [Architecture](../../doc/source/concepts/architecture.md) and [architecture audit](ARCHITECTURE_AUDIT.md) | [Original migration](../../REPORT.md) and [historical release gate](RELEASE_GATE.md) |
+
+## Follow one wall from import to collapse
+
+| Stage | Technical notes |
+| --- | --- |
+| Prepare the building | [Interiors](INTERIORS.md), [template reuse](TEMPLATE_REUSE.md), [five towers](TOWER_STORAGE.md), [compute baker](COMPUTE_PROBE.md) |
+| Cut a surface | [Source lookup](SURFACE.md), [moving edits](REINSTALL.md), [deferred cuts](DEFERRED_CUTS.md), [material packs](MATERIALS.md) |
+| Remove a support | [Stress](STRESS.md), [internal load paths](GALLERY_LOADS.md), [joint failure](JOINTS.md), [landing loads](LANDING_JOINTS.md) |
+| Release the pieces | [Castle motion](CASTLE_MOTION.md), [contact](CASTLE_CONTACT.md), [handoff](CASTLE_HANDOFF.md), [first response](GOAL_2_1.md) |
+| Follow the impact | [Gameplay and cosmetic debris](SPLIT_DEBRIS.md), [secondary contacts](SECONDARY_CONTACTS.md), [feedback](PRESENTATION.md), [world damage](WORLD_DAMAGE.md) |
+| Check repeatability | [Energy and contacts](PHYSICS_REPLAY.md), [publication order](PUBLICATION_REPLAY.md), [simultaneous edits](BURST.md), [motion latency](MOTION_LATENCY.md) |
+
+## Move from the castle into the town
+
+- **Authority and recovery.** [Network traffic](CASTLE_NETWORK.md),
+  [live splits](CASTLE_EDITS.md), [load tests](CASTLE_STRESS.md),
+  [crash recovery](CASTLE_RECOVERY.md), [asynchronous saves](FRAMES_AND_SAVES.md)
+  and the [8.8 release rehearsal](RELEASE_88.md).
+- **Water.** [Glass and excavation](SLUICE.md), [flow models](VOXEL_FLOW_STUDY.md),
+  [cellar flooding](LIVE_FLOOD.md), [multiple openings](LIVE_BREACHES.md)
+  and [floating cargo](LIVE_DRIFT.md). The [mine guide](../../doc/source/mine.md)
+  compares the later water models.
+- **City.** [Mobile profiles](LIVE_GRAPHICS.md), [town load](LIVE_TOWN.md),
+  [tower impact](LIVE_IMPACT.md), [district experiments](LIVE_DISTRICT.md),
+  [waking settled debris](SUPPORT_WAKE.md), [repeated cuts](REPEATED_SUPPORTS.md)
+  and [room collapse](ROOM_COLLAPSE.md).
+
+## Reproduce a measurement
+
+Start with [the benchmark protocol](COAST_BENCH.md). Match the device,
+renderer, clock and sample window before comparing results. See the
+[coast checkpoint](COAST_CHECKPOINT.md), [early desktop runs](RIVENFJORD.md),
+[benchmark archive](benchmarks/README.md) and [C6 comparison](../../research/c6-rollout/README.md).
+
+The [destruction plan](DESTRUCTION_PLAN.md), [post-harbour questions](AFTER_THE_HARBOUR.md),
+[Rust engine survey](VOXEL_ENGINE_COMPARISON.md) and [C++ survey](CPP_ENGINE_STUDY.md)
+explain how the [research plan](../../research/PLAN.md) developed.

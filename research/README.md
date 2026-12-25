@@ -4,7 +4,10 @@ These experiments have their own numbering, separate from the
 [gameplay plan](../rust/docs/DESTRUCTION_PLAN.md). Each note records a
 question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
-and build products stay local.
+and build products stay local. The [demo gallery](../doc/source/demos/index.md)
+presents selected scenes. Its edited reel illustrates game behaviour.
+Use the separate [timing samples](c6-rollout/measurements.csv) for
+performance comparisons.
 
 The [adoption register](ADOPTION.md) tracks defaults, options, playable
 scenes and separate trials. [Stage A](stage-a/README.md) compares scaled

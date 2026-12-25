@@ -3,6 +3,11 @@
 Start with a Godot 4.7+ project and close its editor before installing or
 replacing native libraries. Choose one installation method.
 
+For a first look at the engine, the [demo launcher](../demos/index.md#run-from-source)
+already supplies its own descriptor. Use the instructions below for a
+separate project. Keep the sample project and the add-on in different
+directories so Godot loads only one copy of each native class.
+
 ## Install the desktop ZIP
 
 Extract the [desktop add-on ZIP](building.md#desktop-builds) beside

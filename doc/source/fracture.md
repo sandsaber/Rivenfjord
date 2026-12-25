@@ -12,6 +12,16 @@ an existing save with a `cells` array, keep using the
 [original destructible component](destructible.md). The two save formats
 are independent.
 
+## Choose the object model
+
+| Starting point | First example |
+| --- | --- |
+| Static coloured wall with a small local grid | [Cabin component](destructible.md) |
+| Imported mesh that can split and move | [First-hit conversion](#cut-a-wall-on-the-first-hit) |
+| Repeated cuts with a known foundation | [Anchor paths](#reuse-anchor-paths-across-edits) |
+| Authored room members and arbitrary local cuts | [Baked room](#use-a-baked-room) |
+| Wet, charred or repaired wood | [Material demo](demos/materials.md) |
+
 ## Cut a wall on the first hit
 
 Attach this script to an empty `Node3D`. Add a camera facing the wall from
@@ -1067,6 +1077,12 @@ enables all its prepared bodies together. A body
 the game frees on its own leaves its batch and the pool with it.
 
 ### Use a baked room
+
+![A cart enters a stepped arch cut into a house](images/demos/arch.jpg)
+
+The [arch replay](https://github.com/sandsaber/Rivenfjord/blob/master/research/c2-arch/README.md)
+compares a cut in one bearing with a full-room partition. A clear
+opening can still be blocked by a moving fragment.
 
 After `RivenHybridRoom.bake_bounds` succeeds, call `instance()` for a
 hybrid copy (mode 2). Intact members use the baked support graph.

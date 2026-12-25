@@ -23,6 +23,8 @@ from the repository root. This save persists across launches.
 For mining, cave-ins and flooding, [choose a mine scene](mine.md).
 Each uses a separate launch command and leaves the coast save alone.
 
+[Browse all demos](demos/index.md) · [Compare materials](demos/materials.md)
+
 ## Language
 
 The demo opens in English on first launch. Press **Esc** or **F1** to
@@ -31,7 +33,16 @@ The interface changes immediately and remembers your selection on restart.
 
 ## Launch on macOS
 
-Install Godot 4.7 or later. Extract the native demo ZIP, open Terminal in
+Install [Rust, the Xcode Command Line Tools and Godot 4.7+](setup/building.md).
+Run the launcher from the repository root. It builds and installs the
+native library before starting the game.
+
+```sh
+export GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+bash rust/demo/start.sh
+```
+
+If you built a native demo ZIP, extract it, open Terminal in
 the extracted `Rivenfjord/` folder and run the launcher. Use the Godot
 executable for the same architecture as the archive.
 
@@ -93,9 +104,13 @@ Press **2** for the jetty. Fly towards the small wooded island and descend
 to the waterline. Use the wheel to select a large brush. Left-click the
 bank, then aim deeper into the hollow as each section opens up.
 
+<div class="rf-compare" markdown="1">
+
 | Before | After |
 | --- | --- |
 | ![Grassy bank above the waterline](images/island-before.webp) | ![A water-level arch through the bank](images/island-arch.webp) |
+
+</div>
 
 For this comparison we kept the camera fixed and scripted ten overlapping
 spherical cuts in the terrain SDF. Each cut had a radius of 3.6 metres.
@@ -158,7 +173,7 @@ files store the camera, cabin edits, removed vegetation, sound setting and
 The game chooses the newest valid metadata file. This fallback covers
 metadata only. Region writes have their own lifetime.
 
-To test a save round trip without touching your world, run both commands
+On Linux, test a save round trip in an isolated data directory. Run both commands
 in the same subshell from the repository root.
 
 ```sh

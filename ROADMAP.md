@@ -22,9 +22,16 @@ The [A–D plan](research/PLAN.md#delivery-sequence) keeps the next
 milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
 together. [Stage A](research/stage-a/README.md) consolidated cube
 collision and water updates. The [adoption register](research/ADOPTION.md)
-links each study to its consumer. Stage B covers the mutable world,
-C tests the combined research hypothesis and D brings up a separate
-rendering host and engine bindings.
+links each study to its consumer. Stage B tested the mutable world.
+[C6](research/c6-rollout/README.md) brought repeated anchor repair and
+lighter mine ticks into the playable build.
+
+The [demo gallery](doc/source/demos/index.md) and
+[engineering index](rust/docs/README.md) connect each demonstration to
+its implementation and measurements. **D1 is next.** Load a saved world
+in an independent Rust host, draw it, cut a passage, update the collider
+and check the reload against a control. Bindings come later. Public
+release remains on hold.
 
 ## Research status
 

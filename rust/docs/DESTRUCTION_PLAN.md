@@ -15,7 +15,15 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Active work
+### Current direction
+
+Use the [demo gallery](../../doc/source/demos/index.md) for playable
+scenes and the [engineering index](README.md) for individual reports.
+After [C6](../../research/c6-rollout/README.md), the next integration
+test is [D1](../../research/PLAN.md#next-goal), a visual host outside
+Godot. Keep the existing host as the reference for edits and recovery.
+
+### Completed work and open questions
 
 [Stage A](../../research/stage-a/README.md) transferred the mine's
 CPU collision path to scaled colour-grid tiles. The

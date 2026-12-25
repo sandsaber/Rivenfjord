@@ -43,6 +43,7 @@ and how the change would affect existing scenes, scripts or saved worlds.
 | Generation, storage, meshing, paging and brushes | [voxel-core](rust/voxel-core/src/) | Add a Rust test that runs without Godot. Keep the default core build independent of Godot. |
 | Godot classes and scene integration | [Binding map](rust/voxel-gdext/README.md#where-to-make-a-change) | Keep engine logic in the core. Cover script-visible behaviour in the [smoke project](rust/voxel-gdext/smoke_test/). |
 | Demo and destructible objects | [Demo project](rust/demo/) | Run the relevant [play, save or collision checks](rust/demo/README.md#reproduce-the-checks). |
+| Demo guides and results | [Gallery](doc/source/demos/index.md) | Check the [scene, save and chart instructions](doc/source/contributing.md#add-a-demo-or-performance-result) with a fresh profile. |
 | Documentation | [Handbook sources](doc/source/) | Try the example as written and [build the site in strict mode](doc/source/contributing.md#build-the-documentation). |
 
 If the public API changes, check the [compatibility manifest](rust/voxel-gdext/api/port_status.json)

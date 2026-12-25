@@ -9,6 +9,18 @@ A [standalone Rust host](setup/standalone.md) can use `ReplicationServer`
 and `ReplicationClient` directly. They handle block snapshots. The example
 uses two in-process recipients. A networked game supplies the transport.
 
+## Choose the right test
+
+| Question | Run | Boundary |
+| --- | --- | --- |
+| Did the right peer receive the terrain change? | [Headless example](demos/server.md) | Two peers in one Rust process. |
+| Can another process interpret a changed material? | [Material replay](setup/standalone.md#replay-a-material-change) | A local TCP connection and two matching catalogues. |
+| Can clients rejoin after an impact? | [Contact recovery](#mine-contact-recovery) | An authoritative Jolt process and test clients. |
+| Can an empty region leave memory during a flood? | [Rift recovery](#rift-recovery-during-eviction) | Eviction and reconstruction with scripted inputs. |
+
+The [playable mine scenes](mine.md) run locally. Their normal launch
+commands do not start a multiplayer server.
+
 ## Mine contact recovery
 
 The [mine server experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-rejoin/README.md)

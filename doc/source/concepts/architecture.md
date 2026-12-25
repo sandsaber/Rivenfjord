@@ -1,6 +1,6 @@
 # Architecture
 
-Rivenfjord splits the runtime between two Rust crates. The boundary lets
+Two crates form the core and its Godot binding. The boundary lets
 you test a terrain update or split a destructible object into fragments
 without starting Godot.
 
@@ -19,6 +19,29 @@ around viewers. A breakable arch has its own local grid, so part of it can
 fall, rotate and take another hit. Both paths use the core meshers.
 The [architecture audit](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/ARCHITECTURE_AUDIT.md)
 maps the modules, resource budgets and proposed refactors.
+
+## Match an edit to its consumers
+
+One edit can affect different things at different distances. A changed
+surface needs its mesh neighbours. Removing the last bearing can release
+a whole room. Cutting the bed under a reservoir can affect a distant
+pool several ticks later.
+
+| Example | What changes immediately | What can continue later |
+| --- | --- | --- |
+| [Gold vein](../demos/excavation.md) | The brush removes cells and credits the ore it actually removed. | The host installs the new mesh and collision together. |
+| [Tower](../shattered-coast.md) | Repeated cuts can reuse paths to anchors. A wide cut can fall back to a scan. | Unsupported islands leave the wall and become independent bodies. |
+| [Deep Shift](../demos/deep-shift.md) | A cut invalidates page neighbours, affected posts and opened bed cells. | Roof motion and water continue outside the visible terrain. |
+| [Rift](../demos/rift.md) | Opening a shaft changes which cavities can exchange water. | The local scene keeps hydraulic state when terrain pages leave. |
+
+The [C1–C5 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/c5-combined/findings.md)
+distinguishes doing less work locally from sharing the dispatch loop.
+A local update can win even when coordination costs more than it saves.
+
+The optional [native Jolt server](../multiplayer.md#live-castle) uses a
+separate workspace. [Crowd routing](https://github.com/sandsaber/Rivenfjord/tree/master/rust/riven-crowd)
+also lives outside the voxel core. An independent host can use the
+terrain pipeline without either component.
 
 ## Finding a binding
 

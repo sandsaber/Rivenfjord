@@ -2,13 +2,22 @@
 
 **A standalone Rust voxel engine with Godot integration**
 
-![The sea fortress of Shattered Coast](images/shattered/panorama.webp)
+[![Tower damage, gold mining and water falling through two floors](media/preview.webp)](demos/index.md)
+
+[Watch the reel and choose a scene](demos/index.md) · [See the measured costs](performance.md#tower-cuts-and-mine-ticks)
 
 Use [`voxel-core` on its own](setup/standalone.md) to generate, mesh,
 edit and save voxel worlds in Rust. The library also computes fractures,
 structural support and collision geometry. For a playable scene, the
 [Godot 4.7+ extension](setup/building.md) connects that same core to
 Godot’s renderer, physics engine and editor.
+
+## See the engine at work
+
+| [Shattered Coast](shattered-coast.md) | [Lake breach](demos/flood.md) | [Haul Road](demos/haul-road.md) |
+| --- | --- | --- |
+| [![A tower above the sea](images/demos/tower.jpg)](shattered-coast.md) | [![Water breaking through a rock wall](images/demos/breach.jpg)](demos/flood.md) | [![A miner and cart approaching the gate](images/demos/haul.jpg)](demos/haul-road.md) |
+| Take out a bearing. | Open a reservoir. | Block the cart route. |
 
 ## Start here
 
@@ -37,6 +46,14 @@ Godot’s renderer, physics engine and editor.
    edits. For multiple players, see [replication](multiplayer.md).
 
 ![The shoreline, jetty and cabin seen from across the bay](images/coast.webp)
+
+## What runs today
+
+The headless Rust example verifies streaming, edits, replication and
+reload. The interactive demos use Godot. A standalone visual host is
+[planned](status.md#engine-and-hosts). The
+[research register](https://github.com/sandsaber/Rivenfjord/blob/master/research/ADOPTION.md)
+distinguishes default paths from options and experiments.
 
 ## Compatibility and origins
 

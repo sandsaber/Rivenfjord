@@ -21,6 +21,14 @@ For a rounded surface and a smooth opening, see the
 [Transvoxel example](meshers.md#smooth-mesh-edits). It renders the same
 source model using a signed distance field.
 
+## Check a cut in the cabin
+
+[Visit the cabin](demo.md#open-a-wall) and cut an opening large enough
+to walk through. Repair one edge and try the same path again. The
+visible cut and the space available to the player should change
+together. For the same mesh and collision call on an ore face, see
+[gold mining](demos/excavation.md).
+
 ## Mesh and collision updates
 
 The add-on builds each edited tile and its collider from the same

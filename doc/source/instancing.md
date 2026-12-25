@@ -10,6 +10,12 @@ It follows the finest mesh blocks of its parent `VoxelTerrain` or
 | Scripts and independent node state | [Scene item](#voxelinstancelibrarysceneitem) | A new scene tree per instance. |
 | Check placement before importing art | [Basic item](#voxelinstancelibraryitem) | Boxes batched in a MultiMesh. |
 
+For persistent objects, decide who owns removal. The
+[fjord demo](demo.md#saves-and-repeatable-checks) records vegetation
+changes in its world metadata. Games using an instance library can
+keep [persistent layers](#persistence) in a shared memory stream.
+A region file on its own stores voxel blocks only.
+
 ## Scatter your first item
 
 This example uses only built-in resources. Add it to the `_ready()` method
