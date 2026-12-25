@@ -16,6 +16,7 @@ mod blocky_types;
 // builds.
 #[cfg(test)]
 mod build_git;
+mod cave;
 mod crowd_grid;
 mod debris_budget;
 mod debug_draw;

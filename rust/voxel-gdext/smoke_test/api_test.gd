@@ -18,7 +18,7 @@ func _ready() -> void:
 	# 1. Classes are registered under canonical names (matching upstream
 	#    godot_voxel C++ names, no GD suffix): VoxelBuffer, VoxelMesherBlocky, etc.
 	var classes := [
-		"RivenVolume", "RivenMineLevels", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
+		"RivenVolume", "RivenCaveWater", "RivenMineLevels", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenSurfaceScheduler", "RivenDebrisBudget",
 		"VoxelTerrain", "VoxelViewer",
 		"VoxelGeneratorWaves", "VoxelGeneratorFlat",
 		"VoxelBuffer", "VoxelMesherBlocky", "VoxelMesherTransvoxel",
@@ -159,6 +159,11 @@ func _ready() -> void:
 		"Pedestrian heads for the assigned destination")
 	_ok(grid.advance_assigned(PackedInt32Array([4]),PackedByteArray([3])).is_empty(),
 		"Reject a missing destination")
+	var cave := RivenCaveWater.new()
+	_ok(cave.configure(Vector3i(1,3,1),PackedInt32Array([0,-1,50])) and cave.regions()==2
+		and cave.edit(Vector3i.UP,Vector3i(1,2,1),false)==1 and cave.regions()==1
+		and cave.advance(0)==1 and cave.restore(cave.snapshot())==1 and cave.advance(1)==2
+		and cave.measure(Vector3i.ZERO,Vector3i.ONE)[0]==50, "Cave water follows a breached slab")
 	var levels := RivenMineLevels.new()
 	_ok(levels.strike(0,Vector2i(7,8),Vector2i.ONE)==1 and levels.advance(0)[4]==0
 		and levels.strike(0,Vector2i(7,8),Vector2i.ONE)==1 and levels.advance(1)[4]>0

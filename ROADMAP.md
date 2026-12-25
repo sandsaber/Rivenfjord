@@ -28,8 +28,10 @@ rendering host and engine bindings.
 
 ## Research status
 
-The [next goal](research/PLAN.md#next-goal) is to derive independent water
-volumes from streamed cave geometry. The [mine guide](doc/source/mine.md)
+[B1](research/cave-water/README.md) connected stacked chambers through
+a cut across two pages, then restored the falling water. The
+[next goal](research/PLAN.md#next-goal) tests server recovery during
+eviction. The [mine guide](doc/source/mine.md)
 shows which features run today. The [research plan](research/PLAN.md)
 tracks completed studies, negative results and proposed experiments.
 
@@ -375,6 +377,11 @@ The [mine contact restart](research/mine-rejoin/README.md) restores
 the Jolt solver by replaying from a contact-free checkpoint. All three
 clients rejoined the same local authority before a second cut.
 
+[Rift](research/cave-water/README.md) keeps a sparse graph of void
+cells while the host pages rock meshes, collision and scenery. The
+lower chamber filled to its ceiling on tick 549. The neighbouring
+pocket stayed dry.
+
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
 as a reference for room templates, tunnel exits and limits on surface
@@ -382,10 +389,10 @@ noise. Reserve clearance for a loaded cart before roughening the walls.
 Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
-carves multiple passages per column in streamed terrain. Extend the
-fixed three-floor experiment to derive water regions and vertical
-connections from the actual cave geometry. Check that edits survive
-unloading and reloading sections at different elevations.
+carves multiple passages per column in streamed terrain.
+A [Rust test](rust/voxel-core/tests/cave_water.rs) feeds two
+crossing Fjord passages into the bounded Rift solver. Measure the cost
+of retaining hydraulic state outside the viewing window on larger maps.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections

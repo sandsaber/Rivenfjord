@@ -3,6 +3,7 @@ pub mod archive;
 pub mod beam;
 pub mod bond_trial;
 pub mod catalogue;
+pub mod cave;
 pub mod contact;
 pub mod damage;
 pub mod debris;

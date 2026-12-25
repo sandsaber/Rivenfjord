@@ -1365,6 +1365,11 @@
    "reason": "Experimental baked room contacts with local voxel cuts and publication tickets."
   },
   {
+   "name": "RivenCaveWater",
+   "source_path": "rust/voxel-gdext/src/cave.rs",
+   "reason": "Face-connected water in editable caves with independent terrain page lifetimes."
+  },
+  {
    "name": "RivenMineLevels",
    "source_path": "rust/voxel-gdext/src/mine_levels.rs",
    "reason": "Independent water grids, breakable slabs and falling water in the three-level mine."

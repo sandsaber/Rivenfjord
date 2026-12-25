@@ -89,6 +89,12 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [Review](rd04-results/README.md) | Evidence | [CSV checks](rd04-results/check.py) reproduce the 24 combined comparisons. No candidate passed every timing criterion. |
 | [A](stage-a/README.md) | Evidence | [Paired replay](../rust/demo/tools/consolidation_lab.gd) checks scaled tile collision and stacked water in one build. |
 
+## Dynamic world
+
+| Study | Scope | Consumer and decision |
+| --- | --- | --- |
+| [B1](cave-water/README.md) | Scene | [Rift](../rust/demo/mine/cave.gd) pages dense rock and Jolt shapes over a persistent hydraulic graph. Check server ownership during eviction in B2. |
+
 ## Keeping the register current
 
 Add a row with the report, scope, real consumer and fallback or next test.

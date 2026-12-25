@@ -118,6 +118,14 @@ on a hardware renderer. The lab checks the actual GPU prefix against
 a dense reference before timing. Use `--film` in a fresh directory
 for the full, partial and adaptive captures.
 
+### Rift
+
+From `rust/`, run `bash demo/start.sh res://mine/cave.tscn`. Press Space to
+open the shaft, B to plug it, then Space to flood the chamber. Use the
+arrow keys to leave and revisit the shaft. See the [interactive controls](../../doc/source/mine.md#rift)
+and [B1 measurements](../../research/cave-water/README.md). Rift and
+Underflow have separate saves.
+
 ### Underflow
 
 Run `bash demo/start.sh res://mine/levels.tscn` from `rust/`.

@@ -63,8 +63,9 @@ a large A16 response to 3D render scale.
 transit between three fixed galleries. Its
 [contact restart](../../research/mine-rejoin/README.md) replays the
 native Jolt world through a confirmed collision and serves three
-reconnecting clients. The [next water study](../../research/PLAN.md#next-goal)
-tracks connected volumes in streamed cave geometry.
+reconnecting clients. [B1](../../research/cave-water/README.md) derives cavities from
+editable rock and streams dense pages. [B2](../../research/PLAN.md#next-goal)
+will combine eviction with authority recovery.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

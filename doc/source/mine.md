@@ -1,7 +1,7 @@
 # Mine scenes and engine defaults
 
-Choose a scene by what you want to test. The flooded workings, Deep Shift
-and Underflow use different maps and water models. Launching a scene
+Choose a scene by what you want to test. The flooded workings, Deep Shift,
+Underflow and Rift use different maps and water models. Launching a scene
 starts a local simulation. The [server restart experiment](multiplayer.md#mine-contact-recovery)
 runs separately.
 
@@ -17,6 +17,7 @@ extension when needed.
 | Lake breach | `bash rust/demo/start.sh res://mine/mine.tscn -- --flood` | Strike the same spot twice. On a fresh run, break the striped posts first and compare the route past the rubble. |
 | Deep Shift | `bash rust/demo/start.sh res://mine/shift.tscn` | Cut through both layers of the gold wall. Follow the track, drop a span, open a bypass and walk back across the chunk boundary. |
 | Underflow | `bash rust/demo/start.sh res://mine/levels.tscn` | In the cutaway, strike the top floor twice at one spot. Open the middle floor farther along. Watch the water travel between the shafts. |
+| Rift | `bash rust/demo/start.sh res://mine/cave.tscn` | [Drill a shaft across two pages](#rift), plug it and return after both pages have been evicted. |
 
 Deep Shift and Underflow save separately every five simulation seconds.
 Press **F5** to save now or **Esc** to save and exit. In Underflow, use
@@ -80,8 +81,52 @@ or leaves it. Reloaded pools start awake. In Rust, use `grid_state_step`
 for uniform water when only the next volumes and velocities are needed.
 Use `grid_step` for face transfers and a render surface. In Godot, pass
 `true` as the second argument to `RivenMineLevels.advance` for the
-dense control. Deriving these volumes from arbitrary streamed terrain is
-[planned](https://github.com/sandsaber/Rivenfjord/blob/master/research/PLAN.md#next-goal).
+dense control.
+
+## Rift
+
+Press **Space** at the starting view to drill the seam. Press **B** while
+water is falling to plug the opening. The last water below the plug
+continues to drain. Press **Space** again to reopen it. Pan right with
+the arrow keys until the shaft leaves the window, then return. The green
+pool is isolated from the shaft. Left click or tap to cut one column
+through the visible depth. Right click to fill it. A plug needs space
+above it to displace water. **F5** saves and **Esc** saves before exit.
+Rift reads its own `user://cave-water.bin` on startup. Pass `-- --resident`
+to keep all six terrain pages loaded.
+
+### Custom cavities
+
+Use [`RivenCaveWater`](api/class_reference.md#rivencavewater) in Godot or
+`voxel_core::destruction::cave::Cave::from_cells` in Rust. Each cell is
+0.5 m wide. Store signed integers in ZXY order with Y fastest, using
+−1 for rock, 0 for air and up to 125,000 ml for water. The bounded
+domain accepts at most 262,144 cells and 64 vertical layers.
+
+```gdscript
+var water := RivenCaveWater.new()
+var cells := PackedInt32Array([0, -1, 125000])
+if water.configure(Vector3i(1, 3, 1), cells):
+    water.edit(Vector3i.UP, Vector3i(1, 2, 1), false)
+    water.advance(0)
+    water.advance(1)
+    print(water.measure(Vector3i.ZERO, Vector3i.ONE))  # [125000, 125000]
+```
+
+Advance at 30 Hz with the last accepted tick. The result is the new
+tick or −1 on a stale call. Boxes use an exclusive upper corner.
+`measure` returns water and cavity capacity in millilitres. `region`
+returns −1 for rock or invalid coordinates. Query it again after edits
+because splitting a passage can change its region ID.
+
+`page(id)` returns a padded colour buffer for a 16-cell slice along X.
+The final slice may be shorter. `columns(start, end)` returns wet runs
+as x, y, z and height in cells. Rebuild edited pages and neighbours that
+share padding. Save with `snapshot()` and resume with `restore(bytes)`.
+The graph stays resident as the host unloads terrain. The
+[three-device run](https://github.com/sandsaber/Rivenfjord/blob/master/research/cave-water/README.md)
+covers the drill, plug, restart and two round trips. The pressure rule
+assumes vented air and does not model trapped gas.
 
 ## Which research results apply to my project?
 

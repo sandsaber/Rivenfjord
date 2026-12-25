@@ -29,6 +29,10 @@ tracks water through three galleries, including a restart during a fall.
 The [contact restart](mine-rejoin/README.md) compares a cold Jolt load
 and a verified replay while three Godot clients reconnect.
 
+[B1 · Rift](cave-water/README.md) derives connections from arbitrary
+rock and air voxels. Its two round trips check water after a
+plug, a restart and eviction of both sides of the shaft.
+
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 

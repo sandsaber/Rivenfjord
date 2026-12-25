@@ -91,8 +91,8 @@ protocol and limits.
 ## Next decision
 
 The [streamed mine](../streamed-mine/README.md) has since exercised
-boundary edits, a water route and a local restart. The
-[next goal](../PLAN.md#next-goal) combines streaming with independent
+boundary edits, a water route and a local restart.
+[Rift](../cave-water/README.md) combines streaming with independent
 water volumes. Keep independent readers and a full-publication control
 when repeating the comparison. Record which stage consumes the response
 budget. Open a fifth research series if that workload exposes a specific
